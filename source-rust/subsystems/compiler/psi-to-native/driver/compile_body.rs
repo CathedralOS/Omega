@@ -266,7 +266,7 @@ impl EncodedBody {
 
 pub(crate) struct LaidOutBody {
     originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
-    placed: function_layout::FunctionPlacement<
+    placed: placed_body::FunctionPlacement<
         machine_code::layout::EncodedBodyPublication<installation_binding::BoundBodyPublication>,
     >,
 }

@@ -1541,6 +1541,7 @@ dependencies = [
  "optimization-core",
  "optimization-unit",
  "physical-program",
+ "placed-body",
  "platform-custody",
  "post-allocation-machine",
  "post-allocation-machine-to-framed-machine",

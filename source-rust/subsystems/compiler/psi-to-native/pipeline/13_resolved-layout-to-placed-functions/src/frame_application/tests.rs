@@ -1,0 +1,1155 @@
+use super::{
+    FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
+    FunctionFragmentControlProvenance, FunctionFragmentEmissionPlan,
+    FunctionFragmentFrameApplication, FunctionFragmentFrameApplicationError,
+    FunctionFragmentInstructionSpan, FunctionFragmentInternalMachineFixup,
+    TargetFrameProtocolEncodingPlan,
+};
+use encoding_admission::frame_protocol::{
+    FrameProtocolByteSpan, FunctionTargetFrameProtocolEncoding, TargetFrameProtocolEncodingPolicy,
+};
+use isa_aarch64::AARCH64_CONDITIONAL_BRANCH_BYTE_REACH;
+use machine_code::{
+    FunctionFragmentBlockSpan, FunctionFragmentConditionalBranchPredicate,
+    FunctionFragmentInternalMachineFixupKind, FunctionFragmentInternalMachineFixupState,
+};
+use register_model::{PhysicalRegisterModelIdentity, TargetRegisterEnvironmentIdentity};
+use selected_instructions::{
+    MachineAlternativeFamily, MachineAlternativeKey, SelectedBlockId, SelectedInstructionId,
+    SelectedInstructionProvenance,
+};
+use semantic_vocabulary::{EdgeId, MachineId, WorkScheduleIdentity};
+use target::NativeTarget;
+use target_vocabulary::TerminalPsiProvenance;
+use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
+
+// These fixtures describe the original, unframed code for independent replay.
+// Feed the same instruction bytes and row-relative fixups to the production emitter.
+fn apply_frame_protocol_to_fragments(
+    source: &FunctionFragmentEmissionPlan,
+    protocol: &TargetFrameProtocolEncodingPlan,
+    physical: &register_model::ValidatedPhysicalRegisterModel,
+) -> Result<FunctionFragmentFrameApplication, crate::FunctionTextLayoutError> {
+    use machine_code::fragment_origins::{
+        FragmentBlockOrigin, FragmentFunctionOrigin, FragmentInstructionOrigin,
+    };
+    use machine_code::{
+        ResolvedSelectedBlockLayout, ResolvedSelectedFormRow, ResolvedSelectedFunctionLayout,
+    };
+    let mut fragments = source.clone();
+    let mut frames = Vec::new();
+    for (function, controls) in fragments
+        .functions
+        .iter_mut()
+        .zip(fixture_controls(source, physical))
+    {
+        let mut origin = FragmentFunctionOrigin {
+            machine: function.machine,
+            entry_block: function.blocks[0].block,
+            attachment: function.attachment,
+            provenance: function.provenance.clone(),
+            blocks: Vec::new(),
+        };
+        let mut layout = ResolvedSelectedFunctionLayout {
+            machine: function.machine,
+            byte_count: function.byte_count,
+            blocks: Vec::new(),
+        };
+        for block in &function.blocks {
+            let mut origins = FragmentBlockOrigin {
+                id: block.block,
+                instructions: Vec::new(),
+            };
+            let mut rows = ResolvedSelectedBlockLayout {
+                block: block.block,
+                offset: block.offset,
+                byte_count: block.byte_count,
+                instructions: Vec::new(),
+            };
+            for row in &block.instructions {
+                assert!(
+                    row.image_address_fixup.is_none()
+                        && row.normalized_foreign_call_fixup.is_none()
+                );
+                let fixup = row.internal_machine_fixup.as_ref();
+                origins.instructions.push(FragmentInstructionOrigin {
+                    id: row.instruction,
+                    provenance: row.provenance.clone(),
+                    control: Ok(row.control.clone()),
+                    callee: fixup.map(|f| f.callee),
+                    foreign: None,
+                    image_reference: None,
+                    import_free: Ok(false),
+                });
+                rows.instructions.push(ResolvedSelectedFormRow { instruction: row.instruction, alternative: row.alternative, offset: row.offset,
+                    bytes: row.bytes.clone(), branch: row.branch.clone(), image_address_fixup: None, normalized_foreign_call_fixup: None,
+                    internal_machine_fixup: fixup.map(|f| Box::new(machine_code::SelectedFormInternalMachineFixup {
+                        kind: f.kind, state: machine_code::SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1,
+                        callee: f.callee, opcode_row_offset: (f.opcode_function_offset - row.offset).try_into().unwrap(),
+                        patch_row_offset: (f.patch_function_offset - row.offset).try_into().unwrap(),
+                        reference_row_offset: (f.reference_function_offset - row.offset).try_into().unwrap(),
+                        patch_byte_width: f.patch_byte_width, addend: f.addend,
+                    })) });
+            }
+            origin.blocks.push(origins);
+            layout.blocks.push(rows);
+        }
+        let row = super::unique_protocol(protocol, function.machine)?;
+        let writer = super::FrameWriter::new(
+            function.machine,
+            function.byte_count,
+            row.prologue.bytes(&protocol.bytes).unwrap(),
+            row.epilogue.bytes(&protocol.bytes).unwrap(),
+        )?;
+        let (mut framed, mut frame) =
+            crate::fragment_emission::emit_function(&origin, &layout, writer)?;
+        super::patch_branches(
+            &mut framed,
+            &mut frame.epilogues,
+            source.target.architecture,
+            &controls,
+        )?;
+        *function = framed;
+        frames.push(frame);
+    }
+    Ok(FunctionFragmentFrameApplication {
+        functions: frames,
+        fragments,
+    })
+}
+
+fn validate_frame_protocol_application(
+    source: &FunctionFragmentEmissionPlan,
+    protocol: &TargetFrameProtocolEncodingPlan,
+    physical: &register_model::ValidatedPhysicalRegisterModel,
+    candidate: &FunctionFragmentFrameApplication,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    super::validate_frame_protocol_application(
+        source,
+        protocol,
+        &fixture_controls(source, physical),
+        candidate,
+    )
+}
+
+fn fixture_controls(
+    source: &FunctionFragmentEmissionPlan,
+    physical: &register_model::ValidatedPhysicalRegisterModel,
+) -> Vec<machine_code::EncodedControlIndex> {
+    use machine_code::{
+        BranchDisplacementField as Field, EncodedBranchAlternative, EncodedControlAlternatives,
+        SelectedFormDecodedFootprint,
+    };
+    macro_rules! form {
+        ($encoded:expr, $key:expr, $field:expr, $offset:expr, $reference:expr) => {{
+            let encoded = $encoded.unwrap();
+            let fp = encoded.footprint();
+            EncodedBranchAlternative {
+                alternative: $key,
+                bytes: encoded.bytes().to_vec(),
+                field: $field,
+                field_offset: $offset,
+                reference_offset: $reference,
+                footprint: SelectedFormDecodedFootprint {
+                    register_reads: fp.register_reads.clone(),
+                    register_writes: fp.register_writes.clone(),
+                    implicit_defs: fp.encoded.implicit_unit_defs.clone(),
+                    implicit_clobbers: fp.encoded.implicit_unit_clobbers.clone(),
+                    encoded: fp.encoded.clone(),
+                },
+            }
+        }};
+    }
+    let rows = source.functions.iter().flat_map(|f| f.instructions()).filter_map(|row| {
+        let branch = row.branch.as_deref()?;
+        let mut key = row.alternative;
+        let forms = match source.target.architecture {
+            target::Architecture::X86_64 if matches!(branch, FunctionFragmentBranchEvidence::Jump(_)) => EncodedControlAlternatives {
+                baseline: form!(isa_x86_64::encode_x86_64_selected_jump_form(physical, key, 0), key, Field::Relative32, 1, 5),
+                widened: None, shortened: None,
+            },
+            target::Architecture::X86_64 => {
+                let encode = |key: MachineAlternativeKey, short| match key.family {
+                    MachineAlternativeFamily::ConditionalBranchNonZero if short => isa_x86_64::encode_x86_64_selected_short_nonzero_branch_form(physical, key, 0),
+                    MachineAlternativeFamily::ConditionalBranchNonZero => isa_x86_64::encode_x86_64_selected_nonzero_branch_form(physical, key, 0),
+                    MachineAlternativeFamily::ConditionalBranchU64LessThan => isa_x86_64::encode_x86_64_selected_u64_less_than_branch_form(physical, key, 0),
+                    MachineAlternativeFamily::ConditionalBranchI64LessThan => isa_x86_64::encode_x86_64_selected_i64_less_than_branch_form(physical, key, 0),
+                    _ => panic!("fixture requires a conditional branch"),
+                };
+                if key.family != MachineAlternativeFamily::ConditionalBranchNonZero { key.variant = 0; }
+                let short = MachineAlternativeKey { variant: u32::from(key.family != MachineAlternativeFamily::ConditionalBranchNonZero), ..key };
+                EncodedControlAlternatives {
+                    baseline: form!(encode(key, false), key, Field::Relative32, 2, 6),
+                    shortened: Some(form!(encode(short, true), short, Field::Relative8, 1, 2)), widened: None,
+                }
+            }
+            target::Architecture::Aarch64 if matches!(branch, FunctionFragmentBranchEvidence::Jump(_)) => EncodedControlAlternatives {
+                baseline: form!(isa_aarch64::encode_aarch64_selected_jump_form(physical, key, 0), key, Field::Aarch64Branch26, 0, 0),
+                widened: None, shortened: None,
+            },
+            target::Architecture::Aarch64 => {
+                let FunctionFragmentBranchEvidence::Conditional(branch) = branch else { unreachable!() };
+                if branch.decoded_register_reads.len() == 1 {
+                    EncodedControlAlternatives {
+                        baseline: form!(isa_aarch64::encode_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(physical,
+                            branch.decoded_register_reads[0], 0), key, Field::Aarch64Conditional19, 0, 0),
+                        widened: None, shortened: None,
+                    }
+                } else {
+                    EncodedControlAlternatives {
+                        baseline: form!(isa_aarch64::encode_aarch64_selected_conditional_branch_form(physical, key, key.family,
+                            isa_aarch64::Aarch64ConditionalBranchForm::CanonicalWordV1, 0), key, Field::Aarch64Conditional19, 0, 0),
+                        widened: Some(form!(isa_aarch64::encode_aarch64_selected_conditional_branch_form(physical, key, key.family,
+                            isa_aarch64::Aarch64ConditionalBranchForm::WidenedPairV1, 4), key, Field::Aarch64Branch26, 4, 4)), shortened: None,
+                    }
+                }
+            }
+        };
+        Some(machine_code::SelectedFormEncodingRow {
+            instruction: row.instruction, alternative: forms.baseline.alternative,
+            machine_disposition: machine_code::SelectedFormMachineDisposition::RetainedV1,
+            state: machine_code::SelectedFormEncodingState::DeferredControl {
+                reason: machine_code::DeferredControlEncodingReason::RequiresResolvedBranchLayout,
+                alternatives: std::sync::Arc::new(forms),
+            }, address: None, code: Default::default(), footprint: Default::default(),
+        })
+    }).collect::<Vec<_>>();
+    machine_code::EncodedControlIndex::partition(
+        &rows,
+        source.functions.iter().map(|function| {
+            function
+                .instructions()
+                .filter(|row| row.branch.is_some())
+                .count()
+        }),
+    )
+    .unwrap()
+}
+
+fn source_plan() -> FunctionFragmentEmissionPlan {
+    let machine = MachineId::new(1).unwrap();
+    let callee = MachineId::new(2).unwrap();
+    let call = FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(1),
+        alternative: MachineAlternativeKey {
+            family: MachineAlternativeFamily::CallScalar,
+            variant: 0,
+        },
+        offset: 0,
+        bytes: vec![0xe8, 0, 0, 0, 0],
+        branch: None,
+        internal_machine_fixup: Some(Box::new(FunctionFragmentInternalMachineFixup {
+            kind: FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1,
+            state: FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1,
+            callee,
+            opcode_function_offset: 0,
+            patch_function_offset: 1,
+            reference_function_offset: 5,
+            patch_byte_width: 4,
+            addend: 0,
+        })),
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: SelectedInstructionProvenance::default(),
+        control: FunctionFragmentControlProvenance::InternalCall {
+            target: selected_instructions::SelectedCallTarget::Machine(callee),
+            owner: target_vocabulary::CallSiteOwner::Operation(
+                semantic_vocabulary::OperationId::new(1).unwrap(),
+            ),
+        },
+    };
+    let ret = FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(2),
+        alternative: MachineAlternativeKey {
+            family: MachineAlternativeFamily::ReturnScalar,
+            variant: 0,
+        },
+        offset: 5,
+        bytes: vec![0xc3],
+        branch: None,
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: SelectedInstructionProvenance::default(),
+        control: FunctionFragmentControlProvenance::Return {
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        },
+    };
+    FunctionFragmentEmissionPlan {
+        psi: TerminalPsiIdentity {
+            vocabulary_marker: VocabularyMarker::CURRENT,
+            program_fingerprint: SemanticFingerprint::from_bytes([3; 32]),
+        },
+        work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+        selected: selected_instructions::test_support::placeholder_plan(1),
+        target: NativeTarget::linux_x64(),
+        entry: machine,
+        functions: vec![FunctionFragment {
+            machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            byte_count: 6,
+            bytes: vec![0xe8, 0, 0, 0, 0, 0xc3],
+            blocks: vec![FunctionFragmentBlockSpan {
+                block: SelectedBlockId(1),
+                offset: 0,
+                byte_count: 6,
+                instructions: vec![call, ret],
+            }],
+        }],
+    }
+}
+
+fn protocol(machine: MachineId) -> TargetFrameProtocolEncodingPlan {
+    TargetFrameProtocolEncodingPlan {
+        frame_layout: crate::test_plans::frame_plan(),
+        register_environment: TargetRegisterEnvironmentIdentity::from_bytes([5; 32]),
+        physical_register_model: PhysicalRegisterModelIdentity::from_bytes([6; 32]),
+        target: NativeTarget::linux_x64(),
+        policy: TargetFrameProtocolEncodingPolicy::CanonicalFixedFrameV1,
+        functions: vec![FunctionTargetFrameProtocolEncoding {
+            machine,
+            prologue: FrameProtocolByteSpan {
+                offset: 0,
+                length: 1,
+            },
+            epilogue: FrameProtocolByteSpan {
+                offset: 1,
+                length: 1,
+            },
+            prologue_steps: Default::default(),
+            epilogue_steps: Default::default(),
+        }],
+        bytes: vec![0xaa, 0xbb],
+        steps: Vec::new(),
+    }
+}
+
+fn physical() -> &'static register_model::ValidatedPhysicalRegisterModel {
+    isa_x86_64::validated_x86_64_physical_register_model()
+}
+
+#[test]
+fn frame_bytes_shift_selected_rows_and_internal_call_fixups_exactly() {
+    let source = source_plan();
+    let machine = source.entry;
+    let application =
+        apply_frame_protocol_to_fragments(&source, &protocol(machine), physical()).unwrap();
+    let function = &application.fragments.functions[0];
+    assert_eq!(function.bytes, vec![0xaa, 0xe8, 0, 0, 0, 0, 0xbb, 0xc3]);
+    assert_eq!(function.byte_count, 8);
+    assert_eq!(function.blocks[0].offset, 1);
+    assert_eq!(function.blocks[0].byte_count, 7);
+    assert_eq!(function.blocks[0].instructions[0].offset, 1);
+    assert_eq!(function.blocks[0].instructions[1].offset, 7);
+    let fixup = function.blocks[0].instructions[0]
+        .internal_machine_fixup()
+        .unwrap();
+    assert_eq!(fixup.opcode_function_offset, 1);
+    assert_eq!(fixup.patch_function_offset, 2);
+    assert_eq!(fixup.reference_function_offset, 6);
+    assert_eq!(application.functions[0].prologue_function_offset, 0);
+    assert_eq!(application.functions[0].epilogues.len(), 1);
+    assert_eq!(application.functions[0].epilogues[0].function_offset, 6);
+    assert_eq!(application.functions[0].epilogues[0].byte_count, 1);
+}
+
+#[test]
+fn crash_keeps_frame_without_return_cleanup_and_rejects_following_instructions() {
+    for cause in [
+        terminal_psi::CrashCause::Trap,
+        terminal_psi::CrashCause::Abort,
+    ] {
+        let mut source = source_plan();
+        let machine = source.entry;
+        let row = &mut source.functions[0].blocks[0].instructions[1];
+        row.control = FunctionFragmentControlProvenance::Crash {
+            psi_edge: EdgeId::new(1).unwrap(),
+            cause,
+        };
+        row.alternative.family = MachineAlternativeFamily::Crash;
+        let application =
+            apply_frame_protocol_to_fragments(&source, &protocol(machine), physical()).unwrap();
+        assert!(application.functions[0].epilogues.is_empty());
+        assert_eq!(
+            application.fragments.functions[0].bytes.len(),
+            source.functions[0].bytes.len() + 1
+        );
+        validate_frame_protocol_application(&source, &protocol(machine), physical(), &application)
+            .unwrap();
+        let mut changed = application.clone();
+        changed.fragments.functions[0].blocks[0].instructions[1].control =
+            FunctionFragmentControlProvenance::Return {
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            };
+        assert!(
+            validate_frame_protocol_application(&source, &protocol(machine), physical(), &changed,)
+                .is_err()
+        );
+        source.functions[0].blocks[0].instructions[0].control =
+            FunctionFragmentControlProvenance::Crash {
+                psi_edge: EdgeId::new(2).unwrap(),
+                cause,
+            };
+        assert!(
+            apply_frame_protocol_to_fragments(&source, &protocol(machine), physical()).is_err()
+        );
+    }
+}
+
+#[test]
+fn process_exit_keeps_prologue_without_inventing_return_epilogue() {
+    let mut source = source_plan();
+    let machine = source.entry;
+    let row = &mut source.functions[0].blocks[0].instructions[1];
+    row.control = FunctionFragmentControlProvenance::HostedExitProcess {
+        completion_edge: EdgeId::new(1).unwrap(),
+    };
+    row.alternative.family = MachineAlternativeFamily::HostedExitProcessI32;
+    let application =
+        apply_frame_protocol_to_fragments(&source, &protocol(machine), physical()).unwrap();
+    assert!(application.functions[0].epilogues.is_empty());
+    assert_eq!(
+        application.fragments.functions[0].bytes,
+        vec![0xaa, 0xe8, 0, 0, 0, 0, 0xc3]
+    );
+    validate_frame_protocol_application(&source, &protocol(machine), physical(), &application)
+        .unwrap();
+    let mut changed = application.clone();
+    changed.fragments.functions[0].blocks[0].instructions[1].control =
+        FunctionFragmentControlProvenance::HostedExitProcess {
+            completion_edge: EdgeId::new(2).unwrap(),
+        };
+    assert!(
+        validate_frame_protocol_application(&source, &protocol(machine), physical(), &changed,)
+            .is_err()
+    );
+    source.functions[0].blocks[0].instructions[0].control =
+        FunctionFragmentControlProvenance::HostedExitProcess {
+            completion_edge: EdgeId::new(2).unwrap(),
+        };
+    assert!(apply_frame_protocol_to_fragments(&source, &protocol(machine), physical()).is_err());
+}
+
+#[test]
+fn malformed_block_and_nonfinal_return_shapes_fail_closed() {
+    let mut source = source_plan();
+    let machine = source.entry;
+    let repeated = source.functions[0].blocks[0].clone();
+    source.functions[0].blocks.push(repeated);
+    assert!(matches!(
+        apply_frame_protocol_to_fragments(&source, &protocol(machine), physical()),
+        Err(crate::FunctionTextLayoutError::Fragment(
+            crate::ResolvedFragmentEmissionError::RootMismatch
+        ))
+    ));
+
+    let mut source = source_plan();
+    let controls = &mut source.functions[0].blocks[0].instructions;
+    controls[0].control = FunctionFragmentControlProvenance::Return {
+        psi_return_edge: EdgeId::new(2).unwrap(),
+    };
+    controls[1].control = FunctionFragmentControlProvenance::InternalCall {
+        target: selected_instructions::SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
+        owner: target_vocabulary::CallSiteOwner::Operation(
+            semantic_vocabulary::OperationId::new(1).unwrap(),
+        ),
+    };
+    assert!(
+        matches!(apply_frame_protocol_to_fragments(&source, &protocol(machine), physical()),
+        Err(crate::FunctionTextLayoutError::Frame(FunctionFragmentFrameApplicationError::MissingFinalReturn(id))) if id == machine)
+    );
+}
+
+#[test]
+fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() {
+    for (predicate, family, short_opcode, near_opcode) in [
+        (
+            FunctionFragmentConditionalBranchPredicate::NonZeroV1,
+            MachineAlternativeFamily::ConditionalBranchNonZero,
+            0x75,
+            0x85,
+        ),
+        (
+            FunctionFragmentConditionalBranchPredicate::U64LessThanV1,
+            MachineAlternativeFamily::ConditionalBranchU64LessThan,
+            0x72,
+            0x82,
+        ),
+        (
+            FunctionFragmentConditionalBranchPredicate::I64LessThanV1,
+            MachineAlternativeFamily::ConditionalBranchI64LessThan,
+            0x7c,
+            0x8c,
+        ),
+    ] {
+        for (padding, expected_width, semantic) in [
+            (126, 6, true),
+            (125, 2, true),
+            (126, 6, false),
+            (125, 2, false),
+        ] {
+            let mut source = source_plan();
+            let physical = physical();
+            let alternative = MachineAlternativeKey {
+                family,
+                variant: u32::from(
+                    predicate != FunctionFragmentConditionalBranchPredicate::NonZeroV1,
+                ),
+            };
+            let encoded = match predicate {
+                FunctionFragmentConditionalBranchPredicate::NonZeroV1 => {
+                    isa_x86_64::encode_x86_64_selected_short_nonzero_branch_form(
+                        physical,
+                        alternative,
+                        padding + 1,
+                    )
+                }
+                FunctionFragmentConditionalBranchPredicate::U64LessThanV1 => {
+                    isa_x86_64::encode_x86_64_selected_u64_less_than_branch_form(
+                        physical,
+                        alternative,
+                        padding + 1,
+                    )
+                }
+                FunctionFragmentConditionalBranchPredicate::I64LessThanV1 => {
+                    isa_x86_64::encode_x86_64_selected_i64_less_than_branch_form(
+                        physical,
+                        alternative,
+                        padding + 1,
+                    )
+                }
+            }
+            .unwrap();
+            let function = &mut source.functions[0];
+            let mut call = function.blocks[0].instructions[0].clone();
+            call.instruction = SelectedInstructionId(5);
+            call.offset = 2;
+            let fixup = call.internal_machine_fixup.as_mut().unwrap();
+            fixup.opcode_function_offset += 2;
+            fixup.patch_function_offset += 2;
+            fixup.reference_function_offset += 2;
+            let mut branch = function.blocks[0].instructions[0].clone();
+            branch.alternative = alternative;
+            branch.bytes = encoded.bytes().to_vec();
+            branch.internal_machine_fixup = None;
+            branch.control = FunctionFragmentControlProvenance::None;
+            branch.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
+                FunctionFragmentConditionalBranchEvidence {
+                    predicate,
+                    source_block: SelectedBlockId(1),
+                    when_taken_edge: semantic.then(|| EdgeId::new(2).unwrap()),
+                    when_taken_block: SelectedBlockId(3),
+                    when_taken_offset: (padding + 3) as u64,
+                    when_fallthrough_edge: semantic.then(|| EdgeId::new(3).unwrap()),
+                    when_fallthrough_block: SelectedBlockId(2),
+                    when_fallthrough_offset: 2,
+                    byte_displacement: padding + 1,
+                    decoded_register_reads: encoded.footprint().register_reads.clone(),
+                    decoded_effects: encoded.footprint().encoded.clone(),
+                },
+            )));
+            let mut filler = branch.clone();
+            filler.instruction = SelectedInstructionId(3);
+            filler.offset = 7;
+            filler.bytes = vec![0x90; padding as usize - 5];
+            filler.branch = None;
+            let mut first_return = function.blocks[0].instructions[1].clone();
+            first_return.offset = (padding + 2) as u64;
+            let mut last_return = first_return.clone();
+            last_return.instruction = SelectedInstructionId(4);
+            last_return.offset += 1;
+            function.blocks = vec![
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(1),
+                    offset: 0,
+                    byte_count: 2,
+                    instructions: vec![branch],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(2),
+                    offset: 2,
+                    byte_count: (padding + 1) as u64,
+                    instructions: vec![call, filler, first_return],
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(3),
+                    offset: (padding + 3) as u64,
+                    byte_count: 1,
+                    instructions: vec![last_return],
+                },
+            ];
+            function.bytes = function
+                .instructions()
+                .flat_map(|row| row.bytes.clone())
+                .collect();
+            function.byte_count = function.bytes.len() as u64;
+            let protocol = protocol(source.entry);
+            let application =
+                apply_frame_protocol_to_fragments(&source, &protocol, physical).unwrap();
+            let branch = &application.fragments.functions[0].blocks[0].instructions[0];
+            check_published_branch_bytes(
+                &application.fragments,
+                &super::prepare_branch_origins(&source, &fixture_controls(&source, physical))
+                    .unwrap(),
+                source.entry,
+                branch,
+            );
+            assert_eq!(branch.bytes.len(), expected_width);
+            assert_eq!(
+                branch.alternative.variant,
+                if expected_width == 6 {
+                    0
+                } else {
+                    alternative.variant
+                }
+            );
+            if expected_width == 6 {
+                assert_eq!(&branch.bytes[..2], &[0x0f, near_opcode]);
+            } else {
+                assert_eq!(branch.bytes[0], short_opcode);
+            }
+            let FunctionFragmentBranchEvidence::Conditional(evidence) =
+                branch.branch.as_deref().unwrap()
+            else {
+                panic!("conditional branch evidence");
+            };
+            assert_eq!(evidence.when_taken_edge.is_some(), semantic);
+            assert_eq!(evidence.when_fallthrough_edge.is_some(), semantic);
+            let growth = expected_width as u64 - 2;
+            let function = &application.fragments.functions[0];
+            let call = &function.blocks[1].instructions[0];
+            let fixup = call.internal_machine_fixup().unwrap();
+            assert_eq!(call.offset, 3 + growth);
+            assert_eq!(fixup.opcode_function_offset, 3 + growth);
+            assert_eq!(fixup.patch_function_offset, 4 + growth);
+            assert_eq!(fixup.reference_function_offset, 8 + growth);
+            assert_eq!(
+                application.functions[0].epilogues[0].function_offset,
+                padding as u64 + 3 + growth
+            );
+            assert_eq!(
+                application.functions[0].epilogues[1].function_offset,
+                padding as u64 + 5 + growth
+            );
+            assert_eq!(
+                branch
+                    .branch
+                    .as_deref()
+                    .unwrap()
+                    .as_conditional()
+                    .unwrap()
+                    .byte_displacement,
+                padding + 2
+            );
+            validate_frame_protocol_application(&source, &protocol, physical, &application)
+                .unwrap();
+            let mut corrupted = application.clone();
+            corrupted.fragments.functions[0].blocks[0].instructions[0].bytes[1] ^= 1;
+            corrupted.fragments.functions[0].bytes[2] ^= 1;
+            assert!(
+                validate_frame_protocol_application(&source, &protocol, physical, &corrupted,)
+                    .is_err()
+            );
+        }
+    }
+}
+
+struct Aarch64Conditional {
+    predicate: FunctionFragmentConditionalBranchPredicate,
+    family: MachineAlternativeFamily,
+    condition: u32,
+    inverse: u32,
+}
+
+const AARCH64_CONDITIONALS: [Aarch64Conditional; 3] = [
+    Aarch64Conditional {
+        predicate: FunctionFragmentConditionalBranchPredicate::NonZeroV1,
+        family: MachineAlternativeFamily::ConditionalBranchNonZero,
+        condition: 0x1,
+        inverse: 0x0,
+    },
+    Aarch64Conditional {
+        predicate: FunctionFragmentConditionalBranchPredicate::U64LessThanV1,
+        family: MachineAlternativeFamily::ConditionalBranchU64LessThan,
+        condition: 0x3,
+        inverse: 0x2,
+    },
+    Aarch64Conditional {
+        predicate: FunctionFragmentConditionalBranchPredicate::I64LessThanV1,
+        family: MachineAlternativeFamily::ConditionalBranchI64LessThan,
+        condition: 0xb,
+        inverse: 0xa,
+    },
+];
+
+const MEBIBYTE: u64 = 1 << 20;
+const AARCH64_RET: u32 = 0xd65f_03c0;
+const AARCH64_NOP: u32 = 0xd503_201f;
+
+fn aarch64_row(
+    instruction: u32,
+    family: MachineAlternativeFamily,
+    bytes: Vec<u8>,
+    control: FunctionFragmentControlProvenance,
+) -> FunctionFragmentInstructionSpan {
+    FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(instruction),
+        alternative: MachineAlternativeKey { family, variant: 0 },
+        offset: 0,
+        bytes,
+        branch: None,
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: SelectedInstructionProvenance::default(),
+        control,
+    }
+}
+
+fn aarch64_source(
+    conditional: &Aarch64Conditional,
+    branch_width: usize,
+    filler: u64,
+    backward: bool,
+) -> FunctionFragmentEmissionPlan {
+    let callee = MachineId::new(2).unwrap();
+    let mut call = aarch64_row(
+        10,
+        MachineAlternativeFamily::CallScalar,
+        0x9400_0000_u32.to_le_bytes().to_vec(),
+        FunctionFragmentControlProvenance::InternalCall {
+            target: selected_instructions::SelectedCallTarget::Machine(callee),
+            owner: target_vocabulary::CallSiteOwner::Operation(
+                semantic_vocabulary::OperationId::new(1).unwrap(),
+            ),
+        },
+    );
+    call.internal_machine_fixup = Some(Box::new(FunctionFragmentInternalMachineFixup {
+        kind: FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
+        state: FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1,
+        callee,
+        opcode_function_offset: 0,
+        patch_function_offset: 0,
+        reference_function_offset: 0,
+        patch_byte_width: 4,
+        addend: 0,
+    }));
+    let branch = aarch64_row(
+        1,
+        conditional.family,
+        vec![0; branch_width],
+        FunctionFragmentControlProvenance::None,
+    );
+    let straight_line = aarch64_row(
+        2,
+        MachineAlternativeFamily::CopyI64,
+        AARCH64_NOP.to_le_bytes().repeat(filler as usize / 4),
+        FunctionFragmentControlProvenance::None,
+    );
+    let returns = [(3, 1), (4, 4)].map(|(instruction, edge)| {
+        aarch64_row(
+            instruction,
+            MachineAlternativeFamily::ReturnScalar,
+            AARCH64_RET.to_le_bytes().to_vec(),
+            FunctionFragmentControlProvenance::Return {
+                psi_return_edge: EdgeId::new(edge).unwrap(),
+            },
+        )
+    });
+    let [first_return, last_return] = returns;
+    let (rosters, branch_block, taken, fallthrough) = if backward {
+        (
+            [
+                vec![straight_line, first_return],
+                vec![branch],
+                vec![call, last_return],
+            ],
+            2,
+            1,
+            3,
+        )
+    } else {
+        (
+            [
+                vec![branch],
+                vec![call, straight_line, first_return],
+                vec![last_return],
+            ],
+            1,
+            3,
+            2,
+        )
+    };
+
+    let mut source = source_plan();
+    source.target = NativeTarget::macos_arm64();
+    let function = &mut source.functions[0];
+    let mut offset = 0_u64;
+    function.blocks = rosters
+        .into_iter()
+        .zip(1..)
+        .map(|(mut rows, block)| {
+            let start = offset;
+            for row in &mut rows {
+                row.offset = offset;
+                if let Some(fixup) = &mut row.internal_machine_fixup {
+                    fixup.opcode_function_offset = offset;
+                    fixup.patch_function_offset = offset;
+                    fixup.reference_function_offset = offset;
+                }
+                offset += row.bytes.len() as u64;
+            }
+            FunctionFragmentBlockSpan {
+                block: SelectedBlockId(block),
+                offset: start,
+                byte_count: offset - start,
+                instructions: rows,
+            }
+        })
+        .collect();
+    let block_offset = |blocks: &[FunctionFragmentBlockSpan], block: u32| {
+        blocks
+            .iter()
+            .find(|candidate| candidate.block == SelectedBlockId(block))
+            .unwrap()
+            .offset
+    };
+    let taken_offset = block_offset(&function.blocks, taken);
+    let fallthrough_offset = block_offset(&function.blocks, fallthrough);
+    let row = &mut function.blocks[branch_block as usize - 1].instructions[0];
+    let displacement = taken_offset as i64 - row.offset as i64;
+    let form = if branch_width == 4 {
+        isa_aarch64::Aarch64ConditionalBranchForm::CanonicalWordV1
+    } else {
+        isa_aarch64::Aarch64ConditionalBranchForm::WidenedPairV1
+    };
+    let alternative = MachineAlternativeKey {
+        family: conditional.family,
+        variant: 0,
+    };
+    let encoded = isa_aarch64::encode_aarch64_selected_conditional_branch_form(
+        isa_aarch64::validated_aarch64_physical_register_model(),
+        alternative,
+        conditional.family,
+        form,
+        displacement,
+    )
+    .unwrap();
+    row.bytes = encoded.bytes().to_vec();
+    row.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
+        FunctionFragmentConditionalBranchEvidence {
+            predicate: conditional.predicate,
+            source_block: SelectedBlockId(branch_block),
+            when_taken_edge: EdgeId::new(2),
+            when_taken_block: SelectedBlockId(taken),
+            when_taken_offset: taken_offset,
+            when_fallthrough_edge: EdgeId::new(3),
+            when_fallthrough_block: SelectedBlockId(fallthrough),
+            when_fallthrough_offset: fallthrough_offset,
+            byte_displacement: displacement,
+            decoded_register_reads: encoded.footprint().register_reads.clone(),
+            decoded_effects: encoded.footprint().encoded.clone(),
+        },
+    )));
+    function.bytes = function
+        .instructions()
+        .flat_map(|row| row.bytes.clone())
+        .collect();
+    function.byte_count = function.bytes.len() as u64;
+    source
+}
+
+fn aarch64_protocol(machine: MachineId) -> TargetFrameProtocolEncodingPlan {
+    let mut protocol = protocol(machine);
+    protocol.target = NativeTarget::macos_arm64();
+    protocol.functions[0].prologue = FrameProtocolByteSpan {
+        offset: 0,
+        length: 4,
+    };
+    protocol.functions[0].epilogue = FrameProtocolByteSpan {
+        offset: 4,
+        length: 4,
+    };
+    protocol.bytes = [0xa9bf_7bfd_u32, 0xa8c1_7bfd]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    protocol
+}
+
+fn word_at(bytes: &[u8], offset: u64) -> u32 {
+    let start = offset as usize;
+    u32::from_le_bytes(bytes[start..start + 4].try_into().unwrap())
+}
+
+fn decode_conditional(word: u32) -> (u32, i64) {
+    assert_eq!(
+        word & 0xff00_0010,
+        0x5400_0000,
+        "{word:#010x} is not B.cond"
+    );
+    let words = ((((word >> 5) & 0x7ffff) << 13) as i32) >> 13;
+    (word & 0xf, i64::from(words) * 4)
+}
+
+fn decode_unconditional(word: u32) -> i64 {
+    assert_eq!(word & 0xfc00_0000, 0x1400_0000, "{word:#010x} is not B");
+    i64::from((((word & 0x03ff_ffff) << 6) as i32) >> 6) * 4
+}
+
+fn apply_and_decode_aarch64_branch(
+    source: &FunctionFragmentEmissionPlan,
+    conditional: &Aarch64Conditional,
+    backward: bool,
+) -> (usize, FunctionFragmentFrameApplication) {
+    let physical = isa_aarch64::validated_aarch64_physical_register_model();
+    let protocol = aarch64_protocol(source.entry);
+    let application = apply_frame_protocol_to_fragments(source, &protocol, physical).unwrap();
+    let function = &application.fragments.functions[0];
+    let (branch_block, taken_block, fallthrough_block) =
+        if backward { (1, 0, 2) } else { (0, 2, 1) };
+    let branch = &function.blocks[branch_block].instructions[0];
+    let taken = function.blocks[taken_block].offset;
+    let fallthrough = function.blocks[fallthrough_block].offset;
+    let evidence = branch.branch.as_deref().unwrap().as_conditional().unwrap();
+    assert_eq!(evidence.when_taken_offset, taken);
+    assert_eq!(evidence.when_fallthrough_offset, fallthrough);
+    assert_eq!(
+        evidence.byte_displacement,
+        taken as i64 - branch.offset as i64
+    );
+    assert_eq!(branch.offset + branch.bytes.len() as u64, fallthrough);
+    assert_eq!(
+        &function.bytes[branch.offset as usize..fallthrough as usize],
+        &branch.bytes[..]
+    );
+    let first = word_at(&function.bytes, branch.offset);
+    match branch.bytes.len() {
+        4 => {
+            assert!(AARCH64_CONDITIONAL_BRANCH_BYTE_REACH.contains(&evidence.byte_displacement));
+            assert_eq!(
+                decode_conditional(first),
+                (conditional.condition, taken as i64 - branch.offset as i64)
+            );
+        }
+        8 => {
+            assert!(!AARCH64_CONDITIONAL_BRANCH_BYTE_REACH.contains(&evidence.byte_displacement));
+            assert_eq!(decode_conditional(first), (conditional.inverse, 8));
+            let far = word_at(&function.bytes, branch.offset + 4);
+            assert_eq!(
+                branch.offset as i64 + 4 + decode_unconditional(far),
+                taken as i64
+            );
+        }
+        width => panic!("unexpected AArch64 conditional width {width}"),
+    }
+    validate_frame_protocol_application(source, &protocol, physical, &application).unwrap();
+    let width = application.fragments.functions[0].blocks[branch_block].instructions[0]
+        .bytes
+        .len();
+    (width, application)
+}
+
+#[test]
+fn aarch64_frame_growth_widens_conditionals_leaving_imm19_and_keeps_reachable_ones() {
+    let cases = [
+        (false, MEBIBYTE - 16, 8),
+        (false, MEBIBYTE - 20, 4),
+        (true, MEBIBYTE - 4, 8),
+        (true, MEBIBYTE - 8, 4),
+    ];
+    for conditional in &AARCH64_CONDITIONALS {
+        for (backward, filler, expected_width) in cases {
+            let source = aarch64_source(conditional, 4, filler, backward);
+            let (width, application) =
+                apply_and_decode_aarch64_branch(&source, conditional, backward);
+            let predicate = conditional.predicate;
+            assert_eq!(width, expected_width, "{predicate:?} backward={backward}");
+            let growth = width as u64 - 4;
+            let function = &application.fragments.functions[0];
+            let epilogues = &application.functions[0].epilogues;
+            let (call, expected_call, expected_epilogues) = if backward {
+                (
+                    &function.blocks[2].instructions[0],
+                    16 + filler + growth,
+                    [4 + filler, 20 + filler + growth],
+                )
+            } else {
+                (
+                    &function.blocks[1].instructions[0],
+                    4 + 4 + growth,
+                    [8 + filler + 4 + growth, 16 + filler + 4 + growth],
+                )
+            };
+            assert_eq!(call.offset, expected_call);
+            let fixup = call.internal_machine_fixup().unwrap();
+            assert_eq!(fixup.opcode_function_offset, expected_call);
+            assert_eq!(fixup.patch_function_offset, expected_call);
+            assert_eq!(fixup.reference_function_offset, expected_call);
+            assert_eq!(
+                epilogues
+                    .iter()
+                    .map(|epilogue| epilogue.function_offset)
+                    .collect::<Vec<_>>(),
+                expected_epilogues
+            );
+            assert_eq!(function.byte_count, 28 + filler + growth);
+            assert_eq!(function.bytes.len() as u64, function.byte_count);
+        }
+    }
+}
+
+#[test]
+fn aarch64_layout_widened_conditional_reencodes_its_far_displacement_through_frame_application() {
+    for conditional in &AARCH64_CONDITIONALS {
+        for backward in [false, true] {
+            let source = aarch64_source(conditional, 8, MEBIBYTE, backward);
+            let (width, _) = apply_and_decode_aarch64_branch(&source, conditional, backward);
+            let predicate = conditional.predicate;
+            assert_eq!(width, 8, "{predicate:?} backward={backward}");
+        }
+    }
+}
+fn check_published_branch_bytes(
+    fragments: &FunctionFragmentEmissionPlan,
+    origins: &[crate::relative_branches::FunctionFrameBranchOrigins],
+    machine: MachineId,
+    original: &FunctionFragmentInstructionSpan,
+) {
+    let published = |bytes: &[u8]| {
+        crate::relative_branches::validate_published_relative_branches(
+            fragments, origins, machine, bytes,
+        )
+    };
+    let mut bytes = fragments.function(machine).unwrap().bytes.clone();
+    let checked = published(&bytes).unwrap();
+    assert!(checked.contains(original.instruction));
+    assert!(!checked.contains(SelectedInstructionId(u32::MAX)));
+    checked.verify_bytes(&bytes).unwrap();
+    assert!(checked.verify_bytes(&bytes[..bytes.len() - 1]).is_err());
+    assert!(published(&bytes[..bytes.len() - 1]).is_err());
+    let offset = usize::try_from(original.offset).unwrap();
+    for index in offset..offset + original.bytes.len() {
+        for bit in 0..8 {
+            bytes[index] ^= 1 << bit;
+            assert!(
+                published(&bytes).is_err() && checked.verify_bytes(&bytes).is_err(),
+                "published byte {index}, bit {bit}"
+            );
+            bytes[index] ^= 1 << bit;
+        }
+    }
+}
+
+#[test]
+fn placed_cbnz_preserves_the_encoded_register_and_backward_target() {
+    let physical = isa_aarch64::validated_aarch64_physical_register_model();
+    let register = physical.model().view_named("x5").unwrap().id;
+    let mut source = aarch64_source(&AARCH64_CONDITIONALS[0], 4, 32, true);
+    let function = &mut source.functions[0];
+    let row = &mut function.blocks[1].instructions[0];
+    let Some(FunctionFragmentBranchEvidence::Conditional(branch)) = row.branch.as_deref_mut()
+    else {
+        panic!("expected conditional");
+    };
+    let cbnz = isa_aarch64::encode_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(
+        physical,
+        register,
+        branch.byte_displacement,
+    )
+    .unwrap();
+    row.bytes.copy_from_slice(cbnz.bytes());
+    branch
+        .decoded_register_reads
+        .clone_from(&cbnz.footprint().register_reads);
+    branch.decoded_effects.clone_from(&cbnz.footprint().encoded);
+    let offset = row.offset as usize;
+    function.bytes[offset..offset + 4].copy_from_slice(cbnz.bytes());
+    let controls = fixture_controls(&source, physical);
+    let application =
+        apply_frame_protocol_to_fragments(&source, &aarch64_protocol(source.entry), physical)
+            .unwrap();
+    let origins = super::prepare_branch_origins(&source, &controls).unwrap();
+    let function = application.fragments.function(source.entry).unwrap();
+    let placed = &function.blocks[1].instructions[0];
+    let displacement =
+        i64::try_from(function.blocks[0].offset).unwrap() - i64::try_from(placed.offset).unwrap();
+    isa_aarch64::validate_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(
+        physical,
+        register,
+        displacement,
+        &placed.bytes,
+    )
+    .unwrap();
+    check_published_branch_bytes(&application.fragments, &origins, source.entry, placed);
+}
+
+#[test]
+fn current_branch_readback_refuses_changed_targets_bytes_and_rosters() {
+    let source = aarch64_source(&AARCH64_CONDITIONALS[0], 4, 32, false);
+    let (_, application) =
+        apply_and_decode_aarch64_branch(&source, &AARCH64_CONDITIONALS[0], false);
+    let physical = isa_aarch64::validated_aarch64_physical_register_model();
+    let origins =
+        super::prepare_branch_origins(&source, &fixture_controls(&source, physical)).unwrap();
+    let fragments = &application.fragments;
+    let original = fragments.functions[0]
+        .instructions()
+        .find(|row| row.branch.is_some())
+        .unwrap();
+    // Place the candidate row and its bytes into a copy of the framed
+    // function, then read the published branches back from those bytes.
+    let check = |origins: &[crate::relative_branches::FunctionFrameBranchOrigins],
+                 candidate: &FunctionFragmentInstructionSpan| {
+        let mut placed = fragments.clone();
+        let function = placed
+            .functions
+            .iter_mut()
+            .find(|function| function.machine == source.entry)
+            .unwrap();
+        let row = function
+            .blocks
+            .iter_mut()
+            .flat_map(|block| block.instructions.iter_mut())
+            .find(|row| row.instruction == candidate.instruction)
+            .unwrap();
+        *row = candidate.clone();
+        let offset = usize::try_from(candidate.offset).unwrap();
+        function.bytes[offset..offset + candidate.bytes.len()].copy_from_slice(&candidate.bytes);
+        let bytes = function.bytes.clone();
+        crate::relative_branches::validate_published_relative_branches(
+            &placed,
+            origins,
+            source.entry,
+            &bytes,
+        )
+    };
+    assert!(check(&origins, original).is_ok());
+    check_published_branch_bytes(fragments, &origins, source.entry, original);
+    let mut changed = original.clone();
+    changed.bytes[0] ^= 0x20;
+    assert!(check(&origins, &changed).is_err());
+    let mut changed = original.clone();
+    let FunctionFragmentBranchEvidence::Conditional(branch) =
+        changed.branch.as_deref_mut().unwrap()
+    else {
+        panic!("conditional fixture")
+    };
+    branch.when_taken_block = branch.when_fallthrough_block;
+    assert!(check(&origins, &changed).is_err());
+    let mut missing = origins.clone();
+    missing[0].branches.clear();
+    assert!(check(&missing, original).is_err());
+    let mut repeated = origins.clone();
+    repeated[0].branches.push(origins[0].branches[0].clone());
+    assert!(check(&repeated, original).is_err());
+    let mut wrong_origin = origins.clone();
+    let FunctionFragmentBranchEvidence::Conditional(branch) =
+        &mut wrong_origin[0].branches[0].branch
+    else {
+        panic!("conditional fixture")
+    };
+    branch.when_taken_edge = branch.when_fallthrough_edge;
+    assert!(check(&wrong_origin, original).is_err());
+}

@@ -1,0 +1,679 @@
+use super::*;
+
+fn place_block_spans(
+    architecture: Architecture,
+    function: &FunctionFragment,
+    function_section_offset: u64,
+) -> Result<Vec<PlacedBlockSpan>, RelocationFreeTextSectionPlacementError> {
+    let mut blocks = Vec::with_capacity(function.blocks.len());
+    for block in &function.blocks {
+        validate_alignment(architecture, block.offset, block.byte_count)?;
+        let section_offset = function_section_offset
+            .checked_add(block.offset)
+            .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+        if block
+            .offset
+            .checked_add(block.byte_count)
+            .is_none_or(|end| end > function.byte_count)
+        {
+            return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+        }
+        let mut instructions = Vec::with_capacity(block.instructions.len());
+        for row in &block.instructions {
+            let byte_count = usize_to_u64(row.bytes.len())?;
+            validate_alignment(architecture, row.offset, byte_count)?;
+            let row_section_offset = function_section_offset
+                .checked_add(row.offset)
+                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+            if row
+                .offset
+                .checked_add(byte_count)
+                .is_none_or(|end| end > function.byte_count)
+            {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+            }
+            instructions.push(PlacedInstructionSpan {
+                instruction: row.instruction,
+                alternative: row.alternative,
+                function_offset: row.offset,
+                section_offset: row_section_offset,
+                byte_count,
+            });
+        }
+        blocks.push(PlacedBlockSpan {
+            block: block.block,
+            function_offset: block.offset,
+            section_offset,
+            byte_count: block.byte_count,
+            instructions,
+        });
+    }
+    Ok(blocks)
+}
+
+pub(crate) fn place_fixed_frame(
+    fragments: &FunctionFragmentEmissionPlan,
+) -> Result<RelocationFreeTextSectionPlacement, RelocationFreeTextSectionPlacementError> {
+    let section_alignment = match fragments.target.architecture {
+        Architecture::Aarch64 => 4,
+        Architecture::X86_64 => 1,
+    };
+    let mut offsets = BTreeMap::new();
+    let mut next_offset = 0_u64;
+    for function in &fragments.functions {
+        if offsets.insert(function.machine, next_offset).is_some() {
+            return Err(RelocationFreeTextSectionPlacementError::DuplicateFunction(
+                function.machine,
+            ));
+        }
+        validate_alignment(
+            fragments.target.architecture,
+            next_offset,
+            function.byte_count,
+        )?;
+        if usize_to_u64(function.bytes.len())? != function.byte_count {
+            return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+        }
+        next_offset = next_offset
+            .checked_add(function.byte_count)
+            .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+    }
+
+    let semantic_entry_offset = *offsets
+        .get(&fragments.entry)
+        .ok_or(RelocationFreeTextSectionPlacementError::MissingSemanticEntry(fragments.entry))?;
+    let mut bytes = Vec::with_capacity(
+        usize::try_from(next_offset)
+            .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
+    );
+    let mut functions = Vec::with_capacity(fragments.functions.len());
+    let mut resolved = Vec::new();
+    let mut unresolved_foreign = Vec::new();
+    let mut unresolved_addresses = Vec::new();
+    let mut seen_entry = BTreeSet::new();
+
+    for (source_function_index, function) in fragments.functions.iter().enumerate() {
+        if !seen_entry.insert(function.machine) {
+            return Err(RelocationFreeTextSectionPlacementError::DuplicateFunction(
+                function.machine,
+            ));
+        }
+        let section_offset = offsets[&function.machine];
+        let start = bytes.len();
+        bytes.extend_from_slice(&function.bytes);
+        let function_bytes = &mut bytes[start..];
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let Some(fixup) = instruction.internal_machine_fixup() {
+                    let FunctionFragmentControlProvenance::InternalCall {
+                        target: selected_instructions::SelectedCallTarget::Machine(callee),
+                        owner,
+                    } = instruction.control
+                    else {
+                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                    };
+                    if callee != fixup.callee {
+                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                    }
+                    match owner {
+                        target_vocabulary::CallSiteOwner::Operation(operation)
+                            if exact_operation(&instruction.provenance.operations)?
+                                == operation => {}
+                        target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
+                            validate_invocation_site(
+                                semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
+                                &instruction.provenance.operations,
+                                &instruction.provenance.edges,
+                            )?;
+                        }
+                        target_vocabulary::CallSiteOwner::ExternalCompletion(edge) => {
+                            validate_invocation_site(
+                                semantic_vocabulary::InvocationSite::ExternalCompletion(edge),
+                                &instruction.provenance.operations,
+                                &instruction.provenance.edges,
+                            )?;
+                        }
+                        target_vocabulary::CallSiteOwner::Installation { operation, .. }
+                            if instruction.provenance.operations.as_slice() == [operation]
+                                && instruction.provenance.edges.is_empty() => {}
+                        target_vocabulary::CallSiteOwner::CleanupAction { edge, .. }
+                            if instruction.provenance.operations.is_empty()
+                                && instruction.provenance.edges.as_slice() == [edge]
+                                && instruction.provenance.work.is_empty() => {}
+                        _ => {
+                            return Err(
+                                RelocationFreeTextSectionPlacementError::SourceShapeMismatch,
+                            );
+                        }
+                    }
+                    let callee_section_offset = *offsets.get(&callee).ok_or(
+                        RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
+                            callee,
+                        ),
+                    )?;
+                    resolved.push(resolve(
+                        fragments.target.architecture,
+                        function.machine,
+                        block.block,
+                        instruction.instruction,
+                        owner,
+                        instruction.offset,
+                        &instruction.bytes,
+                        section_offset,
+                        callee_section_offset,
+                        fixup,
+                        function_bytes,
+                    )?);
+                }
+                if let Some(fixup) = instruction.normalized_foreign_call_fixup().cloned() {
+                    let FunctionFragmentControlProvenance::NormalizedForeignCall {
+                        invocation_site,
+                        boundary,
+                        ordinal,
+                    } = instruction.control
+                    else {
+                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                    };
+                    if boundary != fixup.boundary || ordinal != fixup.ordinal {
+                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                    }
+                    validate_invocation_site(
+                        invocation_site,
+                        &instruction.provenance.operations,
+                        &instruction.provenance.edges,
+                    )?;
+                    unresolved_foreign.push(resolve_foreign(
+                        fragments.target.architecture,
+                        function.machine,
+                        block.block,
+                        instruction.instruction,
+                        invocation_site,
+                        instruction.offset,
+                        &instruction.bytes,
+                        section_offset,
+                        fixup,
+                        function_bytes,
+                    )?);
+                }
+                if let Some(fixup) = instruction.image_address_fixup() {
+                    unresolved_addresses.push(place_image_address(
+                        function.machine,
+                        block.block,
+                        instruction,
+                        section_offset,
+                        fixup,
+                        function_bytes,
+                    )?);
+                }
+            }
+        }
+        let blocks = place_block_spans(fragments.target.architecture, function, section_offset)?;
+        functions.push(PlacedFunctionFragment {
+            source_function_index: usize_to_u64(source_function_index)?,
+            machine: function.machine,
+            section_offset,
+            byte_count: function.byte_count,
+            blocks,
+        });
+    }
+
+    let source_fixups = fragments
+        .instructions()
+        .filter(|instruction| instruction.internal_machine_fixup.is_some())
+        .count();
+    let source_foreign = fragments
+        .instructions()
+        .filter(|instruction| instruction.normalized_foreign_call_fixup.is_some())
+        .count();
+    let source_addresses = fragments
+        .instructions()
+        .filter(|instruction| instruction.image_address_fixup.is_some())
+        .count();
+    if resolved.len() != source_fixups
+        || unresolved_foreign.len() != source_foreign
+        || unresolved_addresses.len() != source_addresses
+        || usize_to_u64(bytes.len())? != next_offset
+    {
+        return Err(RelocationFreeTextSectionPlacementError::UnresolvedInternalMachineFixups);
+    }
+
+    Ok(RelocationFreeTextSectionPlacement {
+        psi: fragments.psi,
+        work_schedule: fragments.work_schedule,
+        selected: Arc::clone(&fragments.selected),
+        target: fragments.target,
+        semantic_entry: fragments.entry,
+        semantic_entry_offset,
+        policy: TextSectionPlacementPolicy::DenseValidatedFragmentOrderNoPaddingV1,
+        section_alignment,
+        byte_count: next_offset,
+        bytes,
+        functions,
+        resolved_internal_machine_calls: resolved,
+        relocation_requirements: if !unresolved_addresses.is_empty()
+            || unresolved_foreign.iter().any(|call| {
+                call.state == NormalizedForeignCallResolutionState::UnresolvedFixedActivationFieldV1
+            }) {
+            TextSectionRelocationRequirements::UnresolvedObjectSymbolFieldsV1
+        } else if unresolved_foreign.is_empty() {
+            TextSectionRelocationRequirements::ProvenNoneForFullyResolvedInternalControlV1
+        } else {
+            TextSectionRelocationRequirements::UnresolvedNormalizedForeignImportFieldsV1
+        },
+        unresolved_normalized_foreign_calls: unresolved_foreign,
+        unresolved_image_addresses: unresolved_addresses,
+    })
+}
+
+fn check_address_fields(
+    instruction: &machine_code::FunctionFragmentInstructionSpan,
+    fields: machine_code::ImageAddressFields,
+    function_bytes: &[u8],
+) -> Result<(), RelocationFreeTextSectionPlacementError> {
+    let instruction_end = instruction
+        .offset
+        .checked_add(usize_to_u64(instruction.bytes.len())?)
+        .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+    let field = |offset: u64| {
+        if offset < instruction.offset || offset.checked_add(4)? > instruction_end {
+            return None;
+        }
+        let start = usize::try_from(offset).ok()?;
+        function_bytes.get(start..start.checked_add(4)?)
+    };
+    let canonical = match fields {
+        machine_code::ImageAddressFields::X86_64Relative32 { patch_offset } => {
+            field(patch_offset) == Some(&[0, 0, 0, 0][..])
+        }
+        machine_code::ImageAddressFields::Aarch64PageAddress {
+            page_patch_offset,
+            page_offset_patch_offset,
+        } => {
+            let word = |offset| {
+                field(offset)
+                    .map(|field| u32::from_le_bytes([field[0], field[1], field[2], field[3]]))
+            };
+            word(page_patch_offset).is_some_and(|word| word & 0x9fff_ffe0 == 0x9000_0000)
+                && word(page_offset_patch_offset)
+                    .is_some_and(|word| word & 0xffff_fc00 == 0x9100_0000)
+        }
+    };
+    if !canonical || instruction.branch.is_some() {
+        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+    }
+    Ok(())
+}
+
+fn place_image_address(
+    machine: MachineId,
+    block: SelectedBlockId,
+    instruction: &machine_code::FunctionFragmentInstructionSpan,
+    section_offset: u64,
+    fixup: machine_code::FunctionFragmentImageAddressFixup,
+    function_bytes: &[u8],
+) -> Result<machine_code::PlacedImageAddress, RelocationFreeTextSectionPlacementError> {
+    check_address_fields(instruction, fixup.fields, function_bytes)?;
+    Ok(machine_code::PlacedImageAddress {
+        machine,
+        block,
+        instruction: instruction.instruction,
+        reference: fixup.reference,
+        operation: exact_operation(&instruction.provenance.operations)?,
+        instruction_function_offset: instruction.offset,
+        instruction_section_offset: section_offset
+            .checked_add(instruction.offset)
+            .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
+        instruction_byte_count: usize_to_u64(instruction.bytes.len())?,
+        fields: fixup
+            .fields
+            .shifted(section_offset)
+            .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
+    })
+}
+
+fn exact_operation(
+    operations: &[OperationId],
+) -> Result<OperationId, RelocationFreeTextSectionPlacementError> {
+    operations
+        .last()
+        .copied()
+        .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)
+}
+
+fn section_coordinate(
+    base: u64,
+    offset: u64,
+) -> Result<u64, RelocationFreeTextSectionPlacementError> {
+    base.checked_add(offset)
+        .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve(
+    architecture: Architecture,
+    caller: MachineId,
+    block: SelectedBlockId,
+    instruction: SelectedInstructionId,
+    owner: target_vocabulary::CallSiteOwner,
+    instruction_offset: u64,
+    instruction_bytes: &[u8],
+    function_section_offset: u64,
+    callee_section_offset: u64,
+    fixup: FunctionFragmentInternalMachineFixup,
+    function_bytes: &mut [u8],
+) -> Result<PlacedInternalMachineCallResolution, RelocationFreeTextSectionPlacementError> {
+    if fixup.state != FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1
+        || fixup.opcode_function_offset != instruction_offset
+        || fixup.addend != 0
+    {
+        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+    }
+    let section_at = |offset| section_coordinate(function_section_offset, offset);
+    let call_section_offset = section_at(instruction_offset)?;
+    let (kind, displacement, patch_bytes) = match (architecture, fixup.kind) {
+        (
+            Architecture::X86_64,
+            FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1,
+        ) => {
+            if instruction_bytes != [0xe8, 0, 0, 0, 0]
+                || fixup.patch_function_offset != instruction_offset + 1
+                || fixup.reference_function_offset != instruction_offset + 5
+                || fixup.patch_byte_width != 4
+            {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+            }
+            let reference = function_section_offset
+                .checked_add(fixup.reference_function_offset)
+                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+            let displacement =
+                i32::try_from(i128::from(callee_section_offset) - i128::from(reference))
+                    .map_err(|_| RelocationFreeTextSectionPlacementError::InternalCallOutOfRange)?;
+            (
+                InternalMachineCallResolutionKind::X86Relative32FromNextInstructionToInternalMachineV1,
+                displacement,
+                displacement.to_le_bytes(),
+            )
+        }
+        (
+            Architecture::Aarch64,
+            FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
+        ) => {
+            if instruction_bytes != 0x9400_0000_u32.to_le_bytes()
+                || fixup.patch_function_offset != instruction_offset
+                || fixup.reference_function_offset != instruction_offset
+                || fixup.patch_byte_width != 4
+            {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+            }
+            let byte_displacement =
+                i128::from(callee_section_offset) - i128::from(call_section_offset);
+            if byte_displacement % 4 != 0 {
+                return Err(RelocationFreeTextSectionPlacementError::InternalCallOutOfRange);
+            }
+            let word_displacement = byte_displacement / 4;
+            if !(-(1_i128 << 25)..(1_i128 << 25)).contains(&word_displacement) {
+                return Err(RelocationFreeTextSectionPlacementError::InternalCallOutOfRange);
+            }
+            let immediate = u32::try_from(word_displacement.rem_euclid(1_i128 << 26))
+                .map_err(|_| RelocationFreeTextSectionPlacementError::InternalCallOutOfRange)?;
+            let encoded = 0x9400_0000_u32 | immediate;
+            (
+                InternalMachineCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
+                i32::try_from(byte_displacement)
+                    .map_err(|_| RelocationFreeTextSectionPlacementError::InternalCallOutOfRange)?,
+                encoded.to_le_bytes(),
+            )
+        }
+        _ => return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch),
+    };
+
+    let patch_start = usize::try_from(fixup.patch_function_offset)
+        .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+    let patch_end = patch_start
+        .checked_add(usize::from(fixup.patch_byte_width))
+        .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+    let instruction_start = usize::try_from(instruction_offset)
+        .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+    let instruction_end = instruction_start
+        .checked_add(instruction_bytes.len())
+        .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+    if function_bytes.get(instruction_start..instruction_end) != Some(instruction_bytes) {
+        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+    }
+    function_bytes
+        .get_mut(patch_start..patch_end)
+        .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?
+        .copy_from_slice(&patch_bytes);
+
+    Ok(PlacedInternalMachineCallResolution {
+        kind,
+        state: InternalMachineCallResolutionState::ResolvedInSectionV1,
+        caller,
+        block,
+        instruction,
+        owner,
+        callee: fixup.callee,
+        call_function_offset: instruction_offset,
+        call_section_offset,
+        call_byte_count: usize_to_u64(instruction_bytes.len())?,
+        opcode_function_offset: fixup.opcode_function_offset,
+        opcode_section_offset: section_at(fixup.opcode_function_offset)?,
+        field_function_offset: fixup.patch_function_offset,
+        field_section_offset: section_at(fixup.patch_function_offset)?,
+        next_instruction_function_offset: fixup.reference_function_offset,
+        next_instruction_section_offset: section_at(fixup.reference_function_offset)?,
+        callee_section_offset,
+        field_byte_width: fixup.patch_byte_width,
+        addend: fixup.addend,
+        displacement,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_foreign(
+    architecture: Architecture,
+    caller: MachineId,
+    block: SelectedBlockId,
+    instruction: SelectedInstructionId,
+    invocation_site: semantic_vocabulary::InvocationSite,
+    instruction_offset: u64,
+    instruction_bytes: &[u8],
+    function_section_offset: u64,
+    fixup: FunctionFragmentNormalizedForeignCallFixup,
+    function_bytes: &[u8],
+) -> Result<PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacementError> {
+    if (invocation_site.operation().is_none() && !fixup.callbacks.is_empty())
+        || (fixup.state
+            == FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
+            && (architecture != Architecture::X86_64 || !fixup.callbacks.is_empty()))
+        || fixup.opcode_function_offset < instruction_offset
+        || fixup.addend != 0
+    {
+        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+    }
+    let section_at = |offset| section_coordinate(function_section_offset, offset);
+    let mut cursor = 0_u64;
+    let mut check_group =
+        |callback: &machine_code::FunctionFragmentCallbackMaterialization,
+         patch_offsets: &[u64]|
+         -> Result<(), RelocationFreeTextSectionPlacementError> {
+            let group_start = instruction_offset
+                .checked_add(cursor)
+                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+            let group_end = cursor
+                .checked_add(callback.code_byte_count)
+                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+            let group = usize::try_from(group_end)
+                .ok()
+                .and_then(|end| instruction_bytes.get(cursor as usize..end))
+                .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
+            if callback.code_function_offset != group_start {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+            }
+            let absolute: Vec<u64> = match callback.encoding {
+                machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 {
+                    patch_function_offset,
+                } => vec![patch_function_offset],
+                machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress {
+                    page_patch_function_offset,
+                    page_offset_patch_function_offset,
+                } => vec![page_patch_function_offset, page_offset_patch_function_offset],
+            };
+            if absolute.len() != patch_offsets.len()
+                || !absolute
+                    .iter()
+                    .zip(patch_offsets)
+                    .all(|(absolute, relative)| *absolute == group_start + relative)
+            {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+            }
+            // The encoded recipe is already carried by the current form.
+            // Placement only needs the declared, still-unbound relocation fields.
+            for (index, offset) in patch_offsets.iter().enumerate() {
+                let field = usize::try_from(*offset)
+                    .ok()
+                    .and_then(|start| start.checked_add(4).and_then(|end| group.get(start..end)))
+                    .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
+                let value =
+                    u32::from_le_bytes(field.try_into().map_err(|_| {
+                        RelocationFreeTextSectionPlacementError::SourceShapeMismatch
+                    })?);
+                let mask = match architecture {
+                    Architecture::X86_64 => u32::MAX,
+                    Architecture::Aarch64 if index == 0 => 0x60ff_ffe0,
+                    Architecture::Aarch64 => 0x003f_fc00,
+                };
+                if value & mask != 0 {
+                    return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                }
+            }
+            cursor = group_end;
+            Ok(())
+        };
+    let kind = match (architecture, fixup.kind) {
+        (
+            Architecture::X86_64,
+            FunctionFragmentNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
+        ) => {
+            for callback in &fixup.callbacks {
+                let machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 { .. } =
+                    callback.encoding
+                else {
+                    return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                };
+                check_group(callback, &[3])?;
+            }
+            let call_offset = instruction_offset
+                .checked_add(cursor)
+                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+            if instruction_bytes.get(cursor as usize..) != Some(&[0xe8_u8, 0, 0, 0, 0][..])
+                || fixup.opcode_function_offset != call_offset
+                || fixup.patch_function_offset != call_offset + 1
+                || fixup.reference_function_offset != call_offset + 5
+                || fixup.patch_byte_width != 4
+            {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+            }
+            NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1
+        }
+        (
+            Architecture::Aarch64,
+            FunctionFragmentNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
+        ) => {
+            for callback in &fixup.callbacks {
+                let machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress { .. } =
+                    callback.encoding
+                else {
+                    return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                };
+                if matches!(callback.destination, machine_code::CallbackAddressDestination::OutgoingStack { .. }) {
+                    return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                }
+                check_group(callback, &[0, 4])?;
+            }
+            let call_offset = instruction_offset
+                .checked_add(cursor)
+                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+            if instruction_bytes.get(cursor as usize..)
+                != Some(&0x9400_0000_u32.to_le_bytes()[..])
+                || fixup.opcode_function_offset != call_offset
+                || fixup.patch_function_offset != call_offset
+                || fixup.reference_function_offset != call_offset
+                || fixup.patch_byte_width != 4
+            {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+            }
+            NormalizedForeignCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1
+        }
+        _ => return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch),
+    };
+
+    let instruction_start = usize::try_from(instruction_offset)
+        .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+    let instruction_end = instruction_start
+        .checked_add(instruction_bytes.len())
+        .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+    if function_bytes.get(instruction_start..instruction_end) != Some(instruction_bytes) {
+        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+    }
+
+    Ok(PlacedNormalizedForeignCallResolution {
+        kind,
+        state: placed_call_state(fixup.state),
+        caller,
+        block,
+        instruction,
+        invocation_site,
+        boundary: fixup.boundary,
+        ordinal: fixup.ordinal,
+        call_function_offset: instruction_offset,
+        call_section_offset: section_at(instruction_offset)?,
+        call_byte_count: usize_to_u64(instruction_bytes.len())?,
+        opcode_function_offset: fixup.opcode_function_offset,
+        opcode_section_offset: section_at(fixup.opcode_function_offset)?,
+        field_function_offset: fixup.patch_function_offset,
+        field_section_offset: section_at(fixup.patch_function_offset)?,
+        next_instruction_function_offset: fixup.reference_function_offset,
+        next_instruction_section_offset: section_at(fixup.reference_function_offset)?,
+        field_byte_width: fixup.patch_byte_width,
+        addend: fixup.addend,
+        callback_materializations: fixup
+            .callbacks
+            .iter()
+            .map(|callback| {
+                Ok(machine_code::PlacedCallbackAddressMaterialization {
+                    destination: callback.destination.clone(),
+                    code_function_offset: callback.code_function_offset,
+                    code_section_offset: function_section_offset
+                        .checked_add(callback.code_function_offset)
+                        .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
+                    code_byte_count: callback.code_byte_count,
+                    encoding: match callback.encoding {
+                        machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 {
+                            patch_function_offset,
+                        } => machine_code::PlacedCallbackAddressEncoding::X86_64Relative32 {
+                            relocation_function_offset: patch_function_offset,
+                            relocation_section_offset: function_section_offset
+                                .checked_add(patch_function_offset)
+                                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
+                        },
+                        machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress {
+                            page_patch_function_offset,
+                            page_offset_patch_function_offset,
+                        } => machine_code::PlacedCallbackAddressEncoding::Aarch64PageAddress {
+                            page_relocation_function_offset: page_patch_function_offset,
+                            page_relocation_section_offset: function_section_offset
+                                .checked_add(page_patch_function_offset)
+                                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
+                            page_offset_relocation_function_offset:
+                                page_offset_patch_function_offset,
+                            page_offset_relocation_section_offset: function_section_offset
+                                .checked_add(page_offset_patch_function_offset)
+                                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
+                        },
+                    },
+                })
+            })
+            .collect::<Result<Vec<_>, RelocationFreeTextSectionPlacementError>>()?,
+    })
+}
