@@ -2,7 +2,6 @@
 // recording review policy rather than exercised authority or admission.
 
 use crate::record::PackageReviewServiceIdentity;
-#[path = "terminal_permissions_generics.rs"]
 mod generics;
 
 use super::{PackagePolicyServiceMethod, provider_policy::validate_service_methods};

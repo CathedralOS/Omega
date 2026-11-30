@@ -174,7 +174,7 @@ pub(in crate::encoding::recovery) fn layout_application(
     })
 }
 
-pub(in crate::encoding::recovery::policy::calling_application) fn placement(
+pub(in crate::encoding::recovery::policy::calling::calling_application) fn placement(
     reader: &mut Reader<'_>,
 ) -> Result<layout_plans::LayoutPlacementReport, Error> {
     use layout_plans::{IntegerInterpretation, LayoutPlacementReport};

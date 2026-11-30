@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn integer_width_evidence_survives_scalar_and_literal_text_and_binary() {
         use super::super::scalars::scalar_expression;
-        use crate::encoding::recovery::policy::text;
+        use crate::encoding::recovery::policy::framing::text;
 
         for carrier in [FixedInteger::unsigned(13), FixedInteger::signed(257)] {
             let primitive_type = PackageReviewPrimitiveType::Integer(carrier);

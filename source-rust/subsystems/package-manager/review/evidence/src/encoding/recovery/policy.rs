@@ -2,27 +2,21 @@
 // `external` owns the component envelope while `reader` accounts for hostile framing and allocations; leaf decoders mirror stable signature, contract, expression, identity, and behavior vocabulary without inspecting compiler representations or reconstructing proofs.
 // `recover_component` and `recover_canonical_component!` keep component framing, structural validation, and canonical round-trip scratch charges on one shared decoder budget, and `tag!` dispatches byte tags with a trailing invalid-tag rejection.
 
-pub(in crate::encoding::recovery) mod baseline;
-pub(in crate::encoding::recovery) mod behavior;
-pub(in crate::encoding::recovery) mod callable_policy;
-pub(in crate::encoding::recovery) mod calling_application;
-pub(in crate::encoding::recovery) mod conformance;
-pub(in crate::encoding::recovery) mod contracts;
-pub(in crate::encoding::recovery) mod declarations;
-pub(in crate::encoding::recovery) mod expressions;
-pub(in crate::encoding::recovery) mod external;
-pub(in crate::encoding::recovery) mod identity;
-pub(in crate::encoding::recovery) mod intrinsic;
-pub(in crate::encoding::recovery) mod physical_calling_policy;
-pub(in crate::encoding::recovery) mod policy_recovery_accounting;
-pub(in crate::encoding::recovery) mod public_api;
-pub(in crate::encoding::recovery) mod reader;
-pub(in crate::encoding::recovery) mod representation;
-pub(in crate::encoding::recovery) mod selected_providers;
-pub(in crate::encoding::recovery) mod signatures;
-pub(in crate::encoding::recovery) mod structural_expressions;
-pub(in crate::encoding::recovery) mod terminal_permissions;
-pub(in crate::encoding::recovery) mod text;
+pub(in crate::encoding::recovery) mod calling;
+pub(in crate::encoding::recovery) mod clauses;
+pub(in crate::encoding::recovery) mod components;
+pub(in crate::encoding::recovery) mod framing;
+
+pub(in crate::encoding::recovery) use calling::{
+    callable_policy, calling_application, intrinsic, physical_calling_policy,
+};
+pub(in crate::encoding::recovery) use clauses::{
+    behavior, contracts, declarations, expressions, signatures, structural_expressions,
+};
+pub(in crate::encoding::recovery) use components::{
+    conformance, external, public_api, representation, selected_providers,
+};
+pub(in crate::encoding::recovery) use framing::{identity, policy_recovery_accounting, reader};
 
 use super::PackagePolicyRecoveryLimits;
 use PackagePolicyRecoveryError as Error;
@@ -60,7 +54,7 @@ macro_rules! recover_canonical_component {
             bytes: &[u8],
             limits: PackagePolicyRecoveryLimits,
         ) -> Result<Self, Error> {
-            super::recover_component(
+            crate::encoding::recovery::policy::recover_component(
                 bytes,
                 limits,
                 $magic,
@@ -80,7 +74,7 @@ macro_rules! recover_canonical_component {
             bytes: &[u8],
             limits: PackagePolicyRecoveryLimits,
         ) -> Result<Self, Error> {
-            super::recover_component(
+            crate::encoding::recovery::policy::recover_component(
                 bytes,
                 limits,
                 $magic,
