@@ -17,6 +17,7 @@ pub enum AuthoredBehaviorExclusionKind {
     Service {
         identity: String,
         name: String,
+        service_symbol: SymbolHandle,
     },
 }
 

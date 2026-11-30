@@ -4,11 +4,20 @@
 
 pub mod closure;
 mod physical;
+pub mod receipt;
+
 use build_model::behavior_exclusions::{
     PublishedBehaviorExclusion, PublishedBehaviorExclusionKind,
 };
+pub use closure::VerifiedComponentBoundaryExclusion;
 use diagnostics::Diagnostic;
+pub use receipt::{
+    BEHAVIOR_EXCLUSION_SCHEMA_V1, BehaviorExclusionReceipt, BehaviorExclusionVerificationInputs,
+    CanonicalBehaviorExclusionSet, verify_behavior_exclusions, verify_replacement_under_envelope,
+    verify_saved_publication_exclusions,
+};
 use semantic_vocabulary::{CrashCause, ServiceId, TerminalAuthorityClass};
+pub use terminal_authority_receipts::TerminalAuthorityClosureReviewReceipt;
 use terminal_psi::TerminalModule;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -45,12 +54,25 @@ impl BehaviorExclusion {
 pub struct BehaviorExclusions {
     crash_causes: Vec<CrashCause>,
     services: Vec<ServiceId>,
+    /// Canonical service identities authenticated in a consumer or envelope
+    /// that have zero declarations in this module's service namespace.
+    absent_service_identities: Vec<String>,
     physical_authority_classes: Vec<TerminalAuthorityClass>,
 }
 
 impl BehaviorExclusions {
     pub(crate) fn from_selections(selections: impl IntoIterator<Item = BehaviorExclusion>) -> Self {
-        let mut exclusions = Self::default();
+        Self::from_selections_and_absent_services(selections, Vec::new())
+    }
+
+    pub(crate) fn from_selections_and_absent_services(
+        selections: impl IntoIterator<Item = BehaviorExclusion>,
+        absent_service_identities: Vec<String>,
+    ) -> Self {
+        let mut exclusions = Self {
+            absent_service_identities,
+            ..Self::default()
+        };
         for selection in selections {
             match selection {
                 BehaviorExclusion::CrashCause(cause) => exclusions.crash_causes.push(cause),
@@ -67,6 +89,8 @@ impl BehaviorExclusions {
     pub fn union(&mut self, other: &Self) {
         self.crash_causes.extend_from_slice(&other.crash_causes);
         self.services.extend_from_slice(&other.services);
+        self.absent_service_identities
+            .extend(other.absent_service_identities.iter().cloned());
         self.physical_authority_classes
             .extend_from_slice(&other.physical_authority_classes);
         self.sort_and_deduplicate();
@@ -75,6 +99,7 @@ impl BehaviorExclusions {
     pub fn is_empty(&self) -> bool {
         self.crash_causes.is_empty()
             && self.services.is_empty()
+            && self.absent_service_identities.is_empty()
             && self.physical_authority_classes.is_empty()
     }
 
@@ -98,8 +123,61 @@ impl BehaviorExclusions {
         &self.services
     }
 
-    pub(crate) fn physical_authority_classes(&self) -> &[TerminalAuthorityClass] {
+    pub fn absent_service_identities(&self) -> &[String] {
+        &self.absent_service_identities
+    }
+
+    pub fn physical_authority_classes(&self) -> &[TerminalAuthorityClass] {
         &self.physical_authority_classes
+    }
+
+    /// Project this consumer's authenticated exclusions onto an independent
+    /// supplier module: crash causes and physical classes always apply; each
+    /// consumer service exclusion matches by canonical hermetic identity in
+    /// `supplier_module`, and a service absent from `supplier_module` is kept
+    /// only when it has zero declarations there (ambiguous declarations reject).
+    pub fn project_to_supplier(
+        &self,
+        consumer_module: &TerminalModule,
+        supplier_module: &TerminalModule,
+    ) -> Result<Vec<PublishedBehaviorExclusion>, Vec<Diagnostic>> {
+        let canonical =
+            CanonicalBehaviorExclusionSet::from_behavior_exclusions(self, consumer_module)?;
+        let mut projected = Vec::new();
+        for &cause in canonical.crash_causes() {
+            projected.push(PublishedBehaviorExclusion {
+                kind: PublishedBehaviorExclusionKind::CrashCause(cause),
+                source_span: Default::default(),
+            });
+        }
+        for &class in canonical.physical_authority_classes() {
+            projected.push(PublishedBehaviorExclusion {
+                kind: PublishedBehaviorExclusionKind::PhysicalAuthorityClass(class),
+                source_span: Default::default(),
+            });
+        }
+        for identity in canonical.service_identities() {
+            let mut matches = supplier_module
+                .interfaces
+                .services
+                .iter()
+                .filter(|service| {
+                    supplier_module.identities.text(service.identity) == Some(identity)
+                });
+            match (matches.next(), matches.next()) {
+                (Some(_), None) => projected.push(PublishedBehaviorExclusion {
+                    kind: PublishedBehaviorExclusionKind::Service(identity.clone()),
+                    source_span: Default::default(),
+                }),
+                (Some(_), Some(_)) => {
+                    return Err(vec![Diagnostic::error(format!(
+                        "excluded service `{identity}` has ambiguous declarations in the supplier Psi artifact"
+                    ))]);
+                }
+                (None, _) => {}
+            }
+        }
+        Ok(projected)
     }
 
     fn sort_and_deduplicate(&mut self) {
@@ -107,6 +185,8 @@ impl BehaviorExclusions {
         self.crash_causes.dedup();
         self.services.sort_unstable();
         self.services.dedup();
+        self.absent_service_identities.sort_unstable();
+        self.absent_service_identities.dedup();
         self.physical_authority_classes.sort_unstable();
         self.physical_authority_classes.dedup();
     }

@@ -11,8 +11,8 @@
 */
 
 use abstract_operations::AbstractOperationPlan;
-use psi_target_layouts::TerminalTargetContext;
 use psi_scalar_applications::AdmittedScalarApplications;
+use psi_target_layouts::TerminalTargetContext;
 
 pub mod borrowed_storage;
 mod emission_admission;
@@ -278,6 +278,44 @@ impl VerifiedPsiOptimizationInput {
         self.selected_provider_requirement_identities = identities;
         self.selected_provider_closure = Some(selected_provider_closure);
         Ok(())
+    }
+
+    pub fn verify_behavior_exclusions(
+        &self,
+        artifact: &terminal_codec::CanonicalTerminalArtifact,
+        exclusions: &native_behavior_exclusions::BehaviorExclusions,
+        providers: &build_providers::selections::SelectedProviderPlanFacts,
+        closure_review: &native_behavior_exclusions::TerminalAuthorityClosureReviewReceipt,
+        profile: target::TargetProfile,
+        verified_components: &[native_behavior_exclusions::VerifiedComponentBoundaryExclusion<
+            '_,
+        >],
+    ) -> Result<native_behavior_exclusions::BehaviorExclusionReceipt, Vec<diagnostics::Diagnostic>>
+    {
+        let machines = match self.native_execution_scope.as_deref() {
+            Some(scope) => {
+                if scope.selected_provider_closure() != *providers.identity_digest().as_bytes()
+                    || scope.reach().target_context().target() != profile.target_name()
+                {
+                    return Err(vec![diagnostics::Diagnostic::error(
+                        "behavior exclusions belong to another target or selected provider closure",
+                    )]);
+                }
+                Some(scope.reach().machines())
+            }
+            None => None,
+        };
+        let inputs = native_behavior_exclusions::BehaviorExclusionVerificationInputs {
+            artifact,
+            entry: self.plan.entry,
+            selected_machines: machines,
+            providers,
+            closure_review,
+            profile,
+            verified_components,
+            realization_identity: None,
+        };
+        native_behavior_exclusions::verify_behavior_exclusions(&inputs, exclusions)
     }
 
     pub fn validate_behavior_exclusions(

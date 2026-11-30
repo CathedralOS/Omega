@@ -153,6 +153,7 @@ pub struct PlannedNativeProgram<'contract> {
     pub providers: provider_admission::AdmittedNativeProviders<'contract>,
     pub boundary_application_coverage:
         Option<boundary_applications::TerminalBoundaryApplicationCoverage>,
+    pub behavior_exclusion_receipt: native_behavior_exclusions::BehaviorExclusionReceipt,
 }
 
 pub fn plan_program<'contract>(
@@ -187,6 +188,7 @@ pub fn plan_program<'contract>(
         bodies,
         providers: admitted.providers,
         boundary_application_coverage: admitted.boundary_application_coverage,
+        behavior_exclusion_receipt: admitted.behavior_exclusion_receipt,
     })
 }
 

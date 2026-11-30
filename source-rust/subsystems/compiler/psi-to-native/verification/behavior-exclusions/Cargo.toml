@@ -12,6 +12,9 @@ build-providers = { path = "../../../build/providers" }
 build-model = { path = "../../../build/model" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
+target = { path = "../../targets/target" }
 terminal-authority-receipts = { path = "../provider-admission/authority" }
+terminal-codec = { path = "../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../psi" }
 terminal-semantics = { path = "../../../psi/semantics" }
+wire = { path = "../../../../../foundation/wire" }

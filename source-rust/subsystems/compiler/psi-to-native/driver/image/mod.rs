@@ -31,11 +31,13 @@ pub(super) fn prepare_program_image(
         bodies,
         providers,
         boundary_application_coverage,
+        behavior_exclusion_receipt,
     } = self::plan_callables::plan_program(admitted, planning, observation)?;
     let image_providers = native_artifact::NativeImageProviders::from_admission(
         providers,
         planning.admission.providers.selected_provider_plans,
-    )?;
+    )?
+    .with_behavior_exclusion_receipt(behavior_exclusion_receipt);
     let emitted = emit_realization_object(
         bodies,
         entry_settlement.as_ref(),

@@ -470,6 +470,7 @@ fn check_callback_publication(retain_body_source: bool) {
         private_entry_ram: &[],
         boundary_application_coverage: Some(&coverage),
         behavior_exclusions: &exclusions,
+        verified_component_exclusions: &[],
         isolated_execution_grant: None,
         providers: ProviderAdmissionRequest {
             engine: provider_admission::ExecutionEngine::Native,
