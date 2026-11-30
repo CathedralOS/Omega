@@ -1,3 +1,4 @@
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
@@ -9,28 +10,27 @@ use {system}/console.omg;
 // Expected exit: 0.
 // Expected output contains: 081
 
-domain [u8]::Utf8
+domain [u8; 3]::Ascii
 requires
-    valid_utf8(self);
-domain [u8; 3]::Utf8
-requires
-    valid_utf8(self);
-data Main {
-    out: [u8; 3] in Utf8;
+    |bytes|::ascii_only(@self[..]);
+data Main
+requires self.p <= 3
+{
+    out: [u8; 3] in Ascii;
     k: u32 in Wrapping;
     sq: u32 in Wrapping;
     place: u32 in Wrapping;
     d: u32 in Wrapping;
     ch: u32 in Wrapping;
-    byte: u8 in Wrapping;
+    byte: u8;
     p: u64;
     pause: [u8; 256];
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("print_squares: the squares 1..9 printed as 3-digit decimal text");
-    main.out = "XXX";
-    main.k = 1;
+    main.out = "XXX" as +Ascii;
+    main.k = 1 as +Wrapping;
     transition { _ -> block outer(main) }
 
     machine outer(main: @mutable Main) {
@@ -38,7 +38,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine compute_sq(main: @mutable Main) {
         main.sq = main.k * main.k;
-        main.place = 100;
+        main.place = 100 as +Wrapping;
         main.p = 0;
         transition { _ -> block itoa_loop(main) }
     }
@@ -57,14 +57,20 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine digit_write(main: @mutable Main) {
         main.ch = main.d + 48;
-        main.byte = |numeric_conversion|::narrow_u32_to_u8_wrapping(main.ch as u32) as u8 +Wrapping;
-        main.out[main.p] = main.byte as u8;
+        main.byte = |numeric_conversion|::narrow_u32_to_u8_wrapping(main.ch as -Wrapping);
+        transition main.byte < 0x80 && main.p < 3 {
+            true -> block digit_store(main),
+            _ -> block bad(main)
+        }
+    }
+    machine digit_store(main: @mutable Main) {
+        (@mutable main.out as -Ascii)[main.p] = main.byte;
         main.place = main.place / 10;
         main.p = main.p + 1;
         transition { _ -> block itoa_loop(main) }
     }
     machine print_row(main: @mutable Main) {
-        |console|::Console::write_line(main.out);
+        |console|::Console::write_line((@main.out as -Ascii)[..]);
         main.k = main.k + 1;
         transition { _ -> block outer(main) }
     }
@@ -74,6 +80,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("[press Enter to close]");
         _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
+    }
+    machine bad(main: @mutable Main) {
+        |console|::Console::write_line("FAIL: a computed digit char left ASCII (exit 1)");
+        |console|::Console::write_line("[press Enter to close]");
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        |process_exit|::ProcessExit::exit_process(1);
     }
 }
 

@@ -13,14 +13,11 @@ use {system}/console.omg;
 // Expected exit: 0.
 // Expected output contains: 81
 
-domain [u8]::Utf8
+domain [u8; 28]::Ascii
 requires
-    |byte_observation|::valid_utf8(@self[..]);
-domain [u8; 28]::Utf8
-requires
-    |byte_observation|::valid_utf8(@self[..]);
+    |byte_observation|::ascii_only(@self[..]);
 data Main {
-    line: [u8; 28] in Utf8;
+    line: [u8; 28] in Ascii;
     i: i32 in Wrapping;   // row factor 1..9
     j: i32 in Wrapping;   // column factor 1..9
     k: i32 in Wrapping;   // clear index
@@ -36,7 +33,7 @@ data Main {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("multiplication_table: the 9x9 times table, space-padded numeric text");
-    main.line = "                            " as +Utf8;
+    main.line = "                            " as +Ascii;
     main.i = 1 as +Wrapping;
     transition { _ -> block row_loop(main) }
 
@@ -52,7 +49,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition main.k >= 0 && main.k < 28 { true -> block clear_cell(main), _ -> block col_init(main) }
     }
     machine clear_cell(main: @mutable Main) {
-        (@mutable main.line as -Utf8)[main.k as -Wrapping] = 32; // ' '
+        (@mutable main.line as -Ascii)[main.k as -Wrapping] = 32; // ' '
         main.k = main.k + 1;
         transition { _ -> block clear(main) }
     }
@@ -81,19 +78,25 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine cell_write(main: @mutable Main) {
         main.o0 = (main.j - 1) * 3;
         main.o1 = main.o0 + 1;
-        transition main.o0 >= 0 && main.o0 < 28 && main.o1 >= 0 && main.o1 < 28 {
-            true -> block cell_store(main),
+        transition main.o0 >= 0 && main.o0 < 28 && main.o1 >= 0 && main.o1 < 28 && main.tc < 0x80 && main.oc < 0x80 {
+            true -> block cell_store_tens(main),
             _ -> block bad(main)
         }
     }
-    machine cell_store(main: @mutable Main) {
-        (@mutable main.line as -Utf8)[main.o0 as -Wrapping] = main.tc;
-        (@mutable main.line as -Utf8)[main.o1 as -Wrapping] = main.oc;
+    machine cell_store_tens(main: @mutable Main) {
+        (@mutable main.line as -Ascii)[main.o0 as -Wrapping] = main.tc;
+        transition main.o1 >= 0 && main.o1 < 28 && main.oc < 0x80 {
+            true -> block cell_store_ones(main),
+            _ -> block bad(main)
+        }
+    }
+    machine cell_store_ones(main: @mutable Main) {
+        (@mutable main.line as -Ascii)[main.o1 as -Wrapping] = main.oc;
         main.j = main.j + 1;
         transition { _ -> block col_loop(main) }
     }
     machine emit_row(main: @mutable Main) {
-        |console|::Console::write_line((@main.line as -Utf8)[..]);
+        |console|::Console::write_line((@main.line as -Ascii)[..]);
         main.i = main.i + 1;
         transition { _ -> block row_loop(main) }
     }
