@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub use diagnostics::ParseRefusalKind;
 pub use errors::parse_error::ParseError;
 
 use crate::declarations::items::{ParsedDeclaration, parse_item};

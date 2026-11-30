@@ -98,7 +98,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                 continue;
             }
             if input.at_retired_ranking_block() {
-                return Err(input.error_here(
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
                     "the `terminates { decreases ...; }` block form is retired (decision 23): \
                  attach the ranking witness to the guarantee as `terminates by \
                  <subjects> [-> View] [in <range>]`",
@@ -109,7 +110,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
         }
 
         if input.at_contextual("decreases") {
-            return Err(input.error_here(
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
                 "a standalone `decreases` clause is retired (decision 23): \
                  attach the ranking witness to the guarantee as `terminates by \
                  <subjects> [-> View] [in <range>]`",
@@ -117,7 +119,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
         }
 
         if input.at_contextual("increases") {
-            return Err(input.error_here(
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
                 "a standalone `increases` clause is retired (decision 23): \
                  select a bounded ranking view with `terminates by \
                  <subject> -> Nat::IncreasingTo(<bound>)`",
@@ -125,7 +128,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
         }
 
         if input.at_contextual("effects") {
-            return Err(input.error_here(
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
                 "the `effects` reach clause is retired; write `reaches <Service> + ...`",
             ));
         }
@@ -152,7 +156,10 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
         if input.at_contextual("suspends") {
             if !suspends_keyword_source_spans.is_empty() {
-                return Err(input.error_here("duplicate `suspends` operational clause"));
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidClause,
+                    "duplicate `suspends` operational clause",
+                ));
             }
             suspends_keyword_source_spans.push(input.current_source_span());
             let after_keyword = input.take_contextual("suspends")?;
@@ -162,7 +169,10 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
         if input.at_contextual("blocks") {
             if !blocks_keyword_source_spans.is_empty() {
-                return Err(input.error_here("duplicate `blocks` operational clause"));
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidClause,
+                    "duplicate `blocks` operational clause",
+                ));
             }
             blocks_keyword_source_spans.push(input.current_source_span());
             let after_keyword = input.take_contextual("blocks")?;
@@ -193,9 +203,10 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                 continue;
             };
             if crashes_none_declared {
-                return Err(
-                    input.error_here("a `crashes Cause` route cannot follow `crashes none`")
-                );
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidClause,
+                    "a `crashes Cause` route cannot follow `crashes none`",
+                ));
             }
             let (facts, rest) =
                 crate::contracts::facts::parse_proof_facts_until_with_machine_semicolon(

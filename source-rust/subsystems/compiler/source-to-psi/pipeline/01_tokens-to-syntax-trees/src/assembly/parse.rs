@@ -64,10 +64,17 @@ pub(crate) fn parse_asm_block_statement_handles<'tokens, 'source>(
             input = rest;
         }
         if instructions.is_empty() && adjacent.is_none() {
-            return Err(input.error_here("an asm block must contain at least one instruction"));
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::InvalidAssembly,
+                "an asm block must contain at least one instruction",
+            ));
         }
-        let block_index = u32::try_from(blocks.len())
-            .map_err(|_| input.error_here("assembly block count exceeds u32"))?;
+        let block_index = u32::try_from(blocks.len()).map_err(|_| {
+            input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::InvalidAssembly,
+                "assembly block count exceeds u32",
+            )
+        })?;
         blocks.push(AuthoredAssemblyBlock {
             parent: None,
             adjacent,
@@ -170,8 +177,12 @@ fn parse_machine_block<'tokens, 'source>(
     contract: ParsedAsmContract,
 ) -> Result<Input<'tokens, 'source>, crate::errors::parse_error::ParseError> {
     let mut input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-    let index = u32::try_from(blocks.len())
-        .map_err(|_| input.error_here("assembly block count exceeds u32"))?;
+    let index = u32::try_from(blocks.len()).map_err(|_| {
+        input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::InvalidAssembly,
+            "assembly block count exceeds u32",
+        )
+    })?;
     let mut instructions = Vec::new();
     let mut adjacent = None;
     while !input.at_punctuation(PunctuationKind::RightBrace) && !input.at_contextual("asm") {
@@ -185,12 +196,14 @@ fn parse_machine_block<'tokens, 'source>(
             break;
         }
         if input.at_keyword(KeywordKind::Machine) {
-            return Err(
-                input.error_here("a local assembly block must be declared with `asm machine`")
-            );
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::InvalidAssembly,
+                "a local assembly block must be declared with `asm machine`",
+            ));
         }
         if assembly_label_starts(input) {
-            return Err(input.error_here(
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::InvalidAssembly,
                 "declare an assembly block with `asm machine` and transfer to it explicitly",
             ));
         }
@@ -266,7 +279,10 @@ fn parse_instruction<'tokens, 'source>(
     if input.at_punctuation(PunctuationKind::Semicolon) {
         input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
     } else if !input.at_punctuation(PunctuationKind::RightBrace) {
-        return Err(input.error_here("multiple asm instructions must be separated by `;`"));
+        return Err(input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::InvalidAssembly,
+            "multiple asm instructions must be separated by `;`",
+        ));
     }
     Ok((instruction, input))
 }
@@ -330,7 +346,10 @@ fn parse_asm_contract<'tokens, 'source>(
             ]));
         }
         if contract.clobbers.is_some() {
-            return Err(input.error_here("an asm block may declare `clobbers` only once"));
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::InvalidAssembly,
+                "an asm block may declare `clobbers` only once",
+            ));
         }
         input = input.take_contextual("clobbers")?;
         let clobber_list_site = input;
@@ -352,7 +371,8 @@ fn parse_asm_contract<'tokens, 'source>(
                 }
             }
             if declared.is_empty() {
-                return Err(clobber_list_site.error_here(
+                return Err(clobber_list_site.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidAssembly,
                     "an empty asm clobber contract must be explicit: spell `clobbers none`",
                 ));
             }

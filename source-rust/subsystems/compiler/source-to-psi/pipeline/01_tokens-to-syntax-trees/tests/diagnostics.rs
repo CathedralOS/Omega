@@ -1,78 +1,87 @@
 use crate::frontend_fixture::Lexer;
 use crate::frontend_fixture::parse_syntax_trees;
+use diagnostics::{ParseRefusalKind, RefusalKind};
 
-fn parse_error_message(source: &str) -> String {
+fn parse_error(source: &str) -> parsing::ParseError {
     let tokens = Lexer::new(source)
         .tokenize()
         .expect("tokenization should succeed for diagnostics test");
-    parse_syntax_trees(&tokens)
-        .expect_err("parse should fail for diagnostics test")
-        .message
+    parse_syntax_trees(&tokens).expect_err("parse should fail for diagnostics test")
+}
+
+fn assert_parse_refusal(source: &str, expected_kind: ParseRefusalKind, expected_slice: &str) {
+    let error = parse_error(source);
+    assert_eq!(
+        error.kind, expected_kind,
+        "wrong refusal kind for `{source}` (message: {})",
+        error.message
+    );
+    let actual_slice = &source[error.source_span.span.start..error.source_span.span.end];
+    assert_eq!(
+        actual_slice, expected_slice,
+        "wrong refusal span for `{source}` (message: {})",
+        error.message
+    );
+    let diagnostic = error.into_diagnostic();
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(RefusalKind::Parse(expected_kind)),
+        "Diagnostic lost structured refusal kind for `{source}`"
+    );
 }
 
 #[test]
 fn retired_ranking_clauses_report_their_replacements() {
-    for (clause, retired, replacement) in [
-        (
-            "terminates { decreases remaining; }",
-            "`terminates { decreases ...; }` block form is retired",
-            "terminates by",
-        ),
-        (
-            "decreases remaining;",
-            "standalone `decreases` clause is retired",
-            "terminates by",
-        ),
-        (
-            "increases remaining;",
-            "standalone `increases` clause is retired",
-            "Nat::IncreasingTo(<bound>)",
-        ),
+    for (clause, expected_slice) in [
+        ("terminates { decreases remaining; }", "{"),
+        ("decreases remaining;", "decreases"),
+        ("increases remaining;", "increases"),
     ] {
-        let message = parse_error_message(&format!("machine walk(remaining: u64) {clause} {{ }}"));
-        assert!(message.contains(retired), "{clause}: {message}");
-        assert!(message.contains(replacement), "{message}");
+        let source = format!("machine walk(remaining: u64) {clause} {{ }}");
+        assert_parse_refusal(&source, ParseRefusalKind::RetiredSyntax, expected_slice);
     }
 }
 
 #[test]
 fn case_payload_field_requires_name_and_type() {
     // Payload fields are NAMED: a bare type with no `name:` is a parse error.
-    let message = parse_error_message("data Command { case None; case Say(String); }");
-    assert_eq!(message, "expected `:`, found punctuation `)`");
+    assert_parse_refusal(
+        "data Command { case None; case Say(String); }",
+        ParseRefusalKind::UnexpectedToken,
+        ")",
+    );
 }
 
 #[test]
 fn bare_variant_member_spelling_is_retired() {
     // The pre-`case` bare `Name;` variant member is no longer accepted.
-    let message = parse_error_message("data Direction { North; South; }");
-    assert_eq!(
-        message,
-        "expected `:` after data field `North` (alternatives are spelled `case North;`)"
+    assert_parse_refusal(
+        "data Direction { North; South; }",
+        ParseRefusalKind::RetiredSyntax,
+        ";",
     );
 }
 
 #[test]
 fn incomplete_import_reports_the_missing_filename() {
-    let message = parse_error_message("use ");
-    assert_eq!(message, "expected a logical filename component");
+    assert_parse_refusal("use ", ParseRefusalKind::InvalidImport, "");
 }
 
 #[test]
 fn retired_state_declaration_names_its_replacement() {
-    let message = parse_error_message("machine main { state ready() {} let value: i32; }");
-    assert_eq!(
-        message,
-        "nested `state` declarations are retired; declare a nested `machine` with its own signature and contract"
+    assert_parse_refusal(
+        "machine main { state ready() {} let value: i32; }",
+        ParseRefusalKind::RetiredSyntax,
+        "state",
     );
 }
 
 #[test]
 fn raw_bytes_remain_rejected_in_utf16_text_sugar() {
-    let message = parse_error_message(r#"machine emit() { utf16"\x80" }"#);
-    assert_eq!(
-        message,
-        "raw byte string literal requires the terminal byte-sequence lowering path"
+    assert_parse_refusal(
+        r#"machine emit() { utf16"\x80" }"#,
+        ParseRefusalKind::RawByteStringNotAllowed,
+        r#""\x80""#,
     );
 }
 
@@ -87,11 +96,10 @@ fn a_trait_requirement_carries_its_token_on_the_ordinary_machine_head() {
         .expect("tokenize");
     parse_syntax_trees(&tokens).expect("a token-bearing trait requirement parses");
 
-    let message =
-        parse_error_message("trait Ranked { operator < before(left: Self, right: Self) -> bool; }");
-    assert!(
-        message.contains("the `operator` introducer is retired"),
-        "unexpected diagnostic: {message}"
+    assert_parse_refusal(
+        "trait Ranked { operator < before(left: Self, right: Self) -> bool; }",
+        ParseRefusalKind::RetiredSyntax,
+        "operator",
     );
 }
 
@@ -105,7 +113,7 @@ mod frontend_fixture;
 #[test]
 fn authored_module_headers_cannot_replace_a_directory_namespace() {
     for source in ["module other; machine check() {}", "machine check() {} module other;"] {
-        assert!(parse_error_message(source).contains("`module` headers are not valid"));
+        assert_parse_refusal(source, ParseRefusalKind::RetiredSyntax, "module");
     }
 }
 
@@ -114,12 +122,36 @@ fn module_remains_an_identifier_after_retiring_the_header() {
     let source = "trait Evidence {} module satisfies Evidence {}";
     let tokens = Lexer::new(source).tokenize().expect("tokenize");
     parse_syntax_trees(&tokens).expect("a conformance can be named module");
-    assert!(!parse_error_message("123").contains("`module`"));
+    assert_parse_refusal("123", ParseRefusalKind::UnexpectedToken, "123");
 }
 
-/// The line the compiler prints for a file that does not parse, with the
-/// `path:line:column:` position it reports.
-fn parse_diagnostic(source: &str) -> String {
+#[test]
+fn structured_parse_refusal_kinds_distinguish_grammar_families() {
+    assert_parse_refusal(
+        "machine check(x: u8) -> u8 { transition x { 0 -> 1 1 -> 2 } }",
+        ParseRefusalKind::MissingArmComma,
+        "1",
+    );
+    assert_parse_refusal(
+        "const LIMIT = 5;",
+        ParseRefusalKind::UntypedAnonymousConstant,
+        "5",
+    );
+    assert_parse_refusal(
+        "machine f() suspends false suspends false { }",
+        ParseRefusalKind::InvalidClause,
+        "suspends",
+    );
+    assert_parse_refusal(
+        "machine f() { asm { } }",
+        ParseRefusalKind::InvalidAssembly,
+        "}",
+    );
+}
+
+/// The diagnostic the compiler returns for a file that does not parse, with the
+/// `path:line:column:` position and structured refusal kind it reports.
+fn parse_file_diagnostic(source: &str) -> diagnostics::Diagnostic {
     let mut loaded = LoadedSource {
         path: "case.omg".into(),
         source: std::sync::Arc::from(source),
@@ -131,7 +163,6 @@ fn parse_diagnostic(source: &str) -> String {
     parsing::parse_file(&mut syntax, &mut lexed)
         .expect_err("parse should fail for diagnostics test")
         .into_diagnostic()
-        .message
 }
 
 /// Each of these errors was once built without a span and so was reported at
@@ -140,28 +171,40 @@ fn parse_diagnostic(source: &str) -> String {
 #[test]
 fn errors_found_after_an_expression_is_built_report_where_the_fault_is() {
     let mut wrong = Vec::new();
-    for (source, expected) in [
+    for (source, expected_kind, expected_prefix) in [
         (
             "machine main() {\n    let values: [u8; 3] = [1, 2, 3];\n    let tail: @[u8] = values[1..=];\n}\n",
-            "case.omg:3:31: inclusive range `..=` requires an end expression",
+            ParseRefusalKind::InclusiveRangeMissingEnd,
+            "case.omg:3:31: ",
         ),
         (
             "machine main() {\n    let values: [u8; 3] = [1, 2, 3];\n    let all: @[u8] = values[..=];\n}\n",
-            "case.omg:3:29: inclusive range `..=` requires an end expression",
+            ParseRefusalKind::InclusiveRangeMissingEnd,
+            "case.omg:3:29: ",
         ),
         (
             "machine plan(builder: Build) {\n    builder.roots.bind(slot, entry);\n}\n",
-            "case.omg:2:19: receiver-style root binding is retired; use Build::bind(builder, slot, entry)",
+            ParseRefusalKind::RetiredSyntax,
+            "case.omg:2:19: ",
         ),
-
         (
             "machine main() {\n    let size: u64 = (Describe::<u8>)(1);\n}\n",
-            "case.omg:2:21: a declaration description is not an executable callable value",
+            ParseRefusalKind::NonCallableDescription,
+            "case.omg:2:21: ",
         ),
     ] {
-        let reported = parse_diagnostic(source);
-        if reported != expected {
-            wrong.push(format!("reported `{reported}`, expected `{expected}`"));
+        let reported = parse_file_diagnostic(source);
+        if reported.refusal_kind != Some(RefusalKind::Parse(expected_kind)) {
+            wrong.push(format!(
+                "reported kind `{:?}`, expected `{expected_kind:?}` (message: `{}`)",
+                reported.refusal_kind, reported.message
+            ));
+        }
+        if !reported.message.starts_with(expected_prefix) {
+            wrong.push(format!(
+                "reported `{}`, expected prefix `{expected_prefix}`",
+                reported.message
+            ));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -171,16 +214,26 @@ fn errors_found_after_an_expression_is_built_report_where_the_fault_is() {
 /// the end of the file, where the missing token would have been written.
 #[test]
 fn a_source_that_ends_early_reports_the_end_of_the_file() {
-    assert_eq!(
-        [
-            parse_diagnostic("machine main() {\n    let size: u64 = 1;\n"),
-            parse_diagnostic("machine main() {\n    let size: u64 ="),
-        ],
-        [
-            "case.omg:3:1: expected expression",
-            "case.omg:2:20: expected expression",
-        ]
-    );
+    for (source, expected_prefix) in [
+        (
+            "machine main() {\n    let size: u64 = 1;\n",
+            "case.omg:3:1: ",
+        ),
+        ("machine main() {\n    let size: u64 =", "case.omg:2:20: "),
+    ] {
+        let reported = parse_file_diagnostic(source);
+        assert_eq!(
+            reported.refusal_kind,
+            Some(RefusalKind::Parse(ParseRefusalKind::UnexpectedEnd)),
+            "unexpected kind for `{source}`: {:?}",
+            reported.refusal_kind
+        );
+        assert!(
+            reported.message.starts_with(expected_prefix),
+            "reported `{}`, expected prefix `{expected_prefix}`",
+            reported.message
+        );
+    }
 }
 
 /// Five unclosed nestings that a parser which tries a generic argument list

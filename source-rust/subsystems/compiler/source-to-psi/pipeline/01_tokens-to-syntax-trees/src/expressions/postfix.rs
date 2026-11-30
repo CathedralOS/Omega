@@ -339,7 +339,8 @@ pub(crate) fn build_call_expression_handle(
             application: path_application,
         } => {
             if path_application.is_some() {
-                return Err(ParseError::at_source_span(
+                return Err(ParseError::with_kind(
+                    diagnostics::ParseRefusalKind::NonCallableDescription,
                     "a declaration description is not an executable callable value",
                     source,
                 ));
