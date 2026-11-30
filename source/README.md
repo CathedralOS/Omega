@@ -6,9 +6,15 @@ It also ships the language libraries that Omega programs import.
 
 | Directory | Responsibility |
 | --- | --- |
-| [compiler](compiler) | Ground-up Omega compiler (lexer, indexer, monomorphizer, DAG-CFG lowerer, lowered-form checker, and x86-64 Win64/SysV64 PE32+/ELF64 emitters). |
+| [application/omega](application/omega) | Hosted `omega` CLI application and driver wiring the Omega compiler subsystems. |
 | [application/ocreq](application/ocreq) | Read a sealed compiler request from stdin and publish its outcome on stdout. |
 | [application/construction](application/construction) | Read a closed set of source files and ask the compiler to emit an Alpha tape. |
+| [subsystems/source](subsystems/source) | Source lexer and lexical tests (`omega_source`). |
+| [subsystems/compiler/foundation](subsystems/compiler/foundation) | Shared compiler arenas and flat IR representations (`compiler_foundation`). |
+| [subsystems/compiler/source-to-psi](subsystems/compiler/source-to-psi) | Indexer, monomorphizer, DAG-CFG lowerer, and lowered-form checker (`compiler_source_to_psi`). |
+| [subsystems/compiler/psi-to-native](subsystems/compiler/psi-to-native) | x86-64 and ARM64 code emitters and PE32+/ELF64/Mach-O64 object/image writers (`compiler_psi_to_native`). |
+| [subsystems/interpreter](subsystems/interpreter) | Psi wire encoder and interpreter support (`omega_interpreter`). |
+| [subsystems/package-manager](subsystems/package-manager) | Package manager subsystem placeholder mirroring `source-rust/subsystems/package-manager/` (M19). |
 | [subsystems/compiler/request](subsystems/compiler/request) | Decode request bytes and construct outcomes independently of console I/O. |
 | [subsystems/compiler/driver](subsystems/compiler/driver) | Run the frontend and hand its lowered program to the Alpha backend. |
 | [subsystems/compiler/source_to_psi](subsystems/compiler/source_to_psi) | Own the source representations and the stages that parse, resolve, check and lower a program. |

@@ -1,0 +1,822 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+This file implements MARK III's AArch64 native instruction emitter
+(`pass4_emit/emit_arm64.omg`) supporting both AAPCS64 (`ABI_AAPCS64 = 3` for
+`linux_arm64` and `macos_arm64`) and Windows ARM64 (`ABI_WIN_ARM64 = 4`, which
+strictly reserves `x18` as the TEB pointer).
+
+Every instruction encoder packs a single fixed-width 32-bit little-endian
+AArch64 instruction word using `u32 in Wrapping` so bit-packing never generates
+spurious overflow obligations. Scratch registers are strictly `x9`, `x10`,
+`x11`, `x12` — never `x18`, never `x29` (FP), and never `x30` (LR).
+
+Frame addressing uses positive scaled offsets from `SP`:
+  - `Place[p]` (1..=place_count) at `[sp + (p - 1) * 8]`
+  - `Val[v]`   (1..=val_count)   at `[sp + (place_count + v - 1) * 8]`
+with `frame_bytes` rounded up to a 16-byte multiple so `SP` stays 16-byte
+aligned at every `bl`/`blr` call site.
+*/
+
+/*
+Scope Boundary
+
+Owns ONLY AArch64 32-bit instruction encoders, `emit_arm64_append`,
+`emit_arm64`, and `patch_arm64_fixups` operating on `OutputBuffer`. Container
+headers (ELF64, Mach-O, PE32+) live in sibling files under `pass4_emit/`.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_source_to_psi}/check.omg as chk;
+use emit.omg as emit;
+
+// --- ABI & Fixup Constants ---
+
+public const ABI_AAPCS64: u8   = 3;
+public const ABI_WIN_ARM64: u8 = 4;
+
+public const FIXUP_A64_B26: u8  = 4; // Intra-machine `b` to BlockId (simm26 bits 0..26)
+public const FIXUP_A64_BL26: u8 = 5; // Inter-machine `bl` to DeclId (simm26 bits 0..26)
+public const FIXUP_A64_B19: u8  = 6; // Intra-machine `b.cond`/`cbz`/`cbnz` to BlockId (simm19 bits 5..24)
+
+// --- AArch64 Condition Codes ---
+
+public const COND_EQ: u32 = 0;
+public const COND_NE: u32 = 1;
+public const COND_LO: u32 = 3;  // Unsigned <
+public const COND_LS: u32 = 9;  // Unsigned <=
+public const COND_LT: u32 = 11; // Signed <
+public const COND_LE: u32 = 13; // Signed <=
+
+// --- Register Numbers (x18 strictly forbidden!) ---
+
+public const REG_X0: u32  = 0;
+public const REG_X8: u32  = 8;
+public const REG_X9: u32  = 9;
+public const REG_X10: u32 = 10;
+public const REG_X11: u32 = 11;
+public const REG_X12: u32 = 12;
+public const REG_X16: u32 = 16;
+public const REG_FP: u32  = 29;
+public const REG_LR: u32  = 30;
+public const REG_SP: u32  = 31;
+
+// --- Exact 32-bit AArch64 Instruction Encoders (`u32 in Wrapping`) ---
+
+public machine enc_add_reg(rd: u32, rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 2332033024u32 as +Wrapping; // 0x8B000000
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_add_imm(rd: u32, rn: u32, imm12: u32) -> u32 {
+    let base: u32 in Wrapping = 2432696320u32 as +Wrapping; // 0x91000000
+    let w: u32 in Wrapping = base | (((imm12 & 4095) << 10) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_sub_reg(rd: u32, rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 3405774848u32 as +Wrapping; // 0xCB000000
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_sub_imm(rd: u32, rn: u32, imm12: u32) -> u32 {
+    let base: u32 in Wrapping = 3506438144u32 as +Wrapping; // 0xD1000000
+    let w: u32 in Wrapping = base | (((imm12 & 4095) << 10) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_mul(rd: u32, rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 2600500224u32 as +Wrapping; // 0x9B007C00
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_msub(rd: u32, rn: u32, rm: u32, ra: u32) -> u32 {
+    let base: u32 in Wrapping = 2600501248u32 as +Wrapping; // 0x9B008000
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((ra & 31) << 10) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_sdiv(rd: u32, rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 2596277248u32 as +Wrapping; // 0x9AC00C00
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_udiv(rd: u32, rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 2596276224u32 as +Wrapping; // 0x9AC00800
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_and(rd: u32, rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 2315255808u32 as +Wrapping; // 0x8A000000
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_orr(rd: u32, rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 2852126720u32 as +Wrapping; // 0xAA000000
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_eor(rd: u32, rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 3388997632u32 as +Wrapping; // 0xCA000000
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_lsl(rd: u32, rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 2596282368u32 as +Wrapping; // 0x9AC02000
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_lsr(rd: u32, rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 2596283392u32 as +Wrapping; // 0x9AC02400
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_asr(rd: u32, rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 2596284416u32 as +Wrapping; // 0x9AC02800
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_neg(rd: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 3405775840u32 as +Wrapping; // 0xCB0003E0
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_mvn(rd: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 2854224864u32 as +Wrapping; // 0xAA2003E0
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_cmp(rn: u32, rm: u32) -> u32 {
+    let base: u32 in Wrapping = 3942645791u32 as +Wrapping; // 0xEB00001F
+    let w: u32 in Wrapping = base | (((rm & 31) << 16) as +Wrapping) | (((rn & 31) << 5) as +Wrapping);
+    w as u32
+}
+
+public machine enc_cset(rd: u32, cond: u32) -> u32 {
+    let base: u32 in Wrapping = 2594113504u32 as +Wrapping; // 0x9A9F07E0
+    let inv_c: u32 = (cond ^ 1) & 15;
+    let w: u32 in Wrapping = base | ((inv_c << 12) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_b(simm26: u32) -> u32 {
+    let base: u32 in Wrapping = 335544320u32 as +Wrapping; // 0x14000000
+    let w: u32 in Wrapping = base | ((simm26 & 67108863) as +Wrapping);
+    w as u32
+}
+
+public machine enc_bl(simm26: u32) -> u32 {
+    let base: u32 in Wrapping = 2483027968u32 as +Wrapping; // 0x94000000
+    let w: u32 in Wrapping = base | ((simm26 & 67108863) as +Wrapping);
+    w as u32
+}
+
+public machine enc_b_cond(cond: u32, simm19: u32) -> u32 {
+    let base: u32 in Wrapping = 1409286144u32 as +Wrapping; // 0x54000000
+    let w: u32 in Wrapping = base | (((simm19 & 524287) << 5) as +Wrapping) | ((cond & 15) as +Wrapping);
+    w as u32
+}
+
+public machine enc_cbz(rt: u32, simm19: u32) -> u32 {
+    let base: u32 in Wrapping = 3019898880u32 as +Wrapping; // 0xB4000000
+    let w: u32 in Wrapping = base | (((simm19 & 524287) << 5) as +Wrapping) | ((rt & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_cbnz(rt: u32, simm19: u32) -> u32 {
+    let base: u32 in Wrapping = 3036676096u32 as +Wrapping; // 0xB5000000
+    let w: u32 in Wrapping = base | (((simm19 & 524287) << 5) as +Wrapping) | ((rt & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_blr(rn: u32) -> u32 {
+    let base: u32 in Wrapping = 3594452992u32 as +Wrapping; // 0xD63F0000
+    let w: u32 in Wrapping = base | (((rn & 31) << 5) as +Wrapping);
+    w as u32
+}
+
+public machine enc_ret() -> u32 {
+    3596551104 // 0xD65F03C0
+}
+
+public machine enc_ldr_uimm(rt: u32, rn: u32, byte_off: u32) -> u32 {
+    let base: u32 in Wrapping = 4181721088u32 as +Wrapping; // 0xF9400000
+    let imm12: u32 = (byte_off >> 3) & 4095;
+    let w: u32 in Wrapping = base | ((imm12 << 10) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rt & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_str_uimm(rt: u32, rn: u32, byte_off: u32) -> u32 {
+    let base: u32 in Wrapping = 4177526784u32 as +Wrapping; // 0xF9000000
+    let imm12: u32 = (byte_off >> 3) & 4095;
+    let w: u32 in Wrapping = base | ((imm12 << 10) as +Wrapping) | (((rn & 31) << 5) as +Wrapping) | ((rt & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_stp_fp_lr_pre() -> u32 {
+    2847898621 // 0xA9BF7BFD: stp x29, x30, [sp, #-16]!
+}
+
+public machine enc_ldp_fp_lr_post() -> u32 {
+    2831252477 // 0xA8C17BFD: ldp x29, x30, [sp], #16
+}
+
+public machine enc_movz(rd: u32, imm16: u32, hw: u32) -> u32 {
+    let base: u32 in Wrapping = 3531603968u32 as +Wrapping; // 0xD2800000
+    let w: u32 in Wrapping = base | (((hw & 3) << 21) as +Wrapping) | (((imm16 & 65535) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_movk(rd: u32, imm16: u32, hw: u32) -> u32 {
+    let base: u32 in Wrapping = 4068474880u32 as +Wrapping; // 0xF2800000
+    let w: u32 in Wrapping = base | (((hw & 3) << 21) as +Wrapping) | (((imm16 & 65535) << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_adrp(rd: u32, page_delta: u32) -> u32 {
+    let base: u32 in Wrapping = 2415919104u32 as +Wrapping; // 0x90000000
+    let immlo: u32 = page_delta & 3;
+    let immhi: u32 = (page_delta >> 2) & 524287;
+    let w: u32 in Wrapping = base | ((immlo << 29) as +Wrapping) | ((immhi << 5) as +Wrapping) | ((rd & 31) as +Wrapping);
+    w as u32
+}
+
+public machine enc_svc(imm16: u32) -> u32 {
+    let base: u32 in Wrapping = 3556769793u32 as +Wrapping; // 0xD4000001
+    let w: u32 in Wrapping = base | (((imm16 & 65535) << 5) as +Wrapping);
+    w as u32
+}
+
+public machine enc_brk(imm16: u32) -> u32 {
+    let base: u32 in Wrapping = 3558866944u32 as +Wrapping; // 0xD4200000
+    let w: u32 in Wrapping = base | (((imm16 & 65535) << 5) as +Wrapping);
+    w as u32
+}
+
+// --- OutputBuffer word & fixup helpers ---
+
+public machine emit_word(out: @mutable |emit|::OutputBuffer, w: u32) -> bool {
+    transition out.len <= 65532 {
+        true -> wr(out, w),
+        _ -> fail_w(out)
+    }
+    machine wr(out: @mutable |emit|::OutputBuffer, w: u32) -> bool
+    requires out.len <= 65532 {
+        let p: u64 = out.len;
+        out.bytes[p]     = (w & 255) as u8;
+        out.bytes[p + 1] = ((w >> 8) & 255) as u8;
+        out.bytes[p + 2] = ((w >> 16) & 255) as u8;
+        out.bytes[p + 3] = ((w >> 24) & 255) as u8;
+        out.len = p + 4;
+        true
+    }
+    machine fail_w(out: @mutable |emit|::OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
+}
+
+public machine push_a64_fixup(out: @mutable |emit|::OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool {
+    transition out.fixup_count < 2048 && patch_pos <= 65532 && target_id < 65536 {
+        true -> wr(out, kind, patch_pos, target_id),
+        _ -> fail_f(out)
+    }
+    machine wr(out: @mutable |emit|::OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool
+    requires out.fixup_count < 2048, patch_pos <= 65532, target_id < 65536 {
+        let idx: u64 = out.fixup_count;
+        out.fixups[idx] = |emit|::Fixup { kind: kind, patch_pos: patch_pos as u32, target_id: target_id as u16 };
+        out.fixup_count = idx + 1;
+        true
+    }
+    machine fail_f(out: @mutable |emit|::OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
+}
+
+machine emit_mov_imm64(out: @mutable |emit|::OutputBuffer, rd: u32, val: u64) -> bool {
+    let hw0: u32 = (val & 65535) as u32;
+    let hw1: u32 = ((val >> 16) & 65535) as u32;
+    let hw2: u32 = ((val >> 32) & 65535) as u32;
+    let hw3: u32 = ((val >> 48) & 65535) as u32;
+    let ok0: bool = emit_word(out, enc_movz(rd, hw0, 0));
+    let ok1: bool = ok0 && match hw1 != 0 { true -> emit_word(out, enc_movk(rd, hw1, 1)), _ -> true };
+    let ok2: bool = ok1 && match hw2 != 0 { true -> emit_word(out, enc_movk(rd, hw2, 2)), _ -> true };
+    ok2 && match hw3 != 0 { true -> emit_word(out, enc_movk(rd, hw3, 3)), _ -> true }
+}
+
+machine place_off(pid: u64) -> u32 {
+    transition pid >= 1 && pid < 128 {
+        true -> ((pid - 1) * 8) as u32,
+        _ -> 0
+    }
+}
+
+machine val_off(place_count: u64, vid: u64) -> u32 {
+    transition place_count < 128 && vid >= 1 && vid < 512 {
+        true -> ((place_count + vid - 1) * 8) as u32,
+        _ -> 0
+    }
+}
+
+// --- Per-instruction AArch64 lowering (strictly acyclic helper) ---
+
+machine emit_a64_inst(ir: @|fir|::FlatIR, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+    let pc: u64 = ir.place_count;
+    transition inst.op {
+        1  -> emit_const(pc, inst, out),        // OP_CONST_INT
+        2  -> emit_read(pc, inst, out),         // OP_READ
+        3  -> emit_store(pc, inst, out),        // OP_STORE
+        4  -> emit_bin(pc, inst, 1, out),       // OP_ADD_TRAP
+        5  -> emit_bin(pc, inst, 2, out),       // OP_SUB_TRAP
+        33 -> emit_bin(pc, inst, 1, out),       // OP_ADD_WRAP
+        34 -> emit_bin(pc, inst, 2, out),       // OP_SUB_WRAP
+        19 -> emit_bin(pc, inst, 3, out),       // OP_MUL_TRAP
+        20 -> emit_bin(pc, inst, 4, out),       // OP_DIV_TRAP
+        21 -> emit_mod(pc, inst, out),          // OP_MOD_TRAP
+        22 -> emit_bin(pc, inst, 5, out),       // OP_BIT_AND
+        23 -> emit_bin(pc, inst, 6, out),       // OP_BIT_OR
+        41 -> emit_bin(pc, inst, 7, out),       // OP_BIT_XOR
+        26 -> emit_bin(pc, inst, 8, out),       // OP_SHL
+        27 -> emit_bin(pc, inst, 9, out),       // OP_SHR
+        39 -> emit_un(pc, inst, 1, out),        // OP_NEG_TRAP
+        40 -> emit_un(pc, inst, 2, out),        // OP_BIT_NOT
+        30 -> emit_log_not(pc, inst, out),      // OP_LOG_NOT
+        24 -> emit_cast(pc, inst, out),         // OP_CAST
+        7  -> emit_cmp(pc, inst, match |fir|::is_signed_type(inst.type_id) { true -> COND_LT, _ -> COND_LO }, out),
+        8  -> emit_cmp(pc, inst, match |fir|::is_signed_type(inst.type_id) { true -> COND_LE, _ -> COND_LS }, out),
+        9  -> emit_cmp(pc, inst, COND_EQ, out),
+        10 -> emit_cmp(pc, inst, COND_NE, out),
+        12 -> emit_jmp(inst, out),              // OP_JUMP
+        11 -> emit_br(pc, inst, out),           // OP_BRANCH
+        13 -> emit_call(ir, pc, inst, out),     // OP_CALL
+        6  -> emit_ret(pc, inst, out),          // OP_RETURN
+        47 -> emit_word(out, enc_brk(0)),       // OP_UNREACHABLE
+        57 -> emit_word(out, enc_brk(1)),       // OP_CRASH
+        _  -> true
+    }
+    machine emit_const(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        emit_mov_imm64(out, REG_X9, inst.imm)
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, val_off(pc, inst.dst)))
+    }
+    machine emit_read(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, place_off(inst.arg0)))
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, val_off(pc, inst.dst)))
+    }
+    machine emit_store(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, val_off(pc, inst.arg0)))
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, place_off(inst.dst)))
+    }
+    machine emit_bin(pc: u64, inst: |fir|::Inst, kind: u8, out: @mutable |emit|::OutputBuffer) -> bool {
+        let w: u32 = match kind {
+            1 -> enc_add_reg(REG_X9, REG_X9, REG_X10),
+            2 -> enc_sub_reg(REG_X9, REG_X9, REG_X10),
+            3 -> enc_mul(REG_X9, REG_X9, REG_X10),
+            4 -> match |fir|::is_signed_type(inst.type_id) { true -> enc_sdiv(REG_X9, REG_X9, REG_X10), _ -> enc_udiv(REG_X9, REG_X9, REG_X10) },
+            5 -> enc_and(REG_X9, REG_X9, REG_X10),
+            6 -> enc_orr(REG_X9, REG_X9, REG_X10),
+            7 -> enc_eor(REG_X9, REG_X9, REG_X10),
+            8 -> enc_lsl(REG_X9, REG_X9, REG_X10),
+            _ -> match |fir|::is_signed_type(inst.type_id) { true -> enc_asr(REG_X9, REG_X9, REG_X10), _ -> enc_lsr(REG_X9, REG_X9, REG_X10) }
+        };
+        emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, val_off(pc, inst.arg0)))
+            && emit_word(out, enc_ldr_uimm(REG_X10, REG_SP, val_off(pc, inst.arg1)))
+            && emit_word(out, w)
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, val_off(pc, inst.dst)))
+    }
+    machine emit_mod(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        let dw: u32 = match |fir|::is_signed_type(inst.type_id) { true -> enc_sdiv(REG_X11, REG_X9, REG_X10), _ -> enc_udiv(REG_X11, REG_X9, REG_X10) };
+        emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, val_off(pc, inst.arg0)))
+            && emit_word(out, enc_ldr_uimm(REG_X10, REG_SP, val_off(pc, inst.arg1)))
+            && emit_word(out, dw)
+            && emit_word(out, enc_msub(REG_X9, REG_X11, REG_X10, REG_X9))
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, val_off(pc, inst.dst)))
+    }
+    machine emit_un(pc: u64, inst: |fir|::Inst, kind: u8, out: @mutable |emit|::OutputBuffer) -> bool {
+        let w: u32 = match kind { 1 -> enc_neg(REG_X9, REG_X9), _ -> enc_mvn(REG_X9, REG_X9) };
+        emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, val_off(pc, inst.arg0)))
+            && emit_word(out, w)
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, val_off(pc, inst.dst)))
+    }
+    machine emit_log_not(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, val_off(pc, inst.arg0)))
+            && emit_word(out, enc_movz(REG_X10, 0, 0))
+            && emit_word(out, enc_cmp(REG_X9, REG_X10))
+            && emit_word(out, enc_cset(REG_X9, COND_EQ))
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, val_off(pc, inst.dst)))
+    }
+    machine emit_cast(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, val_off(pc, inst.arg0)))
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, val_off(pc, inst.dst)))
+    }
+    machine emit_cmp(pc: u64, inst: |fir|::Inst, cond: u32, out: @mutable |emit|::OutputBuffer) -> bool {
+        emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, val_off(pc, inst.arg0)))
+            && emit_word(out, enc_ldr_uimm(REG_X10, REG_SP, val_off(pc, inst.arg1)))
+            && emit_word(out, enc_cmp(REG_X9, REG_X10))
+            && emit_word(out, enc_cset(REG_X9, cond))
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, val_off(pc, inst.dst)))
+    }
+    machine emit_jmp(inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        let p: u64 = out.len;
+        push_a64_fixup(out, FIXUP_A64_B26, p, inst.arg0)
+            && emit_word(out, enc_b(0))
+    }
+    machine emit_br(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        let ok0: bool = emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, val_off(pc, inst.arg0)));
+        let p_t: u64 = out.len;
+        let ok1: bool = ok0 && push_a64_fixup(out, FIXUP_A64_B19, p_t, inst.arg1)
+            && emit_word(out, enc_cbnz(REG_X9, 0));
+        let p_f: u64 = out.len;
+        ok1 && push_a64_fixup(out, FIXUP_A64_B26, p_f, inst.imm)
+            && emit_word(out, enc_b(0))
+    }
+    machine emit_call(ir: @|fir|::FlatIR, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        let ok_args: bool = load_call_args(ir, pc, inst.arg1, inst.imm, 0, out);
+        let p_bl: u64 = out.len;
+        let ok_bl: bool = ok_args
+            && push_a64_fixup(out, FIXUP_A64_BL26, p_bl, inst.arg0)
+            && emit_word(out, enc_bl(0));
+        ok_bl && match inst.dst > 0 {
+            true -> emit_word(out, enc_str_uimm(REG_X0, REG_SP, val_off(pc, inst.dst))),
+            _ -> true
+        }
+    }
+    machine load_call_args(ir: @|fir|::FlatIR, pc: u64, first: u64, cnt: u64, k: u64, out: @mutable |emit|::OutputBuffer) -> bool {
+        transition first < 128 && k < cnt && k < 8 && k < 128 - first {
+            true -> step_ca(ir, pc, first, cnt, k, out),
+            _ -> true
+        }
+    }
+    machine step_ca(ir: @|fir|::FlatIR, pc: u64, first: u64, cnt: u64, k: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    requires first < 128, k < 8, k < 128 - first {
+        let vid: u64 = ir.call_args[first + k];
+        transition emit_word(out, enc_ldr_uimm(k as u32, REG_SP, val_off(pc, vid))) {
+            true -> load_call_args(ir, pc, first, cnt, k + 1, out),
+            _ -> false
+        }
+    }
+    machine emit_ret(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        let ok_v: bool = match inst.arg0 > 0 {
+            true -> emit_word(out, enc_ldr_uimm(REG_X0, REG_SP, val_off(pc, inst.arg0))),
+            _ -> true
+        };
+        ok_v
+            && emit_word(out, enc_add_imm(REG_SP, REG_FP, 0))
+            && emit_word(out, enc_ldp_fp_lr_post())
+            && emit_word(out, enc_ret())
+    }
+}
+
+// --- Fixup Patching (2-state loop, fail-closed range & alignment checks) ---
+
+machine patch_one_a64_fixup(out: @mutable |emit|::OutputBuffer, fidx: u64, include_calls: bool) -> bool
+requires fidx < 2048 {
+    let f: |emit|::Fixup = out.fixups[fidx];
+    let p: u64 = f.patch_pos as u64;
+    let tid: u64 = f.target_id as u64;
+    transition f.kind {
+        4 -> do_p4(out, fidx, p, tid),
+        5 -> do_p5(out, fidx, p, tid, include_calls),
+        6 -> do_p6(out, fidx, p, tid),
+        _ -> true
+    }
+    machine do_p4(out: @mutable |emit|::OutputBuffer, fidx: u64, p: u64, tid: u64) -> bool
+    requires fidx < 2048 {
+        let ok: bool = patch_b26_blk(out, p, tid);
+        finish_patch(out, fidx, ok)
+    }
+    machine do_p5(out: @mutable |emit|::OutputBuffer, fidx: u64, p: u64, tid: u64, include_calls: bool) -> bool
+    requires fidx < 2048 {
+        transition include_calls {
+            true -> do_p5_run(out, fidx, p, tid),
+            _ -> true
+        }
+    }
+    machine do_p5_run(out: @mutable |emit|::OutputBuffer, fidx: u64, p: u64, tid: u64) -> bool
+    requires fidx < 2048 {
+        let ok: bool = patch_bl26_decl(out, p, tid);
+        finish_patch(out, fidx, ok)
+    }
+    machine do_p6(out: @mutable |emit|::OutputBuffer, fidx: u64, p: u64, tid: u64) -> bool
+    requires fidx < 2048 {
+        let ok: bool = patch_b19_blk(out, p, tid);
+        finish_patch(out, fidx, ok)
+    }
+    machine finish_patch(out: @mutable |emit|::OutputBuffer, fidx: u64, ok: bool) -> bool
+    requires fidx < 2048 {
+        transition ok {
+            true -> clear_f(out, fidx),
+            _ -> false
+        }
+    }
+    machine clear_f(out: @mutable |emit|::OutputBuffer, fidx: u64) -> bool
+    requires fidx < 2048 {
+        out.fixups[fidx] = |emit|::Fixup { kind: 0, patch_pos: 0, target_id: 0 };
+        true
+    }
+    machine patch_b26_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool {
+        transition tid > 0 && tid < 32 && p <= 65532 {
+            true -> do_b26_blk(out, p, tid),
+            _ -> false
+        }
+    }
+    machine do_b26_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
+    requires tid < 32, p <= 65532 {
+        let tgt: u64 = out.block_offsets[tid];
+        do_b26(out, p, tgt)
+    }
+    machine patch_bl26_decl(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool {
+        transition tid > 0 && tid < 512 && p <= 65532 {
+            true -> check_decl(out, p, tid),
+            _ -> false
+        }
+    }
+    machine check_decl(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
+    requires tid < 512, p <= 65532 {
+        transition out.decl_emitted[tid] == 1 {
+            true -> do_bl26_decl(out, p, tid),
+            _ -> false
+        }
+    }
+    machine do_bl26_decl(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
+    requires tid < 512, p <= 65532 {
+        let tgt: u64 = out.decl_offsets[tid];
+        do_b26(out, p, tgt)
+    }
+    machine patch_b19_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool {
+        transition tid > 0 && tid < 32 && p <= 65532 {
+            true -> do_b19_blk(out, p, tid),
+            _ -> false
+        }
+    }
+    machine do_b19_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
+    requires tid < 32, p <= 65532 {
+        let tgt: u64 = out.block_offsets[tid];
+        do_b19(out, p, tgt)
+    }
+    machine do_b26(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    requires p <= 65532 {
+        transition (p & 3) == 0 && (tgt & 3) == 0 {
+            true -> apply_b26(out, p, tgt),
+            _ -> false
+        }
+    }
+    machine apply_b26(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    requires p <= 65532 {
+        // Signed 26-bit word offset: |delta_bytes| < 134217728 (128 MiB)
+        let fwd: bool = tgt >= p;
+        let mag: u64 = match fwd { true -> tgt - p, _ -> p - tgt };
+        transition mag < 134217728 {
+            true -> write_b26(out, p, tgt),
+            _ -> false
+        }
+    }
+    machine write_b26(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    requires p <= 65532 {
+        let old_w: u32 = (out.bytes[p] as u32)
+            | ((out.bytes[p + 1] as u32) << 8)
+            | ((out.bytes[p + 2] as u32) << 16)
+            | ((out.bytes[p + 3] as u32) << 24);
+        let tw: u64 in Wrapping = tgt as +Wrapping;
+        let pw: u64 in Wrapping = p as +Wrapping;
+        let diff_w: u64 in Wrapping = tw - pw;
+        let simm26: u32 = (((diff_w as u64) >> 2) & 67108863) as u32;
+        let new_w: u32 = (old_w & 4227858432) | simm26; // preserve top 6 opcode bits (0xFC000000)
+        out.bytes[p]     = (new_w & 255) as u8;
+        out.bytes[p + 1] = ((new_w >> 8) & 255) as u8;
+        out.bytes[p + 2] = ((new_w >> 16) & 255) as u8;
+        out.bytes[p + 3] = ((new_w >> 24) & 255) as u8;
+        true
+    }
+    machine do_b19(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    requires p <= 65532 {
+        transition (p & 3) == 0 && (tgt & 3) == 0 {
+            true -> apply_b19(out, p, tgt),
+            _ -> false
+        }
+    }
+    machine apply_b19(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    requires p <= 65532 {
+        // Signed 19-bit word offset: |delta_bytes| < 1048576 (1 MiB)
+        let fwd: bool = tgt >= p;
+        let mag: u64 = match fwd { true -> tgt - p, _ -> p - tgt };
+        transition mag < 1048576 {
+            true -> write_b19(out, p, tgt),
+            _ -> false
+        }
+    }
+    machine write_b19(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    requires p <= 65532 {
+        let old_w: u32 = (out.bytes[p] as u32)
+            | ((out.bytes[p + 1] as u32) << 8)
+            | ((out.bytes[p + 2] as u32) << 16)
+            | ((out.bytes[p + 3] as u32) << 24);
+        let tw: u64 in Wrapping = tgt as +Wrapping;
+        let pw: u64 in Wrapping = p as +Wrapping;
+        let diff_w: u64 in Wrapping = tw - pw;
+        let simm19: u32 = (((diff_w as u64) >> 2) & 524287) as u32;
+        let new_w: u32 = (old_w & 4278190111) | (simm19 << 5); // preserve bits 31..24 and 4..0 (0xFF00001F)
+        out.bytes[p]     = (new_w & 255) as u8;
+        out.bytes[p + 1] = ((new_w >> 8) & 255) as u8;
+        out.bytes[p + 2] = ((new_w >> 16) & 255) as u8;
+        out.bytes[p + 3] = ((new_w >> 24) & 255) as u8;
+        true
+    }
+}
+
+public machine patch_arm64_fixups(out: @mutable |emit|::OutputBuffer) -> bool {
+    walk(out, 0)
+    machine walk(out: @mutable |emit|::OutputBuffer, i: u64) -> bool {
+        transition i < out.fixup_count && i < 2048 {
+            true -> step(out, i),
+            _ -> true
+        }
+    }
+    machine step(out: @mutable |emit|::OutputBuffer, i: u64) -> bool
+    requires i < 2048 {
+        transition patch_one_a64_fixup(out, i, true) {
+            true -> walk(out, i + 1),
+            _ -> fail_p(out)
+        }
+    }
+    machine fail_p(out: @mutable |emit|::OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
+}
+
+machine patch_arm64_block_fixups(out: @mutable |emit|::OutputBuffer) -> bool {
+    walk(out, 0)
+    machine walk(out: @mutable |emit|::OutputBuffer, i: u64) -> bool {
+        transition i < out.fixup_count && i < 2048 {
+            true -> step(out, i),
+            _ -> true
+        }
+    }
+    machine step(out: @mutable |emit|::OutputBuffer, i: u64) -> bool
+    requires i < 2048 {
+        transition patch_one_a64_fixup(out, i, false) {
+            true -> walk(out, i + 1),
+            _ -> fail_p(out)
+        }
+    }
+    machine fail_p(out: @mutable |emit|::OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
+}
+
+// --- Public AArch64 Machine Emitters ---
+
+public machine emit_arm64_append(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    out: @mutable |emit|::OutputBuffer
+) -> bool {
+    transition ir.ok && cs.ok && (abi == ABI_AAPCS64 || abi == ABI_WIN_ARM64) {
+        true -> begin_fn(ir, out),
+        _ -> fail_e(out)
+    }
+    machine begin_fn(ir: @|fir|::FlatIR, out: @mutable |emit|::OutputBuffer) -> bool {
+        transition ir.place_count < 128 && ir.val_count < 512 {
+            true -> do_begin(ir, out),
+            _ -> fail_e(out)
+        }
+    }
+    machine do_begin(ir: @|fir|::FlatIR, out: @mutable |emit|::OutputBuffer) -> bool
+    requires ir.place_count < 128, ir.val_count < 512 {
+        let start_off: u64 = out.len;
+        let did: u64 = ir.decl_id;
+        let _rec: bool = record_decl(out, did, start_off);
+        let raw_frame: u64 = (ir.place_count + ir.val_count) * 8 + 16;
+        let frame_bytes: u64 = |fir|::align_up(raw_frame, 16);
+        let ok_pro: bool = emit_word(out, enc_stp_fp_lr_pre())
+            && emit_word(out, enc_add_imm(REG_FP, REG_SP, 0))
+            && emit_sub_sp(out, frame_bytes)
+            && spill_params(ir, 1, 0, out);
+        transition ok_pro {
+            true -> walk_blocks(ir, 1, out),
+            _ -> fail_e(out)
+        }
+    }
+    machine record_decl(out: @mutable |emit|::OutputBuffer, did: u64, off: u64) -> bool {
+        transition did > 0 && did < 512 {
+            true -> do_rec(out, did, off),
+            _ -> true
+        }
+    }
+    machine do_rec(out: @mutable |emit|::OutputBuffer, did: u64, off: u64) -> bool
+    requires did < 512 {
+        out.decl_offsets[did] = off;
+        out.decl_emitted[did] = 1;
+        out.dirty_decl_max = match did > out.dirty_decl_max { true -> did, _ -> out.dirty_decl_max };
+        true
+    }
+    machine emit_sub_sp(out: @mutable |emit|::OutputBuffer, frame_bytes: u64) -> bool {
+        match frame_bytes <= 4095 {
+            true -> emit_word(out, enc_sub_imm(REG_SP, REG_SP, frame_bytes as u32)),
+            _ -> emit_mov_imm64(out, REG_X9, frame_bytes) && emit_word(out, enc_sub_reg(REG_SP, REG_SP, REG_X9))
+        }
+    }
+    machine spill_params(ir: @|fir|::FlatIR, pid: u64, arg_idx: u64, out: @mutable |emit|::OutputBuffer) -> bool {
+        transition pid <= ir.place_count && pid < 128 && arg_idx < 64 {
+            true -> step_sp(ir, pid, arg_idx, out),
+            _ -> true
+        }
+    }
+    machine step_sp(ir: @|fir|::FlatIR, pid: u64, arg_idx: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    requires pid < 128, arg_idx < 64 {
+        let is_p: bool = ir.places[pid].kind == |fir|::PLACE_PARAM;
+        let ok: bool = match is_p {
+            true -> spill_one(pid, arg_idx, out),
+            _ -> true
+        };
+        let next_arg: u64 = match is_p { true -> arg_idx + 1, _ -> arg_idx };
+        transition ok {
+            true -> spill_params(ir, pid + 1, next_arg, out),
+            _ -> false
+        }
+    }
+    machine spill_one(pid: u64, arg_idx: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    requires arg_idx < 64 {
+        match arg_idx < 8 {
+            true -> emit_word(out, enc_str_uimm(arg_idx as u32, REG_SP, place_off(pid))),
+            _ -> emit_word(out, enc_ldr_uimm(REG_X9, REG_FP, (16 + (arg_idx - 8) * 8) as u32))
+                && emit_word(out, enc_str_uimm(REG_X9, REG_SP, place_off(pid)))
+        }
+    }
+    machine walk_blocks(ir: @|fir|::FlatIR, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool {
+        transition bi <= ir.block_count && bi < 32 {
+            true -> step_blk(ir, bi, out),
+            _ -> finish_fn(out)
+        }
+    }
+    machine step_blk(ir: @|fir|::FlatIR, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    requires bi < 32 {
+        out.block_offsets[bi] = out.len;
+        let b: |fir|::Block = ir.blocks[bi];
+        transition walk_insts(ir, b.first_inst, b.inst_count, 0, out) {
+            true -> walk_blocks(ir, bi + 1, out),
+            _ -> fail_e(out)
+        }
+    }
+    machine walk_insts(ir: @|fir|::FlatIR, first_i: u64, cnt: u64, off: u64, out: @mutable |emit|::OutputBuffer) -> bool {
+        transition first_i < 512 && off < cnt && off < 512 && off < 512 - first_i {
+            true -> step_i(ir, first_i, cnt, off, out),
+            _ -> true
+        }
+    }
+    machine step_i(ir: @|fir|::FlatIR, first_i: u64, cnt: u64, off: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    requires first_i < 512, off < 512, off < 512 - first_i {
+        let idx: u64 = first_i + off;
+        let ok: bool = match (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0 {
+            true -> true,
+            _ -> emit_a64_inst(ir, ir.insts[idx], out)
+        };
+        transition ok {
+            true -> walk_insts(ir, first_i, cnt, off + 1, out),
+            _ -> false
+        }
+    }
+    machine finish_fn(out: @mutable |emit|::OutputBuffer) -> bool {
+        transition patch_arm64_block_fixups(out) {
+            true -> mark_ok(out),
+            _ -> fail_e(out)
+        }
+    }
+    machine mark_ok(out: @mutable |emit|::OutputBuffer) -> bool {
+        out.ok = true;
+        true
+    }
+    machine fail_e(out: @mutable |emit|::OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
+}
+
+public machine emit_arm64(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    out: @mutable |emit|::OutputBuffer
+) -> bool {
+    |emit|::reset_output(out);
+    emit_arm64_append(prog, ir, cs, abi, out) && patch_arm64_fixups(out)
+}

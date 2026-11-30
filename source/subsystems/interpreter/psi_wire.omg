@@ -1,0 +1,1995 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+This file implements MARK III's portable `.psi` (`PSITERM\0`) binary wire codec
+and bounded portable Psi interpreter (`pass4_psi/psi_wire.omg`).
+
+Wire layout (fixed-width little-endian, matching `encoding.md`):
+  - Header (12 bytes):
+      0..8  : Magic `PSITERM\0` ([80, 83, 73, 84, 69, 82, 77, 0])
+      8..10 : `PSI_FORMAT_MARKER: u16 = 315` (LE)
+     10..12 : `PSI_VOCAB_MARKER: u16 = 143` (LE)
+  - Ordered Top-Level Sections:
+      1. Entry (`optional callable`): `u8` (0 absent; 1 + `u64` entry_machine_id)
+      2. Identity Table: `u32 count` + `count` strings (`u32 len` + bytes)
+      3. Type & Structural Catalog: `u32 count`
+      4. Provider / Boundary Declarations: `u32 slot_count` + `u32 prov_count`
+      5. Machines Table: `u32 count` of `Machine` rows (strictly increasing `machine_id`):
+         `machine_id: u64`, `name_ident: u32`, `ret_type` (scalar type),
+         `counted(params)` (`val_id: u64` + scalar type + `u64 qual_set`),
+         `counted(blocks)`:
+           `block_id: u64`, `counted(params)`, `counted(ops)`, `terminator`.
+
+Fail-closed decoder invariants:
+  - Rejects `buf.len > max_input_bytes` or `buf.len < 12` before reading.
+  - Verifies `PSITERM\0`, `FORMAT_MARKER == 315`, `VOCABULARY_MARKER == 143`.
+  - Checks `count <= remaining_bytes` and `count <= table_cap` before every loop.
+  - Rejects all unknown and retired operation tags (`51, 55, 57, 61, 67, 71..74,
+    76, 80, 82, 87`) and retired terminator tags (`1, 3, 5, 7, 8, 10`).
+  - Enforces strictly increasing `machine_id` and `block_id`.
+  - Rejects any trailing bytes (`buf.pos != buf.len`).
+
+Interpreter (`run_psi_module`):
+  - Strict 2-state bounded loop (`step_check -> step_exec`) with explicit work
+    budget; returns `PSI_OUTCOME_RETURNED`, `PSI_OUTCOME_PAUSED`, or
+    `PSI_OUTCOME_FAULTED`.
+*/
+
+/*
+Scope Boundary
+
+Owns ONLY `PsiBuffer`, `PsiModule`, `PsiExecState`, `PsiExecResult`,
+`append_checked_ir_to_psi`, `encode_psi_module`, `decode_psi_module`, and
+`run_psi_module`. Never touches native emission or host OS I/O.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_source_to_psi}/check.omg as chk;
+
+// --- Wire constants & error codes ---
+
+public const PSI_MAX_BYTES: u64      = 65536;
+public const PSI_FORMAT_MARKER: u16  = 315;
+public const PSI_VOCAB_MARKER: u16   = 143;
+
+public const PSI_ERR_NONE: u8        = 0;
+public const PSI_ERR_MAGIC: u8       = 1;
+public const PSI_ERR_VERSION: u8     = 2;
+public const PSI_ERR_TRUNCATED: u8   = 3;
+public const PSI_ERR_TRAILING: u8    = 4;
+public const PSI_ERR_UNKNOWN_TAG: u8 = 5;
+public const PSI_ERR_ORDER: u8       = 6;
+public const PSI_ERR_LIMIT: u8       = 7;
+
+// --- Canonical `encoding.md` Operation Tags ---
+
+public const P_OP_INT_CONST: u8   = 1;
+public const P_OP_BOOL_CONST: u8  = 2;
+public const P_OP_ADD_WRAP: u8    = 3;
+public const P_OP_SUB_WRAP: u8    = 5;
+public const P_OP_LOG_NOT: u8     = 9;
+public const P_OP_CMP_EQ: u8      = 11;
+public const P_OP_CMP_LT: u8      = 12;
+public const P_OP_CMP_LE: u8      = 13;
+public const P_OP_BIT_AND: u8     = 14;
+public const P_OP_BIT_OR: u8      = 15;
+public const P_OP_BIT_XOR: u8     = 16;
+public const P_OP_BIT_NOT: u8     = 19;
+public const P_OP_INT_WIDEN: u8   = 20;
+public const P_OP_INT_CAST: u8    = 21;
+public const P_OP_SHR: u8         = 22;
+public const P_OP_SHL: u8         = 23;
+public const P_OP_ADD_TRAP: u8    = 24;
+public const P_OP_SUB_TRAP: u8    = 25;
+public const P_OP_MUL_TRAP: u8    = 26;
+public const P_OP_DIV_TRAP: u8    = 27;
+public const P_OP_MOD_TRAP: u8    = 28;
+public const P_OP_CALL: u8        = 33;
+public const P_OP_CALL_UNIT: u8   = 34;
+public const P_OP_BOUND_CALL: u8  = 35;
+public const P_OP_MAKE_CASE: u8   = 42;
+public const P_OP_STORE: u8       = 43;
+public const P_OP_FIELD_WRITE: u8 = 46;
+public const P_OP_FIELD_READ: u8  = 47;
+public const P_OP_SLICE_READ: u8  = 56;
+public const P_OP_READ: u8        = 62;
+public const P_OP_SLICE_WRITE: u8 = 63;
+public const P_OP_GET_TAG: u8     = 66;
+public const P_OP_BORROW: u8      = 69;
+public const P_OP_SLICE_LEN: u8   = 115;
+
+// --- Canonical `encoding.md` Terminator Tags ---
+
+public const P_TERM_RETURN: u8      = 2;
+public const P_TERM_CRASH: u8       = 4;
+public const P_TERM_RETURN_UNIT: u8 = 13;
+public const P_TERM_JUMP: u8        = 14;
+public const P_TERM_COND: u8        = 15;
+public const P_TERM_EXIT: u8        = 17;
+
+// --- Interpreter outcomes ---
+
+public const PSI_OUTCOME_RETURNED: u8 = 1;
+public const PSI_OUTCOME_PAUSED: u8   = 2;
+public const PSI_OUTCOME_FAULTED: u8  = 3;
+
+public data PsiBuffer {
+    bytes: [u8; 65536];
+    len: u64;
+    pos: u64;
+    err_code: u8;
+    ok: bool;
+}
+
+public data PsiModule {
+    entry_machine_id: u64;
+    machine_count: u64;          // <= 127 (1-based live slots 1..=machine_count)
+    machine_ids: [u64; 128];
+    machine_ret_ty: [u16; 128];
+    machine_first_blk: [u64; 128];
+    machine_blk_count: [u64; 128];
+    machine_first_param: [u64; 128];
+    machine_param_count: [u64; 128];
+    // Flat blocks across all machines (1-based 1..=blk_count):
+    blk_count: u64;              // <= 511
+    blk_ids: [u64; 512];
+    blk_first_op: [u64; 512];
+    blk_op_count: [u64; 512];
+    blk_term_tag: [u8; 512];
+    blk_term_arg0: [u64; 512];
+    blk_term_arg1: [u64; 512];
+    blk_term_arg2: [u64; 512];
+    // Flat ops across all blocks (1-based 1..=op_count):
+    op_count: u64;               // <= 2047
+    op_tag: [u8; 2048];
+    op_res_ty: [u16; 2048];
+    op_dst: [u64; 2048];
+    op_arg0: [u64; 2048];
+    op_arg1: [u64; 2048];
+    op_imm: [u64; 2048];
+    // Flat call args across all ops (1-based 1..=call_arg_count):
+    call_arg_count: u64;         // <= 511
+    call_args: [u64; 512];
+    err_code: u8;
+    ok: bool;
+}
+
+public data PsiExecResult [copy] {
+    outcome: u8;
+    exit_code: u64;
+    steps_used: u64;
+}
+
+public data PsiExecState {
+    frame_depth: u64;            // Active call stack depth (1..=16)
+    frame_mid: [u64; 16];        // Machine slot index (1..=machine_count)
+    frame_blk: [u64; 16];        // Current global block index (1..=blk_count)
+    frame_pc: [u64; 16];         // Next op index within block (0..=blk_op_count)
+    frame_ret_dst: [u64; 16];    // Caller ValId receiving return value (0 if unit)
+    vals: [u64; 2048];           // frame * 128 + val_id
+    places: [u64; 1024];         // frame * 64 + place_id
+    work_budget: u64;
+    steps: u64;
+}
+
+// --- Reset helpers (O(1) metadata reset) ---
+
+public machine reset_psi_buffer(buf: @mutable PsiBuffer) {
+    buf.len = 0;
+    buf.pos = 0;
+    buf.err_code = PSI_ERR_NONE;
+    buf.ok = false;
+}
+
+public machine reset_psi_module(m: @mutable PsiModule) {
+    m.entry_machine_id = 0;
+    m.machine_count = 0;
+    m.blk_count = 0;
+    m.op_count = 0;
+    m.call_arg_count = 0;
+    m.err_code = PSI_ERR_NONE;
+    m.ok = false;
+}
+
+// --- Closed-sum tag validation helpers ---
+
+public machine is_valid_psi_op_tag(tag: u8) -> bool {
+    transition tag {
+        1   -> true,  // IntegerConstant
+        2   -> true,  // BooleanConstant
+        3   -> true,  // AddWrap
+        5   -> true,  // SubWrap
+        9   -> true,  // LogicalNot
+        11  -> true,  // IntegerEqual
+        12  -> true,  // IntegerLessThan
+        13  -> true,  // IntegerLessEqual
+        14  -> true,  // BitAnd
+        15  -> true,  // BitOr
+        16  -> true,  // BitXor
+        19  -> true,  // BitNot
+        20  -> true,  // IntegerWiden
+        21  -> true,  // IntegerExactCast
+        22  -> true,  // ShiftRight
+        23  -> true,  // ShiftLeft
+        24  -> true,  // AddTrap
+        25  -> true,  // SubTrap
+        26  -> true,  // MulTrap
+        27  -> true,  // DivTrap
+        28  -> true,  // ModTrap
+        33  -> true,  // Call
+        34  -> true,  // CallUnit
+        35  -> true,  // BoundaryCall
+        42  -> true,  // MakeCase
+        43  -> true,  // WriteOnlyPrimitiveStore
+        46  -> true,  // FieldWrite
+        47  -> true,  // FieldRead
+        56  -> true,  // SliceRead
+        62  -> true,  // PrimitiveScalarRead
+        63  -> true,  // SliceWrite
+        66  -> true,  // GetTag
+        69  -> true,  // EstablishReference
+        115 -> true,  // SliceLen
+        // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87 and all unknown tags:
+        _   -> false
+    }
+}
+
+public machine is_valid_psi_term_tag(tag: u8) -> bool {
+    transition tag {
+        2  -> true,  // Return
+        4  -> true,  // Crash
+        13 -> true,  // ReturnUnit
+        14 -> true,  // Jump
+        15 -> true,  // Conditional
+        17 -> true,  // ExternalCompletion (ProcessExit)
+        // Explicitly rejects retired terminator tags 1, 3, 5, 7, 8, 10 and all unknown tags:
+        _  -> false
+    }
+}
+
+// --- Low-level wire writers ---
+
+machine w_u8(buf: @mutable PsiBuffer, v: u8) -> bool {
+    transition buf.len < 65536 {
+        true -> do_w(buf, v),
+        _ -> fail_w(buf)
+    }
+    machine do_w(buf: @mutable PsiBuffer, v: u8) -> bool
+    requires buf.len < 65536 {
+        let p: u64 = buf.len;
+        buf.bytes[p] = v;
+        buf.len = p + 1;
+        true
+    }
+    machine fail_w(buf: @mutable PsiBuffer) -> bool {
+        buf.err_code = PSI_ERR_LIMIT;
+        buf.ok = false;
+        false
+    }
+}
+
+machine w_u16(buf: @mutable PsiBuffer, v: u16) -> bool {
+    transition buf.len <= 65534 {
+        true -> do_w(buf, v),
+        _ -> fail_w(buf)
+    }
+    machine do_w(buf: @mutable PsiBuffer, v: u16) -> bool
+    requires buf.len <= 65534 {
+        let p: u64 = buf.len;
+        buf.bytes[p]     = (v & 255) as u8;
+        buf.bytes[p + 1] = ((v >> 8) & 255) as u8;
+        buf.len = p + 2;
+        true
+    }
+    machine fail_w(buf: @mutable PsiBuffer) -> bool {
+        buf.err_code = PSI_ERR_LIMIT;
+        buf.ok = false;
+        false
+    }
+}
+
+machine w_u32(buf: @mutable PsiBuffer, v: u32) -> bool {
+    transition buf.len <= 65532 {
+        true -> do_w(buf, v),
+        _ -> fail_w(buf)
+    }
+    machine do_w(buf: @mutable PsiBuffer, v: u32) -> bool
+    requires buf.len <= 65532 {
+        let p: u64 = buf.len;
+        buf.bytes[p]     = (v & 255) as u8;
+        buf.bytes[p + 1] = ((v >> 8) & 255) as u8;
+        buf.bytes[p + 2] = ((v >> 16) & 255) as u8;
+        buf.bytes[p + 3] = ((v >> 24) & 255) as u8;
+        buf.len = p + 4;
+        true
+    }
+    machine fail_w(buf: @mutable PsiBuffer) -> bool {
+        buf.err_code = PSI_ERR_LIMIT;
+        buf.ok = false;
+        false
+    }
+}
+
+machine w_u64(buf: @mutable PsiBuffer, v: u64) -> bool {
+    transition buf.len <= 65528 {
+        true -> do_w(buf, v),
+        _ -> fail_w(buf)
+    }
+    machine do_w(buf: @mutable PsiBuffer, v: u64) -> bool
+    requires buf.len <= 65528 {
+        let p: u64 = buf.len;
+        buf.bytes[p]     = (v & 255) as u8;
+        buf.bytes[p + 1] = ((v >> 8) & 255) as u8;
+        buf.bytes[p + 2] = ((v >> 16) & 255) as u8;
+        buf.bytes[p + 3] = ((v >> 24) & 255) as u8;
+        buf.bytes[p + 4] = ((v >> 32) & 255) as u8;
+        buf.bytes[p + 5] = ((v >> 40) & 255) as u8;
+        buf.bytes[p + 6] = ((v >> 48) & 255) as u8;
+        buf.bytes[p + 7] = ((v >> 56) & 255) as u8;
+        buf.len = p + 8;
+        true
+    }
+    machine fail_w(buf: @mutable PsiBuffer) -> bool {
+        buf.err_code = PSI_ERR_LIMIT;
+        buf.ok = false;
+        false
+    }
+}
+
+// --- Low-level wire readers (fail-closed) ---
+
+data ReadU8 [copy]  { ok: bool; val: u8; }
+data ReadU16 [copy] { ok: bool; val: u16; }
+data ReadU32 [copy] { ok: bool; val: u32; }
+data ReadU64 [copy] { ok: bool; val: u64; }
+
+machine r_u8(buf: @mutable PsiBuffer) -> ReadU8 {
+    transition buf.pos < buf.len {
+        true -> check_cap(buf),
+        _ -> fail_r(buf)
+    }
+    machine check_cap(buf: @mutable PsiBuffer) -> ReadU8
+    requires buf.pos < buf.len {
+        transition buf.pos < 65536 {
+            true -> do_r(buf),
+            _ -> fail_r(buf)
+        }
+    }
+    machine do_r(buf: @mutable PsiBuffer) -> ReadU8
+    requires buf.pos < 65536 {
+        let p: u64 = buf.pos;
+        let v: u8 = buf.bytes[p];
+        buf.pos = p + 1;
+        ReadU8 { ok: true, val: v }
+    }
+    machine fail_r(buf: @mutable PsiBuffer) -> ReadU8 {
+        buf.err_code = PSI_ERR_TRUNCATED;
+        buf.ok = false;
+        ReadU8 { ok: false, val: 0 }
+    }
+}
+
+machine r_u16(buf: @mutable PsiBuffer) -> ReadU16 {
+    transition buf.len <= 65536 && buf.pos <= buf.len {
+        true -> check_rem(buf),
+        _ -> fail_r(buf)
+    }
+    machine check_rem(buf: @mutable PsiBuffer) -> ReadU16
+    requires buf.len <= 65536, buf.pos <= buf.len {
+        transition buf.len - buf.pos >= 2 && buf.pos <= 65534 {
+            true -> do_r(buf),
+            _ -> fail_r(buf)
+        }
+    }
+    machine do_r(buf: @mutable PsiBuffer) -> ReadU16
+    requires buf.pos <= 65534 {
+        let p: u64 = buf.pos;
+        let b0: u16 = buf.bytes[p] as u16;
+        let b1: u16 = buf.bytes[p + 1] as u16;
+        buf.pos = p + 2;
+        ReadU16 { ok: true, val: b0 | (b1 << 8) }
+    }
+    machine fail_r(buf: @mutable PsiBuffer) -> ReadU16 {
+        buf.err_code = PSI_ERR_TRUNCATED;
+        buf.ok = false;
+        ReadU16 { ok: false, val: 0 }
+    }
+}
+
+machine r_u32(buf: @mutable PsiBuffer) -> ReadU32 {
+    transition buf.len <= 65536 && buf.pos <= buf.len {
+        true -> check_rem(buf),
+        _ -> fail_r(buf)
+    }
+    machine check_rem(buf: @mutable PsiBuffer) -> ReadU32
+    requires buf.len <= 65536, buf.pos <= buf.len {
+        transition buf.len - buf.pos >= 4 && buf.pos <= 65532 {
+            true -> do_r(buf),
+            _ -> fail_r(buf)
+        }
+    }
+    machine do_r(buf: @mutable PsiBuffer) -> ReadU32
+    requires buf.pos <= 65532 {
+        let p: u64 = buf.pos;
+        let b0: u32 = buf.bytes[p] as u32;
+        let b1: u32 = buf.bytes[p + 1] as u32;
+        let b2: u32 = buf.bytes[p + 2] as u32;
+        let b3: u32 = buf.bytes[p + 3] as u32;
+        buf.pos = p + 4;
+        ReadU32 { ok: true, val: b0 | (b1 << 8) | (b2 << 16) | (b3 << 24) }
+    }
+    machine fail_r(buf: @mutable PsiBuffer) -> ReadU32 {
+        buf.err_code = PSI_ERR_TRUNCATED;
+        buf.ok = false;
+        ReadU32 { ok: false, val: 0 }
+    }
+}
+
+machine r_u64(buf: @mutable PsiBuffer) -> ReadU64 {
+    let lo: ReadU32 = r_u32(buf);
+    transition lo.ok {
+        true -> read_hi(buf, lo.val),
+        _ -> ReadU64 { ok: false, val: 0 }
+    }
+    machine read_hi(buf: @mutable PsiBuffer, lo: u32) -> ReadU64 {
+        let hi: ReadU32 = r_u32(buf);
+        transition hi.ok {
+            true -> ReadU64 { ok: true, val: (lo as u64) | ((hi.val as u64) << 32) },
+            _ -> ReadU64 { ok: false, val: 0 }
+        }
+    }
+}
+
+// --- Scalar type wire codec (`encoding.md` closed-sum tags 1..4) ---
+
+machine w_scalar_type(buf: @mutable PsiBuffer, ty: u16) -> bool {
+    transition {
+        ty == |fir|::TY_BOOL -> w_u8(buf, 1),
+        ty == |fir|::TY_F32  -> (w_u8(buf, 3) && w_u8(buf, 1)),
+        ty == |fir|::TY_F64  -> (w_u8(buf, 3) && w_u8(buf, 2)),
+        ty == |fir|::TY_ADDRESS -> (w_u8(buf, 2) && w_u8(buf, 3) && w_u16(buf, 64)),
+        ty == |fir|::TY_UNIT || ty == |fir|::TY_NONE -> (w_u8(buf, 2) && w_u8(buf, 2) && w_u16(buf, 0)),
+        _ -> w_int_type(buf, ty)
+    }
+    machine w_int_type(buf: @mutable PsiBuffer, ty: u16) -> bool {
+        let kind: u8 = match |fir|::is_signed_type(ty) { true -> 1, _ -> 2 };
+        let w: u64 = |fir|::int_bit_width(ty);
+        let w16: u16 = match w > 0 && w <= 64 { true -> w as u16, _ -> 64 };
+        w_u8(buf, 2) && w_u8(buf, kind) && w_u16(buf, w16)
+    }
+}
+
+data ReadTy [copy] { ok: bool; ty: u16; }
+
+machine r_scalar_type(buf: @mutable PsiBuffer) -> ReadTy {
+    let t: ReadU8 = r_u8(buf);
+    transition t.ok {
+        true -> dispatch_ty(buf, t.val),
+        _ -> ReadTy { ok: false, ty: 0 }
+    }
+    machine dispatch_ty(buf: @mutable PsiBuffer, tag: u8) -> ReadTy {
+        transition tag {
+            1 -> ReadTy { ok: true, ty: |fir|::TY_BOOL },
+            2 -> read_int_ty(buf),
+            3 -> read_float_ty(buf),
+            4 -> read_callable_ty(buf),
+            _ -> bad_ty(buf)
+        }
+    }
+    machine read_int_ty(buf: @mutable PsiBuffer) -> ReadTy {
+        let k: ReadU8 = r_u8(buf);
+        let w: ReadU16 = r_u16(buf);
+        transition k.ok && w.ok {
+            true -> decode_int_ty(buf, k.val, w.val),
+            _ -> ReadTy { ok: false, ty: 0 }
+        }
+    }
+    machine decode_int_ty(buf: @mutable PsiBuffer, k: u8, w: u16) -> ReadTy {
+        transition {
+            k == 3 && w == 64 -> ReadTy { ok: true, ty: |fir|::TY_ADDRESS },
+            k == 2 && w == 0  -> ReadTy { ok: true, ty: |fir|::TY_UNIT },
+            k == 1 && w >= 1 && w <= 64 -> ReadTy { ok: true, ty: |fir|::width_int_tid(true, w as u64) },
+            k == 2 && w >= 1 && w <= 64 -> ReadTy { ok: true, ty: |fir|::width_int_tid(false, w as u64) },
+            _ -> bad_ty(buf)
+        }
+    }
+    machine read_float_ty(buf: @mutable PsiBuffer) -> ReadTy {
+        let f: ReadU8 = r_u8(buf);
+        transition f.ok {
+            true -> match f.val {
+                1 -> ReadTy { ok: true, ty: |fir|::TY_F32 },
+                2 -> ReadTy { ok: true, ty: |fir|::TY_F64 },
+                _ -> bad_ty(buf)
+            },
+            _ -> ReadTy { ok: false, ty: 0 }
+        }
+    }
+    machine read_callable_ty(buf: @mutable PsiBuffer) -> ReadTy {
+        let cid: ReadU64 = r_u64(buf);
+        transition cid.ok {
+            true -> ReadTy { ok: true, ty: |fir|::TY_U64 },
+            _ -> ReadTy { ok: false, ty: 0 }
+        }
+    }
+    machine bad_ty(buf: @mutable PsiBuffer) -> ReadTy {
+        buf.err_code = PSI_ERR_UNKNOWN_TAG;
+        buf.ok = false;
+        ReadTy { ok: false, ty: 0 }
+    }
+}
+
+// --- FlatIR -> PsiModule lowering (Pass 3 verified only) ---
+
+machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 {
+    transition op {
+        1  -> P_OP_INT_CONST,    // OP_CONST_INT
+        2  -> P_OP_READ,         // OP_READ
+        3  -> P_OP_STORE,        // OP_STORE
+        4  -> P_OP_ADD_TRAP,     // OP_ADD_TRAP
+        5  -> P_OP_SUB_TRAP,     // OP_SUB_TRAP
+        7  -> P_OP_CMP_LT,       // OP_CMP_LT
+        8  -> P_OP_CMP_LE,       // OP_CMP_LE
+        9  -> P_OP_CMP_EQ,       // OP_CMP_EQ
+        13 -> match dst > 0 { true -> P_OP_CALL, _ -> P_OP_CALL_UNIT }, // OP_CALL
+        14 -> P_OP_FIELD_READ,   // OP_FIELD_READ
+        15 -> P_OP_FIELD_WRITE,  // OP_FIELD_WRITE
+        18 -> P_OP_BORROW,       // OP_BORROW
+        19 -> P_OP_MUL_TRAP,     // OP_MUL_TRAP
+        20 -> P_OP_DIV_TRAP,     // OP_DIV_TRAP
+        21 -> P_OP_MOD_TRAP,     // OP_MOD_TRAP
+        22 -> P_OP_BIT_AND,      // OP_BIT_AND
+        23 -> P_OP_BIT_OR,       // OP_BIT_OR
+        24 -> P_OP_INT_CAST,     // OP_CAST
+        26 -> P_OP_SHL,          // OP_SHL
+        27 -> P_OP_SHR,          // OP_SHR
+        30 -> P_OP_LOG_NOT,      // OP_LOG_NOT
+        33 -> P_OP_ADD_WRAP,     // OP_ADD_WRAP
+        34 -> P_OP_SUB_WRAP,     // OP_SUB_WRAP
+        35 -> P_OP_SLICE_LEN,    // OP_SLICE_LEN
+        36 -> P_OP_SLICE_READ,   // OP_SLICE_READ
+        40 -> P_OP_BIT_NOT,      // OP_BIT_NOT
+        41 -> P_OP_BIT_XOR,      // OP_BIT_XOR
+        42 -> P_OP_SLICE_WRITE,  // OP_SLICE_WRITE
+        44 -> P_OP_MAKE_CASE,    // OP_MAKE_CASE
+        45 -> P_OP_GET_TAG,      // OP_GET_TAG
+        _  -> 0
+    }
+}
+
+machine count_ir_params(ir: @|fir|::FlatIR) -> u64 {
+    walk(ir, 1, 0)
+    machine walk(ir: @|fir|::FlatIR, i: u64, acc: u64) -> u64 {
+        transition i <= ir.place_count && i < 128 && acc < 128 {
+            true -> step(ir, i, acc),
+            _ -> acc
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, i: u64, acc: u64) -> u64
+    requires i < 128, acc < 128 {
+        let next_acc: u64 = match ir.places[i].kind == |fir|::PLACE_PARAM { true -> acc + 1, _ -> acc };
+        transition { _ -> walk(ir, i + 1, next_acc) }
+    }
+}
+
+public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable PsiModule) -> bool {
+    transition ir.ok && cs.ok {
+        true -> check_cap(ir, m),
+        _ -> fail_m(m, PSI_ERR_LIMIT)
+    }
+    machine check_cap(ir: @|fir|::FlatIR, m: @mutable PsiModule) -> bool {
+        transition m.machine_count < 127 && m.blk_count < 512 && ir.decl_id > 0 {
+            true -> check_order(ir, m),
+            _ -> fail_m(m, PSI_ERR_LIMIT)
+        }
+    }
+    machine check_order(ir: @|fir|::FlatIR, m: @mutable PsiModule) -> bool
+    requires m.machine_count < 127, m.blk_count < 512 {
+        let prev_id: u64 = match m.machine_count > 0 { true -> m.machine_ids[m.machine_count], _ -> 0 };
+        transition ir.decl_id > prev_id {
+            true -> add_machine(ir, m),
+            _ -> fail_m(m, PSI_ERR_ORDER)
+        }
+    }
+    machine add_machine(ir: @|fir|::FlatIR, m: @mutable PsiModule) -> bool
+    requires m.machine_count < 127, m.blk_count < 512 {
+        let mslot: u64 = m.machine_count + 1;
+        let first_blk: u64 = m.blk_count + 1;
+        let pcnt: u64 = count_ir_params(ir);
+        m.machine_ids[mslot] = ir.decl_id;
+        m.machine_ret_ty[mslot] = ir.ret_type;
+        m.machine_first_blk[mslot] = first_blk;
+        m.machine_blk_count[mslot] = ir.block_count;
+        m.machine_first_param[mslot] = 1;
+        m.machine_param_count[mslot] = pcnt;
+        m.machine_count = mslot;
+        walk_blks(ir, m, 1)
+    }
+    machine walk_blks(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool {
+        transition bi <= ir.block_count && bi < 32 {
+            true -> step_blk(ir, m, bi),
+            _ -> finish_m(m)
+        }
+    }
+    machine step_blk(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool
+    requires bi < 32 {
+        transition m.blk_count < 511 && m.op_count < 2048 {
+            true -> emit_blk(ir, m, bi),
+            _ -> fail_m(m, PSI_ERR_LIMIT)
+        }
+    }
+    machine emit_blk(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool
+    requires bi < 32, m.blk_count < 511, m.op_count < 2048 {
+        let b: |fir|::Block = ir.blocks[bi];
+        let bslot: u64 = m.blk_count + 1;
+        let first_op: u64 = m.op_count + 1;
+        m.blk_ids[bslot] = bi;
+        m.blk_first_op[bslot] = first_op;
+        m.blk_op_count[bslot] = 0;
+        m.blk_term_tag[bslot] = P_TERM_CRASH;
+        m.blk_term_arg0[bslot] = 0;
+        m.blk_term_arg1[bslot] = 0;
+        m.blk_term_arg2[bslot] = 0;
+        m.blk_count = bslot;
+        let ok: bool = copy_blk_insts(ir, m, bslot, b.first_inst, b.inst_count);
+        transition ok {
+            true -> walk_blks(ir, m, bi + 1),
+            _ -> false
+        }
+    }
+    machine copy_blk_insts(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64) -> bool
+    requires bslot < 512 {
+        walk_i(ir, m, bslot, first_i, cnt, 0)
+        machine walk_i(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
+        requires bslot < 512 {
+            transition first_i < 512 && off < cnt {
+                true -> check_i(ir, m, bslot, first_i, cnt, off),
+                _ -> true
+            }
+        }
+        machine check_i(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
+        requires bslot < 512, first_i < 512 {
+            transition off < 512 - first_i {
+                true -> step_i(ir, m, bslot, first_i, cnt, off),
+                _ -> true
+            }
+        }
+        machine step_i(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
+        requires bslot < 512, first_i < 512, off < 512 - first_i {
+            transition process_one_inst(ir, m, bslot, first_i + off) {
+                true -> walk_i(ir, m, bslot, first_i, cnt, off + 1),
+                _ -> false
+            }
+        }
+    }
+    machine process_one_inst(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, idx: u64) -> bool
+    requires bslot < 512, idx < 512 {
+        let flags: u8 = ir.inst_flags[idx];
+        transition (flags & |fir|::INST_ERASED) != 0 {
+            true -> true,
+            _ -> handle_inst(ir, m, bslot, ir.insts[idx])
+        }
+    }
+    machine handle_inst(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
+    requires bslot < 512 {
+        transition inst.op {
+            6  -> set_ret(m, bslot, inst),
+            12 -> set_jmp(m, bslot, inst),
+            11 -> set_br(m, bslot, inst),
+            58 -> set_exit(m, bslot, inst),
+            47 -> set_crash(m, bslot),
+            57 -> set_crash(m, bslot),
+            _  -> push_op(ir, m, bslot, inst)
+        }
+    }
+    machine set_ret(m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
+    requires bslot < 512 {
+        m.blk_term_tag[bslot] = match inst.arg0 > 0 { true -> P_TERM_RETURN, _ -> P_TERM_RETURN_UNIT };
+        m.blk_term_arg0[bslot] = inst.arg0;
+        true
+    }
+    machine set_jmp(m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
+    requires bslot < 512 {
+        m.blk_term_tag[bslot] = P_TERM_JUMP;
+        m.blk_term_arg0[bslot] = inst.arg0;
+        true
+    }
+    machine set_br(m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
+    requires bslot < 512 {
+        m.blk_term_tag[bslot] = P_TERM_COND;
+        m.blk_term_arg0[bslot] = inst.arg0;
+        m.blk_term_arg1[bslot] = inst.arg1;
+        m.blk_term_arg2[bslot] = inst.imm;
+        true
+    }
+    machine set_exit(m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
+    requires bslot < 512 {
+        m.blk_term_tag[bslot] = P_TERM_EXIT;
+        m.blk_term_arg0[bslot] = inst.arg0;
+        true
+    }
+    machine set_crash(m: @mutable PsiModule, bslot: u64) -> bool
+    requires bslot < 512 {
+        m.blk_term_tag[bslot] = P_TERM_CRASH;
+        true
+    }
+    machine push_op(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
+    requires bslot < 512 {
+        let ptag: u8 = map_fir_op_to_psi(inst.op, inst.dst);
+        transition ptag == 0 {
+            true -> true,
+            _ -> check_op_cap(ir, m, bslot, inst, ptag)
+        }
+    }
+    machine check_op_cap(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst, ptag: u8) -> bool
+    requires bslot < 512 {
+        transition m.op_count < 2047 {
+            true -> write_op(ir, m, bslot, inst, ptag),
+            _ -> fail_m(m, PSI_ERR_LIMIT)
+        }
+    }
+    machine write_op(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst, ptag: u8) -> bool
+    requires bslot < 512, m.op_count < 2047 {
+        let oslot: u64 = m.op_count + 1;
+        m.op_tag[oslot] = ptag;
+        m.op_res_ty[oslot] = inst.type_id;
+        m.op_dst[oslot] = inst.dst;
+        m.op_arg0[oslot] = inst.arg0;
+        m.op_arg1[oslot] = inst.arg1;
+        m.op_imm[oslot] = inst.imm;
+        m.op_count = oslot;
+        let cur_oc: u64 = m.blk_op_count[bslot];
+        m.blk_op_count[bslot] = match cur_oc < 2048 { true -> cur_oc + 1, _ -> cur_oc };
+        transition ptag == P_OP_CALL || ptag == P_OP_CALL_UNIT {
+            true -> copy_cargs(ir, m, oslot, inst.arg1, inst.imm),
+            _ -> true
+        }
+    }
+    machine copy_cargs(ir: @|fir|::FlatIR, m: @mutable PsiModule, oslot: u64, fir_first: u64, n_args: u64) -> bool
+    requires oslot < 2048 {
+        transition m.call_arg_count < 512 {
+            true -> do_cc(ir, m, oslot, fir_first, n_args),
+            _ -> fail_m(m, PSI_ERR_LIMIT)
+        }
+    }
+    machine do_cc(ir: @|fir|::FlatIR, m: @mutable PsiModule, oslot: u64, fir_first: u64, n_args: u64) -> bool
+    requires oslot < 2048, m.call_arg_count < 512 {
+        let psi_first: u64 = m.call_arg_count + 1;
+        m.op_arg1[oslot] = psi_first;
+        transition copy_ca(ir, m, fir_first, n_args, 0) {
+            true -> true,
+            _ -> fail_m(m, PSI_ERR_LIMIT)
+        }
+    }
+    machine copy_ca(ir: @|fir|::FlatIR, m: @mutable PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool {
+        transition k < n_args && k < 128 {
+            true -> step_ca(ir, m, fir_first, n_args, k),
+            _ -> true
+        }
+    }
+    machine step_ca(ir: @|fir|::FlatIR, m: @mutable PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool
+    requires k < 128 {
+        transition fir_first < 128 && m.call_arg_count < 511 {
+            true -> chk_ca(ir, m, fir_first, n_args, k),
+            _ -> false
+        }
+    }
+    machine chk_ca(ir: @|fir|::FlatIR, m: @mutable PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool
+    requires k < 128, fir_first < 128, m.call_arg_count < 511 {
+        transition k < 128 - fir_first {
+            true -> do_ca(ir, m, fir_first, n_args, k),
+            _ -> false
+        }
+    }
+    machine do_ca(ir: @|fir|::FlatIR, m: @mutable PsiModule, fir_first: u64, n_args: u64, k: u64) -> bool
+    requires k < 128, fir_first < 128, k < 128 - fir_first, m.call_arg_count < 511 {
+        let next_ca: u64 = m.call_arg_count + 1;
+        m.call_args[next_ca] = ir.call_args[fir_first + k];
+        m.call_arg_count = next_ca;
+        transition { _ -> copy_ca(ir, m, fir_first, n_args, k + 1) }
+    }
+    machine finish_m(m: @mutable PsiModule) -> bool {
+        m.ok = true;
+        true
+    }
+    machine fail_m(m: @mutable PsiModule, code: u8) -> bool {
+        m.err_code = code;
+        m.ok = false;
+        false
+    }
+}
+
+// --- Canonical `PSITERM\0` Wire Encoder ---
+
+machine encode_op_row(m: @PsiModule, oidx: u64, out: @mutable PsiBuffer) -> bool
+requires oidx < 2048 {
+    let tag: u8 = m.op_tag[oidx];
+    let rty: u16 = m.op_res_ty[oidx];
+    let dst: u64 = m.op_dst[oidx];
+    let a0: u64 = m.op_arg0[oidx];
+    let a1: u64 = m.op_arg1[oidx];
+    let imm: u64 = m.op_imm[oidx];
+    let hdr_ok: bool = w_u64(out, oidx)
+        && w_u8(out, 0) // static_reach = 0
+        && match dst > 0 {
+            true -> w_u8(out, 1) && w_u64(out, dst) && w_scalar_type(out, rty) && w_u64(out, 0),
+            _ -> w_u8(out, 0)
+        }
+        && w_u8(out, tag);
+    transition hdr_ok {
+        true -> emit_payload(m, tag, a0, a1, imm, out),
+        _ -> false
+    }
+    machine emit_payload(m: @PsiModule, tag: u8, a0: u64, a1: u64, imm: u64, out: @mutable PsiBuffer) -> bool {
+        let pay_ok: bool = match tag {
+            1  -> w_u8(out, 2) && w_u64(out, imm) && w_u64(out, 0), // IntegerConstant (u128 LE)
+            2  -> w_u8(out, (imm & 1) as u8),                       // BooleanConstant
+            33 -> w_u64(out, a0) && encode_call_args(m, a1, imm, out), // Call
+            34 -> w_u64(out, a0) && encode_call_args(m, a1, imm, out), // CallUnit
+            _  -> w_u64(out, a0) && w_u64(out, a1) && w_u64(out, imm)
+        };
+        pay_ok && w_u8(out, 0) // suspending = 0
+    }
+    machine encode_call_args(m: @PsiModule, first: u64, cnt: u64, out: @mutable PsiBuffer) -> bool {
+        transition cnt <= 64 && w_u32(out, cnt as u32) {
+            true -> walk_ca(m, first, cnt, 0, out),
+            _ -> false
+        }
+    }
+    machine walk_ca(m: @PsiModule, first: u64, cnt: u64, k: u64, out: @mutable PsiBuffer) -> bool {
+        transition k < cnt && k < 512 {
+            true -> step_ca(m, first, cnt, k, out),
+            _ -> true
+        }
+    }
+    machine step_ca(m: @PsiModule, first: u64, cnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
+    requires k < 512 {
+        transition first < 512 && k < 512 - first {
+            true -> do_ca(m, first, cnt, k, out),
+            _ -> false
+        }
+    }
+    machine do_ca(m: @PsiModule, first: u64, cnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
+    requires k < 512, first < 512, k < 512 - first {
+        transition w_u64(out, m.call_args[first + k]) {
+            true -> walk_ca(m, first, cnt, k + 1, out),
+            _ -> false
+        }
+    }
+}
+
+machine encode_blk_row(m: @PsiModule, bidx: u64, out: @mutable PsiBuffer) -> bool
+requires bidx < 512 {
+    let bid: u64 = m.blk_ids[bidx];
+    let fop: u64 = m.blk_first_op[bidx];
+    let ocnt: u64 = m.blk_op_count[bidx];
+    transition ocnt <= 2048 {
+        true -> do_eb(m, bidx, bid, fop, ocnt, out),
+        _ -> false
+    }
+    machine do_eb(m: @PsiModule, bidx: u64, bid: u64, fop: u64, ocnt: u64, out: @mutable PsiBuffer) -> bool
+    requires bidx < 512, ocnt <= 2048 {
+        let ok: bool = w_u64(out, bid)
+            && w_u32(out, 0) // block params count = 0
+            && w_u32(out, ocnt as u32);
+        transition ok {
+            true -> walk_ops(m, bidx, fop, ocnt, 0, out),
+            _ -> false
+        }
+    }
+    machine walk_ops(m: @PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
+    requires bidx < 512 {
+        transition k < ocnt {
+            true -> step_op(m, bidx, fop, ocnt, k, out),
+            _ -> emit_term(m, bidx, out)
+        }
+    }
+    machine step_op(m: @PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
+    requires bidx < 512 {
+        transition fop < 2048 && k < 2048 - fop {
+            true -> do_op(m, bidx, fop, ocnt, k, out),
+            _ -> false
+        }
+    }
+    machine do_op(m: @PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
+    requires bidx < 512, fop < 2048, k < 2048 - fop {
+        transition encode_op_row(m, fop + k, out) {
+            true -> walk_ops(m, bidx, fop, ocnt, k + 1, out),
+            _ -> false
+        }
+    }
+    machine emit_term(m: @PsiModule, bidx: u64, out: @mutable PsiBuffer) -> bool
+    requires bidx < 512 {
+        let ttag: u8 = m.blk_term_tag[bidx];
+        let a0: u64 = m.blk_term_arg0[bidx];
+        let a1: u64 = m.blk_term_arg1[bidx];
+        let a2: u64 = m.blk_term_arg2[bidx];
+        match ttag {
+            2  -> w_u8(out, 2) && w_u64(out, 1) && w_u64(out, a0) && w_u32(out, 0),
+            13 -> w_u8(out, 13) && w_u64(out, 1) && w_u32(out, 0),
+            14 -> w_u8(out, 14) && w_u64(out, 1) && w_u64(out, a0) && w_u32(out, 0) && w_u32(out, 0),
+            15 -> w_u8(out, 15) && w_u64(out, a0) && w_u64(out, a1) && w_u64(out, a2),
+            17 -> w_u8(out, 17) && w_u64(out, 1) && w_u64(out, 1) && w_u8(out, 1) && w_u64(out, a0),
+            4  -> w_u8(out, 4) && w_u64(out, 1) && w_u8(out, 1),
+            _  -> false
+        }
+    }
+}
+
+public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @PsiModule, out: @mutable PsiBuffer) -> bool {
+    reset_psi_buffer(out);
+    transition prog.ok && m.ok && m.machine_count <= 127 {
+        true -> write_hdr(m, out),
+        _ -> fail_enc(out)
+    }
+    machine write_hdr(m: @PsiModule, out: @mutable PsiBuffer) -> bool {
+        // Magic "PSITERM\0" + FORMAT_MARKER (315) + VOCABULARY_MARKER (143)
+        let ok: bool = w_u8(out, 80) && w_u8(out, 83) && w_u8(out, 73) && w_u8(out, 84)
+            && w_u8(out, 69) && w_u8(out, 82) && w_u8(out, 77) && w_u8(out, 0)
+            && w_u16(out, PSI_FORMAT_MARKER)
+            && w_u16(out, PSI_VOCAB_MARKER)
+            // 1. Entry optional callable:
+            && match m.entry_machine_id > 0 {
+                true -> w_u8(out, 1) && w_u64(out, m.entry_machine_id),
+                _ -> w_u8(out, 0)
+            }
+            // 2. Identity table (0), 3. Type catalog (0), 4. Providers (0, 0):
+            && w_u32(out, 0)
+            && w_u32(out, 0)
+            && w_u32(out, 0)
+            && w_u32(out, 0)
+            // 5. Machines count:
+            && w_u32(out, m.machine_count as u32);
+        transition ok {
+            true -> walk_m(m, 1, out),
+            _ -> false
+        }
+    }
+    machine walk_m(m: @PsiModule, mi: u64, out: @mutable PsiBuffer) -> bool {
+        transition mi <= m.machine_count && mi < 128 {
+            true -> step_m(m, mi, out),
+            _ -> mark_enc_ok(out)
+        }
+    }
+    machine step_m(m: @PsiModule, mi: u64, out: @mutable PsiBuffer) -> bool
+    requires mi < 128 {
+        let pcnt: u64 = m.machine_param_count[mi];
+        let bcnt: u64 = m.machine_blk_count[mi];
+        transition pcnt <= 64 && bcnt <= 32 {
+            true -> do_sm(m, mi, pcnt, bcnt, out),
+            _ -> false
+        }
+    }
+    machine do_sm(m: @PsiModule, mi: u64, pcnt: u64, bcnt: u64, out: @mutable PsiBuffer) -> bool
+    requires mi < 128, pcnt <= 64, bcnt <= 32 {
+        let mid: u64 = m.machine_ids[mi];
+        let rty: u16 = m.machine_ret_ty[mi];
+        let fblk: u64 = m.machine_first_blk[mi];
+        let ok: bool = w_u64(out, mid)
+            && w_u32(out, 0) // name_ident
+            && w_scalar_type(out, rty)
+            && w_u32(out, pcnt as u32)
+            && write_params(pcnt, 0, out)
+            && w_u32(out, bcnt as u32)
+            && walk_blks(m, fblk, bcnt, 0, out);
+        transition ok {
+            true -> walk_m(m, mi + 1, out),
+            _ -> false
+        }
+    }
+    machine write_params(pcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool {
+        transition k < pcnt && k < 64 {
+            true -> step_p(pcnt, k, out),
+            _ -> true
+        }
+    }
+    machine step_p(pcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool {
+        let ok: bool = w_u64(out, k + 1) && w_scalar_type(out, |fir|::TY_U64) && w_u64(out, 0);
+        transition ok {
+            true -> write_params(pcnt, k + 1, out),
+            _ -> false
+        }
+    }
+    machine walk_blks(m: @PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool {
+        transition k < bcnt {
+            true -> step_b(m, fblk, bcnt, k, out),
+            _ -> true
+        }
+    }
+    machine step_b(m: @PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool {
+        transition fblk < 512 && k < 512 - fblk {
+            true -> do_b(m, fblk, bcnt, k, out),
+            _ -> false
+        }
+    }
+    machine do_b(m: @PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
+    requires fblk < 512, k < 512 - fblk {
+        transition encode_blk_row(m, fblk + k, out) {
+            true -> walk_blks(m, fblk, bcnt, k + 1, out),
+            _ -> false
+        }
+    }
+    machine mark_enc_ok(out: @mutable PsiBuffer) -> bool {
+        out.ok = true;
+        true
+    }
+    machine fail_enc(out: @mutable PsiBuffer) -> bool {
+        out.err_code = PSI_ERR_LIMIT;
+        out.ok = false;
+        false
+    }
+}
+
+// --- Fail-Closed `PSITERM\0` Wire Decoder ---
+
+machine decode_op_row(buf: @mutable PsiBuffer, m: @mutable PsiModule) -> bool {
+    let oid: ReadU64 = r_u64(buf);
+    let reach: ReadU8 = r_u8(buf);
+    let rtag: ReadU8 = r_u8(buf);
+    transition oid.ok && reach.ok && rtag.ok {
+        true -> check_reach(buf, m, reach.val, rtag.val),
+        _ -> false
+    }
+    machine check_reach(buf: @mutable PsiBuffer, m: @mutable PsiModule, reach: u8, rtag: u8) -> bool {
+        transition reach <= 1 && rtag <= 2 {
+            true -> read_res(buf, m, rtag),
+            _ -> fail_tag(buf)
+        }
+    }
+    machine read_res(buf: @mutable PsiBuffer, m: @mutable PsiModule, rtag: u8) -> bool {
+        transition rtag {
+            0 -> read_op_tag(buf, m, 0, |fir|::TY_UNIT),
+            1 -> read_scalar_res(buf, m),
+            _ -> fail_tag(buf)
+        }
+    }
+    machine read_scalar_res(buf: @mutable PsiBuffer, m: @mutable PsiModule) -> bool {
+        let vid: ReadU64 = r_u64(buf);
+        let rty: ReadTy = r_scalar_type(buf);
+        let qset: ReadU64 = r_u64(buf);
+        transition vid.ok && rty.ok && qset.ok {
+            true -> read_op_tag(buf, m, vid.val, rty.ty),
+            _ -> false
+        }
+    }
+    machine read_op_tag(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16) -> bool {
+        let t: ReadU8 = r_u8(buf);
+        transition t.ok {
+            true -> validate_op_tag(buf, m, dst, rty, t.val),
+            _ -> false
+        }
+    }
+    machine validate_op_tag(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16, tag: u8) -> bool {
+        transition is_valid_psi_op_tag(tag) {
+            true -> check_op_cap(buf, m, dst, rty, tag),
+            _ -> fail_tag(buf)
+        }
+    }
+    machine check_op_cap(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16, tag: u8) -> bool {
+        transition m.op_count < 2047 {
+            true -> read_payload(buf, m, dst, rty, tag),
+            _ -> fail_lim(buf)
+        }
+    }
+    machine read_payload(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16, tag: u8) -> bool
+    requires m.op_count < 2047 {
+        transition tag {
+            1  -> read_int_const(buf, m, dst, rty, tag),
+            2  -> read_bool_const(buf, m, dst, rty, tag),
+            33 -> read_call(buf, m, dst, rty, tag),
+            34 -> read_call(buf, m, dst, rty, tag),
+            _  -> read_generic(buf, m, dst, rty, tag)
+        }
+    }
+    machine read_int_const(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16, tag: u8) -> bool
+    requires m.op_count < 2047 {
+        let sk: ReadU8 = r_u8(buf);
+        let lo: ReadU64 = r_u64(buf);
+        let hi: ReadU64 = r_u64(buf);
+        let susp: ReadU8 = r_u8(buf);
+        transition sk.ok && lo.ok && hi.ok && susp.ok {
+            true -> store_op(buf, m, dst, rty, tag, 0, 0, lo.val, sk.val, susp.val),
+            _ -> false
+        }
+    }
+    machine read_bool_const(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16, tag: u8) -> bool
+    requires m.op_count < 2047 {
+        let bv: ReadU8 = r_u8(buf);
+        let susp: ReadU8 = r_u8(buf);
+        transition bv.ok && susp.ok && bv.val <= 1 {
+            true -> store_op(buf, m, dst, rty, tag, 0, 0, bv.val as u64, 2, susp.val),
+            _ -> fail_tag(buf)
+        }
+    }
+    machine read_call(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16, tag: u8) -> bool
+    requires m.op_count < 2047 {
+        let callee: ReadU64 = r_u64(buf);
+        let cnt: ReadU32 = r_u32(buf);
+        transition callee.ok && cnt.ok {
+            true -> check_call_cnt(buf, m, dst, rty, tag, callee.val, cnt.val as u64),
+            _ -> false
+        }
+    }
+    machine check_call_cnt(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16, tag: u8, callee: u64, cnt: u64) -> bool
+    requires m.op_count < 2047 {
+        let rem: u64 = match buf.pos <= buf.len { true -> buf.len - buf.pos, _ -> 0 };
+        transition {
+            cnt > rem -> fail_trunc(buf),
+            cnt > 64 -> fail_lim(buf),
+            m.call_arg_count >= 512 -> fail_lim(buf),
+            _ -> read_call_args(buf, m, dst, rty, tag, callee, cnt)
+        }
+    }
+    machine read_call_args(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16, tag: u8, callee: u64, cnt: u64) -> bool
+    requires m.op_count < 2047, m.call_arg_count < 512 {
+        let first_ca: u64 = m.call_arg_count + 1;
+        let ok: bool = walk_ca(buf, m, cnt, 0);
+        let susp: ReadU8 = r_u8(buf);
+        transition ok && susp.ok {
+            true -> store_op(buf, m, dst, rty, tag, callee, first_ca, cnt, 2, susp.val),
+            _ -> false
+        }
+    }
+    machine walk_ca(buf: @mutable PsiBuffer, m: @mutable PsiModule, cnt: u64, k: u64) -> bool {
+        transition k < cnt && k < 64 {
+            true -> step_ca(buf, m, cnt, k),
+            _ -> true
+        }
+    }
+    machine step_ca(buf: @mutable PsiBuffer, m: @mutable PsiModule, cnt: u64, k: u64) -> bool
+    requires k < 64 {
+        let a: ReadU64 = r_u64(buf);
+        transition a.ok && m.call_arg_count < 511 {
+            true -> put_ca(buf, m, cnt, k, a.val),
+            _ -> fail_lim(buf)
+        }
+    }
+    machine put_ca(buf: @mutable PsiBuffer, m: @mutable PsiModule, cnt: u64, k: u64, v: u64) -> bool
+    requires k < 64, m.call_arg_count < 511 {
+        let next_ca: u64 = m.call_arg_count + 1;
+        m.call_args[next_ca] = v;
+        m.call_arg_count = next_ca;
+        transition { _ -> walk_ca(buf, m, cnt, k + 1) }
+    }
+    machine read_generic(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16, tag: u8) -> bool
+    requires m.op_count < 2047 {
+        let a0: ReadU64 = r_u64(buf);
+        let a1: ReadU64 = r_u64(buf);
+        let imm: ReadU64 = r_u64(buf);
+        let susp: ReadU8 = r_u8(buf);
+        transition a0.ok && a1.ok && imm.ok && susp.ok {
+            true -> store_op(buf, m, dst, rty, tag, a0.val, a1.val, imm.val, 2, susp.val),
+            _ -> false
+        }
+    }
+    machine store_op(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16, tag: u8, a0: u64, a1: u64, imm: u64, sk: u8, susp: u8) -> bool
+    requires m.op_count < 2047 {
+        transition (sk == 1 || sk == 2) && susp <= 1 {
+            true -> commit_op(m, dst, rty, tag, a0, a1, imm),
+            _ -> fail_tag(buf)
+        }
+    }
+    machine commit_op(m: @mutable PsiModule, dst: u64, rty: u16, tag: u8, a0: u64, a1: u64, imm: u64) -> bool
+    requires m.op_count < 2047 {
+        let oslot: u64 = m.op_count + 1;
+        m.op_tag[oslot] = tag;
+        m.op_res_ty[oslot] = rty;
+        m.op_dst[oslot] = dst;
+        m.op_arg0[oslot] = a0;
+        m.op_arg1[oslot] = a1;
+        m.op_imm[oslot] = imm;
+        m.op_count = oslot;
+        true
+    }
+    machine fail_tag(buf: @mutable PsiBuffer) -> bool {
+        buf.err_code = PSI_ERR_UNKNOWN_TAG;
+        buf.ok = false;
+        false
+    }
+    machine fail_lim(buf: @mutable PsiBuffer) -> bool {
+        buf.err_code = PSI_ERR_LIMIT;
+        buf.ok = false;
+        false
+    }
+    machine fail_trunc(buf: @mutable PsiBuffer) -> bool {
+        buf.err_code = PSI_ERR_TRUNCATED;
+        buf.ok = false;
+        false
+    }
+}
+
+machine decode_blk_row(buf: @mutable PsiBuffer, m: @mutable PsiModule, prev_bid: u64) -> u64 {
+    let bid: ReadU64 = r_u64(buf);
+    let bpcnt: ReadU32 = r_u32(buf);
+    let ocnt: ReadU32 = r_u32(buf);
+    transition bid.ok && bpcnt.ok && ocnt.ok {
+        true -> check_blk(buf, m, prev_bid, bid.val, bpcnt.val as u64, ocnt.val as u64),
+        _ -> 0
+    }
+    machine check_blk(buf: @mutable PsiBuffer, m: @mutable PsiModule, prev_bid: u64, bid: u64, bpcnt: u64, ocnt: u64) -> u64 {
+        let rem: u64 = match buf.pos <= buf.len { true -> buf.len - buf.pos, _ -> 0 };
+        transition {
+            bid <= prev_bid -> fail_b(buf, PSI_ERR_ORDER),
+            bpcnt > 0 -> fail_b(buf, PSI_ERR_LIMIT),
+            ocnt > rem -> fail_b(buf, PSI_ERR_TRUNCATED),
+            ocnt > 512 -> fail_b(buf, PSI_ERR_LIMIT),
+            m.blk_count >= 511 -> fail_b(buf, PSI_ERR_LIMIT),
+            m.op_count >= 2048 -> fail_b(buf, PSI_ERR_LIMIT),
+            _ -> do_blk(buf, m, bid, ocnt)
+        }
+    }
+    machine do_blk(buf: @mutable PsiBuffer, m: @mutable PsiModule, bid: u64, ocnt: u64) -> u64
+    requires m.blk_count < 511, m.op_count < 2048 {
+        let bslot: u64 = m.blk_count + 1;
+        let first_op: u64 = m.op_count + 1;
+        m.blk_ids[bslot] = bid;
+        m.blk_first_op[bslot] = first_op;
+        m.blk_op_count[bslot] = ocnt;
+        m.blk_count = bslot;
+        transition walk_ops(buf, m, ocnt, 0) {
+            true -> decode_term(buf, m, bslot, bid),
+            _ -> 0
+        }
+    }
+    machine walk_ops(buf: @mutable PsiBuffer, m: @mutable PsiModule, ocnt: u64, k: u64) -> bool {
+        transition k < ocnt {
+            true -> step_op(buf, m, ocnt, k),
+            _ -> true
+        }
+    }
+    machine step_op(buf: @mutable PsiBuffer, m: @mutable PsiModule, ocnt: u64, k: u64) -> bool {
+        transition decode_op_row(buf, m) {
+            true -> walk_ops(buf, m, ocnt, k + 1),
+            _ -> false
+        }
+    }
+    machine decode_term(buf: @mutable PsiBuffer, m: @mutable PsiModule, bslot: u64, bid: u64) -> u64
+    requires bslot < 512 {
+        let t: ReadU8 = r_u8(buf);
+        transition t.ok {
+            true -> check_ttag(buf, m, bslot, bid, t.val),
+            _ -> 0
+        }
+    }
+    machine check_ttag(buf: @mutable PsiBuffer, m: @mutable PsiModule, bslot: u64, bid: u64, ttag: u8) -> u64
+    requires bslot < 512 {
+        transition is_valid_psi_term_tag(ttag) {
+            true -> read_term_body(buf, m, bslot, bid, ttag),
+            _ -> fail_b(buf, PSI_ERR_UNKNOWN_TAG)
+        }
+    }
+    machine read_term_body(buf: @mutable PsiBuffer, m: @mutable PsiModule, bslot: u64, bid: u64, ttag: u8) -> u64
+    requires bslot < 512 {
+        m.blk_term_tag[bslot] = ttag;
+        m.blk_term_arg0[bslot] = 0;
+        m.blk_term_arg1[bslot] = 0;
+        m.blk_term_arg2[bslot] = 0;
+        transition ttag {
+            2  -> t_ret(buf, m, bslot, bid),
+            13 -> t_ret_unit(buf, bid),
+            14 -> t_jump(buf, m, bslot, bid),
+            15 -> t_cond(buf, m, bslot, bid),
+            17 -> t_exit(buf, m, bslot, bid),
+            4  -> t_crash(buf, bid),
+            _  -> fail_b(buf, PSI_ERR_UNKNOWN_TAG)
+        }
+    }
+    machine t_ret(buf: @mutable PsiBuffer, m: @mutable PsiModule, bslot: u64, bid: u64) -> u64
+    requires bslot < 512 {
+        let eid: ReadU64 = r_u64(buf);
+        let vid: ReadU64 = r_u64(buf);
+        let cl: ReadU32 = r_u32(buf);
+        transition eid.ok && vid.ok && cl.ok && cl.val == 0 {
+            true -> save1(m, bslot, bid, vid.val),
+            _ -> fail_b(buf, PSI_ERR_TRUNCATED)
+        }
+    }
+    machine t_ret_unit(buf: @mutable PsiBuffer, bid: u64) -> u64 {
+        let eid: ReadU64 = r_u64(buf);
+        let cl: ReadU32 = r_u32(buf);
+        transition eid.ok && cl.ok && cl.val == 0 {
+            true -> bid,
+            _ -> fail_b(buf, PSI_ERR_TRUNCATED)
+        }
+    }
+    machine t_jump(buf: @mutable PsiBuffer, m: @mutable PsiModule, bslot: u64, bid: u64) -> u64
+    requires bslot < 512 {
+        let eid: ReadU64 = r_u64(buf);
+        let tgt: ReadU64 = r_u64(buf);
+        let ac: ReadU32 = r_u32(buf);
+        let cl: ReadU32 = r_u32(buf);
+        transition eid.ok && tgt.ok && ac.ok && cl.ok && ac.val == 0 && cl.val == 0 {
+            true -> save1(m, bslot, bid, tgt.val),
+            _ -> fail_b(buf, PSI_ERR_TRUNCATED)
+        }
+    }
+    machine t_cond(buf: @mutable PsiBuffer, m: @mutable PsiModule, bslot: u64, bid: u64) -> u64
+    requires bslot < 512 {
+        let cv: ReadU64 = r_u64(buf);
+        let tb: ReadU64 = r_u64(buf);
+        let fb: ReadU64 = r_u64(buf);
+        transition cv.ok && tb.ok && fb.ok {
+            true -> save3(m, bslot, bid, cv.val, tb.val, fb.val),
+            _ -> 0
+        }
+    }
+    machine t_exit(buf: @mutable PsiBuffer, m: @mutable PsiModule, bslot: u64, bid: u64) -> u64
+    requires bslot < 512 {
+        let eid: ReadU64 = r_u64(buf);
+        let bid_b: ReadU64 = r_u64(buf);
+        let ac: ReadU8 = r_u8(buf);
+        let ev: ReadU64 = r_u64(buf);
+        transition eid.ok && bid_b.ok && ac.ok && ev.ok && ac.val == 1 {
+            true -> save1(m, bslot, bid, ev.val),
+            _ -> fail_b(buf, PSI_ERR_TRUNCATED)
+        }
+    }
+    machine t_crash(buf: @mutable PsiBuffer, bid: u64) -> u64 {
+        let eid: ReadU64 = r_u64(buf);
+        let ck: ReadU8 = r_u8(buf);
+        transition eid.ok && ck.ok && ck.val == 1 {
+            true -> bid,
+            _ -> fail_b(buf, PSI_ERR_TRUNCATED)
+        }
+    }
+    machine save1(m: @mutable PsiModule, bslot: u64, bid: u64, a0: u64) -> u64
+    requires bslot < 512 {
+        m.blk_term_arg0[bslot] = a0;
+        bid
+    }
+    machine save3(m: @mutable PsiModule, bslot: u64, bid: u64, a0: u64, a1: u64, a2: u64) -> u64
+    requires bslot < 512 {
+        m.blk_term_arg0[bslot] = a0;
+        m.blk_term_arg1[bslot] = a1;
+        m.blk_term_arg2[bslot] = a2;
+        bid
+    }
+    machine fail_b(buf: @mutable PsiBuffer, code: u8) -> u64 {
+        buf.err_code = code;
+        buf.ok = false;
+        0
+    }
+}
+
+public machine decode_psi_module(buf: @mutable PsiBuffer, max_input_bytes: u64, out: @mutable PsiModule) -> bool {
+    reset_psi_module(out);
+    buf.pos = 0;
+    buf.err_code = PSI_ERR_NONE;
+    buf.ok = false;
+    transition {
+        buf.len > max_input_bytes || buf.len > PSI_MAX_BYTES -> fail_d(buf, out, PSI_ERR_LIMIT),
+        buf.len < 12 -> fail_d(buf, out, PSI_ERR_TRUNCATED),
+        _ -> check_magic(buf, out)
+    }
+    machine check_magic(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool
+    requires buf.len >= 12, buf.len <= 65536 {
+        let m0: bool = buf.bytes[0] == 80 && buf.bytes[1] == 83 && buf.bytes[2] == 73 && buf.bytes[3] == 84;
+        let m1: bool = buf.bytes[4] == 69 && buf.bytes[5] == 82 && buf.bytes[6] == 77 && buf.bytes[7] == 0;
+        buf.pos = 8;
+        transition m0 && m1 {
+            true -> check_markers(buf, out),
+            _ -> fail_d(buf, out, PSI_ERR_MAGIC)
+        }
+    }
+    machine check_markers(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool {
+        let fmt: ReadU16 = r_u16(buf);
+        let voc: ReadU16 = r_u16(buf);
+        transition fmt.ok && voc.ok && fmt.val == PSI_FORMAT_MARKER && voc.val == PSI_VOCAB_MARKER {
+            true -> read_entry(buf, out),
+            _ -> fail_d(buf, out, PSI_ERR_VERSION)
+        }
+    }
+    machine read_entry(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool {
+        let has_e: ReadU8 = r_u8(buf);
+        transition has_e.ok {
+            true -> handle_entry(buf, out, has_e.val),
+            _ -> sync_err(buf, out)
+        }
+    }
+    machine handle_entry(buf: @mutable PsiBuffer, out: @mutable PsiModule, has_e: u8) -> bool {
+        transition has_e {
+            0 -> read_empty_tables(buf, out),
+            1 -> read_entry_id(buf, out),
+            _ -> fail_d(buf, out, PSI_ERR_UNKNOWN_TAG)
+        }
+    }
+    machine read_entry_id(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool {
+        let eid: ReadU64 = r_u64(buf);
+        transition eid.ok && eid.val > 0 {
+            true -> set_entry(buf, out, eid.val),
+            _ -> fail_d(buf, out, PSI_ERR_TRUNCATED)
+        }
+    }
+    machine set_entry(buf: @mutable PsiBuffer, out: @mutable PsiModule, eid: u64) -> bool {
+        out.entry_machine_id = eid;
+        read_empty_tables(buf, out)
+    }
+    machine read_empty_tables(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool {
+        let id_cnt: ReadU32 = r_u32(buf);
+        let ty_cnt: ReadU32 = r_u32(buf);
+        let sl_cnt: ReadU32 = r_u32(buf);
+        let pr_cnt: ReadU32 = r_u32(buf);
+        let m_cnt: ReadU32 = r_u32(buf);
+        transition id_cnt.ok && ty_cnt.ok && sl_cnt.ok && pr_cnt.ok && m_cnt.ok {
+            true -> check_counts(buf, out, id_cnt.val as u64, ty_cnt.val as u64, sl_cnt.val as u64, pr_cnt.val as u64, m_cnt.val as u64),
+            _ -> sync_err(buf, out)
+        }
+    }
+    machine check_counts(buf: @mutable PsiBuffer, out: @mutable PsiModule, idc: u64, tyc: u64, slc: u64, prc: u64, mc: u64) -> bool {
+        let rem: u64 = match buf.pos <= buf.len { true -> buf.len - buf.pos, _ -> 0 };
+        transition {
+            idc > 0 || tyc > 0 || slc > 0 || prc > 0 -> fail_d(buf, out, PSI_ERR_LIMIT),
+            mc > rem -> fail_d(buf, out, PSI_ERR_TRUNCATED),
+            mc > 127 -> fail_d(buf, out, PSI_ERR_LIMIT),
+            _ -> walk_machines(buf, out, mc, 0, 0)
+        }
+    }
+    machine walk_machines(buf: @mutable PsiBuffer, out: @mutable PsiModule, mc: u64, k: u64, prev_mid: u64) -> bool {
+        transition k < mc {
+            true -> step_machine(buf, out, mc, k, prev_mid),
+            _ -> check_trailing(buf, out)
+        }
+    }
+    machine step_machine(buf: @mutable PsiBuffer, out: @mutable PsiModule, mc: u64, k: u64, prev_mid: u64) -> bool {
+        let next_mid: u64 = decode_one_machine(buf, out, prev_mid);
+        transition next_mid > 0 {
+            true -> walk_machines(buf, out, mc, k + 1, next_mid),
+            _ -> sync_err(buf, out)
+        }
+    }
+    machine decode_one_machine(buf: @mutable PsiBuffer, out: @mutable PsiModule, prev_mid: u64) -> u64 {
+        let mid: ReadU64 = r_u64(buf);
+        let nid: ReadU32 = r_u32(buf);
+        let rty: ReadTy = r_scalar_type(buf);
+        let pcnt: ReadU32 = r_u32(buf);
+        transition mid.ok && nid.ok && rty.ok && pcnt.ok {
+            true -> check_m(buf, out, prev_mid, mid.val, rty.ty, pcnt.val as u64),
+            _ -> 0
+        }
+    }
+    machine check_m(buf: @mutable PsiBuffer, out: @mutable PsiModule, prev_mid: u64, mid: u64, rty: u16, pcnt: u64) -> u64 {
+        let rem: u64 = match buf.pos <= buf.len { true -> buf.len - buf.pos, _ -> 0 };
+        transition {
+            mid <= prev_mid -> fail_m0(buf, out, PSI_ERR_ORDER),
+            pcnt > rem -> fail_m0(buf, out, PSI_ERR_TRUNCATED),
+            pcnt > 64 -> fail_m0(buf, out, PSI_ERR_LIMIT),
+            out.machine_count >= 127 -> fail_m0(buf, out, PSI_ERR_LIMIT),
+            _ -> read_m_params(buf, out, mid, rty, pcnt)
+        }
+    }
+    machine read_m_params(buf: @mutable PsiBuffer, out: @mutable PsiModule, mid: u64, rty: u16, pcnt: u64) -> u64
+    requires out.machine_count < 127 {
+        transition skip_params(buf, pcnt, 0) {
+            true -> read_m_blks(buf, out, mid, rty, pcnt),
+            _ -> 0
+        }
+    }
+    machine skip_params(buf: @mutable PsiBuffer, pcnt: u64, pi: u64) -> bool {
+        transition pi < pcnt {
+            true -> step_sp(buf, pcnt, pi),
+            _ -> true
+        }
+    }
+    machine step_sp(buf: @mutable PsiBuffer, pcnt: u64, pi: u64) -> bool {
+        let vid: ReadU64 = r_u64(buf);
+        let pty: ReadTy = r_scalar_type(buf);
+        let qs: ReadU64 = r_u64(buf);
+        transition vid.ok && pty.ok && qs.ok {
+            true -> skip_params(buf, pcnt, pi + 1),
+            _ -> false
+        }
+    }
+    machine read_m_blks(buf: @mutable PsiBuffer, out: @mutable PsiModule, mid: u64, rty: u16, pcnt: u64) -> u64
+    requires out.machine_count < 127 {
+        let bcnt: ReadU32 = r_u32(buf);
+        transition bcnt.ok {
+            true -> check_bcnt(buf, out, mid, rty, pcnt, bcnt.val as u64),
+            _ -> 0
+        }
+    }
+    machine check_bcnt(buf: @mutable PsiBuffer, out: @mutable PsiModule, mid: u64, rty: u16, pcnt: u64, bcnt: u64) -> u64
+    requires out.machine_count < 127 {
+        let rem: u64 = match buf.pos <= buf.len { true -> buf.len - buf.pos, _ -> 0 };
+        transition {
+            bcnt > rem -> fail_m0(buf, out, PSI_ERR_TRUNCATED),
+            bcnt > 32 -> fail_m0(buf, out, PSI_ERR_LIMIT),
+            out.blk_count >= 512 -> fail_m0(buf, out, PSI_ERR_LIMIT),
+            _ -> add_m_and_blks(buf, out, mid, rty, pcnt, bcnt)
+        }
+    }
+    machine add_m_and_blks(buf: @mutable PsiBuffer, out: @mutable PsiModule, mid: u64, rty: u16, pcnt: u64, bcnt: u64) -> u64
+    requires out.machine_count < 127, out.blk_count < 512 {
+        let mslot: u64 = out.machine_count + 1;
+        out.machine_ids[mslot] = mid;
+        out.machine_ret_ty[mslot] = rty;
+        out.machine_first_blk[mslot] = out.blk_count + 1;
+        out.machine_blk_count[mslot] = bcnt;
+        out.machine_first_param[mslot] = 1;
+        out.machine_param_count[mslot] = pcnt;
+        out.machine_count = mslot;
+        transition walk_blks_d(buf, out, bcnt, 0, 0) {
+            true -> mid,
+            _ -> 0
+        }
+    }
+    machine fail_m0(buf: @mutable PsiBuffer, out: @mutable PsiModule, code: u8) -> u64 {
+        buf.err_code = code;
+        buf.ok = false;
+        out.err_code = code;
+        out.ok = false;
+        0
+    }
+    machine walk_blks_d(buf: @mutable PsiBuffer, out: @mutable PsiModule, bcnt: u64, bi: u64, prev_bid: u64) -> bool {
+        transition bi < bcnt {
+            true -> step_bd(buf, out, bcnt, bi, prev_bid),
+            _ -> true
+        }
+    }
+    machine step_bd(buf: @mutable PsiBuffer, out: @mutable PsiModule, bcnt: u64, bi: u64, prev_bid: u64) -> bool {
+        let got_bid: u64 = decode_blk_row(buf, out, prev_bid);
+        transition got_bid > 0 {
+            true -> walk_blks_d(buf, out, bcnt, bi + 1, got_bid),
+            _ -> false
+        }
+    }
+    machine check_trailing(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool {
+        transition buf.pos == buf.len {
+            true -> mark_dec_ok(buf, out),
+            _ -> fail_d(buf, out, PSI_ERR_TRAILING)
+        }
+    }
+    machine mark_dec_ok(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool {
+        buf.ok = true;
+        out.ok = true;
+        true
+    }
+    machine fail_d(buf: @mutable PsiBuffer, out: @mutable PsiModule, code: u8) -> bool {
+        buf.err_code = code;
+        buf.ok = false;
+        out.err_code = code;
+        out.ok = false;
+        false
+    }
+    machine sync_err(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool {
+        out.err_code = match buf.err_code > 0 { true -> buf.err_code, _ -> PSI_ERR_TRUNCATED };
+        out.ok = false;
+        false
+    }
+}
+
+// --- Bounded Portable Psi Interpreter (`run_psi_module`) ---
+
+machine find_machine_slot(m: @PsiModule, target_mid: u64) -> u64 {
+    walk(m, target_mid, 1)
+    machine walk(m: @PsiModule, target_mid: u64, i: u64) -> u64 {
+        transition i <= m.machine_count && i < 128 {
+            true -> step(m, target_mid, i),
+            _ -> 0
+        }
+    }
+    machine step(m: @PsiModule, target_mid: u64, i: u64) -> u64
+    requires i < 128 {
+        transition m.machine_ids[i] == target_mid {
+            true -> i,
+            _ -> walk(m, target_mid, i + 1)
+        }
+    }
+}
+
+machine find_block_slot(m: @PsiModule, mslot: u64, bid: u64) -> u64
+requires mslot < 128 {
+    let fblk: u64 = m.machine_first_blk[mslot];
+    let bcnt: u64 = m.machine_blk_count[mslot];
+    walk(m, fblk, bcnt, bid, 0)
+    machine walk(m: @PsiModule, fblk: u64, bcnt: u64, bid: u64, k: u64) -> u64 {
+        transition fblk < 512 && k < bcnt && k < 512 && k < 512 - fblk {
+            true -> step(m, fblk, bcnt, bid, k),
+            _ -> 0
+        }
+    }
+    machine step(m: @PsiModule, fblk: u64, bcnt: u64, bid: u64, k: u64) -> u64
+    requires fblk < 512, k < 512, k < 512 - fblk {
+        transition m.blk_ids[fblk + k] == bid {
+            true -> (fblk + k),
+            _ -> walk(m, fblk, bcnt, bid, k + 1)
+        }
+    }
+}
+
+machine mask_carrier(ty: u16, v: u64) -> u64 {
+    let w: u64 = |fir|::int_bit_width(ty);
+    match w {
+        1  -> v & 1,
+        8  -> v & 255,
+        16 -> v & 65535,
+        32 -> v & 4294967295,
+        _  -> v
+    }
+}
+
+machine get_val(st: @PsiExecState, f: u64, vid: u64) -> u64
+requires f < 16 {
+    transition vid < 128 {
+        true -> rd(st, f * 128 + vid),
+        _ -> 0
+    }
+    machine rd(st: @PsiExecState, idx: u64) -> u64
+    requires idx < 2048 {
+        st.vals[idx]
+    }
+}
+
+machine set_val(st: @mutable PsiExecState, f: u64, vid: u64, v: u64)
+requires f < 16 {
+    transition vid < 128 {
+        true -> wr(st, f * 128 + vid, v),
+        _ -> {}
+    }
+    machine wr(st: @mutable PsiExecState, idx: u64, v: u64)
+    requires idx < 2048 {
+        st.vals[idx] = v;
+    }
+}
+
+machine get_place(st: @PsiExecState, f: u64, pid: u64) -> u64
+requires f < 16 {
+    transition pid < 64 {
+        true -> rd(st, f * 64 + pid),
+        _ -> 0
+    }
+    machine rd(st: @PsiExecState, idx: u64) -> u64
+    requires idx < 1024 {
+        st.places[idx]
+    }
+}
+
+machine set_place(st: @mutable PsiExecState, f: u64, pid: u64, v: u64)
+requires f < 16 {
+    transition pid < 64 {
+        true -> wr(st, f * 64 + pid, v),
+        _ -> {}
+    }
+    machine wr(st: @mutable PsiExecState, idx: u64, v: u64)
+    requires idx < 1024 {
+        st.places[idx] = v;
+    }
+}
+
+machine copy_call_params(m: @PsiModule, st: @mutable PsiExecState, caller_f: u64, callee_f: u64, first_ca: u64, cnt: u64)
+requires caller_f < 16, callee_f < 16 {
+    walk(m, st, caller_f, callee_f, first_ca, cnt, 0)
+    machine walk(m: @PsiModule, st: @mutable PsiExecState, cf: u64, nf: u64, first_ca: u64, cnt: u64, k: u64)
+    requires cf < 16, nf < 16 {
+        transition first_ca < 512 && k < cnt && k < 63 && k < 512 - first_ca {
+            true -> step(m, st, cf, nf, first_ca, cnt, k),
+            _ -> {}
+        }
+    }
+    machine step(m: @PsiModule, st: @mutable PsiExecState, cf: u64, nf: u64, first_ca: u64, cnt: u64, k: u64)
+    requires cf < 16, nf < 16, first_ca < 512, k < 63, k < 512 - first_ca {
+        let av: u64 = get_val(st, cf, m.call_args[first_ca + k]);
+        set_place(st, nf, k + 1, av);
+        transition { _ -> walk(m, st, cf, nf, first_ca, cnt, k + 1) }
+    }
+}
+
+// Execute a single non-call Psi op; returns true on success, false on trap/fault.
+machine eval_simple_op(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64) -> bool
+requires f < 16, oidx < 2048 {
+    let tag: u8 = m.op_tag[oidx];
+    let rty: u16 = m.op_res_ty[oidx];
+    let dst: u64 = m.op_dst[oidx];
+    let a0: u64 = m.op_arg0[oidx];
+    let a1: u64 = m.op_arg1[oidx];
+    let imm: u64 = m.op_imm[oidx];
+    let v0: u64 = get_val(st, f, a0);
+    let v1: u64 = get_val(st, f, a1);
+    let pv: u64 = get_place(st, f, a0);
+    transition tag {
+        1  -> do_set(st, f, dst, mask_carrier(rty, imm)),
+        2  -> do_set(st, f, dst, imm & 1),
+        62 -> do_set(st, f, dst, pv),
+        43 -> do_store(st, f, dst, v0),
+        3  -> do_add_wrap(st, f, dst, rty, v0, v1),
+        5  -> do_sub_wrap(st, f, dst, rty, v0, v1),
+        24 -> do_add_trap(st, f, dst, rty, v0, v1),
+        25 -> do_sub_trap(st, f, dst, rty, v0, v1),
+        26 -> do_mul_trap(st, f, dst, rty, v0, v1),
+        27 -> do_div_trap(st, f, dst, rty, v0, v1),
+        28 -> do_mod_trap(st, f, dst, rty, v0, v1),
+        11 -> do_set(st, f, dst, match v0 == v1 { true -> 1, _ -> 0 }),
+        12 -> do_set(st, f, dst, match v0 < v1 { true -> 1, _ -> 0 }),
+        13 -> do_set(st, f, dst, match v0 <= v1 { true -> 1, _ -> 0 }),
+        14 -> do_set(st, f, dst, mask_carrier(rty, v0 & v1)),
+        15 -> do_set(st, f, dst, mask_carrier(rty, v0 | v1)),
+        16 -> do_set(st, f, dst, mask_carrier(rty, v0 ^ v1)),
+        9  -> do_set(st, f, dst, match v0 == 0 { true -> 1, _ -> 0 }),
+        19 -> do_set(st, f, dst, mask_carrier(rty, ~v0)),
+        20 -> do_set(st, f, dst, mask_carrier(rty, v0)),
+        21 -> do_set(st, f, dst, mask_carrier(rty, v0)),
+        22 -> do_shr(st, f, dst, rty, v0, v1),
+        23 -> do_shl(st, f, dst, rty, v0, v1),
+        _  -> false
+    }
+    machine do_set(st: @mutable PsiExecState, f: u64, dst: u64, v: u64) -> bool
+    requires f < 16 {
+        set_val(st, f, dst, v);
+        true
+    }
+    machine do_store(st: @mutable PsiExecState, f: u64, dst: u64, v: u64) -> bool
+    requires f < 16 {
+        set_place(st, f, dst, v);
+        true
+    }
+    machine do_add_wrap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    requires f < 16 {
+        let aw: u64 in Wrapping = a as +Wrapping;
+        let bw: u64 in Wrapping = b as +Wrapping;
+        set_val(st, f, dst, mask_carrier(rty, (aw + bw) as u64));
+        true
+    }
+    machine do_sub_wrap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    requires f < 16 {
+        let aw: u64 in Wrapping = a as +Wrapping;
+        let bw: u64 in Wrapping = b as +Wrapping;
+        set_val(st, f, dst, mask_carrier(rty, (aw - bw) as u64));
+        true
+    }
+    machine do_add_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    requires f < 16 {
+        let max_v: u64 = mask_carrier(rty, 18446744073709551615);
+        transition a <= max_v && b <= max_v - a {
+            true -> do_set(st, f, dst, a + b),
+            _ -> false
+        }
+    }
+    machine do_sub_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    requires f < 16 {
+        transition b <= a {
+            true -> do_set(st, f, dst, mask_carrier(rty, a - b)),
+            _ -> false
+        }
+    }
+    machine do_mul_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    requires f < 16 {
+        let aw: u64 in Wrapping = a as +Wrapping;
+        let bw: u64 in Wrapping = b as +Wrapping;
+        let prod: u64 = (aw * bw) as u64;
+        let max_v: u64 = mask_carrier(rty, 18446744073709551615);
+        transition prod <= max_v {
+            true -> do_set(st, f, dst, prod),
+            _ -> false
+        }
+    }
+    machine do_div_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    requires f < 16 {
+        transition b > 0 {
+            true -> do_set(st, f, dst, mask_carrier(rty, a / b)),
+            _ -> false
+        }
+    }
+    machine do_mod_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    requires f < 16 {
+        transition b > 0 {
+            true -> do_set(st, f, dst, mask_carrier(rty, a % b)),
+            _ -> false
+        }
+    }
+    machine do_shr(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    requires f < 16 {
+        transition b < 64 {
+            true -> do_set(st, f, dst, mask_carrier(rty, a >> (b as u8))),
+            _ -> false
+        }
+    }
+    machine do_shl(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    requires f < 16 {
+        transition b < 64 {
+            true -> do_shl_w(st, f, dst, rty, a, b),
+            _ -> false
+        }
+    }
+    machine do_shl_w(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    requires f < 16, b < 64 {
+        let aw: u64 in Wrapping = a as +Wrapping;
+        let sw: u64 in Wrapping = aw << (b as u8);
+        do_set(st, f, dst, mask_carrier(rty, sw as u64))
+    }
+}
+
+// Single-step outcome: status 0 = continue, 1 = returned, 3 = faulted.
+data StepRes [copy] {
+    status: u8;
+    exit_code: u64;
+}
+
+machine exec_one_step(m: @PsiModule, st: @mutable PsiExecState) -> StepRes
+requires st.frame_depth >= 1, st.frame_depth <= 16 {
+    let f: u64 = st.frame_depth - 1;
+    let bslot: u64 = st.frame_blk[f];
+    let pc: u64 = st.frame_pc[f];
+    transition bslot < 512 {
+        true -> exec_in_blk(m, st, f, bslot, pc),
+        _ -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 }
+    }
+    machine exec_in_blk(m: @PsiModule, st: @mutable PsiExecState, f: u64, bslot: u64, pc: u64) -> StepRes
+    requires f < 16, bslot < 512 {
+        let ocnt: u64 = m.blk_op_count[bslot];
+        let fop: u64 = m.blk_first_op[bslot];
+        transition pc < ocnt {
+            true -> check_op_idx(m, st, f, fop, pc),
+            _ -> run_term(m, st, f, bslot)
+        }
+    }
+    machine check_op_idx(m: @PsiModule, st: @mutable PsiExecState, f: u64, fop: u64, pc: u64) -> StepRes
+    requires f < 16 {
+        transition fop < 2048 && pc < 2048 - fop {
+            true -> dispatch_op(m, st, f, fop + pc),
+            _ -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 }
+        }
+    }
+    machine dispatch_op(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64) -> StepRes
+    requires f < 16, oidx < 2048 {
+        let tag: u8 = m.op_tag[oidx];
+        let cur_pc: u64 = st.frame_pc[f];
+        st.frame_pc[f] = match cur_pc < 2048 { true -> cur_pc + 1, _ -> cur_pc };
+        transition tag == P_OP_CALL || tag == P_OP_CALL_UNIT {
+            true -> do_call(m, st, f, oidx),
+            _ -> do_simple(m, st, f, oidx)
+        }
+    }
+    machine do_simple(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64) -> StepRes
+    requires f < 16, oidx < 2048 {
+        transition eval_simple_op(m, st, f, oidx) {
+            true -> StepRes { status: 0, exit_code: 0 },
+            _ -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 }
+        }
+    }
+    machine do_call(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64) -> StepRes
+    requires f < 16, oidx < 2048 {
+        let callee_mid: u64 = m.op_arg0[oidx];
+        let first_ca: u64 = m.op_arg1[oidx];
+        let cnt: u64 = m.op_imm[oidx];
+        let dst: u64 = m.op_dst[oidx];
+        let cslot: u64 = find_machine_slot(m, callee_mid);
+        transition st.frame_depth < 16 && cslot > 0 && cslot < 128 {
+            true -> push_frame(m, st, f, cslot, first_ca, cnt, dst),
+            _ -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 }
+        }
+    }
+    machine push_frame(m: @PsiModule, st: @mutable PsiExecState, f: u64, cslot: u64, first_ca: u64, cnt: u64, dst: u64) -> StepRes
+    requires f < 16, st.frame_depth < 16, cslot < 128 {
+        let nf: u64 = st.frame_depth;
+        let fblk: u64 = m.machine_first_blk[cslot];
+        transition m.machine_blk_count[cslot] > 0 && fblk < 512 {
+            true -> commit_frame(m, st, f, nf, cslot, fblk, first_ca, cnt, dst),
+            _ -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 }
+        }
+    }
+    machine commit_frame(m: @PsiModule, st: @mutable PsiExecState, f: u64, nf: u64, cslot: u64, fblk: u64, first_ca: u64, cnt: u64, dst: u64) -> StepRes
+    requires f < 16, nf < 16 {
+        copy_call_params(m, st, f, nf, first_ca, cnt);
+        st.frame_mid[nf] = cslot;
+        st.frame_blk[nf] = fblk;
+        st.frame_pc[nf] = 0;
+        st.frame_ret_dst[nf] = dst;
+        st.frame_depth = nf + 1;
+        StepRes { status: 0, exit_code: 0 }
+    }
+    machine run_term(m: @PsiModule, st: @mutable PsiExecState, f: u64, bslot: u64) -> StepRes
+    requires f < 16, bslot < 512 {
+        let ttag: u8 = m.blk_term_tag[bslot];
+        let a0: u64 = m.blk_term_arg0[bslot];
+        let a1: u64 = m.blk_term_arg1[bslot];
+        let a2: u64 = m.blk_term_arg2[bslot];
+        let v0: u64 = get_val(st, f, a0);
+        transition ttag {
+            2  -> term_ret(st, f, v0, true),
+            13 -> term_ret(st, f, 0, false),
+            17 -> StepRes { status: PSI_OUTCOME_RETURNED, exit_code: v0 },
+            14 -> term_jmp(m, st, f, a0),
+            15 -> term_jmp(m, st, f, match v0 != 0 { true -> a1, _ -> a2 }),
+            _  -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 }
+        }
+    }
+    machine term_ret(st: @mutable PsiExecState, f: u64, rval: u64, has_val: bool) -> StepRes
+    requires f < 16 {
+        transition f == 0 {
+            true -> StepRes { status: PSI_OUTCOME_RETURNED, exit_code: rval },
+            _ -> pop_frame(st, f, rval, has_val)
+        }
+    }
+    machine pop_frame(st: @mutable PsiExecState, f: u64, rval: u64, has_val: bool) -> StepRes
+    requires f >= 1, f < 16 {
+        let dst: u64 = st.frame_ret_dst[f];
+        let pf: u64 = f - 1;
+        transition has_val && dst > 0 {
+            true -> write_ret_and_cont(st, pf, dst, rval),
+            _ -> cont_pop(st, pf)
+        }
+    }
+    machine write_ret_and_cont(st: @mutable PsiExecState, pf: u64, dst: u64, rval: u64) -> StepRes
+    requires pf < 16 {
+        set_val(st, pf, dst, rval);
+        st.frame_depth = pf + 1;
+        StepRes { status: 0, exit_code: 0 }
+    }
+    machine cont_pop(st: @mutable PsiExecState, pf: u64) -> StepRes
+    requires pf < 16 {
+        st.frame_depth = pf + 1;
+        StepRes { status: 0, exit_code: 0 }
+    }
+    machine term_jmp(m: @PsiModule, st: @mutable PsiExecState, f: u64, tgt_bid: u64) -> StepRes
+    requires f < 16 {
+        let mslot: u64 = st.frame_mid[f];
+        transition mslot < 128 {
+            true -> do_jmp(m, st, f, mslot, tgt_bid),
+            _ -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 }
+        }
+    }
+    machine do_jmp(m: @PsiModule, st: @mutable PsiExecState, f: u64, mslot: u64, tgt_bid: u64) -> StepRes
+    requires f < 16, mslot < 128 {
+        let nblk: u64 = find_block_slot(m, mslot, tgt_bid);
+        transition nblk > 0 && nblk < 512 {
+            true -> set_blk(st, f, nblk),
+            _ -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 }
+        }
+    }
+    machine set_blk(st: @mutable PsiExecState, f: u64, nblk: u64) -> StepRes
+    requires f < 16 {
+        st.frame_blk[f] = nblk;
+        st.frame_pc[f] = 0;
+        StepRes { status: 0, exit_code: 0 }
+    }
+}
+
+public machine run_psi_module(m: @PsiModule, budget: u64, st: @mutable PsiExecState) -> PsiExecResult {
+    st.frame_depth = 0;
+    st.work_budget = budget;
+    st.steps = 0;
+    transition m.ok && m.entry_machine_id > 0 {
+        true -> start_entry(m, budget, st),
+        _ -> PsiExecResult { outcome: PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    }
+    machine start_entry(m: @PsiModule, budget: u64, st: @mutable PsiExecState) -> PsiExecResult {
+        let eslot: u64 = find_machine_slot(m, m.entry_machine_id);
+        transition eslot > 0 && eslot < 128 {
+            true -> init_frame(m, eslot, budget, st),
+            _ -> PsiExecResult { outcome: PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        }
+    }
+    machine init_frame(m: @PsiModule, eslot: u64, budget: u64, st: @mutable PsiExecState) -> PsiExecResult
+    requires eslot < 128 {
+        let fblk: u64 = m.machine_first_blk[eslot];
+        transition m.machine_blk_count[eslot] > 0 && fblk < 512 {
+            true -> boot(m, eslot, fblk, budget, st),
+            _ -> PsiExecResult { outcome: PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        }
+    }
+    machine boot(m: @PsiModule, eslot: u64, fblk: u64, budget: u64, st: @mutable PsiExecState) -> PsiExecResult {
+        st.frame_depth = 1;
+        st.frame_mid[0] = eslot;
+        st.frame_blk[0] = fblk;
+        st.frame_pc[0] = 0;
+        st.frame_ret_dst[0] = 0;
+        step_check(m, budget, st)
+    }
+    // Strict 2-state bounded interpreter loop (step_check <-> step_exec):
+    machine step_check(m: @PsiModule, budget: u64, st: @mutable PsiExecState) -> PsiExecResult {
+        transition {
+            st.frame_depth == 0 -> PsiExecResult { outcome: PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: st.steps },
+            st.steps >= budget  -> PsiExecResult { outcome: PSI_OUTCOME_PAUSED, exit_code: 0, steps_used: st.steps },
+            st.frame_depth <= 16 -> step_exec(m, budget, st),
+            _ -> PsiExecResult { outcome: PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: st.steps }
+        }
+    }
+    machine step_exec(m: @PsiModule, budget: u64, st: @mutable PsiExecState) -> PsiExecResult
+    requires st.frame_depth >= 1, st.frame_depth <= 16, st.steps < budget {
+        st.steps = st.steps + 1;
+        let r: StepRes = exec_one_step(m, st);
+        transition r.status == 0 {
+            true -> step_check(m, budget, st),
+            _ -> PsiExecResult { outcome: r.status, exit_code: r.exit_code, steps_used: st.steps }
+        }
+    }
+}
