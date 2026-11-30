@@ -186,8 +186,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Check loop result contracts (`ensures`), erased bindings, and the remaining storage cases. Check ranked non-tail recursion during proof or compile-time evaluation; runtime recursion remains tail-only.
   - Preserve termination promises when a program consumes a separately compiled package.
 
-- **ATOMIC-MEMORY-MODEL.** Complete atomic events and fences through checking, Psi and native code under the [memory model](wiki/spec/language/concurrency.md) and [atomic operation vocabulary](source-rust/subsystems/compiler/foundation/language-core/atomic_operations.md).
-
 <a id="checked-assembly-control-flow"></a>
 
 - **CHECKED-ASM-LABEL-CONTRACTS.** Extend `asm machine` beyond the checked straight-line local transfers and scalar register returns. Serve conditional branches and backedges, entry register bindings, block exit guarantees, `align_of(value)`, port settlements (`provider_custody.rs`), and the remaining [interpreted assembly](wiki/spec/language/assembly.md#interpreted-execution) operations.

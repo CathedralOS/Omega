@@ -5,7 +5,7 @@ it. A committed exchange returns the displaced resident. The compiler now
 preserves that complete affine outcome through records, calls and joins; the
 frozen field and match examples no longer fail during lowering.
 
-Owning outcome: **ATOMIC-MEMORY-MODEL** in [TASKS.md](../../../../../TASKS.md).
+Governing spec: [concurrency](../../../../../wiki/spec/language/concurrency.md).
 
 Fact: **A non-observing single attempt returns the proposed u32 on failure and the displaced u32 on commit.**
 

@@ -47,11 +47,22 @@ fn atomic_metadata_requires_closed_widths_and_keeps_ordering_and_kind() {
         ),
         None
     );
-    assert_eq!(
+    assert!(
         atomic_storage_integer_type(
             AtomicAccessEvent::Swap {
                 ordering: MemoryOrdering::NoOrdering,
                 value: ValueId::FIRST
+            },
+            ScalarType::Boolean
+        )
+        .is_some()
+    );
+    assert_eq!(
+        atomic_storage_integer_type(
+            AtomicAccessEvent::ReadModifyWrite {
+                operation: terminal_psi::AtomicReadModifyWrite::FetchAdd,
+                ordering: MemoryOrdering::NoOrdering,
+                operand: ValueId::FIRST,
             },
             ScalarType::Boolean
         ),

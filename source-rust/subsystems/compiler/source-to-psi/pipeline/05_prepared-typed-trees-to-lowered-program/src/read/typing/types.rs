@@ -88,9 +88,7 @@ pub(in crate::read) fn atom_type(atom: BuiltinTypeAtom, machine: MachineId) -> C
             BuiltinTypeAtom::SyscallResult => "syscall result",
             BuiltinTypeAtom::Terminal => "terminal",
             BuiltinTypeAtom::UInt | BuiltinTypeAtom::Int => "anonymous integer",
-            BuiltinTypeAtom::AtomicBool
-            | BuiltinTypeAtom::AtomicU32
-            | BuiltinTypeAtom::AtomicU64 => "atomic",
+            atom if atom.is_atomic() => "atomic",
             _ => "non-scalar builtin",
         };
         return Err(refuse_at(machine, Unserved::Type(kind)));

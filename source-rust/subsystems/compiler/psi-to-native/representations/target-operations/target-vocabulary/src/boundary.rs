@@ -109,7 +109,18 @@ pub fn conventional_atomic_once_layout_closed(
         declaration,
         ScalarType::Integer(integer.as_checking()),
         custody,
-    )?;
+    )
+    .or_else(|| {
+        (integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && integer.bits() == 8)
+            .then(|| {
+                terminal_psi::types::atomic_once_outcome_cases(
+                    declaration,
+                    ScalarType::Boolean,
+                    custody,
+                )
+            })
+            .flatten()
+    })?;
     if integer.is_address() {
         return None;
     }

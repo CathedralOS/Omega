@@ -4,7 +4,7 @@ A single compare-and-exchange attempt must report whether its store committed.
 These programs keep that result together with the value the instruction
 observed, while preserving the selected cell and its untouched neighbor.
 
-Owning task: **ATOMIC-MEMORY-MODEL** in [TASKS.md](../../../../../TASKS.md).
+Governing spec: [concurrency](../../../../../wiki/spec/language/concurrency.md).
 Every standard place copies this fact:
 
 > A single-attempt exchange reports success or the instruction-observed failure value at its exact atomic cell.
@@ -110,7 +110,7 @@ ISA encoder/vector checks also cover the existing 8/16-bit target forms; they
 do not claim signed narrow source execution. Serial execution does not prove
 concurrent relation axioms, contention behavior or a mechanical target-refinement
 theorem. Non-observing exchanges and the remaining operations and task runtime
-requirements stay with **ATOMIC-MEMORY-MODEL**; the parent task is open.
+requirements are governed by [concurrency](../../../../../wiki/spec/language/concurrency.md).
 
 <details>
 <summary>Baseline and earlier observations</summary>
