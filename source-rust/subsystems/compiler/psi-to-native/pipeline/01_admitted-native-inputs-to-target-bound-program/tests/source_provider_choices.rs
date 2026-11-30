@@ -209,7 +209,7 @@ fn the_build_override_settles_its_reached_provider() {
         panic!("one published provider choice")
     };
     let published_provider = module.identities.text(choice.provider_identity).unwrap();
-    assert_eq!(published_provider, "toolchain::Other");
+    assert_eq!(published_provider, "toolchain::conformance(Other)");
     assert_eq!(plan.provider_type, published_provider);
     let [candidate] = module.interfaces.provider_candidates.as_slice() else {
         panic!("one published implementation of the reached method")
