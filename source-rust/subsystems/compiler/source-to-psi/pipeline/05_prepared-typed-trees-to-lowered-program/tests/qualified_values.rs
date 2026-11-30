@@ -759,3 +759,83 @@ machine build_packet() -> Packet { Packet { count: 1u8 } }";
     assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");
     assert!(rejection.violations.is_empty(), "{rejection:?}");
 }
+
+/// `ownership.md#local-type-annotations`: a typed copy preserves a domain that
+/// its initializer already carries, constants keep their carrier from typed
+/// initializers, generic argument inference still works inside an annotated
+/// initializer, and data-decomposition patterns bind fields from the subject.
+#[test]
+fn typed_locals_keep_carried_domains_constant_typing_and_generic_inference() {
+    let source = "domain i32::Positive requires self > 0;
+        const LIMIT = 7u8;
+        const OFFSET: u8 = 2;
+        data Pair [copy] { left: u8; right: u8; }
+        machine id<T>(v: T) -> T { v }
+        machine keep(x: i32 in Positive) -> i32 in Positive {
+            let y: i32 in Positive = x;
+            let mutable z: i32 in Positive = y;
+            z
+        }
+        machine establish(x: i32) -> i32 in Positive
+            requires x > 0
+        {
+            let y: i32 in Positive = x as +Positive;
+            y
+        }
+        machine inferred_and_destructure(p: Pair) -> u8 {
+            let Pair { left, right } = p;
+            let echoed: u8 = id(LIMIT);
+            let mutable sum: u8 = id(OFFSET);
+            sum = echoed;
+            left
+        }";
+    Program::of(source).judged(|_| {}).accepted();
+}
+
+/// The negative twins of `typed_locals_keep_carried_domains_constant_typing_and_generic_inference`:
+/// a plain `i32` cannot initialize `i32 in Positive` even when `x > 0` is proved,
+/// and a qualified `i32 in Positive` cannot silently drop its domain into a plain `i32` local.
+#[test]
+fn typed_local_destinations_reject_plain_and_mismatched_domain_initializers() {
+    for binding in [
+        "let y: i32 in Positive = x;",
+        "let mutable y: i32 in Positive = x;",
+    ] {
+        let source = format!(
+            "domain i32::Positive requires self > 0;
+             machine reject_plain(x: i32) -> i32 in Positive
+                 requires x > 0
+             {{
+                 {binding}
+                 y
+             }}"
+        );
+        let refusal = Program::try_of(&[("product/main.omg", &source)])
+            .err()
+            .expect("a plain i32 must not initialize an i32 in Positive local");
+        assert_eq!(refusal.stage, "lowering", "{binding}: {refusal:?}");
+        assert!(
+            refusal.message.starts_with(
+                "Violation: this value's type carries no domain and the local it initializes \
+                 declares `i32::Positive`"
+            ),
+            "{binding}: {}",
+            refusal.message
+        );
+    }
+
+    let drop_source = "domain i32::Positive requires self > 0;
+         machine reject_drop(x: i32 in Positive) -> i32 {
+             let y: i32 = x;
+             y
+         }";
+    let refusal = Program::try_of(&[("product/main.omg", drop_source)])
+        .err()
+        .expect("an i32 in Positive must not silently drop its domain at a plain i32 local");
+    assert_eq!(refusal.stage, "lowering", "{refusal:?}");
+    assert!(
+        refusal.message.contains("`i32::Positive`"),
+        "{}",
+        refusal.message
+    );
+}

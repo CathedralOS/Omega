@@ -5530,9 +5530,17 @@ machine pratt_expect_atom(
     machine parse_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, outer_exp: u16, pos: u64, base: u64, stk: @ExprStack, ir: @mutable |fir|::FlatIR) -> PrattState {
         let is_plain_id: bool = i < 4094 && tok_kind(ts, i) == |lex|::TOK_IDENT
             && tok_kind(ts, i + 1) != |lex|::TOK_COLON2 && tok_kind(ts, i + 1) != |lex|::TOK_LPAREN;
-        let a_exp: u16 = match stk.sp == 0 {
-            true -> match outer_exp == |fir|::TY_BOOL { true -> |fir|::TY_NONE, _ -> outer_exp },
-            _ -> match is_plain_id { true -> |fir|::TY_NONE, _ -> current_expected_ty(prog, stk, outer_exp) }
+        let is_var_ref: bool = is_plain_id
+            && tok_kind(ts, i + 1) != |lex|::TOK_LBRACE
+            && tok_kind(ts, i + 1) != |lex|::TOK_DOT
+            && tok_kind(ts, i + 1) != |lex|::TOK_LBRACKET
+            && lookup_place(src, ir, pos, tok_len(ts, i)) > 0;
+        let a_exp: u16 = match is_var_ref {
+            true -> |fir|::TY_NONE,
+            _ -> match stk.sp == 0 {
+                true -> match outer_exp == |fir|::TY_BOOL { true -> |fir|::TY_NONE, _ -> outer_exp },
+                _ -> match is_plain_id { true -> |fir|::TY_NONE, _ -> current_expected_ty(prog, stk, outer_exp) }
+            }
         };
         let fast_int: bool = i < 4094 && tok_kind(ts, i) == |lex|::TOK_INT && tok_kind(ts, i + 1) != |lex|::TOK_AS;
         let a: ExprResult = match fast_int {

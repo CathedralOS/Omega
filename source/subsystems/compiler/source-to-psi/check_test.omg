@@ -1137,7 +1137,17 @@ machine test_check_m9_user_domains_refinement_and_casts(
     let t7_nb: [u8; 70] = "domain u16::S; machine main()->u32{let a:u16 in S=7u16 as +S;a as u32}";
     let ok7nb: bool = !compile_and_check_mono(@t7_nb[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
 
-    ok_p && ok5n && ok6na && ok6nb && ok7na && ok7nb
+    // Local type annotations: typed copy retains carried domain; plain value with `requires x > 0` rejects.
+    let loc_p: [u8; 145] = "domain i32::Positive requires self>0; machine keep(x:i32 in Positive)->i32 in Positive{let y:i32 in Positive=x;let mutable z:i32 in Positive=y;z}";
+    let ok_loc_p: bool = compile_and_check_mono(@loc_p[..], ts, prog, mono, ir, cs);
+
+    let loc_na: [u8; 113] = "domain i32::Positive requires self>0; machine bad(x:i32)->i32 in Positive requires x>0{let y:i32 in Positive=x;y}";
+    let ok_loc_na: bool = !compile_and_check_mono(@loc_na[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+
+    let loc_nb: [u8; 121] = "domain i32::Positive requires self>0; machine bad(x:i32)->i32 in Positive requires x>0{let mutable y:i32 in Positive=x;y}";
+    let ok_loc_nb: bool = !compile_and_check_mono(@loc_nb[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+
+    ok_p && ok5n && ok6na && ok6nb && ok7na && ok7nb && ok_loc_p && ok_loc_na && ok_loc_nb
 }
 
 // M9 Group 39: Automatic `dropped by` cleanup, [linear] discharge, & invalid cleanup / stripping refusals (T9).
