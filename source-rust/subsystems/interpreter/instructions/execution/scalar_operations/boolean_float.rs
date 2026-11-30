@@ -1,0 +1,121 @@
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::values::TerminalScalarValue;
+use crate::engine::execution::{OperationFlow, TerminalExecution, dispatched_operation};
+use crate::engine::scalar_operations::{
+    float_result_policy::operand_meaning, ieee_float_compare, nearest_ieee_float_fused_multiply_add,
+};
+use semantic_vocabulary::ScalarType;
+use terminal_psi::OperationKind;
+use terminal_semantics::ScalarRepresentationViewPair;
+
+impl TerminalExecution<'_> {
+    pub(crate) fn execute_ieee_float_constant(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => IeeeFloatConstant { value });
+        if operation.result.expect_scalar().scalar_type != ScalarType::IeeeFloat(value.format()) {
+            return Err(malformed());
+        }
+        self.store_scalar(operation, TerminalScalarValue::IeeeFloat(value))
+    }
+
+    pub(crate) fn execute_ieee_float_compare(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => IeeeFloatCompare { comparison, left, right });
+        let left = self.scalar_value(left)?;
+        let right = self.scalar_value(right)?;
+        if left.scalar_type() != right.scalar_type() {
+            return Err(malformed());
+        }
+        let left = operand_meaning(left)?;
+        let right = operand_meaning(right)?;
+        self.require_boolean_result(operation)?;
+        self.store_scalar(
+            operation,
+            TerminalScalarValue::Boolean(ieee_float_compare(comparison, left, right)),
+        )
+    }
+
+    pub(crate) fn execute_scalar_representation_view(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => ScalarRepresentationView { operand, .. });
+        let result = operation.result.expect_scalar();
+        let source = self.scalar_value(operand)?;
+        let source_type = source.scalar_type();
+        let source_value = crate::boundary::values::scalar_view_value(&source)?;
+        let viewed = ScalarRepresentationViewPair::classify(source_type, result.scalar_type)
+            .and_then(|pair| pair.view(source_value))
+            .ok_or(malformed())?;
+        let value = crate::boundary::values::scalar_from_view(result.scalar_type, viewed)?;
+        self.values.insert(result.id, value)?;
+        Ok(OperationFlow::Advance)
+    }
+
+    pub(crate) fn execute_nearest_ieee_float_fused_multiply_add(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => NearestIeeeFloatFusedMultiplyAdd {
+            left, right, addend
+        });
+        let Some(format) = operation.result.expect_scalar().scalar_type.as_ieee_float() else {
+            return Err(malformed());
+        };
+        let read = |id| {
+            let operand = self.scalar_value(id)?;
+            if operand.scalar_type() != ScalarType::IeeeFloat(format) {
+                return Err(malformed());
+            }
+            operand_meaning(operand)
+        };
+        let result = nearest_ieee_float_fused_multiply_add(
+            format,
+            read(left)?,
+            read(right)?,
+            read(addend)?,
+            self.float_evaluation,
+        );
+        self.store_scalar(operation, result)
+    }
+
+    pub(crate) fn execute_boolean_constant(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => BooleanConstant { value });
+        self.require_boolean_result(operation)?;
+        self.store_scalar(operation, TerminalScalarValue::Boolean(value))
+    }
+
+    pub(crate) fn execute_boolean_not(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => BooleanNot { operand });
+        self.require_boolean_result(operation)?;
+        let TerminalScalarValue::Boolean(value) = self.scalar_value(operand)? else {
+            return Err(malformed());
+        };
+        self.store_scalar(operation, TerminalScalarValue::Boolean(!value))
+    }
+
+    pub(crate) fn execute_boolean_equal(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => BooleanEqual { left, right });
+        self.require_boolean_result(operation)?;
+        let TerminalScalarValue::Boolean(left) = self.scalar_value(left)? else {
+            return Err(malformed());
+        };
+        let TerminalScalarValue::Boolean(right) = self.scalar_value(right)? else {
+            return Err(malformed());
+        };
+        self.store_scalar(operation, TerminalScalarValue::Boolean(left == right))
+    }
+}
