@@ -17,14 +17,17 @@ impl AcceptedClosure {
         &self.elaboration
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn discharge(&self) -> &Discharge {
         &self.discharge
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn optimization(&self) -> Option<&terminal_codec::PsiOptimizationExecutionRecord> {
         self.optimization.as_ref()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn seals(&self) -> &[ObligationEvidenceSeal] {
         &self.seals
     }

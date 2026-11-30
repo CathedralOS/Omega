@@ -495,7 +495,8 @@ fn the_published_real_and_its_total_carrier_keep_their_universe() {
         terminal_codec::TerminalPublication::Portable,
     )
     .unwrap();
-    let (published, _) = crate::judge_publication(lower, Default::default()).unwrap();
+    let (published, _) =
+        crate::judge_publication(lower, Default::default(), Default::default()).unwrap();
     let (_, program, _) = published.into_source_and_program();
     let bytes = terminal_codec::encode_module(&program.elaboration().module).unwrap();
     let received = terminal_codec::decode_module(&bytes).unwrap();

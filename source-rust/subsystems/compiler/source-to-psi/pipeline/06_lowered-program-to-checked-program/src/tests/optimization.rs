@@ -25,7 +25,7 @@ fn publish(
         },
         terminal_codec::TerminalPublication::Portable,
     )?;
-    let (judgment, _) = crate::judge_publication(input, selections)?;
+    let (judgment, _) = crate::judge_publication(input, selections, Default::default())?;
     let (_, program, _) = judgment.into_source_and_program();
     Ok(program.publish().unwrap())
 }

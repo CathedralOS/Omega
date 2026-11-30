@@ -129,9 +129,12 @@ pub enum RouteVerdict {
 }
 
 pub use super::publication::AcceptedClosure;
+#[cfg(any(test, feature = "test-support"))]
 pub use checked_program::{CheckedPublicationModule, PublicationError, RoutePublication};
+#[cfg(any(test, feature = "test-support"))]
 use checked_program_issuer::CHECKER;
 
+#[cfg(any(test, feature = "test-support"))]
 impl AcceptedClosure {
     /// The advisory diagnostics of this accepted closure, in machine order.
     /// An advisory is information about a program the route accepted: it is
@@ -344,6 +347,7 @@ fn a_source_arm_with_two_entries_requires_two_refutations_and_warns_once() {
     assert_eq!(impossible_authored_arms(&branches, &impossible).count(), 1);
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl AcceptedClosure {
     pub fn prepare_publication(&self) -> Result<CheckedPublicationModule, PublicationError> {
         checked_program::prepare_accepted_publication(
