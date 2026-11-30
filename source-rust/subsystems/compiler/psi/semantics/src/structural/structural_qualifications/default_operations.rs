@@ -1,0 +1,732 @@
+use super::*;
+
+impl<'a> DefaultRequirements<'a> {
+    /// Reconstruct each operation's required clauses from its declared type
+    /// and exact backing. The producer and checker use the same stable order.
+    pub fn operation(
+        &self,
+        module: &TerminalModule,
+        operation: &Operation,
+        before: crate::descriptor_lifetimes::DescriptorPosition,
+        references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    ) -> Judged<Vec<DefaultRequirement>> {
+        let mut result = self.declared_operation(operation)?;
+        self.changed_storage(module, operation, before, references, &mut |changed| {
+            match changed {
+                Changed::Containing { root, path } => {
+                    self.append_unique(&mut result, self.owners(root, &path)?)
+                }
+                Changed::Replaced {
+                    displayed_root,
+                    displayed_path,
+                    root,
+                    path,
+                    ..
+                } => {
+                    // Moving a whole value into vacant storage brings its checked
+                    // qualifications with it. A distinct lender or enclosing value
+                    // may still have obligations hidden by the displayed destination.
+                    let delivers_to_backing = matches!(
+                        &operation.kind,
+                        OperationKind::StoreStructuralField {
+                            disposition: terminal_psi::StructuralStoreDisposition::Vacant,
+                            field: None,
+                            value,
+                            ..
+                        } if value.access == terminal_psi::StructuralAccess::Owned
+                    ) && root == displayed_root
+                        && path == displayed_path;
+                    if !delivers_to_backing {
+                        self.append_lost(&mut result, displayed_root, displayed_path, root, &path)?;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        Ok(result)
+    }
+
+    /// The routed domains of every value `operation` changes in part: the
+    /// same displayed owners and actual lenders whose default clauses
+    /// `operation` reconstructs. A store that replaces a whole qualified
+    /// value is not among them, because its source must already deliver the
+    /// destination's exact domains.
+    pub(crate) fn routed_owners(
+        &self,
+        module: &TerminalModule,
+        operation: &Operation,
+        before: crate::descriptor_lifetimes::DescriptorPosition,
+        references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    ) -> Judged<Vec<RoutedOwner>> {
+        let mut result = Vec::new();
+        if !self.routed || !operation_writes_default_storage(&operation.kind) {
+            return Ok(result);
+        }
+        for (root, path) in self.displayed_containers(operation) {
+            self.append_routed(&mut result, root, &path);
+        }
+        self.changed_storage(module, operation, before, references, &mut |changed| {
+            match changed {
+                Changed::Containing { root, path } => self.append_routed(&mut result, root, &path),
+                Changed::Replaced {
+                    displayed_root,
+                    displayed_path,
+                    root,
+                    path,
+                    call_argument,
+                } => {
+                    // A reference shows its referent's domains one step
+                    // beneath itself, so both count as displayed. When an
+                    // exclusive call argument passes a weaker view, a routed
+                    // domain proved restored by the callee's checked `ensures`
+                    // contract (`membership_ensures`) is discharged at handback.
+                    let mut shown = self.declared.at(displayed_root, displayed_path).whole;
+                    let mut referent = displayed_path.to_vec();
+                    referent.push(StructuralPathSegment::Referent);
+                    shown.extend(self.declared.at(displayed_root, &referent).whole);
+                    if let Some(argument_index) = call_argument {
+                        shown.extend(call_restored_domains(module, operation, argument_index));
+                    }
+                    for domain in self.declared.at(root, &path).whole {
+                        if self.is_routed(domain) && !shown.contains(&domain) {
+                            push_routed(&mut result, root, &path, domain);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        Ok(result)
+    }
+
+    /// The first value with a routed domain that `operation` changes in part
+    /// although none of the domain's routes names this machine. A boundary
+    /// route issues when its call completes and names no checked body, so it
+    /// authorizes no write.
+    pub fn unauthorized_routed_write(
+        &self,
+        module: &TerminalModule,
+        operation: &Operation,
+        before: crate::descriptor_lifetimes::DescriptorPosition,
+        references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    ) -> Judged<Option<RoutedOwner>> {
+        for owner in self.routed_owners(module, operation, before, references)? {
+            let routes = self
+                .domains
+                .binary_search_by_key(&owner.domain, |row| row.id)
+                .ok()
+                .and_then(|position| self.domains[position].establishment_routes.as_deref())
+                .ok_or_else(|| self.error("a routed owner names a domain with no routes"))?;
+            let authorized = self
+                .machine
+                .declaration
+                .as_ref()
+                .is_some_and(|declaration| {
+                    routes.iter().any(|route| {
+                        issuer_route_authorizes(module, self.machine, declaration, route)
+                    })
+                });
+            if !authorized {
+                return Ok(Some(owner));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn is_routed(&self, id: StructuralDomainId) -> bool {
+        self.domains
+            .binary_search_by_key(&id, |row| row.id)
+            .is_ok_and(|position| self.domains[position].establishment_routes.is_some())
+    }
+
+    /// Routed domains of the value at `path` beneath `root` and of every
+    /// value containing it, innermost first.
+    pub(super) fn append_routed(
+        &self,
+        result: &mut Vec<RoutedOwner>,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+    ) {
+        for length in (0..=path.len()).rev() {
+            let path = &path[..length];
+            // A case step selects a payload; the sum itself is the owner.
+            if matches!(path.last(), Some(StructuralPathSegment::Case(_))) {
+                continue;
+            }
+            for domain in self.declared.at(root, path).whole {
+                if self.is_routed(domain) {
+                    push_routed(result, root, path, domain);
+                }
+            }
+        }
+    }
+
+    /// Visit the existing storage `operation` changes, resolved through each
+    /// captured address to the lender that actually holds it.
+    pub(super) fn changed_storage<'operation>(
+        &self,
+        module: &TerminalModule,
+        operation: &'operation Operation,
+        before: crate::descriptor_lifetimes::DescriptorPosition,
+        references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+        visit: &mut dyn FnMut(Changed<'_>) -> Judged<()>,
+    ) -> Judged<()> {
+        use terminal_psi::StructuralStorageUse;
+        // A plain view can still lend storage whose owner has a domain. Keep
+        // that owner's requirements after resolving the captured address.
+        for (used, effect) in operation.kind.storage_uses() {
+            if !writes_default_storage(effect) {
+                continue;
+            }
+            let (root, path, payload) = match used {
+                StructuralStorageUse::Projection(projection) => {
+                    (projection.root, projection.path.to_vec(), false)
+                }
+                StructuralStorageUse::Place(root) => (root, Vec::new(), true),
+                StructuralStorageUse::Element { descriptor, path } => {
+                    let selected = if descriptor.field.is_some() {
+                        let ty = self.carrier(descriptor.root, &[])?;
+                        let location = crate::descriptor_lifetimes::descriptor_location(
+                            self.types,
+                            descriptor.root,
+                            ty,
+                            descriptor.path,
+                            descriptor.field,
+                        )
+                        .ok_or_else(|| {
+                            self.error("an element write lost its declared descriptor field")
+                        })?;
+                        crate::descriptor_lifetimes::descriptor_path(self.types, ty, &location.path)
+                            .ok_or_else(|| {
+                                self.error("an element write lost its descriptor storage path")
+                            })?
+                    } else {
+                        descriptor.path.to_vec()
+                    };
+                    for (root, mut selected) in self.backings(
+                        module,
+                        descriptor.root,
+                        &selected,
+                        true,
+                        WindowWrite::Store(path),
+                        before,
+                        references,
+                    )? {
+                        selected.extend_from_slice(path);
+                        selected.pop(); // Only the containing owner carries the default.
+                        visit(Changed::Containing {
+                            root,
+                            path: selected,
+                        })?;
+                    }
+                    continue;
+                }
+                _ => return Err(self.error("a default write has no supported storage projection")),
+            };
+            let replaces_whole = matches!(
+                operation.kind,
+                OperationKind::WriteOnlyPrimitiveStore { .. }
+                    | OperationKind::StoreStructuralField { field: None, .. }
+                    | OperationKind::StructuralByteViewFieldStore { field: None, .. }
+                    | OperationKind::AtomicAccess { .. }
+            );
+            for (owner, mut selected) in self.backings(
+                module,
+                root,
+                &path,
+                payload,
+                WindowWrite::Store(&[]),
+                before,
+                references,
+            )? {
+                if replaces_whole {
+                    visit(Changed::Replaced {
+                        displayed_root: root,
+                        displayed_path: &path,
+                        root: owner,
+                        path: selected.clone(),
+                        call_argument: None,
+                    })?;
+                    if selected.pop().is_none() {
+                        continue;
+                    }
+                }
+                visit(Changed::Containing {
+                    root: owner,
+                    path: selected,
+                })?;
+            }
+        }
+        for (argument_index, argument) in operation.kind.structural_arguments().iter().enumerate() {
+            if !matches!(
+                argument.access,
+                terminal_psi::StructuralAccess::MutableBorrow
+                    | terminal_psi::StructuralAccess::WriteOnlyBorrow
+            ) {
+                continue;
+            }
+            for (root, mut path) in self.backings(
+                module,
+                argument.place,
+                &argument.path,
+                true,
+                WindowWrite::ExclusiveCall(self.carrier(argument.place, &argument.path)?),
+                before,
+                references,
+            )? {
+                // The callee maintains its displayed domains. Each possible
+                // lender still owes its own hidden and enclosing rules.
+                visit(Changed::Replaced {
+                    displayed_root: argument.place,
+                    displayed_path: &argument.path,
+                    root,
+                    path: path.clone(),
+                    call_argument: Some(argument_index),
+                })?;
+                if path.pop().is_some() {
+                    visit(Changed::Containing { root, path })?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn append_lost(
+        &self,
+        result: &mut Vec<DefaultRequirement>,
+        displayed_root: PlaceId,
+        displayed_path: &[StructuralPathSegment],
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Judged<()> {
+        let displayed = self.declared.at(displayed_root, displayed_path);
+        let lost = self
+            .at_except(
+                root,
+                path,
+                self.carrier(root, path)?,
+                DefaultDemand::Restoration,
+                &displayed.whole,
+            )?
+            .into_iter()
+            .filter(|required| {
+                matches!(required.origin, DefaultClause::Domain(domain)
+                if !displayed.whole.contains(&domain))
+            })
+            .collect();
+        self.append_unique(result, lost);
+        Ok(())
+    }
+
+    pub(super) fn append_unique(
+        &self,
+        result: &mut Vec<DefaultRequirement>,
+        added: Vec<DefaultRequirement>,
+    ) {
+        for required in added {
+            if !result.contains(&required) {
+                result.push(required);
+            }
+        }
+    }
+
+    pub(super) fn backings(
+        &self,
+        module: &TerminalModule,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        payload: bool,
+        write: WindowWrite<'_>,
+        before: crate::descriptor_lifetimes::DescriptorPosition,
+        references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    ) -> Judged<Vec<(PlaceId, Vec<StructuralPathSegment>)>> {
+        use crate::descriptor_results::DescriptorCallOrigin;
+        let ty = self
+            .declared
+            .row(root)
+            .map(|row| row.1)
+            .ok_or_else(|| self.error("a default write has no declared source"))?;
+        let borrowed_arrival =
+            crate::arrival_parameter(self.machine, root).is_some_and(|parameter| {
+                parameter.access != terminal_psi::StructuralAccess::Owned
+                    && matches!(
+                        self.machine.structural_place(root).map(|place| place.kind),
+                        Some(semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. })
+                    )
+            });
+        if !path.contains(&StructuralPathSegment::Referent)
+            && !borrowed_arrival
+            && !(payload
+                && crate::descriptor_results::is_descriptor(
+                    self.types.iter(),
+                    self.carrier(root, path)?,
+                ))
+        {
+            return Ok(vec![(root, path.to_vec())]);
+        }
+        // A provider-owned referent has displayed defaults but no enclosing
+        // guest object. A mutable lender tied to an exclusive input is not
+        // enough to establish this distinction.
+        if let Some(crossing) = path
+            .iter()
+            .position(|step| *step == StructuralPathSegment::Referent)
+            && path[crossing + 1..]
+                .iter()
+                .all(|step| matches!(step, StructuralPathSegment::Field(_)))
+            && let Some(descriptor) = crate::descriptor_lifetimes::descriptor_location(
+                self.types,
+                root,
+                ty,
+                &path[..crossing],
+                None,
+            )
+            && references
+                .symbolic_source_origins(self.machine.id, before, &descriptor)
+                .is_some_and(|origins| {
+                    !origins.is_empty()
+                        && origins.iter().all(|origin| {
+                            matches!(
+                                origin,
+                                crate::descriptor_results::DescriptorSourceOrigin::Provider(_)
+                            )
+                        })
+                })
+            && matches!(
+                crate::borrowed_loan_source(
+                    module,
+                    self.machine,
+                    references,
+                    before,
+                    &descriptor,
+                    std::iter::empty(),
+                )
+                .map_err(|detail| self.error(detail))?,
+                crate::BorrowedLoanSource::Provider
+            )
+        {
+            return Ok(Vec::new());
+        }
+        let split = path
+            .iter()
+            .position(|step| {
+                matches!(
+                    step,
+                    StructuralPathSegment::RuntimeIndex { .. }
+                        | StructuralPathSegment::FixedRange { .. }
+                )
+            })
+            .unwrap_or(path.len());
+        let (prefix, suffix) = path.split_at(split);
+        if suffix.contains(&StructuralPathSegment::Referent) {
+            return Err(self.error("default restoration crosses an unresolved indexed reference"));
+        }
+        let location =
+            crate::descriptor_lifetimes::descriptor_location(self.types, root, ty, prefix, None)
+                .ok_or_else(|| {
+                    self.error("default restoration has no exact descriptor location")
+                })?;
+        let captured = references
+            .observed_storage_family(self.machine, before, &location)
+            .map_err(|detail| self.error(detail))?
+            .ok_or_else(|| self.error("captured storage family is empty"))?;
+        let mut backings = Vec::new();
+        for origin in captured {
+            if matches!(
+                origin,
+                DescriptorCallOrigin::NativeAddress { .. }
+                    | DescriptorCallOrigin::AccessFormation { .. }
+            ) {
+                // The displayed native or placed-access referent supplies its
+                // own type's restoration obligations. There is no known
+                // enclosing owner with separate structural defaults.
+                backings.push((root, path.to_vec()));
+                continue;
+            }
+            let DescriptorCallOrigin::Argument { source, projection } = origin else {
+                return Err(self.error("default restoration has no exact captured lender"));
+            };
+            let (root, mut selected) = if let Some(path) = projection.captured_storage_path() {
+                (source, path)
+            } else {
+                if self.has_no_window_defaults(source, &projection, suffix, write)? {
+                    continue;
+                }
+                let unique = references
+                    .location(self.machine.id, before, &location)
+                    .ok_or_else(|| {
+                        self.error("default restoration has no unique incoming lender")
+                    })?;
+                let ty = self
+                    .declared
+                    .row(unique.root)
+                    .map(|row| row.1)
+                    .ok_or_else(|| self.error("default restoration lost its incoming carrier"))?;
+                let path =
+                    crate::descriptor_lifetimes::descriptor_path(self.types, ty, &unique.path)
+                        .ok_or_else(|| {
+                            self.error("default restoration lost its incoming storage path")
+                        })?;
+                (unique.root, path)
+            };
+            selected.extend_from_slice(suffix);
+            self.carrier(root, &selected)?;
+            backings.push((root, selected));
+        }
+        Ok(backings)
+    }
+
+    /// A window can lose its exact offset while retaining all its types.
+    /// Find whether this write owes a clause at an unidentifiable offset.
+    /// A call can rely on the callee restoring the same typed element.
+    /// Hidden memberships and enclosing type invariants still need their owner.
+    pub(super) fn has_no_window_defaults(
+        &self,
+        source: PlaceId,
+        projection: &crate::borrowed_storage::Projection,
+        suffix: &[StructuralPathSegment],
+        write: WindowWrite<'_>,
+    ) -> Judged<bool> {
+        let Some((_, root_type, memberships)) = self.declared.row(source) else {
+            return Ok(false);
+        };
+        let element_path = match write {
+            WindowWrite::Store(path) => path,
+            WindowWrite::ExclusiveCall(_) => &[],
+        };
+        if !memberships.is_empty()
+            || suffix.contains(&StructuralPathSegment::Referent)
+            || element_path.contains(&StructuralPathSegment::Referent)
+        {
+            return Ok(false);
+        }
+        let Some((mut path, window_depth)) = projection.captured_window_carrier_path() else {
+            return Ok(false);
+        };
+        path.extend_from_slice(suffix);
+        path.extend_from_slice(element_path);
+        for step in &mut path {
+            if matches!(
+                step,
+                StructuralPathSegment::RuntimeIndex { .. } | StructuralPathSegment::FixedIndex(_)
+            ) {
+                *step = StructuralPathSegment::AllElements;
+            }
+        }
+        // A representation view can change an element's nominal identity.
+        // Only declared subobjects carry their own type invariant into the call.
+        let handback = match write {
+            WindowWrite::ExclusiveCall(displayed)
+                if path.iter().all(|step| {
+                    matches!(
+                        step,
+                        StructuralPathSegment::AllElements
+                            | StructuralPathSegment::Case(_)
+                            | StructuralPathSegment::Field(_)
+                    )
+                }) =>
+            {
+                Some(displayed)
+            }
+            _ => None,
+        };
+        let mut empty_inventory = true;
+        let mut enclosing_clause = false;
+        for length in 0..=path.len() {
+            let prefix = &path[..length];
+            if matches!(prefix.last(), Some(StructuralPathSegment::Case(_))) {
+                continue;
+            }
+            // A byte of a byte view, such as one element of
+            // `@mutable row[a..b] as @mutable [u8; N]`, is a plain `u8`
+            // with no defaults or clauses of its own.
+            if prefix == [StructuralPathSegment::AllElements]
+                && matches!(
+                    self.declaration(*root_type)?.shape,
+                    StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                    )
+                )
+            {
+                continue;
+            }
+            let Some(carrier) =
+                crate::qualification_path_carrier(self.types.iter(), *root_type, prefix)
+            else {
+                return Ok(false);
+            };
+            let row = self.declaration(carrier)?;
+            if length == path.len()
+                && !enclosing_clause
+                && let Some(displayed) = handback
+            {
+                // A checked callee restores the type of a whole value lent to it.
+                // The caller still owes the direct clauses of its strict owners.
+                if length > window_depth && displayed == carrier {
+                    return Ok(true);
+                }
+                // A subview can hand back all its elements without establishing
+                // an invariant on the original, potentially longer collection.
+                if length == window_depth
+                    && row.requires.is_empty()
+                    && let StructuralTypeShape::ElementView {
+                        element: expected, ..
+                    } = self.declaration(displayed)?.shape
+                    && matches!(
+                        row.shape,
+                        StructuralTypeShape::ElementView { element, .. }
+                            | StructuralTypeShape::FixedArray { element, .. } if element == expected
+                    )
+                {
+                    return Ok(true);
+                }
+            }
+            enclosing_clause |= !row.requires.is_empty();
+            if self.type_has_defaults(carrier)?
+                || matches!(row.shape, StructuralTypeShape::ElementView { element, .. } if self.type_has_defaults(element)?)
+            {
+                empty_inventory = false;
+            }
+        }
+        Ok(empty_inventory)
+    }
+
+    pub(super) fn declared_operation(
+        &self,
+        operation: &Operation,
+    ) -> Judged<Vec<DefaultRequirement>> {
+        let mut result = Vec::new();
+        match &operation.kind {
+            OperationKind::EstablishRecord { .. }
+            | OperationKind::EstablishScalarCase { .. }
+            | OperationKind::EstablishStructuralCase { .. } => {
+                let produced = operation
+                    .result
+                    .structural()
+                    .ok_or_else(|| self.error("a construction produces no storage"))?;
+                return self.at(
+                    produced.place,
+                    &[],
+                    produced.structural_type,
+                    DefaultDemand::Restoration,
+                );
+            }
+            OperationKind::EstablishZeroedStructural {} => {
+                let produced = operation
+                    .result
+                    .structural()
+                    .ok_or_else(|| self.error("a zero establishment produces no storage"))?;
+                if !zero_defaults_supported(self.types, produced.structural_type, &mut Vec::new()) {
+                    return Err(self.error("zero storage has no supported default inventory"));
+                }
+                self.walk(
+                    produced.place,
+                    &mut Vec::new(),
+                    produced.structural_type,
+                    DefaultDemand::Restoration,
+                    &mut Vec::new(),
+                    &mut result,
+                )?;
+                return Ok(result);
+            }
+            _ => {}
+        }
+        for (root, path) in self.displayed_containers(operation) {
+            result.extend(self.owners(root, &path)?);
+        }
+        Ok(result)
+    }
+
+    /// The displayed values that contain what a store or an exclusive loan
+    /// changes: each is named by its path, and every prefix of that path is
+    /// a containing value too. A store that replaces a whole value starts at
+    /// that value's parent.
+    pub(super) fn displayed_containers(
+        &self,
+        operation: &Operation,
+    ) -> Vec<(PlaceId, Vec<StructuralPathSegment>)> {
+        let (root, mut path, strict) = match &operation.kind {
+            OperationKind::StructuralScalarFieldStore {
+                destination, path, ..
+            }
+            | OperationKind::StructuralByteViewFieldStore {
+                destination,
+                path,
+                field: Some(_),
+                ..
+            }
+            | OperationKind::StoreStructuralField {
+                destination,
+                path,
+                field: Some(_),
+                ..
+            } => (*destination, path.clone(), false),
+            OperationKind::WriteOnlyPrimitiveStore {
+                destination, path, ..
+            }
+            | OperationKind::StoreStructuralField {
+                destination,
+                path,
+                field: None,
+                ..
+            } => (*destination, path.clone(), true),
+            kind => {
+                // A callee may change an exclusively lent subplace. The
+                // formal's own domains are restored at handback; each strict
+                // containing owner owes its defaults at this call instead.
+                return kind
+                    .structural_arguments()
+                    .iter()
+                    .filter(|argument| {
+                        matches!(
+                            argument.access,
+                            terminal_psi::StructuralAccess::MutableBorrow
+                                | terminal_psi::StructuralAccess::WriteOnlyBorrow
+                        )
+                    })
+                    .filter_map(|argument| {
+                        let mut path = argument.path.clone();
+                        path.pop().map(|_| (argument.place, path))
+                    })
+                    .collect();
+            }
+        };
+        if strict && path.pop().is_none() {
+            return Vec::new();
+        }
+        vec![(root, path)]
+    }
+
+    pub(super) fn owners(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Judged<Vec<DefaultRequirement>> {
+        let mut result = Vec::new();
+        for length in (0..=path.len()).rev() {
+            let path = &path[..length];
+            if matches!(path.last(), Some(StructuralPathSegment::Case(_))) {
+                continue;
+            }
+            let carrier = self.carrier(root, path)?;
+            // Scalar leaves are not containing values. Existing store owners
+            // already exclude the replaced leaf itself.
+            if matches!(
+                self.declaration(carrier)?.shape,
+                StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_)
+            ) {
+                return Err(self.error("a default store owner crosses a scalar leaf"));
+            }
+            result.extend(self.at(root, path, carrier, DefaultDemand::Restoration)?);
+        }
+        Ok(result)
+    }
+
+    /// Restate one clause over the common `self` coordinate. Domain declarations
+    /// are used only as goals, never as evidence that a mutable value satisfies
+    /// its own default.
+    pub fn clause(&self, required: &DefaultRequirement) -> Judged<Proposition> {
+        required
+            .clause(self.types, self.domains)
+            .map_err(|detail| self.error(detail))
+    }
+}
