@@ -998,23 +998,45 @@ impl<'a> BlockCtx<'a> {
         *entries = kept;
 
         for entry in to_flush {
-            let addr = self.local_addr_vreg(out, slot)?;
+            let mut addr = self.local_addr_vreg(out, slot)?;
+            let mut store_off = entry.offset;
+            if !packed_mem_offset_supported(
+                self.environment.physical().model().architecture,
+                store_off,
+                entry.len,
+            ) {
+                let Some(addr_off_key) = self.keys.address_offset else {
+                    return Err(StructuralRewriteError::custody());
+                };
+                let (_, shifted) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::AddressOffset {
+                        byte_offset: store_off,
+                    },
+                    addr_off_key,
+                    &[addr],
+                    false,
+                    SelectedInstructionProvenance::default(),
+                )?;
+                addr = shifted;
+                store_off = 0;
+            }
             let (kind, key) = match entry.len {
                 16 => (
                     SelectedInstructionKind::PackedStore128 {
-                        byte_offset: entry.offset,
+                        byte_offset: store_off,
                     },
                     self.packed_keys.store_128,
                 ),
                 8 => (
                     SelectedInstructionKind::PackedStore64 {
-                        byte_offset: entry.offset,
+                        byte_offset: store_off,
                     },
                     self.packed_keys.store_64,
                 ),
                 4 => (
                     SelectedInstructionKind::PackedStore32 {
-                        byte_offset: entry.offset,
+                        byte_offset: store_off,
                     },
                     self.packed_keys.store_32,
                 ),
@@ -1575,7 +1597,10 @@ impl<'a> BlockCtx<'a> {
                                     let &(root_idx, stride, extra_off) =
                                         self.gpr_scaled.get(&idx_op)?;
                                     let total_u64 = u64::from(off_l).checked_add(extra_off)?;
-                                    if total_u64 > i32::MAX as u64 {
+                                    if !external_offset_supported(
+                                        self.environment.physical().model().architecture,
+                                        total_u64,
+                                    ) {
                                         return None;
                                     }
                                     Some((
@@ -1655,7 +1680,10 @@ impl<'a> BlockCtx<'a> {
                                 }
                                 PtrOrigin::External { base, offset } => {
                                     if let Some(sum) = offset.checked_add(*byte_offset)
-                                        && sum <= i32::MAX as u32
+                                        && external_offset_supported(
+                                            self.environment.physical().model().architecture,
+                                            u64::from(sum),
+                                        )
                                     {
                                         self.ptr_origin
                                             .insert(dst, PtrOrigin::External { base, offset: sum });
@@ -1715,7 +1743,10 @@ impl<'a> BlockCtx<'a> {
                         if !self.multi_def_vregs.contains(&base)
                             && !self.multi_def_vregs.contains(&dst)
                             && let Some(eff_off) = offset.checked_add(*byte_offset)
-                            && eff_off <= i32::MAX as u32
+                            && external_offset_supported(
+                                self.environment.physical().model().architecture,
+                                u64::from(eff_off),
+                            )
                         {
                             self.ext_load8_origin.insert(
                                 dst,
@@ -1759,9 +1790,12 @@ impl<'a> BlockCtx<'a> {
                             out.push(inst.clone());
                         }
                         Some(PtrOrigin::External { base, offset })
-                            if offset
-                                .checked_add(*byte_offset)
-                                .is_some_and(|s| s <= i32::MAX as u32) =>
+                            if offset.checked_add(*byte_offset).is_some_and(|s| {
+                                external_offset_supported(
+                                    self.environment.physical().model().architecture,
+                                    u64::from(s),
+                                )
+                            }) =>
                         {
                             let eff_off = offset + *byte_offset;
                             let src_bytes = self.gpr_bytes_or_symbolic(val);
@@ -2687,6 +2721,7 @@ fn eliminate_dead_local_stores(
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
     local_slots: &HashSet<LocalStorageSlotId>,
     multi_def_vregs: &HashSet<VirtualRegisterId>,
+    protected_origin_insts: &HashSet<SelectedInstructionId>,
 ) -> bool {
     if local_slots.is_empty() {
         return false;
@@ -2721,7 +2756,10 @@ fn eliminate_dead_local_stores(
         let live = &mut live_bytes.get_mut(&slot).unwrap()[off..(off + width)];
         if !writes {
             live.fill(true);
-        } else if !live.iter().any(|&b| b) && is_pure_provenance(&inst.provenance) {
+        } else if !live.iter().any(|&b| b)
+            && is_pure_provenance(&inst.provenance)
+            && !protected_origin_insts.contains(&inst.id)
+        {
             removed[idx] = true;
         } else {
             live.fill(false);
@@ -2751,6 +2789,14 @@ fn dce_and_copy_prop(
         .virtual_registers
         .iter()
         .map(|r| (r.id, r.class))
+        .collect();
+    let protected_origin_insts: HashSet<SelectedInstructionId> = function
+        .virtual_registers
+        .iter()
+        .filter_map(|r| match r.origin {
+            VirtualRegisterOrigin::AbiTransport { instruction, .. } => Some(instruction),
+            _ => None,
+        })
         .collect();
     let mut fixed_entry_vregs: HashSet<VirtualRegisterId> = function
         .virtual_registers
@@ -2864,6 +2910,9 @@ fn dce_and_copy_prop(
 
             let orig_len = block.instructions.len();
             block.instructions.retain(|inst| {
+                if protected_origin_insts.contains(&inst.id) {
+                    return true;
+                }
                 let removable = match register_op_purity(&inst.kind) {
                     Some(true) => is_pure_scalar_provenance(&inst.provenance),
                     Some(false) => is_pure_provenance(&inst.provenance),
@@ -2882,7 +2931,8 @@ fn dce_and_copy_prop(
                     matches!(
                         op.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) && used.contains(&op.virtual_register)
+                    ) && (used.contains(&op.virtual_register)
+                        || multi_def_vregs.contains(&op.virtual_register))
                 })
             });
             if block.instructions.len() != orig_len {
@@ -2894,6 +2944,7 @@ fn dce_and_copy_prop(
                     slot_sizes,
                     local_slots,
                     multi_def_vregs,
+                    &protected_origin_insts,
                 )
             {
                 changed = true;
@@ -2983,6 +3034,24 @@ fn reconcile_memory_accesses(
     }
     expanded.retain(|access| surviving_insts.contains(&access.instruction));
     function.memory_accesses = expanded;
+}
+
+fn external_offset_supported(arch: target::Architecture, offset: u64) -> bool {
+    match arch {
+        target::Architecture::X86_64 => offset <= i32::MAX as u64,
+        target::Architecture::Aarch64 => {
+            offset <= 255 || (offset.is_multiple_of(16) && offset <= 16380)
+        }
+    }
+}
+
+fn packed_mem_offset_supported(arch: target::Architecture, offset: u32, width: u32) -> bool {
+    match arch {
+        target::Architecture::X86_64 => offset <= i32::MAX as u32,
+        target::Architecture::Aarch64 => {
+            (offset.is_multiple_of(width) && offset / width <= 4095) || offset <= 255
+        }
+    }
 }
 
 fn make_operands(
