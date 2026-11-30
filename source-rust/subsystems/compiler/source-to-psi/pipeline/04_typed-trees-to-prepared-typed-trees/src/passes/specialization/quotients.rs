@@ -19,8 +19,8 @@
 //! (another count, a binder other than a type, an argument that is not a
 //! named type) is unserved and refused by name on the application.
 
+use super::copy::{copied_symbol, copy_declarations};
 use super::propositions::{self, GeneratedPropositions};
-use super::{Operand, Served, Stop, copied_symbol, copy_declarations, unserved};
 use crate::source_state::TypedTrees;
 use crate::source_state::data::{QuotientDefinition, TypeParameterKind};
 use crate::source_state::expression::StaticMachineArgument;
@@ -30,6 +30,7 @@ use crate::source_state::proposition::{
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use arena::HandleSpan;
 use symbols::{SymbolHandle, SymbolKind};
+use typed_trees::static_operand_binding::{Operand, Served, Stop, unserved};
 
 /// Closes every quotient application in the program. A quotient whose
 /// application cannot be closed keeps its arguments, and the lowering

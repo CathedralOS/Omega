@@ -2,14 +2,15 @@
 //! requirement application an ordinary call would, keeping its receiving
 //! trait, local arguments and original installation occurrence together.
 
-use super::{
-    Applied, Served, Site, StaticArgumentCall, TypedTrees, static_operand_binding, unserved,
-};
+use super::sites::{Applied, Site};
+use crate::source_state::TypedTrees;
 use crate::source_state::expression::{ExpressionNode, PreparedInterruptRegistration};
+use crate::source_state::references::StaticArgumentCall;
 use crate::source_state::statement::StatementNode;
 use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationArguments};
 use language_core::sealed_intrinsics::SealedIntrinsic;
 use language_core::static_interrupts::StaticInterruptOperation;
+use typed_trees::static_operand_binding::{self, Served, unserved};
 
 pub(super) fn prepare_registrar(
     program: &mut TypedTrees,
