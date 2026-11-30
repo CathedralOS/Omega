@@ -774,9 +774,12 @@ machine build(builder: @mutable BuildPlan) {{
         } else {
             let errors = result.expect_err("Product admitted the wrong reach on its library edge");
             assert!(
-                errors.iter().any(|row| row.message.contains("library")
-                    && row.message.contains("Sensor")
-                    && row.message.contains("charged")),
+                errors
+                    .iter()
+                    .any(|row| row.message.contains("library") && row.message.contains("Sensor"))
+                    && errors.iter().any(|row| {
+                        row.message.contains("call path:") && row.message.contains("charged")
+                    }),
                 "{errors:#?}"
             );
         }
