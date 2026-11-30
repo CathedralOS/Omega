@@ -1062,10 +1062,15 @@ impl Program<'_> {
         });
         let outer_frame =
             clause_frame.map(|frame| std::mem::replace(&mut self.source_scope, frame));
-        let read = facts
-            .iter()
-            .map(|fact| self.data_requirement(id, &scope, fact))
-            .collect::<Checked<Vec<_>>>();
+        let read = self.with_subject_clause_calls(id, vec![ValueType::record(record)], |program| {
+            let mut requires = Vec::with_capacity(facts.len());
+            for fact in facts.iter() {
+                let clause = program.data_requirement(id, &scope, fact)?;
+                program.enclosing_requires.push(clause.clone());
+                requires.push(clause);
+            }
+            Ok(requires)
+        });
         if let Some(outer) = outer_frame {
             self.source_scope = outer;
         }
@@ -1096,12 +1101,15 @@ impl Program<'_> {
                 )
             })
             .collect();
-        for (field, value_type) in fields {
-            let path = [semantic_vocabulary::CanonicalStructuralPathSegment::Field(
-                field,
-            )];
-            requires.extend(self.field_predicates(id, &path, value_type)?);
-        }
+        self.with_subject_clause_calls(id, vec![ValueType::record(record)], |program| {
+            for (field, value_type) in fields {
+                let path = [semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                    field,
+                )];
+                requires.extend(program.field_predicates(id, &path, value_type)?);
+            }
+            Ok(())
+        })?;
         let member_field_types: Vec<crate::source_state::types::TypeReferenceHandle> = typed
             .data_members(data)
             .iter()
@@ -1142,40 +1150,50 @@ impl Program<'_> {
         // case and its payload meets the predicates, or it is in another
         // case. Construction proves it and a case test assumes it, like any
         // other data clause.
-        for (position, (case, fields)) in cases.iter().enumerate() {
-            let mut owed = Vec::new();
-            for &(field, value_type) in fields {
-                let path = [
-                    semantic_vocabulary::CanonicalStructuralPathSegment::Case(*case),
-                    semantic_vocabulary::CanonicalStructuralPathSegment::Field(field),
-                ];
-                owed.extend(self.field_predicates(id, &path, value_type)?);
-            }
-            if owed.is_empty() {
-                continue;
-            }
+        self.with_subject_clause_calls(id, vec![ValueType::record(record)], |program| {
             let in_case = |case| semantic_vocabulary::Proposition::StructuralCaseMembership {
                 subject: semantic_vocabulary::StructuralCaseSubject::new(root, Vec::new()),
                 case,
             };
-            owed.push(in_case(*case));
-            let mut disjuncts = vec![canonical::conjunction(owed, id)?];
-            disjuncts.extend(
-                cases
-                    .iter()
-                    .enumerate()
-                    .filter(|(other, _)| *other != position)
-                    .map(|(_, (other, _))| in_case(*other)),
-            );
-            requires.push(match disjuncts.len() {
-                1 => disjuncts.remove(0),
-                _ => semantic_vocabulary::Proposition::Disjunction(canonical::clauses(
-                    disjuncts,
-                    Repeated::Refuse,
-                    id,
-                )?),
-            });
-        }
+            for (position, (case, fields)) in cases.iter().enumerate() {
+                let saved = program.enclosing_requires.len();
+                program.enclosing_requires.push(in_case(*case));
+                let mut owed = Vec::new();
+                let read = (|| -> Checked<()> {
+                    for &(field, value_type) in fields {
+                        let path = [
+                            semantic_vocabulary::CanonicalStructuralPathSegment::Case(*case),
+                            semantic_vocabulary::CanonicalStructuralPathSegment::Field(field),
+                        ];
+                        owed.extend(program.field_predicates(id, &path, value_type)?);
+                    }
+                    Ok(())
+                })();
+                program.enclosing_requires.truncate(saved);
+                read?;
+                if owed.is_empty() {
+                    continue;
+                }
+                owed.push(in_case(*case));
+                let mut disjuncts = vec![canonical::conjunction(owed, id)?];
+                disjuncts.extend(
+                    cases
+                        .iter()
+                        .enumerate()
+                        .filter(|(other, _)| *other != position)
+                        .map(|(_, (other, _))| in_case(*other)),
+                );
+                requires.push(match disjuncts.len() {
+                    1 => disjuncts.remove(0),
+                    _ => semantic_vocabulary::Proposition::Disjunction(canonical::clauses(
+                        disjuncts,
+                        Repeated::Refuse,
+                        id,
+                    )?),
+                });
+            }
+            Ok(())
+        })?;
         self.records
             .get_mut(record)
             .ok_or_else(|| unserved("record identity"))?

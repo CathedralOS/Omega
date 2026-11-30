@@ -1850,6 +1850,14 @@ impl crate::substitution::clauses::ClauseBindings for DefaultBindings {
     ) -> Result<ScalarTerm, Self::Error> {
         self.0.byte_predicate(predicate, root, path)
     }
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        self.0.structural_read(root, path, ty)
+    }
     fn case(
         &mut self,
         _: PlaceId,
@@ -2112,6 +2120,27 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
             self.root,
             self.path(root, path)?,
         ))
+    }
+
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        if root != self.subject {
+            return Err("a domain predicate observes storage outside its subject");
+        }
+        let mut rerooted = Vec::with_capacity(path.len() + 1);
+        if self.referent {
+            rerooted.push(semantic_vocabulary::ScalarReadProjection::Referent);
+        }
+        rerooted.extend(path.iter().cloned());
+        Ok(ScalarTerm::StructuralRead {
+            root: self.root,
+            path: rerooted,
+            scalar_type: ty,
+        })
     }
 
     fn case(
@@ -2573,18 +2602,36 @@ fn validate_machine(
                 }
             }
         }
-        // A structural return in a machine with no structural result returns
-        // an uninhabited value along a no-normal path (`inhabitation`); it
-        // delivers no result, so it owes no result's domains.
+        // A structural return of an owned `ProvedEmpty` value along a no-normal
+        // path (`inhabitation`) delivers no result, whether or not the machine
+        // declares a structural result of another type, so it owes no result's
+        // domains.
         if let Terminator::ReturnStructural { source, .. } = &block.terminator
             && let Some(result) = machine.result.structural()
         {
-            require_exact(
-                &places,
-                &places.root(*source),
-                &Memberships::of(&result.qualifications, &result.projected_qualifications),
-                "a structural return does not deliver its result's exact domains",
-            )?;
+            let uninhabited_other = machine.structural_place_type(*source)
+                != Some(result.structural_type)
+                && crate::inhabitation::Inhabitation::prepare(
+                    &crate::inhabitation::TerminalContracts::new(
+                        module.types.structural_types.iter(),
+                    ),
+                )
+                .ok()
+                .zip(crate::normal_completion::ReturnSources::new(machine).ok())
+                .and_then(|(inhabitation, sources)| {
+                    sources
+                        .is_uninhabited_return(&block.terminator, &inhabitation)
+                        .ok()
+                })
+                .unwrap_or(false);
+            if !uninhabited_other {
+                require_exact(
+                    &places,
+                    &places.root(*source),
+                    &Memberships::of(&result.qualifications, &result.projected_qualifications),
+                    "a structural return does not deliver its result's exact domains",
+                )?;
+            }
         }
         if let Some((_, inputs)) = block.terminator.declared_invocation() {
             validate_arguments(module, &places, inputs, None)?;

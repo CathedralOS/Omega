@@ -2707,7 +2707,77 @@ impl Program<'_> {
             return Err(unavailable("clause application lost its selected call"));
         };
         let unfolded = self.unfold(id, scope, call)?;
-        let (term, used) = self.within_unfolding(
+        let actual_places = unfolded.actual_places;
+        let remap_prop = |proposition: Proposition| -> Checked<Proposition> {
+            if actual_places.is_empty() {
+                return Ok(proposition);
+            }
+            terminal_semantics::substitution::substitute_proposition_structural_places_with(
+                &proposition,
+                &|place| actual_places.get(place.get() as usize - 1),
+            )
+            .map_err(unavailable)
+        };
+        let remap_term = |term: &ScalarTerm| -> ScalarTerm {
+            if actual_places.is_empty() {
+                return term.clone();
+            }
+            terminal_semantics::substitution::substitute_scalar_term_structural_places_with(
+                term,
+                &|place| actual_places.get(place.get() as usize - 1),
+            )
+        };
+        let remap_clause_term = |mut term: ClauseTerm| -> Checked<ClauseTerm> {
+            if actual_places.is_empty() {
+                return Ok(term);
+            }
+            let mut stack = vec![&mut term];
+            while let Some(current) = stack.pop() {
+                match current {
+                    ClauseTerm::Proposition(proposition) => {
+                        *proposition = terminal_semantics::substitution::substitute_proposition_structural_places_with(
+                            proposition,
+                            &|place| actual_places.get(place.get() as usize - 1),
+                        )
+                        .map_err(unavailable)?;
+                    }
+                    ClauseTerm::Scalar(scalar, _) => {
+                        *scalar = terminal_semantics::substitution::substitute_scalar_term_structural_places_with(
+                            scalar,
+                            &|place| actual_places.get(place.get() as usize - 1),
+                        );
+                    }
+                    ClauseTerm::Constructed(_, fields) => {
+                        stack.extend(fields.iter_mut());
+                    }
+                    _ => {}
+                }
+            }
+            Ok(term)
+        };
+        let remap_calls = |calls: &mut Option<Vec<terminal_check_tables::program::ClauseCall>>,
+                           calls_before: usize,
+                           premises_before: usize|
+         -> Checked<()> {
+            if actual_places.is_empty() {
+                return Ok(());
+            }
+            let Some(calls) = calls.as_mut() else {
+                return Ok(());
+            };
+            for emitted in &mut calls[calls_before..] {
+                emitted.requirement = remap_prop(emitted.requirement.clone())?;
+                for premise in emitted.premises.iter_mut().skip(premises_before) {
+                    *premise = remap_prop(premise.clone())?;
+                }
+            }
+            Ok(())
+        };
+        let saved_scope = self.scope.clone();
+        self.scope.extend(unfolded.type_scope.iter().copied());
+        let next_source_scope = self.extended_source_scope(unfolded.type_sources);
+        let saved_source_scope = std::mem::replace(&mut self.source_scope, next_source_scope);
+        let unfolded_read = self.within_unfolding(
             id,
             super::clause_calls::Unfolding::new(
                 unfolded.machine,
@@ -2726,7 +2796,15 @@ impl Program<'_> {
                     logical: None,
                 };
                 for &req_expr in &unfolded.requires {
-                    let req_prop = program.clause(id, &callee, req_expr)?;
+                    let req_calls_before =
+                        program.reading_clause_calls.as_ref().map_or(0, Vec::len);
+                    let req_premises_before = program.enclosing_requires.len();
+                    let req_prop = remap_prop(program.clause(id, &callee, req_expr)?)?;
+                    remap_calls(
+                        &mut program.reading_clause_calls,
+                        req_calls_before,
+                        req_premises_before,
+                    )?;
                     if let Some(calls) = &mut program.reading_clause_calls {
                         calls.push(terminal_check_tables::program::ClauseCall {
                             premises: program.enclosing_requires.clone(),
@@ -2746,7 +2824,9 @@ impl Program<'_> {
                     // requirement only after its own question was emitted.
                     program.enclosing_requires.push(req_prop);
                 }
-                match usage {
+                let body_calls_before = program.reading_clause_calls.as_ref().map_or(0, Vec::len);
+                let body_premises_before = program.enclosing_requires.len();
+                let result = match usage {
                     ClauseUse::Operand(..)
                     | ClauseUse::ProofRelevantType
                     | ClauseUse::Scalar(_)
@@ -2778,9 +2858,18 @@ impl Program<'_> {
                         }
                         Ok(value)
                     }
-                }
+                }?;
+                remap_calls(
+                    &mut program.reading_clause_calls,
+                    body_calls_before,
+                    body_premises_before,
+                )?;
+                remap_clause_term(result)
             },
-        )?;
+        );
+        self.source_scope = saved_source_scope;
+        self.scope = saved_scope;
+        let (term, used) = unfolded_read?;
         // A scalar term still contains each used argument. Reading a
         // predicate may discard a branch, so all its arguments must form.
         self.retain_term_formation(
@@ -2790,7 +2879,7 @@ impl Program<'_> {
                 .into_iter()
                 .zip(used)
                 .filter_map(|(bound, used)| {
-                    (matches!(usage, ClauseUse::Proposition) || !used).then_some(bound.1)
+                    (matches!(usage, ClauseUse::Proposition) || !used).then(|| remap_term(&bound.1))
                 }),
         )?;
         Ok(term)

@@ -440,21 +440,24 @@ impl Program<'_> {
             formal_fields: false,
             logical: None,
         };
-        let mut clauses = Vec::new();
-        for fact in typed.proof_facts.span_or_empty(domain.facts) {
-            let expression = self.fact(id, fact)?;
-            let read = self.clause(id, &scope, expression).map_err(|refusal| {
-                self.read_failure_at(refusal, domain.symbol, "the domain predicate")
-            });
-            match read {
-                Ok(clause) => clauses.push(clause),
-                Err(refusal) => {
-                    self.const_scope = saved_const_scope;
-                    return Err(refusal);
-                }
+        let subject_params: Vec<_> = parameters
+            .iter()
+            .map(|param| crate::body::ValueType::plain(param.scalar_type))
+            .collect();
+        let read = self.with_subject_clause_calls(id, subject_params, |program| {
+            let mut clauses = Vec::new();
+            for fact in typed.proof_facts.span_or_empty(domain.facts) {
+                let expression = program.fact(id, fact)?;
+                let clause = program.clause(id, &scope, expression).map_err(|refusal| {
+                    program.read_failure_at(refusal, domain.symbol, "the domain predicate")
+                })?;
+                program.enclosing_requires.push(clause.clone());
+                clauses.push(clause);
             }
-        }
+            Ok(clauses)
+        });
         self.const_scope = saved_const_scope;
+        let clauses = read?;
         let predicate = crate::canonical::conjunction(clauses, id)?;
         self.predicate_definitions.push(Some(PredicateDefinition {
             symbol: domain.symbol,

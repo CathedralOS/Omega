@@ -638,9 +638,12 @@ impl<'b> Walk<'b> {
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::ByteLiteral(_)
             | ExpressionKind::MachineValue { .. }
-            | ExpressionKind::Zero
             | ExpressionKind::Boolean(_)
             | ExpressionKind::Slot(_) => Ok(true),
+            ExpressionKind::Zero => Ok(!crate::body::inhabitation::excludes_result(
+                self.inhabitation,
+                expression.result,
+            )),
             ExpressionKind::OwnedTemporary { value: operand, .. }
             | ExpressionKind::Not(operand)
             | ExpressionKind::BitwiseNot(operand)
@@ -717,10 +720,20 @@ impl<'b> Walk<'b> {
             }
             // Operands in authored order; the establishment itself cannot
             // crash or fail to complete.
+            ExpressionKind::Array { elements } => {
+                for element in elements {
+                    if !self.expression(machine, element)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(!crate::body::inhabitation::excludes_result(
+                    self.inhabitation,
+                    expression.result,
+                ))
+            }
             ExpressionKind::PackedInteger {
                 operands: elements, ..
-            }
-            | ExpressionKind::Array { elements } => {
+            } => {
                 for element in elements {
                     if !self.expression(machine, element)? {
                         return Ok(false);
@@ -751,7 +764,10 @@ impl<'b> Walk<'b> {
                         return Ok(false);
                     }
                 }
-                Ok(true)
+                Ok(!crate::body::inhabitation::excludes_result(
+                    self.inhabitation,
+                    expression.result,
+                ))
             }
             // A Trapping operation is its own `Trap` site (numeric_values.md,
             // "Policy operators": it "contributes that route to its

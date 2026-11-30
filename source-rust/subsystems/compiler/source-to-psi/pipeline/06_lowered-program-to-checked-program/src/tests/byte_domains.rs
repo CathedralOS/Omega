@@ -795,14 +795,28 @@ fn byte_predicate_spelling_needs_its_exact_domain_call() {
         crate::source_state::byte_predicates::byte_slice_domain_predicate(&typed, domain).is_none(),
         "a user declaration with the same spelling has no primitive byte meaning"
     );
-    // Ordinary predicate translation now reads this helper. Its borrowed
-    // subject still needs lifetime support; this is not proof of its false
-    // predicate, and must not be counted as a primitive byte rejection.
-    let reason = verdict(&shadowed);
+    // Ordinary predicate translation now reads this helper with its borrowed
+    // byte-view subject, unfolds `valid_utf8(@self[..])` to `false`, and
+    // rejects the explicit cast as an unproved domain predicate (not as a
+    // primitive byte rejection).
+    let Ok(RouteVerdict::Rejected {
+        formations,
+        violations,
+        unproved,
+        unestablished,
+        ..
+    }) = judge_build(&shadowed)
+    else {
+        panic!("expected cast rejection for false user predicate:\n{shadowed}");
+    };
+    assert!(formations.is_empty(), "{formations:?}");
+    assert!(violations.is_empty(), "{violations:?}");
+    assert!(unestablished.is_empty(), "{unestablished:?}");
     assert!(
-        reason.starts_with("typing data field that elides a view's lifetime")
-            && reason.contains("the domain predicate"),
-        "{shadowed}\n{reason}"
+        unproved
+            .iter()
+            .any(|one| one.statement.contains("valid_utf8(@self[..])")),
+        "{shadowed}\n{unproved:?}"
     );
 }
 
@@ -1315,4 +1329,301 @@ machine build_entry() {
         crate::ObligationKind::DataDomain { clause: 0, .. }
     ));
     assert!(matches!(failure.cause, crate::UnprovedCause::NoDerivation));
+}
+
+#[test]
+fn domain_predicate_discharges_callee_requires_and_rejects_unproved() {
+    let source = r#"
+machine is_even_positive(x: u64) -> bool
+requires x > 0
+{
+    x % 2 == 0
+}
+
+domain u64::PositiveEven
+requires
+    self > 0,
+    is_even_positive(self);
+
+domain u64::Positive
+requires
+    self > 0;
+
+domain u64::Positive::Even
+requires
+    is_even_positive(self);
+
+machine keep(a: u64 in PositiveEven, b: u64 in Positive::Even) -> u64 {
+    (a as -PositiveEven) + (b as -Positive::Even -Positive)
+}
+
+machine build_entry() -> u64 {
+    let a: u64 in PositiveEven = 4u64 as +PositiveEven;
+    let b: u64 in Positive::Even = (6u64 as +Positive) as +Positive::Even;
+    keep(a, b)
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+
+    // Negative twin 1: callee's `requires x > 0` is unproved when `self > 0` is absent.
+    let unproved_req = r#"
+machine is_even_positive(x: u64) -> bool
+requires x > 0
+{
+    x % 2 == 0
+}
+domain u64::EvenBad requires is_even_positive(self);
+machine build_entry() {
+    let a: u64 in EvenBad = 4u64 as +EvenBad;
+}
+"#;
+    match judge_build(unproved_req) {
+        Ok(RouteVerdict::Rejected { violations, .. }) => {
+            assert!(
+                violations
+                    .iter()
+                    .any(|one| one.statement.contains("unproved precondition")),
+                "unproved callee requires must fail clause application check: {violations:?}"
+            );
+        }
+        other => panic!("expected violation for unproved callee requires: {other:?}"),
+    }
+
+    // Negative twin 2: cast value fails the unfolded predicate (`3 % 2 == 0` is false).
+    let odd_cast = source.replace("4u64 as +PositiveEven", "3u64 as +PositiveEven");
+    assert!(
+        matches!(
+            judge_build(&odd_cast),
+            Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()
+        ),
+        "odd literal must fail PositiveEven cast"
+    );
+
+    // Negative twin 3: crashing helper cannot be called in a domain predicate.
+    let crashing = r#"
+machine risky(x: u64) -> bool crashes Trap {
+    crash Trap;
+}
+domain u64::Risky requires risky(self);
+machine build_entry() {
+    let a: u64 in Risky = 1u64 as +Risky;
+}
+"#;
+    assert!(
+        !matches!(judge_build(crashing), Ok(RouteVerdict::Accepted(_))),
+        "crashing helper must be rejected in a domain predicate"
+    );
+
+    // Negative twin 4: effectful helper (`reaches`) cannot be called in a domain predicate.
+    let effectful = r#"
+boundary trait Clock {
+    machine tick() -> u64 reaches Clock crashes none;
+}
+machine read_tick(x: u64) -> bool reaches Clock { x > 0 }
+domain u64::Timed requires read_tick(self);
+machine build_entry() {
+    let a: u64 in Timed = 1u64 as +Timed;
+}
+"#;
+    assert!(
+        !matches!(judge_build(effectful), Ok(RouteVerdict::Accepted(_))),
+        "effectful helper must be rejected in a domain predicate"
+    );
+
+    // Negative twin 5: blocking helper cannot be called in a domain predicate.
+    let blocking = r#"
+machine wait_pos(x: u64) -> bool blocks { x > 0 }
+domain u64::Waited requires wait_pos(self);
+machine build_entry() {
+    let a: u64 in Waited = 1u64 as +Waited;
+}
+"#;
+    assert!(
+        !matches!(judge_build(blocking), Ok(RouteVerdict::Accepted(_))),
+        "blocking helper must be rejected in a domain predicate"
+    );
+}
+
+#[test]
+fn domain_predicate_calls_generic_machine_with_type_parameters() {
+    let source = r#"
+machine non_empty<T>(items: @[T]) -> bool {
+    items.length > 0
+}
+
+machine identity<T>(value: T) -> T {
+    value
+}
+
+domain [u8]::NonEmptyBytes
+requires
+    non_empty::<u8>(@self[..]);
+
+domain u64::Positive
+requires
+    identity::<u64>(self) > 0;
+
+machine take_bytes(bytes: @[u8] in NonEmptyBytes) -> u64 { bytes.length }
+machine take_pos(n: u64 in Positive) -> u64 { n as -Positive }
+
+machine build_entry() -> u64 {
+    let v: @[u8] in NonEmptyBytes = "omega" as +NonEmptyBytes;
+    let p: u64 in Positive = 7u64 as +Positive;
+    take_bytes(v) + take_pos(p)
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+
+    // Negative twin 1: empty byte literal fails `non_empty::<u8>(@self[..])`.
+    let empty_bytes = source.replace("\"omega\" as +NonEmptyBytes", "\"\" as +NonEmptyBytes");
+    assert!(
+        matches!(
+            judge_build(&empty_bytes),
+            Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()
+        ),
+        "empty byte view must fail NonEmptyBytes cast"
+    );
+
+    // Negative twin 2: zero scalar fails `identity::<u64>(self) > 0`.
+    let zero_pos = source.replace("7u64 as +Positive", "0u64 as +Positive");
+    assert!(
+        matches!(
+            judge_build(&zero_pos),
+            Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()
+        ),
+        "zero must fail Positive cast"
+    );
+
+    // Negative twin 3: mismatched type argument (`u16` for `[u8]`) is rejected.
+    let wrong_type = source.replace("non_empty::<u8>(@self[..])", "non_empty::<u16>(@self[..])");
+    assert!(
+        !matches!(judge_build(&wrong_type), Ok(RouteVerdict::Accepted(_))),
+        "mismatched generic type argument must be rejected"
+    );
+}
+
+#[test]
+fn domain_predicate_passes_borrowed_byte_views_to_helpers() {
+    let source = r#"
+machine is_nonempty_ascii(bytes: @[u8]) -> bool {
+    bytes.length > 0 && |byte_observation|::ascii_only(bytes)
+}
+
+machine starts_with_a(bytes: @[u8]) -> bool
+requires bytes.length > 0
+{
+    bytes[0] == 65u8
+}
+
+domain [u8]::NonEmptyAscii
+requires
+    is_nonempty_ascii(@self[..]);
+
+domain [u8]::StartsWithA
+requires
+    self.length > 0,
+    starts_with_a(@self[..]);
+
+domain [u8; 4]::AsciiTag
+requires
+    is_nonempty_ascii(@self[..]);
+
+machine len_ascii(v: @[u8] in NonEmptyAscii) -> u64 { v.length }
+machine len_a(v: @[u8] in StartsWithA) -> u64 { v.length }
+
+machine take_tag(tag: [u8; 4] in AsciiTag) -> u8 { (tag as -AsciiTag)[0] }
+
+machine build_entry() -> u64 {
+    let a: @[u8] in NonEmptyAscii = "hello" as +NonEmptyAscii;
+    let b: @[u8] in StartsWithA = "Alpha" as +StartsWithA;
+    let raw: [u8; 4] = [65u8, 66u8, 67u8, 68u8];
+    let tag: [u8; 4] in AsciiTag = raw as +AsciiTag;
+    len_ascii(a) + len_a(b) + (take_tag(tag) as u64)
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+
+    // Negative twin 1: non-ASCII literal fails `is_nonempty_ascii(@self[..])`.
+    let non_ascii = source.replace(
+        r#""hello" as +NonEmptyAscii"#,
+        r#""he\xffo" as +NonEmptyAscii"#,
+    );
+    assert!(
+        matches!(
+            judge_build(&non_ascii),
+            Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()
+        ),
+        "non-ASCII literal must fail NonEmptyAscii cast"
+    );
+
+    // Negative twin 2: literal not starting with 'A' fails `starts_with_a(@self[..])`.
+    let wrong_prefix = source.replace("\"Alpha\" as +StartsWithA", "\"Beta\" as +StartsWithA");
+    assert!(
+        matches!(
+            judge_build(&wrong_prefix),
+            Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()
+        ),
+        "literal starting with 'B' must fail StartsWithA cast"
+    );
+
+    // Negative twin 3: omitting `self.length > 0` leaves `starts_with_a`'s
+    // precondition (and indexed read) unproved.
+    let unproved_len = r#"
+machine starts_with_a(bytes: @[u8]) -> bool
+requires bytes.length > 0
+{
+    bytes[0] == 65u8
+}
+domain [u8]::UncheckedA requires starts_with_a(@self[..]);
+machine build_entry() {
+    let b: @[u8] in UncheckedA = "Alpha" as +UncheckedA;
+}
+"#;
+    match judge_build(unproved_len) {
+        Ok(RouteVerdict::Rejected { violations, .. }) => {
+            assert!(
+                violations.iter().any(|one| {
+                    one.statement.contains("unproved precondition")
+                        || one.statement.contains("contract index is not proved")
+                }),
+                "unproved `bytes.length > 0` must fail clause validation: {violations:?}"
+            );
+        }
+        other => panic!("expected violation for unproved byte-view requires: {other:?}"),
+    }
+
+    // Negative twin 4: non-indexed `requires` on a borrowed byte-view helper is
+    // still discharged by clause-application checking and rejected when absent.
+    let unproved_view_req = r#"
+machine has_pair(bytes: @[u8]) -> bool
+requires bytes.length >= 2
+{
+    bytes.length >= 1
+}
+domain [u8]::UncheckedPair requires has_pair(@self[..]);
+machine build_entry() {
+    let b: @[u8] in UncheckedPair = "Alpha" as +UncheckedPair;
+}
+"#;
+    match judge_build(unproved_view_req) {
+        Ok(RouteVerdict::Rejected { violations, .. }) => {
+            assert!(
+                violations
+                    .iter()
+                    .any(|one| one.statement.contains("unproved precondition")),
+                "unproved `bytes.length >= 2` must fail clause application check: {violations:?}"
+            );
+        }
+        other => panic!("expected violation for unproved byte-view precondition: {other:?}"),
+    }
+
+    // Negative twin 4: non-ASCII fixed byte array fails `AsciiTag`.
+    let bad_fixed = source.replace("[65u8, 66u8, 67u8, 68u8]", "[65u8, 255u8, 67u8, 68u8]");
+    assert!(
+        matches!(
+            judge_build(&bad_fixed),
+            Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()
+        ),
+        "non-ASCII fixed byte array must fail AsciiTag cast"
+    );
 }
