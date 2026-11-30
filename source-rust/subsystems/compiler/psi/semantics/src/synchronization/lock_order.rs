@@ -142,8 +142,13 @@ pub(in crate::synchronization) enum ProtocolEvent<R = LockSubject> {
         machine: MachineId,
         operation: OperationId,
     },
-    /// Atomic store publishing a literal `value` to `subject` (signal publish or lock release).
-    WriteSignal { subject: R, value: Scalar },
+    /// Atomic store publishing a literal `value` to `subject` (signal publish, reset, or lock release).
+    /// `guaranteed` is `true` only when every crash-free path from entry must execute this write.
+    WriteSignal {
+        subject: R,
+        value: Scalar,
+        guaranteed: bool,
+    },
 }
 
 /// Returned owned guard whose cleanup releases one or more formal locks.
@@ -458,12 +463,15 @@ pub fn check_lock_order(
                         machine: *machine,
                         operation: *operation,
                     }),
-                    ProtocolEvent::WriteSignal { subject, value } => {
-                        Some(ProtocolEvent::WriteSignal {
-                            subject: substitute_in_bindings(subject, &prepared.arguments)?,
-                            value: *value,
-                        })
-                    }
+                    ProtocolEvent::WriteSignal {
+                        subject,
+                        value,
+                        guaranteed,
+                    } => Some(ProtocolEvent::WriteSignal {
+                        subject: substitute_in_bindings(subject, &prepared.arguments)?,
+                        value: *value,
+                        guaranteed: *guaranteed,
+                    }),
                 })
                 .collect();
             worker_protocols.push(events);
@@ -581,8 +589,29 @@ fn check_worker_protocols(
         return None;
     }
 
+    // A signal is non-monotonic (resettable) if ANY worker can write a value that
+    // re-enables its wait condition (`cond.matches(value) == Some(true)`), even
+    // conditionally. An adversarial scheduler can run that reset before a waiter
+    // observes the signal, so resettable signals cannot be relied upon as latched
+    // in `initial_signals` or via `EnableSignal`.
+    let mut signal_resettable = vec![false; signals.len()];
+    for events in worker_protocols {
+        for event in events {
+            if let ProtocolEvent::WriteSignal { subject, value, .. } = event {
+                for (idx, (res, cond)) in signals.iter().enumerate() {
+                    if res == subject && cond.matches(*value) == Some(true) {
+                        signal_resettable[idx] = true;
+                    }
+                }
+            }
+        }
+    }
+
     let mut initial_signals = Vec::new();
     for (idx, (resource, cond)) in signals.iter().enumerate() {
+        if signal_resettable[idx] {
+            continue;
+        }
         let enabled_initially =
             if let Some((_, initial_val)) = initial_stores.iter().find(|(r, _)| r == resource) {
                 cond.matches(*initial_val) == Some(false)
@@ -660,19 +689,28 @@ fn check_worker_protocols(
                         });
                     }
                 }
-                ProtocolEvent::WriteSignal { subject, value } => {
-                    for (idx, (res, cond)) in signals.iter().enumerate() {
-                        if res == subject && cond.matches(*value) == Some(false) {
-                            steps.push(ProtocolStep::EnableSignal(SignalId(idx as u32)));
+                ProtocolEvent::WriteSignal {
+                    subject,
+                    value,
+                    guaranteed,
+                } => {
+                    if *guaranteed {
+                        for (idx, (res, cond)) in signals.iter().enumerate() {
+                            if !signal_resettable[idx]
+                                && res == subject
+                                && cond.matches(*value) == Some(false)
+                            {
+                                steps.push(ProtocolStep::EnableSignal(SignalId(idx as u32)));
+                            }
                         }
-                    }
-                    for (pool_idx, (res, cond)) in locks.iter().enumerate() {
-                        if res == subject && cond.matches(*value) == Some(false) {
-                            steps.push(ProtocolStep::ReleaseCapacity {
-                                pool: PoolId(pool_idx as u32),
-                                permits: 1,
-                            });
-                            held_pools.retain(|&p| p != pool_idx);
+                        for (pool_idx, (res, cond)) in locks.iter().enumerate() {
+                            if res == subject && cond.matches(*value) == Some(false) {
+                                steps.push(ProtocolStep::ReleaseCapacity {
+                                    pool: PoolId(pool_idx as u32),
+                                    permits: 1,
+                                });
+                                held_pools.retain(|&p| p != pool_idx);
+                            }
                         }
                     }
                 }
@@ -1153,12 +1191,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut prepared_workers,
                     );
                     if may_have_crashed {
-                        let mut i = prev_len;
-                        while i < events.len() {
-                            if matches!(events[i], ProtocolEvent::WriteSignal { .. }) {
-                                events.remove(i);
-                            } else {
-                                i += 1;
+                        for ev in &mut events[prev_len..] {
+                            if let ProtocolEvent::WriteSignal { guaranteed, .. } = ev {
+                                *guaranteed = false;
                             }
                         }
                     }
@@ -1172,60 +1207,58 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 if let Some(call) = op.kind.callable_invocation() {
                     may_have_crashed = true;
                     block_may_crash[b_idx] = true;
-                    // Runtime callback: check if any lock is held; if we cannot resolve
-                    // every target, record unknown_while_holding.
-                    if !held.is_empty() {
-                        let resolved = resolve_callback_targets(self.module, machine, &call);
-                        if let Some(targets) = resolved {
-                            let mut merged_held = held.clone();
-                            let mut merged_stores: Option<Vec<(LockResource, Scalar)>> = None;
-                            let mut merged_mask = mask;
-                            for target in targets {
-                                if let Some(callee) = self.summarize_machine(target, mask) {
-                                    let mut arm_held = held.clone();
-                                    let mut arm_stores = def_stores.clone();
-                                    let mut arm_mask = mask;
-                                    let prev_len = events.len();
-                                    apply_callee_summary(
-                                        &callee.summary,
-                                        call.structural_arguments,
-                                        &places,
-                                        machine.id,
-                                        op.id,
-                                        &mut arm_held,
-                                        &mut arm_stores,
-                                        &mut arm_mask,
-                                        &mut enables_interrupts,
-                                        &mut all_acquires,
-                                        &mut all_constraints,
-                                        &mut all_unmasked,
-                                        &mut events,
-                                    );
-                                    // Indirect call targets are conditional, so never promote
-                                    // their WriteSignal events to unconditional enablers.
-                                    let mut i = prev_len;
-                                    while i < events.len() {
-                                        if matches!(events[i], ProtocolEvent::WriteSignal { .. }) {
-                                            events.remove(i);
-                                        } else {
-                                            i += 1;
-                                        }
+                    // Always resolve runtime callback targets even when `held` is empty so
+                    // callbacks cannot hide AB-BA lock-order edges, interrupt-unmasked locks,
+                    // or signal waits/resets. Only record `unknown_while_holding` if targets
+                    // cannot be resolved while a lock is held.
+                    let resolved = resolve_callback_targets(self.module, machine, &call);
+                    if let Some(targets) = resolved {
+                        let mut merged_held = held.clone();
+                        let mut merged_stores: Option<Vec<(LockResource, Scalar)>> = None;
+                        let mut merged_mask = mask;
+                        for target in targets {
+                            if let Some(callee) = self.summarize_machine(target, mask) {
+                                let mut arm_held = held.clone();
+                                let mut arm_stores = def_stores.clone();
+                                let mut arm_mask = mask;
+                                let prev_len = events.len();
+                                apply_callee_summary(
+                                    &callee.summary,
+                                    call.structural_arguments,
+                                    &places,
+                                    machine.id,
+                                    op.id,
+                                    &mut arm_held,
+                                    &mut arm_stores,
+                                    &mut arm_mask,
+                                    &mut enables_interrupts,
+                                    &mut all_acquires,
+                                    &mut all_constraints,
+                                    &mut all_unmasked,
+                                    &mut events,
+                                );
+                                // Indirect call targets are conditional, so never promote
+                                // their WriteSignal events to unconditional enablers, while
+                                // preserving them as may-writes for reset detection.
+                                for ev in &mut events[prev_len..] {
+                                    if let ProtocolEvent::WriteSignal { guaranteed, .. } = ev {
+                                        *guaranteed = false;
                                     }
-                                    union_held(&mut merged_held, &arm_held);
-                                    intersect_stores(&mut merged_stores, &arm_stores);
-                                    merged_mask = merged_mask.join(arm_mask);
-                                } else {
-                                    unknown_while_holding.get_or_insert((machine.id, op.id));
                                 }
+                                union_held(&mut merged_held, &arm_held);
+                                intersect_stores(&mut merged_stores, &arm_stores);
+                                merged_mask = merged_mask.join(arm_mask);
+                            } else if !held.is_empty() {
+                                unknown_while_holding.get_or_insert((machine.id, op.id));
                             }
-                            held = merged_held;
-                            mask = merged_mask;
-                            if let Some(s) = merged_stores {
-                                def_stores = s;
-                            }
-                        } else {
-                            unknown_while_holding.get_or_insert((machine.id, op.id));
                         }
+                        held = merged_held;
+                        mask = merged_mask;
+                        if let Some(s) = merged_stores {
+                            def_stores = s;
+                        }
+                    } else if !held.is_empty() {
+                        unknown_while_holding.get_or_insert((machine.id, op.id));
                     }
                     continue;
                 }
@@ -1410,12 +1443,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             && let Some(&scalar) = scalars.get(value)
                         {
                             apply_atomic_store(&target, scalar, &mut held, &mut def_stores);
-                            if !may_have_crashed {
-                                events.push(ProtocolEvent::WriteSignal {
-                                    subject: target,
-                                    value: scalar,
-                                });
-                            }
+                            events.push(ProtocolEvent::WriteSignal {
+                                subject: target,
+                                value: scalar,
+                                guaranteed: !may_have_crashed,
+                            });
                         }
                     }
                     _ => {}
@@ -1629,13 +1661,15 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     machine,
                     operation,
                 }),
-                ProtocolEvent::WriteSignal { subject, value } if is_must => {
-                    Some(ProtocolEvent::WriteSignal {
-                        subject: subject.as_formal()?.clone(),
-                        value,
-                    })
-                }
-                ProtocolEvent::WriteSignal { .. } => None,
+                ProtocolEvent::WriteSignal {
+                    subject,
+                    value,
+                    guaranteed,
+                } => Some(ProtocolEvent::WriteSignal {
+                    subject: subject.as_formal()?.clone(),
+                    value,
+                    guaranteed: guaranteed && is_must,
+                }),
             })
             .collect();
 
@@ -2212,13 +2246,18 @@ fn apply_callee_summary(
                         });
                     }
                 }
-                ProtocolEvent::WriteSignal { subject, value } => {
+                ProtocolEvent::WriteSignal {
+                    subject,
+                    value,
+                    guaranteed,
+                } => {
                     if let Some(target) = substitute_resource(subject, &resolved_actuals)
                         .or_else(|| substitute_in_bindings(subject, &caller_bindings))
                     {
                         events.push(ProtocolEvent::WriteSignal {
                             subject: target,
                             value: *value,
+                            guaranteed: *guaranteed,
                         });
                     }
                 }
@@ -2786,6 +2825,7 @@ mod tests {
             ProtocolEvent::WriteSignal {
                 subject: lock_a.clone(),
                 value: zero,
+                guaranteed: true,
             },
         ];
         // Notifier: acquire(lock_a); publish(done = 1); release(lock_a);
@@ -2799,10 +2839,12 @@ mod tests {
             ProtocolEvent::WriteSignal {
                 subject: signal_done.clone(),
                 value: one,
+                guaranteed: true,
             },
             ProtocolEvent::WriteSignal {
                 subject: lock_a.clone(),
                 value: zero,
+                guaranteed: true,
             },
         ];
 
@@ -2827,10 +2869,12 @@ mod tests {
             ProtocolEvent::WriteSignal {
                 subject: signal_done.clone(),
                 value: one,
+                guaranteed: true,
             },
             ProtocolEvent::WriteSignal {
                 subject: lock_b,
                 value: zero,
+                guaranteed: true,
             },
         ];
         assert_eq!(
