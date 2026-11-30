@@ -161,6 +161,7 @@ fn lower_item_with_exposure(
                             lowerer,
                             syntax_trees,
                             conformance_name,
+                            conformance.is_public,
                             edge_trait.as_ref(),
                             None,
                             machine,
@@ -172,6 +173,7 @@ fn lower_item_with_exposure(
                             lowerer,
                             syntax_trees,
                             conformance_name,
+                            conformance.is_public,
                             None,
                             None,
                             machine,
@@ -187,6 +189,7 @@ fn lower_item_with_exposure(
                             lowerer,
                             syntax_trees,
                             conformance_name,
+                            conformance.is_public,
                             Some(declaring_trait),
                             Some(*requirement_ordinal),
                             machine,
@@ -435,6 +438,7 @@ fn lower_closed_machine_row(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
     conformance_name: &str,
+    conformance_is_public: bool,
     declaring_trait: Option<&syntax::identifier::Identifier>,
     requirement_ordinal: Option<usize>,
     machine: &syntax::item::Machine,
@@ -458,6 +462,7 @@ fn lower_closed_machine_row(
     );
     let realization_ordinal = lowerer.symbol_resolved_trees.machines.len();
     let mut realization = machine.clone();
+    realization.is_public = conformance_is_public;
     realization.name =
         syntax::identifier::Identifier::new(realization_name.clone(), machine.name.source_span());
     realization.attached_data = None;

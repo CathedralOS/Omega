@@ -1004,4 +1004,49 @@ mod compiler_machine_tests {
             ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"]
         );
     }
+
+    #[test]
+    fn conformance_member_visibility_follows_owning_conformance() {
+        let source = r#"
+public trait Step {
+    machine run(value: u32) -> u32;
+}
+
+machine private_helper(value: u32) -> u32 { value }
+
+public PublicInline satisfies Step {
+    machine run(value: u32) -> u32 { value }
+}
+
+PrivateInline satisfies Step {
+    machine run(value: u32) -> u32 { value }
+}
+
+public PublicSelected satisfies Step {
+    Step::run = private_helper;
+}
+"#;
+        let trees = resolved(source, "conformance_visibility.omg", SourceOrigin::User)
+            .expect("conformance visibility fixture must resolve");
+        let is_public = |name: &str| {
+            trees
+                .machines
+                .iter()
+                .find(|machine| machine.name.as_str() == name)
+                .unwrap_or_else(|| panic!("expected machine `{name}`"))
+                .is_public
+        };
+        assert!(
+            is_public("PublicInline::run"),
+            "an inline member of a public conformance inherits public visibility"
+        );
+        assert!(
+            !is_public("PrivateInline::run"),
+            "an inline member of a private conformance stays private"
+        );
+        assert!(
+            !is_public("private_helper"),
+            "a private helper referenced by a public conformance selection stays private"
+        );
+    }
 }
