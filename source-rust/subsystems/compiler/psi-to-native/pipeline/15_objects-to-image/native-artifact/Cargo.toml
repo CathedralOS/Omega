@@ -49,7 +49,6 @@ terminal-psi = { path = "../../../../psi" }
 terminal-semantics = { path = "../../../../psi/semantics" }
 terminal-codec = { path = "../../../../psi/artifact/codec" }
 sha2 = "0.10.9"
-verified-optimization-input = { path = "../../../representations/abstract-operations/verified-optimization-input" }
 provider-admission = { path = "../../../verification/provider-admission" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
 

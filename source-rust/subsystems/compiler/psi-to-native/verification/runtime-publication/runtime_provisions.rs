@@ -94,7 +94,7 @@ fn capture_scalar_applications(
 #[derive(Debug, Clone)]
 pub struct TerminalRuntimeHostProvision {
     pub boundary: BoundaryMachineId,
-    pub realization: target_operations::BoundarySettlementRealization,
+    pub realization: target_vocabulary::BoundarySettlementRealization,
 }
 
 impl TerminalRuntimeHostProvision {
@@ -107,7 +107,7 @@ impl TerminalRuntimeHostProvision {
             settlement.execution
             && matches!(
                 builtin.execution(),
-                target_operations::CompilerBuiltinExecution::FixedActivation(_)
+                target_vocabulary::CompilerBuiltinExecution::FixedActivation(_)
             )
         {
             return None;
@@ -125,7 +125,7 @@ struct RuntimeHostRequirement<A> {
     boundary_identity: String,
     selected_requirement_identity: String,
     source_contract: [u8; 32],
-    binding: target_operations::NormalizedForeignCallBinding,
+    binding: target_vocabulary::NormalizedForeignCallBinding,
     calling_application: Option<calling_conventions::BoundaryCallingApplication>,
     native_adapter: Option<Result<A, String>>,
 }
@@ -162,7 +162,7 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
         let identities = &module.identities;
         let mut host_requirements = Vec::new();
         for provision in &mut host {
-            let target_operations::BoundarySettlementRealization::NormalizedForeignCall(binding) =
+            let target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(binding) =
                 &provision.realization
             else {
                 continue;
@@ -176,7 +176,7 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
             if matching.next().is_some() {
                 return Err("runtime host provision repeats its boundary declaration".into());
             }
-            if let target_operations::NormalizedForeignCallMechanism::CompilerImport {
+            if let target_vocabulary::NormalizedForeignCallMechanism::CompilerImport {
                 import,
                 requirement_identity,
                 selected_plan,
@@ -201,10 +201,10 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                     );
                 }
                 provision.realization = match import {
-                    target_operations::CompilerImport::WindowsProcessExit
-                    | target_operations::CompilerImport::WindowsArm64ProcessExit => {
-                        target_operations::BoundarySettlementRealization::Builtin(
-                            target_operations::HostedExitProcessI32Realization.into(),
+                    target_vocabulary::CompilerImport::WindowsProcessExit
+                    | target_vocabulary::CompilerImport::WindowsArm64ProcessExit => {
+                        target_vocabulary::BoundarySettlementRealization::Builtin(
+                            target_vocabulary::HostedExitProcessI32Realization.into(),
                         )
                     }
                 };
@@ -242,7 +242,7 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                     application,
                 )?;
                 if !binding.matches_execution(
-                    target_operations::ExternalExecutionBinding::NativeBinding(execution),
+                    target_vocabulary::ExternalExecutionBinding::NativeBinding(execution),
                 ) {
                     return Err(
                         "runtime native binding changed its admitted execution receipt".into(),
@@ -363,7 +363,7 @@ impl<A> TerminalRuntimeHostProvisions<A> {
     pub fn matches_host_requirement(
         &self,
         declaration: &terminal_psi::BoundaryMachineDeclaration,
-        binding: &target_operations::NormalizedForeignCallBinding,
+        binding: &target_vocabulary::NormalizedForeignCallBinding,
         identities: &terminal_psi::TerminalIdentityTable,
     ) -> bool {
         let mut matching = self
@@ -577,7 +577,7 @@ impl<A> NativeRuntimePlan<A> {
     pub fn matches_host_requirement(
         &self,
         declaration: &terminal_psi::BoundaryMachineDeclaration,
-        binding: &target_operations::NormalizedForeignCallBinding,
+        binding: &target_vocabulary::NormalizedForeignCallBinding,
         identities: &terminal_psi::TerminalIdentityTable,
     ) -> bool {
         self.host_provisions
@@ -685,7 +685,7 @@ impl NativeRuntimePlan<AdmittedRuntimeForeignCall> {
         input: AdmittedRuntimeInput<'_>,
         installation: Option<&psi_provider_selections::AdmittedProviderSelections>,
         host: Vec<TerminalRuntimeHostProvision>,
-        providers: &crate::ScopedProviderSelection,
+        providers: &target_bound_program::ScopedProviderSelection,
         external_bindings: &[calling_conventions::ExternalBindingRow],
         native: NativeBindingRuntimeInputs<'_>,
     ) -> Result<Self, String> {

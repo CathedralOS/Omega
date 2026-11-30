@@ -9,18 +9,25 @@ publish = false
 path = "publication.rs"
 
 [dependencies]
-psi-scalar-applications = { path = "../../../psi/execution-inputs/scalar-applications" }
-psi-provider-selections = { path = "../../../psi/execution-inputs/providers" }
+build-providers = { path = "../../../build/providers" }
 calling-conventions = { path = "../../targets/calling-conventions" }
+native-binding-admission = { path = "../native-bindings" }
 native-stack-demand = { path = "../../representations/machine-code/stack-demand" }
 provider-admission = { path = "../provider-admission" }
 provider-stack-contribution = { path = "../provider-admission/same-stack" }
+psi-authorization = { path = "../../../psi/artifact/authorization" }
 psi-entry-memory = { path = "../../../psi/execution-inputs/entry-memory" }
+psi-provider-selections = { path = "../../../psi/execution-inputs/providers" }
+psi-scalar-applications = { path = "../../../psi/execution-inputs/scalar-applications" }
+psi-target-layouts = { path = "../../../psi/execution-inputs/target-layouts" }
+published-runtime-input-issuer = { path = "issuer" }
 runtime-abi = { path = "../../targets/runtime-abi" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 target = { path = "../../targets/target" }
+target-bound-program = { path = "../../representations/target-bound-program" }
 target-bound-proposal = { path = "../../representations/target-bound-program/proposal" }
+target-provider-admission = { path = "../target-providers" }
 target-vocabulary = { path = "../../representations/target-operations/target-vocabulary" }
 terminal-codec = { path = "../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../psi" }
-verified-optimization-input = { path = "../../representations/abstract-operations/verified-optimization-input" }
+terminal-semantics = { path = "../../../psi/semantics" }

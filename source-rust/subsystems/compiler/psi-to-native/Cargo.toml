@@ -73,7 +73,7 @@ terminal-codec = { path = "../psi/artifact/codec" }
 terminal-psi = { path = "../psi" }
 terminal-semantics = { path = "../psi/semantics" }
 psi-authorization = { path = "../psi/artifact/authorization" }
-verified-optimization-input = { path = "representations/abstract-operations/verified-optimization-input" }
+published-runtime-input = { path = "verification/runtime-publication" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 
 [dev-dependencies]
@@ -85,6 +85,7 @@ instruction-selection = { package = "target-operations-to-selected-instructions"
 native-compiler = { path = ".", features = ["test-support"] }
 native-object = { path = "representations/object-file" }
 optimization-unit = { path = "representations/abstract-operations/optimization-unit" }
+verified-optimization-input = { path = "representations/abstract-operations/verified-optimization-input" }
 legalized-operations = { path = "representations/target-operations/legalized-operations" }
 program-entry-contracts = { path = "representations/program-entry-contracts" }
 target-operations = { path = "representations/target-operations" }
