@@ -48,7 +48,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Complete general evidence citation and computed Build providers.
 
 - **OWNED-ACTIVATIONS.** Expose activation execution custody with typed replies ([design](wiki/drafts/designs/owned_activations.md)), after the record model.
-  - Foundation and core generator, then suspension leases and pause-protocol/per-step progress contracts; rebuild tasks on it.
+  - Suspension leases, pause-protocol/per-step progress contracts, `Split` storage plan, and rebuilding `TaskRuntime` on owned activations.
 
 - **BUILD-OWNED-TARGET-SELECTION.** Retire target-prefixed machines for target-keyed Build rows ([provider_selection.md](wiki/spec/build/provider_selection.md#build-owned-target-selection)).
   - Delete source target modifiers and their declaration/proof-graph family metadata; migrate remaining target-prefixed probes and target fixtures.

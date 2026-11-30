@@ -129,6 +129,11 @@ impl<'a> CandidateViews<'a> {
     }
 
     #[inline]
+    pub(super) fn physical(&self) -> &'a ValidatedPhysicalRegisterModel {
+        self.physical
+    }
+
+    #[inline]
     pub(super) fn boundaries_for(&self, class: RegisterClassId) -> &[LiveRangePoint] {
         self.boundaries_by_class
             .get(usize::from(class.0))

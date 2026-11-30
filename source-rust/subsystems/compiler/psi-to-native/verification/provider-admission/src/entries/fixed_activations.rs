@@ -194,7 +194,15 @@ fn action(
             .fields()
             .find(|f| f.id == id && !f.relevance.is_erased())
             .ok_or("activation role has no checked anchor field")?;
-        field_at(geometry, root, field, 0)
+        let mut location = field_at(geometry, root, field, 0)?;
+        if location.bytes == runtime_abi::ScalarReferenceLayout::NATIVE.byte_size {
+            location.offset = location
+                .offset
+                .checked_add(runtime_abi::ScalarReferenceLayout::NATIVE.address_byte_offset)
+                .ok_or("activation anchor address overflows field offset")?;
+            location.bytes = runtime_abi::ScalarReferenceLayout::NATIVE.address_byte_size;
+        }
+        Ok(location)
     };
     use FixedActivationAction as A;
     Ok(match operation {
