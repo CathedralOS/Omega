@@ -1530,3 +1530,176 @@ machine entry() {
         "owning a view descriptor cannot grant ownership of its payload: {forged:?}"
     );
 }
+
+#[test]
+fn reborrowing_a_provider_returned_view_into_a_nested_machine_pins_its_lender() {
+    let source = r#"
+data Token { id: u64; }
+data View { value: u64; }
+boundary trait Provider {
+    machine open(token: @Token) -> @View reaches none crashes none;
+}
+machine observe(value: @u64) -> u64 { $value }
+machine eat(token: Token) {}
+machine forward(token: @Token) -> u64 reaches Provider invokes Provider {
+    let view: @View = Provider::open(token);
+    transition { _ -> inspect(view) }
+    machine inspect(view: @View) -> u64 {
+        let field: @u64 = @view.value;
+        observe(field)
+    }
+}
+machine entry() -> u64 reaches Provider invokes Provider {
+    let token: Token = Token { id: 1u64 };
+    let other: Token = Token { id: 2u64 };
+    let view: @View = Provider::open(@token);
+    eat(other);
+    let direct: u64 = view.value;
+    let nested: u64 = forward(@token);
+    eat(token);
+    let _discard: u64 = direct;
+    nested
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    let early_move = source.replace(
+        "    eat(other);\n    let direct: u64 = view.value;\n    let nested: u64 = forward(@token);\n    eat(token);",
+        "    eat(token);\n    let direct: u64 = view.value;\n    let nested: u64 = forward(@other);\n    eat(other);",
+    );
+    assert_ne!(early_move, source);
+    assert_eq!(verdict(&early_move), "rejected: 1 conflicts");
+
+    let owned_nested = r#"
+data Token { id: u64; }
+data View { value: u64; }
+boundary trait Provider {
+    machine open(token: @Token) -> @View reaches none crashes none;
+}
+machine observe(value: @u64) -> u64 { $value }
+machine eat(token: Token) {}
+machine entry() -> u64 reaches Provider invokes Provider {
+    let token: Token = Token { id: 1u64 };
+    let other: Token = Token { id: 2u64 };
+    let view: @View = Provider::open(@token);
+    eat(other);
+    transition { _ -> inspect(view) }
+    machine inspect(view: @View) -> u64 {
+        let field: @u64 = @view.value;
+        observe(field)
+    }
+}
+"#;
+    assert_eq!(verdict(owned_nested), "accepted");
+    let owned_early_move = owned_nested.replace("    eat(other);", "    eat(token);");
+    assert_ne!(owned_early_move, owned_nested);
+    assert!(
+        verdict(&owned_early_move).starts_with("rejected:"),
+        "{}",
+        verdict(&owned_early_move)
+    );
+}
+
+#[test]
+fn reborrowing_a_provider_view_of_a_window_pins_the_enclosing_field_only() {
+    let source = r#"
+data Item [copy] { value: u64; }
+data Token { id: u64; }
+data Bucket [copy] { items: [Item; 4]; other: u64; }
+boundary trait Provider {
+    machine open(items: @[Item]) -> @Item reaches none crashes none;
+}
+machine observe(value: @u64) -> u64 { $value }
+machine eat_token(token: Token) {}
+machine inspect_window(bucket: @Bucket, start: u64, end: u64) -> u64
+requires start <= end, end <= 4u64
+reaches Provider invokes Provider {
+    let whole: @[Item] = @bucket.items[..];
+    let window: @[Item] = @whole[start..end];
+    let view: @Item = Provider::open(window);
+    transition { _ -> inspect(view) }
+    machine inspect(view: @Item) -> u64 {
+        let field: @u64 = @view.value;
+        observe(field)
+    }
+}
+machine entry(start: u64, end: u64) -> u64
+requires start <= end, end <= 4u64
+reaches Provider invokes Provider {
+    let mutable bucket: Bucket;
+    bucket.items[0u64].value = 1u64;
+    bucket.items[1u64].value = 2u64;
+    bucket.items[2u64].value = 3u64;
+    bucket.items[3u64].value = 4u64;
+    bucket.other = 10u64;
+    let spare: Token = Token { id: 7u64 };
+    let whole: @[Item] = @bucket.items[..];
+    let window: @[Item] = @whole[start..end];
+    let view: @Item = Provider::open(window);
+    eat_token(spare);
+    let direct: u64 = view.value;
+    let nested: u64 = inspect_window(@bucket, start, end);
+    let _discard: u64 = direct;
+    nested
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    let conflict_write = source.replace(
+        "    eat_token(spare);",
+        "    bucket.items[0u64].value = 20u64;\n    eat_token(spare);",
+    );
+    assert_ne!(conflict_write, source);
+    assert!(
+        verdict(&conflict_write).starts_with("rejected:"),
+        "{}",
+        verdict(&conflict_write)
+    );
+}
+
+#[test]
+fn reborrowing_a_window_backed_reference_into_a_nested_machine_pins_its_owner() {
+    let source = r#"
+data Item [copy] { value: u64; }
+data Token { id: u64; }
+data Bucket [copy] { items: [Item; 4]; other: u64; }
+machine observe(value: @u64) -> u64 { $value }
+machine eat_token(token: Token) {}
+machine pick_field(bucket: @Bucket, index: u64) -> u64
+requires index < 4u64 {
+    let whole: @[Item] = @bucket.items[..];
+    let item: @Item = @whole[index];
+    transition { _ -> inspect(item) }
+    machine inspect(item: @Item) -> u64 {
+        let field: @u64 = @item.value;
+        observe(field)
+    }
+}
+machine entry(index: u64) -> u64
+requires index < 4u64 {
+    let mutable bucket: Bucket;
+    bucket.items[0u64].value = 1u64;
+    bucket.items[1u64].value = 2u64;
+    bucket.items[2u64].value = 3u64;
+    bucket.items[3u64].value = 4u64;
+    bucket.other = 10u64;
+    let spare: Token = Token { id: 7u64 };
+    let whole: @[Item] = @bucket.items[..];
+    let item: @Item = @whole[index];
+    eat_token(spare);
+    let direct: u64 = observe(@item.value);
+    let nested: u64 = pick_field(@bucket, index);
+    let _discard: u64 = direct;
+    nested
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    let conflict_write = source.replace(
+        "    eat_token(spare);",
+        "    bucket.items[0u64].value = 20u64;\n    eat_token(spare);",
+    );
+    assert_ne!(conflict_write, source);
+    assert!(
+        verdict(&conflict_write).starts_with("rejected:"),
+        "{}",
+        verdict(&conflict_write)
+    );
+}

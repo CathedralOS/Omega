@@ -107,54 +107,25 @@ impl<'a> DescriptorAnalysis<'a> {
             }
             // A block input can borrow an indexed element without a local
             // storage home. Keep each possible backing residence live through
-            // the new reference. An unknown address cannot supply this edge.
-            let origins = self
-                .captured_storage_family(identity, observed_at, &source)
-                .map_err(failed)?;
-            let machine = self
-                .replay
-                .machine(identity)
-                .ok_or(DescriptorGraphError::MissingOrAmbiguousMachine(identity))?;
-            for origin in origins {
-                // An independently admitted native address or placed access formation
-                // has no local home to retain beyond its establishing operation.
-                if matches!(
-                    origin,
-                    DescriptorCallOrigin::NativeAddress { .. }
-                        | DescriptorCallOrigin::AccessFormation { .. }
-                ) {
-                    continue;
-                }
-                let DescriptorCallOrigin::Argument { source, projection } = origin else {
-                    return Err(failed("captured residence has no input-relative storage"));
-                };
-                if projection
-                    .has_captured_reference_crossing()
-                    .map_err(failed)?
-                {
-                    return Err(failed(
-                        "captured residence requires the storage on the far side of a reference",
-                    ));
-                }
-                let fixed = machine.export_input_projection(&projection);
-                let path = fixed
-                    .captured_storage_path()
-                    .ok_or_else(|| failed("captured residence has no fixed inline address"))?;
-                let location = descriptor_location(
-                    self.replay.types,
-                    source,
-                    *machine
-                        .place_types
-                        .get(&source)
-                        .ok_or_else(|| failed("captured residence has no local storage type"))?,
-                    &path,
-                    None,
-                )
-                .ok_or_else(|| failed("captured residence does not name storage in its input"))?;
+            // the new reference. Reborrowing a provider-returned or
+            // region-bounded view pins its symbolic keepalive lenders without
+            // fabricating an inline address. Unknown addresses remain refused.
+            let residences = match self.captured_storage_family(identity, observed_at, &source) {
+                Ok(origins) => match self.captured_origin_residences(identity, &origins) {
+                    Ok(locations) => locations,
+                    Err(error) => self
+                        .symbolic_reborrow_residences(identity, observed_at, &source)
+                        .ok_or_else(|| failed(error))?,
+                },
+                Err(error) => self
+                    .symbolic_reborrow_residences(identity, observed_at, &source)
+                    .ok_or_else(|| failed(error))?,
+            };
+            let step = flow
+                .get_mut(&position)
+                .ok_or_else(|| failed("captured residence has no flow step"))?;
+            for location in residences {
                 let edge = (location, destination.clone());
-                let step = flow
-                    .get_mut(&position)
-                    .ok_or_else(|| failed("captured residence has no flow step"))?;
                 if !step.derivations.contains(&edge) {
                     step.derivations.push(edge.clone());
                 }
@@ -162,6 +133,158 @@ impl<'a> DescriptorAnalysis<'a> {
             }
         }
         Ok(flow)
+    }
+
+    fn captured_origin_residences(
+        &self,
+        identity: MachineId,
+        origins: &[DescriptorCallOrigin],
+    ) -> Result<Vec<DescriptorLocation>, &'static str> {
+        let machine = self
+            .replay
+            .machine(identity)
+            .ok_or("captured residence machine is absent")?;
+        let mut residences = Vec::with_capacity(origins.len());
+        for origin in origins {
+            // An independently admitted native address or placed access formation
+            // has no local home to retain beyond its establishing operation.
+            if matches!(
+                origin,
+                DescriptorCallOrigin::NativeAddress { .. }
+                    | DescriptorCallOrigin::AccessFormation { .. }
+            ) {
+                continue;
+            }
+            let DescriptorCallOrigin::Argument { source, projection } = origin else {
+                return Err("captured residence has no input-relative storage");
+            };
+            if projection.has_captured_reference_crossing()? {
+                return Err(
+                    "captured residence requires the storage on the far side of a reference",
+                );
+            }
+            let fixed = machine.export_input_projection(projection);
+            let path = fixed
+                .captured_storage_path()
+                .ok_or("captured residence has no fixed inline address")?;
+            let location = descriptor_location(
+                self.replay.types,
+                *source,
+                *machine
+                    .place_types
+                    .get(source)
+                    .ok_or("captured residence has no local storage type")?,
+                &path,
+                None,
+            )
+            .ok_or("captured residence does not name storage in its input")?;
+            residences.push(location);
+        }
+        Ok(residences)
+    }
+
+    /// Reborrowing a provider-returned, owner-backed, or region-bounded view
+    /// has no single inline referent address in this frame, yet every local
+    /// lender that keeps the view alive must remain pinned for the reborrow.
+    fn symbolic_reborrow_residences(
+        &mut self,
+        identity: MachineId,
+        observed_at: DescriptorPosition,
+        source: &DescriptorLocation,
+    ) -> Option<Vec<DescriptorLocation>> {
+        let carrier = {
+            let machine = self.replay.machine(identity)?;
+            if let Some(referent_index) = source
+                .path
+                .iter()
+                .rposition(|segment| matches!(segment, DescriptorPathSegment::Referent))
+            {
+                DescriptorLocation {
+                    root: source.root,
+                    path: source.path[..referent_index].to_vec(),
+                }
+            } else if matches!(
+                machine.place_definition(source.root),
+                Some(DescriptorDefinition::Arrival { access })
+                    if *access != StructuralAccess::Owned
+            ) {
+                DescriptorLocation::whole(source.root)
+            } else {
+                return None;
+            }
+        };
+        let mut pending = self.symbolic_source_origins(identity, observed_at, &carrier)?;
+        if pending.is_empty() {
+            return None;
+        }
+        let machine = self.replay.machine(identity)?;
+        let mut residences = Vec::new();
+        while let Some(origin) = pending.pop() {
+            match origin {
+                DescriptorSourceOrigin::Provider(provider) => {
+                    pending.extend(
+                        provider
+                            .lifetime_dependencies
+                            .into_iter()
+                            .map(|debt| debt.origin),
+                    );
+                }
+                DescriptorSourceOrigin::OwnerBacking(held) => pending.push(*held.owner),
+                DescriptorSourceOrigin::IncomingSlot(_)
+                | DescriptorSourceOrigin::IncomingContents { .. } => {}
+                DescriptorSourceOrigin::Backing(
+                    DescriptorCallOrigin::Empty
+                    | DescriptorCallOrigin::Literal { .. }
+                    | DescriptorCallOrigin::NativeAddress { .. }
+                    | DescriptorCallOrigin::AccessFormation { .. },
+                ) => {}
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Invocation { .. }) => {
+                    return None;
+                }
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                    source,
+                    projection,
+                }) => {
+                    let fixed = machine.export_input_projection(&projection);
+                    let path = match fixed.validate_captured_storage_address(|_| true) {
+                        Ok(Some(path)) => {
+                            if path.contains(&StructuralPathSegment::Referent) {
+                                continue;
+                            }
+                            let static_len = path
+                                .iter()
+                                .position(|segment| segment.runtime_index().is_some())
+                                .unwrap_or(path.len());
+                            path[..static_len].to_vec()
+                        }
+                        Ok(None) => {
+                            if let Some((carrier_path, window_depth)) =
+                                fixed.captured_window_carrier_path()
+                            {
+                                let prefix = &carrier_path[..window_depth];
+                                let static_len = prefix
+                                    .iter()
+                                    .position(|segment| segment.runtime_index().is_some())
+                                    .unwrap_or(prefix.len());
+                                prefix[..static_len].to_vec()
+                            } else if fixed.has_captured_reference_crossing().ok() == Some(true) {
+                                continue;
+                            } else {
+                                return None;
+                            }
+                        }
+                        Err(_) => return None,
+                    };
+                    let root_type = *machine.place_types.get(&source)?;
+                    let location =
+                        descriptor_location(self.replay.types, source, root_type, &path, None)?;
+                    residences.push(location);
+                }
+            }
+        }
+        residences.sort();
+        residences.dedup();
+        Some(residences)
     }
 
     fn prepare_flow(

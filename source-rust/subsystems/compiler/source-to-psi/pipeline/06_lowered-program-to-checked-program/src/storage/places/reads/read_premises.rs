@@ -1052,6 +1052,13 @@ impl<'a> Storage<'a> {
         point: (BlockId, usize),
         concerns: Construct,
     ) -> Checked<Option<Proposition>> {
+        if let Some(at) = self.descriptor_position(point)
+            && self
+                .provider_referent(references, leaf, at, concerns)?
+                .is_some()
+        {
+            return Ok(None);
+        }
         let backing = self.backing(references, leaf, point.0, point.1, concerns)?;
         let Some(single) = backing.single_place() else {
             return Ok(None);
