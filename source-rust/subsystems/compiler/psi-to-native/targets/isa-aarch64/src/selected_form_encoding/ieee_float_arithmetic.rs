@@ -1,0 +1,441 @@
+use super::{Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint, enc};
+use register_model::RegisterViewId;
+use selected_instructions::{
+    IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation as Op, IeeeFloatIntegerCarrier as C,
+    IeeeFloatRoundingDirection, IeeeFloatToIntegerDomain,
+};
+use semantic_vocabulary::IeeeFloatComparisonOperation as Rel;
+pub(crate) use target_aarch64::form_effects::ieee_float_arithmetic::effects;
+
+const L: u8 = 16;
+const R: u8 = 17;
+const M: u8 = 18;
+
+pub(crate) fn footprint(
+    form: IeeeFloatArithmeticForm,
+    operands: &[RegisterViewId],
+) -> Aarch64SelectedFormFootprint {
+    let n = form.operand_count();
+    Aarch64SelectedFormFootprint {
+        register_reads: operands[..n].to_vec(),
+        register_writes: operands[n..n + 1].to_vec(),
+        writes_nzcv: false,
+        encoded: effects(form),
+    }
+}
+
+const fn f_two(double: bool, op: u32, vd: u8, vn: u8, vm: u8) -> u32 {
+    0x1e20_0800
+        | ((double as u32) << 22)
+        | ((vm as u32) << 16)
+        | (op << 12)
+        | ((vn as u32) << 5)
+        | vd as u32
+}
+
+const fn f_one(double: bool, op: u32, vd: u8, vn: u8) -> u32 {
+    0x1e20_4000 | ((double as u32) << 22) | (op << 15) | ((vn as u32) << 5) | vd as u32
+}
+
+const fn fmadd(double: bool, vd: u8, vn: u8, vm: u8, va: u8) -> u32 {
+    0x1f00_0000
+        | ((double as u32) << 22)
+        | ((vm as u32) << 16)
+        | ((va as u32) << 10)
+        | ((vn as u32) << 5)
+        | vd as u32
+}
+
+const fn f_cmp(equal: bool, double: bool, vd: u8, vn: u8, vm: u8) -> u32 {
+    (if equal { 0x5e20_e400 } else { 0x7ea0_e400 })
+        | ((double as u32) << 22)
+        | ((vm as u32) << 16)
+        | ((vn as u32) << 5)
+        | vd as u32
+}
+
+const fn i_to_f(wide: bool, double: bool, unsigned: bool, vd: u8, rn: u8) -> u32 {
+    0x1e22_0000
+        | ((wide as u32) << 31)
+        | ((double as u32) << 22)
+        | ((unsigned as u32) << 16)
+        | ((rn as u32) << 5)
+        | vd as u32
+}
+
+const fn f_to_i(wide: bool, double: bool, unsigned: bool, rd: u8, vn: u8) -> u32 {
+    0x1e38_0000
+        | ((wide as u32) << 31)
+        | ((double as u32) << 22)
+        | ((unsigned as u32) << 16)
+        | ((vn as u32) << 5)
+        | rd as u32
+}
+
+fn materialize_top_down(words: &mut Vec<u32>, bits: u64, rd: u8) {
+    words.push(enc::movz(rd, (bits >> 48) as u16, 3));
+    for shift in (0..3_u8).rev() {
+        let imm = (bits >> (16 * u32::from(shift))) as u16;
+        if imm != 0 {
+            words.push(enc::movk(rd, imm, shift));
+        }
+    }
+}
+
+fn trapping_truncation(double: bool, target: C, src: u8, res: u8) -> Vec<u32> {
+    let mut w = vec![enc::fmov_to_v(double, L, src)];
+    if !double {
+        w.push(f_one(false, 0b00_0101, L, L));
+    }
+    let mag = u32::from(target.bits()) - u32::from(target.is_signed());
+    let upper = u64::from(1023 + mag) << 52;
+    let lower = if target.is_signed() {
+        (1_u64 << 63) | upper | if mag <= 52 { 1_u64 << (52 - mag) } else { 1 }
+    } else {
+        (-1.0_f64).to_bits()
+    };
+    for (bound, left, right) in [(lower, L, R), (upper, R, L)] {
+        materialize_top_down(&mut w, bound, res);
+        w.extend([
+            enc::fmov_to_v(true, R, res),
+            f_cmp(false, true, M, left, right),
+            enc::fmov_to_g(true, res, M),
+            enc::cbnz(res, 2),
+            enc::BRK_0,
+        ]);
+    }
+    w.push(f_to_i(
+        target.bits() == 64,
+        true,
+        !target.is_signed(),
+        res,
+        L,
+    ));
+    if target.is_signed() && target.bits() <= 32 {
+        w.push(enc::sbfm(true, res, res, 0, 31));
+    }
+    w
+}
+
+fn narrow_truncation(double: bool, target: C, src: u8, res: u8) -> Vec<u32> {
+    let mut w = vec![enc::fmov_to_v(double, L, src)];
+    if !double {
+        w.push(f_one(false, 0b00_0101, L, L));
+    }
+    let (min_b, max_b) = match target {
+        C::I8 => (0xc060_0000_0000_0000_u64, 0x405f_c000_0000_0000_u64),
+        C::I16 => (0xc0e0_0000_0000_0000, 0x40df_ffc0_0000_0000),
+        C::U8 => (0, 0x406f_e000_0000_0000),
+        C::U16 => (0, 0x40ef_ffe0_0000_0000),
+        _ => (0, 0),
+    };
+    for (bound, op) in [(min_b, 0b0100), (max_b, 0b0101)] {
+        materialize_top_down(&mut w, bound, res);
+        w.extend([enc::fmov_to_v(true, R, res), f_two(true, op, L, L, R)]);
+    }
+    w.push(f_to_i(false, true, !target.is_signed(), res, L));
+    if target.is_signed() {
+        w.push(enc::sbfm(true, res, res, 0, 31));
+    }
+    w
+}
+
+fn classify_words(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Vec<u32> {
+    let double = !form.is_binary32();
+    let res = regs[1];
+    let restore = enc::fmov_to_g(true, res, L);
+    let output = |cls: u16| {
+        let imm = match form.operation {
+            Op::Classify => cls,
+            Op::IsNan => u16::from(cls == 0),
+            Op::IsInfinite => u16::from(cls == 1),
+            Op::IsFinite => u16::from(cls >= 2),
+            Op::IsNormal => u16::from(cls == 2),
+            Op::IsSubnormal => u16::from(cls == 3),
+            _ => unreachable!("classification operation"),
+        };
+        enc::movz(res, imm, 0)
+    };
+    let (exp_first, exp_w, exp_max, mag_w, frac_w) = if double {
+        (52_u8, 11_u8, 2047_u16, 63_u8, 52_u8)
+    } else {
+        (23, 8, 255, 31, 23)
+    };
+    let mut w = vec![
+        enc::fmov_to_v(double, L, regs[0]),
+        enc::ubfm(true, res, regs[0], exp_first, exp_first + exp_w - 1),
+        0, // cbz -> subnormal
+        enc::rri12(0xd100_0000, res, res, exp_max),
+        0, // cbz -> nonfinite
+        output(2),
+        0, // b -> end
+    ];
+    let sub = w.len();
+    w.extend([
+        restore,
+        enc::ubfm(true, res, res, 0, mag_w - 1),
+        0, // cbz -> zero
+        output(3),
+        0, // b -> end
+    ]);
+    let zero = w.len();
+    w.extend([output(4), 0]); // b -> end
+    let nonfin = w.len();
+    w.extend([
+        restore,
+        enc::ubfm(true, res, res, 0, frac_w - 1),
+        0, // cbz -> inf
+        output(0),
+        0, // b -> end
+    ]);
+    let inf = w.len();
+    w.push(output(1));
+    let end = w.len();
+    if form.operation == Op::Classify {
+        w.extend([
+            0, // cbz -> done
+            enc::fmov_to_v(true, R, res),
+            restore,
+            enc::ubfm(true, res, res, if double { 63 } else { 31 }, 63),
+            enc::ubfm(true, res, res, 32, 31),
+            enc::fmov_to_v(true, L, res),
+            enc::rrr(0x0ea0_1c00, L, L, R),
+            restore,
+        ]);
+    }
+    let patch_cbz = |w: &mut [u32], at: usize, dst: usize| {
+        w[at] = enc::cbz(res, (dst as i32) - (at as i32));
+    };
+    let patch_b = |w: &mut [u32], at: usize, dst: usize| {
+        w[at] = enc::b((dst as i32) - (at as i32));
+    };
+    patch_cbz(&mut w, 2, sub);
+    patch_cbz(&mut w, 4, nonfin);
+    patch_b(&mut w, 6, end);
+    patch_cbz(&mut w, sub + 2, zero);
+    patch_b(&mut w, sub + 4, end);
+    patch_b(&mut w, zero + 1, end);
+    patch_cbz(&mut w, nonfin + 2, inf);
+    patch_b(&mut w, nonfin + 4, end);
+    if form.operation == Op::Classify {
+        let done = w.len();
+        patch_cbz(&mut w, end, done);
+    }
+    w
+}
+
+fn directed_wrap(
+    rounding: IeeeFloatRoundingDirection,
+    double: bool,
+    res: u8,
+    mut w: Vec<u32>,
+    op_word: u32,
+) -> Vec<u32> {
+    let mode: u16 = match rounding.ordinal() {
+        0 => 3,
+        1 => 1,
+        2 => 2,
+        _ => unreachable!(),
+    };
+    w.extend([
+        0xd53b_4400 | u32::from(res),
+        enc::rr(0x9eaf_0000, M, res),
+        enc::movz(res, mode << 6, 1),
+        0xd51b_4400 | u32::from(res),
+        op_word,
+        enc::rr(0x9eae_0000, res, M),
+        0xd51b_4400 | u32::from(res),
+        enc::fmov_to_g(double, res, L),
+    ]);
+    w
+}
+
+pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
+    let n = form.operand_count();
+    if regs.len() != n + 1 {
+        return Err(Error::OperandCountMismatch);
+    }
+    if regs.iter().any(|r| *r > 30) {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let double = !form.is_binary32();
+    let res = regs[n];
+    let w: Vec<u32> = match form.operation {
+        Op::DirectedBinary {
+            operation,
+            rounding,
+        } => {
+            let op = [2, 3, 0, 1][usize::from(operation.ordinal())];
+            directed_wrap(
+                rounding,
+                double,
+                res,
+                vec![
+                    enc::fmov_to_v(double, L, regs[0]),
+                    enc::fmov_to_v(double, R, regs[1]),
+                ],
+                f_two(double, op, L, L, R),
+            )
+        }
+        Op::DirectedSquareRoot { rounding } => directed_wrap(
+            rounding,
+            double,
+            res,
+            vec![enc::fmov_to_v(double, L, regs[0])],
+            f_one(double, 0b00_0011, L, L),
+        ),
+        Op::IsNan
+        | Op::IsInfinite
+        | Op::IsFinite
+        | Op::IsNormal
+        | Op::IsSubnormal
+        | Op::Classify => classify_words(form, regs),
+        Op::Compare(cmp) => {
+            let mut w = vec![
+                enc::fmov_to_v(double, L, regs[0]),
+                enc::fmov_to_v(double, R, regs[1]),
+            ];
+            match cmp {
+                Rel::Equal | Rel::NotEqual => w.push(f_cmp(true, double, M, L, R)),
+                Rel::Less => w.push(f_cmp(false, double, M, R, L)),
+                Rel::Greater => w.push(f_cmp(false, double, M, L, R)),
+                Rel::LessOrEqual | Rel::GreaterOrEqual => {
+                    let (a, b) = if cmp == Rel::LessOrEqual {
+                        (R, L)
+                    } else {
+                        (L, R)
+                    };
+                    w.extend([
+                        f_cmp(true, double, M, L, R),
+                        f_cmp(false, double, L, a, b),
+                        enc::rrr(0x0ea0_1c00, M, M, L),
+                    ]);
+                }
+            }
+            w.extend([
+                enc::fmov_to_g(double, res, M),
+                enc::ubfm(true, res, res, 0, 0),
+            ]);
+            if cmp == Rel::NotEqual {
+                w.extend([
+                    enc::rri12(0xd100_0000, res, res, 1),
+                    enc::ubfm(true, res, res, 0, 0),
+                ]);
+            }
+            w
+        }
+        Op::FusedMultiplyAdd | Op::DirectedFusedMultiplyAdd { .. } => {
+            let mut w = vec![
+                enc::fmov_to_v(double, L, regs[0]),
+                enc::fmov_to_v(double, R, regs[1]),
+                enc::fmov_to_v(double, M, regs[2]),
+            ];
+            let fused = fmadd(double, L, L, R, M);
+            if let Some(rounding) = form.operation.rounding_direction() {
+                directed_wrap(rounding, double, res, w, fused)
+            } else {
+                w.extend([fused, enc::fmov_to_g(double, res, L)]);
+                w
+            }
+        }
+        Op::MultiplyThenAdd => vec![
+            enc::fmov_to_v(double, L, regs[0]),
+            enc::fmov_to_v(double, R, regs[1]),
+            f_two(double, 0b0000, L, L, R),
+            enc::fmov_to_v(double, R, regs[2]),
+            f_two(double, 0b0010, L, L, R),
+            enc::fmov_to_g(double, res, L),
+        ],
+        Op::Minimum | Op::Maximum => {
+            let (a, b) = if form.operation == Op::Minimum {
+                (R, L)
+            } else {
+                (L, R)
+            };
+            vec![
+                enc::fmov_to_v(double, L, regs[0]),
+                enc::fmov_to_v(double, R, regs[1]),
+                f_cmp(false, double, M, a, b),
+                enc::rrr(0x2e60_1c00, M, L, R),
+                enc::fmov_to_g(double, res, M),
+            ]
+        }
+        Op::Negate | Op::SquareRoot => vec![
+            enc::fmov_to_v(double, L, regs[0]),
+            f_one(
+                double,
+                if form.operation == Op::Negate {
+                    0b00_0010
+                } else {
+                    0b00_0011
+                },
+                L,
+                L,
+            ),
+            enc::fmov_to_g(double, res, L),
+        ],
+        Op::ConvertFormat => vec![
+            enc::fmov_to_v(!double, L, regs[0]),
+            f_one(!double, if double { 0b00_0101 } else { 0b00_0100 }, L, L),
+            enc::fmov_to_g(double, res, L),
+        ],
+        Op::TruncateToInteger {
+            target,
+            domain: IeeeFloatToIntegerDomain::Trapping,
+        } => trapping_truncation(double, target, regs[0], res),
+        Op::TruncateToInteger { target, .. } if target.bits() < 32 => {
+            narrow_truncation(double, target, regs[0], res)
+        }
+        Op::FromInteger(src) if src.bits() < 32 => vec![
+            if src.is_signed() {
+                enc::sbfm(
+                    false,
+                    res,
+                    regs[0],
+                    0,
+                    if src.bits() == 16 { 15 } else { 7 },
+                )
+            } else {
+                enc::ubfm(
+                    false,
+                    res,
+                    regs[0],
+                    0,
+                    if src.bits() == 16 { 15 } else { 7 },
+                )
+            },
+            i_to_f(false, double, !src.is_signed(), L, res),
+            enc::fmov_to_g(double, res, L),
+        ],
+        Op::TruncateToInteger { target, .. } => {
+            let mut w = vec![
+                enc::fmov_to_v(double, L, regs[0]),
+                f_to_i(target.bits() == 64, double, !target.is_signed(), res, L),
+            ];
+            if target.is_signed() && target.bits() == 32 {
+                w.push(enc::sbfm(true, res, res, 0, 31));
+            }
+            w
+        }
+        Op::FromInteger(src) => vec![
+            i_to_f(src.bits() == 64, double, !src.is_signed(), L, regs[0]),
+            enc::fmov_to_g(double, res, L),
+        ],
+        op => {
+            let code = match op {
+                Op::Multiply => 0b0000,
+                Op::Divide => 0b0001,
+                Op::Add => 0b0010,
+                Op::Subtract => 0b0011,
+                _ => unreachable!("two-source float arithmetic"),
+            };
+            vec![
+                enc::fmov_to_v(double, L, regs[0]),
+                enc::fmov_to_v(double, R, regs[1]),
+                f_two(double, code, L, L, R),
+                enc::fmov_to_g(double, res, L),
+            ]
+        }
+    };
+    Ok(enc::to_bytes(&w))
+}

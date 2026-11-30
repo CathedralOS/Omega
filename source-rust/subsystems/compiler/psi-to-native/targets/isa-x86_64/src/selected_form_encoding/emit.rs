@@ -1,0 +1,114 @@
+use super::X86_64SelectedFormEncodingError as Error;
+
+pub const X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET: u16 = 3;
+
+pub(crate) const fn rex(w: bool, r: u8, x: u8, b: u8) -> u8 {
+    0x40 | (if w { 8 } else { 0 }) | ((r >> 3) << 2) | ((x >> 3) << 1) | (b >> 3)
+}
+
+pub(crate) const fn rex64(r: u8, x: u8, b: u8) -> u8 {
+    rex(true, r, x, b)
+}
+
+pub(crate) const fn modrm(mode: u8, reg: u8, rm: u8) -> u8 {
+    (mode << 6) | ((reg & 7) << 3) | (rm & 7)
+}
+
+pub(crate) fn rr64(bytes: &mut Vec<u8>, opcode: u8, reg: u8, rm: u8) {
+    bytes.extend([rex64(reg, 0, rm), opcode, modrm(3, reg, rm)]);
+}
+
+pub(crate) fn append_self_clear(bytes: &mut Vec<u8>, reg: u8) {
+    rr64(bytes, 0x31, reg, reg);
+}
+
+pub(crate) fn append_inc(bytes: &mut Vec<u8>, reg: u8) {
+    bytes.extend([rex64(0, 0, reg), 0xff, modrm(3, 0, reg)]);
+}
+
+pub(crate) fn append_self_test(bytes: &mut Vec<u8>, reg: u8) {
+    rr64(bytes, 0x85, reg, reg);
+}
+
+pub(crate) fn append_indexed_byte_load(
+    bytes: &mut Vec<u8>,
+    value: u8,
+    base: u8,
+    index: u8,
+    offset: u32,
+) {
+    bytes.extend([
+        rex64(value, index, base),
+        0x0f,
+        0xb6,
+        modrm(2, value, 4),
+        ((index & 7) << 3) | (base & 7),
+    ]);
+    bytes.extend(offset.to_le_bytes());
+}
+
+pub(crate) fn append_boolean(bytes: &mut Vec<u8>, dst: u8, condition: u8) {
+    bytes.extend([
+        0x40 | (dst >> 3),
+        0x0f,
+        0x90 | condition,
+        0xc0 | (dst & 7),
+        0x40 | ((dst >> 3) << 2) | (dst >> 3),
+        0x0f,
+        0xb6,
+        0xc0 | ((dst & 7) << 3) | (dst & 7),
+    ]);
+}
+
+pub(crate) fn append_jcc_rel32<L>(
+    bytes: &mut Vec<u8>,
+    cc: u8,
+    target: L,
+    patches: &mut Vec<(usize, L)>,
+) {
+    bytes.extend([0x0f, cc]);
+    patches.push((bytes.len(), target));
+    bytes.extend([0; 4]);
+}
+
+pub(crate) fn append_jmp_rel32<L>(bytes: &mut Vec<u8>, target: L, patches: &mut Vec<(usize, L)>) {
+    bytes.push(0xe9);
+    patches.push((bytes.len(), target));
+    bytes.extend([0; 4]);
+}
+
+pub(crate) fn assemble_labeled_stream<L: Copy + Eq, I: Copy>(
+    stream: &[(Option<L>, I)],
+    emit: impl Fn(&mut Vec<u8>, I, &mut Vec<(usize, L)>),
+) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    let mut labels: Vec<(L, usize)> = Vec::new();
+    let mut patches = Vec::new();
+    for &(label, insn) in stream {
+        if let Some(label) = label {
+            labels.push((label, bytes.len()));
+        }
+        emit(&mut bytes, insn, &mut patches);
+    }
+    for &(offset, target) in &patches {
+        let Some(&(_, position)) = labels.iter().find(|&&(label, _)| label == target) else {
+            return Err(Error::EncodedFormMismatch);
+        };
+        let rel = i32::try_from(position as i64 - (offset as i64 + 4))
+            .map_err(|_| Error::MalformedEncoding)?;
+        crate::codec_bytes::patch_encoded(&mut bytes, offset, rel.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+pub(crate) const fn byte_literal_address_bytes(reg: u8) -> [u8; 7] {
+    [
+        0x48 | ((reg >> 3) << 2),
+        0x8d,
+        0x05 | ((reg & 7) << 3),
+        0,
+        0,
+        0,
+        0,
+    ]
+}

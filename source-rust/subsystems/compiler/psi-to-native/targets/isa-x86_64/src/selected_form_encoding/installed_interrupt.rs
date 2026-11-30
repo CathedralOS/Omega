@@ -1,0 +1,90 @@
+use super::{
+    MachineAlternativeKey, RegisterViewId, SelectedInstructionKind as Kind,
+    ValidatedPhysicalRegisterModel, ValidatedX86_64SelectedFormEncoding,
+    X86_64SelectedFormEncodingError as Error, X86_64SelectedFormFootprint,
+};
+pub(crate) use target_x86_64::form_effects::installed_interrupt::{Form, effects};
+
+impl From<crate::X86InstalledTableEncodingError> for Error {
+    fn from(e: crate::X86InstalledTableEncodingError) -> Self {
+        Self::InstalledTable(Box::new(e))
+    }
+}
+
+fn request(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<Form, Error> {
+    let form = Form::from_kind(kind).ok_or(Error::AlternativeMismatch)?;
+    super::request_validation::validate_request(physical, kind, alternative, operands)?;
+    let regs = super::request_validation::resolve_scalar_registers(physical, kind, operands)?;
+    if regs != form.registers() {
+        return Err(Error::EncodedFormMismatch);
+    }
+    Ok(form)
+}
+
+pub(crate) fn footprint(form: Form, operands: &[RegisterViewId]) -> X86_64SelectedFormFootprint {
+    X86_64SelectedFormFootprint {
+        register_reads: operands[..form.input_count()].to_vec(),
+        register_writes: if form == Form::CpuCheck {
+            vec![operands[3]]
+        } else {
+            Vec::new()
+        },
+        writes_rflags: form != Form::TablePublication,
+        encoded: effects(form),
+    }
+}
+
+pub(crate) fn encode(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let form = request(physical, kind, alternative, operands)?;
+    let bytes = match kind {
+        Kind::InstalledInterruptCpuCheck { gdt_bytes } => {
+            crate::encode_x86_64_installed_cpu_state_check(
+                crate::X86InstalledCpuStateRegisters::FIXED,
+                crate::X86InstalledCpuStateGeometry { gdt_bytes },
+            )?
+        }
+        Kind::InstalledInterruptTaskCommit { gdt_bytes } => {
+            crate::encode_x86_64_installed_task_commit(
+                crate::X86InstalledTaskCommitRegisters::FIXED,
+                crate::X86InstalledCpuStateGeometry { gdt_bytes },
+            )?
+        }
+        Kind::InstalledInterruptTablePublication { table_bytes } => {
+            crate::encode_x86_64_installed_table_publication(
+                crate::X86InstalledTablePublicationRegisters::FIXED,
+                table_bytes,
+            )?
+        }
+        _ => return Err(Error::AlternativeMismatch),
+    };
+    Ok(ValidatedX86_64SelectedFormEncoding {
+        bytes,
+        footprint: footprint(form, operands),
+    })
+}
+
+pub(crate) fn validate(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    bytes: &[u8],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let expected = encode(physical, kind, alternative, operands)?;
+    if bytes != expected.bytes() {
+        return Err(Error::InstalledTable(Box::new(
+            crate::X86InstalledTableEncodingError::ReplayMismatch,
+        )));
+    }
+    Ok(expected)
+}
