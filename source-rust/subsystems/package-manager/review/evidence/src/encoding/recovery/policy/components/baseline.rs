@@ -280,6 +280,8 @@ pub(in crate::encoding::recovery) fn authority_class(
         6 => Class::Process,
         7 => Class::ConsumerAudit,
         8 => Class::Network,
+        9 => Class::NativeImageLoad,
+        10 => Class::ForeignCodeExecution,
     }))
 }
 

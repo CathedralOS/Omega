@@ -1,6 +1,7 @@
 use {omega}/language/core/external_binding.omg as native;
 use {omega}/language/core/process_exit.omg as process;
 use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/unsafe.omg as trust;
 
 use clock.omg;
 use console.omg;
@@ -65,6 +66,7 @@ use targets/windows_x86_64/windows_gui_impl.omg;
 
 machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "system" };
+    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
     configure_clock(builder);
     configure_filesystem_providers(builder);
     configure_macos_image(builder);

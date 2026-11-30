@@ -2,7 +2,6 @@
 
 A shadowed const binder carries the seven-unit upper bound before exact 7 - value.
 
-Parent: **FILESYSTEM-PLATFORM-SERVICES**, [TASKS.md](../../../../../TASKS.md).
 The Windows UTF-16 converter exposes a general contract-resolution defect:
 an unrelated `data Units {}` redirects the requirement member's own const
 `Units` operand, making identical public/implementation contracts disagree.

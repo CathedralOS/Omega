@@ -6,7 +6,7 @@ checked provider returns the larger of its input and `FLOOR`. Positive programs
 use `FLOOR = 0`; each reject twin changes only that constant to `-1`, which no
 longer supplies the domain's nonnegative predicate. Issuer identity is unchanged.
 
-This is a prerequisite repair for **FILESYSTEM-PLATFORM-SERVICES**: the private
+This is a prerequisite repair for filesystem platform services: the private
 Windows buffer-transfer leaf needs an explicit, privately issued synchronous
 handle classification. These programs test ordinary scalar predicate evidence,
 not the truth of Windows mode bits or foreign completion/lifetime promises.

@@ -3,7 +3,7 @@
 Copying a four-u16 array carries its checked zero tail, so exact addition to
 65535 stays 65535.
 
-This is a prerequisite of `FILESYSTEM-PLATFORM-SERVICES`: the Windows raw
+This is a prerequisite of filesystem platform services: the Windows raw
 metadata provider terminates a wide-character buffer before passing its
 qualified copy to a nested machine. It is not a Windows-specific language rule.
 The exact requirement this row establishes: a completed initialization call
@@ -94,7 +94,7 @@ cannot drift apart.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `FILESYSTEM-PLATFORM-SERVICES` (`TASKS.md`): complete the
+- **Scope:** complete the
   remaining portable platform-services behavior; this row is its array-copy
   membership prerequisite, not a Windows-specific special case.
 

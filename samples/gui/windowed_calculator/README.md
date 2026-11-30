@@ -35,8 +35,8 @@ original storage is overwritten and its activation ends, alongside the C
 calling convention and neighboring canaries.
 
 The Terminal comparison refuses at runtime admission. The AppKit and
-Objective-C requirements reach core services (`NativeCodeExecution`,
-`WindowManagement` and others), and the private native sponsor performs only
+Objective-C requirements reach core services (`NativeImageLoad`,
+`ForeignCodeExecution`, `WindowManagement` and others), and the private native sponsor performs only
 reach declared by the import's own package. This is an unavailable
 comparison, not an observed program exit. The last observed refusal predates
 that package-local rule; macOS has not been re-run since. Their declared

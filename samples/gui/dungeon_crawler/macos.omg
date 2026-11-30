@@ -5,7 +5,7 @@ use {omega}/language/core/process_exit.omg;
 use {system}/macos_gui.omg;
 
 machine macos_loop(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) reaches
-    NativeCodeExecution + WindowManagement + SurfacePresentation +
+    ForeignCodeExecution + WindowManagement + SurfacePresentation +
     WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -108,7 +108,7 @@ machine macos_loop(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer
 }
 
 public machine entry_start() reaches
-    NativeCodeExecution + WindowManagement + SurfacePresentation +
+    NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation +
     WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +

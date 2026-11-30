@@ -44,6 +44,12 @@ pub(in crate::encoding::encode::declarations::dependency_trust) fn encode_author
         PackageReviewDangerousAuthorityClass::Process => encoder.tag("process", 6),
         PackageReviewDangerousAuthorityClass::ConsumerAudit => encoder.tag("consumer_audit", 7),
         PackageReviewDangerousAuthorityClass::Network => encoder.tag("network", 8),
+        PackageReviewDangerousAuthorityClass::NativeImageLoad => {
+            encoder.tag("native_image_load", 9)
+        }
+        PackageReviewDangerousAuthorityClass::ForeignCodeExecution => {
+            encoder.tag("foreign_code_execution", 10)
+        }
     }
 }
 

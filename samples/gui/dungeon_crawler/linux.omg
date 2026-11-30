@@ -603,7 +603,7 @@ reaches
 }
 
 public machine entry_start() reaches
-    NativeCodeExecution + WindowManagement + SurfacePresentation +
+    WindowManagement + SurfacePresentation +
     WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +

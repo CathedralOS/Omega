@@ -1,7 +1,7 @@
 use posix_filesystem_host.omg as raw_fs;
 use windows_gui_host.omg as gui;
 use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/native_execution_authority.omg as native_execution;
+use {omega}/language/core/unsafe.omg as trust;
 use {omega}/language/core/presentation_authority.omg as presentation;
 use {omega}/language/core/process_authority.omg as process;
 use {omega}/language/core/process_exit.omg;
@@ -26,7 +26,7 @@ boundary trait WindowsGuiIo {
     // terminated fixed copy whose whole extent the callee may read.
     machine create_window(extended_style: u32, class_name: @[u8; 4096], title: @[u8; 4096], style: u32, x: i32, y: i32, width: i32, height: i32, parent: u64, menu: u64, instance: u64, creation_data: u64) -> u64
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -41,7 +41,7 @@ boundary trait WindowsGuiIo {
     crashes none;
     machine destroy_window(window: u64) -> i32
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -50,7 +50,7 @@ boundary trait WindowsGuiIo {
     crashes none;
     machine peek_message(message: @mutable |gui|::WindowsMessage, window: u64, minimum: u32, maximum: u32, remove: u32) -> i32
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -62,7 +62,7 @@ boundary trait WindowsGuiIo {
     crashes none;
     machine dispatch_message(message: @|gui|::WindowsMessage) -> i64
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -108,7 +108,7 @@ invokes WindowsGuiIo {
 
 machine windows_gui_native_window_create(class_name: @[u8], title: @[u8], style: u32, x: i32, y: i32, width: i32, height: i32) -> u64
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -148,7 +148,7 @@ invokes WindowsGuiIo {
 }
 machine windows_gui_native_window_destroy(window: u64) -> bool
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -160,7 +160,7 @@ invokes WindowsGuiIo {
 }
 machine windows_gui_native_pump_message(message: @mutable |gui|::WindowsMessage) -> bool
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -213,7 +213,7 @@ invokes WindowsGuiIo {
 
 machine windows_gui_native_window_create_client(class_name: @[u8], title: @[u8], style: u32, x: i32, y: i32, width: i32, height: i32) -> u64
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -240,7 +240,7 @@ invokes WindowsGuiIo {
 NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     machine window_create(class_name: @[u8], title: @[u8], style: u32,
         x: i32, y: i32, width: i32, height: i32) -> u64 reaches
-            |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+            |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
             |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
             |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
             |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -255,7 +255,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
         windows_gui_native_is_window(window)
     }
     machine window_destroy(window: u64) -> bool reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -264,7 +264,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
         windows_gui_native_window_destroy(window)
     }
     machine pump_message(message: @mutable |gui|::WindowsMessage) -> bool reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -298,7 +298,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     }
     machine window_create_client(class_name: @[u8], title: @[u8], style: u32,
         x: i32, y: i32, width: i32, height: i32) -> u64 reaches
-            |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+            |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
             |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
             |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
             |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +

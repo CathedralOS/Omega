@@ -8,7 +8,7 @@ caller. Its `invalid` twin weakens only the lower-bound fact to three bytes;
 exact subtraction must still reject.
 
 This witnesses the descriptor/content distinction needed by
-FILESYSTEM-PLATFORM-SERVICES: Darwin directory enumeration needs to preserve its
+Darwin directory enumeration needs to preserve its
 private four-byte flags suffix around a native write into caller storage. It
 does not authorize resizing, descriptor-slot replacement, stale content facts,
 or unchecked indexing.
@@ -62,7 +62,7 @@ Each place has an `invalid/` reject twin with authored `sample.json` (`"role": "
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` / `FILESYSTEM-PLATFORM-SERVICES` (`TASKS.md`).
+- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
 
 ### Specification and Lowering Layers
 

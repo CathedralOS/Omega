@@ -14,6 +14,9 @@ use provider_review::{
     calling, native_bindings, provider_grants, provider_rows, providers, semantic_bindings,
 };
 
+pub use authority_review::native_execution::{
+    ReviewedNativeExecution, ReviewedNativeExecutionOperation,
+};
 pub use authority_review::unsafe_authority::{
     ReviewedUnsafeAdmission, ReviewedUnsafeAuthority, ReviewedUnsafeDependency,
     ReviewedUnsafeOrigin, ReviewedUnsafePath, ReviewedUnsafeUse,
@@ -37,6 +40,7 @@ pub struct CheckedPackagePolicy {
     pub selected_build_machine_identity: String,
     pub preparations: Vec<ReviewedPreparation>,
     pub unsafe_authority: ReviewedUnsafeAuthority,
+    pub native_execution: ReviewedNativeExecution,
     pub restricted_build_requests: Vec<RestrictedBuildRequest>,
     pub policy: PackagePolicyBaseline,
     pub semantic_binding_candidates: Vec<SemanticBindingReviewCandidate>,
@@ -122,6 +126,11 @@ impl crate::ProductStage<'_> {
             source_provenance::DependencyScope::Product,
         )?;
         let unsafe_authority = input.unsafe_authority(inputs, &selected)?;
+        let native_execution = input.native_execution(inputs, &selected)?;
+        let mut accounted_services = unsafe_authority.services;
+        accounted_services.extend(native_execution.services);
+        accounted_services.sort_unstable();
+        accounted_services.dedup();
         let policy = policy::project(
             &services,
             &input,
@@ -129,7 +138,7 @@ impl crate::ProductStage<'_> {
             profile,
             package,
             component_assumptions,
-            &unsafe_authority.services,
+            &accounted_services,
         )?;
         let semantic_binding_candidates =
             semantic_bindings::candidates(&services, &input, &selected, &policy, profile)?;
@@ -143,6 +152,7 @@ impl crate::ProductStage<'_> {
             })?;
         Ok(CheckedPackagePolicy {
             unsafe_authority: unsafe_authority.report,
+            native_execution: native_execution.report,
             preparations: product.reviewed_preparations()?,
             restricted_build_requests: input.restricted_build_requests,
             sources,

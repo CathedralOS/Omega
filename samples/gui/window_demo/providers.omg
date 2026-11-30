@@ -10,7 +10,7 @@ use {system}/windows_gui_host.omg;
 public WindowsGuiProvider satisfies |app|::Gui {
     machine window_create(class_name: [u8; 7], title: [u8; 11], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
     reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -23,7 +23,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
 
     machine window_destroy(window: |macos_gui|::Window, device: u64) -> bool
     reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -43,7 +43,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
 
     machine get_dc(window_state: @|macos_gui|::Window, window: u64) -> u64
     reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -52,7 +52,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
 
     machine pump_message(window_state: @mutable |macos_gui|::Window, message: @mutable |windows_gui_host|::WindowsMessage, close_requested: @mutable bool) -> u32
     reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -79,7 +79,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
 
     machine is_window(window_state: @|macos_gui|::Window, window: u64) -> u32
     reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -91,7 +91,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
 
     machine blit(window_state: @|macos_gui|::Window, device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, pixels: [i32; 4096], info: [i32; 11]) -> u32
     reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -116,7 +116,7 @@ public MacosGuiProvider satisfies |app|::Gui {
     machine window_create(class_name: [u8; 7], title: [u8; 11], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
     requires title[10] == 0
     reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -139,7 +139,7 @@ public MacosGuiProvider satisfies |app|::Gui {
 
     machine window_destroy(window: |macos_gui|::Window, device: u64) -> bool
     reaches
-        GlobalInputObservation + NativeCodeExecution + WindowManagement +
+        GlobalInputObservation + ForeignCodeExecution + WindowManagement +
         SurfacePresentation + WindowEventObservation + WindowEventDispatch +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -158,7 +158,7 @@ public MacosGuiProvider satisfies |app|::Gui {
 
     machine pump_message(window_state: @mutable |macos_gui|::Window, message: @mutable |windows_gui_host|::WindowsMessage, close_requested: @mutable bool) -> u32
     reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -176,7 +176,7 @@ public MacosGuiProvider satisfies |app|::Gui {
 
     machine is_window(window_state: @|macos_gui|::Window, window: u64) -> u32
     reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -185,7 +185,7 @@ public MacosGuiProvider satisfies |app|::Gui {
 
     machine blit(window_state: @|macos_gui|::Window, device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, pixels: [i32; 4096], info: [i32; 11]) -> u32
     reaches
-        GlobalInputObservation + NativeCodeExecution + WindowManagement +
+        GlobalInputObservation + ForeignCodeExecution + WindowManagement +
         SurfacePresentation + WindowEventObservation + WindowEventDispatch +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +

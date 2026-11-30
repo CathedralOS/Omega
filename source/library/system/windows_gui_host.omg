@@ -1,6 +1,6 @@
 use targets/windows_x86_64/windows_gui_impl.omg;
 use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/native_execution_authority.omg as native_execution;
+use {omega}/language/core/unsafe.omg as trust;
 use {omega}/language/core/presentation_authority.omg as presentation;
 use {omega}/language/core/process_authority.omg as process;
 use {omega}/language/core/process_exit.omg;
@@ -31,7 +31,7 @@ public machine windows_message_word_parameter(message: @WindowsMessage) -> u64 {
 public boundary trait WindowsGuiHost {
     machine window_create(class_name: @[u8], title: @[u8], style: u32,
         x: i32, y: i32, width: i32, height: i32) -> u64 reaches
-            |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+            |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
             |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
             |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
             |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -46,7 +46,7 @@ public boundary trait WindowsGuiHost {
     invokes |windows_gui_impl|::WindowsGuiIo
     crashes none;
     machine window_destroy(window: u64) -> bool reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -57,7 +57,7 @@ public boundary trait WindowsGuiHost {
     // Remove at most one message from this thread, translate and dispatch it.
     // A false result means the queue had no message; this operation never waits.
     machine pump_message(message: @mutable WindowsMessage) -> bool reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -69,7 +69,7 @@ public boundary trait WindowsGuiHost {
     // enforce its own minimum window size during creation.
     machine window_create_client(class_name: @[u8], title: @[u8], style: u32,
         x: i32, y: i32, width: i32, height: i32) -> u64 reaches
-            |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+            |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
             |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
             |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
             |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +

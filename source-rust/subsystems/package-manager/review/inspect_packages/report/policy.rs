@@ -241,6 +241,133 @@ fn critical_authority(
     Ok(())
 }
 
+pub(super) fn native_execution(
+    output: &mut Output,
+    execution: &project_build::ReviewedNativeExecution,
+    policy: &PackagePolicyBaseline,
+    source: &CanonicalSourceClosureSubject,
+) -> fmt::Result {
+    if execution.operations.is_empty() {
+        return Ok(());
+    }
+    let names = Names(source);
+    writeln!(output, "  native-execution {}", execution.operations.len())?;
+    for operation in &execution.operations {
+        let classification = match (
+            operation.loads_native_image,
+            operation.executes_foreign_code,
+        ) {
+            (true, true) => "NativeImageLoad + ForeignCodeExecution + Unsafe",
+            (true, false) => "NativeImageLoad",
+            (false, true) => "ForeignCodeExecution + Unsafe",
+            (false, false) => continue,
+        };
+        writeln!(
+            output,
+            "    operation {} [{classification}]",
+            names.name(&operation.callable)
+        )?;
+        let mut reported_provider = false;
+        for plan in policy.selected_providers().plans() {
+            for row in plan.rows() {
+                if row.requirement() == &operation.callable {
+                    reported_provider = true;
+                    let provider = plan
+                        .provider_type_declaration()
+                        .map(|decl| names.name(decl).to_string())
+                        .unwrap_or_else(|| plan.provider_type().to_owned());
+                    let realization = row
+                        .realization()
+                        .map(|real| names.name(real).to_string())
+                        .unwrap_or_else(|| "toolchain-settlement".to_owned());
+                    writeln!(
+                        output,
+                        "      selected provider {provider} -> {realization}"
+                    )?;
+                }
+            }
+        }
+        for binding in policy.native_bindings() {
+            if binding.method().requirement() == &operation.callable {
+                reported_provider = true;
+                write!(output, "      selected native binding ")?;
+                match &binding.binding {
+                    review_evidence::record::PackagePolicyProviderBinding::Import {
+                        locator,
+                        ..
+                    } => match locator {
+                        review_evidence::record::PackageReviewForeignLocator::PeByName {
+                            library,
+                            export,
+                        } => writeln!(
+                            output,
+                            "DLL \"{}\" export \"{}\"",
+                            library.escape_ascii(),
+                            export.escape_ascii()
+                        )?,
+                        review_evidence::record::PackageReviewForeignLocator::PeByOrdinal {
+                            library,
+                            ordinal,
+                        } => writeln!(
+                            output,
+                            "DLL \"{}\" ordinal {ordinal}",
+                            library.escape_ascii()
+                        )?,
+                        review_evidence::record::PackageReviewForeignLocator::ElfVersioned {
+                            object,
+                            symbol,
+                            version,
+                        } => writeln!(
+                            output,
+                            "ELF \"{}\" symbol \"{}\" version \"{}\"",
+                            object.escape_ascii(),
+                            symbol.escape_ascii(),
+                            version.escape_ascii()
+                        )?,
+                        review_evidence::record::PackageReviewForeignLocator::MachODylibSymbol {
+                            install_name,
+                            symbol,
+                        } => writeln!(
+                            output,
+                            "dylib \"{}\" symbol \"{}\"",
+                            install_name.escape_ascii(),
+                            symbol.escape_ascii()
+                        )?,
+                    },
+                    review_evidence::record::PackagePolicyProviderBinding::Syscall {
+                        number,
+                        ..
+                    } => writeln!(output, "syscall {number}")?,
+                    review_evidence::record::PackagePolicyProviderBinding::FunctionField {
+                        selector,
+                        ..
+                    } => writeln!(
+                        output,
+                        "parameter {} field \"{}\"",
+                        selector.table.declaration_position,
+                        selector.field.name.escape_ascii()
+                    )?,
+                    _ => writeln!(output, "other")?,
+                }
+            }
+        }
+        if !reported_provider {
+            writeln!(output, "      selected provider none")?;
+        }
+        for path in &operation.call_paths {
+            write!(output, "      call path ")?;
+            for (index, step) in path.iter().enumerate() {
+                if index != 0 {
+                    write!(output, " -> ")?;
+                }
+                write!(output, "{}", names.name(step))?;
+            }
+            writeln!(output)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn unsafe_authority(
     output: &mut Output,
     authority: &project_build::ReviewedUnsafeAuthority,

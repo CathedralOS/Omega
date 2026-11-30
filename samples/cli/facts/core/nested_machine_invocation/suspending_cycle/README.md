@@ -113,6 +113,6 @@ recognised as fused edges, as before.
 
 Native execution on the four hosted targets is not observed here. Native
 realization has no task runtime that parks and resumes an activation, so a
-natively parking scheduler waits on **TR3-TR8**; native runs here use the
+natively parking scheduler waits on the task runtime; native runs here use the
 inline scheduler. The parent outcome keeps its remaining invocation/custody
 acceptance, product-compiler support and migration.

@@ -75,7 +75,6 @@ Rejection controls reject with:
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `FILESYSTEM-PLATFORM-SERVICES` (`TASKS.md`).
 - **Requirement established:** Exact descriptor identity across ordered call results: two contracted minima bound the exclusive end of a mutable subslice by the same view's length (`minimum(minimum(count, buffer.length), 2147483647)`), and only the same view's extent may justify its mutable prefix across all nine places.
 - **Pinned fixtures:**
 - **Authority:** [Structural access](wiki/spec/terminal-psi/structural_access.md) and [Loans](wiki/spec/terminal-psi/loans.md).
@@ -93,7 +92,7 @@ Full 8-layer specification and lowering evidence:
 
 ## What remains open
 
-Full filesystem platform services (`FILESYSTEM-PLATFORM-SERVICES`), directory/read-link buffer clamping in OS adapter layers, and Windows raw breadth/metadata fixtures remain governed under the parent task roadmap.
+Full filesystem platform services, directory/read-link buffer clamping in OS adapter layers, and Windows raw breadth/metadata fixtures remain governed under the parent task roadmap.
 
 ## Build-owned target-body migration
 

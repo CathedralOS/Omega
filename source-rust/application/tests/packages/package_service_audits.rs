@@ -304,8 +304,9 @@ machine dormant(source: address) -> u8 {
         .current_dir(project.path())
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
+    assert_eq!(
+        output.status.code(),
+        Some(3),
         "{}{}",
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
@@ -456,5 +457,272 @@ machine build(plan: @mutable BuildPlan) {
     assert!(
         !report.contains(r#"admitted by dependency "offline""#),
         "{report}"
+    );
+}
+
+#[test]
+fn audit_distinguishes_native_image_load_from_foreign_code_execution_and_reports_both() {
+    let project = TemporaryDirectory::create("review-native-execution", false).unwrap();
+    fs::write(
+        project.path().join("build.omg"),
+        r#"use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/unsafe.omg as trust;
+use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "loader" };
+    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(plan);
+    Build::select_provider::<|app|::ImagePlacer, |app|::CheckedPlacer>(plan, linux_x86_64);
+    Build::bind_native::<|app|::ForeignSdk::pid>(plan, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "getpid", version: "GLIBC_2.2.5"
+        } });
+    Build::bind_native::<|app|::DynamicLibrary::open_with_init>(plan, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "getpid", version: "GLIBC_2.2.5"
+        } });
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("main.omg"),
+        r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
+use {omega}/language/core/unsafe.omg as trust;
+
+public boundary trait ImagePlacer {
+    machine place() -> i32 reaches |native_exec|::NativeImageLoad crashes none;
+}
+public CheckedPlacer satisfies ImagePlacer {
+    machine place() -> i32 reaches |native_exec|::NativeImageLoad { 1i32 }
+}
+
+public boundary trait ForeignSdk {
+    machine pid() -> i32 reaches |trust|::ForeignCodeExecution crashes none;
+}
+
+public boundary trait DynamicLibrary {
+    machine open_with_init() -> i32
+        reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution
+        crashes none;
+}
+
+public machine load_only() -> i32 { ImagePlacer::place() }
+public machine call_foreign() -> i32 { ForeignSdk::pid() }
+public machine load_and_init() -> i32 { DynamicLibrary::open_with_init() }
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["packages", "audit", "--offline", "--target", "linux_x86_64"])
+        .env(
+            "OMEGA_LIBRARY_ROOT",
+            support::repository_root().join("source/library"),
+        )
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report = String::from_utf8(output.stdout).unwrap();
+    for required in [
+        "NativeImageLoad",
+        "ForeignCodeExecution",
+        r#"operation "loader"::"main.omg::ImagePlacer::place" [NativeImageLoad]"#,
+        r#"selected provider "loader"::"main.omg::CheckedPlacer" -> "loader"::"main.omg::CheckedPlacer::place""#,
+        r#"call path "loader"::"main.omg::load_only" -> "loader"::"main.omg::ImagePlacer::place""#,
+        r#"operation "loader"::"main.omg::ForeignSdk::pid" [ForeignCodeExecution + Unsafe]"#,
+        r#"selected native binding ELF "libc.so.6" symbol "getpid" version "GLIBC_2.2.5""#,
+        r#"call path "loader"::"main.omg::call_foreign" -> "loader"::"main.omg::ForeignSdk::pid""#,
+        r#"operation "loader"::"main.omg::DynamicLibrary::open_with_init" [NativeImageLoad + ForeignCodeExecution + Unsafe]"#,
+        r#"call path "loader"::"main.omg::load_and_init" -> "loader"::"main.omg::DynamicLibrary::open_with_init""#,
+    ] {
+        assert!(
+            report.contains(required),
+            "missing {required:?} in:\n{report}"
+        );
+    }
+    // Loading alone must not appear under Unsafe.
+    let unsafe_section = report.split("\n  Unsafe\n").nth(1).unwrap_or("");
+    assert!(
+        !unsafe_section.contains("ImagePlacer::place"),
+        "NativeImageLoad-only operation must not be reported under Unsafe:\n{unsafe_section}"
+    );
+    assert!(
+        unsafe_section.contains("ForeignSdk::pid"),
+        "ForeignCodeExecution operation must appear under Unsafe:\n{unsafe_section}"
+    );
+    assert!(
+        unsafe_section.contains("DynamicLibrary::open_with_init"),
+        "combined load+init operation must appear under Unsafe:\n{unsafe_section}"
+    );
+}
+
+#[test]
+fn native_image_load_needs_no_unsafe_opt_in_while_foreign_call_and_retired_identity_reject() {
+    // Positive twin: NativeImageLoad alone succeeds without Build::enable_unsafe.
+    let positive = TemporaryDirectory::create("native-load-no-unsafe", false).unwrap();
+    fs::write(
+        positive.path().join("build.omg"),
+        r#"use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "placer_app" };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|app|::ImagePlacer, |app|::CheckedPlacer>(plan, linux_x86_64);
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        positive.path().join("main.omg"),
+        r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
+public boundary trait ImagePlacer {
+    machine place() -> i32 reaches |native_exec|::NativeImageLoad crashes none;
+}
+public CheckedPlacer satisfies ImagePlacer {
+    machine place() -> i32 reaches |native_exec|::NativeImageLoad { 0i32 }
+}
+public machine main() reaches |native_exec|::NativeImageLoad {
+    _ = ImagePlacer::place();
+}"#,
+    )
+    .unwrap();
+    let ok = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--target", "linux_x86_64", "build.omg"])
+        .env(
+            "OMEGA_LIBRARY_ROOT",
+            support::repository_root().join("source/library"),
+        )
+        .current_dir(positive.path())
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "NativeImageLoad without enable_unsafe should pass:\n{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    // Negative twin 1: calling NativeImageLoad under `reaches none` rejects.
+    let bad_ceiling = TemporaryDirectory::create("native-load-ceiling-reject", false).unwrap();
+    fs::write(
+        bad_ceiling.path().join("build.omg"),
+        r#"use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "placer_bad_ceiling" };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|app|::ImagePlacer, |app|::CheckedPlacer>(plan, linux_x86_64);
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        bad_ceiling.path().join("main.omg"),
+        r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
+public boundary trait ImagePlacer {
+    machine place() -> i32 reaches |native_exec|::NativeImageLoad crashes none;
+}
+public CheckedPlacer satisfies ImagePlacer {
+    machine place() -> i32 reaches |native_exec|::NativeImageLoad { 0i32 }
+}
+public machine main() reaches none {
+    _ = ImagePlacer::place();
+}"#,
+    )
+    .unwrap();
+    let ceiling_err = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--target", "linux_x86_64", "build.omg"])
+        .env(
+            "OMEGA_LIBRARY_ROOT",
+            support::repository_root().join("source/library"),
+        )
+        .current_dir(bad_ceiling.path())
+        .output()
+        .unwrap();
+    assert!(!ceiling_err.status.success());
+    let ceiling_stderr = String::from_utf8_lossy(&ceiling_err.stderr);
+    assert!(
+        ceiling_stderr.contains("NativeImageLoad"),
+        "expected NativeImageLoad refusal, got:\n{ceiling_stderr}"
+    );
+
+    // Negative twin 2: NativeImageLoad + ForeignCodeExecution without enable_unsafe rejects.
+    let missing_unsafe = TemporaryDirectory::create("native-load-init-no-unsafe", false).unwrap();
+    fs::write(
+        missing_unsafe.path().join("build.omg"),
+        r#"use {omega}/language/core/external_binding.omg as native;
+use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "dlopen_no_unsafe" };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::DynamicLibrary::open_with_init>(plan, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "getpid", version: "GLIBC_2.2.5"
+        } });
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        missing_unsafe.path().join("main.omg"),
+        r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
+use {omega}/language/core/unsafe.omg as trust;
+public boundary trait DynamicLibrary {
+    machine open_with_init() -> i32
+        reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution
+        crashes none;
+}
+public machine main() {
+    _ = DynamicLibrary::open_with_init();
+}"#,
+    )
+    .unwrap();
+    let unsafe_err = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--target", "linux_x86_64", "build.omg"])
+        .env(
+            "OMEGA_LIBRARY_ROOT",
+            support::repository_root().join("source/library"),
+        )
+        .current_dir(missing_unsafe.path())
+        .output()
+        .unwrap();
+    assert!(!unsafe_err.status.success());
+    let unsafe_stderr = String::from_utf8_lossy(&unsafe_err.stderr);
+    assert!(
+        unsafe_stderr.contains("Unsafe + ForeignCodeExecution"),
+        "expected Unsafe + ForeignCodeExecution refusal, got:\n{unsafe_stderr}"
+    );
+
+    // Negative twin 3: retired NativeCodeExecution identity is rejected.
+    let retired = TemporaryDirectory::create("native-code-execution-retired", false).unwrap();
+    fs::write(
+        retired.path().join("build.omg"),
+        r#"use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "retired_check" };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        retired.path().join("main.omg"),
+        r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
+public machine main() reaches |native_exec|::NativeCodeExecution {}
+"#,
+    )
+    .unwrap();
+    let retired_err = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--target", "linux_x86_64", "build.omg"])
+        .env(
+            "OMEGA_LIBRARY_ROOT",
+            support::repository_root().join("source/library"),
+        )
+        .current_dir(retired.path())
+        .output()
+        .unwrap();
+    assert!(!retired_err.status.success());
+    let retired_stderr = String::from_utf8_lossy(&retired_err.stderr);
+    assert!(
+        retired_stderr.contains("NativeCodeExecution"),
+        "expected NativeCodeExecution unresolved error, got:\n{retired_stderr}"
     );
 }

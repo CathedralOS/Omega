@@ -3,7 +3,7 @@
 An owned payload in PositiveSmall preserves every active case payload when
 replacing one of 4096 frames.
 
-Parent: **FILESYSTEM-PLATFORM-SERVICES**, `TASKS.md`. This row exercises the
+This row exercises the
 general source-to-execution prerequisite exposed by the Windows removal stack:
 a captured single-element replacement must preserve the conditional field
 contracts of an otherwise valid fixed array. It does not establish Windows API
