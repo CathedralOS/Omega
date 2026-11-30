@@ -2,7 +2,7 @@
 
 Adding one to the all-ones u32 establishes addition flags 85 under mask 2261; a structured snapshot carries that image to a label.
 
-Owning requirement: **CHECKED-ASM-LABEL-CONTRACTS**. This row is the u32 `add`
+Owning requirement: checked assembly. This row is the u32 `add`
 flag production that subtraction's snapshot row does not exercise. Carry is the
 unsigned overflow of the sum, and signed overflow is set only when both
 operands share a sign that the sum does not. Parity, auxiliary carry, zero and

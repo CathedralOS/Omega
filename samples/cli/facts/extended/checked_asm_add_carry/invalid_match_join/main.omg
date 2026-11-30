@@ -9,19 +9,24 @@ machine observe_branch(branch: bool) crashes Trap {
  let mutable left: u64 = 0;
  let mutable right: u64 = 0;
  asm clobbers rax, rflags, r10, r15 {
- entry:
-  mov eax, 4294967295;
-  add eax, 1;
-  pushfq left;
-  mov eax, 4294967295;
-  add eax, 1;
-  pushfq right;
-  jmp observed;
- observed requires (left & 2261u64) == 85u64 requires (right & 2261u64) == 85u64:
-  nop
+     mov eax, 4294967295;
+     add eax, 1;
+     pushfq left;
+     mov eax, 4294967295;
+     add eax, 1;
+     pushfq right;
+     jmp observed;
+     asm machine observed requires (left & 2261u64) == 85u64 requires (right & 2261u64) == 85u64 {
+         nop
+     }
  }
  let joined: u64 = match branch { true -> left, false -> right ^ 1u64 };
- asm { observed requires (joined & 2261u64) == 85u64: nop }
+ asm {
+     transition -> observed;
+     asm machine observed requires (joined & 2261u64) == 85u64 {
+         nop
+     }
+ }
  transition (joined & 2261u64) == 85u64 { true -> done(), false -> bad() }
  machine done() {}
  machine bad() { crash Trap; }

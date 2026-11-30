@@ -2,7 +2,7 @@
 
 The checked seed-2 mov/sub/jz CFG takes its zero edge with eax == 0 and stores output == 0.
 
-Owning requirement: **CHECKED-ASM-LABEL-CONTRACTS**, conditional label edges
+Owning requirement: checked assembly, conditional label edges
 against the exact modeled register/ZF version. The first subtraction falls
 through `jz done` to `repeat requires eax > 0`; its jump owes the
 `loop requires eax > 0` backedge. The second subtraction takes the zero edge

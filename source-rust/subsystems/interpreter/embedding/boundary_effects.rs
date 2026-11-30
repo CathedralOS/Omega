@@ -4626,6 +4626,7 @@ pub struct TerminalRuntimeSupplies {
     pub(crate) provider_selections: Option<psi_provider_selections::AdmittedProviderSelections>,
     pub(crate) x86_flags: Option<TerminalX86FlagsEnvironment>,
     pub(crate) memory_ordering: Option<crate::TerminalMemoryOrderingEnvironment>,
+    pub(crate) processor_state: Option<TerminalProcessorStateEnvironment>,
     pub(crate) entry: Option<terminal_psi::TargetMachineCallable>,
     pub(crate) code_identity: terminal_codec::TerminalExecutionIdentity,
     pub(crate) supplies: BTreeMap<BoundaryMachineId, AdmittedBoundarySupply>,
@@ -4667,6 +4668,7 @@ impl From<&psi_provider_selections::AdmittedProviderSelections> for TerminalRunt
             provider_selections: Some(selected.clone()),
             x86_flags: None,
             memory_ordering: None,
+            processor_state: None,
             code_identity: selected.execution_identity().clone(),
             entry: None,
             supplies: selected
@@ -4719,6 +4721,7 @@ impl TerminalRuntimeSupplies {
             || self.native_code_layouts.is_some()
             || self.x86_flags.is_some()
             || self.memory_ordering.is_some()
+            || self.processor_state.is_some()
         {
             return Err("compiler evaluation supplies differ from its admitted invocation".into());
         }
@@ -4763,6 +4766,25 @@ impl TerminalRuntimeSupplies {
     pub const fn terminal_psi(&self) -> terminal_psi::TerminalPsiIdentity {
         self.code_identity.semantic()
     }
+
+    /// Attach a host-supplied modeled processor-state environment for system/control
+    /// registers, descriptor tables, MSRs, interrupt control, and port reads.
+    pub fn with_processor_state(
+        mut self,
+        state: TerminalProcessorStateEnvironment,
+    ) -> Result<Self, TerminalInterpretError> {
+        if self
+            .target_machines
+            .as_ref()
+            .is_none_or(|selected| !state.accepts_target(selected.target()))
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "processor-state environment requires its admitted matching target",
+            ));
+        }
+        self.processor_state = Some(state);
+        Ok(self)
+    }
 }
 
 impl TerminalEffectRejection {
@@ -4799,12 +4821,252 @@ impl TerminalX86FlagsEnvironment {
         }
         Ok(Self { rflags })
     }
-    pub(crate) fn snapshot(self) -> u64 {
+    pub fn snapshot(self) -> u64 {
         self.rflags & !((1 << 16) | (1 << 17))
     }
 
     pub(crate) fn restore_arithmetic_bits(&mut self, image: u64) {
         const ARITHMETIC: u64 = 0x8d5;
         self.rflags = (self.rflags & !ARITHMETIC) | (image & ARITHMETIC);
+    }
+
+    pub(crate) fn interrupts_enabled(self) -> bool {
+        self.rflags & 0x200 != 0
+    }
+
+    pub(crate) fn set_interrupt_flag(&mut self, enabled: bool) {
+        if enabled {
+            self.rflags |= 0x200;
+        } else {
+            self.rflags &= !0x200;
+        }
+    }
+}
+
+/// Modeled x86-64 descriptor-table and segment-selector state supplied to Psi
+/// execution when an assembly region exercises GDTR, TR, or segment-selector ops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TerminalDescriptorTableState {
+    pub gdtr_limit: u16,
+    pub gdtr_base: u64,
+    pub task_register: u16,
+    pub code_segment: u16,
+    pub data_segment: u16,
+    pub extra_segment: u16,
+    pub stack_segment: u16,
+    pub fs_segment: u16,
+    pub gs_segment: u16,
+}
+
+impl TerminalDescriptorTableState {
+    pub(crate) fn segment_selector(self, register: terminal_psi::SegmentRegister) -> u16 {
+        match register {
+            terminal_psi::SegmentRegister::Code => self.code_segment,
+            terminal_psi::SegmentRegister::Data => self.data_segment,
+            terminal_psi::SegmentRegister::Extra => self.extra_segment,
+            terminal_psi::SegmentRegister::Stack => self.stack_segment,
+            terminal_psi::SegmentRegister::Fs => self.fs_segment,
+            terminal_psi::SegmentRegister::Gs => self.gs_segment,
+        }
+    }
+
+    pub(crate) fn gdtr_bytes(self) -> [u8; 10] {
+        let mut bytes = [0u8; 10];
+        bytes[0..2].copy_from_slice(&self.gdtr_limit.to_le_bytes());
+        bytes[2..10].copy_from_slice(&self.gdtr_base.to_le_bytes());
+        bytes
+    }
+
+    pub(crate) fn load_gdtr_bytes(&mut self, bytes: [u8; 10]) {
+        self.gdtr_limit = u16::from_le_bytes([bytes[0], bytes[1]]);
+        self.gdtr_base = u64::from_le_bytes([
+            bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9],
+        ]);
+    }
+}
+
+/// Explicitly supplied target processor-state model for interpreted assembly
+/// operations on system/control registers, descriptor tables, MSRs, interrupts,
+/// and I/O ports. Only seeded registers and subsystems are admitted; unmodeled
+/// registers reject explicitly instead of fabricating zero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalProcessorStateEnvironment {
+    target: terminal_psi::RegisterTargetApplicability,
+    system_registers: BTreeMap<terminal_psi::SystemRegister, u64>,
+    descriptor_tables: Option<TerminalDescriptorTableState>,
+    model_specific_registers: Option<BTreeMap<u32, u64>>,
+    port_inputs: Option<BTreeMap<u16, u8>>,
+    interrupt_control: bool,
+}
+
+impl TerminalProcessorStateEnvironment {
+    pub fn x86_64() -> Self {
+        Self {
+            target: terminal_psi::RegisterTargetApplicability::X86_64,
+            system_registers: BTreeMap::new(),
+            descriptor_tables: None,
+            model_specific_registers: None,
+            port_inputs: None,
+            interrupt_control: false,
+        }
+    }
+
+    pub fn aarch64() -> Self {
+        Self {
+            target: terminal_psi::RegisterTargetApplicability::Aarch64,
+            system_registers: BTreeMap::new(),
+            descriptor_tables: None,
+            model_specific_registers: None,
+            port_inputs: None,
+            interrupt_control: false,
+        }
+    }
+
+    pub fn with_system_register(
+        mut self,
+        register: terminal_psi::SystemRegister,
+        value: u64,
+    ) -> Result<Self, TerminalInterpretError> {
+        if register == terminal_psi::SystemRegister::Rflags {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "RFLAGS is supplied through TerminalX86FlagsEnvironment",
+            ));
+        }
+        if register.target_applicability() != self.target {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "system register does not belong to this processor-state target",
+            ));
+        }
+        self.system_registers.insert(register, value);
+        Ok(self)
+    }
+
+    pub fn with_descriptor_tables(
+        mut self,
+        state: TerminalDescriptorTableState,
+    ) -> Result<Self, TerminalInterpretError> {
+        if self.target != terminal_psi::RegisterTargetApplicability::X86_64 {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "descriptor tables require an x86-64 processor-state environment",
+            ));
+        }
+        self.descriptor_tables = Some(state);
+        Ok(self)
+    }
+
+    pub fn with_model_specific_register(
+        mut self,
+        index: u32,
+        value: u64,
+    ) -> Result<Self, TerminalInterpretError> {
+        if self.target != terminal_psi::RegisterTargetApplicability::X86_64 {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "model-specific registers require an x86-64 processor-state environment",
+            ));
+        }
+        self.model_specific_registers
+            .get_or_insert_with(BTreeMap::new)
+            .insert(index, value);
+        Ok(self)
+    }
+
+    pub fn with_port_input(mut self, port: u16, value: u8) -> Result<Self, TerminalInterpretError> {
+        if self.target != terminal_psi::RegisterTargetApplicability::X86_64 {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "port I/O inputs require an x86-64 processor-state environment",
+            ));
+        }
+        self.port_inputs
+            .get_or_insert_with(BTreeMap::new)
+            .insert(port, value);
+        Ok(self)
+    }
+
+    pub fn with_interrupt_control(mut self) -> Result<Self, TerminalInterpretError> {
+        if self.target != terminal_psi::RegisterTargetApplicability::X86_64 {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "interrupt control requires an x86-64 processor-state environment",
+            ));
+        }
+        self.interrupt_control = true;
+        Ok(self)
+    }
+
+    pub fn system_register(&self, register: terminal_psi::SystemRegister) -> Option<u64> {
+        self.system_registers.get(&register).copied()
+    }
+
+    pub fn descriptor_tables(&self) -> Option<TerminalDescriptorTableState> {
+        self.descriptor_tables
+    }
+
+    pub fn model_specific_register(&self, index: u32) -> Option<u64> {
+        self.model_specific_registers
+            .as_ref()
+            .and_then(|msrs| msrs.get(&index).copied())
+    }
+
+    pub(crate) fn accepts_target(&self, target: &str) -> bool {
+        self.target.accepts_target_name(target)
+    }
+
+    pub(crate) fn supports_system_read(&self, register: terminal_psi::SystemRegister) -> bool {
+        self.system_registers.contains_key(&register)
+    }
+
+    pub(crate) fn supports_system_write(&self, register: terminal_psi::SystemRegister) -> bool {
+        register.write_intrinsic_name().is_some() && self.system_registers.contains_key(&register)
+    }
+
+    pub(crate) fn supports_descriptor_tables(&self) -> bool {
+        self.descriptor_tables.is_some()
+    }
+
+    pub(crate) fn supports_msrs(&self) -> bool {
+        self.model_specific_registers.is_some()
+    }
+
+    pub(crate) fn supports_port_read(&self) -> bool {
+        self.port_inputs.is_some()
+    }
+
+    pub(crate) fn supports_interrupt_control(&self) -> bool {
+        self.interrupt_control
+    }
+
+    pub(crate) fn write_system_register(
+        &mut self,
+        register: terminal_psi::SystemRegister,
+        value: u64,
+    ) -> bool {
+        if register.write_intrinsic_name().is_none() {
+            return false;
+        }
+        let Some(slot) = self.system_registers.get_mut(&register) else {
+            return false;
+        };
+        *slot = value;
+        true
+    }
+
+    pub(crate) fn descriptor_tables_mut(&mut self) -> Option<&mut TerminalDescriptorTableState> {
+        self.descriptor_tables.as_mut()
+    }
+
+    pub(crate) fn write_model_specific_register(&mut self, index: u32, value: u64) -> bool {
+        let Some(msrs) = self.model_specific_registers.as_mut() else {
+            return false;
+        };
+        let Some(slot) = msrs.get_mut(&index) else {
+            return false;
+        };
+        *slot = value;
+        true
+    }
+
+    pub(crate) fn read_port_input(&self, port: u16) -> Option<u8> {
+        self.port_inputs
+            .as_ref()
+            .and_then(|ports| ports.get(&port).copied())
     }
 }

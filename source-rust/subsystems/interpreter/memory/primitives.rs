@@ -6577,6 +6577,19 @@ pub(crate) mod storage_addresses {
             Ok(())
         }
 
+        pub(crate) fn encoded_storage_address(
+            &mut self,
+            source: &StructuralArgument,
+        ) -> Result<u64, TerminalInterpretError> {
+            let shared = StructuralArgument {
+                place: source.place,
+                path: source.path.clone(),
+                access: terminal_psi::StructuralAccess::SharedBorrow,
+            };
+            let address = self.borrowed_storage_identity(&shared)?;
+            encode(address.namespace, address.root, &address.path)
+        }
+
         /// Compare loans by the storage they refer to. Only the Omega
         /// operation exposing an integer address needs to encode this path
         /// into a machine word.

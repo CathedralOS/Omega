@@ -39,10 +39,11 @@ X86MoveSelected satisfies SelectedMoveSelected {
         SelectedBodyCheck::require_tag(17u64);
         let mutable output: u64 = 99;
         asm clobbers none {
-        entry:
             mov output, selected.length;
-        done requires output == 7 ensures output == selected.length && output == 7:
-            nop
+            transition -> done;
+            asm machine done requires output == 7 ensures output == selected.length && output == 7 {
+                nop
+            }
         }
         output
     }
@@ -55,10 +56,11 @@ ArmMoveSelected satisfies SelectedMoveSelected {
         SelectedBodyCheck::require_tag(29u64);
         let mutable output: u64 = 99;
         asm clobbers none {
-        entry:
             mov output, selected.length;
-        done requires output == 7 ensures output == selected.length && output == 7:
-            nop
+            transition -> done;
+            asm machine done requires output == 7 ensures output == selected.length && output == 7 {
+                nop
+            }
         }
         output
     }

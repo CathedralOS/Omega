@@ -1,6 +1,6 @@
 # Nominal predicates at assembly label goals
 
-Parent outcome: [CHECKED-ASM-LABEL-CONTRACTS](../../../../../TASKS.md).
+Parent outcome: [checked assembly](../../../../../wiki/spec/language/assembly.md).
 
 An admitted nominal length predicate fixes the selected value at seven and proves the assembly move stores seven.
 

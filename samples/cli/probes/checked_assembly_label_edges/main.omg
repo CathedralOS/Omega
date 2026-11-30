@@ -4,13 +4,18 @@ data Main { input: u64; output: u64; }
 machine exercise(main: @mutable Main) crashes Trap {
     main.input = 17;
     asm {
-    entry requires main.input == 17:
-        mov main.output, main.input;
-        jmp done;
-    skipped:
-        mov main.output, 99;
-    done requires main.output == main.input ensures main.output == 17:
-        mov main.output, main.output
+        transition -> entry;
+        asm machine entry requires main.input == 17 {
+            mov main.output, main.input;
+            jmp done;
+        }
+        asm machine skipped {
+            mov main.output, 99;
+            transition -> done;
+        }
+        asm machine done requires main.output == main.input ensures main.output == 17 {
+            mov main.output, main.output
+        }
     }
     transition main.output == 17 { true -> good(), _ -> bad() }
     machine good() {}

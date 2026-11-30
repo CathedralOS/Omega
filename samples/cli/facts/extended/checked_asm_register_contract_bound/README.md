@@ -49,7 +49,7 @@ runner weighs against the refusal it actually produced.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CHECKED-ASM-LABEL-CONTRACTS` / `INSTRUCTION-SELECTION` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** checked assembly / `INSTRUCTION-SELECTION` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** End-to-end nine-place checked `asm` block register operand binding, label contract verification, and post-assembly range bound establishment, verifying that inline checked assembly with explicit register bindings and destination label contracts (`done requires eax <= 96`) statically establishes the postcondition bound (`result <= 96u64`), discharging exact subtraction `96u64 - result`.
 
 Full 8-layer specification and lowering evidence:
@@ -73,7 +73,7 @@ Full 8-layer specification and lowering evidence:
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA instructions (`x86_64` and `arm64`) for checked inline assembly (`mov`, `jmp`), 64-bit subtraction (`sub`), and equality comparisons. Backend register allocation assigns register homes and disjoint stack activation frames, inserting entry prologues and restoration epilogues honoring the `StatePlan` frame ceiling.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Symbolic stack displacements and jump targets resolve into concrete instruction bytes. Basic blocks and branch offsets relax with offset reflow, machine-state footprint evidence validates, and direct PE/ELF/Mach-O images execute natively with Terminal Psi agreement (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across host platforms.
 
-Remaining open under CHECKED-ASM-LABEL-CONTRACTS: dynamic multi-register clobber sets, 64-bit GPR alias bit slices, floating-point/vector register constraints, and arbitrary hardware flag dependencies.
+Remaining open under checked assembly: dynamic multi-register clobber sets, 64-bit GPR alias bit slices, floating-point/vector register constraints, and arbitrary hardware flag dependencies.
 
 ## Run record
 

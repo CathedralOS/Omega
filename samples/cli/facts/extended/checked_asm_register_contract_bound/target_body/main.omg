@@ -32,11 +32,11 @@ X86Exercise satisfies SelectedExercise {
         SelectedBodyCheck::require_tag(17u64);
         let mutable val: u32 = 0;
         asm {
-        entry:
             mov eax, 36;
             jmp done;
-        done requires eax <= 96:
-            mov val, eax
+            asm machine done requires eax <= 96 {
+                mov val, eax
+            }
         }
         96u64 - (val as u64)
     }
