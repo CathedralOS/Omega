@@ -118,3 +118,92 @@ fn atomic_wait_registration_wakeup_and_reacquisition_agree_in_psi_and_native() {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_with_release() {
+    // Helper maps AtomicCompareExchangeOutcome<u32> -> u32 (0 on Exchanged, observed on Mismatched).
+    let scalar_helper = r#"
+        use {omega}/language/core/layout.omg;
+
+        data WaitCell { state: AtomicU32; }
+
+        machine try_claim(cell: @WaitCell) -> u32 {
+            let attempt: |layout|::AtomicCompareExchangeOutcome<u32> =
+                cell.state.compare_exchange(0, 1, ReceivePublish, Receive);
+            transition attempt {
+                |layout|::AtomicCompareExchangeOutcome::Exchanged -> claimed(),
+                |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> busy(observed)
+            }
+            machine claimed() -> u32 { 0 }
+            machine busy(observed: u32) -> u32 { observed }
+        }
+
+        machine acquire(cell: @WaitCell) {
+            let prior: u32 = try_claim(cell);
+            transition prior == 0 {
+                true -> done(),
+                _ -> acquire(cell)
+            }
+            machine done() {}
+        }
+
+        machine main() {
+            let mutable cell: WaitCell;
+            cell.state.store(1, Publish);
+            cell.state.store(0, Publish);
+            acquire(@cell);
+            cell.state.store(0, Publish);
+            acquire(@cell);
+        }
+    "#;
+    program::assert_silent_return(scalar_helper);
+    let scalar_deadlock = scalar_helper.replace("            cell.state.store(0, Publish);\n", "");
+    let (outcome, diagnostic) = program::invoke(&scalar_deadlock, &["--check"]);
+    assert!(!outcome.status.success(), "{diagnostic}");
+    assert!(
+        diagnostic.contains("synchronization deadlock"),
+        "{diagnostic}"
+    );
+
+    // Helper maps AtomicCompareExchangeOutcome<u32> -> bool (true on Exchanged, false on Mismatched).
+    let bool_helper = r#"
+        use {omega}/language/core/layout.omg;
+
+        data WaitCell { state: AtomicU32; }
+
+        machine try_lock(cell: @WaitCell) -> bool {
+            let attempt: |layout|::AtomicCompareExchangeOutcome<u32> =
+                cell.state.compare_exchange(0, 1, ReceivePublish, Receive);
+            transition attempt {
+                |layout|::AtomicCompareExchangeOutcome::Exchanged -> won(),
+                |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> lost()
+            }
+            machine won() -> bool { true }
+            machine lost() -> bool { false }
+        }
+
+        machine acquire(cell: @WaitCell) {
+            let ok: bool = try_lock(cell);
+            transition ok {
+                true -> done(),
+                _ -> acquire(cell)
+            }
+            machine done() {}
+        }
+
+        machine main() {
+            let mutable cell: WaitCell;
+            acquire(@cell);
+            cell.state.store(0, Publish);
+            acquire(@cell);
+        }
+    "#;
+    program::assert_silent_return(bool_helper);
+    let bool_deadlock = bool_helper.replace("            cell.state.store(0, Publish);\n", "");
+    let (outcome, diagnostic) = program::invoke(&bool_deadlock, &["--check"]);
+    assert!(!outcome.status.success(), "{diagnostic}");
+    assert!(
+        diagnostic.contains("synchronization deadlock"),
+        "{diagnostic}"
+    );
+}
