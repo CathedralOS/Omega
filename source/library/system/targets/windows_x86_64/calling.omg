@@ -122,7 +122,6 @@ requires ordinal < 4 {
 
 machine windows_x64_call_entry() -> |abi|::BoundaryEntryPlan {
     let mutable plan: |abi|::BoundaryEntryPlan;
-    plan.call.convention = |abi|::CallingConvention::MicrosoftX64;
     plan.call.stack_alignment = 16;
     plan.call.shadow_bytes = 32;
     plan.call.entry_control = |abi|::EntryControl::CallReturn;

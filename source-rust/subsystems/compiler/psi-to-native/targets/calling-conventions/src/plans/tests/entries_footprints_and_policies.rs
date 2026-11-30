@@ -122,6 +122,39 @@ fn accepted_policy_results_canonicalize_fragment_order_before_identity() {
 }
 
 #[test]
+fn plan_identity_derives_from_normalized_contract_not_abi_tag() {
+    let signature = integer_signature(2);
+    let baseline = evaluate_ordinary_boundary_entry_plan(CallingPolicy::Aapcs64, &signature)
+        .expect("ordinary AAPCS64 entry");
+    let mut retagged = baseline.plan().clone();
+    retagged.call.policy = CallingPolicy::DarwinAapcs64;
+    let retagged =
+        validate_boundary_entry_plan(retagged, &signature).expect("identical normalized contract");
+
+    assert_eq!(
+        baseline.contract_report_fingerprint(),
+        retagged.contract_report_fingerprint()
+    );
+    assert_eq!(
+        baseline.contract_commitment_digest(),
+        retagged.contract_commitment_digest()
+    );
+
+    let mut shifted = baseline.plan().clone();
+    shifted.call.shadow_bytes = 32;
+    let shifted =
+        validate_boundary_entry_plan(shifted, &signature).expect("distinct normalized contract");
+    assert_ne!(
+        baseline.contract_report_fingerprint(),
+        shifted.contract_report_fingerprint()
+    );
+    assert_ne!(
+        baseline.contract_commitment_digest(),
+        shifted.contract_commitment_digest()
+    );
+}
+
+#[test]
 fn rejected_policy_results_cannot_acquire_contract_identity() {
     let result = validate_boundary_plan_result(
         BoundaryPlanResult::Rejected(CallingPolicyRejection::new(

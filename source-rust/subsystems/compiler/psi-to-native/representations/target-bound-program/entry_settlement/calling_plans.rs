@@ -49,10 +49,16 @@ pub(crate) fn validate_paired_calling_plans(
         physical_method,
         slot.owner.native_target(),
     )?;
-    if semantic_plan.plan().call.policy
-        != calling_conventions::CallingPolicy::for_program_entry_convention(expected_semantic)
-        || physical_plan.plan().call.policy
-            != calling_conventions::CallingPolicy::for_program_entry_convention(expected_physical)
+    if !semantic_plan
+        .plan()
+        .call
+        .policy
+        .matches_program_entry_convention(expected_semantic)
+        || !physical_plan
+            .plan()
+            .call
+            .policy
+            .matches_program_entry_convention(expected_physical)
     {
         return Err("selected ProgramEntry calling policies drifted from their target slot".into());
     }
@@ -75,6 +81,13 @@ pub(crate) fn validate_paired_calling_plans(
                         .collect::<Vec<_>>()
         }
         target::ProgramEntrySchema::HostedApplication => {
+            let expected_extent_shape = if semantic_plan.plan().call.policy
+                == calling_conventions::CallingPolicy::DarwinAapcs64
+            {
+                calling_conventions::ValueShape::integer_aggregate(16, 8)
+            } else {
+                calling_conventions::ValueShape::integer(16, 8)
+            };
             source.visible_parameters().is_empty()
                 && semantic_method.parameter_count == 2
                 && semantic_method.parameter_type_identities.len() == 2
@@ -82,7 +95,7 @@ pub(crate) fn validate_paired_calling_plans(
                     .parameter_type_identities
                     .iter()
                     .all(|identity| identity == &semantic_method.parameter_type_identities[0])
-                && semantic_shapes == [calling_conventions::ValueShape::integer(16, 8); 2]
+                && semantic_shapes == [expected_extent_shape; 2]
                 && has_internal_storage_signature(&semantic.signature)
         }
     };

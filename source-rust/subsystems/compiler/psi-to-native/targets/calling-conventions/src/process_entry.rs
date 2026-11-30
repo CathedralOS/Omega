@@ -136,7 +136,7 @@ const ARRIVALS: [PhysicalArrival; 7] = [
     row(
         Package::MacosArm64,
         Convention::Aapcs64,
-        CallingPolicy::Aapcs64,
+        CallingPolicy::DarwinAapcs64,
         &[INTEGER32, ADDRESS, ADDRESS, ADDRESS],
         INTEGER32,
         Some(ordinary_arrival),

@@ -7,17 +7,17 @@ boundary trait ValuePlan {
 }
 SysVValuePlan satisfies ValuePlan {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult {
-    scalar_plan(signature, allow_vectors, width, |calling|::CallingConvention::SystemVAMD64, |calling|::MachineRegister::X86Rax, |calling|::MachineRegime::X86Long64, 0)
+    scalar_plan(signature, allow_vectors, width, |calling|::MachineRegister::X86Rax, |calling|::MachineRegime::X86Long64, 0)
     }
 }
 MicrosoftValuePlan satisfies ValuePlan {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult {
-    scalar_plan(signature, allow_vectors, width, |calling|::CallingConvention::MicrosoftX64, |calling|::MachineRegister::X86Rax, |calling|::MachineRegime::X86Long64, 32)
+    scalar_plan(signature, allow_vectors, width, |calling|::MachineRegister::X86Rax, |calling|::MachineRegime::X86Long64, 32)
     }
 }
 AapcsValuePlan satisfies ValuePlan {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult {
-    scalar_plan(signature, allow_vectors, width, |calling|::CallingConvention::Aapcs64, |calling|::MachineRegister::Aarch64X { index: 0 }, |calling|::MachineRegime::Aarch64A64 { exception_level: 0 }, 0)
+    scalar_plan(signature, allow_vectors, width, |calling|::MachineRegister::Aarch64X { index: 0 }, |calling|::MachineRegime::Aarch64A64 { exception_level: 0 }, 0)
     }
 }
 
@@ -33,17 +33,16 @@ public boundary trait LocalEntry: |calling|::Calling<GenericPolicy<Box<u64>, Pol
 LocalMap satisfies LocalEntry {
     machine value() -> u64 { 42 }
 }
-machine scalar_plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64, convention: |calling|::CallingConvention, register: |calling|::MachineRegister, regime: |calling|::MachineRegime, shadow: u64) -> |calling|::BoundaryPlanResult {
+machine scalar_plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64, register: |calling|::MachineRegister, regime: |calling|::MachineRegime, shadow: u64) -> |calling|::BoundaryPlanResult {
     transition signature.parameter_count == 0 && signature.has_result {
-        true -> select_result(signature, signature.result, allow_vectors, width, convention, register, regime, shadow),
+        true -> select_result(signature, signature.result, allow_vectors, width, register, regime, shadow),
         _ -> reject()
     }
-    machine select_result(signature: |calling|::BoundarySignature, result: u64, allow_vectors: bool, width: u64, convention: |calling|::CallingConvention, register: |calling|::MachineRegister, regime: |calling|::MachineRegime, shadow: u64) -> |calling|::BoundaryPlanResult {
-        transition result < 256 { true -> accept(signature, result, allow_vectors, width, convention, register, regime, shadow), _ -> reject() }
+    machine select_result(signature: |calling|::BoundarySignature, result: u64, allow_vectors: bool, width: u64, register: |calling|::MachineRegister, regime: |calling|::MachineRegime, shadow: u64) -> |calling|::BoundaryPlanResult {
+        transition result < 256 { true -> accept(signature, result, allow_vectors, width, register, regime, shadow), _ -> reject() }
     }
-    machine accept(signature: |calling|::BoundarySignature, result: u64, allow_vectors: bool, width: u64, convention: |calling|::CallingConvention, register: |calling|::MachineRegister, regime: |calling|::MachineRegime, shadow: u64) -> |calling|::BoundaryPlanResult {
+    machine accept(signature: |calling|::BoundarySignature, result: u64, allow_vectors: bool, width: u64, register: |calling|::MachineRegister, regime: |calling|::MachineRegime, shadow: u64) -> |calling|::BoundaryPlanResult {
         let mutable plan: |calling|::BoundaryEntryPlan;
-        plan.call.convention = convention;
         plan.call.has_result = true;
         plan.call.result.shape.class = |calling|::AbiValueClass::Integer;
         plan.call.result.shape.byte_size = signature.shapes[result].byte_size;

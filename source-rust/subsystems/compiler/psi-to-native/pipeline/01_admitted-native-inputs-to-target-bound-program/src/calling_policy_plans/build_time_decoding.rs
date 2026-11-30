@@ -30,6 +30,7 @@ pub(crate) const CALLBACK_FIELD_PATH_CAPACITY: usize = 16;
 
 pub fn decode_boundary_plan_result(
     value: &BuildTimeValue,
+    target: target::NativeTarget,
 ) -> Result<(BoundaryPlanResult, Option<NativeParameterId>), String> {
     let (variant, payload) = case_parts(value, "BoundaryPlanResult")?;
     match variant {
@@ -43,7 +44,10 @@ pub fn decode_boundary_plan_result(
                     .ok_or("DispatchOnly requires a nonzero native parameter identity")?),
                 other => return Err(format!("unknown table argument role `{other}`")),
             };
-            Ok((BoundaryPlanResult::Accepted(decode_boundary_entry_plan(plan)?), dispatch))
+            Ok((
+                BoundaryPlanResult::Accepted(decode_boundary_entry_plan(plan, target)?),
+                dispatch,
+            ))
         }
         "Rejected" => {
             let reason = struct_parts(field(payload, "reason", "Rejected")?, "rejection")?;
@@ -58,15 +62,21 @@ pub fn decode_boundary_plan_result(
     }
 }
 
-fn decode_boundary_entry_plan(value: &BuildTimeValue) -> Result<BoundaryEntryPlan, String> {
+fn decode_boundary_entry_plan(
+    value: &BuildTimeValue,
+    target: target::NativeTarget,
+) -> Result<BoundaryEntryPlan, String> {
     let fields = struct_parts(value, "BoundaryEntryPlan")?;
     Ok(BoundaryEntryPlan {
-        call: decode_call_plan(field(fields, "call", "BoundaryEntryPlan")?)?,
+        call: decode_call_plan(field(fields, "call", "BoundaryEntryPlan")?, target)?,
         state: decode_state_plan(field(fields, "state", "BoundaryEntryPlan")?)?,
     })
 }
 
-fn decode_call_plan(value: &BuildTimeValue) -> Result<CallPlan, String> {
+fn decode_call_plan(
+    value: &BuildTimeValue,
+    target: target::NativeTarget,
+) -> Result<CallPlan, String> {
     let fields = struct_parts(value, "CallPlan")?;
     let parameters = decode_counted_array(
         field(fields, "parameters", "CallPlan")?,
@@ -89,8 +99,18 @@ fn decode_call_plan(value: &BuildTimeValue) -> Result<CallPlan, String> {
         "CallPlan.callback_materializations",
         decode_callback_materialization,
     )?;
+    let entry_control = decode_entry_control(field(fields, "entry_control", "CallPlan")?)?;
+    let policy = match entry_control {
+        EntryControl::SupervisorCall { immediate: 0, .. } => {
+            CallingPolicy::native_syscall_for_target(target)
+                .unwrap_or_else(|| CallingPolicy::native_for_target(target))
+        }
+        EntryControl::SupervisorCall { .. }
+        | EntryControl::CallReturn
+        | EntryControl::InterruptReturn => CallingPolicy::native_for_target(target),
+    };
     Ok(CallPlan {
-        policy: decode_calling_convention(field(fields, "convention", "CallPlan")?)?,
+        policy,
         parameters,
         result: has_result
             .then(|| decode_value_placement(field(fields, "result", "CallPlan")?))
@@ -102,7 +122,7 @@ fn decode_call_plan(value: &BuildTimeValue) -> Result<CallPlan, String> {
             "stack_alignment",
         )?,
         shadow_bytes: u16_value(field(fields, "shadow_bytes", "CallPlan")?, "shadow_bytes")?,
-        entry_control: decode_entry_control(field(fields, "entry_control", "CallPlan")?)?,
+        entry_control,
     })
 }
 
@@ -167,21 +187,6 @@ pub(crate) fn decode_native_place(value: &BuildTimeValue) -> Result<NativePlace,
         }
         other => Err(format!(
             "NativePlace case `{other}` is outside the compiler-owned vocabulary"
-        )),
-    }
-}
-
-fn decode_calling_convention(value: &BuildTimeValue) -> Result<CallingPolicy, String> {
-    let (variant, _) = case_parts(value, "CallingConvention")?;
-    match variant {
-        "MicrosoftX64" => Ok(CallingPolicy::MicrosoftX64),
-        "SystemVAMD64" => Ok(CallingPolicy::SystemVAMD64),
-        "Aapcs64" => Ok(CallingPolicy::Aapcs64),
-        "LinuxSyscallX86_64" => Ok(CallingPolicy::LinuxSyscallX86_64),
-        "LinuxSyscallAarch64" => Ok(CallingPolicy::LinuxSyscallAarch64),
-        "DarwinAapcs64" => Ok(CallingPolicy::DarwinAapcs64),
-        other => Err(format!(
-            "CallingConvention case `{other}` is outside the compiler-owned vocabulary"
         )),
     }
 }
@@ -595,5 +600,122 @@ mod tests {
             ValueShape::integer(4, 2)
         );
         assert!(decode_value_shape(&value("UnrecognizedComposite")).is_err());
+    }
+
+    #[test]
+    fn call_plan_decodes_without_foreign_abi_tag() {
+        let empty_state = || BuildTimeValue::Struct {
+            type_name: "MachineStateSet".into(),
+            fields: vec![
+                ("general_registers".into(), BuildTimeValue::Bool(true)),
+                ("vector_registers".into(), BuildTimeValue::Bool(false)),
+                ("flags".into(), BuildTimeValue::Bool(true)),
+                ("instruction_pointer".into(), BuildTimeValue::Bool(false)),
+                ("stack_pointer".into(), BuildTimeValue::Bool(false)),
+                ("segment_state".into(), BuildTimeValue::Bool(false)),
+                ("control_state".into(), BuildTimeValue::Bool(false)),
+                ("debug_state".into(), BuildTimeValue::Bool(false)),
+                ("extended_state".into(), BuildTimeValue::Bool(false)),
+            ],
+        };
+        let make_result = |entry_control: BuildTimeValue| {
+            let call = BuildTimeValue::Struct {
+                type_name: "CallPlan".into(),
+                fields: vec![
+                    ("parameters".into(), BuildTimeValue::Array(vec![])),
+                    ("parameter_count".into(), BuildTimeValue::Int(0)),
+                    ("has_result".into(), BuildTimeValue::Bool(false)),
+                    (
+                        "result".into(),
+                        BuildTimeValue::Struct {
+                            type_name: "ValuePlacement".into(),
+                            fields: vec![],
+                        },
+                    ),
+                    (
+                        "callback_materializations".into(),
+                        BuildTimeValue::Array(vec![]),
+                    ),
+                    (
+                        "callback_materialization_count".into(),
+                        BuildTimeValue::Int(0),
+                    ),
+                    (
+                        "ordinary_clobbers".into(),
+                        BuildTimeValue::Struct {
+                            type_name: "RegisterSet".into(),
+                            fields: vec![
+                                ("registers".into(), BuildTimeValue::Array(vec![])),
+                                ("register_count".into(), BuildTimeValue::Int(0)),
+                            ],
+                        },
+                    ),
+                    ("stack_alignment".into(), BuildTimeValue::Int(16)),
+                    ("shadow_bytes".into(), BuildTimeValue::Int(0)),
+                    ("entry_control".into(), entry_control),
+                ],
+            };
+            let state = BuildTimeValue::Struct {
+                type_name: "StatePlan".into(),
+                fields: vec![
+                    ("initial_regime".into(), case("X86Long64", vec![])),
+                    ("interrupted_state".into(), empty_state()),
+                    ("saved_state".into(), empty_state()),
+                    ("restored_state".into(), empty_state()),
+                    ("permitted_transitive_use".into(), empty_state()),
+                    ("stack".into(), case("ProviderSelected", vec![])),
+                    ("preemption".into(), case("NotApplicable", vec![])),
+                ],
+            };
+            case(
+                "Accepted",
+                vec![(
+                    "plan".into(),
+                    BuildTimeValue::Struct {
+                        type_name: "BoundaryEntryPlan".into(),
+                        fields: vec![
+                            ("table_arguments".into(), case("PassAll", vec![])),
+                            ("call".into(), call),
+                            ("state".into(), state),
+                        ],
+                    },
+                )],
+            )
+        };
+
+        let (call_return, dispatch) = decode_boundary_plan_result(
+            &make_result(case("CallReturn", vec![])),
+            target::NativeTarget::linux_x64(),
+        )
+        .expect("CallReturn without convention tag decodes");
+        assert!(dispatch.is_none());
+        let BoundaryPlanResult::Accepted(plan) = call_return else {
+            panic!("expected accepted plan");
+        };
+        assert_eq!(plan.call.policy, CallingPolicy::SystemVAMD64);
+        assert_eq!(plan.call.entry_control, EntryControl::CallReturn);
+
+        let (syscall, _) = decode_boundary_plan_result(
+            &make_result(case(
+                "SupervisorCall",
+                vec![
+                    ("number_register".into(), case("X86Rax", vec![])),
+                    ("immediate".into(), BuildTimeValue::Int(0)),
+                ],
+            )),
+            target::NativeTarget::linux_x64(),
+        )
+        .expect("SupervisorCall without convention tag decodes");
+        let BoundaryPlanResult::Accepted(plan) = syscall else {
+            panic!("expected accepted syscall plan");
+        };
+        assert_eq!(plan.call.policy, CallingPolicy::LinuxSyscallX86_64);
+        assert_eq!(
+            plan.call.entry_control,
+            EntryControl::SupervisorCall {
+                number_register: MachineRegister::X86Rax,
+                immediate: 0,
+            }
+        );
     }
 }

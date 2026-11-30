@@ -108,13 +108,14 @@ machine macos_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
         let mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
         output.call.parameters[0] = |shapes|::hosted_entry_arm_extent_value(0, 1);
+        output.call.parameters[0].shape.class = |abi|::AbiValueClass::IntegerAggregate;
         output.call.parameters[1] = |shapes|::hosted_entry_arm_extent_value(2, 3);
+        output.call.parameters[1].shape.class = |abi|::AbiValueClass::IntegerAggregate;
         transition { _ -> finish(output) }
     }
 
     machine finish(output: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
         let mutable plan: |abi|::BoundaryEntryPlan = output;
-        plan.call.convention = |abi|::CallingConvention::Aapcs64;
         plan.call.stack_alignment = 16;
         plan.call.entry_control = |abi|::EntryControl::CallReturn;
         // Standard AAPCS64 volatile banks; x18 is platform-reserved.

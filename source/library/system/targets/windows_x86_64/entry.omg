@@ -111,7 +111,6 @@ machine windows_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|:
 
     machine finish(output: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
         let mutable plan: |abi|::BoundaryEntryPlan = output;
-        plan.call.convention = |abi|::CallingConvention::MicrosoftX64;
         plan.call.stack_alignment = 16;
         plan.call.shadow_bytes = 32;
         plan.call.entry_control = |abi|::EntryControl::CallReturn;
