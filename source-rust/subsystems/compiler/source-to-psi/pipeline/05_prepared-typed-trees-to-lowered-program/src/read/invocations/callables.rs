@@ -1,0 +1,415 @@
+//! Resolve a stored machine once, keeping its contract separate from its body.
+//! Construction only records code selection. The checker later proves every
+//! obligation reconstructed from that selection and the published contract.
+use crate::read::refuse_at;
+use crate::read::unavailable;
+
+use crate::source_state::callable_values::{MachineValue, RuntimeCallableContractHandle};
+use crate::source_state::signature::SignatureContractKind;
+use crate::source_state::type_identity::IndexIdentityArgument;
+use crate::source_state::types::TypeReferenceNode;
+use semantic_vocabulary::{CallableContractId, MachineDescriptorId, MachineId, ScalarType};
+use symbols::SymbolKind;
+use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
+use terminal_psi::TerminalCallableTermination;
+
+use crate::body::{Expression, ExpressionKind, Termination, ValueType};
+use crate::callables::{CallableContract, MachineSelection};
+use crate::read::Program;
+use crate::{SourceOrigin, Unserved};
+
+impl<'t> Program<'t> {
+    /// An alias names the contract, so its signature and clauses form with the
+    /// same omission rules as a static requirement. Only a storage position
+    /// needs a runtime contract row.
+    pub(in crate::read) fn callable_alias_declaration(
+        &mut self,
+        machine: MachineId,
+        source: RuntimeCallableContractHandle,
+    ) -> Checked<()> {
+        let typed = self.typed;
+        typed
+            .runtime_callable_contract_identity(source, &[])
+            .map_err(|reason| unavailable(machine, reason.to_string()))?;
+        let signature = &typed.runtime_callable_contract(source).signature;
+        // A signature with its own proof parameters is a logical contract
+        // only; no executable callable has that type. Read it as one. Any
+        // executable use still reads it below and refuses the proof binder.
+        let parameters = typed
+            .data_type_parameters
+            .span_or_empty(signature.type_parameters);
+        if parameters.iter().any(|parameter| {
+            matches!(
+                parameter.kind,
+                crate::source_state::data::TypeParameterKind::Proof { .. }
+            )
+        }) {
+            self.theorem_contract(machine, signature)?;
+            return Ok(());
+        }
+        if !parameters.is_empty() {
+            // A generic callable alias (`Visitor = machine<T>(item: T) -> T`)
+            // introduces its own invocation binders distinct from any enclosing
+            // alias binders (`Visitor<T>`). Read its header logically so no
+            // type-parameter storage enters a closed compilation closure.
+            let next_ordinal = self
+                .scope
+                .iter()
+                .filter_map(|(_, ty)| self.logical_parameter(*ty).map(|rigid| rigid.0 + 1))
+                .max()
+                .unwrap_or(0);
+            let outer_scope = self.scope.clone();
+            let outer_source = self.source_scope.clone();
+            let outer_rigid = std::mem::replace(&mut self.rigid, true);
+            let outer_schema = std::mem::replace(&mut self.reading_schema, true);
+            let mut offset = 0u32;
+            for parameter in parameters {
+                if parameter.kind == crate::source_state::data::TypeParameterKind::Type {
+                    self.scope.push((
+                        parameter.symbol,
+                        ValueType::Rigid(terminal_check_tables::values::RigidType(
+                            next_ordinal + offset,
+                        )),
+                    ));
+                    offset += 1;
+                }
+            }
+            let mut source = (*self.source_scope).clone();
+            source
+                .rigid_parameters
+                .extend(parameters.iter().map(|parameter| parameter.symbol));
+            self.source_scope = std::sync::Arc::new(source);
+            let read = self.applied_requirement_signature(
+                machine,
+                signature,
+                crate::read::machine::RequirementValues::Rigid,
+            );
+            self.reading_schema = outer_schema;
+            self.rigid = outer_rigid;
+            self.source_scope = outer_source;
+            self.scope = outer_scope;
+            read?;
+            return Ok(());
+        }
+        self.declared_requirement_signature(machine, signature, &[])?;
+        Ok(())
+    }
+
+    /// Runtime storage and boundary requirements both publish a closed contract.
+    pub(in crate::read) fn require_closed_callable(
+        &self,
+        machine: MachineId,
+        declared: &crate::source_state::signature::StateSignature,
+        position: &str,
+    ) -> Checked<()> {
+        let typed = self.typed;
+        let clauses = typed
+            .signature_contracts
+            .span(declared.contracts)
+            .ok_or_else(|| unavailable(machine, "callable has a stale contract span"))?;
+        let site = SourceOrigin::of(
+            typed
+                .symbols
+                .symbol_provenance_source_span(declared.symbol)
+                .unwrap_or_default(),
+        );
+        if !crate::publication::reach::has_authored_ceiling(typed, machine, declared.symbol)? {
+            return Err(crate::reject(
+                machine,
+                site,
+                format!("{position} has an open service ceiling; write reaches"),
+            ));
+        }
+        if !declared.declares_no_crash_route
+            && !clauses
+                .iter()
+                .any(|clause| matches!(clause.kind, SignatureContractKind::Crashes { .. }))
+        {
+            return Err(crate::reject(
+                machine,
+                site,
+                format!("{position} has an open crash ceiling; write crashes"),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(in crate::read) fn callable_type(
+        &mut self,
+        machine: MachineId,
+        source: RuntimeCallableContractHandle,
+    ) -> Checked<ScalarType> {
+        let typed = self.typed;
+        if !typed.runtime_callable_contracts.is_valid(source) {
+            return Err(unavailable(
+                machine,
+                "callable type has no current signature",
+            ));
+        }
+        if let Some(contract) = self
+            .callables
+            .source_contract(source)
+            .map_err(|reason| unavailable(machine, reason))?
+        {
+            return Ok(ScalarType::Callable(contract));
+        }
+        let identity = typed
+            .runtime_callable_contract_identity(source, &[])
+            .map_err(|reason| unavailable(machine, reason.to_string()))?;
+        if self.callables.resolving.contains(&source) {
+            return Err(unavailable(machine, "recursive runtime callable signature"));
+        }
+        let declared = &typed.runtime_callable_contract(source).signature;
+        if !declared.type_parameters.is_empty() {
+            return Err(unavailable(
+                machine,
+                "runtime callable has open static parameters",
+            ));
+        }
+        self.require_closed_callable(machine, declared, "runtime callable")?;
+        let envelope = self.signature_envelope(machine, declared)?;
+        self.callables.resolving.push(source);
+        let signature = self.runtime_callable_signature(machine, declared);
+        self.callables.resolving.pop();
+        let (mut signature, _) = signature?;
+        if signature
+            .parameters
+            .iter()
+            .any(|ty| matches!(ty, ValueType::Rigid(_)))
+            || matches!(signature.result, Some(ValueType::Rigid(_)))
+        {
+            return Err(unavailable(
+                machine,
+                "runtime callable signature retains a rigid type",
+            ));
+        }
+        signature.termination = match &envelope.termination {
+            TerminalCallableTermination::NotGuaranteed => Termination::Silent,
+            TerminalCallableTermination::Terminates { .. } => Termination::Promised,
+        };
+        // Equal semantic contracts share a row, after this occurrence has
+        // met formation too. A prior alias cannot admit an unsupported field
+        // that the normalized type identity does not describe.
+        let existing =
+            self.callables.contracts.iter().find_map(|(id, row)| {
+                (row.identity == identity).then(|| (id, row.lifetimes.clone()))
+            });
+        let lifetimes = self.machine_lifetimes(declared.symbol);
+        let contract = if let Some((id, retained_lifetimes)) = existing {
+            if lifetimes.len() != retained_lifetimes.len() {
+                return Err(Refusal {
+                    source_span: None,
+                    reason: RefusalReason::ForeignIdentity,
+                    site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
+                    detail: "equal callable identities lower to different lifetime binders"
+                        .to_owned(),
+                    obligation: None,
+                });
+            }
+            // Each occurrence has now formed its own complete signature. Its
+            // lifetime formals are alpha-bound, like the scalar/place formals
+            // already read by position, so compare in the retained row's frame.
+            // Captured regions are absent from this exact own-binder mapping.
+            let substitution = lifetimes
+                .iter()
+                .copied()
+                .zip(retained_lifetimes)
+                .map(|(own, retained)| (own, crate::read::regions::Region::Parameter(retained)))
+                .collect::<Vec<_>>();
+            for parameter in &mut signature.parameters {
+                *parameter = self.substitute(*parameter, &substitution);
+            }
+            signature.result = signature
+                .result
+                .map(|result| self.substitute(result, &substitution));
+            for borrowed in &mut signature.borrowed {
+                borrowed.regions = self.substituted_regions(borrowed.regions, &substitution);
+            }
+            let row = self.callables.contracts.get(id).ok_or_else(|| {
+                unavailable(machine, "canonical callable contract lost its retained row")
+            })?;
+            if row.signature != signature || row.envelope != envelope {
+                return Err(Refusal {
+                    source_span: None,
+                    reason: RefusalReason::ForeignIdentity,
+                    site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
+                    detail: "equal callable identities lower to different contracts".to_owned(),
+                    obligation: None,
+                });
+            }
+            id
+        } else {
+            let requirement = typed
+                .trait_machine_signature(declared.symbol)
+                .map(|_| {
+                    typed
+                        .runtime_callable_index_identity(
+                            source,
+                            IndexIdentityArgument::Subject(declared.symbol),
+                            &[],
+                        )
+                        .map_err(|reason| unavailable(machine, reason.to_string()))
+                })
+                .transpose()?;
+            self.callables.contracts.push(CallableContract {
+                lifetimes,
+                identity,
+                requirement,
+                signature,
+                envelope,
+            })
+        };
+        self.callables
+            .bind_source(source, contract)
+            .map_err(|reason| unavailable(machine, reason))?;
+        Ok(ScalarType::Callable(contract))
+    }
+
+    /// Resolve the exact selected declaration without invoking it or deriving
+    /// caller facts from its body. Merely retaining code is not a call edge.
+    pub(in crate::read) fn machine_value(
+        &mut self,
+        machine: MachineId,
+        value: &MachineValue,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let typed = self.typed;
+        if !typed
+            .type_reference_table
+            .contains_type_reference(value.type_reference)
+        {
+            return Err(unavailable(
+                machine,
+                "machine value has no current callable type",
+            ));
+        }
+        let value_type = self.value_type(machine, value.type_reference)?;
+        let ValueType::Scalar(ScalarType::Callable(contract), _) = value_type else {
+            return Err(refuse_at(
+                machine,
+                Unserved::Typing("machine value without a callable type"),
+            ));
+        };
+        let selected = value.selected.symbol;
+        if !typed.symbols.symbols().nodes().is_valid(selected) {
+            return Err(unavailable(
+                machine,
+                "machine value has no exact selected declaration",
+            ));
+        }
+        if value.selected.const_literal.is_some() || value.selected.evidence_projection.is_some() {
+            return Err(unavailable(
+                machine,
+                "machine value is not a closed named selection",
+            ));
+        }
+        if value.selected.application.is_some() && !value.application.is_valid() {
+            return Err(unavailable(
+                machine,
+                "machine value lost its closed application",
+            ));
+        }
+        let owner = match typed.symbols.get(selected).kind {
+            SymbolKind::Machine => selected,
+            SymbolKind::State => typed.symbols.get(selected).parent,
+            _ => {
+                return Err(unavailable(
+                    machine,
+                    "machine value selects no concrete machine",
+                ));
+            }
+        };
+        let (_, entry) = self.declaration(machine, owner)?;
+        if selected != owner && selected != entry.symbol {
+            return Err(unavailable(
+                machine,
+                "machine value selects another entry state",
+            ));
+        }
+        self.applies_nothing(machine, owner, value.application, &[])?;
+        let target = self.machine(owner)?;
+        // A stored selection opens the helper's possible-use boundary: a
+        // particular caller cannot narrow the callable's public inputs or
+        // supply private body facts to an unknown call of the value.
+        if !self
+            .fixed_contracts
+            .contains(&crate::read::FixedContract::Interface(target))
+        {
+            self.fixed_contracts
+                .push(crate::read::FixedContract::Interface(target));
+        }
+        let application = typed
+            .runtime_machine_value_identity(value, &[])
+            .map_err(|reason| unavailable(machine, reason.to_string()))?;
+        let TypeReferenceNode::Callable {
+            contract: contract_source,
+        } = typed
+            .type_reference_table
+            .type_reference(value.type_reference)
+        else {
+            return Err(unavailable(
+                machine,
+                "machine value lost its exact signature source",
+            ));
+        };
+        let identity = |symbol| {
+            typed
+                .runtime_callable_index_identity(
+                    *contract_source,
+                    IndexIdentityArgument::Subject(symbol),
+                    &[],
+                )
+                .map_err(|reason| unavailable(machine, reason.to_string()))
+        };
+        let (conformance, requirement) =
+            match (value.conformance.is_valid(), value.requirement.is_valid()) {
+                (true, true) => (
+                    Some(identity(value.conformance)?),
+                    Some(identity(value.requirement)?),
+                ),
+                (false, false) => (None, None),
+                _ => {
+                    return Err(unavailable(
+                        machine,
+                        "machine value lost its conformance requirement",
+                    ));
+                }
+            };
+        let descriptor = self.selection(contract, target, application, conformance, requirement);
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::MachineValue {
+                contract,
+                descriptor,
+            },
+            result: Some(value_type),
+            source,
+        })
+    }
+
+    fn selection(
+        &mut self,
+        contract: CallableContractId,
+        machine: MachineId,
+        application: String,
+        conformance: Option<String>,
+        requirement: Option<String>,
+    ) -> MachineDescriptorId {
+        if let Some((descriptor, _)) = self.callables.descriptors.iter().find(|(_, row)| {
+            row.contract == contract
+                && row.machine == machine
+                && row.application == application
+                && row.conformance == conformance
+                && row.requirement == requirement
+        }) {
+            return descriptor;
+        }
+        self.callables.descriptors.push(MachineSelection {
+            contract,
+            machine,
+            application,
+            conformance,
+            requirement,
+        })
+    }
+}
