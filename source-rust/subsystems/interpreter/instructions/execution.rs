@@ -3589,7 +3589,7 @@ pub(crate) mod content_transformations {
     }
 }
 
-pub(crate) mod execution {
+pub(crate) mod stepping {
     use crate::boundary::effects::original_storage::{OriginalByteCell, OriginalStorageAllocation};
     use crate::boundary::effects::{
         TerminalEffect, TerminalEffectHandler, TerminalRuntimeSupplies,

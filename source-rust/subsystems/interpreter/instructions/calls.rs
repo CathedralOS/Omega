@@ -2933,9 +2933,7 @@ pub(crate) mod component_scalar_arguments {
         key: &ScalarStorageAddressKey,
     ) -> Result<Option<ScalarCell>, TerminalInterpretError> {
         match key {
-            ScalarStorageAddressKey::Scalar(home) => {
-                source.primitive_cell(home)
-            }
+            ScalarStorageAddressKey::Scalar(home) => source.primitive_cell(home),
             ScalarStorageAddressKey::Field(field) => source.scalar_field_cell(field),
         }
     }
@@ -2945,9 +2943,7 @@ pub(crate) mod component_scalar_arguments {
         key: &ScalarStorageAddressKey,
     ) -> Result<Option<&'source mut ScalarCell>, TerminalInterpretError> {
         match key {
-            ScalarStorageAddressKey::Scalar(home) => {
-                source.primitive_cell_mut(home)
-            }
+            ScalarStorageAddressKey::Scalar(home) => source.primitive_cell_mut(home),
             ScalarStorageAddressKey::Field(field) => source.scalar_field_cell_mut(field),
         }
     }
@@ -3276,11 +3272,9 @@ impl<'artifact> TerminalExecution<'artifact> {
         program: &std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram>,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         let result = operation.result.scalar().ok_or(malformed())?;
-        let scalar_type = semantic_vocabulary::IntegerType::new(
-            semantic_vocabulary::IntegerSign::Unsigned,
-            64,
-        )
-        .map_err(|_| malformed())?;
+        let scalar_type =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .map_err(|_| malformed())?;
         if result.scalar_type.as_integer() != Some(scalar_type) {
             return Err(malformed());
         }

@@ -10,7 +10,7 @@ use layout_plans::test_support::{
 
 mod conventional_materializations {
     use super::{layout_field_entry, layout_report, numbered_layout_field_entry, split_layout};
-    use crate::storage_materialization::materialization::decode_scalar_layout;
+    use crate::storage_materialization::staging::decode_scalar_layout;
     use crate::storage_materialization::{stage_aggregate_layout, stage_scalar_field};
     use layout_plans::{
         AggregateFieldSchema, AggregateFieldValue, ByteOrder, ConventionalSumCaseLayoutReport,
