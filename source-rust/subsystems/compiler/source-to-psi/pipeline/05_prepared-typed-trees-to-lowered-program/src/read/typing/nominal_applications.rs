@@ -930,7 +930,16 @@ impl Program<'_> {
         }
 
         // Reuse an existing frame-owned twin when one already exists.
-        let existing = self.records.iter().find_map(|(candidate_id, candidate)| {
+        let candidates: Vec<StructuralTypeId> = if source_declaration.is_valid() {
+            self.records_by_declaration
+                .get(&(source_declaration.arena_index() as usize))
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            self.records.iter().map(|(id, _)| id).collect()
+        };
+        let existing = candidates.into_iter().find_map(|candidate_id| {
+            let candidate = self.records.get(candidate_id)?;
             let candidate_source = self.record_sources.get(candidate_id)?;
             if candidate_source.constant_input_owner != Some(frame)
                 || candidate_source.declaration != source_declaration

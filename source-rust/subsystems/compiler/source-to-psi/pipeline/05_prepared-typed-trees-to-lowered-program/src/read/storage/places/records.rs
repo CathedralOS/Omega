@@ -7,14 +7,70 @@ impl Program<'_> {
         record: RecordType,
         source: RecordSource,
     ) -> StructuralTypeId {
+        let identity_key = record.identity.clone();
+        let synthetic_primitive = match &record.shape {
+            StorageShape::PrimitiveScalar {
+                scalar_type,
+                qualification,
+            } => Some((*scalar_type, *qualification)),
+            _ => None,
+        };
+        let synthetic_bytes = if !source.declaration.is_valid() {
+            match &record.shape {
+                StorageShape::ByteSequence(carrier) => Some(*carrier),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let synthetic_element_view = match &record.shape {
+            StorageShape::ElementView {
+                element,
+                qualification,
+                access,
+            } => Some((*element, *qualification, *access)),
+            _ => None,
+        };
+        let synthetic_fixed_array = match &record.shape {
+            StorageShape::FixedArray {
+                element,
+                qualification,
+                length,
+            } => Some((*element, *qualification, *length)),
+            _ => None,
+        };
         let id = self.records.push(record);
+        self.records_by_identity
+            .entry(identity_key)
+            .or_default()
+            .push(id);
+        if let Some((scalar_type, qualification)) = synthetic_primitive {
+            self.primitive_scalar_records
+                .push((scalar_type, qualification, id));
+        }
+        if let Some(carrier) = synthetic_bytes {
+            self.byte_sequence_records.push((carrier, id));
+        }
+        if let Some((element, qualification, access)) = synthetic_element_view {
+            self.element_view_records
+                .push((element, qualification, access, id));
+        }
+        if let Some((element, qualification, length)) = synthetic_fixed_array {
+            self.fixed_array_records
+                .push((element, qualification, length, id));
+        }
         if source.declaration.is_valid() {
+            let decl_index = source.declaration.arena_index() as usize;
+            self.records_by_declaration
+                .entry(decl_index)
+                .or_default()
+                .push(id);
             let identity = source
                 .application
                 .as_ref()
                 .map(|applied| applied.storage_type_identity(self.typed));
             self.record_applications
-                .entry((source.declaration.arena_index() as usize, identity))
+                .entry((decl_index, identity))
                 .or_default()
                 .push(id);
         }
@@ -508,6 +564,15 @@ impl Program<'_> {
                         .find(|record| self.record_sources.get(*record).is_some_and(&matches))
                 })
                 .min()
+        } else if symbol.is_valid() {
+            self.records_by_declaration
+                .get(&(symbol.arena_index() as usize))
+                .and_then(|records| {
+                    records
+                        .iter()
+                        .copied()
+                        .find(|&record| self.record_sources.get(record).is_some_and(&matches))
+                })
         } else {
             self.record_sources
                 .iter()

@@ -476,6 +476,34 @@ pub(crate) struct Program<'t> {
         ),
         Vec<StructuralTypeId>,
     >,
+    /// Machine rows indexed by `SymbolHandle::arena_index()` for O(1) lookup.
+    machines_by_symbol: std::collections::BTreeMap<usize, Vec<MachineId>>,
+    /// Structural records indexed by `source.declaration.arena_index()`.
+    records_by_declaration: std::collections::BTreeMap<usize, Vec<StructuralTypeId>>,
+    /// Structural records indexed by `RecordType::identity`.
+    records_by_identity: std::collections::BTreeMap<String, Vec<StructuralTypeId>>,
+    /// Synthetic `StorageShape::PrimitiveScalar` records.
+    primitive_scalar_records: Vec<(
+        semantic_vocabulary::ScalarType,
+        crate::body::Qualification,
+        StructuralTypeId,
+    )>,
+    /// Synthetic `StorageShape::ByteSequence` records without a valid declaration symbol.
+    byte_sequence_records: Vec<(terminal_psi::ByteSequenceCarrier, StructuralTypeId)>,
+    /// Synthetic `StorageShape::ElementView` records.
+    element_view_records: Vec<(
+        StructuralTypeId,
+        crate::body::Qualification,
+        Option<terminal_psi::StructuralAccess>,
+        StructuralTypeId,
+    )>,
+    /// Synthetic `StorageShape::FixedArray` records.
+    fixed_array_records: Vec<(
+        StructuralTypeId,
+        crate::body::Qualification,
+        terminal_psi::ArrayExtent,
+        StructuralTypeId,
+    )>,
     package_witnesses: Vec<(SymbolHandle, StructuralTypeId)>,
     pub(crate) package_schemas: Vec<terminal_psi::TerminalPackageSchema>,
     /// The data declarations being resolved, outermost first: a declaration
@@ -762,6 +790,13 @@ impl<'t> Program<'t> {
             inhabitation: Default::default(),
             record_sources: IdTable::default(),
             record_applications: Default::default(),
+            machines_by_symbol: Default::default(),
+            records_by_declaration: Default::default(),
+            records_by_identity: Default::default(),
+            primitive_scalar_records: Vec::new(),
+            byte_sequence_records: Vec::new(),
+            element_view_records: Vec::new(),
+            fixed_array_records: Vec::new(),
             package_witnesses: Default::default(),
             package_schemas: Vec::new(),
             resolving: Vec::new(),

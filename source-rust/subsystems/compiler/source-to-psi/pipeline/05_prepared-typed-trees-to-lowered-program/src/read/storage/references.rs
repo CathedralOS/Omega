@@ -109,14 +109,23 @@ impl Program<'_> {
         let constant_input_owner = self.storage_constant_input_owner(machine, &shape)?;
         let identity =
             crate::read::places::storage_identity_for_inputs(identity, constant_input_owner);
-        if let Some((id, row)) = self.records.iter().find(|(id, record)| {
-            record.identity == identity
-                && self.record_sources.get(*id).is_some_and(|source| {
-                    source
-                        .constant_input_owner
-                        .is_none_or(|owner| owner == machine)
+        if let Some((id, row)) = self
+            .records_by_identity
+            .get(&identity)
+            .and_then(|candidates| {
+                candidates.iter().find_map(|&id| {
+                    self.record_sources
+                        .get(id)
+                        .is_some_and(|source| {
+                            source
+                                .constant_input_owner
+                                .is_none_or(|owner| owner == machine)
+                        })
+                        .then(|| self.records.get(id).map(|row| (id, row)))
+                        .flatten()
                 })
-        }) {
+            })
+        {
             if row.shape != shape {
                 return Err(refuse_at(
                     machine,

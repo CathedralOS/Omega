@@ -1119,7 +1119,13 @@ impl Program<'_> {
             qualification,
             access,
         };
-        if let Some((id, _)) = self.records.iter().find(|(_, row)| row.shape == shape) {
+        if let Some(&(_, _, _, id)) =
+            self.element_view_records
+                .iter()
+                .find(|&&(known_el, known_q, known_acc, _)| {
+                    known_el == element && known_q == qualification && known_acc == access
+                })
+        {
             return Ok(ValueType::Record(id, Qualification::NONE, regions));
         }
         let constant_input_owner = self.storage_constant_input_owner(machine, &shape)?;
@@ -1158,7 +1164,13 @@ impl Program<'_> {
             qualification,
             length,
         };
-        if let Some((id, _)) = self.records.iter().find(|(_, row)| row.shape == shape) {
+        if let Some(&(_, _, _, id)) =
+            self.fixed_array_records
+                .iter()
+                .find(|(known_el, known_q, known_len, _)| {
+                    *known_el == element && *known_q == qualification && *known_len == length
+                })
+        {
             return Ok(ValueType::Record(id, Qualification::NONE, value.regions()));
         }
         // The supplied element owns these permissions. The authored element
@@ -1241,10 +1253,11 @@ impl Program<'_> {
                 return Err(refuse_at(machine, Unserved::Type("rigid array element")));
             }
         };
-        if let Some((id, _)) = self.records.iter().find(|(_, row)| {
-            matches!(row.shape, StorageShape::PrimitiveScalar { scalar_type: known, qualification: prior }
-                if known == scalar_type && prior == qualification)
-        }) {
+        if let Some(&(_, _, id)) = self
+            .primitive_scalar_records
+            .iter()
+            .find(|&&(known, prior, _)| known == scalar_type && prior == qualification)
+        {
             return Ok(id);
         }
         // A scalar reached through a type parameter has the actual argument's
