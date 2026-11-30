@@ -376,6 +376,36 @@ impl<'a> DefaultRequirements<'a> {
         })
     }
 
+    /// Reports whether every `Case` step in `suffix` selects that sum's
+    /// zero-initialized first case.
+    fn zero_active_suffix(
+        &self,
+        root: StructuralTypeId,
+        suffix: &[StructuralPathSegment],
+    ) -> Judged<bool> {
+        for (index, step) in suffix.iter().enumerate() {
+            let StructuralPathSegment::Case(case_id) = step else {
+                continue;
+            };
+            let carrier =
+                crate::qualification_path_carrier(self.types.iter(), root, &suffix[..index])
+                    .ok_or_else(|| {
+                        self.error("a default inventory names an absent element path")
+                    })?;
+            match &self.declaration(carrier)?.shape {
+                StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
+                    if !cases.first().is_some_and(|first| first.id == *case_id) {
+                        return Ok(false);
+                    }
+                }
+                _ => {
+                    return Err(self.error("a default inventory names a case on a non-sum carrier"));
+                }
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn walk(
         &self,
         root: PlaceId,
@@ -420,6 +450,11 @@ impl<'a> DefaultRequirements<'a> {
                                 .ok_or_else(|| {
                                     self.error("a default inventory names an absent element path")
                                 })?;
+                                // Zero-initialization populates only each sum's first case, so a
+                                // qualification inside a non-first variant is inactive here.
+                                if zero && !self.zero_active_suffix(*element, &suffix[1..])? {
+                                    continue;
+                                }
                                 all |= !self
                                     .domain_clauses(
                                         qualified.domain,
