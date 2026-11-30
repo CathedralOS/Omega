@@ -345,7 +345,7 @@ fn advance<'m>(
                     }
                 }
                 Some(SelectedCall::ImportedWait(wait)) => apply_wait(&wait, memory),
-                Some(SelectedCall::ImportedEffects(effects)) => {
+                Some(SelectedCall::ImportedEffects(effects, _)) => {
                     let result = effects.apply(
                         memory,
                         &frame.bindings,

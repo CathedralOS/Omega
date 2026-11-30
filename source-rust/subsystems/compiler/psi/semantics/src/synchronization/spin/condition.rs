@@ -141,6 +141,19 @@ impl SpinCondition {
         (ty == expected).then(|| self.accepts(actual.cmp(&pivot)))
     }
 
+    pub(in super::super) fn matches_zero(self) -> Option<bool> {
+        let (_, pivot) = ScalarFact::Literal(self.comparison.pivot.literal()?).known_integer()?;
+        let zero = match pivot {
+            semantic_vocabulary::IntegerValue::Unsigned(_) => {
+                semantic_vocabulary::IntegerValue::Unsigned(0)
+            }
+            semantic_vocabulary::IntegerValue::Signed(_) => {
+                semantic_vocabulary::IntegerValue::Signed(0)
+            }
+        };
+        Some(self.accepts(zero.cmp(&pivot)))
+    }
+
     pub(in super::super) fn accepts(self, order: Ordering) -> bool {
         (self.comparison.order == order) == self.positive
     }

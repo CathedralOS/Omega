@@ -5,6 +5,7 @@
 //! stores by intersection. Work is polynomial in the size of the body and the
 //! locks it touches, with no path-count or lock-count cutoff.
 
+use super::composition::{ParticipantProtocol, ProtocolComposition, ProtocolStep, SignalId};
 use super::facts::Facts;
 use super::progress::{PrivateWaitFailure, ProgressFailure};
 use super::selected::{SelectedCall, Summaries};
@@ -122,6 +123,20 @@ pub struct LockOrderEdge<R = LockSubject> {
     pub operation: OperationId,
 }
 
+/// One ordered synchronization signal event performed by a machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::synchronization) enum ProtocolEvent<R = LockSubject> {
+    /// Read-only spin-wait on `subject` while `while_value` matches.
+    WaitSignal {
+        subject: R,
+        while_value: SpinCondition,
+        machine: MachineId,
+        operation: OperationId,
+    },
+    /// Atomic store publishing a literal `value` to `subject`.
+    WriteSignal { subject: R, value: Scalar },
+}
+
 /// Returned owned guard whose cleanup releases one or more formal locks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReturnedGuardLock {
@@ -157,18 +172,21 @@ pub struct LockOrderSummary {
     pub masks_on_return: bool,
     /// If this machine returns an owned guard, the locks its cleanup releases.
     pub returned_guard: Option<ReturnedGuardLock>,
+    /// Ordered read-only signal waits and literal atomic signal publications.
+    pub(in crate::synchronization) protocol_events: Vec<ProtocolEvent<LockSubject>>,
     /// First unresolved call encountered while a lock may be held.
     pub unknown_while_holding: Option<(MachineId, OperationId)>,
 }
 
 impl LockOrderSummary {
-    /// Whether this summary acquires or constrains any formal lock.
+    /// Whether this summary acquires, waits on, or constrains any formal lock or signal.
     pub fn has_lock_behavior(&self) -> bool {
         !self.acquires.is_empty()
             || !self.holds_on_return.is_empty()
             || !self.constraints.is_empty()
             || !self.held_while_unmasked.is_empty()
             || self.returned_guard.is_some()
+            || !self.protocol_events.is_empty()
     }
 
     pub(in crate::synchronization) fn map_subjects(
@@ -214,8 +232,25 @@ impl LockOrderSummary {
             }
             guard.cleanup_stores.sort_by(|a, b| a.0.cmp(&b.0));
         }
+
+        for event in &mut self.protocol_events {
+            match event {
+                ProtocolEvent::WaitSignal { subject, .. }
+                | ProtocolEvent::WriteSignal { subject, .. } => map_one(subject)?,
+            }
+        }
         Some(())
     }
+}
+
+/// Extract a read-only observation wait (completion/signal wait) from a single-cell `SpinWait`.
+fn signal_wait(wait: &SpinWait) -> Option<(LockSubject, SpinCondition)> {
+    let cell = wait.single_cell()?;
+    if !matches!(cell.update, CellUpdate::Observe) {
+        return None;
+    }
+    let subject = LockSubject::from_spin_subject(&cell.subject)?;
+    Some((subject, cell.while_value))
 }
 
 /// Extract a nonrecursive exclusive lock acquisition from a single-cell `SpinWait`.
@@ -335,10 +370,20 @@ pub fn check_lock_order(
     }
 
     // 2. If `entry` prepares concurrent activations, compose all participants'
-    //    constraints over their actual shared lock arguments and check acyclicity.
+    //    lock-order constraints and ordered signal protocols over their actual
+    //    shared arguments, and check both acyclicity and fixed-point progress.
     if !body.prepared_workers.is_empty() {
         let mut combined = Vec::new();
+        let mut worker_protocols: Vec<Vec<ProtocolEvent<LockResource>>> = Vec::new();
+        let mut initial_stores: Vec<(LockResource, Scalar)> = Vec::new();
         for prepared in &body.prepared_workers {
+            for (res, val) in &prepared.initial_stores {
+                if let Some(existing) = initial_stores.iter_mut().find(|(r, _)| r == res) {
+                    existing.1 = *val;
+                } else {
+                    initial_stores.push((res.clone(), *val));
+                }
+            }
             let Some(worker) =
                 analyzer.summarize_machine(prepared.entry_machine, MaskState::MayUnmasked)
             else {
@@ -367,12 +412,40 @@ pub fn check_lock_order(
                     );
                 }
             }
+            let events: Vec<ProtocolEvent<LockResource>> = worker
+                .summary
+                .protocol_events
+                .iter()
+                .filter_map(|event| match event {
+                    ProtocolEvent::WaitSignal {
+                        subject,
+                        while_value,
+                        machine,
+                        operation,
+                    } => Some(ProtocolEvent::WaitSignal {
+                        subject: substitute_in_bindings(subject, &prepared.arguments)?,
+                        while_value: *while_value,
+                        machine: *machine,
+                        operation: *operation,
+                    }),
+                    ProtocolEvent::WriteSignal { subject, value } => {
+                        Some(ProtocolEvent::WriteSignal {
+                            subject: substitute_in_bindings(subject, &prepared.arguments)?,
+                            value: *value,
+                        })
+                    }
+                })
+                .collect();
+            worker_protocols.push(events);
         }
         // Include entry's own constraints if entry also acquires locks while workers exist.
         for edge in &body.all_constraints {
             insert_edge(&mut combined, edge.clone());
         }
         if let Some(failure) = find_cycle(&combined) {
+            return Some(failure);
+        }
+        if let Some(failure) = check_worker_protocols(&worker_protocols, &initial_stores) {
             return Some(failure);
         }
     }
@@ -420,6 +493,91 @@ pub fn check_lock_order(
     }
 
     None
+}
+
+/// Compose ordered signal waits and writes across concurrently prepared workers
+/// via `ProtocolComposition::check()` so mutual circular completion promises and
+/// reversed wait/release protocols reject automatically.
+fn check_worker_protocols(
+    worker_protocols: &[Vec<ProtocolEvent<LockResource>>],
+    initial_stores: &[(LockResource, Scalar)],
+) -> Option<PrivateWaitFailure> {
+    let mut signals: Vec<(LockResource, SpinCondition)> = Vec::new();
+    for events in worker_protocols {
+        for event in events {
+            if let ProtocolEvent::WaitSignal {
+                subject,
+                while_value,
+                ..
+            } = event
+                && !signals
+                    .iter()
+                    .any(|(r, c)| r == subject && c == while_value)
+            {
+                signals.push((subject.clone(), *while_value));
+            }
+        }
+    }
+    if signals.is_empty() {
+        return None;
+    }
+
+    let mut initial_signals = Vec::new();
+    for (idx, (resource, cond)) in signals.iter().enumerate() {
+        let enabled_initially =
+            if let Some((_, initial_val)) = initial_stores.iter().find(|(r, _)| r == resource) {
+                cond.matches(*initial_val) == Some(false)
+            } else if matches!(resource, LockResource::Local { .. }) {
+                // Zero-initialized local atomic storage starts at 0.
+                cond.matches_zero() == Some(false)
+            } else {
+                false
+            };
+        if enabled_initially {
+            initial_signals.push(SignalId(idx as u32));
+        }
+    }
+
+    let mut participants = Vec::with_capacity(worker_protocols.len());
+    for events in worker_protocols {
+        let mut steps = Vec::new();
+        for event in events {
+            match event {
+                ProtocolEvent::WaitSignal {
+                    subject,
+                    while_value,
+                    machine,
+                    operation,
+                } => {
+                    if let Some(idx) = signals
+                        .iter()
+                        .position(|(r, c)| r == subject && c == while_value)
+                    {
+                        steps.push(ProtocolStep::WaitSignal {
+                            signal: SignalId(idx as u32),
+                            machine: *machine,
+                            operation: *operation,
+                        });
+                    }
+                }
+                ProtocolEvent::WriteSignal { subject, value } => {
+                    for (idx, (res, cond)) in signals.iter().enumerate() {
+                        if res == subject && cond.matches(*value) == Some(false) {
+                            steps.push(ProtocolStep::EnableSignal(SignalId(idx as u32)));
+                        }
+                    }
+                }
+            }
+        }
+        participants.push(ParticipantProtocol { steps });
+    }
+
+    ProtocolComposition {
+        initial_signals,
+        pools: Vec::new(),
+        participants,
+    }
+    .check()
 }
 
 fn find_machine_by_reach_arg(
@@ -600,6 +758,7 @@ impl MaskState {
 struct PreparedWorker {
     entry_machine: MachineId,
     arguments: Vec<Option<LockBinding>>,
+    initial_stores: Vec<(LockResource, Scalar)>,
 }
 
 #[derive(Clone)]
@@ -692,33 +851,53 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
     fn compute_machine(&mut self, id: MachineId, entry_mask: MaskState) -> Option<BodyAnalysis> {
         let machine = self.module.machine(id)?;
 
-        // Check if this machine itself is a primitive exclusive lock acquisition spin loop.
-        if let Some(wait) = self.spins.get(self.module, id, self.boundary)
-            && let Some((subject, condition)) = exclusive_acquisition(&wait)
-        {
+        // Check if this machine itself is a primitive exclusive lock acquisition
+        // or read-only signal wait spin loop.
+        if let Some(wait) = self.spins.get(self.module, id, self.boundary) {
             let first_op = machine
                 .blocks
-                .first()
-                .and_then(|b| b.operations.first())
+                .iter()
+                .flat_map(|b| &b.operations)
+                .next()
                 .map(|o| o.id);
-            let held_while_unmasked = if entry_mask == MaskState::MayUnmasked
+            if let Some((subject, condition)) = exclusive_acquisition(&wait) {
+                let held_while_unmasked = if entry_mask == MaskState::MayUnmasked
+                    && let Some(op_id) = first_op
+                {
+                    vec![(subject.clone(), id, op_id)]
+                } else {
+                    Vec::new()
+                };
+                return Some(BodyAnalysis {
+                    summary: LockOrderSummary {
+                        acquires: vec![subject.clone()],
+                        holds_on_return: vec![(subject, condition)],
+                        held_while_unmasked,
+                        masks_on_return: entry_mask == MaskState::Masked,
+                        ..LockOrderSummary::default()
+                    },
+                    all_constraints: Vec::new(),
+                    prepared_workers: Vec::new(),
+                });
+            }
+            if let Some((subject, while_value)) = signal_wait(&wait)
                 && let Some(op_id) = first_op
             {
-                vec![(subject.clone(), id, op_id)]
-            } else {
-                Vec::new()
-            };
-            return Some(BodyAnalysis {
-                summary: LockOrderSummary {
-                    acquires: vec![subject.clone()],
-                    holds_on_return: vec![(subject, condition)],
-                    held_while_unmasked,
-                    masks_on_return: entry_mask == MaskState::Masked,
-                    ..LockOrderSummary::default()
-                },
-                all_constraints: Vec::new(),
-                prepared_workers: Vec::new(),
-            });
+                return Some(BodyAnalysis {
+                    summary: LockOrderSummary {
+                        protocol_events: vec![ProtocolEvent::WaitSignal {
+                            subject,
+                            while_value,
+                            machine: id,
+                            operation: op_id,
+                        }],
+                        masks_on_return: entry_mask == MaskState::Masked,
+                        ..LockOrderSummary::default()
+                    },
+                    all_constraints: Vec::new(),
+                    prepared_workers: Vec::new(),
+                });
+            }
         }
 
         let block_count = machine.blocks.len();
@@ -757,6 +936,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut block_mask: Vec<Option<MaskState>> = vec![None; block_count];
         let mut block_places: Vec<Facts<PlaceId, LockBinding>> =
             vec![Facts::default(); block_count];
+        let mut block_events: Vec<Vec<ProtocolEvent<LockResource>>> = vec![Vec::new(); block_count];
 
         reachable[entry_idx] = true;
         block_stores[entry_idx] = Some(Vec::new());
@@ -786,6 +966,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let mut mask = block_mask[b_idx].unwrap_or(entry_mask);
             let mut places = block_places[b_idx].clone();
             let mut scalars: Facts<ValueId, Scalar> = Facts::default();
+            let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
             let alloc_base = next_alloc_base[b_idx];
 
             for (op_idx, op) in block.operations.iter().enumerate() {
@@ -809,6 +990,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut all_acquires,
                         &mut all_constraints,
                         &mut all_unmasked,
+                        &mut events,
                         &mut unknown_while_holding,
                         &mut prepared_workers,
                     );
@@ -842,6 +1024,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         &mut all_acquires,
                                         &mut all_constraints,
                                         &mut all_unmasked,
+                                        &mut events,
                                     );
                                     union_held(&mut merged_held, &arm_held);
                                     intersect_stores(&mut merged_stores, &arm_stores);
@@ -1042,11 +1225,16 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             && let Some(&scalar) = scalars.get(value)
                         {
                             apply_atomic_store(&target, scalar, &mut held, &mut def_stores);
+                            events.push(ProtocolEvent::WriteSignal {
+                                subject: target,
+                                value: scalar,
+                            });
                         }
                     }
                     _ => {}
                 }
             }
+            block_events[b_idx] = events;
 
             // Apply owned cleanup actions on the block's terminator edges.
             match &block.terminator {
@@ -1216,6 +1404,30 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             .collect();
         dedup_unmasked(&mut formal_unmasked);
 
+        let formal_protocol_events: Vec<ProtocolEvent<LockSubject>> = block_events
+            .into_iter()
+            .enumerate()
+            .filter(|(idx, _)| reachable[*idx])
+            .flat_map(|(_, evs)| evs)
+            .filter_map(|ev| match ev {
+                ProtocolEvent::WaitSignal {
+                    subject,
+                    while_value,
+                    machine,
+                    operation,
+                } => Some(ProtocolEvent::WaitSignal {
+                    subject: subject.as_formal()?.clone(),
+                    while_value,
+                    machine,
+                    operation,
+                }),
+                ProtocolEvent::WriteSignal { subject, value } => Some(ProtocolEvent::WriteSignal {
+                    subject: subject.as_formal()?.clone(),
+                    value,
+                }),
+            })
+            .collect();
+
         Some(BodyAnalysis {
             summary: LockOrderSummary {
                 acquires: formal_acquires,
@@ -1226,6 +1438,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 enables_interrupts,
                 masks_on_return: exit_mask == Some(MaskState::Masked),
                 returned_guard,
+                protocol_events: formal_protocol_events,
                 unknown_while_holding,
             },
             all_constraints,
@@ -1247,6 +1460,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         all_acquires: &mut Vec<LockResource>,
         all_constraints: &mut Vec<LockOrderEdge<LockResource>>,
         all_unmasked: &mut Vec<(LockResource, MachineId, OperationId)>,
+        events: &mut Vec<ProtocolEvent<LockResource>>,
         unknown_while_holding: &mut Option<(MachineId, OperationId)>,
         prepared_workers: &mut Vec<PreparedWorker>,
     ) {
@@ -1261,6 +1475,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 prepared_workers.push(PreparedWorker {
                     entry_machine: worker_entry,
                     arguments,
+                    initial_stores: def_stores.clone(),
                 });
                 return;
             }
@@ -1301,6 +1516,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         all_acquires,
                         all_constraints,
                         all_unmasked,
+                        events,
                     );
                     bind_returned_guard(&callee.summary, op, call.structural_arguments, places);
                     if !callee.prepared_workers.is_empty() {
@@ -1318,9 +1534,25 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         .and_then(|b| substitute_binding(b, &caller_args))
                                 })
                                 .collect();
+                            let mut remapped_stores = def_stores.clone();
+                            for (res, val) in &worker.initial_stores {
+                                if let Some(formal) = res.as_formal()
+                                    && let Some(mapped) =
+                                        substitute_in_bindings(formal, &caller_args)
+                                {
+                                    if let Some(existing) =
+                                        remapped_stores.iter_mut().find(|(r, _)| r == &mapped)
+                                    {
+                                        existing.1 = *val;
+                                    } else {
+                                        remapped_stores.push((mapped, *val));
+                                    }
+                                }
+                            }
                             prepared_workers.push(PreparedWorker {
                                 entry_machine: worker.entry_machine,
                                 arguments: remapped,
+                                initial_stores: remapped_stores,
                             });
                         }
                     }
@@ -1348,10 +1580,37 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         all_acquires,
                         all_constraints,
                         all_unmasked,
+                        events,
+                    );
+                } else if let Some((subject, while_value)) = signal_wait(&wait) {
+                    let summary = LockOrderSummary {
+                        protocol_events: vec![ProtocolEvent::WaitSignal {
+                            subject,
+                            while_value,
+                            machine: machine.id,
+                            operation: op.id,
+                        }],
+                        ..LockOrderSummary::default()
+                    };
+                    apply_callee_summary(
+                        &summary,
+                        call.structural_arguments,
+                        places,
+                        machine.id,
+                        op.id,
+                        held,
+                        def_stores,
+                        mask,
+                        enables_interrupts,
+                        all_acquires,
+                        all_constraints,
+                        all_unmasked,
+                        events,
                     );
                 }
             }
-            Some(SelectedCall::ImportedLockOrder(summary)) => {
+            Some(SelectedCall::ImportedLockOrder(summary))
+            | Some(SelectedCall::ImportedEffects(_, Some(summary))) => {
                 apply_callee_summary(
                     &summary,
                     call.structural_arguments,
@@ -1365,13 +1624,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     all_acquires,
                     all_constraints,
                     all_unmasked,
+                    events,
                 );
                 bind_returned_guard(&summary, op, call.structural_arguments, places);
             }
-            Some(SelectedCall::ImportedEffects(_)) => {
-                // Imported NormalEffects are already checked by private_cells; if a
-                // component also needs lock-order constraints, AdmittedComponentProvider
-                // supplies ImportedLockOrder.
+            Some(SelectedCall::ImportedEffects(_, None)) => {
+                // Imported NormalEffects without lock-order or protocol events.
             }
             Some(SelectedCall::PendingProvider) => {}
             Some(SelectedCall::UnresolvedImport) | None => {
@@ -1598,6 +1856,7 @@ fn apply_callee_summary(
     all_acquires: &mut Vec<LockResource>,
     all_constraints: &mut Vec<LockOrderEdge<LockResource>>,
     all_unmasked: &mut Vec<(LockResource, MachineId, OperationId)>,
+    events: &mut Vec<ProtocolEvent<LockResource>>,
 ) {
     let resolved_actuals: Vec<Option<LockResource>> = actuals
         .iter()
@@ -1691,6 +1950,45 @@ fn apply_callee_summary(
             }
             insert_held(held, target.clone(), *condition);
             def_stores.retain(|(r, _)| r != &target);
+        }
+    }
+
+    // Substitute ordered protocol signal events into the caller's coordinates.
+    if !callee.protocol_events.is_empty() {
+        let caller_bindings: Vec<Option<LockBinding>> = actuals
+            .iter()
+            .map(|arg| capture_argument_binding(places, arg))
+            .collect();
+        for event in &callee.protocol_events {
+            match event {
+                ProtocolEvent::WaitSignal {
+                    subject,
+                    while_value,
+                    machine,
+                    operation,
+                } => {
+                    if let Some(target) = substitute_resource(subject, &resolved_actuals)
+                        .or_else(|| substitute_in_bindings(subject, &caller_bindings))
+                    {
+                        events.push(ProtocolEvent::WaitSignal {
+                            subject: target,
+                            while_value: *while_value,
+                            machine: *machine,
+                            operation: *operation,
+                        });
+                    }
+                }
+                ProtocolEvent::WriteSignal { subject, value } => {
+                    if let Some(target) = substitute_resource(subject, &resolved_actuals)
+                        .or_else(|| substitute_in_bindings(subject, &caller_bindings))
+                    {
+                        events.push(ProtocolEvent::WriteSignal {
+                            subject: target,
+                            value: *value,
+                        });
+                    }
+                }
+            }
         }
     }
 }

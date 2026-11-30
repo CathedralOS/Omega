@@ -77,7 +77,8 @@ fn admit_memberships(
 ) -> Result<Memberships, String> {
     let mut bindings = Vec::new();
     for source in source_module
-        .types.structural_domains
+        .types
+        .structural_domains
         .iter()
         .filter(|row| row.carrier == source_type)
     {
@@ -177,7 +178,8 @@ fn required_domain<'a>(
     domain: semantic_vocabulary::DomainSemanticId,
 ) -> Option<&'a StructuralDomainDeclaration> {
     let mut matches = module
-        .types.structural_domains
+        .types
+        .structural_domains
         .iter()
         .filter(|row| row.semantic_domain == domain && row.carrier == child.carrier);
     let row = matches.next()?;
@@ -206,7 +208,8 @@ fn same_domain_definition(
     };
     let carrier = |module: &TerminalModule, id| {
         module
-            .types.structural_types
+            .types
+            .structural_types
             .iter()
             .find(|row| row.id == id)
             .map(|row| row.identity)
@@ -307,40 +310,46 @@ mod tests {
         let carrier = StructuralTypeId::new(carrier).unwrap();
         let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
         module.identities = identities.build();
-        module.types.structural_types.push(StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            id: carrier,
-            identity: carrier_identity,
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            descriptor_cleanup: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            shape: StructuralTypeShape::Record {
-                storage: StructuralRecordStorage::Packed,
-                fields: Vec::new(),
-            },
-        });
-        module.types.structural_domains.push(StructuralDomainDeclaration {
-            subject_identity: Default::default(),
-            access_policy: None,
-            required_memberships: Some(Vec::new()),
-            complete_predicate_theory: true,
-            predicate: Some(StructuralDomainPredicate {
-                subject: PlaceId::new(1).unwrap(),
-                proposition: Proposition::Truth,
-            }),
-            id: StructuralDomainId::new(domain).unwrap(),
-            semantic_domain: DomainSemanticId::new(domain).unwrap(),
-            identity: domain_identity,
-            carrier,
-            content_projection: None,
-            byte_predicate: None,
-            establishment_routes: deny_issuance.then(Vec::new),
-        });
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: carrier,
+                identity: carrier_identity,
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                no_code_affine_cleanup: true,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                descriptor_cleanup: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::Packed,
+                    fields: Vec::new(),
+                },
+            });
+        module
+            .types
+            .structural_domains
+            .push(StructuralDomainDeclaration {
+                subject_identity: Default::default(),
+                access_policy: None,
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: true,
+                predicate: Some(StructuralDomainPredicate {
+                    subject: PlaceId::new(1).unwrap(),
+                    proposition: Proposition::Truth,
+                }),
+                id: StructuralDomainId::new(domain).unwrap(),
+                semantic_domain: DomainSemanticId::new(domain).unwrap(),
+                identity: domain_identity,
+                carrier,
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: deny_issuance.then(Vec::new),
+            });
         module
     }
 
@@ -509,7 +518,10 @@ mod tests {
                 "resolve each module's own case, field and identity numbers"
             );
             let change_schema = |target: &mut TerminalModule, edit: fn(&mut Vec<SchemaNode>)| {
-                let plan = target.types.structural_domains[0].access_policy.as_mut().unwrap();
+                let plan = target.types.structural_domains[0]
+                    .access_policy
+                    .as_mut()
+                    .unwrap();
                 let mut nodes = plan.schema.nodes().to_vec();
                 edit(&mut nodes);
                 plan.schema = SemanticSchemaGraph::from_nodes(

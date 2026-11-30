@@ -32,7 +32,10 @@ pub struct AdmittedComponentProvider {
 enum ImportProgress {
     Closed,
     Waiting(SpinWait),
-    Effects(std::sync::Arc<NormalEffects>),
+    Effects(
+        std::sync::Arc<NormalEffects>,
+        Option<std::sync::Arc<LockOrderSummary>>,
+    ),
     LockOrder(std::sync::Arc<LockOrderSummary>),
     Unresolved,
 }
@@ -62,7 +65,10 @@ impl AdmittedComponentProvider {
     pub fn invocation_scope(&self) -> ProgressScope {
         match self.progress {
             ImportProgress::Waiting(_) => ProgressScope::OpenInterface,
-            ImportProgress::Effects(ref effects) if effects.requires_progress() => {
+            ImportProgress::Effects(ref effects, ref lock_order)
+                if effects.requires_progress()
+                    || lock_order.as_ref().is_some_and(|s| s.has_lock_behavior()) =>
+            {
                 ProgressScope::OpenInterface
             }
             ImportProgress::LockOrder(ref summary) if summary.has_lock_behavior() => {
@@ -195,7 +201,14 @@ pub fn admit_component_provider<'receiver>(
             provider.module(),
             selected.candidate,
         ) {
-            ImportProgress::Effects(std::sync::Arc::new(effects))
+            let lock_order = component_lock_order(
+                receiver.module(),
+                receiving,
+                provider.module(),
+                selected.candidate,
+            )
+            .map(std::sync::Arc::new);
+            ImportProgress::Effects(std::sync::Arc::new(effects), lock_order)
         } else if let Some(summary) = component_lock_order(
             receiver.module(),
             receiving,
@@ -256,9 +269,10 @@ pub fn invocation_progress_failure<'a, 'receiver, 'start>(
         match &supplier.progress {
             ImportProgress::Closed => None,
             ImportProgress::Waiting(wait) => Some(SelectedCall::ImportedWait(wait.clone())),
-            ImportProgress::Effects(effects) => {
-                Some(SelectedCall::ImportedEffects(effects.clone()))
-            }
+            ImportProgress::Effects(effects, lock_order) => Some(SelectedCall::ImportedEffects(
+                effects.clone(),
+                lock_order.clone(),
+            )),
             ImportProgress::LockOrder(summary) => {
                 Some(SelectedCall::ImportedLockOrder(summary.clone()))
             }
