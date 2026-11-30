@@ -5,13 +5,13 @@ const ZF_MASK: u64 = 1u64;
 machine main() crashes Trap {
  let mutable snapshot: u64 = 0;
  asm clobbers rax, rflags, r10, r15 {
- entry:
-  mov eax, 1;
-  sub eax, 1;
-  pushfq snapshot;
-  jmp observed;
- observed requires (snapshot & ZF_MASK) == ZF_MASK:
-  nop
+     mov eax, 1;
+     sub eax, 1;
+     pushfq snapshot;
+     jmp observed;
+     asm machine observed requires (snapshot & ZF_MASK) == ZF_MASK {
+         nop
+     }
  }
  transition (snapshot & ZF_MASK) == ZF_MASK { true -> done(), false -> bad() }
  machine done() {}

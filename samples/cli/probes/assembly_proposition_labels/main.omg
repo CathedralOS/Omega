@@ -14,13 +14,18 @@ data Main { input: i32; output: i32; }
 machine exercise(main: @mutable Main) crashes Trap {
     main.input = 7;
     asm {
-    entry requires bounded_alias(main.input):
-        mov main.output, main.input;
-        jmp done;
-    skipped:
-        mov main.output, 99;
-    done requires bounded(main.output) ensures bounded_alias(main.output):
-        mov main.output, main.output
+        transition -> entry;
+        asm machine entry requires bounded_alias(main.input) {
+            mov main.output, main.input;
+            jmp done;
+        }
+        asm machine skipped {
+            mov main.output, 99;
+            transition -> done;
+        }
+        asm machine done requires bounded(main.output) ensures bounded_alias(main.output) {
+            mov main.output, main.output
+        }
     }
     let mutable copied: i32 = 3;
     asm requires bounded(copied) ensures bounded_alias(copied) { mov copied, 9 }

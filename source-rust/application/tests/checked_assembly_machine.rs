@@ -738,3 +738,236 @@ public machine main() crashes Trap {
     };
     observations::assert_silent_return(|| stage_source(source), &["main.omg"]);
 }
+
+#[test]
+fn interpreted_system_registers_and_gdt_require_and_update_supplied_psi_model() {
+    use std::sync::Arc;
+    use terminal_interpreter::{
+        TerminalDescriptorTableState, TerminalExecutionStatus, TerminalInstantiation,
+        TerminalInterpretError, TerminalProcessorStateEnvironment, TerminalProgram,
+        TerminalRuntimeSupplyRequest, TerminalX86FlagsEnvironment, terminal_target_context,
+    };
+    use terminal_psi::{ControlRegister, RegisterOperation, SystemRegister};
+
+    // 1. x86-64 control register + MSR + interrupt control + SGDT/LGDT round-trip.
+    let x86_source = r#"
+public machine exercise() reaches MachineControl crashes Trap {
+    let mutable cr0: u64 = 0u64;
+    let mutable msr_val: u64 = 0u64;
+    let mutable gdtr: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    asm {
+        read_cr0 cr0;
+        write_cr0 cr0;
+        rdmsr msr_val, 3221225600u32;
+        wrmsr 3221225600u32, msr_val;
+        cli;
+        sgdt @mutable gdtr;
+        lgdt @gdtr;
+    }
+    transition gdtr[0] == 39u8 && gdtr[1] == 0u8 && cr0 == 2147811379u64 && msr_val == 1281u64 {
+        true -> ok(),
+        false -> bad()
+    }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    let directory = stage_source(x86_source);
+    let (output, report) = observations::run(
+        &directory,
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            "exercise",
+            "--target",
+            "uefi_x86_64",
+            "--output",
+            "x86.psi",
+        ],
+        &["main.omg"],
+    );
+    assert!(output.status.success(), "{report}");
+    let bytes = std::fs::read(directory.path().join("x86.psi")).unwrap();
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let authorized = psi_authorization::authorize_terminal_artifact(
+        Arc::new(artifact),
+        Some(&psi_authorization::HostProducerTrust::accept(
+            "test compiler",
+        )),
+    )
+    .unwrap();
+    let program = TerminalProgram::admit(&authorized);
+    let target = terminal_target_context(authorized.artifact().view(), "uefi_x86_64");
+    let base_supplies = program
+        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+            entry: None,
+            installation: None,
+            host_imports: &[],
+            external_completions: &[],
+            target_machines: Some(&target),
+            target_layouts: None,
+            native_code_layouts: None,
+            memory_ordering: None,
+            x86_flags: Some(TerminalX86FlagsEnvironment::new(0x202).unwrap()),
+        })
+        .unwrap();
+
+    // Without a supplied processor model, preflight must reject explicitly.
+    let missing = program.execution_requirements(Some(&base_supplies));
+    assert!(
+        matches!(
+            missing,
+            Err(TerminalInterpretError::UnsupportedCapability(
+                terminal_interpreter::TerminalUnsupportedCapability::RegisterAccess {
+                    operation: RegisterOperation::SystemRead(SystemRegister::Control(
+                        ControlRegister::Cr0
+                    ))
+                }
+            ))
+        ),
+        "{missing:?}"
+    );
+
+    // With the supplied x86-64 processor model, Psi executes end-to-end and
+    // updates the live modeled state.
+    let model = TerminalProcessorStateEnvironment::x86_64()
+        .with_system_register(SystemRegister::Control(ControlRegister::Cr0), 2147811379u64)
+        .unwrap()
+        .with_model_specific_register(3221225600u32, 1281u64)
+        .unwrap()
+        .with_interrupt_control()
+        .unwrap()
+        .with_descriptor_tables(TerminalDescriptorTableState {
+            gdtr_limit: 39,
+            gdtr_base: 0x0000_0000_0010_0000,
+            task_register: 0x28,
+            code_segment: 0x08,
+            data_segment: 0x10,
+            extra_segment: 0x10,
+            stack_segment: 0x10,
+            fs_segment: 0,
+            gs_segment: 0,
+        })
+        .unwrap();
+    let supplied = base_supplies.with_processor_state(model).unwrap();
+    program.execution_requirements(Some(&supplied)).unwrap();
+    let mut instance = program
+        .instantiate(TerminalInstantiation {
+            installation: Some(&supplied),
+            ..TerminalInstantiation::default()
+        })
+        .unwrap();
+    let mut meter = terminal_work::WorkMeter::with_budget(10_000);
+    let outcome = instance.invoke(&mut meter).unwrap();
+    assert!(
+        matches!(outcome, TerminalExecutionStatus::Complete(_)),
+        "{outcome:?}"
+    );
+    assert_eq!(instance.x86_flags().unwrap().snapshot(), 0x002);
+    assert_eq!(
+        instance
+            .processor_state()
+            .unwrap()
+            .descriptor_tables()
+            .unwrap()
+            .gdtr_base,
+        0x0000_0000_0010_0000
+    );
+
+    // 2. AArch64 system register read/write on a supplied AArch64 Psi model.
+    let arm_source = r#"
+public machine exercise() reaches MachineControl crashes Trap {
+    let mutable sctlr: u64 = 0u64;
+    let mutable esr: u64 = 0u64;
+    asm {
+        read_sctlr_el1 sctlr;
+        write_sctlr_el1 77u64;
+        read_esr_el1 esr;
+    }
+    transition sctlr == 42u64 && esr == 99u64 {
+        true -> ok(),
+        false -> bad()
+    }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    let arm_dir = stage_source(arm_source);
+    let (arm_out, arm_report) = observations::run(
+        &arm_dir,
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            "exercise",
+            "--target",
+            "linux_arm64",
+            "--output",
+            "arm.psi",
+        ],
+        &["main.omg"],
+    );
+    assert!(arm_out.status.success(), "{arm_report}");
+    let arm_bytes = std::fs::read(arm_dir.path().join("arm.psi")).unwrap();
+    let arm_artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&arm_bytes).unwrap();
+    let arm_auth = psi_authorization::authorize_terminal_artifact(
+        Arc::new(arm_artifact),
+        Some(&psi_authorization::HostProducerTrust::accept(
+            "test compiler",
+        )),
+    )
+    .unwrap();
+    let arm_program = TerminalProgram::admit(&arm_auth);
+    let arm_target = terminal_target_context(arm_auth.artifact().view(), "linux_arm64");
+    let arm_base = arm_program
+        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+            entry: None,
+            installation: None,
+            host_imports: &[],
+            external_completions: &[],
+            target_machines: Some(&arm_target),
+            target_layouts: None,
+            native_code_layouts: None,
+            memory_ordering: None,
+            x86_flags: None,
+        })
+        .unwrap();
+    assert!(matches!(
+        arm_program.execution_requirements(Some(&arm_base)),
+        Err(TerminalInterpretError::UnsupportedCapability(
+            terminal_interpreter::TerminalUnsupportedCapability::RegisterAccess {
+                operation: RegisterOperation::SystemRead(SystemRegister::SctlrEl1)
+            }
+        ))
+    ));
+    let arm_model = TerminalProcessorStateEnvironment::aarch64()
+        .with_system_register(SystemRegister::SctlrEl1, 42u64)
+        .unwrap()
+        .with_system_register(SystemRegister::EsrEl1, 99u64)
+        .unwrap();
+    let arm_supplied = arm_base.with_processor_state(arm_model).unwrap();
+    arm_program
+        .execution_requirements(Some(&arm_supplied))
+        .unwrap();
+    let mut arm_instance = arm_program
+        .instantiate(TerminalInstantiation {
+            installation: Some(&arm_supplied),
+            ..TerminalInstantiation::default()
+        })
+        .unwrap();
+    let arm_outcome = arm_instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(arm_outcome, TerminalExecutionStatus::Complete(_)),
+        "{arm_outcome:?}"
+    );
+    assert_eq!(
+        arm_instance
+            .processor_state()
+            .unwrap()
+            .system_register(SystemRegister::SctlrEl1),
+        Some(77u64)
+    );
+}

@@ -4,7 +4,7 @@ The checked seed-2 mov/sub/jnz CFG falls through with eax == 0 and stores output
 
 Owning requirements: **BUILD-OWNED-TARGET-SELECTION**, ordinary named ISA
 implementations with explicit target-keyed Build rows, and
-**CHECKED-ASM-LABEL-CONTRACTS**, AArch64 countdown and register-view parity. Every place copies that sentence, keeps seed 2 and output
+checked assembly, AArch64 countdown and register-view parity. Every place copies that sentence, keeps seed 2 and output
 0, and transports the countdown's result into the same consuming obligation.
 `X86Countdown` and `ArmCountdown` are ordinary named implementations of the
 portable `Countdown` requirement. Every Build file supplies five explicit catalog
@@ -138,7 +138,7 @@ receipts are distinct from the original baseline and producer-1273 records.
 This row does not close **BUILD-OWNED-TARGET-SELECTION**: remaining library,
 layout-policy and product migrations, prefix rejection, and removal of implicit
 family parser/IR/codec/dispatch/install machinery stay open. It also does not
-close **CHECKED-ASM-LABEL-CONTRACTS**. Other flag families,
+close checked assembly. Other flag families,
 linear hardware-effect retirement, transitive catalog plans, privileged port
 settlement, supplied-environment interpretation and interrupt/processor canaries
 remain open. Fresh focused observations and required independent review are

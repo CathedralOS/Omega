@@ -36,13 +36,13 @@ X86ObserveTarget satisfies SelectedObserveTarget {
         SelectedBodyCheck::require_tag(17u64);
      let mutable snapshot: u64 = 0;
      asm clobbers rax, rflags, r10, r15 {
-     entry:
-      mov eax, 1;
-      sub eax, 1;
-      pushfq snapshot;
-      jmp observed;
-     observed requires (snapshot & 64u64) == 64u64:
-      nop
+         mov eax, 1;
+         sub eax, 1;
+         pushfq snapshot;
+         jmp observed;
+         asm machine observed requires (snapshot & 64u64) == 64u64 {
+             nop
+         }
      }
      transition (snapshot & 64u64) == 64u64 { true -> done(), false -> bad() }
      machine done() {}
@@ -57,13 +57,13 @@ ArmObserveTarget satisfies SelectedObserveTarget {
         SelectedBodyCheck::require_tag(29u64);
      let mutable snapshot: u64 = 0;
      asm clobbers rax, rflags, r10, r15 {
-     entry:
-      mov eax, 1;
-      sub eax, 1;
-      pushfq snapshot;
-      jmp observed;
-     observed requires (snapshot & 64u64) == 64u64:
-      nop
+         mov eax, 1;
+         sub eax, 1;
+         pushfq snapshot;
+         jmp observed;
+         asm machine observed requires (snapshot & 64u64) == 64u64 {
+             nop
+         }
      }
      transition (snapshot & 64u64) == 64u64 { true -> done(), false -> bad() }
      machine done() {}

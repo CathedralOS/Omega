@@ -6,7 +6,7 @@ Before this row the compiler refused every value argument to `align_of`
 ("takes no value arguments; the queried type is its single `<T>` operand"),
 so a program could ask for the alignment of a type but never of the storage it
 actually holds. This row supports the `align_of(value)` bullet of
-`CHECKED-ASM-LABEL-CONTRACTS` in [TASKS.md](../../../../../TASKS.md), governed by
+[checked assembly](../../../../../wiki/spec/language/assembly.md), governed by
 [location alignment](../../../../../wiki/spec/language/counts_and_addresses.md#location-alignment)
 and [layout queries](../../../../../wiki/spec/layouts/plans.md#size-and-alignment-queries).
 

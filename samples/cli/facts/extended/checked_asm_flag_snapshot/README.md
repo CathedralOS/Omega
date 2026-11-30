@@ -5,7 +5,7 @@ carries bit 6 into the incoming obligation of the `observed` label. The runtime
 oracle checks that bit and exits 0. The root witness remains byte-for-byte
 unchanged from its frozen failing baseline.
 
-Owning requirement: **CHECKED-ASM-LABEL-CONTRACTS**. The governing
+Owning requirement: checked assembly. The governing
 [checked assembly contract](../../../../../wiki/spec/language/assembly.md) requires
 exact edge proofs, catalog clobbers, body-local scratch versions and executable
 instruction semantics. [Numeric values](../../../../../wiki/spec/language/numeric_values.md)

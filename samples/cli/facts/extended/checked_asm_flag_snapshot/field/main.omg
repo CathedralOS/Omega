@@ -7,6 +7,13 @@ machine main() crashes Trap {
  machine done(){} machine bad(){crash Trap;}
 }
 machine observe(object:@mutable Snapshot) {
- asm { entry:mov eax,1; sub eax,1; pushfq object.value; jmp observed;
- observed requires (object.value&64u64)==64u64:nop }
+ asm {
+     mov eax,1;
+     sub eax,1;
+     pushfq object.value;
+     jmp observed;
+     asm machine observed requires (object.value&64u64)==64u64 {
+         nop
+     }
+ }
 }

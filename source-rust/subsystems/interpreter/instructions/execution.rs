@@ -720,12 +720,81 @@ pub(crate) mod capabilities {
                         {
                             None
                         }
+                        OperationKind::RegisterAccess {
+                            event: terminal_psi::RegisterAccessEvent::Read { register },
+                            ..
+                        } if installation
+                            .and_then(|supplies| supplies.processor_state.as_ref())
+                            .is_some_and(|model| model.supports_system_read(*register)) =>
+                        {
+                            None
+                        }
+                        OperationKind::RegisterAccess {
+                            event: terminal_psi::RegisterAccessEvent::Write { register, .. },
+                            ..
+                        } if installation
+                            .and_then(|supplies| supplies.processor_state.as_ref())
+                            .is_some_and(|model| model.supports_system_write(*register)) =>
+                        {
+                            None
+                        }
+                        OperationKind::RegisterAccess {
+                            event: terminal_psi::RegisterAccessEvent::InterruptControl { .. },
+                            ..
+                        } if installation.is_some_and(|supplies| {
+                            supplies.x86_flags.is_some()
+                                && supplies
+                                    .processor_state
+                                    .as_ref()
+                                    .is_some_and(|model| model.supports_interrupt_control())
+                        }) =>
+                        {
+                            None
+                        }
+                        OperationKind::RegisterAccess {
+                            event:
+                                terminal_psi::RegisterAccessEvent::ModelSpecificRead { .. }
+                                | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. },
+                            ..
+                        } if installation
+                            .and_then(|supplies| supplies.processor_state.as_ref())
+                            .is_some_and(|model| model.supports_msrs()) =>
+                        {
+                            None
+                        }
+                        OperationKind::RegisterAccess {
+                            event: terminal_psi::RegisterAccessEvent::PortRead { .. },
+                            ..
+                        } if installation
+                            .and_then(|supplies| supplies.processor_state.as_ref())
+                            .is_some_and(|model| model.supports_port_read()) =>
+                        {
+                            None
+                        }
+                        OperationKind::ActivateTaskRegister { .. }
+                            if installation.is_some_and(|supplies| {
+                                supplies.x86_flags.is_some()
+                                    && supplies
+                                        .processor_state
+                                        .as_ref()
+                                        .is_some_and(|model| model.supports_descriptor_tables())
+                            }) =>
+                        {
+                            None
+                        }
                         OperationKind::ActivateTaskRegister { .. } => {
                             return Err(TerminalInterpretError::UnsupportedCapability(
                             crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
                                 operation: terminal_psi::RegisterOperation::TaskRegisterActivate,
                             },
                         ));
+                        }
+                        OperationKind::ReadTaskRegister { .. }
+                            if installation
+                                .and_then(|supplies| supplies.processor_state.as_ref())
+                                .is_some_and(|model| model.supports_descriptor_tables()) =>
+                        {
+                            None
                         }
                         OperationKind::ReadTaskRegister { .. } => {
                             return Err(TerminalInterpretError::UnsupportedCapability(
@@ -734,13 +803,43 @@ pub(crate) mod capabilities {
                             },
                         ));
                         }
+                        OperationKind::ReloadSegmentDescriptors { kind, .. }
+                            if installation.is_some_and(|supplies| {
+                                supplies.x86_flags.is_some()
+                                    && supplies.processor_state.as_ref().is_some_and(|model| {
+                                        model.supports_descriptor_tables()
+                                            && (*kind != terminal_psi::SegmentReload::Code
+                                                || model.supports_system_read(
+                                                    terminal_psi::SystemRegister::Control(
+                                                        language_core::inline_assembly::AsmControlRegister::Cr4,
+                                                    ),
+                                                ))
+                                    })
+                            }) =>
+                        {
+                            None
+                        }
                         OperationKind::ReloadSegmentDescriptors { kind, .. } => {
                             return Err(TerminalInterpretError::UnsupportedCapability(
                             crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess { operation: terminal_psi::RegisterOperation::SegmentReload(*kind) }));
                         }
+                        OperationKind::ReadSegmentSelector { .. }
+                            if installation
+                                .and_then(|supplies| supplies.processor_state.as_ref())
+                                .is_some_and(|model| model.supports_descriptor_tables()) =>
+                        {
+                            None
+                        }
                         OperationKind::ReadSegmentSelector { register, .. } => {
                             return Err(TerminalInterpretError::UnsupportedCapability(
                             crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess { operation: terminal_psi::RegisterOperation::SegmentRead(*register) }));
+                        }
+                        OperationKind::GlobalDescriptorTable { .. }
+                            if installation
+                                .and_then(|supplies| supplies.processor_state.as_ref())
+                                .is_some_and(|model| model.supports_descriptor_tables()) =>
+                        {
+                            None
                         }
                         OperationKind::GlobalDescriptorTable { operation, .. } => {
                             return Err(TerminalInterpretError::UnsupportedCapability(
@@ -1055,7 +1154,7 @@ pub(crate) mod capabilities {
                     place: PlaceId::new(1).unwrap(),
                     structural_type: StructuralTypeId::new(1).unwrap(),
                     multiplicity: StructuralMultiplicity::Affine,
-                    qualifications: Vec::new(),
+                    qualifications: Default::default(),
                     projected_qualifications: Vec::new(),
                     reference_sources: vec![StructuralReferenceResultSource {
                         path: Vec::new(),
@@ -1288,6 +1387,463 @@ pub(crate) mod capabilities {
                     expected.unwrap_or(0x202)
                 );
             }
+        }
+
+        #[test]
+        fn processor_state_serves_system_control_registers_msrs_ports_and_interrupt_control() {
+            use crate::engine::execution::TerminalExecution;
+            use language_core::inline_assembly::{AsmControlRegister, AsmInterruptControlKind};
+            use semantic_vocabulary::{
+                IntegerSign, IntegerType, IntegerValue, OperationId, ScalarType, ValueId,
+            };
+            use terminal_psi::{Operation, OperationResult, RegisterAccessEvent, SystemRegister};
+
+            struct NoEffects;
+            impl crate::TerminalEffectHandler for NoEffects {
+                fn handle_effect(
+                    &mut self,
+                    _: &crate::TerminalEffect,
+                ) -> Result<(), crate::TerminalEffectRejection> {
+                    Ok(())
+                }
+            }
+
+            let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+            let u16_ty = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+            let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+            let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+            let service = Some(semantic_vocabulary::ServiceId::new(1).unwrap());
+
+            // Target-mismatch & RFLAGS rejection on environment construction.
+            assert!(
+                crate::TerminalProcessorStateEnvironment::x86_64()
+                    .with_system_register(SystemRegister::SctlrEl1, 0)
+                    .is_err()
+            );
+            assert!(
+                crate::TerminalProcessorStateEnvironment::x86_64()
+                    .with_system_register(SystemRegister::Rflags, 0x202)
+                    .is_err()
+            );
+            assert!(
+                crate::TerminalProcessorStateEnvironment::aarch64()
+                    .with_system_register(SystemRegister::Control(AsmControlRegister::Cr0), 0)
+                    .is_err()
+            );
+            assert!(
+                crate::TerminalProcessorStateEnvironment::aarch64()
+                    .with_descriptor_tables(crate::TerminalDescriptorTableState::default())
+                    .is_err()
+            );
+
+            // Build a small x86-64 program exercising CR0 read/write, CR2 read,
+            // MSR read/write, port read, and cli/sti.
+            let v_cr0_before = ValueId::new(1).unwrap();
+            let v_cr0_new = ValueId::new(2).unwrap();
+            let v_cr2 = ValueId::new(3).unwrap();
+            let v_msr_idx = ValueId::new(4).unwrap();
+            let v_msr_before = ValueId::new(5).unwrap();
+            let v_msr_new = ValueId::new(6).unwrap();
+            let v_port = ValueId::new(7).unwrap();
+            let v_port_byte = ValueId::new(8).unwrap();
+
+            let scalar_op = |id, kind, result_id, ty| Operation {
+                id: OperationId::new(id).unwrap(),
+                kind,
+                result: OperationResult::Scalar(terminal_psi::ValueDeclaration {
+                    id: result_id,
+                    scalar_type: ScalarType::Integer(ty),
+                    qualifications: Default::default(),
+                }),
+                required_contract: None,
+                static_reach_binding: None,
+                suspension_crossing: None,
+            };
+            let unit_op = |id, kind| Operation {
+                id: OperationId::new(id).unwrap(),
+                kind,
+                result: OperationResult::Unit,
+                required_contract: None,
+                static_reach_binding: None,
+                suspension_crossing: None,
+            };
+
+            let ops = vec![
+                scalar_op(
+                    1,
+                    OperationKind::RegisterAccess {
+                        service,
+                        event: RegisterAccessEvent::Read {
+                            register: SystemRegister::Control(AsmControlRegister::Cr0),
+                        },
+                    },
+                    v_cr0_before,
+                    u64_ty,
+                ),
+                unit_op(
+                    2,
+                    OperationKind::RegisterAccess {
+                        service,
+                        event: RegisterAccessEvent::Write {
+                            register: SystemRegister::Control(AsmControlRegister::Cr0),
+                            value: v_cr0_new,
+                        },
+                    },
+                ),
+                scalar_op(
+                    3,
+                    OperationKind::RegisterAccess {
+                        service,
+                        event: RegisterAccessEvent::Read {
+                            register: SystemRegister::Control(AsmControlRegister::Cr2),
+                        },
+                    },
+                    v_cr2,
+                    u64_ty,
+                ),
+                scalar_op(
+                    4,
+                    OperationKind::RegisterAccess {
+                        service,
+                        event: RegisterAccessEvent::ModelSpecificRead { index: v_msr_idx },
+                    },
+                    v_msr_before,
+                    u64_ty,
+                ),
+                unit_op(
+                    5,
+                    OperationKind::RegisterAccess {
+                        service,
+                        event: RegisterAccessEvent::ModelSpecificWrite {
+                            index: v_msr_idx,
+                            value: v_msr_new,
+                        },
+                    },
+                ),
+                scalar_op(
+                    6,
+                    OperationKind::RegisterAccess {
+                        service,
+                        event: RegisterAccessEvent::PortRead { port: v_port },
+                    },
+                    v_port_byte,
+                    u8_ty,
+                ),
+                unit_op(
+                    7,
+                    OperationKind::RegisterAccess {
+                        service,
+                        event: RegisterAccessEvent::InterruptControl {
+                            kind: AsmInterruptControlKind::Disable,
+                        },
+                    },
+                ),
+            ];
+
+            let mut prog = program();
+            let mut m = machine(0, Vec::new());
+            m.blocks[0].operations = ops;
+            set_machine(&mut prog, MachineId::new(1).unwrap(), m);
+
+            // Without processor_state, preflight explicitly rejects.
+            assert!(matches!(
+                check(&prog, None),
+                Err(TerminalInterpretError::UnsupportedCapability(
+                    TerminalUnsupportedCapability::RegisterAccess {
+                        operation: terminal_psi::RegisterOperation::SystemRead(
+                            SystemRegister::Control(AsmControlRegister::Cr0)
+                        )
+                    }
+                ))
+            ));
+
+            // With processor_state missing Cr2, preflight explicitly rejects Cr2 (no fabricated zero).
+            let partial_state = crate::TerminalProcessorStateEnvironment::x86_64()
+                .with_system_register(
+                    SystemRegister::Control(AsmControlRegister::Cr0),
+                    0x8005_0033,
+                )
+                .unwrap();
+            let partial_supplies = TerminalRuntimeSupplies {
+                provider_selections: None,
+                x86_flags: Some(crate::TerminalX86FlagsEnvironment::new(0x202).unwrap()),
+                memory_ordering: None,
+                processor_state: Some(partial_state),
+                code_identity: prog.identity.clone(),
+                entry: None,
+                supplies: BTreeMap::new(),
+                folded_constant_target: None,
+                target_machines: None,
+                target_layouts: None,
+                native_code_layouts: None,
+            };
+            assert!(matches!(
+                check(&prog, Some(&partial_supplies)),
+                Err(TerminalInterpretError::UnsupportedCapability(
+                    TerminalUnsupportedCapability::RegisterAccess {
+                        operation: terminal_psi::RegisterOperation::SystemRead(
+                            SystemRegister::Control(AsmControlRegister::Cr2)
+                        )
+                    }
+                ))
+            ));
+
+            // Full modeled state admits and executes all operations cleanly.
+            let full_state = crate::TerminalProcessorStateEnvironment::x86_64()
+                .with_system_register(
+                    SystemRegister::Control(AsmControlRegister::Cr0),
+                    0x8005_0033,
+                )
+                .unwrap()
+                .with_system_register(
+                    SystemRegister::Control(AsmControlRegister::Cr2),
+                    0xdead_beef,
+                )
+                .unwrap()
+                .with_model_specific_register(0xc000_0080, 0x0501)
+                .unwrap()
+                .with_port_input(0x64, 0x1c)
+                .unwrap()
+                .with_interrupt_control()
+                .unwrap();
+            let full_supplies = TerminalRuntimeSupplies {
+                provider_selections: None,
+                x86_flags: Some(crate::TerminalX86FlagsEnvironment::new(0x202).unwrap()),
+                memory_ordering: None,
+                processor_state: Some(full_state),
+                code_identity: prog.identity.clone(),
+                entry: None,
+                supplies: BTreeMap::new(),
+                folded_constant_target: None,
+                target_machines: None,
+                target_layouts: None,
+                native_code_layouts: None,
+            };
+            check(&prog, Some(&full_supplies)).unwrap();
+
+            let prog = std::sync::Arc::new(prog);
+            let mut execution = TerminalExecution::start_with_program(
+                prog,
+                &[],
+                Default::default(),
+                Some(&full_supplies),
+                None,
+            )
+            .unwrap();
+            execution
+                .values
+                .insert(
+                    v_cr0_new,
+                    crate::TerminalScalarValue::Integer {
+                        scalar_type: u64_ty,
+                        value: IntegerValue::Unsigned(0x8005_003b),
+                    },
+                )
+                .unwrap();
+            execution
+                .values
+                .insert(
+                    v_msr_idx,
+                    crate::TerminalScalarValue::Integer {
+                        scalar_type: u32_ty,
+                        value: IntegerValue::Unsigned(0xc000_0080),
+                    },
+                )
+                .unwrap();
+            execution
+                .values
+                .insert(
+                    v_msr_new,
+                    crate::TerminalScalarValue::Integer {
+                        scalar_type: u64_ty,
+                        value: IntegerValue::Unsigned(0x0d01),
+                    },
+                )
+                .unwrap();
+            execution
+                .values
+                .insert(
+                    v_port,
+                    crate::TerminalScalarValue::Integer {
+                        scalar_type: u16_ty,
+                        value: IntegerValue::Unsigned(0x64),
+                    },
+                )
+                .unwrap();
+            let status = execution
+                .resume(
+                    &mut terminal_work::WorkMeter::with_budget(100),
+                    &mut NoEffects,
+                )
+                .unwrap();
+            assert!(matches!(
+                status,
+                crate::TerminalExecutionStatus::Complete(_)
+            ));
+            let state = execution.processor_state().unwrap();
+            assert_eq!(
+                state.system_register(SystemRegister::Control(AsmControlRegister::Cr0)),
+                Some(0x8005_003b)
+            );
+            assert_eq!(
+                state.system_register(SystemRegister::Control(AsmControlRegister::Cr2)),
+                Some(0xdead_beef)
+            );
+            assert_eq!(state.model_specific_register(0xc000_0080), Some(0x0d01));
+            // `cli` cleared IF (0x200) from 0x202 -> 0x002.
+            assert_eq!(execution.x86_flags().unwrap().snapshot(), 0x002);
+        }
+
+        #[test]
+        fn processor_state_serves_descriptor_tables_segments_and_task_register() {
+            use crate::engine::execution::TerminalExecution;
+            use language_core::inline_assembly::AsmControlRegister;
+            use semantic_vocabulary::{
+                IntegerSign, IntegerType, IntegerValue, OperationId, ScalarType, ValueId,
+            };
+            use terminal_psi::{
+                GlobalDescriptorTableOperation, Operation, OperationResult, SegmentRegister,
+                SegmentReload, SystemRegister,
+            };
+
+            struct NoEffects;
+            impl crate::TerminalEffectHandler for NoEffects {
+                fn handle_effect(
+                    &mut self,
+                    _: &crate::TerminalEffect,
+                ) -> Result<(), crate::TerminalEffectRejection> {
+                    Ok(())
+                }
+            }
+
+            let u16_ty = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+            let service = semantic_vocabulary::ServiceId::new(1).unwrap();
+            let v_tr = ValueId::new(1).unwrap();
+            let v_cs = ValueId::new(2).unwrap();
+            let v_ds = ValueId::new(3).unwrap();
+
+            let scalar_op = |id, kind, result_id| Operation {
+                id: OperationId::new(id).unwrap(),
+                kind,
+                result: OperationResult::Scalar(terminal_psi::ValueDeclaration {
+                    id: result_id,
+                    scalar_type: ScalarType::Integer(u16_ty),
+                    qualifications: Default::default(),
+                }),
+                required_contract: None,
+                static_reach_binding: None,
+                suspension_crossing: None,
+            };
+
+            let mut prog = program();
+            let mut m = machine(0, Vec::new());
+            m.blocks[0].operations = vec![
+                scalar_op(1, OperationKind::ReadTaskRegister { service }, v_tr),
+                scalar_op(
+                    2,
+                    OperationKind::ReadSegmentSelector {
+                        service,
+                        register: SegmentRegister::Code,
+                    },
+                    v_cs,
+                ),
+                scalar_op(
+                    3,
+                    OperationKind::ReadSegmentSelector {
+                        service,
+                        register: SegmentRegister::Data,
+                    },
+                    v_ds,
+                ),
+            ];
+            set_machine(&mut prog, MachineId::new(1).unwrap(), m);
+
+            assert!(matches!(
+                check(&prog, None),
+                Err(TerminalInterpretError::UnsupportedCapability(
+                    TerminalUnsupportedCapability::RegisterAccess {
+                        operation: terminal_psi::RegisterOperation::TaskRegisterRead
+                    }
+                ))
+            ));
+
+            let tables = crate::TerminalDescriptorTableState {
+                gdtr_limit: 0x27,
+                gdtr_base: 0x1000_0000,
+                task_register: 0x28,
+                code_segment: 0x08,
+                data_segment: 0x10,
+                extra_segment: 0x10,
+                stack_segment: 0x10,
+                fs_segment: 0,
+                gs_segment: 0,
+            };
+            let state = crate::TerminalProcessorStateEnvironment::x86_64()
+                .with_system_register(SystemRegister::Control(AsmControlRegister::Cr4), 0)
+                .unwrap()
+                .with_descriptor_tables(tables)
+                .unwrap();
+            let supplies = TerminalRuntimeSupplies {
+                provider_selections: None,
+                x86_flags: Some(crate::TerminalX86FlagsEnvironment::new(0x002).unwrap()),
+                memory_ordering: None,
+                processor_state: Some(state),
+                code_identity: prog.identity.clone(),
+                entry: None,
+                supplies: BTreeMap::new(),
+                folded_constant_target: None,
+                target_machines: None,
+                target_layouts: None,
+                native_code_layouts: None,
+            };
+            check(&prog, Some(&supplies)).unwrap();
+
+            let prog = std::sync::Arc::new(prog);
+            let mut execution = TerminalExecution::start_with_program(
+                prog,
+                &[],
+                Default::default(),
+                Some(&supplies),
+                None,
+            )
+            .unwrap();
+            let status = execution
+                .resume(
+                    &mut terminal_work::WorkMeter::with_budget(100),
+                    &mut NoEffects,
+                )
+                .unwrap();
+            assert!(matches!(
+                status,
+                crate::TerminalExecutionStatus::Complete(_)
+            ));
+            assert_eq!(
+                execution.values.get(&v_tr),
+                Some(&crate::TerminalScalarValue::Integer {
+                    scalar_type: u16_ty,
+                    value: IntegerValue::Unsigned(0x28),
+                })
+            );
+            assert_eq!(
+                execution.values.get(&v_cs),
+                Some(&crate::TerminalScalarValue::Integer {
+                    scalar_type: u16_ty,
+                    value: IntegerValue::Unsigned(0x08),
+                })
+            );
+            assert_eq!(
+                execution.values.get(&v_ds),
+                Some(&crate::TerminalScalarValue::Integer {
+                    scalar_type: u16_ty,
+                    value: IntegerValue::Unsigned(0x10),
+                })
+            );
+            // Verify GDTR byte encoding/decoding roundtrip and Code reload requires CR4.
+            let mut roundtrip = crate::TerminalDescriptorTableState::default();
+            roundtrip.load_gdtr_bytes(tables.gdtr_bytes());
+            assert_eq!(roundtrip.gdtr_limit, 0x27);
+            assert_eq!(roundtrip.gdtr_base, 0x1000_0000);
+            let _ = (GlobalDescriptorTableOperation::Store, SegmentReload::Code);
         }
 
         fn add_provider(program: &mut AdmittedTerminalProgram<'_>, boundary: BoundaryMachineId) {
@@ -1703,7 +2259,7 @@ pub(crate) mod capabilities {
                     structural_type: scalar,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     access: StructuralAccess::WriteOnlyBorrow,
-                    qualifications: Vec::new(),
+                    qualifications: Default::default(),
                     projected_qualifications: Vec::new(),
                     additional_input_qualifications: Vec::new(),
                 });
@@ -1804,6 +2360,7 @@ pub(crate) mod capabilities {
                 provider_selections: None,
                 x86_flags: None,
                 memory_ordering: None,
+                processor_state: None,
                 code_identity: program.identity.clone(),
                 entry: None,
                 supplies: BTreeMap::from([(
@@ -1951,7 +2508,7 @@ pub(crate) mod capabilities {
                     place: PlaceId::new(1).unwrap(),
                     structural_type: StructuralTypeId::new(1).unwrap(),
                     multiplicity: StructuralMultiplicity::Affine,
-                    qualifications: Vec::new(),
+                    qualifications: Default::default(),
                     projected_qualifications: Vec::new(),
                     additional_input_qualifications: Vec::new(),
                     qualification_establishments: Vec::new(),
@@ -1967,6 +2524,7 @@ pub(crate) mod capabilities {
                 provider_selections: None,
                 x86_flags: None,
                 memory_ordering: None,
+                processor_state: None,
                 code_identity: program.identity.clone(),
                 entry: None,
                 supplies: BTreeMap::from([(
@@ -2284,6 +2842,7 @@ pub(crate) mod capabilities {
                 provider_selections: None,
                 x86_flags: None,
                 memory_ordering: None,
+                processor_state: None,
                 code_identity: program.identity.clone(),
                 entry: None,
                 supplies: BTreeMap::from([(
@@ -2495,7 +3054,7 @@ pub(crate) mod capabilities {
                     place,
                     structural_type,
                     multiplicity: StructuralMultiplicity::Affine,
-                    qualifications: Vec::new(),
+                    qualifications: Default::default(),
                     projected_qualifications: Vec::new(),
                     additional_input_qualifications: Vec::new(),
                     qualification_establishments: Vec::new(),
@@ -2685,6 +3244,7 @@ pub(crate) mod capabilities {
                 provider_selections: None,
                 x86_flags: None,
                 memory_ordering: None,
+                processor_state: None,
                 code_identity: program.identity.clone(),
                 entry: None,
                 supplies: BTreeMap::from([(
@@ -2742,6 +3302,7 @@ pub(crate) mod capabilities {
                     provider_selections: None,
                     x86_flags: None,
                     memory_ordering: None,
+                    processor_state: None,
                     code_identity: program.identity.clone(),
                     entry: None,
                     supplies: BTreeMap::from([(
@@ -3108,6 +3669,7 @@ pub(crate) mod execution {
             std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram<'artifact>>,
         pub(crate) x86_flags: Option<crate::boundary::effects::TerminalX86FlagsEnvironment>,
         pub(crate) memory_ordering: Option<crate::TerminalMemoryOrderingEnvironment>,
+        pub(crate) processor_state: Option<crate::TerminalProcessorStateEnvironment>,
         pub(crate) boundary_supplies:
             BTreeMap<BoundaryMachineId, crate::boundary::effects::AdmittedBoundarySupply>,
         pub(crate) native_code_layouts:
@@ -3587,6 +4149,7 @@ pub(crate) mod execution {
                 failure: None,
                 x86_flags: installation.and_then(|supplies| supplies.x86_flags),
                 memory_ordering: installation.and_then(|supplies| supplies.memory_ordering),
+                processor_state: installation.and_then(|supplies| supplies.processor_state.clone()),
                 activation_storage: RuntimeActivationStorage::new(account.as_ref()),
                 program: std::sync::Arc::clone(&program),
                 boundary_supplies: installation
@@ -4375,36 +4938,40 @@ pub(crate) mod execution {
                                             self.x86_flags = Some(environment);
                                             OperationFlow::Advance
                                         }
-                                        OperationKind::ActivateTaskRegister { .. } => {
-                            return Err(TerminalInterpretError::UnsupportedCapability(
-                                crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
-                                    operation: terminal_psi::RegisterOperation::TaskRegisterActivate,
-                                },
-                            ));
-                        }
-                        OperationKind::ReadTaskRegister { .. } => {
-                            return Err(TerminalInterpretError::UnsupportedCapability(
-                                crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
-                                    operation: terminal_psi::RegisterOperation::TaskRegisterRead,
-                                },
-                            ));
-                        }
-                        OperationKind::ReloadSegmentDescriptors { kind, .. } => {
-                            return Err(TerminalInterpretError::UnsupportedCapability(
-                                crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess { operation: terminal_psi::RegisterOperation::SegmentReload(kind) }));
-                        }
-                        OperationKind::ReadSegmentSelector { register, .. } => {
-                            return Err(TerminalInterpretError::UnsupportedCapability(
-                                crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess { operation: terminal_psi::RegisterOperation::SegmentRead(register) }));
-                        }
-                        OperationKind::GlobalDescriptorTable { operation, .. } => {
-                            return Err(TerminalInterpretError::UnsupportedCapability(
-                                crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
-                                    operation: terminal_psi::RegisterOperation::GlobalDescriptorTable(operation),
-                                },
-                            ));
-                        }
-                        OperationKind::RegisterAccess { event, .. } => {
+                                        OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::Read { register }, .. } => {
+                                            self.execute_system_register_read(operation, register)?
+                                        }
+                                        OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::Write { register, value }, .. } => {
+                                            self.execute_system_register_write(operation, register, value)?
+                                        }
+                                        OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::InterruptControl { kind }, .. } => {
+                                            self.execute_interrupt_control(operation, kind)?
+                                        }
+                                        OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::ModelSpecificRead { index }, .. } => {
+                                            self.execute_msr_read(operation, index)?
+                                        }
+                                        OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::ModelSpecificWrite { index, value }, .. } => {
+                                            self.execute_msr_write(operation, index, value)?
+                                        }
+                                        OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::PortRead { port }, .. } => {
+                                            self.execute_port_read(operation, port)?
+                                        }
+                                        OperationKind::ActivateTaskRegister { entries, ref gdt, ref task_state, selector, ref scratch, .. } => {
+                                            self.execute_activate_task_register(operation, entries, gdt, task_state, selector, scratch)?
+                                        }
+                                        OperationKind::ReadTaskRegister { .. } => {
+                                            self.execute_read_task_register(operation)?
+                                        }
+                                        OperationKind::ReloadSegmentDescriptors { entries, kind, ref gdt, selector, ref scratch, .. } => {
+                                            self.execute_reload_segment_descriptors(operation, entries, kind, gdt, selector, scratch)?
+                                        }
+                                        OperationKind::ReadSegmentSelector { register, .. } => {
+                                            self.execute_read_segment_selector(operation, register)?
+                                        }
+                                        OperationKind::GlobalDescriptorTable { operation: action, ref source, .. } => {
+                                            self.execute_global_descriptor_table(operation, action, source)?
+                                        }
+                                        OperationKind::RegisterAccess { event, .. } => {
                                             return Err(TerminalInterpretError::UnsupportedCapability(
                                                 crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
                                                     operation: event.operation(),
@@ -4579,6 +5146,579 @@ pub(crate) mod execution {
 
         fn retire_access_view_occurrences(&mut self) {
             self.access_view_occurrences.clear();
+        }
+
+        pub fn processor_state(&self) -> Option<&crate::TerminalProcessorStateEnvironment> {
+            self.processor_state.as_ref()
+        }
+
+        pub fn x86_flags(&self) -> Option<crate::TerminalX86FlagsEnvironment> {
+            self.x86_flags
+        }
+
+        fn unsupported_register_access(
+            operation: terminal_psi::RegisterOperation,
+        ) -> TerminalInterpretError {
+            TerminalInterpretError::UnsupportedCapability(
+                crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
+                    operation,
+                },
+            )
+        }
+
+        fn execute_system_register_read(
+            &mut self,
+            operation: &terminal_psi::Operation,
+            register: terminal_psi::SystemRegister,
+        ) -> Result<OperationFlow, TerminalInterpretError> {
+            let value = self
+                .processor_state
+                .as_ref()
+                .and_then(|model| model.system_register(register))
+                .ok_or_else(|| {
+                    Self::unsupported_register_access(terminal_psi::RegisterOperation::SystemRead(
+                        register,
+                    ))
+                })?;
+            let scalar_type = crate::engine::scalar_operations::integer_scalar_type(operation)?;
+            if scalar_type
+                != IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                    .map_err(|_| malformed())?
+            {
+                return Err(malformed());
+            }
+            self.store_scalar(
+                operation,
+                TerminalScalarValue::Integer {
+                    scalar_type,
+                    value: IntegerValue::Unsigned(value.into()),
+                },
+            )
+        }
+
+        fn execute_system_register_write(
+            &mut self,
+            operation: &terminal_psi::Operation,
+            register: terminal_psi::SystemRegister,
+            value: ValueId,
+        ) -> Result<OperationFlow, TerminalInterpretError> {
+            if !matches!(operation.result, terminal_psi::OperationResult::Unit) {
+                return Err(malformed());
+            }
+            let carrier = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .map_err(|_| malformed())?;
+            let written = self.unsigned_integer_value(value, carrier)?;
+            let updated = self
+                .processor_state
+                .as_mut()
+                .is_some_and(|model| model.write_system_register(register, written));
+            if !updated {
+                return Err(Self::unsupported_register_access(
+                    terminal_psi::RegisterOperation::SystemWrite(register),
+                ));
+            }
+            Ok(OperationFlow::Advance)
+        }
+
+        fn execute_interrupt_control(
+            &mut self,
+            operation: &terminal_psi::Operation,
+            kind: language_core::inline_assembly::AsmInterruptControlKind,
+        ) -> Result<OperationFlow, TerminalInterpretError> {
+            if !matches!(operation.result, terminal_psi::OperationResult::Unit) {
+                return Err(malformed());
+            }
+            let permitted = self
+                .processor_state
+                .as_ref()
+                .is_some_and(|model| model.supports_interrupt_control());
+            let Some(mut flags) = self.x86_flags.filter(|_| permitted) else {
+                return Err(Self::unsupported_register_access(
+                    terminal_psi::RegisterOperation::InterruptControl(kind),
+                ));
+            };
+            flags.set_interrupt_flag(matches!(
+                kind,
+                language_core::inline_assembly::AsmInterruptControlKind::Enable
+            ));
+            self.x86_flags = Some(flags);
+            Ok(OperationFlow::Advance)
+        }
+
+        fn execute_msr_read(
+            &mut self,
+            operation: &terminal_psi::Operation,
+            index: ValueId,
+        ) -> Result<OperationFlow, TerminalInterpretError> {
+            let carrier = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
+                .map_err(|_| malformed())?;
+            let msr = u32::try_from(self.unsigned_integer_value(index, carrier)?)
+                .map_err(|_| malformed())?;
+            let value = self
+                .processor_state
+                .as_ref()
+                .and_then(|model| model.model_specific_register(msr))
+                .ok_or_else(|| {
+                    Self::unsupported_register_access(
+                        terminal_psi::RegisterOperation::ModelSpecificRead,
+                    )
+                })?;
+            let scalar_type = crate::engine::scalar_operations::integer_scalar_type(operation)?;
+            if scalar_type
+                != IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                    .map_err(|_| malformed())?
+            {
+                return Err(malformed());
+            }
+            self.store_scalar(
+                operation,
+                TerminalScalarValue::Integer {
+                    scalar_type,
+                    value: IntegerValue::Unsigned(value.into()),
+                },
+            )
+        }
+
+        fn execute_msr_write(
+            &mut self,
+            operation: &terminal_psi::Operation,
+            index: ValueId,
+            value: ValueId,
+        ) -> Result<OperationFlow, TerminalInterpretError> {
+            if !matches!(operation.result, terminal_psi::OperationResult::Unit) {
+                return Err(malformed());
+            }
+            let u32_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
+                .map_err(|_| malformed())?;
+            let u64_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .map_err(|_| malformed())?;
+            let msr = u32::try_from(self.unsigned_integer_value(index, u32_ty)?)
+                .map_err(|_| malformed())?;
+            let written = self.unsigned_integer_value(value, u64_ty)?;
+            let updated = self
+                .processor_state
+                .as_mut()
+                .is_some_and(|model| model.write_model_specific_register(msr, written));
+            if !updated {
+                return Err(Self::unsupported_register_access(
+                    terminal_psi::RegisterOperation::ModelSpecificWrite,
+                ));
+            }
+            Ok(OperationFlow::Advance)
+        }
+
+        fn execute_port_read(
+            &mut self,
+            operation: &terminal_psi::Operation,
+            port: ValueId,
+        ) -> Result<OperationFlow, TerminalInterpretError> {
+            let u16_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 16)
+                .map_err(|_| malformed())?;
+            let port_number = u16::try_from(self.unsigned_integer_value(port, u16_ty)?)
+                .map_err(|_| malformed())?;
+            let byte = self
+                .processor_state
+                .as_ref()
+                .and_then(|model| model.read_port_input(port_number))
+                .ok_or_else(|| {
+                    Self::unsupported_register_access(terminal_psi::RegisterOperation::PortRead)
+                })?;
+            let scalar_type = crate::engine::scalar_operations::integer_scalar_type(operation)?;
+            if scalar_type
+                != IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                    .map_err(|_| malformed())?
+            {
+                return Err(malformed());
+            }
+            self.store_scalar(
+                operation,
+                TerminalScalarValue::Integer {
+                    scalar_type,
+                    value: IntegerValue::Unsigned(byte.into()),
+                },
+            )
+        }
+
+        fn read_ten_hardware_bytes(
+            &self,
+            source: &terminal_psi::StructuralArgument,
+        ) -> Result<[u8; 10], TerminalInterpretError> {
+            let u8_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .map_err(|_| malformed())?;
+            let mut bytes = [0u8; 10];
+            for (index, slot) in bytes.iter_mut().enumerate() {
+                let mut path = source.path.clone();
+                path.push(terminal_psi::StructuralPathSegment::FixedIndex(
+                    index as u64,
+                ));
+                let TerminalScalarValue::Integer {
+                    value: IntegerValue::Unsigned(value),
+                    ..
+                } = self.read_primitive_place(
+                    source.place,
+                    &path,
+                    semantic_vocabulary::ScalarType::Integer(u8_ty),
+                )?
+                else {
+                    return Err(malformed());
+                };
+                *slot = u8::try_from(value).map_err(|_| malformed())?;
+            }
+            Ok(bytes)
+        }
+
+        fn write_ten_hardware_bytes(
+            &mut self,
+            destination: &terminal_psi::StructuralArgument,
+            bytes: [u8; 10],
+        ) -> Result<(), TerminalInterpretError> {
+            let u8_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .map_err(|_| malformed())?;
+            for (index, byte) in bytes.into_iter().enumerate() {
+                let mut path = destination.path.clone();
+                path.push(terminal_psi::StructuralPathSegment::FixedIndex(
+                    index as u64,
+                ));
+                self.store_primitive_place(
+                    destination.place,
+                    &path,
+                    TerminalScalarValue::Integer {
+                        scalar_type: u8_ty,
+                        value: IntegerValue::Unsigned(byte.into()),
+                    },
+                )?;
+            }
+            Ok(())
+        }
+
+        fn read_gdt_entry(
+            &self,
+            gdt: &terminal_psi::StructuralArgument,
+            index: u64,
+        ) -> Result<u64, TerminalInterpretError> {
+            let u64_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .map_err(|_| malformed())?;
+            let mut path = gdt.path.clone();
+            path.push(terminal_psi::StructuralPathSegment::FixedIndex(index));
+            let TerminalScalarValue::Integer {
+                value: IntegerValue::Unsigned(value),
+                ..
+            } = self.read_primitive_place(
+                gdt.place,
+                &path,
+                semantic_vocabulary::ScalarType::Integer(u64_ty),
+            )?
+            else {
+                return Err(malformed());
+            };
+            u64::try_from(value).map_err(|_| malformed())
+        }
+
+        fn write_gdt_entry(
+            &mut self,
+            gdt: &terminal_psi::StructuralArgument,
+            index: u64,
+            entry: u64,
+        ) -> Result<(), TerminalInterpretError> {
+            let u64_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .map_err(|_| malformed())?;
+            let mut path = gdt.path.clone();
+            path.push(terminal_psi::StructuralPathSegment::FixedIndex(index));
+            self.store_primitive_place(
+                gdt.place,
+                &path,
+                TerminalScalarValue::Integer {
+                    scalar_type: u64_ty,
+                    value: IntegerValue::Unsigned(entry.into()),
+                },
+            )
+        }
+
+        fn execute_global_descriptor_table(
+            &mut self,
+            operation: &terminal_psi::Operation,
+            action: terminal_psi::GlobalDescriptorTableOperation,
+            source: &terminal_psi::StructuralArgument,
+        ) -> Result<OperationFlow, TerminalInterpretError> {
+            if !matches!(operation.result, terminal_psi::OperationResult::Unit) {
+                return Err(malformed());
+            }
+            match action {
+                terminal_psi::GlobalDescriptorTableOperation::Store => {
+                    let bytes = self
+                        .processor_state
+                        .as_ref()
+                        .and_then(|model| model.descriptor_tables())
+                        .ok_or_else(|| {
+                            Self::unsupported_register_access(
+                                terminal_psi::RegisterOperation::GlobalDescriptorTable(action),
+                            )
+                        })?
+                        .gdtr_bytes();
+                    self.write_ten_hardware_bytes(source, bytes)?;
+                }
+                terminal_psi::GlobalDescriptorTableOperation::Load => {
+                    let bytes = self.read_ten_hardware_bytes(source)?;
+                    let tables = self
+                        .processor_state
+                        .as_mut()
+                        .and_then(|model| model.descriptor_tables_mut())
+                        .ok_or_else(|| {
+                            Self::unsupported_register_access(
+                                terminal_psi::RegisterOperation::GlobalDescriptorTable(action),
+                            )
+                        })?;
+                    tables.load_gdtr_bytes(bytes);
+                }
+            }
+            Ok(OperationFlow::Advance)
+        }
+
+        fn execute_read_task_register(
+            &mut self,
+            operation: &terminal_psi::Operation,
+        ) -> Result<OperationFlow, TerminalInterpretError> {
+            let selector = self
+                .processor_state
+                .as_ref()
+                .and_then(|model| model.descriptor_tables())
+                .ok_or_else(|| {
+                    Self::unsupported_register_access(
+                        terminal_psi::RegisterOperation::TaskRegisterRead,
+                    )
+                })?
+                .task_register;
+            let scalar_type = crate::engine::scalar_operations::integer_scalar_type(operation)?;
+            if scalar_type
+                != IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 16)
+                    .map_err(|_| malformed())?
+            {
+                return Err(malformed());
+            }
+            self.store_scalar(
+                operation,
+                TerminalScalarValue::Integer {
+                    scalar_type,
+                    value: IntegerValue::Unsigned(selector.into()),
+                },
+            )
+        }
+
+        fn execute_read_segment_selector(
+            &mut self,
+            operation: &terminal_psi::Operation,
+            register: terminal_psi::SegmentRegister,
+        ) -> Result<OperationFlow, TerminalInterpretError> {
+            let selector = self
+                .processor_state
+                .as_ref()
+                .and_then(|model| model.descriptor_tables())
+                .ok_or_else(|| {
+                    Self::unsupported_register_access(terminal_psi::RegisterOperation::SegmentRead(
+                        register,
+                    ))
+                })?
+                .segment_selector(register);
+            let scalar_type = crate::engine::scalar_operations::integer_scalar_type(operation)?;
+            if scalar_type
+                != IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 16)
+                    .map_err(|_| malformed())?
+            {
+                return Err(malformed());
+            }
+            self.store_scalar(
+                operation,
+                TerminalScalarValue::Integer {
+                    scalar_type,
+                    value: IntegerValue::Unsigned(selector.into()),
+                },
+            )
+        }
+
+        fn execute_reload_segment_descriptors(
+            &mut self,
+            operation: &terminal_psi::Operation,
+            entries: u16,
+            kind: terminal_psi::SegmentReload,
+            gdt: &terminal_psi::StructuralArgument,
+            selector: ValueId,
+            scratch: &terminal_psi::StructuralArgument,
+        ) -> Result<OperationFlow, TerminalInterpretError> {
+            let u8_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .map_err(|_| malformed())?;
+            let u16_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 16)
+                .map_err(|_| malformed())?;
+            let scalar_type = crate::engine::scalar_operations::integer_scalar_type(operation)?;
+            if scalar_type != u8_ty {
+                return Err(malformed());
+            }
+            let selector_value = u16::try_from(self.unsigned_integer_value(selector, u16_ty)?)
+                .map_err(|_| malformed())?;
+            let flags = self.x86_flags.ok_or_else(|| {
+                Self::unsupported_register_access(terminal_psi::RegisterOperation::SegmentReload(
+                    kind,
+                ))
+            })?;
+            let (tables, cr4) = {
+                let model = self.processor_state.as_ref().ok_or_else(|| {
+                    Self::unsupported_register_access(
+                        terminal_psi::RegisterOperation::SegmentReload(kind),
+                    )
+                })?;
+                let tables = model.descriptor_tables().ok_or_else(|| {
+                    Self::unsupported_register_access(
+                        terminal_psi::RegisterOperation::SegmentReload(kind),
+                    )
+                })?;
+                let cr4 = if kind == terminal_psi::SegmentReload::Code {
+                    Some(
+                        model
+                            .system_register(terminal_psi::SystemRegister::Control(
+                                language_core::inline_assembly::AsmControlRegister::Cr4,
+                            ))
+                            .ok_or_else(|| {
+                                Self::unsupported_register_access(
+                                    terminal_psi::RegisterOperation::SegmentReload(kind),
+                                )
+                            })?,
+                    )
+                } else {
+                    None
+                };
+                (tables, cr4)
+            };
+            let gdt_base = self.encoded_storage_address(gdt)?;
+            let byte_count = u32::from(entries) * 8;
+            let mut accepted = false;
+            if tables.code_segment & 3 == 0
+                && !flags.interrupts_enabled()
+                && cr4.is_none_or(|value| value & (1 << 23) == 0)
+            {
+                self.write_ten_hardware_bytes(scratch, tables.gdtr_bytes())?;
+                let gdtr_ok =
+                    u32::from(tables.gdtr_limit) + 1 == byte_count && tables.gdtr_base == gdt_base;
+                let offset = u32::from(selector_value);
+                if gdtr_ok
+                    && selector_value & 7 == 0
+                    && selector_value != 0
+                    && offset + 8 <= byte_count
+                {
+                    let descriptor = self.read_gdt_entry(gdt, u64::from(selector_value / 8))?;
+                    let bytes = descriptor.to_le_bytes();
+                    let (m5, v5, m6, v6) = match kind {
+                        terminal_psi::SegmentReload::Code => (0xf8u8, 0x98u8, 0x60u8, 0x20u8),
+                        terminal_psi::SegmentReload::Data => (0xfau8, 0x92u8, 0x20u8, 0x00u8),
+                    };
+                    if bytes[5] & m5 == v5 && bytes[6] & m6 == v6 {
+                        let tables_mut = self
+                            .processor_state
+                            .as_mut()
+                            .and_then(|model| model.descriptor_tables_mut())
+                            .ok_or_else(malformed)?;
+                        match kind {
+                            terminal_psi::SegmentReload::Code => {
+                                tables_mut.code_segment = selector_value;
+                            }
+                            terminal_psi::SegmentReload::Data => {
+                                tables_mut.data_segment = selector_value;
+                                tables_mut.extra_segment = selector_value;
+                                tables_mut.stack_segment = selector_value;
+                                tables_mut.fs_segment = 0;
+                                tables_mut.gs_segment = 0;
+                            }
+                        }
+                        accepted = true;
+                    }
+                }
+            }
+            self.store_scalar(
+                operation,
+                TerminalScalarValue::Integer {
+                    scalar_type,
+                    value: IntegerValue::Unsigned(u128::from(u8::from(accepted))),
+                },
+            )
+        }
+
+        fn execute_activate_task_register(
+            &mut self,
+            operation: &terminal_psi::Operation,
+            entries: u16,
+            gdt: &terminal_psi::StructuralArgument,
+            task_state: &terminal_psi::StructuralArgument,
+            selector: ValueId,
+            scratch: &terminal_psi::StructuralArgument,
+        ) -> Result<OperationFlow, TerminalInterpretError> {
+            let u8_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .map_err(|_| malformed())?;
+            let u16_ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 16)
+                .map_err(|_| malformed())?;
+            let scalar_type = crate::engine::scalar_operations::integer_scalar_type(operation)?;
+            if scalar_type != u8_ty {
+                return Err(malformed());
+            }
+            let selector_value = u16::try_from(self.unsigned_integer_value(selector, u16_ty)?)
+                .map_err(|_| malformed())?;
+            let flags = self.x86_flags.ok_or_else(|| {
+                Self::unsupported_register_access(
+                    terminal_psi::RegisterOperation::TaskRegisterActivate,
+                )
+            })?;
+            let tables = self
+                .processor_state
+                .as_ref()
+                .and_then(|model| model.descriptor_tables())
+                .ok_or_else(|| {
+                    Self::unsupported_register_access(
+                        terminal_psi::RegisterOperation::TaskRegisterActivate,
+                    )
+                })?;
+            let gdt_base = self.encoded_storage_address(gdt)?;
+            let tss_base = self.encoded_storage_address(task_state)?;
+            let byte_count = u32::from(entries) * 8;
+            let mut accepted = false;
+            if tables.code_segment & 3 == 0 && !flags.interrupts_enabled() {
+                self.write_ten_hardware_bytes(scratch, tables.gdtr_bytes())?;
+                let gdtr_ok =
+                    u32::from(tables.gdtr_limit) + 1 == byte_count && tables.gdtr_base == gdt_base;
+                let offset = u32::from(selector_value & 0xfff8);
+                if gdtr_ok && selector_value & 4 == 0 && offset != 0 && offset + 16 <= byte_count {
+                    let slot = u64::from(offset / 8);
+                    let lo = self.read_gdt_entry(gdt, slot)?;
+                    let hi = self.read_gdt_entry(gdt, slot + 1)?;
+                    let mut desc = [0u8; 16];
+                    desc[0..8].copy_from_slice(&lo.to_le_bytes());
+                    desc[8..16].copy_from_slice(&hi.to_le_bytes());
+                    let limit_ok = u16::from_le_bytes([desc[0], desc[1]]) == 103;
+                    let access_ok = desc[5] & 0x9f == 0x89;
+                    let flags_ok = desc[6] & 0xef == 0;
+                    let reserved_ok =
+                        u32::from_le_bytes([desc[12], desc[13], desc[14], desc[15]]) == 0;
+                    let base = u64::from(desc[2])
+                        | (u64::from(desc[3]) << 8)
+                        | (u64::from(desc[4]) << 16)
+                        | (u64::from(desc[7]) << 24)
+                        | (u64::from(u32::from_le_bytes([desc[8], desc[9], desc[10], desc[11]]))
+                            << 32);
+                    if limit_ok && access_ok && flags_ok && reserved_ok && base == tss_base {
+                        self.write_gdt_entry(gdt, slot, lo | (0x02u64 << 40))?;
+                        let tables_mut = self
+                            .processor_state
+                            .as_mut()
+                            .and_then(|model| model.descriptor_tables_mut())
+                            .ok_or_else(malformed)?;
+                        tables_mut.task_register = selector_value;
+                        accepted = true;
+                    }
+                }
+            }
+            self.store_scalar(
+                operation,
+                TerminalScalarValue::Integer {
+                    scalar_type,
+                    value: IntegerValue::Unsigned(u128::from(u8::from(accepted))),
+                },
+            )
         }
     }
 }

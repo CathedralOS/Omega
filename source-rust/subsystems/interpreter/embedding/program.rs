@@ -1436,6 +1436,18 @@ pub(crate) mod instance {
                 .and_then(|execution| execution.result())
         }
 
+        pub fn processor_state(&self) -> Option<&crate::TerminalProcessorStateEnvironment> {
+            self.execution
+                .as_ref()
+                .and_then(|execution| execution.processor_state())
+        }
+
+        pub fn x86_flags(&self) -> Option<crate::TerminalX86FlagsEnvironment> {
+            self.execution
+                .as_ref()
+                .and_then(|execution| execution.x86_flags())
+        }
+
         pub fn observed_entry_result(
             &self,
             machine: semantic_vocabulary::MachineId,
@@ -2641,6 +2653,7 @@ pub(crate) mod program {
                     provider_selections: None,
                     x86_flags: None,
                     memory_ordering: None,
+                    processor_state: None,
                     code_identity: self.program.identity.clone(),
                     entry: None,
                     supplies: BTreeMap::new(),

@@ -2,7 +2,7 @@
 
 Comparing a register with itself establishes the zero flag without changing its value; both label edges preserve the original register.
 
-Owning requirement: **CHECKED-ASM-LABEL-CONTRACTS**, ordinary flag production and labeled control through checking, Terminal Psi and native execution. The same comparison uses `eax` with `jz` on x86-64 and `w0` with `b.eq` on AArch64. Every place binds all four hosted targets and declares expected exit 0. The bound is 37 throughout.
+Owning requirement: checked assembly, ordinary flag production and labeled control through checking, Terminal Psi and native execution. The same comparison uses `eax` with `jz` on x86-64 and `w0` with `b.eq` on AArch64. Every place binds all four hosted targets and declares expected exit 0. The bound is 37 throughout.
 
 The impossible fallthrough explicitly requires `false`. This is an incoming-edge goal which the caller must prove from the comparison; it is never an admission. Label bodies still owe their outgoing obligations under their declared contracts. The final label explicitly ensures `output == 37`; extraction must preserve that checked goal through the ordinary helper call before the enclosing result contract can consume it. Original unproved source and its diagnostic are preserved in local checkpoint `d09e4a4d48a` and the task evidence; no runtime oracle was weakened.
 
@@ -113,7 +113,7 @@ realization, encoding and native emission carry the unchanged program. Linux
 x86-64 dual-engine runs establish execution on that host; the other hosted
 targets are declared and checked, with matching-host execution still unverified.
 This production addresses the captured-scalar goal frontier of
-**CHECKED-ASM-LABEL-CONTRACTS**; the task's remaining catalog families, AArch64
+checked assembly; the task's remaining catalog families, AArch64
 countdown parity, effect retirement, privileged settlement, supplied-environment
 interpretation and integration canaries remain open.
 

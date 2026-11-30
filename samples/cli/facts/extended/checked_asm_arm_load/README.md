@@ -2,7 +2,7 @@
 
 An AArch64 `ldr` destination, place reads the typed place, and the following Omega use reads that recorded value.
 
-Owning item: **CHECKED-ASM-LABEL-CONTRACTS** (`TASKS.md`). Exact requirement: the instruction catalog admits `ldr` as a `MemoryTransfer` Load on `linux_arm64` and `macos_arm64`, so the memory operand is an ordinary Omega place expression and the instruction lowers to the same checked place read an ordinary assignment performs; the destination records that value and the following Omega use reads that recorded value. Every positive place binds `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and declares `Expected exit: 0`.
+Owning item: [checked assembly](../../../../../wiki/spec/language/assembly.md). Exact requirement: the instruction catalog admits `ldr` as a `MemoryTransfer` Load on `linux_arm64` and `macos_arm64`, so the memory operand is an ordinary Omega place expression and the instruction lowers to the same checked place read an ordinary assignment performs; the destination records that value and the following Omega use reads that recorded value. Every positive place binds `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and declares `Expected exit: 0`.
 
 Host boundary: this row is measured on Apple Silicon (`macos_arm64`). Unlike the Windows host that first pinned the local place, the native leg of the native/Psi comparison executes the row's `macos_arm64` program here; `linux_arm64`, `linux_x86_64` and `windows_x86_64` are bound and checked, and no Linux or x86 image is executed on this host. The earlier note ("Native arm64 execution is not available here") described that Windows host, not this one.
 
@@ -94,7 +94,7 @@ with its authored fragment):
 
 ## Regression repair (psi)
 
-`CHECKED-ASM-LABEL-CONTRACTS` carries a current main regression: a register
+checked assembly carries a current main regression: a register
 loaded from a mutable input must preserve that snapshot across a conditional
 label edge after the input changes. Reproduced on this host at base
 `bd3c83daeef` and still red on `3e4ab71ea0d`, with a labeled body that loads
@@ -152,7 +152,7 @@ place: the native/Psi comparison with stdin closed; per twin:
 
 ## Remaining open
 
-Under `CHECKED-ASM-LABEL-CONTRACTS`, unchanged by this row: dynamic
+Under checked assembly, unchanged by this row: dynamic
 multi-register clobber sets, 64-bit GPR alias bit slices, floating-point/vector
 register constraints, arbitrary hardware flag dependencies, and the
 ISA/register-view work that keeps an arm64 countdown and unmodeled flag

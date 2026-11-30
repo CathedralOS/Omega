@@ -9,6 +9,13 @@ machine main() crashes Trap {
  machine bad() { crash Trap; }
 }
 machine observe(object: @mutable Snapshot) {
- asm { entry: mov eax, 4294967295; add eax, 1; pushfq object.value; jmp observed;
- observed requires (object.value & 2261u64) == 149u64: nop }
+ asm {
+     mov eax, 4294967295;
+     add eax, 1;
+     pushfq object.value;
+     jmp observed;
+     asm machine observed requires (object.value & 2261u64) == 149u64 {
+         nop
+     }
+ }
 }

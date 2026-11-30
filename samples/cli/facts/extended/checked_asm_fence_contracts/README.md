@@ -1,6 +1,6 @@
 # Checked fence contracts
 
-Owning tasks: **BUILD-OWNED-TARGET-SELECTION** for explicit target selection, and **CHECKED-ASM-LABEL-CONTRACTS** for checked fence contracts and execution.
+Owning tasks: **BUILD-OWNED-TARGET-SELECTION** for explicit target selection, and checked assembly for checked fence contracts and execution.
 
 Checked fence sequences retain their catalog target, ordering and exact empty clobber set while carrying input 37 to a result requiring 37.
 

@@ -3,17 +3,22 @@
 machine main() crashes Trap {
  let mutable snapshot: u64 = 0;
  asm clobbers rax, rflags, r10, r15 {
- entry:
-  mov eax, 4294967295;
-  add eax, 1;
-  pushfq snapshot;
-  jmp observed;
- observed requires (snapshot & 2261u64) == 85u64:
-  nop
+     mov eax, 4294967295;
+     add eax, 1;
+     pushfq snapshot;
+     jmp observed;
+     asm machine observed requires (snapshot & 2261u64) == 85u64 {
+         nop
+     }
  }
  transition { _ -> next(snapshot) }
  machine next(carried: u64) requires (carried & 2261u64) == 85u64 {
-  asm { observed requires (carried & 2261u64) == 85u64: nop }
+  asm {
+      transition -> observed;
+      asm machine observed requires (carried & 2261u64) == 85u64 {
+          nop
+      }
+  }
   transition (carried & 2261u64) == 85u64 { true -> done(), false -> bad() }
  }
  machine done() {}

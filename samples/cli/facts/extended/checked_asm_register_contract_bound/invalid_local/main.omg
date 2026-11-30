@@ -32,11 +32,11 @@ X86ReadAsm satisfies SelectedReadAsm {
         SelectedBodyCheck::require_tag(17u64);
         let mutable val: u32 = 0;
         asm {
-        entry:
             mov eax, 97;
             jmp done;
-        done requires eax <= 97:
-            mov val, eax
+            asm machine done requires eax <= 97 {
+                mov val, eax
+            }
         }
         val as u64
     }

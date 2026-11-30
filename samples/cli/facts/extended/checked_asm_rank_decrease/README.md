@@ -7,7 +7,7 @@ decrease `terminates by eax -> Nat::Descending`. The countdown fact's label
 contracts `loop requires eax > 0` and `done requires eax == 0` are ordinary
 edge obligations. They are not this termination promise.
 
-Owning item: **CHECKED-ASM-LABEL-CONTRACTS**. The nine places bind
+Owning item: checked assembly. The nine places bind
 `linux_x86_64`, `windows_x86_64`, and `macos_x86_64`. On Windows x86_64 both
 engines exit 0. Each reject twin changes only `done requires eax == 0` to
 `done requires eax == 1`.
