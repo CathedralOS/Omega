@@ -59,8 +59,8 @@ in the native pipeline.
 | [Resources across suspension](../../../../../wiki/spec/resources/suspension.md) | Live places, loan origins and backing across a possibly suspending call. The compiler still encodes the retired carry policy. |
 | [Effects](../../../../../wiki/spec/language/effects.md) | Service identity, synchronous invocation, suspension, blocking, crash routes and positive progress, separate even when inference computes them in one graph walk. |
 
-The [resolved domain](symbol-resolved-trees/nodes/declarations_and_machines.rs)
-and [typed domain](typed-trees/definitions/declarations.rs) keep
+The [resolved domain](symbol-resolved-trees/nodes/declarations/domain.rs)
+and [typed domain](typed-trees/definitions/declarations/domain.rs) keep
 predicate, role, route, alias, classification and semantic-identity records.
 The [typed machine](typed-trees/callables/calls_and_control_flow.rs) carries
 normalized supply, termination plan, service row and separate operational
