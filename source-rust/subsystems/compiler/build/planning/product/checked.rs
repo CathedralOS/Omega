@@ -1,5 +1,8 @@
 //! Check an opened Product once and retain each requested target's own result.
 use super::ProductStage;
+use super::outgoing_operations::{
+    CheckedEntry, CheckedEntryOutgoingOperations, query_checked_entry,
+};
 use build_declarations::BuildDeclaration;
 use diagnostics::Diagnostic;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
@@ -16,6 +19,7 @@ pub struct CheckedProduct {
 struct CheckedDeployment {
     target: TargetProfile,
     result: Result<Vec<Diagnostic>, Vec<Diagnostic>>,
+    program: Option<compiler::NativeProgram>,
 }
 
 impl CheckedProduct {
@@ -48,6 +52,64 @@ impl CheckedProduct {
             return Err(errors.clone());
         }
         Ok(advisories)
+    }
+
+    /// Read-only, in-memory query for the boundary operations and authority
+    /// reachable from one entry of this checked Product on `target`.
+    pub fn outgoing_operations(
+        &self,
+        target: TargetProfile,
+        entry: CheckedEntry<'_>,
+    ) -> Result<CheckedEntryOutgoingOperations, Vec<Diagnostic>> {
+        let deployment = self
+            .deployments
+            .iter()
+            .find(|row| row.target == target)
+            .ok_or_else(|| {
+                vec![Diagnostic::error(format!(
+                    "the checked Product did not select deployment `{}`",
+                    target.target_name()
+                ))]
+            })?;
+        if let Err(errors) = &deployment.result {
+            return Err(errors.clone());
+        }
+        if let Err(errors) = &self.unrequested_rows {
+            return Err(errors.clone());
+        }
+        let program = deployment.program.as_ref().ok_or_else(|| {
+            vec![Diagnostic::error(format!(
+                "checked deployment `{}` has no checked target program to query",
+                target.target_name()
+            ))]
+        })?;
+        query_checked_entry(program, target, entry)
+    }
+
+    /// Consume this checked Product to obtain the checked native program for
+    /// `target`, allowing native emission from the exact inputs already queried.
+    pub fn into_native_program(
+        self,
+        target: TargetProfile,
+    ) -> Result<compiler::NativeProgram, Vec<Diagnostic>> {
+        self.unrequested_rows?;
+        let deployment = self
+            .deployments
+            .into_iter()
+            .find(|row| row.target == target)
+            .ok_or_else(|| {
+                vec![Diagnostic::error(format!(
+                    "the checked Product did not select deployment `{}`",
+                    target.target_name()
+                ))]
+            })?;
+        deployment.result?;
+        deployment.program.ok_or_else(|| {
+            vec![Diagnostic::error(format!(
+                "checked deployment `{}` has no checked target program to emit",
+                target.target_name()
+            ))]
+        })
     }
 }
 
@@ -120,6 +182,7 @@ impl ProductStage<'_> {
                     .map(|&target| CheckedDeployment {
                         target,
                         result: Ok(Vec::new()),
+                        program: None,
                     })
                     .collect(),
             });
@@ -162,9 +225,11 @@ impl ProductStage<'_> {
                                 .and_then(|program| program.check_target(None, &mut target_timings))
                                 .and_then(|row| {
                                     if selected {
-                                        row.require_complete()
+                                        row.into_complete().map(|(advisories, program)| {
+                                            (advisories, Some(program))
+                                        })
                                     } else {
-                                        Ok(row.advisories)
+                                        Ok((row.advisories, None))
                                     }
                                 });
                             (target_timings, target, selected, result)
@@ -178,10 +243,18 @@ impl ProductStage<'_> {
         for (target_timings, target, selected, result) in prepared {
             timings.extend(&target_timings);
             if selected {
-                deployments.push(CheckedDeployment { target, result });
+                let (result, program) = match result {
+                    Ok((advisories, program)) => (Ok(advisories), program),
+                    Err(errors) => (Err(errors), None),
+                };
+                deployments.push(CheckedDeployment {
+                    target,
+                    result,
+                    program,
+                });
             } else {
                 unrequested_rows = unrequested_rows.and_then(|mut advisories| {
-                    let row_advisories = result.map_err(|mut diagnostics| {
+                    let (row_advisories, _) = result.map_err(|mut diagnostics| {
                         for diagnostic in &mut diagnostics {
                             diagnostic.message = format!(
                                 "the `{}` Build row: {}",
@@ -201,6 +274,7 @@ impl ProductStage<'_> {
                 deployments.push(CheckedDeployment {
                     target,
                     result: Ok(Vec::new()),
+                    program: None,
                 });
             }
         }
