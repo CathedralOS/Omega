@@ -846,7 +846,11 @@ fn verify_sample_in_mode(
 
     let source_only_role = matches!(project.role.as_str(), "check-only" | "library");
     if mode != GateMode::Full || source_only_role {
-        let check_entry = if source_only_role || project.native_rejection.is_some() {
+        let check_entry = if mode != GateMode::SourceOnly
+            && project.package_workflow == PackageWorkflow::Locked
+        {
+            product_entry
+        } else if source_only_role || project.native_rejection.is_some() {
             entry
         } else {
             product_entry

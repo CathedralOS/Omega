@@ -378,10 +378,16 @@ impl<'a> Replay<'a> {
                     }
                     continue;
                 };
-                let Some((parameter, _, _)) = self.parameter(callee, written.root) else {
+                let Some((parameter, _, formal_type)) = self.parameter(callee, written.root) else {
                     return Err("published write does not name a callee formal");
                 };
-                let Some(actual) = self.actual_slot(call, parameter, &written.path) else {
+                let Some(actual) = self.actual_slot_for_formal(
+                    machine,
+                    call,
+                    parameter,
+                    formal_type,
+                    &written.path,
+                ) else {
                     return Ok(None);
                 };
                 if let Some(targets) = self.native_write_targets(machine, before, &actual) {
@@ -1087,10 +1093,17 @@ impl<'a> Replay<'a> {
                         }
                         continue;
                     };
-                    let Some((parameter, _, _)) = self.parameter(callee, written.root) else {
+                    let Some((parameter, _, formal_type)) = self.parameter(callee, written.root)
+                    else {
                         return Err("published write does not name a callee formal");
                     };
-                    let Some(actual) = self.actual_slot(call, parameter, &written.path) else {
+                    let Some(actual) = self.actual_slot_for_formal(
+                        machine,
+                        call,
+                        parameter,
+                        formal_type,
+                        &written.path,
+                    ) else {
                         return Ok(RawDirectWriteFrameDependency::opaque());
                     };
                     if let Some(targets) = self.native_write_targets(machine, before, &actual) {

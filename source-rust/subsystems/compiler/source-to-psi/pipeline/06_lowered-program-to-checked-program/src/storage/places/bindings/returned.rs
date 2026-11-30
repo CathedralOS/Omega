@@ -10,7 +10,7 @@ pub(crate) struct Returned<'s, 'a, Inputs> {
         &'s [terminal_psi::StructuralParameterDeclaration],
     pub(in crate::storage::places) storage: &'s Storage<'a>,
     pub(in crate::storage::places) tables: &'s MachineTables,
-    pub(in crate::storage::places) structural: Option<(PlaceId, Lineage)>,
+    pub(in crate::storage::places) structural: Option<(PlaceId, StructuralTypeId, Lineage)>,
     pub(in crate::storage::places) scalar: Option<(ValueId, ValueId)>,
     pub(in crate::storage::places) point: ProgramPoint,
     pub(in crate::storage::places) concerns: Construct,
@@ -41,22 +41,63 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
     }
 
     pub(in crate::storage::places) fn result_place(&self, root: PlaceId) -> Option<&Lineage> {
-        let (declared, actual) = self.structural.as_ref()?;
+        let (declared, _, actual) = self.structural.as_ref()?;
         (*declared == root || (actual.segments.is_empty() && actual.root == root)).then_some(actual)
     }
 
-    /// The data subject a clause of the result names when `root` is the
-    /// declared structural result, and `None` for any other storage.
-    pub(in crate::storage::places) fn result_subject(
+    pub(in crate::storage::places) fn result_projection(
         &self,
         root: PlaceId,
-    ) -> Result<Option<PlaceId>, crate::Unbound> {
-        if self.result_place(root).is_none() {
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<Option<Lineage>, crate::Unbound> {
+        let Some((declared, formal_type, actual)) = self.structural.as_ref() else {
+            return Ok(None);
+        };
+        if *declared != root && !(actual.segments.is_empty() && actual.root == root) {
             return Ok(None);
         }
-        terminal_check_tables::program::self_place()
+        self.storage
+            .actual_projection(actual, *formal_type, path, self.concerns)
             .map(Some)
-            .ok_or(crate::Unbound::Unsupported("data subject identity"))
+    }
+
+    pub(in crate::storage::places) fn result_case(
+        &self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Result<Option<(Lineage, StructuralCaseId)>, crate::Unbound> {
+        let Some((declared, formal_type, actual)) = self.structural.as_ref() else {
+            return Ok(None);
+        };
+        if *declared != root && !(actual.segments.is_empty() && actual.root == root) {
+            return Ok(None);
+        }
+        let mut full = Vec::with_capacity(path.len() + 1);
+        full.extend_from_slice(path);
+        full.push(CanonicalStructuralPathSegment::Case(case));
+        let Some(actual_type) = self.storage.projection_type(actual, self.concerns) else {
+            return Err(crate::Unbound::Unsupported(
+                "a contract projection has no corresponding case on the actual storage",
+            ));
+        };
+        let translated = terminal_semantics::call_projection::translate(
+            self.storage.types,
+            *formal_type,
+            actual_type,
+            &full,
+        )
+        .ok_or(crate::Unbound::Unsupported(
+            "a contract projection has no corresponding case on the actual storage",
+        ))?;
+        let Some((CanonicalStructuralPathSegment::Case(translated_case), prefix)) =
+            translated.split_last()
+        else {
+            return Err(crate::Unbound::Unsupported(
+                "a contract projection has no corresponding case on the actual storage",
+            ));
+        };
+        Ok(Some((extended(actual.clone(), prefix)?, *translated_case)))
     }
 
     pub(in crate::storage::places) fn owned_inputs(
@@ -69,27 +110,6 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
             ));
         }
         Ok(&mut self.inputs)
-    }
-
-    pub(in crate::storage::places) fn held(&mut self) -> Result<Held<'_, 'a>, crate::Unbound> {
-        let (_, place) = self.structural.as_ref().ok_or(crate::Unbound::Unsupported(
-            "no structural result correspondence",
-        ))?;
-        let (block, up_to) = self
-            .storage
-            .graph
-            .locate(self.point)
-            .map_err(crate::Unbound::Refused)?;
-        Ok(Held {
-            point: Some(self.point),
-            storage: self.storage,
-            references: self.inputs.references(),
-            tables: self.tables,
-            place,
-            block,
-            up_to,
-            concerns: self.concerns,
-        })
     }
 
     pub(in crate::storage::places) fn held_at<'p>(
@@ -121,21 +141,37 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
     ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
-        if self
-            .structural
-            .as_ref()
-            .is_some_and(|(declared, _)| *declared == subject.root())
+        if let Some((declared, formal_type, actual)) = self.structural.as_ref()
+            && *declared == subject.root()
         {
+            let translated = if subject.path().is_empty() {
+                Vec::new()
+            } else {
+                let actual_type = self.storage.projection_type(actual, self.concerns).ok_or(
+                    crate::Unbound::Unsupported(
+                        "a contract projection has no corresponding field on the actual storage",
+                    ),
+                )?;
+                terminal_semantics::call_projection::translate(
+                    self.storage.types,
+                    *formal_type,
+                    actual_type,
+                    subject.path(),
+                )
+                .ok_or(crate::Unbound::Unsupported(
+                    "a contract projection has no corresponding field on the actual storage",
+                ))?
+            };
             return Ok(semantic_vocabulary::StructuralCaseSubject::new(
                 self.whole_input(subject.root())?,
-                subject.path().to_vec(),
+                translated,
             ));
         }
         self.formal_access(subject.root())?;
         self.inputs.identity_input(subject)
     }
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
-        if let Some((declared, actual)) = self.structural.clone()
+        if let Some((declared, _, actual)) = self.structural.clone()
             && declared == root
             && actual.segments.is_empty()
         {
@@ -189,13 +225,13 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
-        if let Some(subject) = self.result_subject(root)? {
+        if let Some(actual) = self.result_projection(root, path)? {
             if version == semantic_vocabulary::ContentPlaceVersion::Entry {
                 return Err(crate::Unbound::Unsupported(
                     "a result has no invocation-entry contents",
                 ));
             }
-            return self.held()?.field(version, subject, path, scalar_type);
+            return self.held_at(&actual)?.observation(&actual, scalar_type);
         }
         let access = self.formal_access(root)?;
         if version == semantic_vocabulary::ContentPlaceVersion::Entry
@@ -223,7 +259,7 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
             if self
                 .structural
                 .as_ref()
-                .is_some_and(|(declared, _)| *declared == root)
+                .is_some_and(|(declared, _, _)| *declared == root)
             {
                 return Err(crate::Unbound::Unproved(
                     "the returned storage needs its own alignment correspondence",
@@ -276,15 +312,15 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
     ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
-        if let Some(subject) = self.result_subject(root)? {
+        if let Some(actual) = self.result_projection(root, path)? {
             if version == semantic_vocabulary::ContentPlaceVersion::Entry {
                 return Err(crate::Unbound::Unsupported(
                     "a result has no invocation-entry contents",
                 ));
             }
             return self
-                .held()?
-                .field_alternatives(version, subject, path, scalar_type);
+                .held_at(&actual)?
+                .observation_alternatives(&actual, scalar_type);
         }
         let access = self.formal_access(root)?;
         if version == semantic_vocabulary::ContentPlaceVersion::Entry
@@ -305,8 +341,8 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         path: &[CanonicalStructuralPathSegment],
         scalar_type: semantic_vocabulary::IntegerType,
     ) -> Result<ScalarTerm, crate::Unbound> {
-        if let Some(subject) = self.result_subject(root)? {
-            return self.held()?.extent(subject, path, scalar_type);
+        if let Some(actual) = self.result_projection(root, path)? {
+            return self.held_at(&actual)?.extent_of(&actual, scalar_type);
         }
         if self.formal_access(root)? == terminal_psi::StructuralAccess::Owned {
             return self.inputs.extent(root, path, scalar_type);
@@ -322,8 +358,12 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<ScalarTerm, crate::Unbound> {
-        if let Some(subject) = self.result_subject(root)? {
-            return self.held()?.byte_predicate(predicate, subject, path);
+        if let Some(actual) = self.result_projection(root, path)? {
+            let subject = terminal_check_tables::program::self_place()
+                .ok_or(crate::Unbound::Unsupported("data subject identity"))?;
+            return self
+                .held_at(&actual)?
+                .byte_predicate(predicate, subject, &[]);
         }
         if self.formal_access(root)? != terminal_psi::StructuralAccess::SharedBorrow {
             return Err(crate::Unbound::Unsupported(
@@ -338,8 +378,10 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, crate::Unbound> {
-        if let Some(subject) = self.result_subject(root)? {
-            return self.held()?.case(subject, path, case);
+        if let Some((actual, translated_case)) = self.result_case(root, path, case)? {
+            let subject = terminal_check_tables::program::self_place()
+                .ok_or(crate::Unbound::Unsupported("data subject identity"))?;
+            return self.held_at(&actual)?.case(subject, &[], translated_case);
         }
         self.owned_inputs(root)?.case(root, path, case)
     }

@@ -1813,6 +1813,27 @@ impl<'a> Storage<'a> {
         })
     }
 
+    fn nominal_result_matches(
+        &self,
+        site: OperationId,
+        callee: MachineId,
+        actual: StructuralTypeId,
+        expected: StructuralTypeId,
+    ) -> bool {
+        let key = (
+            self.machine,
+            terminal_psi::CallSite::Operation(site),
+            terminal_psi::generic_calls::CallTypePosition::Result,
+        );
+        self.nominal_calls
+            .binary_search_by_key(&key, |row| row.key())
+            .ok()
+            .and_then(|index| self.nominal_calls.get(index))
+            .is_some_and(|row| {
+                row.callee == callee && row.actual == actual && row.expected == expected
+            })
+    }
+
     /// A normal call guarantee observes the actual returned root after its
     /// producer. Owned input names keep their before-call values; borrowed
     /// reads keep the captured actual place and observe it after this call.
@@ -1844,16 +1865,23 @@ impl<'a> Storage<'a> {
             (
                 ResultFormal::Structural(formal, ty),
                 terminal_psi::OperationResult::Structural(actual),
-            ) if ty == actual.structural_type => (
-                Some((
-                    formal,
-                    Lineage {
-                        root: actual.place,
-                        segments: Vec::new(),
-                    },
-                )),
-                None,
-            ),
+            ) if ty == actual.structural_type
+                || call.structural_inputs().1.is_some_and(|callee| {
+                    self.nominal_result_matches(site, callee, actual.structural_type, ty)
+                }) =>
+            {
+                (
+                    Some((
+                        formal,
+                        ty,
+                        Lineage {
+                            root: actual.place,
+                            segments: Vec::new(),
+                        },
+                    )),
+                    None,
+                )
+            }
             _ => return Err(self.foreign(concerns, "call result differs from its public contract")),
         };
         Ok(Returned {
@@ -1893,6 +1921,7 @@ impl<'a> Storage<'a> {
                 (
                     Some((
                         declared.place,
+                        declared.structural_type,
                         Lineage {
                             root: *source,
                             segments: Vec::new(),
