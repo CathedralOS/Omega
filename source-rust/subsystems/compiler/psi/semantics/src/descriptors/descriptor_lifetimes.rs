@@ -1,33 +1,8 @@
 use semantic_vocabulary::{EdgeId, ObligationId};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::hash::{BuildHasherDefault, Hasher};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub use terminal_psi::types::descriptor_locations::{
     DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
 };
-
-#[derive(Default)]
-struct FastU64Hasher(u64);
-
-impl Hasher for FastU64Hasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517cc1b727220a95);
-        }
-    }
-
-    #[inline]
-    fn write_u64(&mut self, value: u64) {
-        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517cc1b727220a95);
-    }
-}
-
-type FastU64Map<V> = HashMap<u64, V, BuildHasherDefault<FastU64Hasher>>;
 
 pub(crate) mod arrivals;
 pub use arrivals::{
@@ -464,14 +439,14 @@ fn location_live_positions(
         locs.push(loc);
         id
     };
-    let mut occ_map: FastU64Map<u32> = FastU64Map::default();
+    let mut occ_table: Vec<u32> = Vec::new();
     let mut occ_pos: Vec<u32> = Vec::new();
     let mut occ_loc: Vec<u32> = Vec::new();
     let mut pred_head: Vec<u32> = Vec::new();
     let mut pred_src: Vec<u32> = Vec::new();
     let mut pred_next: Vec<u32> = Vec::new();
     let mut pending: Vec<u32> = Vec::new();
-    let intern_occ = |occ_map: &mut FastU64Map<u32>,
+    let intern_occ = |occ_table: &mut Vec<u32>,
                       occ_pos: &mut Vec<u32>,
                       occ_loc: &mut Vec<u32>,
                       pred_head: &mut Vec<u32>,
@@ -479,12 +454,16 @@ fn location_live_positions(
                       pos_idx: u32,
                       loc_idx: u32|
      -> u32 {
-        let key = (u64::from(pos_idx) << 32) | u64::from(loc_idx);
-        if let Some(&id) = occ_map.get(&key) {
-            return id;
+        let slot = loc_idx as usize * pos_count + pos_idx as usize;
+        if slot >= occ_table.len() {
+            occ_table.resize((loc_idx as usize + 1) * pos_count, u32::MAX);
+        }
+        let existing = occ_table[slot];
+        if existing != u32::MAX {
+            return existing;
         }
         let id = occ_pos.len() as u32;
-        occ_map.insert(key, id);
+        occ_table[slot] = id;
         occ_pos.push(pos_idx);
         occ_loc.push(loc_idx);
         pred_head.push(u32::MAX);
@@ -497,7 +476,7 @@ fn location_live_positions(
             if let Some(target_idx) = index.position_index(target) {
                 let loc_idx = intern_loc(&mut locs, &mut loc_ids, descriptor.clone());
                 intern_occ(
-                    &mut occ_map,
+                    &mut occ_table,
                     &mut occ_pos,
                     &mut occ_loc,
                     &mut pred_head,
@@ -511,7 +490,7 @@ fn location_live_positions(
             if let Some(birth_idx) = index.position_index(birth) {
                 let loc_idx = intern_loc(&mut locs, &mut loc_ids, descriptor.clone());
                 intern_occ(
-                    &mut occ_map,
+                    &mut occ_table,
                     &mut occ_pos,
                     &mut occ_loc,
                     &mut pred_head,
@@ -532,7 +511,7 @@ fn location_live_positions(
                     for name in edge.forward(descriptor) {
                         let loc_idx = intern_loc(&mut locs, &mut loc_ids, name);
                         intern_occ(
-                            &mut occ_map,
+                            &mut occ_table,
                             &mut occ_pos,
                             &mut occ_loc,
                             &mut pred_head,
@@ -602,7 +581,7 @@ fn location_live_positions(
                         continue;
                     }
                     let next_occ = intern_occ(
-                        &mut occ_map,
+                        &mut occ_table,
                         &mut occ_pos,
                         &mut occ_loc,
                         &mut pred_head,
@@ -637,7 +616,7 @@ fn location_live_positions(
                 for destination in destinations {
                     let dest_loc = intern_loc(&mut locs, &mut loc_ids, destination);
                     let next_occ = intern_occ(
-                        &mut occ_map,
+                        &mut occ_table,
                         &mut occ_pos,
                         &mut occ_loc,
                         &mut pred_head,
