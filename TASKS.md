@@ -188,12 +188,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Check loop result contracts (`ensures`), erased bindings, and the remaining storage cases. Check ranked non-tail recursion during proof or compile-time evaluation; runtime recursion remains tail-only.
   - Preserve termination promises when a program consumes a separately compiled package.
 
-- **DEFAULT-SYNCHRONIZATION-CHECKING.** Implement [mandatory synchronization checking](wiki/spec/language/concurrency.md#default-admission-obligation). Closed-entry checking follows private atomic storage through calls, conditional releases, returned guards and their selected cleanup. Extend it to cooperating participants and retained protocol contracts, including unknown enabling actions at composition.
-  - Prove the [automatic floor](wiki/spec/language/concurrency.md#first-required-automatic-floor) for an executable lock provider and guard. Track aliases, nonrecursive exclusive acquisition, helper and generic calls, callback reentry and preemption through independently published summaries. The default and `--floor-only` modes must cover the stated cases.
-  - Compose worker, queue, buffer and execution-lease capacity through initialization, teardown and replacement. Preserve atomic registration, release and reacquisition. A timeout needs a runnable handler.
-  - Link independently scheduled participants across separately checked packages. Mutually dependent completion promises must reject, and a cyclic request/reply protocol with a valid initial state must pass. Reject a replacement that reverses the order of waiting and releasing. Treat a runtime callable with an unknown protocol as unknown. When a paused Psi activation binds a deferred provider, check its remaining calls against the newly selected body.
-  - Exercise actual contention, release, wakeup and reentry on the accepted programs under controlled scheduling.
-
 - **ATOMIC-MEMORY-MODEL.** Complete atomic events and fences through checking, Psi and native code under the [memory model](wiki/spec/language/concurrency.md) and [atomic operation vocabulary](source-rust/subsystems/compiler/foundation/language-core/atomic_operations.md).
 
 <a id="checked-assembly-control-flow"></a>
