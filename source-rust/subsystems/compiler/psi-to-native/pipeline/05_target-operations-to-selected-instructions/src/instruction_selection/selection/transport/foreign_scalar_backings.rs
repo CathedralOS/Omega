@@ -9,14 +9,26 @@ use semantic_vocabulary::{MachineId, StructuralPlaceKind};
 use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{StructuralArgument, StructuralTypeShape};
 
-pub(crate) struct ForeignScalarBackings<'program> {
+pub(crate) struct ForeignScalarBackingsIndex<'program> {
     program: &'program LegalizedOperationPlan,
-    geometries: &'program crate::instruction_selection::native_geometry::NativeGeometries<'program>,
     incoming: BTreeMap<MachineId, Vec<(usize, &'program LegalizedScalarCall)>>,
     opaque_ingress: BTreeSet<MachineId>,
     unresolved_callable_ingress: bool,
     callable_invocations:
         &'program terminal_semantics::callable_values::ReachableCallableInvocations,
+}
+
+pub(crate) struct ForeignScalarBackings<'program> {
+    index: std::sync::Arc<ForeignScalarBackingsIndex<'program>>,
+    geometries: &'program crate::instruction_selection::native_geometry::NativeGeometries<'program>,
+}
+
+impl<'program> std::ops::Deref for ForeignScalarBackings<'program> {
+    type Target = ForeignScalarBackingsIndex<'program>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.index
+    }
 }
 struct Coordinate {
     function: usize,
@@ -24,17 +36,13 @@ struct Coordinate {
     dependencies: Vec<usize>,
     backing: bool,
 }
-impl<'program> ForeignScalarBackings<'program> {
+impl<'program> ForeignScalarBackingsIndex<'program> {
     pub(crate) fn new(
         program: &'program LegalizedOperationPlan,
-        geometries: &'program crate::instruction_selection::native_geometry::NativeGeometries<
-            'program,
-        >,
         callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
-    ) -> Result<Self, SelectedInstructionError> {
+    ) -> Result<std::sync::Arc<Self>, SelectedInstructionError> {
         let mut context = Self {
             program,
-            geometries,
             incoming: BTreeMap::new(),
             opaque_ingress: BTreeSet::from([program.entry]),
             unresolved_callable_ingress: false,
@@ -63,7 +71,7 @@ impl<'program> ForeignScalarBackings<'program> {
                 }
             }
         }
-        Ok(context)
+        Ok(std::sync::Arc::new(context))
     }
 
     fn retain_call(
@@ -153,6 +161,29 @@ impl<'program> ForeignScalarBackings<'program> {
             }
         }
         Ok(())
+    }
+}
+
+impl<'program> ForeignScalarBackings<'program> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn new(
+        program: &'program LegalizedOperationPlan,
+        geometries: &'program crate::instruction_selection::native_geometry::NativeGeometries<
+            'program,
+        >,
+        callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
+    ) -> Result<Self, SelectedInstructionError> {
+        let index = ForeignScalarBackingsIndex::new(program, callable_invocations)?;
+        Ok(Self { index, geometries })
+    }
+
+    pub(crate) fn with_index(
+        index: std::sync::Arc<ForeignScalarBackingsIndex<'program>>,
+        geometries: &'program crate::instruction_selection::native_geometry::NativeGeometries<
+            'program,
+        >,
+    ) -> Self {
+        Self { index, geometries }
     }
 
     pub(crate) fn matches(

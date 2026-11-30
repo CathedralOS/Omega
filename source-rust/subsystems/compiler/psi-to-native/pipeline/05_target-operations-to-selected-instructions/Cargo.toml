@@ -8,6 +8,8 @@ version.workspace = true
 test-support = []
 
 [dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../foundation/worker-budget" }
 operation-evidence = { path = "../../representations/operation-evidence" }
 operation-operands = { path = "../../representations/operation-operands" }
 compiler-check-site = { path = "../../../foundation/check-site" }
