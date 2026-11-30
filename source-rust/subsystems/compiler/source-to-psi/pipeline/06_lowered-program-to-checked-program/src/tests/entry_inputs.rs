@@ -1282,3 +1282,64 @@ fn a_private_helper_omitting_crashes_publishes_its_guarded_call_route() {
         }
     }
 }
+
+#[test]
+fn oversized_inferred_disjunction_is_omitted_while_common_facts_survive() {
+    // A private helper with many distinct arrivals can accumulate a disjunction
+    // larger than the proof kernel's predicate evaluation budget (4096 nodes).
+    // Inference drops the oversized disjunction rather than installing an
+    // uncheckable requirement, while retaining common facts like `index < 4`.
+    let mut arms = String::new();
+    for i in 0u32..200 {
+        arms.push_str(&format!(
+            "{i}u32 -> sink(items, index, {i}u32, {}u32, {}u32, {}u32, {}u32, {}u32, {}u32, {}u32),\n",
+            i + 1,
+            i + 2,
+            i + 3,
+            i + 4,
+            i + 5,
+            i + 6,
+            i + 7,
+        ));
+    }
+    for (bound, accepted) in [(4u32, true), (5u32, false)] {
+        let source = format!(
+            "public machine entry(items: @[u32; 4], index: u32, tag: u32) -> u32 {{
+                transition index < {bound}u32 {{
+                    true -> dispatch(items, index, tag),
+                    false -> 0u32
+                }}
+                machine dispatch(items: @[u32; 4], index: u32, tag: u32) -> u32 {{
+                    transition tag {{
+                        {arms}
+                        _ -> 0u32
+                    }}
+                }}
+                machine sink(
+                    items: @[u32; 4],
+                    index: u32,
+                    a: u32,
+                    b: u32,
+                    c: u32,
+                    d: u32,
+                    e: u32,
+                    f: u32,
+                    g: u32,
+                    h: u32
+                ) -> u32 {{
+                    items[index]
+                }}
+            }}"
+        );
+        match judge_source_arrivals(&source, &["dispatch", "sink"]) {
+            RouteVerdict::Accepted(accepted_program) if accepted => {
+                accepted_program.publish_invocation().unwrap();
+            }
+            RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
+                !unproved.is_empty(),
+                "bound {bound} must fail index check in sink"
+            ),
+            verdict => panic!("bound {bound} decides sink index proof: {verdict:?}"),
+        }
+    }
+}
