@@ -72,3 +72,175 @@ machine main() crashes Trap {
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("call take from guarded"), "{report}");
 }
+
+#[test]
+fn runtime_computed_index_contracts_execute_and_refuse_out_of_bounds_calls() {
+    let source = r#"machine send_prefix(text: @[u8; 4], len: u64) -> u8
+requires len > 0u64 && len <= 4u64
+requires text[len - 1u64] == 0u8
+ensures result == 0u8
+{ text[len - 1u64] }
+machine send_slice(text: @[u8]) -> u8
+requires text.length > 0u64
+requires text[text.length - 1u64] == 0u8
+ensures result == 0u8
+{ text[text.length - 1u64] }
+machine guarded_prefix(buf: @mutable [u8; 4], len: u64) -> u8
+requires len > 0u64 && len <= 4u64 {
+    match buf[len - 1u64] == 0u8 {
+        true -> send_prefix(buf, len),
+        false -> 1u8,
+    }
+}
+machine main() crashes Trap {
+    let mutable buf: [u8; 4] = [65u8, 66u8, 67u8, 0u8];
+    let fixed: u8 = send_prefix(@buf, 4u64);
+    let runtime: u8 = guarded_prefix(@mutable buf, 4u64);
+    let slice: u8 = match buf[3u64] == 0u8 {
+        true -> send_slice(@buf[..]),
+        false -> 1u8,
+    };
+    match fixed == 0u8 && runtime == 0u8 && slice == 0u8 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}"#;
+    program::assert_silent_return(source);
+
+    for (label, changed) in [
+        (
+            "zero length",
+            source.replace("send_prefix(@buf, 4u64)", "send_prefix(@buf, 0u64)"),
+        ),
+        (
+            "past fixed extent",
+            source.replace("send_prefix(@buf, 4u64)", "send_prefix(@buf, 5u64)"),
+        ),
+        (
+            "non-zero trailing byte",
+            source.replace("[65u8, 66u8, 67u8, 0u8]", "[65u8, 66u8, 67u8, 68u8]"),
+        ),
+        (
+            "missing slice lower bound",
+            source.replace("requires text.length > 0u64", ""),
+        ),
+    ] {
+        let (output, report) = program::invoke(&changed, &["--check"]);
+        assert!(
+            !output.status.success(),
+            "{label} must be refused: {report}"
+        );
+    }
+}
+
+#[test]
+fn std_send_string_checks_trailing_nul_and_refuses_zero_length() {
+    let build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/filesystem_authority.omg as fs;
+use {omega}/language/core/native_execution_authority.omg as native_exec;
+use {omega}/language/core/presentation_authority.omg as presentation;
+use {omega}/language/core/process_authority.omg as streams;
+use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/time_authority.omg as time;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "send_string_check" };
+    let allowed: [BoundaryServiceReference; 17] = [
+        Build::service::<|native_exec|::NativeCodeExecution>(builder),
+        Build::service::<|presentation|::WindowManagement>(builder),
+        Build::service::<|presentation|::SurfacePresentation>(builder),
+        Build::service::<|presentation|::WindowEventObservation>(builder),
+        Build::service::<|presentation|::WindowEventDispatch>(builder),
+        Build::service::<|presentation|::GlobalInputObservation>(builder),
+        Build::service::<|time|::ClockObservation>(builder),
+        Build::service::<|time|::ExecutionDelay>(builder),
+        Build::service::<|fs|::FilesystemContentRead>(builder),
+        Build::service::<|fs|::FilesystemContentWrite>(builder),
+        Build::service::<|fs|::FilesystemMetadataQuery>(builder),
+        Build::service::<|fs|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fs|::DirectoryEnumeration>(builder),
+        Build::service::<|fs|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|streams|::StandardInput>(builder),
+        Build::service::<|streams|::StandardOutput>(builder),
+        Build::service::<|process|::ProcessExit>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let template = |body: &str| {
+        format!(
+            r#"use {{system}}/macos_gui.omg as gui;
+use {{omega}}/language/core/filesystem_authority.omg as authority;
+use {{omega}}/language/core/native_execution_authority.omg as native_execution;
+use {{omega}}/language/core/presentation_authority.omg as presentation;
+use {{omega}}/language/core/process_authority.omg as process;
+use {{omega}}/language/core/process_exit.omg;
+use {{omega}}/language/core/time_authority.omg as time;
+public machine main()
+reaches
+    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
+    |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
+    |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
+    |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
+    |process|::StandardOutput + |process_exit|::ProcessExit
+invokes |gui|::ObjectiveC
+{{
+    {body}
+}}
+"#
+        )
+    };
+    let check_macos = |main_source: &str| {
+        let scratch = program::project::stage(
+            "omega-send-string",
+            &[("build.omg", build), ("main.omg", main_source)],
+        );
+        program::observations::run(
+            &scratch,
+            &[
+                "--check",
+                "--target",
+                "macos_arm64",
+                "--build-input",
+                "build.omg",
+                "--build-input",
+                "main.omg",
+            ],
+            &["build.omg"],
+        )
+    };
+
+    let valid = template(
+        "let text: [u8; 4] = [65u8, 66u8, 67u8, 0u8];\n    let _: u64 = |gui|::ObjectiveC::send_string::<4>(0u64, 0u64, @text);",
+    );
+    let (output, report) = check_macos(&valid);
+    assert!(
+        output.status.success(),
+        "valid std send_string::<4> must pass --check: {report}"
+    );
+
+    let zero_length = template(
+        "let empty: [u8; 0] = [];\n    let _: u64 = |gui|::ObjectiveC::send_string::<0>(0u64, 0u64, @empty);",
+    );
+    let (output, report) = check_macos(&zero_length);
+    assert!(
+        !output.status.success(),
+        "zero-length std send_string::<0> must be refused: {report}"
+    );
+    assert!(
+        !report.contains("no readable scalar at its indexed path"),
+        "zero-length std send_string::<0> must fail its bounds obligation, not term formation: {report}"
+    );
+
+    let non_nul = template(
+        "let text: [u8; 4] = [65u8, 66u8, 67u8, 68u8];\n    let _: u64 = |gui|::ObjectiveC::send_string::<4>(0u64, 0u64, @text);",
+    );
+    let (output, report) = check_macos(&non_nul);
+    assert!(
+        !output.status.success(),
+        "non-NUL std send_string::<4> must be refused: {report}"
+    );
+}
