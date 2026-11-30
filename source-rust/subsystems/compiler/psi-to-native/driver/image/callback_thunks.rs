@@ -249,7 +249,7 @@ struct RetainedInstallation<'a> {
 }
 
 fn retained_installations(
-    target: &target_lowering::NativeBodyPlan,
+    target: &native_body_plan::NativeBodyPlan,
 ) -> Result<Vec<RetainedInstallation<'_>>, Vec<Diagnostic>> {
     let cohort = target.semantic_facts().admission.installed_interrupts();
     // The plan lists the installations that survived lowering, sorted and unique.
@@ -296,7 +296,7 @@ fn retained_installations(
 }
 
 pub(crate) fn prepare_installed_callbacks(
-    target: &target_lowering::NativeBodyPlan,
+    target: &native_body_plan::NativeBodyPlan,
     bodies: &PreparedCallbackBodies<'_>,
     physical_entry: Option<installation_conditions::InstalledPhysicalStackRoot>,
 ) -> Result<Vec<installation_conditions::InstalledInterruptStackRequirement>, Vec<Diagnostic>> {
@@ -462,7 +462,7 @@ impl PreparedEntryPlans {
 
     fn dependencies(
         &mut self,
-        body: &target_lowering::NativeBodyPlan,
+        body: &native_body_plan::NativeBodyPlan,
         selected: &[Option<PrivateEntryContract<'_>>],
     ) -> Result<Vec<usize>, Vec<Diagnostic>> {
         let mut placements = Vec::new();

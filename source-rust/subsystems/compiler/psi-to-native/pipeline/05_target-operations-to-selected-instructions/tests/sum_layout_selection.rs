@@ -18,7 +18,6 @@ use selected_instructions::{
 use semantic_vocabulary::{
     IntegerValue, ScalarType, StructuralFieldId, StructuralTypeId, WorkScheduleIdentity,
 };
-use target_lowering::replay::BoundaryOriginFacts;
 use target_lowering::test_support::*;
 use target_operations::{
     TargetCasePointerSlot, TargetControlCaseSuccessor, TargetControlTerminator,

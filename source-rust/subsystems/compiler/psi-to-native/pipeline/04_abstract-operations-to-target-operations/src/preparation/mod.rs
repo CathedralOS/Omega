@@ -47,9 +47,11 @@ mod legalization_scalar_graph;
 mod legalization_source;
 
 pub(crate) use legalization::LegalizationError;
+#[cfg(any(test, feature = "test-support"))]
+pub use legalization::verify_target_operation_plan_with_closed_module;
 pub use legalization::{
     LegalizationError as TargetOperationAuditError, PreparationEvidence, prepare_execution_plan,
-    verify_execution_plan, verify_target_operation_plan_with_closed_module,
+    verify_execution_plan,
 };
 pub use native_geometry::accepted_types;
 

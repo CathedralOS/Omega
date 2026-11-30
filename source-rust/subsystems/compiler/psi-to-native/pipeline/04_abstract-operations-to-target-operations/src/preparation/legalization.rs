@@ -207,6 +207,7 @@ pub fn prepare_execution_plan(
         .map_err(|reason| LegalizationError::CallableValueProvenance { reason })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn verify_target_operation_plan_with_closed_module(
     target: &TargetOperationPlan,
     abstract_plan: &AbstractOperationPlan,
@@ -231,6 +232,7 @@ pub fn verify_target_operation_plan_with_closed_module(
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn verify_target_operation_plan_input(
     target: &TargetOperationPlan,
     abstract_plan: &AbstractOperationPlan,
@@ -267,6 +269,7 @@ pub(crate) fn audit_target_operation_plan(
     audit_target_operation_plan_with_module(target, abstract_plan, unit, closed_types, None)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn audit_target_operation_plan_with_module(
     target: &TargetOperationPlan,
     abstract_plan: &AbstractOperationPlan,

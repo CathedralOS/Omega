@@ -48,7 +48,7 @@ fn authorize_fixture(
 fn emit_body<'execution>(
     admitted: artifact_lowering::AdmittedNativeRealization<'execution>,
     retain_native_stage_inputs: bool,
-    inspect_target: impl FnOnce(&target_lowering::NativeBodyPlan),
+    inspect_target: impl FnOnce(&native_body_plan::NativeBodyPlan),
 ) -> (
     crate::driver::compile_body::BodyObject,
     provider_admission::AdmittedNativeProviders<'execution>,
@@ -68,7 +68,7 @@ fn emit_body_inspecting_physical<'execution>(
     profile: target::TargetProfile,
     retain_native_stage_inputs: bool,
     selections: &optimization_core::PostTerminalOptimizationSelections,
-    inspect_target: impl FnOnce(&target_lowering::NativeBodyPlan),
+    inspect_target: impl FnOnce(&native_body_plan::NativeBodyPlan),
     inspect_physical: impl FnOnce(&crate::driver::compile_body::PreparedPhysicalBody),
 ) -> (
     crate::driver::compile_body::BodyObject,
@@ -287,7 +287,7 @@ fn reject_changed_entry_literal(
     *value = IntegerValue::Unsigned(8);
 
     let optimized = target.optimized();
-    let error = target_lowering::replay::verify_target_operation_plan_with_closed_module(
+    let error = target_lowering::test_support::verify_target_operation_plan_with_closed_module(
         &mismatched,
         optimized.plan(),
         optimized.unit(),

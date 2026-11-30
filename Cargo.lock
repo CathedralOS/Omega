@@ -1532,6 +1532,7 @@ dependencies = [
  "machine-code",
  "native-artifact",
  "native-behavior-exclusions",
+ "native-body-plan",
  "native-compiler",
  "native-encoding",
  "native-object",
