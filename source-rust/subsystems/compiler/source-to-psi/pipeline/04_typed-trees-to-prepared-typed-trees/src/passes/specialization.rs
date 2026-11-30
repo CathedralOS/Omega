@@ -587,7 +587,20 @@ fn serve(program: &mut TypedTrees, site: Site, generated: &mut GeneratedMachines
     let Some(applied) = site.applied(program) else {
         return Ok(());
     };
-    if !applied.application.is_valid() || applied.selected_otherwise {
+    if applied.selected_otherwise {
+        return Ok(());
+    }
+    if !applied.application.is_valid() {
+        if let Some(contract) = program.retained_static_machine_contract(applied.target) {
+            let parameters = program.state_signature_type_parameters(contract.signature());
+            if !parameters.is_empty() {
+                return Err(Stop::Rejected(format!(
+                    "call to `{}` requires {} static argument(s) and received 0",
+                    program.symbols.name(applied.target),
+                    parameters.len(),
+                )));
+            }
+        }
         return Ok(());
     }
     if program
@@ -637,6 +650,21 @@ fn serve(program: &mut TypedTrees, site: Site, generated: &mut GeneratedMachines
     }
     if program.trait_machine_signature(applied.target).is_some() {
         return apply_requirement(program, site, &applied, &arguments);
+    }
+    if let Some(contract) = program.retained_static_machine_contract(applied.target) {
+        let declaration = contract.signature().symbol;
+        let parameters = program
+            .state_signature_type_parameters(contract.signature())
+            .to_vec();
+        if !parameters.is_empty() || !arguments.is_empty() {
+            return bind_callable_parameter(
+                program,
+                &applied,
+                declaration,
+                &parameters,
+                &arguments,
+            );
+        }
     }
     if arguments.is_empty() {
         if let Some((callee, _)) = entered_machine(program, applied.target)
@@ -1242,6 +1270,60 @@ fn bound_arguments(
 /// is. Its arguments are bound to the requirement's parameters, so the
 /// requirement's contract can be read at them, and the call is served as an
 /// application when a generated machine points it at a realizing machine.
+/// Bind a call through a generic callable parameter (`V::<u32>(a)`) to the
+/// parameter's own signature binders so the generic check form reads the
+/// exact applied signature and rejects arity or bound mismatches up front.
+fn bind_callable_parameter(
+    program: &mut TypedTrees,
+    applied: &Applied,
+    declaration: SymbolHandle,
+    parameters: &[crate::source_state::data::TypeParameter],
+    arguments: &[StaticMachineArgument],
+) -> Served<()> {
+    if parameters.len() != arguments.len() {
+        return Err(Stop::Rejected(format!(
+            "call to `{}` requires {} static argument(s) and received {}",
+            program.symbols.name(applied.target),
+            parameters.len(),
+            arguments.len(),
+        )));
+    }
+    if parameters.is_empty() {
+        return Ok(());
+    }
+    if !parameters.iter().all(|parameter| {
+        matches!(
+            parameter.kind,
+            TypeParameterKind::Type
+                | TypeParameterKind::Const { .. }
+                | TypeParameterKind::Value { .. }
+                | TypeParameterKind::Machine { .. }
+        )
+    }) {
+        return Ok(());
+    }
+    let supplying_owner = program
+        .expression_table
+        .static_machine_application(applied.application)
+        .lexical_owner;
+    let mut operands = Vec::with_capacity(parameters.len());
+    for (parameter, argument) in parameters.iter().zip(arguments) {
+        operands.push(Operand::read_after(
+            program,
+            parameter,
+            argument,
+            supplying_owner,
+            &operands,
+        )?);
+    }
+    program
+        .expression_table
+        .static_machine_application_mut(applied.application)
+        .binding_declaration = declaration;
+    bind(program, applied.application, &operands)?;
+    Ok(())
+}
+
 /// A requirement with any other kind of parameter is left as typing wrote
 /// it.
 fn bind_requirement(
@@ -2832,11 +2914,12 @@ fn substitute_arguments(
             .ok_or(Stop::Defect("a copied call lost its source occurrence"))?;
         *call.arguments = arguments;
         *call.target = target;
-        if let Some(selected) = selected_callable(target) {
+        let rebound = selected_callable(target);
+        if let Some(selected) = rebound {
             *call.parameter = target;
             *call.target = selected;
         }
-        applications.push(call.application);
+        applications.push((call.application, rebound.map(|selected| (target, selected))));
         if let Some(request) = interrupt {
             match site {
                 Site::Expression(handle) => {
@@ -2891,7 +2974,7 @@ fn substitute_arguments(
             _ => {}
         }
     }
-    for application in applications {
+    for (application, rebound) in applications {
         if !application.is_valid() {
             continue;
         }
@@ -2917,6 +3000,11 @@ fn substitute_arguments(
             .swap_with_slice(&mut arguments);
         table.set_static_machine_application_bindings(application, &[]);
         let entry = table.static_machine_application_mut(application);
+        if let Some((old_target, new_target)) = rebound
+            && entry.registration_operation == old_target
+        {
+            entry.registration_operation = new_target;
+        }
         entry.lexical_owner = holder;
         entry.forwarded_machine_binders = forwarded.into_boxed_slice();
     }

@@ -1910,4 +1910,54 @@ mod type_alias_tests {
             );
         }
     }
+
+    #[test]
+    fn callable_signature_inner_type_binder_shadows_enclosing_same_spelled_binder() {
+        use crate::resolution::resolve;
+        use crate::source_resolved::data::{MachineParameterContract, TypeParameterKind as Kind};
+        use crate::source_resolved::types::TypeReference;
+
+        let source = "data Visitor = machine<T>(item: T) -> T reaches none crashes none;
+            machine combine<T, const V: Visitor>(outer: T) -> T reaches none crashes none {
+                V::<T>(outer)
+            }";
+        let program = resolve(crate::resolution::tests::source_request(source)).unwrap();
+        let combine = program
+            .machines
+            .iter()
+            .find(|machine| machine.name.as_str() == "combine")
+            .unwrap();
+        let parameters = program.machine_type_parameters(combine);
+        let outer_t = parameters[0].symbol;
+        let Kind::Machine {
+            contract: MachineParameterContract::Structural(signature),
+        } = &parameters[1].kind
+        else {
+            panic!("V must resolve as a structural callable parameter");
+        };
+        let inner_t = program.data_type_parameters(signature.type_parameters)[0].symbol;
+        assert_ne!(
+            inner_t, outer_t,
+            "the callable signature's own `T` must be distinct from enclosing `combine::T`"
+        );
+        let formal = &program.state_parameters(signature.parameters)[0];
+        let TypeReference::Named { symbol, .. } = &formal.type_reference else {
+            panic!("item parameter must name a type binder");
+        };
+        assert_eq!(
+            *symbol, inner_t,
+            "item: T must bind to the callable signature's inner `T`, not enclosing `combine::T`"
+        );
+        let Some(TypeReference::Named {
+            symbol: return_symbol,
+            ..
+        }) = &signature.return_type
+        else {
+            panic!("return type must name a type binder");
+        };
+        assert_eq!(
+            *return_symbol, inner_t,
+            "return type T must bind to the callable signature's inner `T`, not enclosing `combine::T`"
+        );
+    }
 }

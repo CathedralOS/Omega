@@ -195,7 +195,10 @@ impl TypedTrees {
                 return Err("specialization prefix changed its exact binder identity or bounds");
             }
             let same = self.copied_parameter_kinds_match(
-                &original.kind, declaration, &retained.kind, receipt.template
+                &original.kind,
+                declaration,
+                &retained.kind,
+                receipt.template,
             )?;
             if !same {
                 return Err(
@@ -753,9 +756,46 @@ impl TypedTrees {
                 ),
             ) = self.specialization_binding(instance, binder)
             {
-                if argument.application.is_some()
-                    || entry(argument.symbol).is_none_or(|selected| entry(target) != Some(selected))
-                {
+                let selected_entry = entry(argument.symbol);
+                let target_entry = entry(target);
+                let direct_match = selected_entry.is_some() && target_entry == selected_entry;
+                // A generic callback parameter can be instantiated at a call site
+                // inside the specialized body (`V::<u32>(a)` -> `id$specialized$u32`).
+                // Authenticate that the specialized target descends from the exact
+                // machine supplied for `binder`.
+                let instantiated_match =
+                    !direct_match && selected_entry.is_some() && target_entry.is_some() && {
+                        let selected_machine = self
+                            .machine_by_own_or_state_symbol(argument.symbol)
+                            .map(|machine| machine.symbol);
+                        let target_machine = self
+                            .machine_by_own_or_state_symbol(target)
+                            .map(|machine| machine.symbol);
+                        match (
+                            selected_machine,
+                            target_machine,
+                            selected_entry,
+                            target_entry,
+                        ) {
+                            (
+                                Some(template),
+                                Some(specialized),
+                                Some(template_entry),
+                                Some(specialized_entry),
+                            ) => {
+                                self.machine_instantiation_path(specialized, template)
+                                    .is_some()
+                                    && self.instantiated_machine_state_matches(
+                                        specialized,
+                                        template,
+                                        template_entry,
+                                        specialized_entry,
+                                    )
+                            }
+                            _ => false,
+                        }
+                    };
+                if argument.application.is_some() || (!direct_match && !instantiated_match) {
                     return Ok(None);
                 }
                 return self

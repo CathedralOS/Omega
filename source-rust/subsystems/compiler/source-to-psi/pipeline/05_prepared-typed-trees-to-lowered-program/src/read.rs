@@ -559,6 +559,10 @@ pub(crate) struct Program<'t> {
     /// The operations the subject's implementations select, set aside by
     /// `subject_declarations`.
     pub conformance_witnesses: Vec<crate::ConformanceWitness>,
+    /// Polymorphic callbacks supplied to closed specializations, checked in
+    /// separate rigid witness forms so no type-parameter storage enters a
+    /// closed executable closure.
+    pub callback_witnesses: Vec<crate::CallbackWitness>,
     /// The machine each chosen provider gives each requirement it supplies,
     /// recorded by `supplied_slots`.
     pub supplied: Vec<crate::SuppliedRequirement>,
@@ -783,6 +787,7 @@ impl<'t> Program<'t> {
             captures: Vec::new(),
             generic_templates: Vec::new(),
             conformance_witnesses: Vec::new(),
+            callback_witnesses: Vec::new(),
             supplied: Vec::new(),
             collected: None,
             refused_signatures: Vec::new(),

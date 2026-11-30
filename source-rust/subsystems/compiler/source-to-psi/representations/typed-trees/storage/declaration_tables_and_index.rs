@@ -4312,6 +4312,9 @@ pub(crate) mod trait_and_machine_tables {
                 SymbolKind::Conformance => self
                     .conformance_by_symbol(symbol)
                     .map(|declaration| self.conformance_type_parameters(declaration)),
+                SymbolKind::MachineParameter => self
+                    .retained_static_machine_contract(symbol)
+                    .map(|contract| self.state_signature_type_parameters(contract.signature())),
                 SymbolKind::Machine | SymbolKind::State => self
                     .machine_by_own_or_state_symbol(symbol)
                     .map(|declaration| self.machine_type_parameters(declaration))
@@ -4329,6 +4332,14 @@ pub(crate) mod trait_and_machine_tables {
                         self.prepared_callable_signatures()
                             .find(|signature| signature.symbol == symbol)
                             .map(|signature| self.state_signature_type_parameters(signature))
+                    })
+                    .or_else(|| {
+                        self.runtime_callable_contracts
+                            .iter()
+                            .find(|(_, contract)| contract.signature.symbol == symbol)
+                            .map(|(_, contract)| {
+                                self.state_signature_type_parameters(&contract.signature)
+                            })
                     }),
                 SymbolKind::Operator => {
                     self.operator_definition_by_symbol(symbol)
