@@ -308,6 +308,14 @@ mod constraint_keys {
                     return self.rows.packed_bit_andnot_i16x8;
                 }
                 MachineSemanticKind::PackedAbsI16x8 => return self.rows.packed_abs_i16x8,
+                MachineSemanticKind::PackedAddU32x4 => return self.rows.packed_add_u32x4,
+                MachineSemanticKind::PackedUdotU8x16ToU32x4 => {
+                    return self.rows.packed_udot_u8x16_to_u32x4;
+                }
+                MachineSemanticKind::PackedBitXorU64x2 => return self.rows.packed_bit_xor_u64x2,
+                MachineSemanticKind::PackedClmulStepU64x2 => {
+                    return self.rows.packed_clmul_step_u64x2;
+                }
                 MachineSemanticKind::PackedLoad128 => return self.rows.packed_load_128,
                 MachineSemanticKind::PackedStore128 => return self.rows.packed_store_128,
                 MachineSemanticKind::PackedLoad64ZeroExtend => {
@@ -353,6 +361,19 @@ mod constraint_keys {
                     return self.rows.packed_bit_andnot_i16x8_reg;
                 }
                 MachineSemanticKind::PackedAbsI16x8Reg => return self.rows.packed_abs_i16x8_reg,
+                MachineSemanticKind::PackedAddU32x4Reg => return self.rows.packed_add_u32x4_reg,
+                MachineSemanticKind::PackedUdotU8x16ToU32x4Reg => {
+                    return self.rows.packed_udot_u8x16_to_u32x4_reg;
+                }
+                MachineSemanticKind::PackedBitXorU64x2Reg => {
+                    return self.rows.packed_bit_xor_u64x2_reg;
+                }
+                MachineSemanticKind::PackedClmulStepU64x2Reg => {
+                    return self.rows.packed_clmul_step_u64x2_reg;
+                }
+                MachineSemanticKind::PackedClmulXorU64x2Reg => {
+                    return self.rows.packed_clmul_xor_u64x2_reg;
+                }
                 MachineSemanticKind::CopyBytes => return self.rows.copy_bytes,
                 MachineSemanticKind::ZeroBytes => return self.rows.zero_bytes,
                 MachineSemanticKind::ScanByteSequence => return self.rows.scan_byte_sequence,
@@ -676,6 +697,10 @@ machine_semantic_kinds! {
     { fixed PackedBitAndI16x8 },
     { fixed PackedBitAndNotI16x8 },
     { fixed PackedAbsI16x8 },
+    { fixed PackedAddU32x4 },
+    { fixed PackedUdotU8x16ToU32x4 },
+    { fixed PackedBitXorU64x2 },
+    { fixed PackedClmulStepU64x2 },
     { fixed PackedLoad128 },
     { fixed PackedStore128 },
     { fixed PackedLoad64ZeroExtend },
@@ -697,6 +722,11 @@ machine_semantic_kinds! {
     { fixed PackedBitAndI16x8Reg },
     { fixed PackedBitAndNotI16x8Reg },
     { fixed PackedAbsI16x8Reg },
+    { fixed PackedAddU32x4Reg },
+    { fixed PackedUdotU8x16ToU32x4Reg },
+    { fixed PackedBitXorU64x2Reg },
+    { fixed PackedClmulStepU64x2Reg },
+    { fixed PackedClmulXorU64x2Reg },
     { fixed CopyBytes },
     { fixed BitwiseAndI64 },
     { fixed BitwiseXorI64 },
@@ -939,6 +969,10 @@ pub enum MachineAlternativeFamily {
     PackedBitAndI16x8,
     PackedBitAndNotI16x8,
     PackedAbsI16x8,
+    PackedAddU32x4,
+    PackedUdotU8x16ToU32x4,
+    PackedBitXorU64x2,
+    PackedClmulStepU64x2,
     PackedLoad128,
     PackedStore128,
     PackedLoad64ZeroExtend,
@@ -960,6 +994,11 @@ pub enum MachineAlternativeFamily {
     PackedBitAndI16x8Reg,
     PackedBitAndNotI16x8Reg,
     PackedAbsI16x8Reg,
+    PackedAddU32x4Reg,
+    PackedUdotU8x16ToU32x4Reg,
+    PackedBitXorU64x2Reg,
+    PackedClmulStepU64x2Reg,
+    PackedClmulXorU64x2Reg,
     CopyBytes,
     BitwiseAndI64,
     BitwiseXorI64,
@@ -1108,6 +1147,10 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedBitAndI16x8 => Self::PackedBitAndI16x8,
             MachineSemanticKind::PackedBitAndNotI16x8 => Self::PackedBitAndNotI16x8,
             MachineSemanticKind::PackedAbsI16x8 => Self::PackedAbsI16x8,
+            MachineSemanticKind::PackedAddU32x4 => Self::PackedAddU32x4,
+            MachineSemanticKind::PackedUdotU8x16ToU32x4 => Self::PackedUdotU8x16ToU32x4,
+            MachineSemanticKind::PackedBitXorU64x2 => Self::PackedBitXorU64x2,
+            MachineSemanticKind::PackedClmulStepU64x2 => Self::PackedClmulStepU64x2,
             MachineSemanticKind::PackedLoad128 => Self::PackedLoad128,
             MachineSemanticKind::PackedStore128 => Self::PackedStore128,
             MachineSemanticKind::PackedLoad64ZeroExtend => Self::PackedLoad64ZeroExtend,
@@ -1133,6 +1176,11 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedBitAndI16x8Reg => Self::PackedBitAndI16x8Reg,
             MachineSemanticKind::PackedBitAndNotI16x8Reg => Self::PackedBitAndNotI16x8Reg,
             MachineSemanticKind::PackedAbsI16x8Reg => Self::PackedAbsI16x8Reg,
+            MachineSemanticKind::PackedAddU32x4Reg => Self::PackedAddU32x4Reg,
+            MachineSemanticKind::PackedUdotU8x16ToU32x4Reg => Self::PackedUdotU8x16ToU32x4Reg,
+            MachineSemanticKind::PackedBitXorU64x2Reg => Self::PackedBitXorU64x2Reg,
+            MachineSemanticKind::PackedClmulStepU64x2Reg => Self::PackedClmulStepU64x2Reg,
+            MachineSemanticKind::PackedClmulXorU64x2Reg => Self::PackedClmulXorU64x2Reg,
             MachineSemanticKind::CopyBytes => Self::CopyBytes,
             MachineSemanticKind::BitwiseAndI64 => Self::BitwiseAndI64,
             MachineSemanticKind::BitwiseXorI64 => Self::BitwiseXorI64,

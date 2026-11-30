@@ -11,16 +11,24 @@ pub fn packed_integer_array_type<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
     operation: semantic_vocabulary::PackedIntegerBinaryOperation,
+    role: PackedArrayRole,
 ) -> Option<semantic_vocabulary::IntegerType> {
     use semantic_vocabulary::{IntegerSign, PackedIntegerBinaryOperation::*};
-    let (sign, bits, lanes) = match operation {
-        WrappingAddU8x16 => (IntegerSign::Unsigned, 8, 16),
-        WrappingAddI16x8 | WrappingSubI16x8 | MinI16x8 | CmpGtI16x8 | BitAndI16x8
-        | BitAndNotI16x8 => (IntegerSign::Signed, 16, 8),
-        ShuffleI16x8 { lanes } if lanes.iter().all(|&index| index < 16) => {
+    let (sign, bits, lanes) = match (operation, role) {
+        (WrappingAddU8x16 | BitXorU64x2 | ClmulStepU64x2, _)
+        | (UdotU8x16ToU32x4, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 16),
+        (WrappingAddU32x4, _) | (UdotU8x16ToU32x4, PackedArrayRole::Result) => {
+            (IntegerSign::Unsigned, 32, 4)
+        }
+        (
+            WrappingAddI16x8 | WrappingSubI16x8 | MinI16x8 | CmpGtI16x8 | BitAndI16x8
+            | BitAndNotI16x8,
+            _,
+        ) => (IntegerSign::Signed, 16, 8),
+        (ShuffleI16x8 { lanes }, _) if lanes.iter().all(|&index| index < 16) => {
             (IntegerSign::Signed, 16, 8)
         }
-        ShuffleI16x8 { .. } => return None,
+        (ShuffleI16x8 { .. }, _) => return None,
     };
     packed_array_lane_type(types, root, sign, bits, lanes)
 }

@@ -4362,6 +4362,42 @@ pub(crate) mod scalar_array {
             Ok(lanes)
         }
 
+        fn packed_input_u64_lanes<const N: usize>(
+            &self,
+            source: &terminal_psi::StructuralArgument,
+            valid_type: impl FnOnce(StructuralTypeId) -> Option<semantic_vocabulary::IntegerType>,
+        ) -> Result<[u64; N], TerminalInterpretError> {
+            if source.access != StructuralAccess::SharedBorrow {
+                return Err(malformed());
+            }
+            let root = self.live_structural_type(source.place)?;
+            let source_type = crate::engine::custody::resolve_structural_path_type(
+                &self.structural_types(),
+                root,
+                &source.path,
+            )?;
+            let integer = valid_type(source_type).ok_or(malformed())?;
+            let snapshot = self.scalar_array_snapshot(source, source_type)?;
+            let actual = snapshot.elements();
+            let mut lanes = [0_u64; N];
+            if actual.len() != lanes.len() {
+                return Err(malformed());
+            }
+            for (lane, value) in lanes.iter_mut().zip(actual) {
+                let TerminalScalarValue::Integer { scalar_type, value } = *value else {
+                    return Err(malformed());
+                };
+                if scalar_type != integer {
+                    return Err(malformed());
+                }
+                let semantic_vocabulary::IntegerValue::Unsigned(v) = value else {
+                    return Err(malformed());
+                };
+                *lane = u64::try_from(v).map_err(|_| malformed())?;
+            }
+            Ok(lanes)
+        }
+
         pub(crate) fn execute_packed_integer(
             &mut self,
             operation: &terminal_psi::Operation,
@@ -4379,6 +4415,91 @@ pub(crate) mod scalar_array {
                 return Err(malformed());
             }
             let types = self.structural_types();
+            if let OperationKind::PackedIntegerBinary {
+                operation:
+                    op @ (PackedIntegerBinaryOperation::WrappingAddU32x4
+                    | PackedIntegerBinaryOperation::UdotU8x16ToU32x4
+                    | PackedIntegerBinaryOperation::BitXorU64x2
+                    | PackedIntegerBinaryOperation::ClmulStepU64x2),
+                left,
+                right,
+            } = &operation.kind
+            {
+                let result_int = terminal_semantics::packed_integer_array_type(
+                    types.values(),
+                    result.structural_type,
+                    *op,
+                    PackedArrayRole::Result,
+                )
+                .ok_or(malformed())?;
+                let input_check = |ty| {
+                    terminal_semantics::packed_integer_array_type(
+                        types.values(),
+                        ty,
+                        *op,
+                        PackedArrayRole::Input,
+                    )
+                };
+                let out_vals: Vec<u64> = match op {
+                    PackedIntegerBinaryOperation::WrappingAddU32x4 => {
+                        let l: [u64; 4] = self.packed_input_u64_lanes(left, input_check)?;
+                        let r: [u64; 4] = self.packed_input_u64_lanes(right, input_check)?;
+                        (0..4)
+                            .map(|i| u64::from((l[i] as u32).wrapping_add(r[i] as u32)))
+                            .collect()
+                    }
+                    PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => {
+                        let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                        let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                        (0..4)
+                            .map(|j| {
+                                let base = j * 4;
+                                let sum: u32 = (0..4)
+                                    .map(|k| (l[base + k] as u32) * (r[base + k] as u32))
+                                    .fold(0u32, u32::wrapping_add);
+                                u64::from(sum)
+                            })
+                            .collect()
+                    }
+                    PackedIntegerBinaryOperation::BitXorU64x2 => {
+                        let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                        let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                        (0..16).map(|i| (l[i] ^ r[i]) & 0xff).collect()
+                    }
+                    PackedIntegerBinaryOperation::ClmulStepU64x2 => {
+                        let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                        let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                        let mut lb = [0u8; 16];
+                        let mut rb = [0u8; 16];
+                        for i in 0..16 {
+                            lb[i] = l[i] as u8;
+                            rb[i] = r[i] as u8;
+                        }
+                        let l0 = u64::from_le_bytes(lb[0..8].try_into().unwrap());
+                        let l1 = u64::from_le_bytes(lb[8..16].try_into().unwrap());
+                        let r0 = u64::from_le_bytes(rb[0..8].try_into().unwrap());
+                        let r1 = u64::from_le_bytes(rb[8..16].try_into().unwrap());
+                        let prod = clmul64(l0, r0) ^ clmul64(l1, r1);
+                        prod.to_le_bytes().into_iter().map(u64::from).collect()
+                    }
+                    _ => unreachable!(),
+                };
+                let count = out_vals.len() as u64;
+                let elements = out_vals.into_iter().map(|v| {
+                    Ok(TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
+                    })
+                });
+                let snapshot = TerminalScalarArrayValue::collect(
+                    result.structural_type,
+                    Vec::new(),
+                    count,
+                    elements,
+                    self.account.as_ref(),
+                )?;
+                return self.scalar_array_values.publish(result.place, snapshot);
+            }
             let (integer, result_count, lanes): (_, usize, [i16; 16]) = match &operation.kind {
                 OperationKind::PackedIntegerBinary {
                     operation: PackedIntegerBinaryOperation::WrappingAddU8x16,
@@ -4390,6 +4511,7 @@ pub(crate) mod scalar_array {
                             types.values(),
                             ty,
                             PackedIntegerBinaryOperation::WrappingAddU8x16,
+                            PackedArrayRole::Result,
                         )
                     };
                     let integer = check(result.structural_type).ok_or(malformed())?;
@@ -4411,6 +4533,7 @@ pub(crate) mod scalar_array {
                             types.values(),
                             ty,
                             *operation,
+                            PackedArrayRole::Result,
                         )
                     };
                     let integer = check(result.structural_type).ok_or(malformed())?;
@@ -4538,8 +4661,20 @@ pub(crate) mod scalar_array {
             CmpGtI16x8 => std::array::from_fn(|i| if left[i] > right[i] { -1 } else { 0 }),
             BitAndI16x8 => std::array::from_fn(|i| left[i] & right[i]),
             BitAndNotI16x8 => std::array::from_fn(|i| (!left[i]) & right[i]),
-            WrappingAddU8x16 => return Err(malformed()),
+            WrappingAddU8x16 | WrappingAddU32x4 | UdotU8x16ToU32x4 | BitXorU64x2
+            | ClmulStepU64x2 => return Err(malformed()),
         })
+    }
+
+    fn clmul64(a: u64, b: u64) -> u128 {
+        let mut res = 0u128;
+        let a128 = u128::from(a);
+        for i in 0..64 {
+            if ((b >> i) & 1) != 0 {
+                res ^= a128 << i;
+            }
+        }
+        res
     }
 
     fn packed_unary_lanes(

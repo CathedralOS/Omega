@@ -444,7 +444,12 @@ fn encoded_effects(
         | Semantic::PackedMinI16x8Reg
         | Semantic::PackedCmpGtI16x8Reg
         | Semantic::PackedBitAndI16x8Reg
-        | Semantic::PackedBitAndNotI16x8Reg => plain(vec![0, 1], vec![2]),
+        | Semantic::PackedBitAndNotI16x8Reg
+        | Semantic::PackedAddU32x4Reg
+        | Semantic::PackedUdotU8x16ToU32x4Reg
+        | Semantic::PackedBitXorU64x2Reg
+        | Semantic::PackedClmulStepU64x2Reg => plain(vec![0, 1], vec![2]),
+        Semantic::PackedClmulXorU64x2Reg => plain(vec![0, 1, 2], vec![3]),
         Semantic::ExactDivideU64 => {
             let mut effects = clobber_flags(vec![0, 1, 3], vec![2]);
             effects.implicit_unit_clobbers = units_of(&["rdx", "condition_flags"]);
@@ -611,7 +616,12 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMinI16x8Reg
         | Semantic::PackedCmpGtI16x8Reg
         | Semantic::PackedBitAndI16x8Reg
-        | Semantic::PackedBitAndNotI16x8Reg => crate::encoder_resolved(4, Some(5)),
+        | Semantic::PackedBitAndNotI16x8Reg
+        | Semantic::PackedAddU32x4Reg
+        | Semantic::PackedUdotU8x16ToU32x4Reg
+        | Semantic::PackedBitXorU64x2Reg
+        | Semantic::PackedClmulStepU64x2Reg
+        | Semantic::PackedClmulXorU64x2Reg => crate::encoder_resolved(4, Some(5)),
         Semantic::PackedFromGpr64ZeroExtend
         | Semantic::PackedWidenU8x8ToI16x8Reg
         | Semantic::PackedAbsI16x8Reg => Size::ExactBytes(5),

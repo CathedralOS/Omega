@@ -41,6 +41,10 @@ pub enum PackedIntegerBinaryOperation {
     CmpGtI16x8,
     BitAndI16x8,
     BitAndNotI16x8,
+    WrappingAddU32x4,
+    UdotU8x16ToU32x4,
+    BitXorU64x2,
+    ClmulStepU64x2,
 }
 
 /// One read-only packed array produces a fresh fixed array.

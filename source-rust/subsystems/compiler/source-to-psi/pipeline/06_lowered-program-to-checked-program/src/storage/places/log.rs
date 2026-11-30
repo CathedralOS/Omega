@@ -632,6 +632,7 @@ impl<'a> Storage<'a> {
                     self.types.iter(),
                     expected,
                     *primitive,
+                    terminal_semantics::PackedArrayRole::Result,
                 )
                 .is_none()
                     || !result.is_unrestricted_plain()
@@ -646,11 +647,19 @@ impl<'a> Storage<'a> {
                 for argument in [left, right] {
                     let place = self.argument(argument, concerns)?;
                     if argument.access != StructuralAccess::SharedBorrow
-                        || self.projection_type(&place, concerns) != Some(expected)
+                        || self.projection_type(&place, concerns).is_none_or(|ty| {
+                            terminal_semantics::packed_integer_array_type(
+                                self.types.iter(),
+                                ty,
+                                *primitive,
+                                terminal_semantics::PackedArrayRole::Input,
+                            )
+                            .is_none()
+                        })
                     {
                         return Err(self.foreign(
                             concerns,
-                            "packed arithmetic requires shared arrays of the result type",
+                            "packed arithmetic requires shared arrays of the input type",
                         ));
                     }
                 }

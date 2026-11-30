@@ -139,10 +139,14 @@ pub enum PackedIntegerPrimitive {
     BitAndI16x8,
     BitAndNotI16x8,
     AbsI16x8,
+    WrappingAddU32x4,
+    UdotU8x16ToU32x4,
+    BitXorU64x2,
+    ClmulStepU64x2,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 24] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -163,6 +167,10 @@ impl PackedIntegerPrimitive {
         Self::BitAndI16x8,
         Self::BitAndNotI16x8,
         Self::AbsI16x8,
+        Self::WrappingAddU32x4,
+        Self::UdotU8x16ToU32x4,
+        Self::BitXorU64x2,
+        Self::ClmulStepU64x2,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -192,6 +200,10 @@ impl PackedIntegerPrimitive {
             Self::BitAndI16x8 => "vpand",
             Self::BitAndNotI16x8 => "vpandn",
             Self::AbsI16x8 => "vpabsw",
+            Self::WrappingAddU32x4 => "vpaddd",
+            Self::UdotU8x16ToU32x4 => "vudot",
+            Self::BitXorU64x2 => "vpxor",
+            Self::ClmulStepU64x2 => "vclmul_step",
         }
     }
 
@@ -215,7 +227,11 @@ impl PackedIntegerPrimitive {
             | Self::MinI16x8
             | Self::CmpGtI16x8
             | Self::BitAndI16x8
-            | Self::BitAndNotI16x8 => 2,
+            | Self::BitAndNotI16x8
+            | Self::WrappingAddU32x4
+            | Self::UdotU8x16ToU32x4
+            | Self::BitXorU64x2
+            | Self::ClmulStepU64x2 => 2,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating
@@ -591,6 +607,38 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::AbsI16x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpaddd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::WrappingAddU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vudot",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::UdotU8x16ToU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vpxor",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::BitXorU64x2,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vclmul_step",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ClmulStepU64x2,
         )),
     ),
     row(

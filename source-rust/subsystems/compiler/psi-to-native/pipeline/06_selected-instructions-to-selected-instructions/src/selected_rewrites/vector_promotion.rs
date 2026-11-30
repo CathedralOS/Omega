@@ -21,10 +21,11 @@ use selected_instructions::compaction::{
     EdgeRegister, block_instructions, prune_dead_metadata, renumber_function, successor_registers,
 };
 use selected_instructions::{
-    FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedConstraintKeys,
-    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedMemoryAccessRole, SelectedOperand, VirtualRegister,
-    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+    FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlocks,
+    SelectedConstraintKeys, SelectedFunction, SelectedInstruction, SelectedInstructionId,
+    SelectedInstructionKind, SelectedInstructionProvenance, SelectedMemoryAccessRole,
+    SelectedOperand, SelectedTerminator, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    terminator_instruction, terminator_successors,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 use std::collections::{HashMap, HashSet};
@@ -100,6 +101,11 @@ struct PackedRegKeys {
     bit_and_i16x8_reg: RegisterConstraintKey,
     bit_andnot_i16x8_reg: RegisterConstraintKey,
     abs_i16x8_reg: RegisterConstraintKey,
+    add_u32x4_reg: Option<RegisterConstraintKey>,
+    udot_u8x16_to_u32x4_reg: Option<RegisterConstraintKey>,
+    bit_xor_u64x2_reg: Option<RegisterConstraintKey>,
+    clmul_step_u64x2_reg: Option<RegisterConstraintKey>,
+    clmul_xor_u64x2_reg: Option<RegisterConstraintKey>,
 }
 
 impl PackedRegKeys {
@@ -129,6 +135,11 @@ impl PackedRegKeys {
             bit_and_i16x8_reg: keys.packed_bit_and_i16x8_reg?,
             bit_andnot_i16x8_reg: keys.packed_bit_andnot_i16x8_reg?,
             abs_i16x8_reg: keys.packed_abs_i16x8_reg?,
+            add_u32x4_reg: keys.packed_add_u32x4_reg,
+            udot_u8x16_to_u32x4_reg: keys.packed_udot_u8x16_to_u32x4_reg,
+            bit_xor_u64x2_reg: keys.packed_bit_xor_u64x2_reg,
+            clmul_step_u64x2_reg: keys.packed_clmul_step_u64x2_reg,
+            clmul_xor_u64x2_reg: keys.packed_clmul_xor_u64x2_reg,
         };
         for key in [
             out.load_128,
@@ -245,7 +256,11 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedMinI16x8
         | SelectedInstructionKind::PackedCmpGtI16x8
         | SelectedInstructionKind::PackedBitAndI16x8
-        | SelectedInstructionKind::PackedBitAndNotI16x8 => Some(PackedOpSpec {
+        | SelectedInstructionKind::PackedBitAndNotI16x8
+        | SelectedInstructionKind::PackedAddU32x4
+        | SelectedInstructionKind::PackedUdotU8x16ToU32x4
+        | SelectedInstructionKind::PackedBitXorU64x2
+        | SelectedInstructionKind::PackedClmulStepU64x2 => Some(PackedOpSpec {
             in_widths: [16, 16],
             in_count: 2,
             out_bytes: 16,
@@ -281,6 +296,139 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
     }
 }
 
+/// Coalesce straight-line single-predecessor `Jump` chains produced by acyclic
+/// call inlining (`psi_edge: None`, no edge bindings/work/case, pure provenance)
+/// so intra-block vector promotion keeps vectors in registers across inlined calls.
+fn merge_linear_jump_blocks(function: &mut SelectedFunction) {
+    let mut blocks: Vec<SelectedBlock> = function.blocks.iter().cloned().collect();
+    let mut any_merged = false;
+
+    loop {
+        let mut pred_counts: HashMap<SelectedBlockId, usize> = HashMap::new();
+        for block in &blocks {
+            for succ in terminator_successors(&block.terminator) {
+                *pred_counts.entry(succ.block).or_insert(0) += 1;
+            }
+        }
+        let block_param_blocks: HashSet<SelectedBlockId> = function
+            .virtual_registers
+            .iter()
+            .filter_map(|v| match v.origin {
+                VirtualRegisterOrigin::BlockParameter { block, .. } => Some(block),
+                _ => None,
+            })
+            .collect();
+
+        let mut merge_pair: Option<(usize, usize)> = None;
+        for (a_idx, block) in blocks.iter().enumerate() {
+            let SelectedTerminator::Jump {
+                instruction,
+                successor,
+            } = &block.terminator
+            else {
+                continue;
+            };
+            let target_id = successor.block;
+            if target_id == block.id
+                || target_id == function.entry_block
+                || successor.psi_edge.is_some()
+                || !successor.bindings.is_empty()
+                || !successor.structural_bindings.is_empty()
+                || successor.structural_case.is_some()
+                || !successor.work.is_empty()
+                || !is_pure_provenance(&instruction.provenance)
+                || pred_counts.get(&target_id).copied().unwrap_or(0) != 1
+                || block_param_blocks.contains(&target_id)
+            {
+                continue;
+            }
+            if let Some(b_idx) = blocks.iter().position(|b| b.id == target_id) {
+                merge_pair = Some((a_idx, b_idx));
+                break;
+            }
+        }
+
+        let Some((mut a_idx, b_idx)) = merge_pair else {
+            break;
+        };
+        let b = blocks.remove(b_idx);
+        if b_idx < a_idx {
+            a_idx -= 1;
+        }
+        blocks[a_idx].instructions.extend(b.instructions);
+        blocks[a_idx].terminator = b.terminator;
+        any_merged = true;
+    }
+
+    if !any_merged {
+        return;
+    }
+
+    let mut id_map: HashMap<SelectedBlockId, SelectedBlockId> =
+        HashMap::with_capacity(blocks.len());
+    for (new_idx, block) in blocks.iter_mut().enumerate() {
+        let new_id = SelectedBlockId(new_idx as u32);
+        id_map.insert(block.id, new_id);
+        block.id = new_id;
+    }
+    if let Some(&mapped) = id_map.get(&function.entry_block) {
+        function.entry_block = mapped;
+    }
+    for block in &mut blocks {
+        match &mut block.terminator {
+            SelectedTerminator::Jump { successor, .. } => {
+                if let Some(&mapped) = id_map.get(&successor.block) {
+                    successor.block = mapped;
+                }
+            }
+            SelectedTerminator::ConditionalBranch {
+                when_nonzero,
+                when_zero,
+                ..
+            } => {
+                if let Some(&mapped) = id_map.get(&when_nonzero.block) {
+                    when_nonzero.block = mapped;
+                }
+                if let Some(&mapped) = id_map.get(&when_zero.block) {
+                    when_zero.block = mapped;
+                }
+            }
+            SelectedTerminator::ConditionalBranchU64LessThan {
+                when_less,
+                when_not_less,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchI64LessThan {
+                when_less,
+                when_not_less,
+                ..
+            } => {
+                if let Some(&mapped) = id_map.get(&when_less.block) {
+                    when_less.block = mapped;
+                }
+                if let Some(&mapped) = id_map.get(&when_not_less.block) {
+                    when_not_less.block = mapped;
+                }
+            }
+            SelectedTerminator::Return { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::HostedExitProcess { .. } => {}
+        }
+    }
+    for vreg in &mut function.virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = &mut vreg.origin
+            && let Some(&mapped) = id_map.get(block)
+        {
+            *block = mapped;
+        }
+    }
+    function.blocks = SelectedBlocks::from(blocks);
+}
+
 fn promote_function(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -297,6 +445,19 @@ fn promote_function(
     if function.blocks.is_empty() {
         return Ok(());
     }
+
+    merge_linear_jump_blocks(function);
+
+    let multi_def_vregs_pre = collect_multi_def_vregs(function);
+    let empty_non_escaping = HashMap::new();
+    let empty_folded = HashSet::new();
+    dce_and_copy_prop(
+        function,
+        &slot_sizes,
+        &empty_non_escaping,
+        &multi_def_vregs_pre,
+        &empty_folded,
+    );
 
     let multi_def_vregs = collect_multi_def_vregs(function);
     let non_escaping_by_block = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs);
@@ -371,6 +532,7 @@ fn promote_function(
             ext_load8_origin: HashMap::new(),
             ext_load_pair_vec: HashMap::new(),
             ext_load_single_vec: HashMap::new(),
+            clmul_origin: HashMap::new(),
             folded_ext_load_groups: &mut folded_ext_load_groups,
             mem_remap: &mut mem_remap,
             mem_delete: &mut mem_delete,
@@ -782,6 +944,7 @@ struct BlockCtx<'a> {
     ext_load8_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
     ext_load_pair_vec: HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
     folded_ext_load_groups: &'a mut Vec<FoldedExtLoadGroup>,
     mem_remap: &'a mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
     mem_delete: &'a mut HashSet<SelectedInstructionId>,
@@ -1594,8 +1757,21 @@ impl<'a> BlockCtx<'a> {
                                     if self.multi_def_vregs.contains(&base) {
                                         return None;
                                     }
-                                    let &(root_idx, stride, extra_off) =
-                                        self.gpr_scaled.get(&idx_op)?;
+                                    let (root_idx, stride, extra_off) =
+                                        if let Some(&sc) = self.gpr_scaled.get(&idx_op) {
+                                            sc
+                                        } else if let Some(&(root, off)) =
+                                            self.gpr_linear_offset.get(&idx_op)
+                                        {
+                                            if self.multi_def_vregs.contains(&root) {
+                                                return None;
+                                            }
+                                            (root, 1, off)
+                                        } else if !self.multi_def_vregs.contains(&idx_op) {
+                                            (idx_op, 1, 0)
+                                        } else {
+                                            return None;
+                                        };
                                     let total_u64 = u64::from(off_l).checked_add(extra_off)?;
                                     if !external_offset_supported(
                                         self.environment.physical().model().architecture,
@@ -1616,7 +1792,9 @@ impl<'a> BlockCtx<'a> {
                             if let Some((base, off_l, root_idx, stride, extra_off, total_off)) =
                                 matched
                             {
-                                let scaled_vreg = if let Some(&m) =
+                                let scaled_vreg = if stride == 1 {
+                                    root_idx
+                                } else if let Some(&m) =
                                     self.cached_scaled_mul.get(&(root_idx, stride))
                                 {
                                     m
@@ -1732,6 +1910,30 @@ impl<'a> BlockCtx<'a> {
                             if let Some((c, _)) = extract_const_pair(&bytes) {
                                 self.gpr_const.insert(dst, c);
                             }
+                            if width == 8
+                                && is_pure_provenance(&inst.provenance)
+                                && inst.operands[1].fixed_view.is_none()
+                                && let Some(src_vreg) = match_gpr_bytes(&bytes)
+                                && !self.multi_def_vregs.contains(&src_vreg)
+                            {
+                                if let Some(orig) = self.resolve_ptr(src_vreg) {
+                                    self.ptr_origin.insert(dst, orig);
+                                }
+                                let copy_row =
+                                    constraint_row(self.environment, self.keys.copy_i64)?;
+                                out.push(SelectedInstruction {
+                                    id: inst.id,
+                                    kind: SelectedInstructionKind::CopyI64,
+                                    constraint: self.keys.copy_i64,
+                                    operands: make_operands(copy_row, &[src_vreg, dst]),
+                                    implicit_uses: copy_row.implicit_uses.clone(),
+                                    implicit_defs: copy_row.implicit_defs.clone(),
+                                    clobbers: copy_row.clobbers.clone(),
+                                    provenance: inst.provenance.clone(),
+                                });
+                                self.mem_delete.insert(inst.id);
+                                continue;
+                            }
                         }
                     } else if matches!(inst.kind, SelectedInstructionKind::Load64 { .. })
                         && inst.operands.len() == 2
@@ -1798,8 +2000,10 @@ impl<'a> BlockCtx<'a> {
                             }) =>
                         {
                             let eff_off = offset + *byte_offset;
+                            let arch = self.environment.physical().model().architecture;
                             let src_bytes = self.gpr_bytes_or_symbolic(val);
                             if *byte_size == 4
+                                && packed_mem_offset_supported(arch, eff_off, 4)
                                 && let Some(v) = match_vec_lanes(&src_bytes[0..4], 0)
                             {
                                 let store_inst = self.make_inst(
@@ -1816,6 +2020,7 @@ impl<'a> BlockCtx<'a> {
                                     .push((false, store_inst.id));
                                 out.push(store_inst);
                             } else if *byte_size == 8
+                                && packed_mem_offset_supported(arch, eff_off, 8)
                                 && let Some(v) = match_vec_lanes(&src_bytes[0..8], 0)
                             {
                                 let store_inst = self.make_inst(
@@ -2237,7 +2442,11 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedMinI16x8
             | SelectedInstructionKind::PackedCmpGtI16x8
             | SelectedInstructionKind::PackedBitAndI16x8
-            | SelectedInstructionKind::PackedBitAndNotI16x8 => {
+            | SelectedInstructionKind::PackedBitAndNotI16x8
+            | SelectedInstructionKind::PackedAddU32x4
+            | SelectedInstructionKind::PackedUdotU8x16ToU32x4
+            | SelectedInstructionKind::PackedBitXorU64x2
+            | SelectedInstructionKind::PackedClmulStepU64x2 => {
                 let (reg_kind, reg_key) = match inst.kind {
                     SelectedInstructionKind::PackedAddU8x16 => (
                         SelectedInstructionKind::PackedAddU8x16Reg,
@@ -2259,16 +2468,65 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedBitAndNotI16x8Reg,
                         self.packed_keys.bit_andnot_i16x8_reg,
                     ),
+                    SelectedInstructionKind::PackedAddU32x4 => (
+                        SelectedInstructionKind::PackedAddU32x4Reg,
+                        self.packed_keys
+                            .add_u32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedUdotU8x16ToU32x4 => (
+                        SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg,
+                        self.packed_keys
+                            .udot_u8x16_to_u32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedBitXorU64x2 => (
+                        SelectedInstructionKind::PackedBitXorU64x2Reg,
+                        self.packed_keys
+                            .bit_xor_u64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedClmulStepU64x2 => (
+                        SelectedInstructionKind::PackedClmulStepU64x2Reg,
+                        self.packed_keys
+                            .clmul_step_u64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
                     _ => unreachable!(),
                 };
-                let (id, v) = self.emit_def_inst(
-                    out,
-                    reg_kind,
-                    reg_key,
-                    &[inputs[0], inputs[1]],
-                    true,
-                    inst.provenance.clone(),
-                )?;
+                let (id, v) = if matches!(inst.kind, SelectedInstructionKind::PackedBitXorU64x2)
+                    && let Some(xor_key) = self.packed_keys.clmul_xor_u64x2_reg
+                    && let Some((ca, cb, xm)) = self
+                        .clmul_origin
+                        .get(&inputs[0])
+                        .map(|&(a, b)| (a, b, inputs[1]))
+                        .or_else(|| {
+                            self.clmul_origin
+                                .get(&inputs[1])
+                                .map(|&(a, b)| (a, b, inputs[0]))
+                        }) {
+                    self.emit_def_inst(
+                        out,
+                        SelectedInstructionKind::PackedClmulXorU64x2Reg,
+                        xor_key,
+                        &[ca, cb, xm],
+                        true,
+                        inst.provenance.clone(),
+                    )?
+                } else {
+                    let (id, v) = self.emit_def_inst(
+                        out,
+                        reg_kind,
+                        reg_key,
+                        &[inputs[0], inputs[1]],
+                        true,
+                        inst.provenance.clone(),
+                    )?;
+                    if matches!(inst.kind, SelectedInstructionKind::PackedClmulStepU64x2) {
+                        self.clmul_origin.insert(v, (inputs[0], inputs[1]));
+                    }
+                    (id, v)
+                };
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }
@@ -2673,8 +2931,11 @@ fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool> {
         | SelectedInstructionKind::ByteViewAddress
         | SelectedInstructionKind::WrappingMultiplyI64
         | SelectedInstructionKind::WrappingAddI64
+        | SelectedInstructionKind::WrappingSubtractI64
         | SelectedInstructionKind::ExactAddI64 { .. }
-        | SelectedInstructionKind::ExactAddI64Immediate { .. } => Some(true),
+        | SelectedInstructionKind::ExactAddI64Immediate { .. }
+        | SelectedInstructionKind::ExactSubtractI64 { .. }
+        | SelectedInstructionKind::ExactSubtractI64Immediate { .. } => Some(true),
         SelectedInstructionKind::PackedMaterializeZero
         | SelectedInstructionKind::PackedFromGpr64ZeroExtend
         | SelectedInstructionKind::PackedFromGpr64Pair
@@ -2689,7 +2950,12 @@ fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool> {
         | SelectedInstructionKind::PackedCmpGtI16x8Reg
         | SelectedInstructionKind::PackedBitAndI16x8Reg
         | SelectedInstructionKind::PackedBitAndNotI16x8Reg
-        | SelectedInstructionKind::PackedAbsI16x8Reg => Some(false),
+        | SelectedInstructionKind::PackedAbsI16x8Reg
+        | SelectedInstructionKind::PackedAddU32x4Reg
+        | SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
+        | SelectedInstructionKind::PackedBitXorU64x2Reg
+        | SelectedInstructionKind::PackedClmulStepU64x2Reg
+        | SelectedInstructionKind::PackedClmulXorU64x2Reg => Some(false),
         _ => None,
     }
 }
@@ -2830,9 +3096,101 @@ fn dce_and_copy_prop(
             }
         }
 
-        // Propagate CopyI64 within each single block.
+        // Function-wide FrameAddress -> (FrameStorageSlotId, byte_offset) tracking,
+        // plus read-only slot detection so immutable Parameter/Local slots can reuse
+        // Load64 / PackedLoad128 across stores to unrelated pointers and delete dead loads.
+        let mut frame_slot_ptr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
+            HashMap::new();
+        for _ in 0..4 {
+            let prev_len = frame_slot_ptr.len();
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    match &inst.kind {
+                        SelectedInstructionKind::FrameAddress { slot, byte_offset }
+                            if !inst.operands.is_empty() =>
+                        {
+                            let dst = inst.operands[0].virtual_register;
+                            if !multi_def_vregs.contains(&dst) {
+                                frame_slot_ptr.insert(dst, (*slot, *byte_offset));
+                            }
+                        }
+                        SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                            let dst = inst.operands[1].virtual_register;
+                            if !multi_def_vregs.contains(&dst)
+                                && let Some(&orig) =
+                                    frame_slot_ptr.get(&inst.operands[0].virtual_register)
+                            {
+                                frame_slot_ptr.insert(dst, orig);
+                            }
+                        }
+                        SelectedInstructionKind::AddressOffset { byte_offset }
+                            if inst.operands.len() == 2 =>
+                        {
+                            let dst = inst.operands[1].virtual_register;
+                            if !multi_def_vregs.contains(&dst)
+                                && let Some(&(slot, off)) =
+                                    frame_slot_ptr.get(&inst.operands[0].virtual_register)
+                                && let Some(sum) = off.checked_add(*byte_offset)
+                            {
+                                frame_slot_ptr.insert(dst, (slot, sum));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if frame_slot_ptr.len() == prev_len {
+                break;
+            }
+        }
+        let mut escaped_slots: HashSet<FrameStorageSlotId> = HashSet::new();
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                for (pos, op) in inst.operands.iter().enumerate() {
+                    if matches!(op.access, RegisterOperandAccess::Def) {
+                        continue;
+                    }
+                    let Some(&(slot, _)) = frame_slot_ptr.get(&op.virtual_register) else {
+                        continue;
+                    };
+                    let safe_use = (pos == 0
+                        && (matches!(
+                            inst.kind,
+                            SelectedInstructionKind::CopyI64
+                                | SelectedInstructionKind::AddressOffset { .. }
+                                | SelectedInstructionKind::CopyBytes
+                                | SelectedInstructionKind::ZeroBytes
+                        ) || pointer_access(&inst.kind).is_some()))
+                        || (pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
+                        || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
+                    let is_call_arg = matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CallUnit { .. }
+                            | SelectedInstructionKind::CallScalar { .. }
+                            | SelectedInstructionKind::CallAggregate { .. }
+                            | SelectedInstructionKind::NormalizedForeignCall { .. }
+                    );
+                    if !safe_use && !is_call_arg {
+                        escaped_slots.insert(slot);
+                    }
+                }
+            }
+            let term = terminator_instruction(&block.terminator);
+            for op in &term.operands {
+                if let Some(&(slot, _)) = frame_slot_ptr.get(&op.virtual_register) {
+                    escaped_slots.insert(slot);
+                }
+            }
+        }
+
+        // Propagate CopyI64 and CSE identical Load64/PackedLoad128 from immutable FrameAddress
+        // slots within each single block.
         for (b_idx, block) in function.blocks.iter_mut().enumerate() {
             let mut copy_map: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            let mut cached_loads: HashMap<(FrameStorageSlotId, u32, bool), VirtualRegisterId> =
+                HashMap::new();
+            let mut cached_bva: HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId> =
+                HashMap::new();
             for inst in &block.instructions {
                 if matches!(inst.kind, SelectedInstructionKind::CopyI64)
                     && inst.operands.len() == 2
@@ -2856,6 +3214,105 @@ fn dce_and_copy_prop(
                         let root = copy_map.get(&src).copied().unwrap_or(src);
                         copy_map.insert(dst, root);
                     }
+                } else if matches!(inst.kind, SelectedInstructionKind::ByteViewAddress)
+                    && inst.operands.len() == 3
+                    && inst.operands[0].fixed_view.is_none()
+                    && inst.operands[1].fixed_view.is_none()
+                    && inst.operands[2].fixed_view.is_none()
+                    && inst.operands[2].tied_to.is_none()
+                    && is_pure_scalar_provenance(&inst.provenance)
+                {
+                    let a = copy_map
+                        .get(&inst.operands[0].virtual_register)
+                        .copied()
+                        .unwrap_or(inst.operands[0].virtual_register);
+                    let b = copy_map
+                        .get(&inst.operands[1].virtual_register)
+                        .copied()
+                        .unwrap_or(inst.operands[1].virtual_register);
+                    let dst = inst.operands[2].virtual_register;
+                    if !multi_def_vregs.contains(&a)
+                        && !multi_def_vregs.contains(&b)
+                        && !multi_def_vregs.contains(&dst)
+                        && !fixed_entry_vregs.contains(&dst)
+                    {
+                        let key = (a, b);
+                        if let Some(&prev) = cached_bva.get(&key) {
+                            if prev != dst
+                                && reg_class_map.get(&prev) == reg_class_map.get(&dst)
+                                && vreg_blocks
+                                    .get(&dst)
+                                    .is_some_and(|s| s.len() == 1 && s.contains(&b_idx))
+                            {
+                                copy_map.insert(dst, prev);
+                            }
+                        } else {
+                            cached_bva.insert(key, dst);
+                        }
+                    }
+                } else if let SelectedInstructionKind::Load64 { byte_offset }
+                | SelectedInstructionKind::PackedLoad128 { byte_offset } = inst.kind
+                {
+                    let is_vec128 =
+                        matches!(inst.kind, SelectedInstructionKind::PackedLoad128 { .. });
+                    if inst.operands.len() == 2
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[1].tied_to.is_none()
+                        && is_pure_provenance(&inst.provenance)
+                        && let Some(&(slot, base_off)) =
+                            frame_slot_ptr.get(&inst.operands[0].virtual_register)
+                        && let Some(total_off) = base_off.checked_add(byte_offset)
+                    {
+                        let dst = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&dst) && !fixed_entry_vregs.contains(&dst) {
+                            let key = (slot, total_off, is_vec128);
+                            if let Some(&prev) = cached_loads.get(&key) {
+                                if prev != dst
+                                    && reg_class_map.get(&prev) == reg_class_map.get(&dst)
+                                    && vreg_blocks
+                                        .get(&dst)
+                                        .is_some_and(|s| s.len() == 1 && s.contains(&b_idx))
+                                {
+                                    let root = copy_map.get(&prev).copied().unwrap_or(prev);
+                                    copy_map.insert(dst, root);
+                                }
+                            } else {
+                                cached_loads.insert(key, dst);
+                            }
+                        }
+                    }
+                } else if let SelectedInstructionKind::Store64 { slot, .. } = inst.kind {
+                    cached_loads.retain(|&(s, _, _), _| s != slot);
+                } else if pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
+                    || matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyBytes | SelectedInstructionKind::ZeroBytes
+                    )
+                {
+                    if let Some(&(slot, _)) = inst
+                        .operands
+                        .first()
+                        .and_then(|o| frame_slot_ptr.get(&o.virtual_register))
+                    {
+                        cached_loads.retain(|&(s, _, _), _| s != slot);
+                    } else {
+                        cached_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
+                    }
+                } else if let Some(spec) = packed_op_spec(&inst.kind) {
+                    if let Some(&(slot, _)) = inst
+                        .operands
+                        .get(spec.in_count)
+                        .and_then(|o| frame_slot_ptr.get(&o.virtual_register))
+                    {
+                        cached_loads.retain(|&(s, _, _), _| s != slot);
+                    } else {
+                        cached_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
+                    }
+                } else if register_op_purity(&inst.kind).is_none()
+                    && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
+                {
+                    cached_loads.clear();
                 }
             }
             if !copy_map.is_empty() {
@@ -2896,28 +3353,6 @@ fn dce_and_copy_prop(
             .collect();
 
         for (b_idx, block) in function.blocks.iter_mut().enumerate() {
-            let local_slots = non_escaping_by_block.get(&b_idx);
-            let mut local_addrs: HashSet<VirtualRegisterId> = HashSet::new();
-            for inst in &block.instructions {
-                if let SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                } = inst.kind
-                    && local_slots.is_some_and(|ls| ls.contains(&s))
-                    && let Some(op) = inst.operands.first()
-                {
-                    local_addrs.insert(op.virtual_register);
-                } else if matches!(
-                    inst.kind,
-                    SelectedInstructionKind::CopyI64
-                        | SelectedInstructionKind::AddressOffset { .. }
-                ) && inst.operands.len() == 2
-                    && local_addrs.contains(&inst.operands[0].virtual_register)
-                {
-                    local_addrs.insert(inst.operands[1].virtual_register);
-                }
-            }
-
             let orig_len = block.instructions.len();
             block.instructions.retain(|inst| {
                 if protected_origin_insts.contains(&inst.id) {
@@ -2930,7 +3365,7 @@ fn dce_and_copy_prop(
                         pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
                             && is_pure_provenance(&inst.provenance)
                             && ((!inst.operands.is_empty()
-                                && local_addrs.contains(&inst.operands[0].virtual_register))
+                                && frame_slot_ptr.contains_key(&inst.operands[0].virtual_register))
                                 || folded_ext_loads.contains(&inst.id))
                     }
                 };
@@ -3050,7 +3485,7 @@ fn external_offset_supported(arch: target::Architecture, offset: u64) -> bool {
     match arch {
         target::Architecture::X86_64 => offset <= i32::MAX as u64,
         target::Architecture::Aarch64 => {
-            offset <= 255 || (offset.is_multiple_of(16) && offset <= 16380)
+            offset <= 255 || (offset.is_multiple_of(8) && offset <= 32760)
         }
     }
 }

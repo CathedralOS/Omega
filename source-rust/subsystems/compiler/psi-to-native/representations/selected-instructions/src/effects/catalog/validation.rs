@@ -2344,7 +2344,11 @@ pub(super) fn validate_declaration(
         | MachineSemanticKind::PackedMinI16x8
         | MachineSemanticKind::PackedCmpGtI16x8
         | MachineSemanticKind::PackedBitAndI16x8
-        | MachineSemanticKind::PackedBitAndNotI16x8 => {
+        | MachineSemanticKind::PackedBitAndNotI16x8
+        | MachineSemanticKind::PackedAddU32x4
+        | MachineSemanticKind::PackedUdotU8x16ToU32x4
+        | MachineSemanticKind::PackedBitXorU64x2
+        | MachineSemanticKind::PackedClmulStepU64x2 => {
             crate::MachineMemoryEffect::PackedBinary16BytesV1
         }
         MachineSemanticKind::PackedShiftRightArithmeticI16x8
@@ -2454,6 +2458,10 @@ pub(super) fn validate_declaration(
         | MachineSemanticKind::PackedCmpGtI16x8
         | MachineSemanticKind::PackedBitAndI16x8
         | MachineSemanticKind::PackedBitAndNotI16x8
+        | MachineSemanticKind::PackedAddU32x4
+        | MachineSemanticKind::PackedUdotU8x16ToU32x4
+        | MachineSemanticKind::PackedBitXorU64x2
+        | MachineSemanticKind::PackedClmulStepU64x2
         | MachineSemanticKind::PackedAbsI16x8
         | MachineSemanticKind::PackedLoad128
         | MachineSemanticKind::PackedStore128
@@ -2819,6 +2827,10 @@ fn validate_encoded_effects(
             | MachineSemanticKind::PackedCmpGtI16x8
             | MachineSemanticKind::PackedBitAndI16x8
             | MachineSemanticKind::PackedBitAndNotI16x8
+            | MachineSemanticKind::PackedAddU32x4
+            | MachineSemanticKind::PackedUdotU8x16ToU32x4
+            | MachineSemanticKind::PackedBitXorU64x2
+            | MachineSemanticKind::PackedClmulStepU64x2
     ) && (declaration.memory != crate::MachineMemoryEffect::PackedBinary16BytesV1
         || !matches!(
             encoded.memory,
@@ -3286,6 +3298,10 @@ fn validate_encoded_effects(
                 | MachineSemanticKind::PackedCmpGtI16x8
                 | MachineSemanticKind::PackedBitAndI16x8
                 | MachineSemanticKind::PackedBitAndNotI16x8
+                | MachineSemanticKind::PackedAddU32x4
+                | MachineSemanticKind::PackedUdotU8x16ToU32x4
+                | MachineSemanticKind::PackedBitXorU64x2
+                | MachineSemanticKind::PackedClmulStepU64x2
         ) && declaration.memory == crate::MachineMemoryEffect::PackedBinary16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1

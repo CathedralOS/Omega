@@ -786,7 +786,11 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedMinI16x8
             | SelectedInstructionKind::PackedCmpGtI16x8
             | SelectedInstructionKind::PackedBitAndI16x8
-            | SelectedInstructionKind::PackedBitAndNotI16x8,
+            | SelectedInstructionKind::PackedBitAndNotI16x8
+            | SelectedInstructionKind::PackedAddU32x4
+            | SelectedInstructionKind::PackedUdotU8x16ToU32x4
+            | SelectedInstructionKind::PackedBitXorU64x2
+            | SelectedInstructionKind::PackedClmulStepU64x2,
             MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
                 left_pointer_operand: 0,
                 right_pointer_operand: 1,
@@ -1212,6 +1216,10 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedCmpGtI16x8
                 | SelectedInstructionKind::PackedBitAndI16x8
                 | SelectedInstructionKind::PackedBitAndNotI16x8
+                | SelectedInstructionKind::PackedAddU32x4
+                | SelectedInstructionKind::PackedUdotU8x16ToU32x4
+                | SelectedInstructionKind::PackedBitXorU64x2
+                | SelectedInstructionKind::PackedClmulStepU64x2
                 | SelectedInstructionKind::PackedAbsI16x8
         ),
         _ => false,

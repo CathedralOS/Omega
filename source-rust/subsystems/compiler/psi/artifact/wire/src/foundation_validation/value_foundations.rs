@@ -34,7 +34,7 @@ pub(crate) fn validate_packed_integer(
             terminal_semantics::packed_integer_unary_array_type(types.clone(), id, *operation, role)
         }
         OperationKind::PackedIntegerBinary { operation, .. } => {
-            terminal_semantics::packed_integer_array_type(types.clone(), id, *operation)
+            terminal_semantics::packed_integer_array_type(types.clone(), id, *operation, role)
         }
         _ => None,
     };

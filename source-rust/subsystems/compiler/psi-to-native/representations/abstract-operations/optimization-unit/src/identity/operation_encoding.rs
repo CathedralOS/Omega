@@ -217,6 +217,10 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::BitAndNotI16x8 => {
             bytes.u8(7)
         }
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddU32x4 => bytes.u8(8),
+        semantic_vocabulary::PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => bytes.u8(9),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitXorU64x2 => bytes.u8(10),
+        semantic_vocabulary::PackedIntegerBinaryOperation::ClmulStepU64x2 => bytes.u8(11),
     }
 );
 field!(

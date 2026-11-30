@@ -549,6 +549,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedCmpGtI16x8 => MachineSemanticKind::PackedCmpGtI16x8,
         SelectedInstructionKind::PackedBitAndI16x8 => MachineSemanticKind::PackedBitAndI16x8,
         SelectedInstructionKind::PackedBitAndNotI16x8 => MachineSemanticKind::PackedBitAndNotI16x8,
+        SelectedInstructionKind::PackedAddU32x4 => MachineSemanticKind::PackedAddU32x4,
+        SelectedInstructionKind::PackedUdotU8x16ToU32x4 => {
+            MachineSemanticKind::PackedUdotU8x16ToU32x4
+        }
+        SelectedInstructionKind::PackedBitXorU64x2 => MachineSemanticKind::PackedBitXorU64x2,
+        SelectedInstructionKind::PackedClmulStepU64x2 => MachineSemanticKind::PackedClmulStepU64x2,
         SelectedInstructionKind::PackedAbsI16x8 => MachineSemanticKind::PackedAbsI16x8,
         SelectedInstructionKind::PackedLoad128 { .. } => MachineSemanticKind::PackedLoad128,
         SelectedInstructionKind::PackedStore128 { .. } => MachineSemanticKind::PackedStore128,
@@ -587,6 +593,17 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedBitAndI16x8Reg => MachineSemanticKind::PackedBitAndI16x8Reg,
         SelectedInstructionKind::PackedBitAndNotI16x8Reg => {
             MachineSemanticKind::PackedBitAndNotI16x8Reg
+        }
+        SelectedInstructionKind::PackedAddU32x4Reg => MachineSemanticKind::PackedAddU32x4Reg,
+        SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg => {
+            MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
+        }
+        SelectedInstructionKind::PackedBitXorU64x2Reg => MachineSemanticKind::PackedBitXorU64x2Reg,
+        SelectedInstructionKind::PackedClmulStepU64x2Reg => {
+            MachineSemanticKind::PackedClmulStepU64x2Reg
+        }
+        SelectedInstructionKind::PackedClmulXorU64x2Reg => {
+            MachineSemanticKind::PackedClmulXorU64x2Reg
         }
         SelectedInstructionKind::PackedAbsI16x8Reg => MachineSemanticKind::PackedAbsI16x8Reg,
         SelectedInstructionKind::CopyBytes => MachineSemanticKind::CopyBytes,

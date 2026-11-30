@@ -3644,6 +3644,22 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::AbsI16x8 => {
                 crate::body::PackedIntegerOperation::Unary(PackedIntegerUnaryOperation::AbsI16x8)
             }
+            PackedIntegerPrimitive::WrappingAddU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingAddU32x4,
+                )
+            }
+            PackedIntegerPrimitive::UdotU8x16ToU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UdotU8x16ToU32x4,
+                )
+            }
+            PackedIntegerPrimitive::BitXorU64x2 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitXorU64x2,
+            ),
+            PackedIntegerPrimitive::ClmulStepU64x2 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::ClmulStepU64x2,
+            ),
         };
         let free = self.machine_lifetimes(target);
         let mut bound = super::regions::Substitution::new();

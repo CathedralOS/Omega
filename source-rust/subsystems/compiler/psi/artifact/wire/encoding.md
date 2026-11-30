@@ -1249,7 +1249,10 @@ crossing id binding the call-side suspension demand; 0 records none).
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),
 signed 16-bit minimum (4), signed 16-bit greater-than mask (5), bitwise
-128-bit and (6), or bitwise 128-bit and-not (7, computing `(!left) & right`).
+128-bit and (6), bitwise 128-bit and-not (7, computing `(!left) & right`),
+wrapping 32-bit unsigned addition (8), unsigned 16-byte dot product to four
+32-bit unsigned lanes (9), bitwise 128-bit xor over two 64-bit lanes (10),
+or carryless 64-bit multiply fold over two 64-bit lanes (11).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift (0, followed by a count byte from 0

@@ -208,6 +208,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             CmpGtI16x8 => writer.u8(5),
             BitAndI16x8 => writer.u8(6),
             BitAndNotI16x8 => writer.u8(7),
+            WrappingAddU32x4 => writer.u8(8),
+            UdotU8x16ToU32x4 => writer.u8(9),
+            BitXorU64x2 => writer.u8(10),
+            ClmulStepU64x2 => writer.u8(11),
         }
         Ok(())
     }
@@ -232,6 +236,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             5 => CmpGtI16x8,
             6 => BitAndI16x8,
             7 => BitAndNotI16x8,
+            8 => WrappingAddU32x4,
+            9 => UdotU8x16ToU32x4,
+            10 => BitXorU64x2,
+            11 => ClmulStepU64x2,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
