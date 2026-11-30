@@ -37,6 +37,7 @@ pub(crate) struct Components {
     callers: Vec<(usize, usize)>,
     invocation_entries: Vec<InvocationEntry>,
     pub(crate) forwarded_consts: super::ForwardedConsts,
+    pub(crate) frame_types: super::FoldedFrameTypes,
     #[cfg(test)]
     discovery_edge_visits: usize,
 }
@@ -170,6 +171,7 @@ impl Components {
             callers: reverse_calls,
             invocation_entries: vec![InvocationEntry::LoopHead; count],
             forwarded_consts: Default::default(),
+            frame_types: Default::default(),
             #[cfg(test)]
             discovery_edge_visits,
         }

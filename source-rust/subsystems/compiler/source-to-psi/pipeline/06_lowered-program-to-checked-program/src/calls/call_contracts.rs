@@ -266,6 +266,7 @@ impl<'a> TailCallSites<'a> {
 
 pub(crate) fn tail_call<'a>(
     module: &'a TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     sites: &TailCallSites<'a>,
     callee: semantic_vocabulary::MachineId,
     edge: semantic_vocabulary::EdgeId,
@@ -337,8 +338,38 @@ pub(crate) fn tail_call<'a>(
             .iter()
             .zip(&callee.structural_parameters)
             .any(|(actual, formal)| {
+                let nominal_matches = actual.structural_type != formal.structural_type
+                    && nominal_calls
+                        .binary_search_by_key(
+                            &(
+                                caller.id,
+                                terminal_psi::CallSite::Edge(edge),
+                                terminal_psi::generic_calls::CallTypePosition::Parameter(
+                                    actual.position,
+                                ),
+                            ),
+                            |row| row.key(),
+                        )
+                        .ok()
+                        .is_some_and(|index| {
+                            let row = &nominal_calls[index];
+                            row.callee == callee.id
+                                && row.expected == formal.structural_type
+                                && (row.actual == actual.structural_type
+                                    || terminal_semantics::descriptor_reborrow_matches(
+                                        module.types.structural_types.iter(),
+                                        row.actual,
+                                        actual.access,
+                                        Some(actual.access),
+                                        actual.structural_type,
+                                        actual.access,
+                                    ))
+                                && terminal_semantics::calls::nominal_call_type_matches(
+                                    module, caller, callee, arguments, row,
+                                )
+                        });
                 actual.position != formal.position
-                    || actual.structural_type != formal.structural_type
+                    || (actual.structural_type != formal.structural_type && !nominal_matches)
                     || actual.multiplicity != formal.multiplicity
                     || actual.access != formal.access
                     || actual.qualifications != formal.qualifications

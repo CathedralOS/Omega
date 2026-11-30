@@ -163,6 +163,7 @@ pub(crate) fn machine(
         component,
         separate_entry,
         &Default::default(),
+        &Default::default(),
         signatures,
         outcomes,
         records,
@@ -184,6 +185,7 @@ pub(crate) fn machine_with_read_only_qualifications(
     component: &[MachineId],
     separate_entry: bool,
     forwarded_consts: &crate::components::ForwardedConsts,
+    frame_types: &crate::components::FoldedFrameTypes,
     signatures: Signatures<'_>,
     outcomes: &IdTable<MachineId, Outcome>,
     records: &Records<'_>,
@@ -219,6 +221,7 @@ pub(crate) fn machine_with_read_only_qualifications(
         qualifications,
         structural_types,
     )?;
+    lowering.frame_types = Some(frame_types);
     // A requirement is its formals, its result and its contract. It has no
     // block: the entry block opened above for those identities is dropped.
     if requirement {
@@ -594,6 +597,7 @@ impl<'a> Lowering<'a> {
             id,
             signature,
             signatures,
+            frame_types: None,
             outcomes,
             records,
             structural_types: &[],
@@ -628,7 +632,7 @@ impl<'a> Lowering<'a> {
             selected: Vec::new(),
             observed: Vec::new(),
             scalar_subjects: Vec::new(),
-            slot_types,
+            slot_types: std::borrow::Cow::Borrowed(slot_types),
             slot_homes: &[],
             join_reads: None,
             qualifications,
@@ -898,6 +902,7 @@ struct Lowering<'a> {
     id: MachineId,
     signature: &'a Signature,
     signatures: Signatures<'a>,
+    frame_types: Option<&'a crate::components::FoldedFrameTypes>,
     outcomes: &'a IdTable<MachineId, Outcome>,
     records: &'a Records<'a>,
     structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
@@ -977,7 +982,7 @@ struct Lowering<'a> {
         ValueId,
     )>,
     /// The declared type of each slot, as the body states it.
-    slot_types: &'a [ValueType],
+    slot_types: std::borrow::Cow<'a, [ValueType]>,
     slot_homes: &'a [Option<StructuralTypeId>],
     join_reads: Option<join_reads::JoinReads>,
     /// The `PublishedGuarantee` of each `ensures` clause, by position: the
@@ -1271,6 +1276,17 @@ impl<'a> Lowering<'a> {
     /// because `wiki/spec/language/state_contracts.md` requires it of every
     /// arrival: "Machine `requires` applies at every invocation, including
     /// terminal and recursive calls."
+    pub(super) fn member_signature(
+        &self,
+        member: MachineId,
+    ) -> Checked<std::borrow::Cow<'a, Signature>> {
+        let signature = self.signatures.get(member.into(), self.id)?;
+        Ok(match self.frame_types {
+            Some(frame_types) => frame_types.rebind_signature(self.id, member, signature),
+            None => std::borrow::Cow::Borrowed(signature),
+        })
+    }
+
     fn component(
         &mut self,
         id: MachineId,
@@ -1282,11 +1298,11 @@ impl<'a> Lowering<'a> {
     ) -> Checked<()> {
         let entered_bindings = self.slots.clone();
         for member in component {
-            let signature = self.signatures.get((*member).into(), id)?;
+            let signature = self.member_signature(*member)?;
             let block = self.block(SourceOrigin::Unpositioned(Unpositioned::LoopHead));
             self.sources.heads.push((block, *member));
             self.slots = vec![None; signature.parameters.len()];
-            let parameters = self.parameter_formals(signature, Some(block))?;
+            let parameters = self.parameter_formals(&signature, Some(block))?;
             let scalars: Vec<_> = parameters.scalars.iter().map(|formal| formal.id).collect();
             let roots: Vec<_> = parameters
                 .records
@@ -1347,7 +1363,7 @@ impl<'a> Lowering<'a> {
             // The actual invocation keeps its incoming permissions here.
             // Cyclic arrivals still enter the complete ordinary head graph.
             let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
-            self.slot_types = &body.slots;
+            self.slot_types = std::borrow::Cow::Borrowed(&body.slots);
             self.begin_ranking(id)?;
             self.body(id, body)?;
         } else {
@@ -1377,16 +1393,23 @@ impl<'a> Lowering<'a> {
         }
         for position in 0..self.heads.len() {
             let (member, block) = (self.heads[position].member, self.heads[position].block);
-            let body = terminal_check_tables::row(bodies, member, id, Construct::Machine)?;
+            let raw_body = terminal_check_tables::row(bodies, member, id, Construct::Machine)?;
+            let body = match self.frame_types {
+                Some(frame_types) => frame_types.rebind_body(id, member, raw_body),
+                None => std::borrow::Cow::Borrowed(raw_body),
+            };
             // Every head binds its own arguments. Branch facts from a prior
             // invocation cannot enter the next one without an invariant.
-            self.slot_types = &body.slots;
+            self.slot_types = match &body {
+                std::borrow::Cow::Borrowed(body) => std::borrow::Cow::Borrowed(&body.slots),
+                std::borrow::Cow::Owned(body) => std::borrow::Cow::Owned(body.slots.clone()),
+            };
             self.slots = self.heads[position].bindings.clone();
             self.slots.resize(body.slots.len(), None);
             self.path.clear();
             self.enter(block);
             self.begin_ranking(member)?;
-            self.body(member, body)?;
+            self.body(member, &body)?;
         }
         Ok(())
     }

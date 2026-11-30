@@ -1298,7 +1298,8 @@ fn finish_logical_witness<'source>(
     program.prepare_domain_predicates(entry)?;
     let source_selection_questions = capture_source_questions(&mut program, entry)?;
     let services = program.service_map(entry)?;
-    let components = program.prepare_call_components(&bodies)?;
+    let mut components = program.prepare_call_components(&bodies)?;
+    components.frame_types = program.prepare_folded_frame_types(&components)?;
     let mut witness = lower_program(
         Some(entry),
         &bodies,
@@ -1468,7 +1469,7 @@ fn finish_reading_into<'source>(
         .transpose()?;
     let mut policies = read::calling::SourceCallingPolicies::default();
     let mut binder_reach = IdTable::default();
-    let components = loop {
+    let mut components = loop {
         program.prepare_calling_policies(diagnostic, calling, &mut policies)?;
         let mut predicates_prepared = false;
         loop {
@@ -1562,6 +1563,7 @@ fn finish_reading_into<'source>(
     program.require_complete_boundary_parent_contracts(diagnostic, &policies)?;
     let policies = (!policies.requests.is_empty()).then_some(policies);
     let source_selection_questions = capture_source_questions(&mut program, diagnostic)?;
+    components.frame_types = program.prepare_folded_frame_types(&components)?;
     let PreparedProgram {
         program: mut elaboration,
         outcomes,
@@ -1717,6 +1719,7 @@ fn finish_reading_into<'source>(
         &source.calls,
         &source.folded_calls,
         &components.forwarded_consts,
+        &components.frame_types,
         &mut elaboration.module,
     )?;
     source.readiness = program.publish_readiness(diagnostic, &mut elaboration.module)?;
@@ -2371,6 +2374,7 @@ fn lower_program_with_parallel<'source>(
                 component,
                 components.has_separate_entry(id),
                 &components.forwarded_consts,
+                &components.frame_types,
                 signatures,
                 &outcomes,
                 &declared.records,

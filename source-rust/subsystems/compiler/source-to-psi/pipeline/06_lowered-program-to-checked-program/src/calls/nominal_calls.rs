@@ -110,7 +110,13 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             else {
                 continue;
             };
-            let call = super::call_contracts::tail_call(module, &tails, callee, edge)?;
+            let call = super::call_contracts::tail_call(
+                module,
+                &elaboration.nominal_calls,
+                &tails,
+                callee,
+                edge,
+            )?;
             let result = caller.result.structural().map(|r| ResultType {
                 storage: r.structural_type,
                 multiplicity: r.multiplicity,

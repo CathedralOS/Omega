@@ -1367,7 +1367,13 @@ fn tail_contribution(
     edge: semantic_vocabulary::EdgeId,
     found: &mut Vec<Excess>,
 ) -> Checked<()> {
-    let tail = crate::call_contracts::tail_call(&elaboration.module, tails, callee, edge)?;
+    let tail = crate::call_contracts::tail_call(
+        &elaboration.module,
+        &elaboration.nominal_calls,
+        tails,
+        callee,
+        edge,
+    )?;
     contribution(
         elaboration,
         &context,

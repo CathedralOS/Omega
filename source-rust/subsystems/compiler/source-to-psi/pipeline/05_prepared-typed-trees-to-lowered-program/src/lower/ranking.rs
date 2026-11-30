@@ -36,7 +36,7 @@ impl Lowering<'_> {
 
     pub(super) fn begin_ranking(&mut self, member: MachineId) -> Checked<()> {
         self.member_rank_bound = None;
-        let signature = self.signatures.get(member.into(), self.id)?;
+        let signature = self.member_signature(member)?;
         let Some(ranking) = &signature.ranking else {
             return Ok(());
         };
@@ -139,11 +139,11 @@ impl Lowering<'_> {
         recursive_transfer: bool,
         source: SourceOrigin,
     ) -> Checked<()> {
-        let signature = self.signatures.get(member.into(), self.id)?;
+        let signature = self.member_signature(member)?;
         let Some(ranking) = &signature.ranking else {
             return Ok(());
         };
-        let inputs = self.rank_inputs(signature, scalars, structural)?;
+        let inputs = self.rank_inputs(&signature, scalars, structural)?;
         let values = self.observe_ranks(&ranking.measures, &inputs)?;
         if recursive_transfer {
             match (self.member_rank_bound, ranking.fixed_bound.as_deref()) {
