@@ -1,0 +1,756 @@
+use super::*;
+
+impl<'a> Lowering<'a> {
+    /// The scalar payload field `field` of case `case` of the sum `base`
+    /// names. Inside the arm of a dispatch on that same place and case it
+    /// is the arm block's parameter, until a write or exclusive loan touches
+    /// the subject (`touch_selected`). Anywhere else it is a read whose
+    /// carrier ends in the `Case` step (structural_access.md: "One `Case`
+    /// step may end the carrier when the preceding carrier steps reach a
+    /// sum. The final field is then a relevant scalar payload field of that
+    /// exact declared case."), and whether the case is selected there is
+    /// the checker's judgment.
+    pub(in crate::lower) fn read_payload(
+        &mut self,
+        base: &Expression,
+        case: usize,
+        field: usize,
+        expression: &Expression,
+    ) -> Evaluation<Value> {
+        let at = continuing!(self.located(base));
+        let bound = self
+            .selected
+            .iter()
+            .rev()
+            .find(|chosen| chosen.place == at.place && chosen.case == Some(case))
+            .and_then(|chosen| chosen.parameters.get(field).copied().flatten());
+        if let Some(value) = bound {
+            return Ok(Reached::Value(Value::Scalar(value)));
+        }
+        // The one `Case` step a read's carrier may hold is its last.
+        if at
+            .path
+            .iter()
+            .any(|step| matches!(step, Step::Payload { .. }))
+        {
+            return Err(refuse(
+                self.id,
+                self.current.map_or(Construct::Machine, Construct::Block),
+                Unserved::Expression("payload read beneath another case payload"),
+            ));
+        }
+        let step = Step::Payload {
+            owner: at.record,
+            case,
+            field,
+        };
+        let leaf = self.step(at.place, step)?;
+        let mut steps = at.path;
+        steps.push(step);
+        self.read_projected_scalar(at.root, leaf, &steps, expression)
+            .map(Reached::Value)
+    }
+
+    /// Split a collection path at its live view descriptor. Scalar reads and
+    /// writes use the same descriptor prefix and static path inside the element.
+    pub(super) fn element_view_projection(
+        &mut self,
+        root: PlaceId,
+        steps: &[Step],
+    ) -> Checked<Option<(Located, ValueId, usize)>> {
+        for (position, step) in steps.iter().enumerate() {
+            if let Step::Index {
+                owner, selector, ..
+            } = *step
+                && matches!(
+                    self.record_type(owner)?.shape,
+                    StorageShape::ElementView { .. }
+                        | StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                                | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                        )
+                )
+            {
+                let descriptor = &steps[..position];
+                let mut place = self.exact_root(root)?;
+                for step in descriptor {
+                    place = self.step(place, *step)?;
+                }
+                return Ok(Some((
+                    Located {
+                        root,
+                        place,
+                        path: descriptor.to_vec(),
+                        record: owner,
+                        fresh: false,
+                    },
+                    selector,
+                    position,
+                )));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn read_projected_scalar(
+        &mut self,
+        root: PlaceId,
+        leaf: ExactPlaceId,
+        steps: &[Step],
+        expression: &Expression,
+    ) -> Checked<Value> {
+        self.readable_contents(root, steps, expression.source)?;
+        if let Some((view, index, position)) = self.element_view_projection(root, steps)? {
+            let scalar = expression
+                .result
+                .and_then(ValueType::scalar)
+                .ok_or_else(|| self.internal("a scalar place has no scalar result"))?;
+            return self.read_element_view(
+                &view,
+                index,
+                &steps[position + 1..],
+                scalar,
+                expression.source,
+            );
+        }
+        self.name_passed_clauses(root, steps)?;
+        self.read_primitive_leaf(root, leaf, steps, expression)
+    }
+
+    /// Read permission comes from each reference or view crossed on the way to
+    /// the contents. Check it before substituting a value known from a store.
+    pub(super) fn readable_contents(
+        &self,
+        root: PlaceId,
+        steps: &[Step],
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        let refuse = || {
+            crate::reject(
+                self.id,
+                source,
+                "cannot read stored contents through write-only access",
+            )
+        };
+        if self.root_loan_access(root) == Some(StructuralAccess::WriteOnlyBorrow) {
+            return Err(refuse());
+        }
+        for step in steps {
+            let owner = match step {
+                Step::Referent { owner } | Step::Index { owner, .. } => *owner,
+                _ => continue,
+            };
+            if matches!(
+                self.record_type(owner)?.shape,
+                StorageShape::Reference {
+                    access: StructuralAccess::WriteOnlyBorrow,
+                    ..
+                } | StorageShape::ElementView {
+                    access: Some(StructuralAccess::WriteOnlyBorrow),
+                    ..
+                } | StorageShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                        access: Some(StructuralAccess::WriteOnlyBorrow)
+                    } | terminal_psi::ByteSequenceCarrier::BoundedView {
+                        access: Some(StructuralAccess::WriteOnlyBorrow),
+                        ..
+                    }
+                )
+            ) {
+                return Err(refuse());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn read_primitive_leaf(
+        &mut self,
+        root: PlaceId,
+        leaf: ExactPlaceId,
+        steps: &[Step],
+        expression: &Expression,
+    ) -> Checked<Value> {
+        let Some(ValueType::Scalar(carrier, qualification)) = expression.result else {
+            return Err(self.internal("a scalar place has no scalar result"));
+        };
+        self.name_contents(leaf, ValueType::plain(carrier))?;
+        let value = match self.incoming_read(
+            root,
+            leaf,
+            steps,
+            (carrier, qualification),
+            expression.source,
+        )? {
+            Some(joined) => joined,
+            None => self.primitive_read(root, steps, carrier, expression.source)?,
+        };
+        Ok(Value::Scalar(value))
+    }
+
+    pub(in crate::lower) fn primitive_read(
+        &mut self,
+        root: PlaceId,
+        steps: &[Step],
+        scalar_type: ScalarType,
+        source: SourceOrigin,
+    ) -> Checked<ValueId> {
+        let operation = self.operation_identity(source);
+        let path = self.storage_path(steps, ExecutionSite::Operation(operation), source)?;
+        let Value::Scalar(value) = self.emit(
+            operation,
+            Some(scalar_type),
+            OperationKind::PrimitiveScalarRead { source: root, path },
+        )?
+        else {
+            return Err(self.internal("a primitive read has no scalar result"));
+        };
+        Ok(value)
+    }
+
+    pub(in crate::lower) fn read_referent(&mut self, expression: &Expression) -> Evaluation<Value> {
+        let (root, steps, exact, _) = continuing!(self.capture_place(expression));
+        self.read_projected_scalar(root, exact, &steps, expression)
+            .map(Reached::Value)
+    }
+
+    pub(in crate::lower) fn read_field(
+        &mut self,
+        base: &Expression,
+        field: usize,
+        expression: &Expression,
+    ) -> Evaluation<Value> {
+        let at = continuing!(self.located(base));
+        let step = Step::Field {
+            owner: at.record,
+            field,
+        };
+        let leaf = self.step(at.place, step)?;
+        let mut steps = at.path;
+        steps.push(step);
+        if let Some(projection) = self.records.field_openings.get(expression.source).cloned() {
+            self.readable_contents(at.root, &steps, expression.source)?;
+            if self.element_view_projection(at.root, &steps)?.is_some() {
+                return Err(self.internal(
+                    "a projected package in a dynamic element view has no checked value path",
+                ));
+            }
+            let Some(ValueType::Scalar(carrier, _)) = expression.result else {
+                return Err(
+                    self.internal("a materialized package field is missing its scalar type")
+                );
+            };
+            // The place keeps its declared schema even when later reads of
+            // that same storage produce a different scoped callable type.
+            let stored = self
+                .record_type(at.record)?
+                .fields()
+                .get(field)
+                .ok_or_else(|| self.internal("a projected field has no structural identity"))?;
+            let field_id = stored.id;
+            let stored_type = stored.value_type;
+            self.name_passed_clauses(at.root, &steps)?;
+            self.name_contents(leaf, stored_type)?;
+            let operation = self.operation_identity(expression.source);
+            let path = self.storage_path(
+                &steps,
+                ExecutionSite::Operation(operation),
+                expression.source,
+            )?;
+            let Some((StructuralPathSegment::Field(_), subject_path)) = path.split_last() else {
+                return Err(self.internal("a package field read has no final field projection"));
+            };
+            let subject = StructuralArgument {
+                place: at.root,
+                path: subject_path.to_vec(),
+                access: StructuralAccess::SharedBorrow,
+            };
+            let result = self.emit(
+                operation,
+                Some(carrier),
+                OperationKind::PrimitiveScalarRead {
+                    source: at.root,
+                    path,
+                },
+            )?;
+            let descriptor = match (carrier, &result) {
+                (ScalarType::Callable(_), Value::Scalar(value)) => Some(*value),
+                _ => None,
+            };
+            self.package_projection_site(
+                projection, subject, at.record, field_id, operation, descriptor,
+            )?;
+            return Ok(Reached::Value(result));
+        }
+        self.read_projected_scalar(at.root, leaf, &steps, expression)
+            .map(Reached::Value)
+    }
+
+    pub(in crate::lower) fn read_index(
+        &mut self,
+        base: &Expression,
+        index: &Expression,
+        expression: &Expression,
+    ) -> Evaluation<Value> {
+        let at = continuing!(self.located(base));
+        let (element, _, _) = self.array_element(at.record)?;
+        let step = continuing!(self.index_step(at.record, element, index));
+        let leaf = self.step(at.place, step)?;
+        let mut steps = at.path;
+        steps.push(step);
+        self.read_projected_scalar(at.root, leaf, &steps, expression)
+            .map(Reached::Value)
+    }
+
+    pub(super) fn read_element_view(
+        &mut self,
+        at: &Located,
+        index: ValueId,
+        steps: &[Step],
+        scalar_type: ScalarType,
+        source: SourceOrigin,
+    ) -> Checked<Value> {
+        if steps.iter().any(|step| {
+            !matches!(
+                step,
+                Step::Field { .. } | Step::Index { fixed: Some(_), .. }
+            )
+        }) {
+            return Err(refuse(
+                self.id,
+                Construct::Machine,
+                Unserved::Expression("slice element read without a static scalar projection"),
+            ));
+        }
+        let (_, _, length) = self.collection_length_at(at, source)?;
+        let operation = self.operation_identity(source);
+        let site = ExecutionSite::Operation(operation);
+        let descriptor = self.storage_path(&at.path, site, source)?;
+        let path = self.storage_path(steps, site, source)?;
+        let obligation = self.obligation(
+            ObligationKind::OperationSafety {
+                site: ExecutionSite::Operation(operation),
+            },
+            self.here()?,
+            source,
+        );
+        self.emit(
+            operation,
+            Some(scalar_type),
+            OperationKind::ElementViewRead {
+                source: StructuralArgument {
+                    place: at.root,
+                    path: descriptor,
+                    access: StructuralAccess::SharedBorrow,
+                },
+                index,
+                length,
+                obligation,
+                path,
+            },
+        )
+    }
+
+    /// A projected operation owes a bound for each runtime-sized view it crosses.
+    /// Measure the outer descriptors first so each nested measurement has the
+    /// bounds it needs for its own path. Fixed arrays carry their extent in the type.
+    pub(super) fn measure_indexed_views(
+        &mut self,
+        root: PlaceId,
+        steps: &[Step],
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        for (offset, step) in steps.iter().enumerate() {
+            if let Step::Index {
+                owner, fixed: None, ..
+            } = *step
+                && self
+                    .record_type(owner)?
+                    .shape
+                    .descriptor_length_operation()
+                    .is_some()
+            {
+                let prefix = &steps[..offset];
+                let mut place = self.exact_root(root)?;
+                for &step in prefix {
+                    place = self.step(place, step)?;
+                }
+                let descriptor = Located {
+                    root,
+                    place,
+                    path: prefix.to_vec(),
+                    record: owner,
+                    fresh: false,
+                };
+                self.collection_length_at(&descriptor, source)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Observe the selected collection without taking custody of its contents.
+    /// Stored byte views retain their field operation. An inline array takes
+    /// its count from the declaration reached by this exact projection.
+    pub(super) fn collection_length_at(
+        &mut self,
+        at: &Located,
+        source: SourceOrigin,
+    ) -> Checked<(
+        StructuralArgument,
+        Option<semantic_vocabulary::StructuralFieldId>,
+        ValueId,
+    )> {
+        let read = self
+            .record_type(at.record)?
+            .shape
+            .length_operation()
+            .ok_or_else(|| self.internal("a length observation requires a readable collection"))?;
+        self.name_contents(at.place, ValueType::record(at.record))?;
+        let operation = self.operation_identity(source);
+        let mut path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
+        let field = match at.path.last() {
+            Some(step @ (Step::Field { .. } | Step::Payload { .. }))
+                if self.is_stored_view(at.record)? =>
+            {
+                Some(self.declared(*step)?.id)
+            }
+            _ => None,
+        };
+        let kind = match field {
+            Some(field) => {
+                path.pop();
+                OperationKind::StructuralByteSequenceFieldLength {
+                    source: at.root,
+                    path: path.clone(),
+                    field,
+                }
+            }
+            None => read(StructuralArgument {
+                place: at.root,
+                path: path.clone(),
+                access: StructuralAccess::SharedBorrow,
+            }),
+        };
+        let count = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 is valid"),
+        );
+        let Value::Scalar(length) = self.emit(operation, Some(count), kind)? else {
+            return Err(self.internal("a length observation produced no scalar"));
+        };
+        let source = StructuralArgument {
+            place: at.root,
+            path,
+            access: StructuralAccess::SharedBorrow,
+        };
+        Ok((source, field, length))
+    }
+
+    pub(super) fn measured_byte_view(
+        &mut self,
+        at: &Located,
+        source: SourceOrigin,
+    ) -> Checked<terminal_psi::control_flow::ByteSequenceOperand> {
+        use terminal_psi::control_flow::ByteSequenceOperand;
+        if !matches!(
+            self.record_type(at.record)?.shape,
+            StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: None
+                    | Some(StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow),
+            })
+        ) {
+            return Err(self.internal("a byte observation has no byte descriptor"));
+        }
+        let (source, field, length) = self.collection_length_at(at, source)?;
+        Ok(match field {
+            Some(field) => ByteSequenceOperand::Field {
+                source,
+                field,
+                length,
+            },
+            None => ByteSequenceOperand::Whole { source, length },
+        })
+    }
+
+    /// A primitive observes the ordinary argument loan once. Its descriptor
+    /// capture and access remain the same as at a call; measuring the exact
+    /// view neither grants another loan nor substitutes its whole backing.
+    pub(in crate::lower) fn byte_sequence_predicate(
+        &mut self,
+        base: &Expression,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        source: SourceOrigin,
+    ) -> Evaluation<Value> {
+        let ExpressionKind::Borrow { access, place, .. } = &base.kind else {
+            return Err(self.internal("a byte observation has no formed argument loan"));
+        };
+        if *access != language_core::ReferenceAccess::Shared {
+            return Err(self.internal("a byte observation changed its shared argument access"));
+        }
+        let Some(ValueType::Record(record, _, _)) = place.result else {
+            return Err(self.internal("a byte observation has no structural argument"));
+        };
+        let lent = continuing!(self.lend(place, *access, false));
+        // This primitive only reads the captured view. Any reference or
+        // view formation in its argument already owns its real loan row;
+        // a byte read is neither another call nor a loan-forming operation.
+        let at = Located {
+            root: lent.argument.0,
+            place: lent.place,
+            path: lent.argument.1,
+            record,
+            fresh: false,
+        };
+        let operand = self.measured_byte_view(&at, source)?;
+        let operation = self.operation_identity(source);
+        let result = self.emit(
+            operation,
+            Some(ScalarType::Boolean),
+            OperationKind::ByteSequencePredicate { operand, predicate },
+        )?;
+        if let Some(home) = lent.temporary {
+            self.retire_homes(&[home], source)?;
+        }
+        Ok(Reached::Value(result))
+    }
+
+    pub(in crate::lower) fn storage_location(
+        &mut self,
+        query: terminal_psi::StorageLocationQuery,
+        place: &Expression,
+        first_element: Option<StructuralTypeId>,
+        result: ScalarType,
+        source: SourceOrigin,
+    ) -> Evaluation<Value> {
+        let (root, steps) = if let Some(element) = first_element {
+            let at = continuing!(self.located(place));
+            let zero = Expression {
+                call_context: None,
+                source,
+                result: Some(ValueType::plain(result)),
+                kind: ExpressionKind::Integer(IntegerValue::Unsigned(0)),
+            };
+            let first = continuing!(self.index_step(at.record, element, &zero));
+            let mut path = at.path;
+            path.push(first);
+            (at.root, path)
+        } else {
+            let (root, steps, _, _) = continuing!(self.capture_place(place));
+            (root, steps)
+        };
+        // The bound belongs to the finished path, after evaluating its selectors.
+        self.measure_indexed_views(root, &steps, source)?;
+        let operation = self.operation_identity(source);
+        let path = self.storage_path(&steps, ExecutionSite::Operation(operation), source)?;
+        let argument = StructuralArgument {
+            place: root,
+            path,
+            access: StructuralAccess::SharedBorrow,
+        };
+        self.emit(
+            operation,
+            Some(result),
+            match query {
+                terminal_psi::StorageLocationQuery::Address => {
+                    OperationKind::StorageAddress { source: argument }
+                }
+                terminal_psi::StorageLocationQuery::Alignment => {
+                    OperationKind::StorageAlignment { source: argument }
+                }
+            },
+        )
+        .map(Reached::Value)
+    }
+
+    pub(in crate::lower) fn measure_collection(
+        &mut self,
+        base: &Expression,
+        measure: crate::source_state::expression::CollectionMeasure,
+        source: SourceOrigin,
+    ) -> Evaluation<Value> {
+        if measure != crate::source_state::expression::CollectionMeasure::Length {
+            return Err(self.internal("a collection measure has no canonical operation"));
+        }
+        let at = continuing!(self.located(base));
+        self.measure_indexed_views(at.root, &at.path, source)?;
+        let (_, _, length) = self.collection_length_at(&at, source)?;
+        if at.fresh {
+            self.retire_homes(&[at.root], source)?;
+        }
+        Ok(Reached::Value(Value::Scalar(length)))
+    }
+
+    /// Storage equality uses the reader's selected intrinsic meaning.
+    pub(in crate::lower) fn structural_equal(
+        &mut self,
+        left: &Expression,
+        right: &Expression,
+        source: SourceOrigin,
+    ) -> Evaluation<Value> {
+        let Some(ValueType::Record(record, _, _)) = left.result else {
+            return Err(self.internal("storage equality has no structural operand"));
+        };
+        let data = self.record_type(record)?;
+        if data.cases().is_empty() {
+            return self.byte_equal(left, right, source);
+        }
+        // A payload-free case constructor evaluates nothing. Retain the
+        // ordinary single-membership lowering for this constant operand.
+        if let ExpressionKind::Case { case, fields, .. } = &right.kind
+            && fields.is_empty()
+            && data.is_copyable()
+            && data.cleanup.is_none()
+        {
+            return self.case_membership(left, *case, source);
+        }
+        self.enum_equal(left, right, source)
+    }
+
+    /// Save the left value before evaluating the right. Each saved Boolean
+    /// observes one retained case identity, rather than a representation tag.
+    /// The right dispatch returns the saved Boolean of its selected case:
+    /// both operands are evaluated once, with linear work in the case roster
+    /// and no pairwise expansion (data_and_literals.md, "Value equality").
+    pub(super) fn enum_equal(
+        &mut self,
+        left: &Expression,
+        right: &Expression,
+        source: SourceOrigin,
+    ) -> Evaluation<Value> {
+        let left = continuing!(self.located(left));
+        let cases = self.record_type(left.record)?.cases();
+        let mut observed = Vec::with_capacity(cases.len());
+        for case in cases {
+            let Value::Scalar(value) = self.case_membership_at(&left, case.id, source)? else {
+                return Err(self.internal("a case membership has no Boolean value"));
+            };
+            observed.push(value);
+        }
+        let right = continuing!(self.located(right));
+        let temporaries = [
+            left.fresh.then_some(left.root),
+            right.fresh.then_some(right.root),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        let roster = (0..cases.len()).collect::<Vec<_>>();
+        let (blocks, _) = continuing!(self.select_at(right, &roster, None, source, None));
+        let join = self.block(source);
+        let result = self.value(
+            ScalarType::Boolean,
+            ValueOrigin::BlockParameter {
+                block: join,
+                position: 0,
+            },
+        );
+        self.parameter(join, result, ScalarType::Boolean)?;
+        for ((block, _), value) in blocks.into_iter().zip(observed) {
+            self.enter(block);
+            if !temporaries.is_empty() {
+                self.retire_homes(&temporaries, source)?;
+            }
+            self.jump_with_structural(join, vec![value], Vec::new(), source)?;
+        }
+        self.enter(join);
+        Ok(Reached::Value(Value::Scalar(result)))
+    }
+
+    /// `left == right` on two borrowed byte views. Each operand is located
+    /// in source order, then each is measured, then the two are compared:
+    /// the comparison names each measurement as the length of its operand
+    /// (byte_views.md, "The operand retains its own dominating length
+    /// observation, readable access, and establishment").
+    pub(super) fn byte_equal(
+        &mut self,
+        left: &Expression,
+        right: &Expression,
+        source: SourceOrigin,
+    ) -> Evaluation<Value> {
+        let left = continuing!(self.located(left));
+        let right = continuing!(self.located(right));
+        let mut operands = Vec::with_capacity(2);
+        for at in [left, right] {
+            operands.push(self.measured_byte_view(&at, source)?);
+        }
+        let right = operands.pop().expect("two operands");
+        let left = operands.pop().expect("two operands");
+        let operation = self.operation_identity(source);
+        self.emit(
+            operation,
+            Some(ScalarType::Boolean),
+            OperationKind::ByteSequenceEqual { left, right },
+        )
+        .map(Reached::Value)
+    }
+
+    /// `view[index]` on a borrowed byte view. The view is measured and then
+    /// read, in that order and with nothing between: the read names the
+    /// measurement as its length and owes `index < length` against it
+    /// (byte_views.md, `ByteSequenceRead`: "dominating length observation of
+    /// the identical view; checked `index < length`"). The base is located
+    /// before the index is evaluated, as source order has it.
+    pub(in crate::lower) fn read_byte_element(
+        &mut self,
+        base: &Expression,
+        index: &Expression,
+        source: SourceOrigin,
+    ) -> Evaluation<Value> {
+        use terminal_psi::control_flow::ByteSequenceOperand;
+        let at = continuing!(self.located(base));
+        let selector = continuing!(self.scalar(index));
+        let measured = self.measured_byte_view(&at, source)?;
+        let length = measured.length();
+        let operation = self.operation_identity(source);
+        let before = self.here()?;
+        let obligation = self.obligation(
+            ObligationKind::OperationSafety {
+                site: ExecutionSite::Operation(operation),
+            },
+            before,
+            source,
+        );
+        let read = match measured {
+            ByteSequenceOperand::Field {
+                source: view,
+                field,
+                ..
+            } => {
+                // Runtime selectors keep their SSA values, but this read owns
+                // its own path obligations independently of the measurement.
+                let mut path =
+                    self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
+                path.pop();
+                OperationKind::StructuralByteSequenceFieldRead {
+                    source: view.place,
+                    path,
+                    field,
+                    index: selector,
+                    length,
+                    obligation,
+                }
+            }
+            ByteSequenceOperand::Whole { source: view, .. } => {
+                if !view.path.is_empty() {
+                    return Err(refuse(
+                        self.id,
+                        Construct::Machine,
+                        Unserved::Expression(
+                            "byte of a view outside a whole home or declared field",
+                        ),
+                    ));
+                }
+                OperationKind::ByteSequenceRead {
+                    source: view.place,
+                    index: selector,
+                    length,
+                    obligation,
+                }
+            }
+        };
+        let byte = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .expect("u8 is valid"),
+        );
+        self.emit(operation, Some(byte), read).map(Reached::Value)
+    }
+}
