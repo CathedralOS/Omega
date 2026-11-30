@@ -60,31 +60,31 @@ mod order {
     }
 }
 
-pub use object::function_fragments::FunctionFragmentObjectArtifactError;
-pub use object::object_artifact::{
+pub use function_fragments::FunctionFragmentObjectArtifactError;
+pub use object::private_object_composition::compose_private_function_objects;
+pub use object_artifact::{
     ObjectPrivateFunctionEntry, PrivateFunctionObject, PrivateObjectSymbolBinding,
 };
-pub use object::private_object_composition::compose_private_function_objects;
 
-pub use object::function_fragments::replay::{
+pub use function_fragments::replay::{
     FragmentReplay, PhysicalEncodingReadback, RetainedTargetOperations,
 };
 
-pub use object::object_artifact::replay::boundary::byte_sequence_custody::linux_write_line_custody_is_exact;
-pub use object::object_artifact::replay::boundary::completion_receipts::completion_receipts_have_exact_custody;
-pub(crate) use object::object_artifact::stack_demand::StackDemand;
-pub use object::object_artifact::stack_demand::{ObjectStackError, derive_stack_demand};
-pub use object::object_artifact::{
+pub use object_artifact::replay::boundary::byte_sequence_custody::linux_write_line_custody_is_exact;
+pub use object_artifact::replay::boundary::completion_receipts::completion_receipts_have_exact_custody;
+pub(crate) use object_artifact::stack_demand::StackDemand;
+pub use object_artifact::stack_demand::{ObjectStackError, derive_stack_demand};
+pub use object_artifact::{
     NativeInstructionSourceRows, ObjectArtifact, ObjectBoundarySettlement, ObjectCodeAttribution,
     ObjectForeignCall, ObjectFunction, ObjectScalarCallStack, ObjectUnitCallStack,
     derive_normalized_foreign_call_custody, fragment_instruction_span, place_foreign_call,
     resolve_instruction_sequence,
 };
-pub(crate) use object::object_artifact::{
+pub(crate) use object_artifact::{
     ObjectCompilerPrivateFunction, ObjectPortEffect, ObjectScalarStack, ObjectUnitStack,
 };
 
-pub use object::function_fragments::prepare_object_for_image;
+pub use function_fragments::prepare_object_for_image;
 
 mod hosted_loader;
 mod hosted_program;
@@ -101,7 +101,7 @@ pub use image::image_output::{
 
 pub use machine_code::BoundaryExecutionRecord;
 
-pub use object::object_artifact::installed_stack::{
+pub use object_artifact::installed_stack::{
     installed_interrupt_stack_requirement, require_installed_root_provision,
 };
 

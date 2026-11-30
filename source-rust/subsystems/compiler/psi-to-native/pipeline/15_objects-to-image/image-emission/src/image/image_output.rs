@@ -1,0 +1,382 @@
+pub use target::{ExecutableImageEmissionRequest, ImageApplicationMetadataError};
+
+use diagnostics::Diagnostic;
+use image::{EmittedImageOutput, emitted_direct_executable_output};
+use native_object::ObjectContainerOutput;
+use target::{Architecture, NativeTarget, NormalizedElfInterpreterPlan, ObjectFormat};
+use terminal_psi::TerminalPsiIdentity;
+
+use crate::image::dynamic_elf::{
+    DynamicElfOrchestrationError, RequestedDynamicElfImage, emit_dynamic_elf_image,
+};
+use crate::image::final_image_validation::validate_terminal_image;
+use crate::{
+    ObjectArtifact, ObjectBoundarySettlement, ObjectCodeAttribution, ObjectCompilerPrivateFunction,
+    ObjectFunction, ObjectPortEffect,
+};
+
+impl ObjectArtifact {
+    pub fn settle_elf_loader(
+        &self,
+        request: ExecutableImageEmissionRequest,
+        elf_interpreter: Option<&NormalizedElfInterpreterPlan>,
+    ) -> Result<ExecutableImageEmissionRequest, Box<RequestedExecutableImageError>> {
+        if !requires_dynamic_elf(self) {
+            return Ok(request);
+        }
+        let ExecutableImageEmissionRequest::Direct { subsystem, .. } = request else {
+            return Ok(request);
+        };
+        match elf_interpreter {
+            Some(interpreter) if interpreter.target().native_target() == self.target() => Ok(
+                ExecutableImageEmissionRequest::dynamic_elf(interpreter.clone()),
+            ),
+            Some(interpreter) => Err(Box::new(
+                RequestedExecutableImageError::UnexpectedDynamicElfInterpreter {
+                    interpreter: interpreter.clone(),
+                    diagnostic: Diagnostic::error(format!(
+                        "ELF interpreter selected for target `{}` cannot load an object emitted for {:?}",
+                        interpreter.target().target_name(),
+                        self.target(),
+                    )),
+                },
+            )),
+            None => Err(Box::new(
+                RequestedExecutableImageError::MissingDynamicElfInterpreter {
+                    target: self.target(),
+                    subsystem,
+                    diagnostic: Diagnostic::error(
+                        "missing output configuration: dynamically linked ELF output requires an interpreter pathname; select `Build.elf_interpreter` for the target, whose environment declares no default",
+                    ),
+                },
+            )),
+        }
+    }
+}
+
+fn requires_dynamic_elf(artifact: &ObjectArtifact) -> bool {
+    artifact.target().object_format == ObjectFormat::Elf
+        && !artifact.object().layout.normalized_imports.is_empty()
+}
+
+#[derive(Debug)]
+#[must_use = "requested image emission retains its exact authority boundary"]
+pub enum RequestedExecutableImage {
+    Direct(ExecutableImage),
+    DynamicElf(RequestedDynamicElfImage),
+}
+
+impl RequestedExecutableImage {
+    pub const fn output(&self) -> &EmittedImageOutput {
+        match self {
+            Self::Direct(image) => image.output(),
+            Self::DynamicElf(image) => image.output(),
+        }
+    }
+}
+
+#[derive(Debug)]
+#[must_use = "requested image-emission rejection may retain loader custody"]
+pub enum RequestedExecutableImageError {
+    MissingDynamicElfInterpreter {
+        target: target::NativeTarget,
+        subsystem: u16,
+        diagnostic: Diagnostic,
+    },
+    UnexpectedDynamicElfInterpreter {
+        interpreter: NormalizedElfInterpreterPlan,
+        diagnostic: Diagnostic,
+    },
+    Direct(Diagnostic),
+    DynamicElf(Box<DynamicElfOrchestrationError>),
+}
+
+impl RequestedExecutableImageError {
+    pub const fn diagnostic(&self) -> &Diagnostic {
+        match self {
+            Self::MissingDynamicElfInterpreter { diagnostic, .. }
+            | Self::UnexpectedDynamicElfInterpreter { diagnostic, .. }
+            | Self::Direct(diagnostic) => diagnostic,
+            Self::DynamicElf(error) => error.diagnostic(),
+        }
+    }
+}
+
+impl std::fmt::Display for RequestedExecutableImageError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.diagnostic().fmt(formatter)
+    }
+}
+
+impl std::error::Error for RequestedExecutableImageError {}
+
+pub fn emit_executable_image(
+    artifact: &ObjectArtifact,
+    request: ExecutableImageEmissionRequest,
+) -> Result<RequestedExecutableImage, Box<RequestedExecutableImageError>> {
+    crate::object::private_object_composition::require_definitions(&artifact.object).map_err(
+        |error| {
+            Box::new(RequestedExecutableImageError::Direct(Diagnostic::error(
+                error.to_string(),
+            )))
+        },
+    )?;
+    match (requires_dynamic_elf(artifact), request) {
+        (true, ExecutableImageEmissionRequest::DynamicElf { interpreter }) => {
+            emit_dynamic_elf_image(artifact, interpreter)
+                .map(|emission| {
+                    RequestedExecutableImage::DynamicElf(RequestedDynamicElfImage {
+                        artifact: artifact.clone(),
+                        emission,
+                    })
+                })
+                .map_err(|error| Box::new(RequestedExecutableImageError::DynamicElf(error)))
+        }
+        (true, ExecutableImageEmissionRequest::Direct { subsystem, .. }) => Err(Box::new(
+            RequestedExecutableImageError::MissingDynamicElfInterpreter {
+                target: artifact.target(),
+                subsystem,
+                diagnostic: Diagnostic::error(
+                    "import-bearing ELF image emission requires an exact normalized interpreter input",
+                ),
+            },
+        )),
+        (false, ExecutableImageEmissionRequest::DynamicElf { interpreter }) => Err(Box::new(
+            RequestedExecutableImageError::UnexpectedDynamicElfInterpreter {
+                interpreter,
+                diagnostic: Diagnostic::error(
+                    "a normalized ELF interpreter cannot select the dynamic writer without normalized ELF imports",
+                ),
+            },
+        )),
+        (
+            false,
+            ExecutableImageEmissionRequest::Direct {
+                subsystem,
+                code_signature_identifier,
+            },
+        ) => emit_direct_executable_image_signed(
+            artifact,
+            subsystem,
+            code_signature_identifier.as_deref(),
+        )
+        .map(RequestedExecutableImage::Direct)
+        .map_err(|diagnostic| Box::new(RequestedExecutableImageError::Direct(diagnostic))),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectContainer {
+    pub psi: TerminalPsiIdentity,
+    pub output: ObjectContainerOutput,
+}
+
+pub fn can_emit_executable_image(target: NativeTarget) -> bool {
+    target.pointer_size == 8
+        && target.pointer_alignment == 8
+        && matches!(
+            (target.object_format, target.architecture),
+            (ObjectFormat::Elf, Architecture::Aarch64)
+                | (ObjectFormat::Elf, Architecture::X86_64)
+                | (ObjectFormat::MachO, Architecture::Aarch64)
+                | (ObjectFormat::MachO, Architecture::X86_64)
+                | (ObjectFormat::Coff, Architecture::X86_64)
+                | (ObjectFormat::Coff, Architecture::Aarch64)
+        )
+}
+
+pub(crate) fn emit_direct_executable_image_signed(
+    artifact: &ObjectArtifact,
+    subsystem: u16,
+    code_signature_identifier: Option<&str>,
+) -> Result<ExecutableImage, Diagnostic> {
+    if !can_emit_executable_image(artifact.target) {
+        return Err(Diagnostic::error(format!(
+            "cannot emit terminal-Psi executable image for {:?}",
+            artifact.target
+        )));
+    }
+    super::require_ordinary_image_root(artifact)?;
+    let prepared_entry = crate::entries::hosted_unit_entry::prepare(artifact)?;
+    let prepared =
+        crate::entries::hosted_unit_entry::prepared_parts(artifact, prepared_entry.as_ref());
+    let image = super::build_entry_image(artifact, &prepared)?;
+    let final_image_symbol_digest = image::final_image_symbol_digest(&image);
+    let output = match artifact.target.object_format {
+        ObjectFormat::Elf => image_elf::emit_elf_executable(image),
+        ObjectFormat::MachO => match code_signature_identifier {
+            Some(identifier) => image_macho::emit_macho_executable_signed(image, identifier),
+            None => image_macho::emit_macho_executable(image),
+        },
+        ObjectFormat::Coff => {
+            image_pe::emit_pe_executable(image, subsystem, pe_stack_reserve(artifact)?)
+        }
+    }?;
+    // Writers resolve fixups and place emitted regions. Independent replay
+    // belongs to retained-artifact receiving checks and backend tests.
+    let output = emitted_direct_executable_output(output);
+    Ok(ExecutableImage {
+        companions: crate::companion_images::emit(artifact),
+        psi: artifact.psi,
+        target: artifact.target,
+        subsystem: matches!(artifact.target.object_format, ObjectFormat::Coff).then_some(subsystem),
+        functions: artifact.functions.clone(),
+        private_functions: artifact.private_functions.clone(),
+        semantic_code_attribution: artifact.semantic_code_attribution.clone(),
+        port_effects: artifact.port_effects.clone(),
+        boundary_settlements: artifact.boundary_settlements.clone(),
+        foreign_calls: artifact.foreign_calls.clone(),
+        final_image_symbol_digest,
+        output,
+    })
+}
+
+/// A hosted entry on the loader's stack gets a reserve that fits its
+/// checked frames; any other entry runs on its own stack.
+fn pe_stack_reserve(artifact: &ObjectArtifact) -> Result<u64, Diagnostic> {
+    let Some(entry) = artifact.hosted_entry.as_ref() else {
+        return Ok(target::WINDOWS_LOADER_STACK_RESERVE_BYTES);
+    };
+    let context = entry.context();
+    if !matches!(
+        context.backing,
+        physical_recipes::hosted_program::HostedStackBacking::Loader
+    ) {
+        return Ok(target::WINDOWS_LOADER_STACK_RESERVE_BYTES);
+    }
+    artifact
+        .target
+        .loader_stack_supply_bytes(context.demand.known_stack_bytes())
+        .ok_or_else(|| Diagnostic::error("hosted loader-stack entry: stack reserve overflows"))
+}
+
+pub fn validate_direct_executable_image(
+    artifact: &ObjectArtifact,
+    image: &ExecutableImage,
+) -> Result<(), Diagnostic> {
+    validate_direct_executable_image_output(artifact, image, image.output())
+}
+
+pub fn validate_direct_executable_image_output(
+    artifact: &ObjectArtifact,
+    image: &ExecutableImage,
+    output: &EmittedImageOutput,
+) -> Result<(), Diagnostic> {
+    crate::function_fragments::replay::validate(artifact)?;
+    if artifact.target().object_format == ObjectFormat::Coff {
+        crate::unwind_check::validate(artifact, output)?;
+    }
+    if image.companions != crate::companion_images::emit(artifact)
+        || artifact.psi() != image.psi()
+        || artifact.target() != image.target()
+        || artifact.functions() != image.functions()
+        || artifact.private_functions() != image.private_functions()
+        || artifact.semantic_code_attribution() != image.semantic_code_attribution()
+        || artifact.port_effects() != image.port_effects()
+        || artifact.boundary_settlements() != image.boundary_settlements()
+        || artifact.foreign_calls() != image.foreign_calls()
+    {
+        return Err(Diagnostic::error(
+            "terminal object and executable image have different semantic or evidence identity",
+        ));
+    }
+    let prepared_entry = crate::entries::hosted_unit_entry::prepare(artifact)?;
+    let prepared =
+        crate::entries::hosted_unit_entry::prepared_parts(artifact, prepared_entry.as_ref());
+    let replayed_final_image = super::build_entry_image(artifact, &prepared)?;
+    if image.final_image_symbol_digest != image::final_image_symbol_digest(&replayed_final_image) {
+        return Err(Diagnostic::error(
+            "terminal executable image symbol evidence does not match its exact object entry/data-symbol table",
+        ));
+    }
+    validate_terminal_image(artifact, &prepared, output)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutableImage {
+    companions: Vec<crate::NativeCompanionImage>,
+    psi: TerminalPsiIdentity,
+    target: NativeTarget,
+    subsystem: Option<u16>,
+    functions: Vec<ObjectFunction>,
+    private_functions: Vec<ObjectCompilerPrivateFunction>,
+    semantic_code_attribution: Vec<ObjectCodeAttribution>,
+    port_effects: Vec<ObjectPortEffect>,
+    boundary_settlements: Vec<ObjectBoundarySettlement>,
+    foreign_calls: Vec<crate::ObjectForeignCall>,
+    final_image_symbol_digest: image::FinalImageSymbolDigest,
+    output: EmittedImageOutput,
+}
+
+impl ExecutableImage {
+    pub fn companion_images(&self) -> &[crate::NativeCompanionImage] {
+        &self.companions
+    }
+
+    pub const fn psi(&self) -> TerminalPsiIdentity {
+        self.psi
+    }
+
+    pub const fn target(&self) -> NativeTarget {
+        self.target
+    }
+
+    pub const fn subsystem(&self) -> Option<u16> {
+        self.subsystem
+    }
+
+    pub const fn output(&self) -> &EmittedImageOutput {
+        &self.output
+    }
+
+    pub fn boundary_settlements(&self) -> &[ObjectBoundarySettlement] {
+        &self.boundary_settlements
+    }
+
+    /// Instruction ranges that implement an explicit process exit in this
+    /// fixed-address executable. The host can attribute an observed system
+    /// call to its Omega operation even when a unit return also exits zero.
+    pub fn linux_x64_process_exit_sites(&self) -> impl Iterator<Item = std::ops::Range<u64>> + '_ {
+        self.boundary_settlements.iter().filter_map(|site| {
+            if self.target != NativeTarget::linux_x64()
+                || !matches!(
+                    site.settlement.realization,
+                    target_vocabulary::BoundaryRealization::HostedExitProcessI32(_)
+                )
+            {
+                return None;
+            }
+            let start = self
+                .output
+                .final_image_layout
+                .text_address
+                .checked_add(u64::try_from(site.text_offset).ok()?)?;
+            let end = start.checked_add(u64::try_from(site.settlement.byte_count).ok()?)?;
+            Some(start..end)
+        })
+    }
+
+    pub fn foreign_calls(&self) -> &[crate::ObjectForeignCall] {
+        &self.foreign_calls
+    }
+
+    pub fn functions(&self) -> &[ObjectFunction] {
+        &self.functions
+    }
+
+    pub fn private_functions(&self) -> &[ObjectCompilerPrivateFunction] {
+        &self.private_functions
+    }
+
+    pub fn port_effects(&self) -> &[ObjectPortEffect] {
+        &self.port_effects
+    }
+
+    pub fn semantic_code_attribution(&self) -> &[ObjectCodeAttribution] {
+        &self.semantic_code_attribution
+    }
+
+    pub const fn final_image_symbol_digest(&self) -> image::FinalImageSymbolDigest {
+        self.final_image_symbol_digest
+    }
+}
