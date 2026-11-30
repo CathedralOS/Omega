@@ -88,36 +88,50 @@ impl PlanningSource {
                 inputs
             }
         };
-        if self
+        let declarations = if let Some(existing) = self
             .query_declarations
-            .as_ref()
-            .is_none_or(|(previous, _)| previous != &inputs)
+            .iter()
+            .find(|prepared| prepared.inputs == inputs)
         {
+            existing.declarations.clone()
+        } else {
             let assembled = self.deferred.assemble_query(
                 &inputs,
                 &mut self.timings,
                 &mut *self.preparation.catalogue()?,
             )?;
-            let source = assembled.prepare(
-                &self.preparation,
-                self.profile.target_name(),
-                self.original.as_ref().map(|inputs| {
-                    Arc::new(
-                        inputs.declaration_scope(build_declarations::DependencyPurpose::Product),
-                    )
-                }),
-            )?;
-            self.query_declarations = Some((inputs, source));
-        }
-        let (inputs, source) = self
-            .query_declarations
-            .as_ref()
-            .expect("the Product declarations were prepared");
+            let base_inputs = inputs.without_declarations();
+            let frontier = assembled.frontier();
+            let declarations = if let Some(existing) =
+                self.query_declarations.iter().find(|prepared| {
+                    prepared.base_inputs == base_inputs && prepared.frontier == frontier
+                }) {
+                existing.declarations.clone()
+            } else {
+                assembled.prepare(
+                    &self.preparation,
+                    self.profile.target_name(),
+                    self.original.as_ref().map(|inputs| {
+                        Arc::new(
+                            inputs
+                                .declaration_scope(build_declarations::DependencyPurpose::Product),
+                        )
+                    }),
+                )?
+            };
+            self.query_declarations.push(super::PreparedProductQuery {
+                inputs: inputs.clone(),
+                base_inputs,
+                frontier,
+                declarations: declarations.clone(),
+            });
+            declarations
+        };
         let authors = self
             .query_authors
             .as_deref()
             .ok_or_else(|| refusal("Product query lost its authored source occurrence".into()))?;
-        let description = describe(source, authors, query).map_err(refusal)?;
+        let description = describe(&declarations, authors, query).map_err(refusal)?;
         for (issuer, alias) in inputs.queried_file_aliases() {
             self.file_imports.use_queried_file(issuer, alias);
         }

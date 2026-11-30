@@ -58,6 +58,25 @@ pub struct TypedBuildInterval {
 /// Source selected for declaration queries issued by a suspended Build.
 pub struct ProductDeclarationSource(BuildStageSource);
 
+/// Exact assembled input frontier of a `ProductDeclarationSource`.
+///
+/// Two assembled declaration queries with the same base inputs and identical
+/// frontiers feed identical inputs into `ProductDeclarationSource::prepare`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProductDeclarationFrontier {
+    roots: Vec<SourceId>,
+    selected_files: Vec<(
+        SourceId,
+        std::path::PathBuf,
+        source_provenance::DependencyScope,
+        Option<PackageKeyIdentity>,
+    )>,
+    imports: Vec<crate::representations::source_symbols::SourceScopedTopLevelBinding>,
+    build_sources: Vec<SourceId>,
+    pending_imports: Vec<PendingBuildImport>,
+    entry: source_text::SourceSpan,
+}
+
 impl ProductDeclarationSource {
     pub fn new(source: BuildStageSource) -> Self {
         Self(source)
@@ -65,6 +84,34 @@ impl ProductDeclarationSource {
 
     pub fn parsed(&self) -> &ParsedStageSources {
         &self.0.parsed
+    }
+
+    pub fn frontier(&self) -> ProductDeclarationFrontier {
+        let mut selected_files: Vec<_> = self
+            .0
+            .parsed
+            .files
+            .selected_files()
+            .map(|file| {
+                (
+                    file.source_id,
+                    file.path.clone(),
+                    file.dependency_scope,
+                    file.package_identity,
+                )
+            })
+            .collect();
+        selected_files.sort_by_key(|(source_id, _, _, _)| source_id.0);
+        let mut build_sources: Vec<SourceId> = self.0.build_sources.iter().copied().collect();
+        build_sources.sort_by_key(|source_id| source_id.0);
+        ProductDeclarationFrontier {
+            roots: self.0.parsed.roots.clone(),
+            selected_files,
+            imports: self.0.parsed.imports.clone(),
+            build_sources,
+            pending_imports: self.0.pending_imports.clone(),
+            entry: self.0.entry,
+        }
     }
 
     pub fn prepare(
