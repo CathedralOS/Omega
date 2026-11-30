@@ -2,6 +2,7 @@ use {omega}/language/core/filesystem_authority.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {system}/filesystem_host.omg;
 use {system}/macos_gui.omg;
 use {system}/macos_image.omg;
 use {system}/posix_filesystem_host.omg;
@@ -26,9 +27,8 @@ public boundary trait Input {
     machine key_state(virtual_key: u32) -> u64 reaches GlobalInputObservation invokes |macos_gui|::CoreGraphics crashes none;
 }
 public boundary trait Gui {
-    machine window_create<const Count: u64>(class_name: [u8; 7], title: @[u8; Count], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
-    requires Count > 0
-    requires title[Count - 1] == 0
+    machine window_create(class_name: [u8; 7], title: @[u8; 13], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
+    requires title[12] == 0
         reaches
             NativeCodeExecution + WindowManagement + SurfacePresentation +
             WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
@@ -85,9 +85,8 @@ public boundary trait Gui {
         |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC crashes none;
 }
 ViewerGuiProvider satisfies Gui {
-    machine window_create<const Count: u64>(class_name: [u8; 7], title: @[u8; Count], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
-    requires Count > 0
-    requires title[Count - 1] == 0
+    machine window_create(class_name: [u8; 7], title: @[u8; 13], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
+    requires title[12] == 0
         reaches
             NativeCodeExecution + WindowManagement + SurfacePresentation +
             WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
@@ -97,7 +96,7 @@ ViewerGuiProvider satisfies Gui {
             |process_authority|::StandardOutput + |process_exit|::ProcessExit
         invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_gui|::AppKit
     {
-        |macos_gui|::macos_window_create::<Count>(class_name, title, style, x, y, width, height)
+        |macos_gui|::macos_window_create::<13>(class_name, title, style, x, y, width, height)
     }
     machine window_destroy(window: |macos_gui|::Window) reaches
         GlobalInputObservation + NativeCodeExecution + WindowManagement +
@@ -233,7 +232,7 @@ requires
     pumped: i32;
 }
 
-machine Main::main(main: @mutable Main) reaches
+machine run_viewer(main: @mutable Main) reaches
     NativeCodeExecution + WindowManagement + SurfacePresentation +
     WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
     ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead +
@@ -285,27 +284,27 @@ machine Main::main(main: @mutable Main) reaches
     // parent-directory fallback. Application publication does not change cwd.
     machine open0(main: @mutable Main, window: |macos_gui|::Window) {
         // POSIX O_RDONLY is zero. Reads preserve binary bytes.
-        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("img0.bmp", 0);
+        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("img0.bmp" as + |filesystem_host|::Path, 0);
         transition main.fd >= 0 { true -> read_file(main, window), _ -> open0_up(main, window) }
     }
     machine open0_up(main: @mutable Main, window: |macos_gui|::Window) {
-        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("../img0.bmp", 0);
+        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("../img0.bmp" as + |filesystem_host|::Path, 0);
         transition { _ -> read_file(main, window) }
     }
     machine open1(main: @mutable Main, window: |macos_gui|::Window) {
-        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("img1.bmp", 0);
+        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("img1.bmp" as + |filesystem_host|::Path, 0);
         transition main.fd >= 0 { true -> read_file(main, window), _ -> open1_up(main, window) }
     }
     machine open1_up(main: @mutable Main, window: |macos_gui|::Window) {
-        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("../img1.bmp", 0);
+        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("../img1.bmp" as + |filesystem_host|::Path, 0);
         transition { _ -> read_file(main, window) }
     }
     machine open2(main: @mutable Main, window: |macos_gui|::Window) {
-        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("img2.bmp", 0);
+        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("img2.bmp" as + |filesystem_host|::Path, 0);
         transition main.fd >= 0 { true -> read_file(main, window), _ -> open2_up(main, window) }
     }
     machine open2_up(main: @mutable Main, window: |macos_gui|::Window) {
-        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("../img2.bmp", 0);
+        main.fd = |posix_filesystem_host|::PosixFilesystemHost::open("../img2.bmp" as + |filesystem_host|::Path, 0);
         transition { _ -> read_file(main, window) }
     }
     machine read_file(main: @mutable Main, window: |macos_gui|::Window) {
@@ -556,5 +555,5 @@ machine entry_start() reaches
     |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput +
     |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    run_viewer(@mutable entry_storage);
 }
