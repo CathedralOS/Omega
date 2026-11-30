@@ -18,7 +18,7 @@ mod theorems;
 mod typing;
 
 #[cfg(test)]
-mod tests;
+mod unit_tests;
 
 pub use certificate::{
     MathematicalCertificate, MathematicalCertificateBatchError, certificate_assumption_closure,
