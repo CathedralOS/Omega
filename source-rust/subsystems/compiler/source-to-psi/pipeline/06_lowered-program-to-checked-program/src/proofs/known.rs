@@ -339,6 +339,7 @@ pub(crate) struct Known<'source> {
 pub(crate) struct TransportInputs {
     used: Vec<bool>,
     pub(crate) selected: Vec<usize>,
+    matched: bool,
     pending: Vec<DefinitionSubject>,
     applications: Vec<(ScalarApplicationId, ScalarType, usize)>,
     indexed_equations: usize,
@@ -368,10 +369,31 @@ impl TransportInputs {
         Self {
             used: vec![false; equations],
             selected: Vec::new(),
+            matched: false,
             pending: Vec::new(),
             applications: Vec::new(),
             indexed_equations: 0,
         }
+    }
+}
+
+fn needs_closed_normalization(proposition: &Proposition) -> bool {
+    let is_int_lit =
+        |term: &ScalarTerm| matches!(term, semantic_vocabulary::scalar_integer_literal!());
+    match proposition {
+        Proposition::Equal(left, right) => {
+            left.scalar_type() == ScalarType::Boolean
+                || left == right
+                || (is_int_lit(left) && is_int_lit(right))
+        }
+        Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
+            is_int_lit(left) && is_int_lit(right)
+        }
+        Proposition::DeclarationIdentity(_)
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. } => true,
+        _ => false,
     }
 }
 
@@ -974,6 +996,7 @@ impl<'source> Known<'source> {
         let TransportInputs {
             used,
             selected: inputs,
+            matched,
             pending,
             applications,
             indexed_equations,
@@ -1027,6 +1050,7 @@ impl<'source> Known<'source> {
             }
         }
         inputs.sort_unstable();
+        *matched = !inputs.is_empty();
         // The transport rule requires an equality even for a closed premise.
         // Its first original equality suffices; it supplies no new fact.
         if inputs.is_empty() && !equations.is_empty() {
@@ -1069,6 +1093,23 @@ impl<'source> Known<'source> {
             let inherited = branch.as_ref().and_then(|scope| {
                 scope.inherited(index, &self.facts, &self.equations, &transport.selected)
             });
+            if inherited.is_none()
+                && !transport.matched
+                && !needs_closed_normalization(fact.proposition())
+            {
+                fact.proposition().visit_value_ids(|id| {
+                    if defined.get(id) == Some(&None)
+                        && let Some(users) = users.get_mut(id)
+                        && users.last() != Some(&index)
+                    {
+                        users.push(index);
+                    }
+                });
+                if let Some(scope) = branch.as_deref_mut() {
+                    scope.record(index, index, &self.equations, &transport.selected);
+                }
+                continue;
+            }
             let transported = match inherited {
                 Some(result) => Cow::Borrowed(result),
                 None => {
