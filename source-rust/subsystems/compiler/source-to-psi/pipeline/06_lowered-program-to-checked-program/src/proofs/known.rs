@@ -11,9 +11,7 @@
 //! authority or assumption; final obligation discharge still checks the
 //! evidence with the kernel.
 
-#[path = "known/normalization.rs"]
 mod normalization;
-#[path = "known/value_rows.rs"]
 mod value_rows;
 pub(crate) use normalization::{BranchPreparation, NormalizedPremises};
 use std::borrow::Cow;
@@ -101,7 +99,6 @@ impl ProofValues for IdTable<ValueId, ValueRow> {
 }
 
 #[cfg(test)]
-#[path = "known/tests.rs"]
 mod tests;
 
 /// A recipe for an ordinary certificate, owned by this preparation only.

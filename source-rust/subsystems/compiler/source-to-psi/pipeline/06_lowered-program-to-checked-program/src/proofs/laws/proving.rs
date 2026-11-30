@@ -1,0 +1,1004 @@
+use super::*;
+
+/// Where one step of a law's proof stands: the variables it is under and what
+/// it has to work with. Every term here is stated under `telescope`.
+pub(super) struct Frame {
+    /// The type of each variable, outermost first, each stated under the
+    /// ones before it: the law's formals and a proof of each premise, and
+    /// inside a case that case's fields and hypotheses before them.
+    pub(super) telescope: Vec<TermHandle>,
+    pub(super) goal: TermHandle,
+    /// What each formal of the law stands for, then each field of the
+    /// enclosing cases.
+    pub(super) names: Vec<TermHandle>,
+    /// The proofs in hand: the premises and what enclosing cases cited.
+    pub(super) evidence: Vec<TermHandle>,
+    /// The law at each field of the induction's case that holds the data
+    /// itself, by field; `None` at a payload field and empty outside one.
+    pub(super) hypotheses: Vec<Option<TermHandle>>,
+    /// In a mutual block's induction, the machine whose law each field's
+    /// hypothesis is: the law of the member the field holds. Empty when
+    /// every hypothesis is the law's own.
+    pub(super) companions: Vec<Option<symbols::SymbolHandle>>,
+}
+
+/// What a split is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Split {
+    /// A case analysis inside a case.
+    Cases,
+    /// The law's induction on one of its formals.
+    Induction,
+    /// The induction on fuel of a law about a machine defined on fuel. Its
+    /// cases bind units of fuel, which the body's script never names. A
+    /// unit of fuel is guarded by `ranked ∸ rest`, the truncated
+    /// subtraction at entry `order`, so its case splits on that first.
+    Fuel { order: u32, ranked: u32 },
+    /// The split on a unit of fuel's guard: a case analysis whose field
+    /// the body's script never names either.
+    Guard,
+}
+
+pub(super) struct Proving<'p> {
+    pub(super) arena: &'p mut TermArena,
+    pub(super) closed: &'p Context,
+    pub(super) definitions: &'p Definitions,
+    pub(super) licenses: Licenses<'p>,
+    pub(super) entries: &'p [SignatureEntry],
+    pub(super) laws: &'p [Law],
+    pub(super) law: &'p Law,
+}
+
+impl Proving<'_> {
+    pub(super) fn held(&mut self, frame: &Frame) -> Vec<TermHandle> {
+        // Only the checked second projection of a record supplies its
+        // stored conditions. Each component still has its exact subject.
+        let mut held = frame.evidence.clone();
+        for (at, &ty) in frame.telescope.iter().enumerate() {
+            let Term::Constant { declaration, .. } = self.arena.get(ty) else {
+                continue;
+            };
+            if let Some(SignatureEntryKind::Record {
+                strict_conditions, ..
+            }) = self
+                .entries
+                .get(declaration as usize)
+                .map(|entry| &entry.kind)
+                && *strict_conditions > 0
+            {
+                let record = variable(self.arena, frame.telescope.len() - 1 - at);
+                let proofs = self.arena.insert(Term::Snd { pair: record });
+                held.extend((0..*strict_conditions).map(|index| {
+                    self.arena
+                        .tuple_component(proofs, index, *strict_conditions)
+                }));
+            }
+        }
+        held
+    }
+
+    /// The proof of the frame's goal by one script: its citations, then
+    /// either a search with them or the script's own cases. `reported` is
+    /// the case of the law's first split a failure is reported under.
+    pub(super) fn case(
+        &mut self,
+        frame: Frame,
+        script: &LawCase,
+        reported: Option<usize>,
+    ) -> Result<TermHandle, Failure> {
+        let mut context = self.closed.clone();
+        for &ty in &frame.telescope {
+            context = context.extend(ty);
+        }
+        let held = self.held(&frame);
+        let hypotheses = &frame.hypotheses;
+        let evidence = Cited {
+            arena: self.arena,
+            context: &context,
+            definitions: self.definitions,
+            licenses: self.licenses,
+            laws: self.laws,
+            law: self.law,
+            names: &frame.names,
+            held,
+            hypothesis: &|field| hypotheses.get(field as usize).copied().flatten(),
+            companions: &frame.companions,
+        }
+        .evidence(&script.citations)
+        .map_err(|error| error.failure(reported))?;
+        let mut evidence = evidence;
+        if script.split.is_none() {
+            evidence.extend(self.lift_points(&context, frame.goal));
+        }
+        match &script.split {
+            None => match prove_licensed(
+                self.arena,
+                &context,
+                self.definitions,
+                frame.goal,
+                &evidence,
+                self.licenses,
+                SEARCH_STEPS,
+                &mut Budget::new(SEARCH_COMPUTING),
+            ) {
+                // Plain data is a set (Hedberg's theorem, no UIP), two classes
+                // of a quotient are equal when their representatives are
+                // related (soundness), and equal classes imply related
+                // representatives (effectivity, using the selected
+                // `MereEquivalence` laws).
+                Err(SearchError::NoProof) => self
+                    .is_mere(&context, frame.goal)
+                    .and_then(|proof| match proof {
+                        Some(proof) => Ok(Some(proof)),
+                        None => self.sound(&context, frame.goal, &evidence),
+                    })
+                    .and_then(|proof| match proof {
+                        Some(proof) => Ok(Some(proof)),
+                        None => self.effective(&context, frame.goal, &evidence),
+                    })
+                    .and_then(|proof| proof.ok_or(SearchError::NoProof))
+                    .map_err(|error| failure(reported, error)),
+                proved => proved.map_err(|error| failure(reported, error)),
+            },
+            Some(split) => {
+                let frame = Frame { evidence, ..frame };
+                match split.subject {
+                    // A value an enclosing case already took apart is no
+                    // longer a variable and has no cases left.
+                    SplitSubject::Name(name) => {
+                        let count = frame.telescope.len();
+                        let place = match frame
+                            .names
+                            .get(name as usize)
+                            .map(|&name| self.arena.get(name))
+                        {
+                            Some(Term::Variable(index)) => count.checked_sub(index as usize + 1),
+                            _ => None,
+                        }
+                        .ok_or_else(|| failure(reported, SearchError::NoProof))?;
+                        self.split(
+                            frame,
+                            place,
+                            split.data,
+                            &split.cases,
+                            Split::Cases,
+                            reported,
+                        )
+                    }
+                    SplitSubject::Value(value) => {
+                        let value = instantiate(self.arena, value, &frame.names);
+                        self.split_value(
+                            frame,
+                            &context,
+                            value,
+                            split.data,
+                            &split.cases,
+                            Split::Cases,
+                            reported,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /// The point computation of each operation lifted to a quotient that
+    /// the goal applies to a class: `lift(.., f, ..)` at the class of `a`
+    /// is `f a` (`QUOTIENT_LIFT_BETA`). A lifted operation is defined by
+    /// the kernel's `lift`, which does not compute, so these are the only
+    /// equations a proof can rewrite it with. Only applications outside any
+    /// binder of the goal are collected: each proof is stated in the case's
+    /// context. What a point computes to is searched as well, so an
+    /// operation on two classes gives both of its points. A signature with
+    /// no quotient has none, and a goal the search cannot compute gives
+    /// none: the search then fails on it as before.
+    pub(super) fn lift_points(&mut self, context: &Context, goal: TermHandle) -> Vec<TermHandle> {
+        let mut points = Vec::new();
+        if !self
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.kind, SignatureEntryKind::Quotient { .. }))
+        {
+            return points;
+        }
+        let Ok(goal) = normal(
+            self.arena,
+            context,
+            self.definitions,
+            goal,
+            &mut Budget::new(SEARCH_COMPUTING),
+        ) else {
+            return points;
+        };
+        let mut pending = vec![goal];
+        while let Some(term) = pending.pop() {
+            let (head, arguments) = super::super::equality::spine(self.arena, term);
+            if let (
+                Term::Constant {
+                    declaration: proof_admission::QUOTIENT_LIFT,
+                    levels,
+                },
+                [carrier, relation, result, sets, operation, respect, class],
+            ) = (self.arena.get(head), arguments.as_slice())
+            {
+                let (projected, projection) = super::super::equality::spine(self.arena, *class);
+                if let (
+                    Term::Constant {
+                        declaration: proof_admission::QUOTIENT_PROJECT,
+                        ..
+                    },
+                    [over, by, representative],
+                ) = (self.arena.get(projected), projection.as_slice())
+                    && self.arena.structurally_equal(*over, *carrier)
+                    && self.arena.structurally_equal(*by, *relation)
+                {
+                    let point = self.arena.insert(Term::Constant {
+                        declaration: proof_admission::QUOTIENT_LIFT_BETA,
+                        levels,
+                    });
+                    points.push(self.arena.apply_arguments(
+                        point,
+                        &[
+                            *carrier,
+                            *relation,
+                            *result,
+                            *sets,
+                            *operation,
+                            *respect,
+                            *representative,
+                        ],
+                    ));
+                    // What the point computes to may apply a lifted
+                    // operation again: an operation on two classes is
+                    // `lift` out of the first of a `lift` out of the second.
+                    let computed = self.arena.apply_arguments(*operation, &[*representative]);
+                    if let Ok(computed) = normal(
+                        self.arena,
+                        context,
+                        self.definitions,
+                        computed,
+                        &mut Budget::new(SEARCH_COMPUTING),
+                    ) {
+                        pending.push(computed);
+                    }
+                }
+            }
+            pending.extend(
+                self.arena
+                    .get(term)
+                    .bound_children()
+                    .filter(|&(_, bound)| bound == 0)
+                    .map(|(child, _)| child),
+            );
+        }
+        points
+    }
+
+    /// A proof that two classes of a quotient are equal, by the quotient's
+    /// soundness law: `goal` equates the projections of two representatives,
+    /// and the evidence proves that the relation holds between them. `None`
+    /// when the goal is not of that form.
+    pub(super) fn sound(
+        &mut self,
+        context: &Context,
+        goal: TermHandle,
+        evidence: &[TermHandle],
+    ) -> Result<Option<TermHandle>, SearchError> {
+        let Term::Id { ty, left, right } = self.arena.get(goal) else {
+            return Ok(None);
+        };
+        let Term::Constant { declaration, .. } = self.arena.get(ty) else {
+            return Ok(None);
+        };
+        if !matches!(
+            self.entries
+                .get(declaration as usize)
+                .map(|entry| &entry.kind),
+            Some(SignatureEntryKind::Quotient { .. })
+        ) {
+            return Ok(None);
+        }
+        let Some((family, [left, right])) =
+            projected_representatives(self.arena, context.signature(), ty, left, right)
+        else {
+            return Ok(None);
+        };
+        let related = self.arena.apply_arguments(family.relation, &[left, right]);
+        // Convergence may already be supplied for these representatives.
+        // Check the exact relation before searching inside its definition.
+        let mut budget = Budget::new(SEARCH_COMPUTING);
+        for &candidate in evidence {
+            match proof_admission::check_type(self.arena, context, candidate, related, &mut budget)
+            {
+                Ok(()) => return Ok(Some(family.sound(self.arena, left, right, candidate))),
+                Err(CoreError::StepCeiling) => return Err(CoreError::StepCeiling.into()),
+                Err(_) => {}
+            }
+        }
+        let related = normal(
+            self.arena,
+            context,
+            self.definitions,
+            related,
+            &mut Budget::new(SEARCH_COMPUTING),
+        )?;
+        let held = prove_licensed(
+            self.arena,
+            context,
+            self.definitions,
+            related,
+            evidence,
+            self.licenses,
+            SEARCH_STEPS,
+            &mut Budget::new(SEARCH_COMPUTING),
+        )?;
+        Ok(Some(family.sound(self.arena, left, right, held)))
+    }
+
+    /// A derived proof of `IsMere(Id D x y)` (`Π (p q: Id D x y). Id (Id D x y) p q`)
+    /// when `D` is plain inductive data, using `PlainData::is_set` (Hedberg's
+    /// theorem, zero assumptions, no UIP).
+    pub(super) fn is_mere(
+        &mut self,
+        context: &Context,
+        goal: TermHandle,
+    ) -> Result<Option<TermHandle>, SearchError> {
+        let Term::Pi {
+            domain: prop,
+            codomain: inner,
+        } = self.arena.get(goal)
+        else {
+            return Ok(None);
+        };
+        let Term::Pi {
+            domain: prop_1,
+            codomain: eq,
+        } = self.arena.get(inner)
+        else {
+            return Ok(None);
+        };
+        let Term::Id {
+            ty: prop_2,
+            left: p,
+            right: q,
+        } = self.arena.get(eq)
+        else {
+            return Ok(None);
+        };
+        if !matches!(self.arena.get(p), Term::Variable(1))
+            || !matches!(self.arena.get(q), Term::Variable(0))
+        {
+            return Ok(None);
+        }
+        let expected_1 = proof_admission::shift(self.arena, prop, 0, 1);
+        let expected_2 = proof_admission::shift(self.arena, prop, 0, 2);
+        if !self.arena.structurally_equal(prop_1, expected_1)
+            || !self.arena.structurally_equal(prop_2, expected_2)
+        {
+            return Ok(None);
+        }
+        let prop = normal(
+            self.arena,
+            context,
+            self.definitions,
+            prop,
+            &mut Budget::new(SEARCH_COMPUTING),
+        )?;
+        // Any two boxes of one strict type are equal (`QUOTIENT_BOX_PROP`,
+        // from the quotient scheme, which every signature with a quotient
+        // carries), so a boxed squash relation is a mere proposition.
+        if let Term::Box { ty: strict } = self.arena.get(prop) {
+            if !self
+                .entries
+                .iter()
+                .any(|entry| matches!(entry.kind, SignatureEntryKind::Quotient { .. }))
+            {
+                return Ok(None);
+            }
+            let sort = proof_admission::infer_type(
+                self.arena,
+                context,
+                strict,
+                &mut Budget::new(SEARCH_COMPUTING),
+            )?;
+            let Term::Sort(Sort::Strict(level)) = self.arena.get(sort) else {
+                return Ok(None);
+            };
+            let mere = self.arena.insert(Term::Constant {
+                declaration: proof_admission::QUOTIENT_BOX_PROP,
+                levels: vec![level],
+            });
+            return Ok(Some(self.arena.apply_arguments(mere, &[strict])));
+        }
+        let Term::Id { ty, left, right } = self.arena.get(prop) else {
+            return Ok(None);
+        };
+        let Term::Constant { declaration, .. } = self.arena.get(ty) else {
+            return Ok(None);
+        };
+        let Some(SignatureEntryKind::Data { shape, .. }) = self
+            .entries
+            .get(declaration as usize)
+            .map(|entry| &entry.kind)
+        else {
+            return Ok(None);
+        };
+        // Data with a payload has no derived set proof (`PlainData::is_set`).
+        let Some(set_proof) = shape.is_set(self.arena, declaration) else {
+            return Ok(None);
+        };
+        Ok(Some(self.arena.apply_arguments(set_proof, &[left, right])))
+    }
+
+    /// A proof of `R(a, b)` from evidence of `Id Q (project a) (project b)`,
+    /// using the quotient's effectivity assumption and its four selected
+    /// `MereEquivalence` laws (`[propositional, reflexive, symmetric, transitive]`).
+    pub(super) fn effective(
+        &mut self,
+        context: &Context,
+        goal: TermHandle,
+        evidence: &[TermHandle],
+    ) -> Result<Option<TermHandle>, SearchError> {
+        let mut budget = Budget::new(SEARCH_COMPUTING);
+        let goal_normal = normal(self.arena, context, self.definitions, goal, &mut budget)?;
+        for &item in evidence {
+            let Ok(item_ty) = proof_admission::infer_type(self.arena, context, item, &mut budget)
+            else {
+                continue;
+            };
+            let Term::Id { ty, left, right } = self.arena.get(item_ty) else {
+                continue;
+            };
+            let Term::Constant { declaration, .. } = self.arena.get(ty) else {
+                continue;
+            };
+            let Some(&SignatureEntryKind::Quotient {
+                laws: [propositional, reflexive, symmetric, transitive],
+                ..
+            }) = self
+                .entries
+                .get(declaration as usize)
+                .map(|entry| &entry.kind)
+            else {
+                continue;
+            };
+            let Some((family, [a, b])) =
+                projected_representatives(self.arena, context.signature(), ty, left, right)
+            else {
+                continue;
+            };
+            let related = self.arena.apply_arguments(family.relation, &[a, b]);
+            let related_normal =
+                normal(self.arena, context, self.definitions, related, &mut budget)?;
+            if self.arena.structurally_equal(related_normal, goal_normal) {
+                let relation_laws = proof_admission::EquivalenceProofs {
+                    propositional: constant(self.arena, propositional),
+                    reflexive: constant(self.arena, reflexive),
+                    symmetric: constant(self.arena, symmetric),
+                    transitive: constant(self.arena, transitive),
+                };
+                return Ok(Some(family.effective(
+                    self.arena,
+                    &relation_laws,
+                    a,
+                    b,
+                    item,
+                )));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The proof of the frame's goal by the cases of a computed value.
+    ///
+    /// The goal is first stated for any value `s` in the computed one's
+    /// place, together with a proof that the computed value equals `s`.
+    /// Splitting on `s` then puts each case where the computed value stood
+    /// in the goal, so a definition that chooses by that value computes,
+    /// and gives the case the equality as evidence for whatever else names
+    /// the computed value. The whole is applied to the computed value and
+    /// the proof that it equals itself. `value` is stated under the
+    /// frame's telescope, and `how` is `Split::Cases` or `Split::Guard`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn split_value(
+        &mut self,
+        frame: Frame,
+        context: &Context,
+        value: TermHandle,
+        data: u32,
+        cases: &[LawCase],
+        how: Split,
+        reported: Option<usize>,
+    ) -> Result<TermHandle, Failure> {
+        let unproved = |error| failure(reported, error);
+        let mut computing = Budget::new(SEARCH_COMPUTING);
+        let value = normal(self.arena, context, self.definitions, value, &mut computing)
+            .map_err(unproved)?;
+        let Term::Id { ty, left, right } = self.arena.get(frame.goal) else {
+            return Err(unproved(SearchError::NoProof));
+        };
+        let left = normal(self.arena, context, self.definitions, left, &mut computing)
+            .map_err(unproved)?;
+        let right = normal(self.arena, context, self.definitions, right, &mut computing)
+            .map_err(unproved)?;
+        let goal = self.arena.insert(Term::Id { ty, left, right });
+        let subject = constant(self.arena, data);
+        // Under `s`: the goal with `s` for the value, and `value = s`.
+        let stated = abstracted(self.arena, goal, value);
+        let lifted = shift(self.arena, value, 0, 1);
+        let s = variable(self.arena, 0);
+        let equation = self.arena.insert(Term::Id {
+            ty: subject,
+            left: lifted,
+            right: s,
+        });
+        let count = frame.telescope.len();
+        let mut telescope = frame.telescope;
+        telescope.extend([subject, equation]);
+        let under = |arena: &mut TermArena, terms: &[TermHandle]| -> Vec<TermHandle> {
+            terms.iter().map(|&term| shift(arena, term, 0, 2)).collect()
+        };
+        let mut evidence = under(self.arena, &frame.evidence);
+        evidence.push(variable(self.arena, 0));
+        let inner = Frame {
+            goal: shift(self.arena, stated, 0, 1),
+            names: under(self.arena, &frame.names),
+            evidence,
+            hypotheses: frame
+                .hypotheses
+                .iter()
+                .map(|held| held.map(|held| shift(self.arena, held, 0, 2)))
+                .collect(),
+            companions: frame.companions,
+            telescope,
+        };
+        let mut proof = self.split(inner, count, data, cases, how, reported)?;
+        proof = self.arena.insert(Term::Lambda {
+            domain: equation,
+            body: proof,
+        });
+        proof = self.arena.insert(Term::Lambda {
+            domain: subject,
+            body: proof,
+        });
+        let reflexivity = self.arena.insert(Term::Refl { ty: subject, value });
+        Ok(self.arena.apply_arguments(proof, &[value, reflexivity]))
+    }
+
+    /// The proof of the frame's goal in a case of fuel with a unit `rest`
+    /// left, by the cases of its guard `ranked ∸ rest`: at zero the unit is
+    /// spent doing nothing, so the law at the rest of the fuel and the same
+    /// arguments is the goal; otherwise the definition runs its body, which
+    /// `script` argues.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn guard(
+        &mut self,
+        frame: Frame,
+        order: u32,
+        ranked: u32,
+        rest: TermHandle,
+        data: u32,
+        script: &LawCase,
+        reported: Option<usize>,
+    ) -> Result<TermHandle, Failure> {
+        let Some(SignatureEntryKind::Data { shape, .. }) =
+            self.entries.get(data as usize).map(|entry| &entry.kind)
+        else {
+            return Err(failure(reported, SearchError::NoProof));
+        };
+        let Some(&formal) = frame.names.get(ranked as usize) else {
+            return Err(failure(reported, SearchError::NoProof));
+        };
+        let count = self.law.formals.len();
+        let same = LawCase {
+            citations: vec![Citation {
+                evidence: Evidence::Fuel,
+                arguments: (0..count)
+                    .map(|formal| variable(self.arena, frame.names.len() - 1 - formal))
+                    .collect(),
+                descent: None,
+            }],
+            ..LawCase::default()
+        };
+        let cases: Vec<LawCase> = (0..shape.cases())
+            .map(|case| {
+                if shape.arity(case) == 0 {
+                    same.clone()
+                } else {
+                    script.clone()
+                }
+            })
+            .collect();
+        let monus = constant(self.arena, order);
+        let value = self.arena.apply_arguments(monus, &[formal, rest]);
+        let mut context = self.closed.clone();
+        for &ty in &frame.telescope {
+            context = context.extend(ty);
+        }
+        self.split_value(frame, &context, value, data, &cases, Split::Guard, reported)
+    }
+
+    /// The proof of the frame's goal by the cases of the variable at `place`
+    /// in its telescope.
+    ///
+    /// What the variable must satisfy
+    /// is the goal for the variables bound after it, whose types may name
+    /// it, so the motive binds those again after it, in their order. Each
+    /// case is then proved for arbitrary fields with those variables bound
+    /// anew at the case's value, and the whole is applied to the frame's own
+    /// variables.
+    ///
+    /// An induction (`Split::Induction`, `Split::Fuel`) gives the law at each
+    /// field of the case, which is what a self-citation names. Its motive
+    /// binds the variables before the subject again too, so the hypothesis
+    /// holds for every value of the other formals. A split inside a case
+    /// leaves them bound where they are, which keeps the enclosing case's
+    /// hypotheses out of its motive.
+    pub(super) fn split(
+        &mut self,
+        frame: Frame,
+        place: usize,
+        data: u32,
+        cases: &[LawCase],
+        how: Split,
+        reported: Option<usize>,
+    ) -> Result<TermHandle, Failure> {
+        let induction = matches!(how, Split::Induction | Split::Fuel { .. });
+        let unproved = || failure(reported, SearchError::NoProof);
+        let Some(SignatureEntryKind::Data { shape, .. }) =
+            self.entries.get(data as usize).map(|entry| &entry.kind)
+        else {
+            return Err(unproved());
+        };
+        // A law's induction over a member of a mutual block takes every
+        // member's law; a case analysis is the block's recursor with motives
+        // into `Two` at the other members (`PlainData::analysis_motives`).
+        if shape.is_mutual() && how == Split::Induction {
+            return self.mutual_induction(frame, place, data, shape, cases, reported);
+        }
+        if shape.is_mutual() && matches!(how, Split::Fuel { .. }) {
+            return Err(unproved());
+        }
+        let count = frame.telescope.len();
+        let Some(index) = count.checked_sub(place + 1) else {
+            return Err(unproved());
+        };
+        if cases.len() != shape.cases() {
+            return Err(unproved());
+        }
+        let kept = if induction { 0 } else { place };
+        let others: Vec<usize> = (kept..count).filter(|&entry| entry != place).collect();
+        // The variables of the frame as the new binders name them (`rename`).
+        let renamed = |arena: &mut TermArena,
+                       upto: usize,
+                       between: usize,
+                       value: &dyn Fn(&mut TermArena, u32) -> TermHandle|
+         -> Vec<TermHandle> {
+            rename(arena, &others, count, place, upto, between, value)
+        };
+        let bound = |arena: &mut TermArena, inner: u32| variable(arena, inner as usize);
+        let actuals = renamed(self.arena, count, 1, &bound);
+        let mut landing = instantiate(self.arena, frame.goal, &actuals);
+        for &other in others.iter().rev() {
+            let actuals = renamed(self.arena, other, 1, &bound);
+            let domain = instantiate(self.arena, frame.telescope[other], &actuals);
+            landing = self.arena.insert(Term::Pi {
+                domain,
+                codomain: landing,
+            });
+        }
+        // The subject is a formal or a field: its type is a declared
+        // constant, stated under nothing.
+        let motive = self.arena.insert(Term::Lambda {
+            domain: frame.telescope[place],
+            body: landing,
+        });
+        let rest = others.len() as u32;
+        let mut branches = Vec::with_capacity(cases.len());
+        for (case, script) in cases.iter().enumerate() {
+            let value =
+                |arena: &mut TermArena, inner: u32| shape.case_value(arena, data, case, inner);
+            // An induction's branch stands alone; a case split's keeps the
+            // frame it is in.
+            let binders = shape.case_binders(self.arena, data, motive, case);
+            let between = binders.len();
+            let mut telescope = if induction {
+                Vec::new()
+            } else {
+                frame.telescope.clone()
+            };
+            telescope.extend(binders);
+            let fields = telescope.len();
+            for &other in &others {
+                let actuals = renamed(self.arena, other, between, &value);
+                telescope.push(instantiate(self.arena, frame.telescope[other], &actuals));
+            }
+            let actuals = renamed(self.arena, count, between, &value);
+            let mut names: Vec<_> = frame
+                .names
+                .iter()
+                .map(|&name| instantiate(self.arena, name, &actuals))
+                .collect();
+            // A unit of fuel, or what its guard computed, is no name of the
+            // script's.
+            if how == Split::Cases || how == Split::Induction {
+                for field in 0..shape.arity(case) {
+                    names.push(shape.field(self.arena, case, field, rest));
+                }
+            }
+            let hypotheses = if induction {
+                (0..shape.arity(case))
+                    .map(|field| shape.hypothesis(self.arena, case, field, rest))
+                    .collect()
+            } else {
+                frame
+                    .hypotheses
+                    .iter()
+                    .map(|held| held.map(|held| instantiate(self.arena, held, &actuals)))
+                    .collect()
+            };
+            let inner = Frame {
+                goal: instantiate(self.arena, frame.goal, &actuals),
+                names,
+                evidence: frame
+                    .evidence
+                    .iter()
+                    .map(|&held| instantiate(self.arena, held, &actuals))
+                    .collect(),
+                hypotheses,
+                companions: if induction {
+                    Vec::new()
+                } else {
+                    frame.companions.clone()
+                },
+                telescope,
+            };
+            let bound_again = inner.telescope[fields..].to_vec();
+            let reported = reported.or(Some(case));
+            let mut branch = match how {
+                Split::Fuel { order, ranked } if shape.arity(case) == 1 => {
+                    let rest = shape.field(self.arena, case, 0, rest);
+                    self.guard(inner, order, ranked, rest, data, script, reported)?
+                }
+                _ => self.case(inner, script, reported)?,
+            };
+            for &domain in bound_again.iter().rev() {
+                branch = self.arena.insert(Term::Lambda {
+                    domain,
+                    body: branch,
+                });
+            }
+            branches.push(shape.branch(self.arena, data, motive, case, branch));
+        }
+        let tree = variable(self.arena, index);
+        let cases = shape.induct(self.arena, data, motive, &branches, tree);
+        let arguments: Vec<_> = others
+            .iter()
+            .map(|&other| variable(self.arena, count - 1 - other))
+            .collect();
+        Ok(self.arena.apply_arguments(cases, &arguments))
+    }
+
+    /// The proof of a law over a member of a mutual block of data by the
+    /// block's induction. Its recursor takes a motive per member: the goal
+    /// of the law of the group about that member (`LawProof::Cases`'s
+    /// `mutual`), or, for a member no law is about, `Two`, whose branches
+    /// ignore their fields. As in `split`, a law's motive binds its other
+    /// formals and a proof of each premise again, so the hypothesis at a
+    /// field holds for every value of them. Every case of every member is a
+    /// branch, proved by its law's own script, in which the hypothesis at a
+    /// field of a member is that member's law there (`Frame::companions`).
+    pub(super) fn mutual_induction(
+        &mut self,
+        frame: Frame,
+        place: usize,
+        data: u32,
+        shape: &mathematical_kernel::PlainData,
+        cases: &[LawCase],
+        reported: Option<usize>,
+    ) -> Result<TermHandle, Failure> {
+        struct Framed {
+            frame: Frame,
+            place: usize,
+            others: Vec<usize>,
+        }
+        let unproved = || failure(reported, SearchError::NoProof);
+        let LawProof::Cases { mutual, .. } = &self.law.proof else {
+            return Err(unproved());
+        };
+        let own = shape.member();
+        if mutual.len() != shape.members() as usize
+            || mutual[own as usize] != Some(self.law.machine)
+        {
+            return Err(unproved());
+        }
+        let laws: Vec<Option<&Law>> = mutual
+            .iter()
+            .enumerate()
+            .map(|(member, machine)| match machine {
+                None => Ok(None),
+                Some(_) if member as u32 == own => Ok(Some(self.law)),
+                Some(machine) => self
+                    .laws
+                    .iter()
+                    .find(|law| law.machine == *machine)
+                    .map(Some)
+                    .ok_or_else(unproved),
+            })
+            .collect::<Result<_, _>>()?;
+        // Each law's frame, the formal it dispatches on and its others.
+        let mut own_frame = Some((frame, place));
+        let mut framed = Vec::with_capacity(laws.len());
+        for (member, law) in laws.iter().enumerate() {
+            let Some(law) = law else {
+                framed.push(None);
+                continue;
+            };
+            let (frame, place) = if member as u32 == own {
+                own_frame.take().ok_or_else(unproved)?
+            } else {
+                let LawProof::Cases { formal, .. } = &law.proof else {
+                    return Err(unproved());
+                };
+                (law_frame(self.arena, law), *formal as usize)
+            };
+            let count = frame.telescope.len();
+            if place >= count {
+                return Err(unproved());
+            }
+            let others = (0..count).filter(|&entry| entry != place).collect();
+            framed.push(Some(Framed {
+                frame,
+                place,
+                others,
+            }));
+        }
+        let first = shape.member_entry(data, 0);
+        let two = self.arena.insert(Term::Two);
+        let bound = |arena: &mut TermArena, inner: u32| variable(arena, inner as usize);
+        let mut motives = Vec::with_capacity(framed.len());
+        for (member, framed) in framed.iter().enumerate() {
+            let Some(Framed {
+                frame,
+                place,
+                others,
+            }) = framed
+            else {
+                let domain = constant(self.arena, first + member as u32);
+                motives.push(self.arena.insert(Term::Lambda { domain, body: two }));
+                continue;
+            };
+            let count = frame.telescope.len();
+            let actuals = rename(self.arena, others, count, *place, count, 1, &bound);
+            let mut landing = instantiate(self.arena, frame.goal, &actuals);
+            for &other in others.iter().rev() {
+                let actuals = rename(self.arena, others, count, *place, other, 1, &bound);
+                let domain = instantiate(self.arena, frame.telescope[other], &actuals);
+                landing = self.arena.insert(Term::Pi {
+                    domain,
+                    codomain: landing,
+                });
+            }
+            motives.push(self.arena.insert(Term::Lambda {
+                domain: frame.telescope[*place],
+                body: landing,
+            }));
+        }
+        let mut branches = Vec::new();
+        for (member, law) in laws.iter().enumerate() {
+            let at = shape
+                .at_member(member as u32)
+                .expect("a member of the block");
+            let entry = first + member as u32;
+            let (
+                Some(law),
+                Some(Framed {
+                    frame,
+                    place,
+                    others,
+                }),
+            ) = (law, &framed[member])
+            else {
+                for case in 0..at.cases() {
+                    let ignored = self.arena.insert(Term::TwoZero);
+                    branches.push(at.branch_in(self.arena, entry, &motives, case, ignored));
+                }
+                continue;
+            };
+            let LawProof::Cases { cases: scripts, .. } = &law.proof else {
+                return Err(unproved());
+            };
+            let scripts = if member as u32 == own { cases } else { scripts };
+            if scripts.len() != at.cases() {
+                return Err(unproved());
+            }
+            let count = frame.telescope.len();
+            let rest = others.len() as u32;
+            for (case, script) in scripts.iter().enumerate() {
+                let value =
+                    |arena: &mut TermArena, inner: u32| at.case_value(arena, entry, case, inner);
+                let mut telescope = at.case_binders_in(self.arena, entry, &motives, case);
+                let between = telescope.len();
+                let fields = telescope.len();
+                for &other in others {
+                    let actuals = rename(self.arena, others, count, *place, other, between, &value);
+                    telescope.push(instantiate(self.arena, frame.telescope[other], &actuals));
+                }
+                let actuals = rename(self.arena, others, count, *place, count, between, &value);
+                let mut names: Vec<_> = frame
+                    .names
+                    .iter()
+                    .map(|&name| instantiate(self.arena, name, &actuals))
+                    .collect();
+                for field in 0..at.arity(case) {
+                    names.push(at.field(self.arena, case, field, rest));
+                }
+                let hypotheses = (0..at.arity(case))
+                    .map(|field| at.hypothesis(self.arena, case, field, rest))
+                    .collect();
+                let companions = (0..at.arity(case))
+                    .map(|field| {
+                        at.field_member(case, field)
+                            .and_then(|of| mutual.get(of as usize).copied().flatten())
+                    })
+                    .collect();
+                let inner = Frame {
+                    goal: instantiate(self.arena, frame.goal, &actuals),
+                    names,
+                    evidence: frame
+                        .evidence
+                        .iter()
+                        .map(|&held| instantiate(self.arena, held, &actuals))
+                        .collect(),
+                    hypotheses,
+                    companions,
+                    telescope,
+                };
+                let bound_again = inner.telescope[fields..].to_vec();
+                // A case of another member is reported as its own law's.
+                let reported = if member as u32 == own {
+                    reported.or(Some(case))
+                } else {
+                    reported
+                };
+                let mut proving = Proving {
+                    arena: &mut *self.arena,
+                    closed: self.closed,
+                    definitions: self.definitions,
+                    licenses: self.licenses,
+                    entries: self.entries,
+                    laws: self.laws,
+                    law,
+                };
+                let mut body = proving.case(inner, script, reported)?;
+                for &domain in bound_again.iter().rev() {
+                    body = self.arena.insert(Term::Lambda { domain, body });
+                }
+                branches.push(at.branch_in(self.arena, entry, &motives, case, body));
+            }
+        }
+        let Some(Some(Framed {
+            frame,
+            place,
+            others,
+        })) = framed.get(own as usize)
+        else {
+            return Err(unproved());
+        };
+        let count = frame.telescope.len();
+        let subject = variable(self.arena, count - 1 - place);
+        let induction = shape.induct_in(
+            self.arena,
+            data,
+            Level::Constant(0),
+            &motives,
+            &branches,
+            subject,
+        );
+        let arguments: Vec<_> = others
+            .iter()
+            .map(|&other| variable(self.arena, count - 1 - other))
+            .collect();
+        Ok(self.arena.apply_arguments(induction, &arguments))
+    }
+}
