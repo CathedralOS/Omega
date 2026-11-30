@@ -388,7 +388,7 @@ impl Lowering<'_> {
         Vec<StructuralArgument>,
         Vec<terminal_psi::TerminalAffineCleanupAction>,
     )> {
-        let signature = self.signatures.get(callee.into(), self.id)?.clone();
+        let signature = self.member_signature(callee)?;
         let captured = continuing!(self.arguments(&signature, arguments));
         if !captured.erased.is_empty() {
             return Err(self.internal("a loop transfer carries erased arguments"));

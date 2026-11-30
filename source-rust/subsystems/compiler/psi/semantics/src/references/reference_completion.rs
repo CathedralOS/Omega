@@ -601,6 +601,7 @@ pub fn borrowed_loan_source<'a>(
 fn input_storage_admits(
     module: &terminal_psi::TerminalModule,
     machine: &terminal_psi::TerminalMachine,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     family: &[crate::descriptor_results::DescriptorCallOrigin],
     referent: Result<StructuralTypeId, &'static str>,
     access: StructuralAccess,
@@ -635,7 +636,16 @@ fn input_storage_admits(
             &path,
         )
         .ok_or("borrowed successor has no exact original referent type")?;
-        if original.id != referent? {
+        let referent = referent?;
+        if original.id != referent
+            && !crate::calls::folded_nominal_types_match(
+                module,
+                machine,
+                nominal_calls,
+                original.id,
+                referent,
+            )
+        {
             return Err("borrowed successor changes its original incoming referent type");
         }
         if !crate::reference_source_projection_accessible(
@@ -894,7 +904,14 @@ pub fn borrowed_loan_sources<'a>(
                 .map(|ty| ty.id)
                 .ok_or("borrowed successor has no exact current referent type")
         });
-        if input_storage_admits(module, machine, &family, referent, arrival.access)? {
+        if input_storage_admits(
+            module,
+            machine,
+            analysis.nominal_calls(),
+            &family,
+            referent,
+            arrival.access,
+        )? {
             return Ok(BorrowedLoanSources::Incoming(family));
         }
     }
@@ -918,7 +935,14 @@ pub fn borrowed_loan_sources<'a>(
     }
     if let Some((referent, access, family)) =
         transported_input_reference(module, machine, descriptor, &origins)
-        && input_storage_admits(module, machine, &family, Ok(referent), access)?
+        && input_storage_admits(
+            module,
+            machine,
+            analysis.nominal_calls(),
+            &family,
+            Ok(referent),
+            access,
+        )?
     {
         return Ok(BorrowedLoanSources::Incoming(family));
     }

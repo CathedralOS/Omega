@@ -4230,6 +4230,7 @@ impl<'t> Program<'t> {
             }
         }
         let mut read = Vec::with_capacity(arguments.len());
+        let mut emitted_results = Vec::with_capacity(arguments.len());
         let mut lenders = Vec::new();
         for (argument, (declared, erased, borrowed)) in arguments.iter().zip(&formals) {
             let formal = self.substitute(*declared, &bound);
@@ -4261,10 +4262,13 @@ impl<'t> Program<'t> {
                     }
                     _ => false,
                 };
-            read.push(if *erased && !proof_subject {
-                self.erased_term(id, slots, *argument, formal.scalar())?
+            let (expr, emitted_result) = if *erased && !proof_subject {
+                let expr = self.erased_term(id, slots, *argument, formal.scalar())?;
+                let result = expr.result;
+                (expr, result)
             } else if let Some(borrowed) = borrowed {
                 let (mut lent, lender) = self.lent(id, slots, *argument, borrowed, *formal)?;
+                let emitted_result = lent.result;
                 lent.result = self.borrowed_argument_type(id, slots, &lent, *formal, borrowed)?;
                 // Its position among the runtime actuals, as the invocation
                 // row counts them: erased arguments are not actuals.
@@ -4273,10 +4277,14 @@ impl<'t> Program<'t> {
                     .filter(|(_, erased, _)| !erased)
                     .count();
                 lenders.push((actual, lender));
-                lent
+                (lent, emitted_result)
             } else {
-                self.expression(id, slots, *argument, Some(*formal))?
-            });
+                let expr = self.expression(id, slots, *argument, Some(*formal))?;
+                let result = expr.result;
+                (expr, result)
+            };
+            read.push(expr);
+            emitted_results.push(emitted_result);
             if !free.is_empty()
                 && let Some(borrowed) = borrowed
                 && let Some(Expression {
@@ -4294,6 +4302,7 @@ impl<'t> Program<'t> {
             }
         }
         read.extend_from_slice(const_values);
+        emitted_results.extend(const_values.iter().map(|value| value.result));
         self.check_lent_actuals(id, slots, &read)?;
         if let Some(span) = source.span()
             && let Some(names) = self.machine_names_mut(id)
@@ -4307,7 +4316,9 @@ impl<'t> Program<'t> {
         }
         let mut nominal_types = Vec::new();
         let mut structural_ordinal = 0;
-        for ((declared, erased, borrowed), actual) in formals.iter().zip(&read) {
+        for (((declared, erased, borrowed), actual), emitted_result) in
+            formals.iter().zip(&read).zip(&emitted_results)
+        {
             let formal = self.substitute(*declared, &bound);
             let mut nominal_agrees = false;
             if !erased && (borrowed.is_some() || matches!(formal, ValueType::Record(..))) {
@@ -4315,7 +4326,7 @@ impl<'t> Program<'t> {
                     id,
                     &callee,
                     terminal_psi::generic_calls::CallTypePosition::Parameter(structural_ordinal),
-                    actual.result,
+                    *emitted_result,
                     formal,
                     const_values,
                     const_sources,

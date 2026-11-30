@@ -92,6 +92,7 @@ pub enum LocalReturnBacking {
 
 pub struct DescriptorAnalysis<'a> {
     pub(super) replay: Replay<'a>,
+    nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
     /// Site replay and type information of the module that owns these rows.
     package_sites: Option<(
         &'a terminal_psi::TerminalModule,
@@ -114,6 +115,10 @@ pub struct DescriptorSourceObservation {
 }
 
 impl<'a> DescriptorAnalysis<'a> {
+    pub(crate) fn nominal_calls(&self) -> &[terminal_psi::generic_calls::NominalCallType] {
+        self.nominal_calls
+    }
+
     pub(crate) fn source_rows(&self) -> crate::module_analyses::DescriptorRowView<'a> {
         self.replay.machines
     }
@@ -229,6 +234,7 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Self {
         Self {
             replay: Replay::new(types, machines),
+            nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
@@ -256,6 +262,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 machines,
                 slot_kind,
             ),
+            nominal_calls: analyses.nominal_calls,
             package_sites,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
@@ -344,6 +351,7 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Self {
         Self {
             replay: Replay::with_slot_kind(types, machines, DescriptorSlotKind::References),
+            nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
@@ -356,6 +364,7 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Self {
         Self {
             replay: Replay::with_slot_kind(types, machines, DescriptorSlotKind::BorrowedStorage),
+            nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
@@ -377,6 +386,7 @@ impl<'a> DescriptorAnalysis<'a> {
         replay.precomputed = Some(precomputed);
         Self {
             replay,
+            nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
@@ -477,6 +487,7 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Self {
         Self {
             replay: Replay::with_slot_kind(types, machines, DescriptorSlotKind::AccessOrigins),
+            nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
