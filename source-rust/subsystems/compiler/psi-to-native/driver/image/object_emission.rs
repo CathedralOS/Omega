@@ -6,7 +6,6 @@ use super::callback_thunks::{PreparedCallbackBodies, prepare_installed_callbacks
 use super::selected_physical_pipeline_failed;
 use crate::driver::compile_body::{self, BodyEmissionError};
 use diagnostics::Diagnostic;
-use entry_planning::installation_binding;
 use native_artifact::{
     FragmentObjectPublicationRequest, PublishedFragmentObject, publish_fragment_object,
 };
@@ -94,7 +93,7 @@ pub(crate) fn emit_realization_object(
     let physical = compile_body::prepare_physical_body(target, None, requirements, observation)
         .map_err(root_error)?;
     let private_bodies = prepared_callbacks.finish_physical()?;
-    let hosted_entry = if entry_planning::hosted_program::needs_hosted_entry(
+    let hosted_entry = if entry_planning::HostedProgramEntryRequest::is_needed(
         &physical.stage.program().frame,
         &physical.stage.facts().semantic.program,
         program_entry.map(|entry| entry.source().target_slot().owner),
@@ -121,14 +120,14 @@ pub(crate) fn emit_realization_object(
             .transpose()
             .map_err(|error| vec![error])?;
         Some(
-            entry_planning::hosted_program::plan_hosted_program_entry(
-                entry_planning::hosted_program::HostedProgramEntryRequest {
+            entry_planning::plan(entry_planning::HostedProgramEntryPlanning(
+                entry_planning::HostedProgramEntryRequest {
                     frame: &physical.stage.program().frame,
                     program: &physical.stage.facts().semantic.program,
                     receiver,
                     demand,
                 },
-            )
+            ))
             .map_err(|error| vec![error])?,
         )
     } else {
@@ -163,22 +162,20 @@ pub(crate) fn emit_realization_object(
                 })?;
             let private_entries = private_bodies
                 .iter()
-                .map(
-                    |body| entry_planning::physical_entry::PrivatePhysicalEntry {
-                        psi: body.callable.body.stage.program().frame.instructions.psi,
-                        target: body.callable.body.stage.program().frame.instructions.target,
-                        installations: body
-                            .callable
-                            .body
-                            .stage
-                            .installations()
-                            .for_entry_planning(),
-                        entry: &body.entry,
-                    },
-                )
+                .map(|body| entry_planning::PrivatePhysicalEntry {
+                    psi: body.callable.body.stage.program().frame.instructions.psi,
+                    target: body.callable.body.stage.program().frame.instructions.target,
+                    installations: body
+                        .callable
+                        .body
+                        .stage
+                        .installations()
+                        .for_entry_planning(),
+                    entry: &body.entry,
+                })
                 .collect::<Vec<_>>();
-            entry_planning::physical_entry::plan_physical_entry(
-                entry_planning::physical_entry::PhysicalEntryPlanningRequest {
+            entry_planning::plan(entry_planning::PhysicalEntryPlanning(
+                entry_planning::PhysicalEntryPlanningRequest {
                     frame: &physical.stage.program().frame,
                     selection: entry
                         .admit_physical_entry(&physical.stage.facts().semantic.admission)
@@ -189,7 +186,7 @@ pub(crate) fn emit_realization_object(
                     contract,
                     demand: super::body_resources::plan(&physical, &private_bodies)?,
                 },
-            )
+            ))
             .map_err(|error| vec![error])
         })
         .transpose()?;
@@ -203,12 +200,14 @@ pub(crate) fn emit_realization_object(
         .into_iter()
         .map(|body| body.bind(&handlers))
         .collect::<Result<Vec<_>, _>>()?;
-    let hosted_entry = hosted_entry.map(installation_binding::entries::bind_hosted_entry);
-    let physical_entry = physical_entry.map(installation_binding::entries::bind_physical_entry);
+    let hosted_entry =
+        hosted_entry.map(|entry| entry_planning::plan(entry_planning::HostedEntryBinding(entry)));
+    let physical_entry = physical_entry
+        .map(|entry| entry_planning::plan(entry_planning::PhysicalEntryBinding(entry)));
     let runtime_provisions = runtime_provisions.map(|runtime| {
         runtime.map_adapters(|request| {
             crate::driver::runtime::foreign_adapters::plan(request)
-                .map(installation_binding::entries::bind_foreign_adapter)
+                .map(|planned| entry_planning::plan(entry_planning::ForeignAdapterBinding(planned)))
         })
     });
     // Body membership, entry transport and installation resources are now closed.

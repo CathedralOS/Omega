@@ -14,9 +14,7 @@ pub struct ReceiverStorage {
 
 use physical_recipes::hosted_entry as recipes;
 use recipes::HostedEntryInstructions;
-pub use recipes::{
-    A64Template, FailureCondition, HostedEntryContract, Operation, X86Reference, X86Template,
-};
+pub use recipes::{A64Template, FailureCondition, Operation, X86Reference, X86Template};
 pub type HostedEntryProgram = recipes::HostedEntryProgram<crate::PhysicalRecipeOrigin>;
 
 pub fn plan_hosted_entry(

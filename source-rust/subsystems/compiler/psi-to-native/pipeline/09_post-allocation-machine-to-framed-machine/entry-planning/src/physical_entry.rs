@@ -28,7 +28,7 @@ pub struct PrivatePhysicalEntry<'a> {
 }
 
 pub struct PhysicalEntryPlanningRequest<'a> {
-    pub frame: &'a crate::PhysicalFrameProgram,
+    pub frame: &'a frame_planning::PhysicalFrameProgram,
     pub selection: AdmittedPhysicalEntry,
     pub installations: installation_admission::EntryInstallationResources<'a>,
     pub private_entries: &'a [PrivatePhysicalEntry<'a>],

@@ -13,7 +13,6 @@ mod handler_order;
 
 use super::plan_callables::{CallableTargetProduct, PrivateEntryContract};
 use diagnostics::Diagnostic;
-use entry_planning::installation_binding;
 use image_emission::PrivateFunctionObject;
 use provider_admission::{
     AdmittedInstalledInterruptCohort, AdmittedInstalledInterruptEntry,
@@ -34,10 +33,9 @@ pub(crate) struct PreparedCallbackBodies<'a> {
 pub(crate) struct PlannedPrivateBody {
     pub identity: function_identity::MachineFunctionIdentity,
     pub callable: super::callable_objects::CallablePhysicalProduct,
-    pub entry: entry_planning::callable_entry::PlannedPrivateEntry,
-    measurement: std::sync::OnceLock<
-        Result<installation_binding::installed_handlers::MeasuredInstalledHandler, Vec<Diagnostic>>,
-    >,
+    pub entry: entry_planning::PlannedPrivateEntry,
+    measurement:
+        std::sync::OnceLock<Result<entry_planning::MeasuredInstalledHandler, Vec<Diagnostic>>>,
 }
 
 pub(super) type EncodedPrivateBody = PrivateBody<
@@ -63,25 +61,15 @@ impl PlannedPrivateBody {
         &self,
         machine: semantic_vocabulary::MachineId,
         operation: semantic_vocabulary::OperationId,
-    ) -> Result<&installation_binding::installed_handlers::MeasuredInstalledHandler, Vec<Diagnostic>>
-    {
+    ) -> Result<&entry_planning::MeasuredInstalledHandler, Vec<Diagnostic>> {
         let measured = self
             .measurement
             .get_or_init(|| {
-                let bridge = self.entry.bridge().ok_or_else(|| {
-                    realization_error(
-                        "installed handler stack",
-                        "installed handler has no arrival bridge",
-                    )
-                })?;
-                installation_binding::installed_handlers::measure_installed_handler(
-                    self.identity,
-                    &self.callable.body.stage.program().frame,
-                    self.callable.body.stage.facts(),
-                    self.callable.body.stage.installations(),
-                    bridge,
-                    self.entry.cpu_state(),
-                )
+                entry_planning::plan(entry_planning::InstalledHandlerMeasurement {
+                    identity: self.identity,
+                    body: &self.callable.body.stage,
+                    entry: &self.entry,
+                })
                 .map_err(|error| realization_error("installed handler stack", error))
             })
             .as_ref()
@@ -98,11 +86,11 @@ impl PlannedPrivateBody {
 
     pub(super) fn bind(
         self,
-        handlers: &installation_binding::RetainedHandlerMeasurements,
+        handlers: &entry_planning::RetainedHandlerMeasurements,
     ) -> Result<BoundPrivateBody, Vec<Diagnostic>> {
         Ok(BoundPrivateBody {
             callable: self.callable.bind(handlers)?,
-            entry: installation_binding::entries::bind_private_entry(self.entry),
+            entry: entry_planning::plan(entry_planning::PrivateEntryBinding(self.entry)),
         })
     }
 }
@@ -214,7 +202,7 @@ impl<'contract> PreparedCallbackBodies<'contract> {
 pub(super) fn retained_handler_measurements(
     root: &crate::driver::compile_body::PreparedPhysicalBody,
     private: &[PlannedPrivateBody],
-) -> Result<installation_binding::RetainedHandlerMeasurements, Vec<Diagnostic>> {
+) -> Result<entry_planning::RetainedHandlerMeasurements, Vec<Diagnostic>> {
     use std::collections::{BTreeMap, BTreeSet};
     let demanded = std::iter::once(root)
         .chain(private.iter().map(|body| &body.callable.body))
@@ -239,7 +227,7 @@ pub(super) fn retained_handler_measurements(
         })?;
         measured.push(body.measured_handler(machine, operation)?.clone());
     }
-    installation_binding::RetainedHandlerMeasurements::new(measured)
+    entry_planning::RetainedHandlerMeasurements::new(measured)
         .map_err(|reason| realization_error("installed handler stack", reason))
 }
 
@@ -425,14 +413,14 @@ fn plan_physical_callback(
             Ok(parameter.application.native_ordinal)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let entry = entry_planning::callable_entry::plan_private_function_entry(
-        settlement.callback_function,
-        &callable.body.stage.program().frame,
-        callable.body.stage.installations().for_entry_planning(),
-        settlement.boundary_entry_plan,
-        &inbound_ordinals,
-        installed_plan.map(|(plan, _)| plan),
-    )
+    let entry = entry_planning::plan(entry_planning::PrivateFunctionEntryPlanning {
+        identity: settlement.callback_function,
+        frame: &callable.body.stage.program().frame,
+        installations: callable.body.stage.installations().for_entry_planning(),
+        inbound: settlement.boundary_entry_plan,
+        inbound_ordinals: &inbound_ordinals,
+        installed_plan: installed_plan.map(|(plan, _)| plan),
+    })
     .map_err(|error| realization_error("callback entry ABI", error))?;
     Ok(PlannedPrivateBody {
         measurement: std::sync::OnceLock::new(),

@@ -7,7 +7,7 @@ use std::{fmt::Write, path::PathBuf, process::Command};
 use calling_conventions::{
     CallSignature, CallingPolicy, ValueShape, evaluate_ordinary_boundary_entry_plan,
 };
-use entry_planning::native_foreign_bridge::{
+use entry_planning::test_support::native_foreign_bridge::{
     NativeForeignBridgeError, NativeForeignBridgeRequest, plan_native_foreign_bridge,
 };
 use native_encoding::test_support::{NativeForeignBridge, encode_native_foreign_bridge};
@@ -164,8 +164,8 @@ fn actual_c_retention_stack_float_and_record_calls() {
     }
     let has_retained = target == NativeTarget::linux_x64() || target == NativeTarget::windows_x64();
     if has_retained {
-        let bridge =
-            entry_planning::retained_call::plan_returning_job_bridge(&NativeForeignBridgeRequest {
+        let bridge = entry_planning::test_support::retained_call::plan_returning_job_bridge(
+            &NativeForeignBridgeRequest {
                 target,
                 foreign: evaluate_ordinary_boundary_entry_plan(
                     CallingPolicy::native_for_target(target),
@@ -176,8 +176,9 @@ fn actual_c_retention_stack_float_and_record_calls() {
                 )
                 .unwrap(),
                 scalar_parameters: vec![unsigned(64)],
-            })
-            .expect("ordinary private worker call");
+            },
+        )
+        .expect("ordinary private worker call");
         let homes = bridge.homes();
         assert_eq!(
             (
@@ -284,11 +285,13 @@ fn an_inline_job_requires_a_supported_target_and_one_closed_scalar() {
         )
         .unwrap();
         assert_eq!(
-            entry_planning::retained_call::plan_returning_job_bridge(&NativeForeignBridgeRequest {
-                target,
-                foreign,
-                scalar_parameters: kinds,
-            })
+            entry_planning::test_support::retained_call::plan_returning_job_bridge(
+                &NativeForeignBridgeRequest {
+                    target,
+                    foreign,
+                    scalar_parameters: kinds,
+                }
+            )
             .unwrap_err(),
             error
         );

@@ -59,8 +59,8 @@ fn observation_error_path_cannot_skip_the_fail_closed_exit() {
 #[test]
 fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutations() {
     use arena::Handle;
-    use entry_planning::hosted_entry::{ReceiverStorage, plan_hosted_entry};
-    use entry_planning::imports::plan_import_program;
+    use entry_planning::test_support::hosted_entry::{ReceiverStorage, plan_hosted_entry};
+    use entry_planning::test_support::plan_import_program;
     use image::{
         FinalImage, FinalImageImport, FinalImageImportPlan, FinalImageMemory, FinalImageRelocation,
         FinalImageSection, FinalImageSymbol,
@@ -471,8 +471,8 @@ fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutat
 #[test]
 fn windows_x86_64_and_unix_arm64_hosted_receivers_stay_valid() {
     use arena::Handle;
-    use entry_planning::hosted_entry::{ReceiverStorage, plan_hosted_entry};
-    use entry_planning::imports::plan_import_program;
+    use entry_planning::test_support::hosted_entry::{ReceiverStorage, plan_hosted_entry};
+    use entry_planning::test_support::plan_import_program;
     use image::{
         FinalImage, FinalImageImport, FinalImageImportPlan, FinalImageMemory, FinalImageRelocation,
         FinalImageSection, FinalImageSymbol,

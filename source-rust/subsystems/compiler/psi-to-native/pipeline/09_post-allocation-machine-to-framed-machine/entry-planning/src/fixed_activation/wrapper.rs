@@ -15,7 +15,7 @@ type Home = (u32, u32);
 const TRANSPORT: &str = "fixed activation value has no complete System V transport";
 
 pub fn plan_call(
-    body: &crate::PhysicalFrameProgram,
+    body: &frame_planning::PhysicalFrameProgram,
     installations: installation_admission::EntryInstallationResources<'_>,
     binding: &NormalizedForeignCallBinding,
 ) -> Result<bound_framed_machine::entries::BoundFixedActivationCall<crate::PhysicalRecipeOrigin>> {
@@ -279,7 +279,7 @@ pub fn plan_call(
 /// Follow its solved machine calls. A Step helper transfers to the selected
 /// worker on a separate stack, so it deliberately introduces no edge here.
 fn require_stepped_park(
-    body: &crate::PhysicalFrameProgram,
+    body: &frame_planning::PhysicalFrameProgram,
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Result<()> {
     let root = body.instructions.entry;

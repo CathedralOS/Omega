@@ -33,6 +33,6 @@ selected-instructions = { path = "../../representations/selected-instructions" }
 target = { path = "../../targets/target" }
 
 [dev-dependencies]
-entry-planning = { path = "../09_post-allocation-machine-to-framed-machine/entry-planning" }
+entry-planning = { path = "../09_post-allocation-machine-to-framed-machine/entry-planning", features = ["test-support"] }
 native-encoding = { path = ".", features = ["test-support"] }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }

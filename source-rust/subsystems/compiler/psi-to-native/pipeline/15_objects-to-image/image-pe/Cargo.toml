@@ -22,6 +22,6 @@ wire = { path = "../../../../../../foundation/wire" }
 image = { path = "../image", features = ["test-support"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-entry-planning = { path = "../../09_post-allocation-machine-to-framed-machine/entry-planning" }
+entry-planning = { path = "../../09_post-allocation-machine-to-framed-machine/entry-planning", features = ["test-support"] }
 native-encoding = { path = "../../11_bound-framed-machine-to-selected-form-encoding", features = ["test-support"] }
 runtime-abi = { path = "../../../targets/runtime-abi" }

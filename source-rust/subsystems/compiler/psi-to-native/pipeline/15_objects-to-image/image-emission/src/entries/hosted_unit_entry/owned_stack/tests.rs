@@ -27,7 +27,7 @@ fn stack_switch_replay_rejects_changed_backing_call_restore_and_completion() {
         target::NativeTarget::linux_x64(),
         target::NativeTarget::macos_x64(),
     ] {
-        use entry_planning::hosted_entry::plan_hosted_entry;
+        use entry_planning::test_support::hosted_entry::plan_hosted_entry;
         use machine_code::hosted_entry::{EntrySymbol, HostedEntryMode};
         use native_encoding::test_support::encode_hosted_entry;
         let plan = plan_hosted_entry(target, HostedEntryMode::OwnedStack, &[]).unwrap();

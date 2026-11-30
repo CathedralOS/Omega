@@ -151,14 +151,14 @@ fn emit_body_with_target<'execution>(
         ),
         Err("installation resources differ from the final physical program, target or entry"),
     );
-    let planned_cpu = entry_planning::body_cpu::plan(
+    let planned_cpu = entry_planning::test_support::body_cpu::plan(
         &physical.stage.program().frame,
         physical.stage.program().frame.instructions.entry,
         calling_conventions::Preemption::NotApplicable,
     );
     let bound = physical
         .bind(
-            &entry_planning::installation_binding::RetainedHandlerMeasurements::default(),
+            &entry_planning::RetainedHandlerMeasurements::default(),
             None,
         )
         .unwrap();
@@ -1158,7 +1158,7 @@ fn fixed_activation_sizes_a_staged_worker_and_does_not_substitute_a_windows_stac
     use calling_conventions::{
         CallSignature, CallingPolicy, ValueShape, evaluate_ordinary_boundary_entry_plan,
     };
-    use entry_planning::fixed_activation::plan_transfer;
+    use entry_planning::test_support::fixed_activation::plan_transfer;
     use post_allocation_machine::adapters::AdapterOperation;
     use target::TargetProfile;
     let artifact = constant_artifact(false);
@@ -1180,13 +1180,14 @@ fn fixed_activation_sizes_a_staged_worker_and_does_not_substitute_a_windows_stac
                     },
                 )
                 .unwrap();
-                let transport = entry_planning::callable_entry::plan_callable_entry_transport(
-                    frame,
-                    physical.stage.installations().for_entry_planning(),
-                    call.plan(),
-                    &[],
-                )
-                .unwrap();
+                let transport =
+                    entry_planning::plan(entry_planning::CallableEntryTransportPlanning {
+                        frame,
+                        installations: physical.stage.installations().for_entry_planning(),
+                        inbound: call.plan(),
+                        inbound_ordinals: &[],
+                    })
+                    .unwrap();
                 let planned = plan_transfer(frame, transport);
                 if profile == TargetProfile::WindowsX64 {
                     assert_eq!(

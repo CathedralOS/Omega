@@ -258,14 +258,14 @@ pub(crate) fn emit<'a>(
             ));
         }
         let inbound = export_ordinals(&call)?;
-        let entry = entry_planning::callable_entry::plan_callable_entry_transport(
-            &physical.body.stage.program().frame,
-            physical.body.stage.installations().for_entry_planning(),
-            call.application().plan.plan(),
-            &inbound,
-        )
+        let entry = entry_planning::plan(entry_planning::CallableEntryTransportPlanning {
+            frame: &physical.body.stage.program().frame,
+            installations: physical.body.stage.installations().for_entry_planning(),
+            inbound: call.application().plan.plan(),
+            inbound_ordinals: &inbound,
+        })
         .map_err(|reason| realization_error("component entry ABI", reason))?;
-        let entry = entry_planning::installation_binding::entries::bind_callable_entry(entry);
+        let entry = entry_planning::plan(entry_planning::CallableEntryBinding(entry));
         let entry = native_encoding::encode(entry)
             .map_err(|reason| realization_error("component entry encoding", reason))?;
         let entry = placement::resolve(entry)

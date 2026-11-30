@@ -28,7 +28,7 @@ impl PlannedBodyCpuState {
     }
     pub fn require_body(
         &self,
-        frame: &crate::PhysicalFrameProgram,
+        frame: &frame_planning::PhysicalFrameProgram,
         entry: MachineId,
         preemption: Preemption,
     ) -> Result<(), Error> {
@@ -71,7 +71,7 @@ fn planned_call_effects(architecture: target::Architecture) -> StateEffectsEvide
 }
 
 pub fn plan(
-    frame_program: &crate::PhysicalFrameProgram,
+    frame_program: &frame_planning::PhysicalFrameProgram,
     entry: MachineId,
     preemption: Preemption,
 ) -> Result<PlannedBodyCpuState, Error> {

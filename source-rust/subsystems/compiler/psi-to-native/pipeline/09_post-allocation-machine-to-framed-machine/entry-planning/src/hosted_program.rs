@@ -1,6 +1,7 @@
 //! Select a hosted entry after its reachable physical frames have closed.
-use crate::{PhysicalFrameProgram, hosted_entry::ReceiverStorage};
+use crate::hosted_entry::ReceiverStorage;
 use diagnostics::Diagnostic;
+use frame_planning::PhysicalFrameProgram;
 use machine_code::hosted_entry::HostedEntryMode;
 use machine_code::physical_stack::StackDemand;
 use physical_recipes::hosted_program::{
@@ -15,6 +16,16 @@ pub struct HostedProgramEntryRequest<'a> {
     pub program: &'a EmissionProgramFacts,
     pub receiver: Option<AdmittedHostedReceiver>,
     pub demand: StackDemand,
+}
+
+impl HostedProgramEntryRequest<'_> {
+    pub fn is_needed(
+        frame: &PhysicalFrameProgram,
+        program: &EmissionProgramFacts,
+        selected: Option<target::TargetProfile>,
+    ) -> bool {
+        needs_hosted_entry(frame, program, selected)
+    }
 }
 
 pub type PlannedHostedProgramEntry =

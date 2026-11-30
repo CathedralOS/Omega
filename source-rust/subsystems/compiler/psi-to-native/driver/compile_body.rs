@@ -5,7 +5,6 @@
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
 use artifact_lowering::VerifiedNativeArtifactInput;
 use artifacts::compile_timings::StageMeta;
-use entry_planning::installation_binding;
 use function_layout::FunctionRelativeOptimizationRealizationError;
 use instruction_selection::OptimizedSelectionPipelineError;
 use machine::OptimizedPostAllocationMachinePipelineError;
@@ -115,8 +114,8 @@ pub(crate) fn unimplemented_optimization(
     ))]
 }
 
-pub(crate) type PreparedPhysicalBody = PhysicalBody<entry_planning::imports::PreparedFunctionBody>;
-pub(crate) type BoundPhysicalBody = PhysicalBody<installation_binding::BoundFunctionBody>;
+pub(crate) type PreparedPhysicalBody = PhysicalBody<entry_planning::PreparedFunctionBody>;
+pub(crate) type BoundPhysicalBody = PhysicalBody<entry_planning::BoundFunctionBody>;
 
 pub(crate) struct PhysicalBody<Stage> {
     pub stage: Stage,
@@ -126,11 +125,15 @@ pub(crate) struct PhysicalBody<Stage> {
 impl PreparedPhysicalBody {
     pub(crate) fn bind(
         self,
-        handlers: &installation_binding::RetainedHandlerMeasurements,
+        handlers: &entry_planning::RetainedHandlerMeasurements,
         root: Option<installation_conditions::InstalledPhysicalStackRoot>,
     ) -> Result<BoundPhysicalBody, Vec<diagnostics::Diagnostic>> {
-        let stage = installation_binding::bind_function_body(self.stage, handlers, root)
-            .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])?;
+        let stage = entry_planning::plan(entry_planning::FunctionBodyBinding {
+            body: self.stage,
+            handlers,
+            root,
+        })
+        .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])?;
         Ok(PhysicalBody {
             stage,
             originals: self.originals,
@@ -229,10 +232,10 @@ pub(crate) fn prepare_physical_body(
         .timings
         .measure(
             StageMeta::new("Native 09", "PostAllocationMachine", "PreparedBody"),
-            || entry_planning::imports::plan_function_body(machine.program),
+            || entry_planning::plan(entry_planning::FunctionBodyPlanning(machine.program)),
         )
         .map_err(|error| match error {
-            entry_planning::imports::BodyPreparationError::Frame(error) => match error {
+            entry_planning::BodyPreparationError::Frame(error) => match error {
                 frame_planning::PhysicalFrameError::CalleeSaveStorage(error) => {
                     FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error).into()
                 }
@@ -243,14 +246,14 @@ pub(crate) fn prepare_physical_body(
                     FunctionRelativeOptimizationRealizationError::FrameProtocol(error).into()
                 }
             },
-            entry_planning::imports::BodyPreparationError::Imports(reason) => body_error(reason),
+            entry_planning::BodyPreparationError::Imports(reason) => body_error(reason),
         })?;
     Ok(PreparedPhysicalBody { stage, originals })
 }
 
 pub(crate) struct EncodedBody {
     program: encoded_body::EncodedFunctionBody<
-        machine_code::layout::EncodedBodyPublication<installation_binding::BoundBodyPublication>,
+        machine_code::layout::EncodedBodyPublication<entry_planning::BoundBodyPublication>,
     >,
     originals: Option<PhysicalPlanningOriginals>,
 }
@@ -267,7 +270,7 @@ impl EncodedBody {
 pub(crate) struct LaidOutBody {
     originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
     placed: placed_body::FunctionPlacement<
-        machine_code::layout::EncodedBodyPublication<installation_binding::BoundBodyPublication>,
+        machine_code::layout::EncodedBodyPublication<entry_planning::BoundBodyPublication>,
     >,
 }
 
