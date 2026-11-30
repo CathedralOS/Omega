@@ -366,6 +366,29 @@ impl Program<'_> {
             .static_callback_requirements(application)
             .map_err(unavailable)?;
         for contract in contracts {
+            let has_own_type_parameters = self
+                .typed
+                .state_signature_type_parameters(contract.required)
+                .iter()
+                .any(|parameter| {
+                    parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                        && !self
+                            .scope
+                            .iter()
+                            .any(|(binder, _)| *binder == parameter.symbol)
+                });
+            if has_own_type_parameters {
+                self.static_argument_selection(caller, contract.argument)?;
+                let witness = crate::CallbackWitness {
+                    parameter: contract.parameter,
+                    application,
+                    lexical_owner,
+                };
+                if !self.callback_witnesses.contains(&witness) {
+                    self.callback_witnesses.push(witness);
+                }
+                continue;
+            }
             let signature = self.callback_requirement_signature(caller, contract.required)?;
             self.callback_conformance(
                 caller,
@@ -378,6 +401,168 @@ impl Program<'_> {
                 lexical_owner,
             )?;
         }
+        Ok(())
+    }
+
+    /// Check a polymorphic callback (`Visitor = machine<T>(item: T) -> T`)
+    /// supplied with a generic machine (`id<U>(item: U) -> U`) in its own
+    /// rigid check form, so every type parameter gets a shared rigid storage
+    /// carrier without introducing type-parameter storage into a closed
+    /// executable closure.
+    pub(crate) fn polymorphic_callback_witness(
+        &mut self,
+        witness: crate::CallbackWitness,
+    ) -> Checked<()> {
+        use crate::source_state::data::TypeParameterKind;
+        let caller = MachineId::new(1).expect("1 is nonzero");
+        let unavailable = |what| refuse_at(caller, Unserved::Call(what));
+        let contracts = self
+            .typed
+            .static_callback_requirements(witness.application)
+            .map_err(unavailable)?;
+        let contract = contracts
+            .into_iter()
+            .find(|contract| contract.parameter == witness.parameter)
+            .ok_or_else(|| unavailable("polymorphic callback witness lost its contract"))?;
+        let required_parameters = self
+            .typed
+            .state_signature_type_parameters(contract.required);
+        let required_type_positions: Vec<(u32, SymbolHandle)> = required_parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, parameter)| parameter.kind == TypeParameterKind::Type)
+            .map(|(position, parameter)| (position as u32, parameter.symbol))
+            .collect();
+        if required_type_positions.is_empty() {
+            let signature = self.callback_requirement_signature(caller, contract.required)?;
+            self.callback_conformance(
+                caller,
+                RequiredCallback {
+                    parameter: contract.parameter,
+                    source: contract.required,
+                    signature,
+                },
+                contract.argument,
+                witness.lexical_owner,
+            )?;
+            return Ok(());
+        }
+        self.scope = super::super::type_parameters::rigid_type_scope(required_parameters.iter());
+        self.generic_binders
+            .extend(required_parameters.iter().map(|parameter| parameter.symbol));
+        std::sync::Arc::make_mut(&mut self.source_scope)
+            .rigid_parameters
+            .extend(required_parameters.iter().map(|parameter| parameter.symbol));
+        let signature = self.callback_requirement_signature(caller, contract.required)?;
+        self.polymorphic_callback_conformance(
+            caller,
+            RequiredCallback {
+                parameter: contract.parameter,
+                source: contract.required,
+                signature,
+            },
+            contract.argument,
+            witness.lexical_owner,
+            &required_type_positions,
+        )?;
+        Ok(())
+    }
+
+    fn polymorphic_callback_conformance(
+        &mut self,
+        caller: MachineId,
+        required: RequiredCallback<'_>,
+        argument: &StaticMachineArgument,
+        lexical_owner: SymbolHandle,
+        required_type_positions: &[(u32, SymbolHandle)],
+    ) -> Checked<()> {
+        use crate::source_state::data::TypeParameterKind;
+        let RequiredCallback {
+            parameter,
+            source: required,
+            signature,
+        } = required;
+        let unavailable = |reason| refuse_at(caller, Unserved::Call(reason));
+        let supplier = self
+            .typed
+            .static_operand_region_supplier(argument, lexical_owner)
+            .map_err(unavailable)?;
+        self.static_argument_selection(caller, argument)?;
+        let target = self
+            .entered_machine(argument.symbol)
+            .ok_or_else(|| unavailable("supplied callable has no declared machine body"))?;
+        let machine = self
+            .typed
+            .machine_by_symbol(target)
+            .ok_or_else(|| unavailable("supplied callable has no machine declaration"))?;
+        let supplied_type_parameters: Vec<SymbolHandle> = self
+            .typed
+            .machine_type_parameters(machine)
+            .iter()
+            .filter(|parameter| parameter.kind == TypeParameterKind::Type)
+            .map(|parameter| parameter.symbol)
+            .collect();
+        if supplied_type_parameters.len() != required_type_positions.len() {
+            return Err(unavailable(
+                "supplied polymorphic callable has a different type parameter count",
+            ));
+        }
+        let mut types = Vec::with_capacity(required_type_positions.len());
+        let mut type_sources = Vec::with_capacity(required_type_positions.len());
+        for (&(ordinal, _), &supplied_param) in required_type_positions
+            .iter()
+            .zip(&supplied_type_parameters)
+        {
+            if let Some(known) = self
+                .rigid_storage
+                .get(ordinal as usize)
+                .and_then(Option::as_ref)
+            {
+                types.push(crate::body::ValueType::record(known.storage));
+                type_sources.push((supplied_param, known.reference));
+            } else {
+                types.push(crate::body::ValueType::Rigid(
+                    terminal_check_tables::values::RigidType(ordinal),
+                ));
+            }
+        }
+        let body = self.application(
+            caller,
+            target,
+            super::ApplicationTypes::Machine(types, type_sources),
+        )?;
+        self.fixed_contracts
+            .push(super::super::FixedContract::Interface(body));
+        let application = self
+            .typed
+            .static_operand_identity(
+                crate::source_state::type_identity::StaticOperandIdentityRequest {
+                    operand:
+                        crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
+                            argument,
+                        ),
+                    lexical_owner: supplier,
+                    substitutions: &[],
+                },
+            )
+            .and_then(|identity| self.typed.type_identity_text(identity))
+            .filter(|identity| !identity.is_empty())
+            .ok_or_else(|| unavailable("callable argument lost its exact application identity"))?;
+        let envelope = self.static_envelope(caller, required, false)?;
+        self.static_contracts.conformances.push(
+            crate::callables::static_contracts::SourceConformance {
+                declaration: parameter,
+                requirement: required.symbol,
+                application,
+                implementation: crate::callables::static_contracts::SourceImplementation::Machine(
+                    body,
+                ),
+                captured_scalars: Vec::new(),
+                signature,
+                envelope,
+                provider: None,
+            },
+        );
         Ok(())
     }
 

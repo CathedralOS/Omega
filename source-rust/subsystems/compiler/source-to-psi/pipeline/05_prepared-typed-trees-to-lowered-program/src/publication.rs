@@ -23,6 +23,7 @@ pub(crate) struct PreparedProgram<'source> {
     pub selected_calls: Vec<crate::compilation::SelectedSourceCall<'source>>,
     pub prepared_applications: Vec<(MachineId, crate::declare::PreparedApplication)>,
     pub forwarded_calls: arena::IdTable<MachineId, Vec<terminal_psi::ClosedForwardedCall>>,
+    pub callback_witnesses: Vec<crate::CallbackWitness>,
     pub pending_publication: Option<PendingSourcePublication<'source>>,
 }
 

@@ -73,6 +73,12 @@ struct NamedCallTarget<'a> {
     member: ConformanceCallMember<'a>,
 }
 
+struct CallableParameterArguments {
+    types: Vec<(SymbolHandle, ValueType)>,
+    type_sources: Vec<(SymbolHandle, TypeReferenceHandle)>,
+    values: Vec<semantic_vocabulary::ScalarTerm>,
+}
+
 /// The binder receipt authenticates the target; the retained occurrence
 /// authenticates where its author was allowed to select it.
 #[derive(Debug, Clone, Copy)]
@@ -3201,15 +3207,43 @@ impl<'t> Program<'t> {
             ));
         }
         self.direct_selection(id, target, selection, binding)?;
-        let binders = self.requirement_binders(id, requirement)?;
-        let value_arguments = self.static_value_arguments(
-            id,
-            &binders,
-            requirement.symbol,
-            application,
-            authored_arguments,
-            false,
-        )?;
+        let own_parameters = self.typed.state_signature_type_parameters(requirement);
+        let has_unbound_type_parameters = own_parameters.iter().any(|parameter| {
+            parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                && !self
+                    .scope
+                    .iter()
+                    .any(|(binder, _)| *binder == parameter.symbol)
+        });
+        let CallableParameterArguments {
+            types: supplied_types,
+            type_sources: supplied_type_sources,
+            values: value_arguments,
+        } = if has_unbound_type_parameters {
+            self.callable_parameter_arguments(
+                id,
+                target,
+                requirement,
+                application,
+                authored_arguments,
+                source,
+            )?
+        } else {
+            let binders = self.requirement_binders(id, requirement)?;
+            let value_arguments = self.static_value_arguments(
+                id,
+                &binders,
+                requirement.symbol,
+                application,
+                authored_arguments,
+                false,
+            )?;
+            CallableParameterArguments {
+                types: Vec::new(),
+                type_sources: Vec::new(),
+                values: value_arguments,
+            }
+        };
         let callee = if let Some((receiver, position, _)) = record.as_ref() {
             self.record_requirement(*receiver, *position, requirement, &value_arguments)?
         } else if let Some((supplier, required)) = evidence {
@@ -3236,7 +3270,18 @@ impl<'t> Program<'t> {
             .retained_static_machine_contract(target)
             .is_some()
         {
-            self.binder_requirement(target, requirement, &value_arguments)?
+            if supplied_types.is_empty() {
+                self.binder_requirement(target, requirement, &value_arguments)?
+            } else {
+                let next_source = self.extended_source_scope(supplied_type_sources);
+                let outer_source = std::mem::replace(&mut self.source_scope, next_source);
+                let enclosing = self.scope.len();
+                self.scope.extend(supplied_types);
+                let callee = self.binder_requirement(target, requirement, &value_arguments);
+                self.scope.truncate(enclosing);
+                self.source_scope = outer_source;
+                callee?
+            }
         } else {
             self.requirement(requirement, &value_arguments)?
         };
@@ -3260,6 +3305,107 @@ impl<'t> Program<'t> {
             *static_reach_binding = Some(position);
         }
         Ok(Some(call))
+    }
+
+    /// Read the explicit type and scalar arguments supplied to a call through a
+    /// generic callable parameter (`V::<u32>(a)`), keeping the callable's own
+    /// binders distinct from any enclosing declaration binders.
+    fn callable_parameter_arguments(
+        &mut self,
+        id: MachineId,
+        target: SymbolHandle,
+        requirement: &crate::source_state::signature::StateSignature,
+        application_handle: StaticMachineApplicationHandle,
+        authored_arguments: &[StaticMachineArgument],
+        source: SourceOrigin,
+    ) -> Checked<CallableParameterArguments> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::static_applications::StaticMachineBindingValue;
+        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        let parameters = self.typed.state_signature_type_parameters(requirement);
+        let table = &self.typed.expression_table;
+        if !application_handle.is_valid() {
+            return Err(crate::reject(
+                id,
+                source,
+                format!(
+                    "call to generic callable `{}` requires {} static argument(s)",
+                    self.typed.symbols.name(target),
+                    parameters.len(),
+                ),
+            ));
+        }
+        if !table.static_machine_application_is_valid(application_handle) {
+            return unserved("generic callable call with a stale application");
+        }
+        let application = table.static_machine_application(application_handle);
+        if !application.selected_machine_arguments.is_empty()
+            || !application.input_selections.is_empty()
+            || !application.lifetime_bindings.is_empty()
+            || application.conformance_selection.is_some()
+            || application.callable_contract_source.is_valid()
+        {
+            return unserved("generic callable call with a static application feature");
+        }
+        let arguments = table.static_machine_application_arguments(application_handle);
+        let bindings = table.static_machine_application_bindings(application_handle);
+        if !authored_arguments.is_empty() && authored_arguments != arguments {
+            return unserved(
+                "generic callable call whose static arguments differ from its application",
+            );
+        }
+        if arguments.len() != parameters.len() {
+            return Err(crate::reject(
+                id,
+                source,
+                format!(
+                    "call to generic callable `{}` requires {} static argument(s) and received {}",
+                    self.typed.symbols.name(target),
+                    parameters.len(),
+                    arguments.len(),
+                ),
+            ));
+        }
+        if bindings.len() != parameters.len()
+            || application.binding_declaration != requirement.symbol
+        {
+            return unserved("generic callable call lost its prepared static bindings");
+        }
+        let mut supplied_types = Vec::new();
+        let mut supplied_type_sources = Vec::new();
+        let mut value_arguments = Vec::new();
+        for parameter in parameters {
+            let mut matching = bindings
+                .iter()
+                .filter(|binding| binding.parameter == parameter.symbol);
+            let (Some(binding), None) = (matching.next(), matching.next()) else {
+                return unserved("generic callable call lost a declared binder");
+            };
+            match (&parameter.kind, &binding.value) {
+                (TypeParameterKind::Type, StaticMachineBindingValue::Type(reference)) => {
+                    let value_type = self.value_type(id, *reference)?;
+                    supplied_types.push((parameter.symbol, value_type));
+                    supplied_type_sources.push((parameter.symbol, *reference));
+                }
+                (
+                    TypeParameterKind::Const { type_reference }
+                    | TypeParameterKind::Value { type_reference },
+                    StaticMachineBindingValue::Const(reference),
+                ) => {
+                    let scalar_type = self.scalar_type(id, *type_reference)?;
+                    let value = self.bound_scalar_value(id, scalar_type, *reference, true)?;
+                    value_arguments.push(value);
+                }
+                _ => {
+                    return unserved("generic callable call with unsupported static parameter");
+                }
+            }
+        }
+        Ok(CallableParameterArguments {
+            types: supplied_types,
+            type_sources: supplied_type_sources,
+            values: value_arguments,
+        })
     }
 
     pub(super) fn call(

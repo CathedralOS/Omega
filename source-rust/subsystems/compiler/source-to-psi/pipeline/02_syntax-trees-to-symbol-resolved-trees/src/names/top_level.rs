@@ -1572,11 +1572,16 @@ pub(super) fn assign_callable_signature_symbols(
         parameter.symbol = next_child_of_kind(&mut children, tables.symbols, kind);
     }
 
-    let mut local_type_parameters = tables
-        .data_type_parameters
-        .span_or_empty(contract.type_parameters)
-        .to_vec();
-    local_type_parameters.extend_from_slice(inherited_type_parameters);
+    // A callable signature's own binders shadow same-spelled enclosing binders
+    // (`Visitor = machine<T>(item: T)` inside a declaration with outer `T`),
+    // while remaining at indices `0..contract.type_parameters.len()` for
+    // `resolve_type_parameter_kind_symbols`.
+    let mut local_type_parameters = super::scopes::declaration_type_scope(
+        tables
+            .data_type_parameters
+            .span_or_empty(contract.type_parameters),
+        inherited_type_parameters,
+    );
 
     for bound in &mut contract.conformance_bounds {
         bound.binder = local_type_parameters

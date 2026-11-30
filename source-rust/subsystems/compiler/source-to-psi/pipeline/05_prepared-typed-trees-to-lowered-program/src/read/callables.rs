@@ -35,18 +35,60 @@ impl<'t> Program<'t> {
         // A signature with its own proof parameters is a logical contract
         // only; no executable callable has that type. Read it as one. Any
         // executable use still reads it below and refuses the proof binder.
-        if typed
+        let parameters = typed
             .data_type_parameters
-            .span_or_empty(signature.type_parameters)
-            .iter()
-            .any(|parameter| {
-                matches!(
-                    parameter.kind,
-                    crate::source_state::data::TypeParameterKind::Proof { .. }
-                )
-            })
-        {
+            .span_or_empty(signature.type_parameters);
+        if parameters.iter().any(|parameter| {
+            matches!(
+                parameter.kind,
+                crate::source_state::data::TypeParameterKind::Proof { .. }
+            )
+        }) {
             self.theorem_contract(machine, signature)?;
+            return Ok(());
+        }
+        if !parameters.is_empty() {
+            // A generic callable alias (`Visitor = machine<T>(item: T) -> T`)
+            // introduces its own invocation binders distinct from any enclosing
+            // alias binders (`Visitor<T>`). Read its header logically so no
+            // type-parameter storage enters a closed compilation closure.
+            let next_ordinal = self
+                .scope
+                .iter()
+                .filter_map(|(_, ty)| self.logical_parameter(*ty).map(|rigid| rigid.0 + 1))
+                .max()
+                .unwrap_or(0);
+            let outer_scope = self.scope.clone();
+            let outer_source = self.source_scope.clone();
+            let outer_rigid = std::mem::replace(&mut self.rigid, true);
+            let outer_schema = std::mem::replace(&mut self.reading_schema, true);
+            let mut offset = 0u32;
+            for parameter in parameters {
+                if parameter.kind == crate::source_state::data::TypeParameterKind::Type {
+                    self.scope.push((
+                        parameter.symbol,
+                        ValueType::Rigid(terminal_check_tables::values::RigidType(
+                            next_ordinal + offset,
+                        )),
+                    ));
+                    offset += 1;
+                }
+            }
+            let mut source = (*self.source_scope).clone();
+            source
+                .rigid_parameters
+                .extend(parameters.iter().map(|parameter| parameter.symbol));
+            self.source_scope = std::sync::Arc::new(source);
+            let read = self.applied_requirement_signature(
+                machine,
+                signature,
+                super::machine::RequirementValues::Rigid,
+            );
+            self.reading_schema = outer_schema;
+            self.rigid = outer_rigid;
+            self.source_scope = outer_source;
+            self.scope = outer_scope;
+            read?;
             return Ok(());
         }
         self.declared_requirement_signature(machine, signature, &[])?;

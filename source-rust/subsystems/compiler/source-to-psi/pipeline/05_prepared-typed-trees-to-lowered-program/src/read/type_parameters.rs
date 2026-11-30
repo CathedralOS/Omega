@@ -18,7 +18,7 @@ pub(super) struct ParameterStorage {
     pub rigid: RigidType,
     pub declaration: SymbolHandle,
     pub storage: StructuralTypeId,
-    reference: TypeReferenceHandle,
+    pub reference: TypeReferenceHandle,
     multiplicity: terminal_psi::StructuralMultiplicity,
 }
 
@@ -102,6 +102,16 @@ impl Program<'_> {
         let parameter = parameters
             .iter()
             .find(|parameter| parameter.symbol == symbol)
+            .or_else(|| {
+                self.typed
+                    .prepared_callable_signatures()
+                    .find_map(|signature| {
+                        self.typed
+                            .state_signature_type_parameters(signature)
+                            .iter()
+                            .find(|parameter| parameter.symbol == symbol)
+                    })
+            })
             .ok_or_else(|| unavailable("type parameter has no binder in its declaring scope"))?;
         let mathematical_type = self.mathematical
             && matches!(parameter.kind, TypeParameterKind::Value { type_reference }

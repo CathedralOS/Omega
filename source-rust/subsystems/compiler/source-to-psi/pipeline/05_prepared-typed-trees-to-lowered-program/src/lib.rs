@@ -271,6 +271,16 @@ pub use terminal_check_tables::program::{
     SuppliedRequirement, Unpositioned, Unreachable,
 };
 
+/// A polymorphic callback supplied to a closed specialization, deferred to its
+/// own rigid witness form so type-parameter storage stays out of closed
+/// executable closures.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct CallbackWitness {
+    pub parameter: SymbolHandle,
+    pub application: crate::source_state::static_applications::StaticMachineApplicationHandle,
+    pub lexical_owner: SymbolHandle,
+}
+
 /// What the subset does not serve, named for the refusal. Closed: a new
 /// refusal names one of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1195,6 +1205,24 @@ fn witness_call(
     Ok(bodies)
 }
 
+/// Check a polymorphic callback supplied to a closed specialization in its own
+/// rigid witness form so full parametric contract refinement is verified by
+/// Stage 06 without introducing type-parameter storage into the closed closure.
+pub(crate) fn prepare_callback_witness<'source>(
+    typed: &'source TypedTrees,
+    witness: CallbackWitness,
+    purpose: source_provenance::DependencyScope,
+    captures: SharedReading,
+    publication: terminal_codec::TerminalPublication,
+) -> Checked<PreparedProgram<'source>> {
+    let first = MachineId::new(1).expect("1 is nonzero");
+    let mut program = read::Program::with_captures(typed, true, purpose, captures);
+    program.publication = publication;
+    program.polymorphic_callback_witness(witness)?;
+    let bodies = read_bodies(&mut program, first)?;
+    finish_reading(program, None, bodies, None, None, None, false)
+}
+
 /// A callable refines its requirement by making this call under the
 /// requirement's inputs and proving its normal completion afterward. Both
 /// ordinary and projected witnesses use the canonical call/return operations;
@@ -1767,6 +1795,7 @@ fn finish_reading_into<'source>(
         selected_calls: Vec::new(),
         prepared_applications,
         forwarded_calls,
+        callback_witnesses: program.callback_witnesses,
         pending_publication,
     })
 }
@@ -2537,6 +2566,7 @@ fn lower_program_with_parallel<'source>(
         selected_calls: Vec::new(),
         prepared_applications: Vec::new(),
         forwarded_calls,
+        callback_witnesses: Vec::new(),
         pending_publication: None,
         program: Elaboration {
             installation_bound_refinement: None,

@@ -57,7 +57,7 @@ pub(super) enum RequirementHeaderOrigin {
 }
 
 #[derive(Clone, Copy)]
-enum RequirementValues<'a> {
+pub(super) enum RequirementValues<'a> {
     Bound(&'a [semantic_vocabulary::ScalarTerm]),
     Rigid,
 }
@@ -1130,7 +1130,8 @@ impl<'t> Program<'t> {
         // its introducing template: expanding changing-type recursion has no
         // established finite body closure. Every stored parent is an earlier
         // machine, so this walk cannot itself follow a cycle.
-        let mut ancestor = Some(caller);
+        let has_caller = self.symbols.get(caller).is_some();
+        let mut ancestor = has_caller.then_some(caller);
         while let Some(current) = ancestor {
             if self.machine_symbol(current)? == symbol
                 && !self
@@ -1163,7 +1164,7 @@ impl<'t> Program<'t> {
         let read = self.read_machine(diagnostic, symbol, Reading::Applied(arguments.clone()));
         self.source_scope = outer;
         let id = read?;
-        self.register_application(id, arguments, Some(caller));
+        self.register_application(id, arguments, has_caller.then_some(caller));
         // The body is read under its own public input contract. Reading it
         // for effect inference does not let caller facts narrow that boundary.
         self.fixed_contracts
@@ -1506,7 +1507,17 @@ impl<'t> Program<'t> {
                         )
                     })?
                     .signature();
-                self.binder_requirement(parameter.symbol, signature, &[])?;
+                let has_own_type_parameters = self
+                    .typed
+                    .state_signature_type_parameters(signature)
+                    .iter()
+                    .any(|inner| {
+                        inner.kind == crate::source_state::data::TypeParameterKind::Type
+                            && !self.scope.iter().any(|(binder, _)| *binder == inner.symbol)
+                    });
+                if !has_own_type_parameters {
+                    self.binder_requirement(parameter.symbol, signature, &[])?;
+                }
             }
         }
         self.requirement_form(
@@ -3070,7 +3081,6 @@ impl<'t> Program<'t> {
         let mut binders = Vec::with_capacity(parameters.len());
         for parameter in parameters {
             if parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                && self.rigid
                 && self
                     .scope
                     .iter()
@@ -3814,7 +3824,7 @@ impl<'t> Program<'t> {
             .map(|(signature, _)| signature)
     }
 
-    fn applied_requirement_signature(
+    pub(super) fn applied_requirement_signature(
         &mut self,
         id: MachineId,
         requirement: &StateSignature,

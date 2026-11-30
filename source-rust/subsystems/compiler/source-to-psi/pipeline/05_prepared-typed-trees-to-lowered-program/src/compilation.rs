@@ -223,12 +223,14 @@ fn collect_callee_summaries(
 
 struct ReadClosure<'source> {
     captures: crate::SharedReading,
+    publication: terminal_codec::TerminalPublication,
     closure: terminal_check_tables::Checked<crate::Elaboration>,
     further: Vec<terminal_check_tables::Refusal>,
     arrivals: Vec<terminal_check_tables::Checked<crate::CallableArrivalWitness>>,
     source: crate::SourceCorrespondence,
     forms: Vec<GenericForms>,
     rows: Vec<WitnessRow<'source>>,
+    callback_witnesses: Vec<crate::CallbackWitness>,
     specializations: arena::IdTable<semantic_vocabulary::MachineId, Option<SymbolHandle>>,
     selection_witnesses: Vec<(usize, usize)>,
     callee_summaries: crate::CalleeSummaries,
@@ -263,12 +265,14 @@ impl<'source> PreparedClosure<'source> {
         };
         let ReadClosure {
             captures,
+            publication,
             closure,
             mut further,
             arrivals,
             mut source,
             forms,
             mut rows,
+            callback_witnesses,
             specializations,
             selection_witnesses,
             mut callee_summaries,
@@ -278,7 +282,7 @@ impl<'source> PreparedClosure<'source> {
         let (subjects, purpose) = &self.roots;
         // The declarations over data that contains itself are read apart from
         // the closure: they become one kernel signature and no operations.
-        let (mathematics_result, witnesses) = if worker_budget::current_workers() > 1 {
+        let (mathematics_result, mut witnesses) = if worker_budget::current_workers() > 1 {
             rayon::join(
                 || crate::mathematics::read(typed, &self.roots, captures.clone()),
                 || {
@@ -309,6 +313,42 @@ impl<'source> PreparedClosure<'source> {
                 ),
             )
         };
+        for witness in callback_witnesses {
+            let prepared = crate::prepare_callback_witness(
+                typed,
+                witness,
+                *purpose,
+                captures.clone(),
+                publication,
+            )
+            .and_then(|mut prepared| {
+                crate::declare::close_specializations(
+                    &forms,
+                    std::mem::take(&mut prepared.prepared_applications),
+                    &mut prepared.program,
+                )
+                .map_err(|(owner, reason)| {
+                    crate::refuse(
+                        owner,
+                        terminal_check_tables::Construct::Machine,
+                        crate::Unserved::Declaration(reason),
+                    )
+                })?;
+                prepared
+                    .finalize_check_form()
+                    .map(|prepared| (prepared.source, prepared.program))
+            });
+            match prepared {
+                Ok((witness_source, program)) => {
+                    source.forms.push(Some(witness_source));
+                    witnesses.push(Ok(program));
+                }
+                Err(refusal) => {
+                    source.forms.push(None);
+                    witnesses.push(Err(refusal));
+                }
+            }
+        }
         let mut mathematics: terminal_check_tables::mathematics::MathematicalSignature =
             match mathematics_result {
                 Ok(mathematics) => mathematics,
@@ -433,24 +473,31 @@ pub(crate) fn prepare_closure<'source>(
     // verdict, the rest beside it (`PreparedCompilation::further`).
     let mut further = Vec::new();
     let mut callee_summaries = crate::CalleeSummaries::default();
-    let (mut closure, primary_source, signatures, prepared_applications, pending_publication) =
-        match elaborated_primary {
-            Ok(prepared) => {
-                collect_callee_summaries(&prepared, &mut callee_summaries, true);
-                (
-                    Ok(prepared.program),
-                    Some(prepared.source),
-                    prepared.selected_calls,
-                    prepared.prepared_applications,
-                    prepared.pending_publication,
-                )
-            }
-            Err(mut refused) => {
-                let first = refused.remove(0);
-                further = refused;
-                (Err(first), None, Vec::new(), Vec::new(), None)
-            }
-        };
+    let (
+        mut closure,
+        primary_source,
+        signatures,
+        prepared_applications,
+        callback_witnesses,
+        pending_publication,
+    ) = match elaborated_primary {
+        Ok(prepared) => {
+            collect_callee_summaries(&prepared, &mut callee_summaries, true);
+            (
+                Ok(prepared.program),
+                Some(prepared.source),
+                prepared.selected_calls,
+                prepared.prepared_applications,
+                prepared.callback_witnesses,
+                prepared.pending_publication,
+            )
+        }
+        Err(mut refused) => {
+            let first = refused.remove(0);
+            further = refused;
+            (Err(first), None, Vec::new(), Vec::new(), Vec::new(), None)
+        }
+    };
     let mut source = crate::SourceCorrespondence {
         entries: compilation.entries.to_vec(),
         forms: vec![primary_source],
@@ -661,12 +708,14 @@ pub(crate) fn prepare_closure<'source>(
         roots,
         reading: ClosureReading::Read(Box::new(ReadClosure {
             captures,
+            publication,
             closure,
             further,
             arrivals,
             source,
             forms,
             rows,
+            callback_witnesses,
             specializations,
             selection_witnesses,
             callee_summaries,
