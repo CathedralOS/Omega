@@ -440,6 +440,31 @@ pub(crate) fn publish(
             })? = reach.clone();
         }
     }
+    // Identify the selected StaticInterruptWork machine for each
+    // X86StaticInterruptScope::run boundary so its checked reach propagates
+    // through the installer without adding InterruptControl when Work stays masked.
+    let install_work: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> = elaboration
+        .module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .filter_map(|boundary| {
+            let decl = boundary.declaration.as_ref()?;
+            if decl.execution.static_interrupt_operation()
+                != Some(language_core::static_interrupts::StaticInterruptOperation::Install)
+            {
+                return None;
+            }
+            let work_arg = decl.method_arguments.get(2)?;
+            let work_machine = elaboration
+                .module
+                .machines
+                .iter()
+                .find(|m| work_arg.checked_body(&elaboration.module, m.id).is_some())?;
+            let work_pos = position(work_machine.id).ok()?;
+            Some((boundary.id, work_pos))
+        })
+        .collect();
     loop {
         let mut changed = false;
         for machine in &elaboration.module.machines {
@@ -482,6 +507,12 @@ pub(crate) fn publish(
                         )
                     })?;
                 union(&mut contributed, &boundary.published_service_ceiling);
+                if let Some(&(_, work_pos)) =
+                    install_work.iter().find(|(id, _)| *id == call.boundary)
+                    && let Some(work_row) = published.get(work_pos)
+                {
+                    union(&mut contributed, work_row);
+                }
             }
             let row = published
                 .get_mut(caller)
@@ -492,6 +523,33 @@ pub(crate) fn publish(
         }
         if !changed {
             break;
+        }
+    }
+    for &(boundary_id, work_pos) in &install_work {
+        if let Some(work_row) = published.get(work_pos) {
+            if let Some(boundary) = elaboration
+                .module
+                .interfaces
+                .boundary_machines
+                .iter_mut()
+                .find(|row| row.id == boundary_id)
+            {
+                union(&mut boundary.published_service_ceiling, work_row);
+                if !boundary.service_reach_is_installation_bound {
+                    union(&mut boundary.fixed_service_reach, work_row);
+                }
+            }
+            if let Some(slot) = elaboration
+                .module
+                .execution
+                .callables
+                .boundary_envelopes
+                .iter_mut()
+                .flatten()
+                .find(|row| row.boundary == boundary_id)
+            {
+                union(&mut slot.envelope.service_reach, work_row);
+            }
         }
     }
     for machine in &mut elaboration.module.machines {
