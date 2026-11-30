@@ -49,11 +49,11 @@
 5 source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_lowering/unit/scalar_definitions.rs
 2 source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_lowering/unit/structural_scalar.rs
 6 source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_lowering/unit/write_only_primitive_store.rs
-4 source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/instruction_selection/selection/byte_view_homes.rs
-2 source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/instruction_selection/selection/foreign_scalar_backings.rs
-1 source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/instruction_selection/selection/inputs/storage_origin_input.rs
+4 source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/instruction_selection/selection/bytes/byte_view_homes.rs
+1 source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/instruction_selection/selection/inputs/storage/storage_origin_input.rs
 1 source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/instruction_selection/selection/scalar_graph/mod.rs
-1 source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/instruction_selection/selection/value_transport.rs
+2 source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/instruction_selection/selection/transport/foreign_scalar_backings.rs
+1 source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/instruction_selection/selection/transport/value_transport.rs
 2 source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit-semantics/src/current_ownership/call_accesses.rs
 4 source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit-semantics/src/current_ownership/storage_regions.rs
 1 source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit-semantics/src/descriptor_results.rs

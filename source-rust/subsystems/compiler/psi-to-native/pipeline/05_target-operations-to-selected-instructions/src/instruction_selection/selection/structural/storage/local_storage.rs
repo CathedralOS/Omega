@@ -1,0 +1,235 @@
+use super::super::{Builder, PlaceId, SelectedMemoryAccessRole, VirtualRegisterId, memory};
+use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use selected_instructions::{FrameStorageSlotId, LocalStorageSlotId};
+
+/// Reserve the operation's one `Boundary` local slot and return a pointer
+/// to it. `duplicate` is the refusal when the slot is empty or already
+/// reserved by this operation.
+pub(crate) fn boundary_scratch(
+    builder: &mut Builder<'_>,
+    row: &legalized_operations::LegalizedScalarInstruction,
+    anchor: PlaceId,
+    byte_size: u32,
+    alignment: u16,
+    duplicate: &'static str,
+) -> Result<(LocalStorageSlotId, VirtualRegisterId), SelectedInstructionError> {
+    let slot = LocalStorageSlotId::Boundary {
+        operation: row.operation,
+    };
+    if byte_size == 0
+        || builder
+            .transport
+            .local_slots
+            .iter()
+            .any(|item| item.id == slot)
+    {
+        return Err(SelectedInstructionError::custody_because(duplicate));
+    }
+    builder
+        .transport
+        .local_slots
+        .push(selected_instructions::SelectedLocalStorageSlot {
+            id: slot,
+            byte_size,
+            alignment,
+        });
+    let pointer = transport_register(builder, anchor, 0)?;
+    memory(
+        builder,
+        row,
+        anchor,
+        0,
+        byte_size,
+        SelectedMemoryAccessRole::AddressLocal { slot },
+    )?;
+    builder.emit_frame_address(FrameStorageSlotId::Local(slot), pointer, provenance(row))?;
+    Ok((slot, pointer))
+}
+
+fn storage_origin_place(
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    slot: LocalStorageSlotId,
+) -> Option<PlaceId> {
+    let argument_index = match (slot, row.invocation_site()) {
+        (
+            LocalStorageSlotId::StructuralCallArgument {
+                operation,
+                argument_index,
+            },
+            semantic_vocabulary::InvocationSite::Operation(site),
+        ) if operation == site => argument_index,
+        (
+            LocalStorageSlotId::InvocationArgument {
+                edge,
+                argument_index,
+            },
+            semantic_vocabulary::InvocationSite::InvokeNoNormal(site),
+        ) if edge == site => argument_index,
+        (
+            LocalStorageSlotId::StructuralCallArgument { .. }
+            | LocalStorageSlotId::InvocationArgument { .. },
+            _,
+        ) => return None,
+        _ => return slot.structural_place(),
+    };
+    row.invocation_argument_place(usize::try_from(argument_index).ok()?)
+}
+
+pub(crate) struct PresentedDescriptor {
+    pub address: VirtualRegisterId,
+    pub words: Option<[VirtualRegisterId; 2]>,
+}
+
+pub(crate) fn descriptor(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    slot: LocalStorageSlotId,
+    first_word: VirtualRegisterId,
+    second_word: VirtualRegisterId,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    builder
+        .transport
+        .local_slots
+        .push(selected_instructions::SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 16,
+            alignment: 8,
+        });
+    store(builder, row, slot, 0, first_word)?;
+    store(builder, row, slot, 8, second_word)?;
+    address(builder, row, slot, 0, 16, false)
+}
+
+pub(crate) fn fixed_array_argument(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: PlaceId,
+    argument_index: u32,
+    backing: VirtualRegisterId,
+    length: u64,
+    descriptor_byte_size: u32,
+) -> Result<PresentedDescriptor, SelectedInstructionError> {
+    if !matches!(descriptor_byte_size, 8 | 16) {
+        return Err(SelectedInstructionError::custody());
+    }
+    let slot = crate::instruction_selection::selection::construction::scalar_graph::call_arguments::argument_slot(
+        row,
+        argument_index,
+    )?;
+    if descriptor_byte_size == 16 {
+        let count = transport_register(builder, place, 8)?;
+        builder.emit_materialize_i64(
+            semantic_vocabulary::IntegerValue::Unsigned(u128::from(length)),
+            count,
+            provenance(row),
+        )?;
+        return Ok(PresentedDescriptor {
+            address: descriptor(builder, row, slot, backing, count)?,
+            words: Some([backing, count]),
+        });
+    }
+    builder
+        .transport
+        .local_slots
+        .push(selected_instructions::SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: descriptor_byte_size,
+            alignment: 8,
+        });
+    store(builder, row, slot, 0, backing)?;
+    Ok(PresentedDescriptor {
+        address: address(builder, row, slot, 0, descriptor_byte_size, false)?,
+        words: None,
+    })
+}
+
+pub(crate) fn byte_field_argument(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: PlaceId,
+    argument_index: u32,
+    field: VirtualRegisterId,
+    field_offset: u32,
+    indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
+) -> Result<PresentedDescriptor, SelectedInstructionError> {
+    let slot = crate::instruction_selection::selection::construction::scalar_graph::call_arguments::argument_slot(
+        row,
+        argument_index,
+    )?;
+    let length = transport_register(builder, place, field_offset)?;
+    super::super::runtime_address::footprint(
+        builder,
+        row,
+        place,
+        field_offset,
+        8,
+        indices,
+        super::super::runtime_address::Written::None,
+    )?;
+    builder.emit_load64(0, field, length, provenance(row))?;
+    let data = transport_register(
+        builder,
+        place,
+        field_offset.checked_add(8).ok_or_else(|| invalid())?,
+    )?;
+    builder.emit_address_offset(8, field, data, provenance(row))?;
+    Ok(PresentedDescriptor {
+        address: descriptor(builder, row, slot, data, length)?,
+        words: Some([data, length]),
+    })
+}
+
+pub(crate) fn store(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    slot: LocalStorageSlotId,
+    offset: u32,
+    value: VirtualRegisterId,
+) -> Result<(), SelectedInstructionError> {
+    memory(
+        builder,
+        row,
+        storage_origin_place(row, slot).ok_or_else(|| invalid())?,
+        offset,
+        8,
+        SelectedMemoryAccessRole::WriteLocal { slot },
+    )?;
+    builder.emit_store64(
+        FrameStorageSlotId::Local(slot),
+        offset,
+        value,
+        provenance(row),
+    )
+}
+
+pub(crate) fn address(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    slot: LocalStorageSlotId,
+    offset: u32,
+    byte_count: u32,
+    settles_work: bool,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let register = transport_register(
+        builder,
+        storage_origin_place(row, slot).ok_or_else(|| invalid())?,
+        offset,
+    )?;
+    memory(
+        builder,
+        row,
+        storage_origin_place(row, slot).ok_or_else(|| invalid())?,
+        offset,
+        byte_count,
+        SelectedMemoryAccessRole::AddressLocal { slot },
+    )?;
+    let mut provenance = provenance(row);
+    if settles_work {
+        provenance.work = row.invocation_work().to_vec();
+    }
+    builder.emit_frame_address(FrameStorageSlotId::Local(slot), register, provenance)?;
+    Ok(register)
+}

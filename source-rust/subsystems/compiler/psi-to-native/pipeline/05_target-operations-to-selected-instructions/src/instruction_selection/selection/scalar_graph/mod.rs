@@ -67,7 +67,7 @@ impl ValueSequence<'_, '_> {
         )
     }
 
-    pub(super) fn word_binary(
+    pub(in crate::instruction_selection::selection::scalar_graph) fn word_binary(
         &mut self,
         kind: SelectedInstructionKind,
         left: VirtualRegisterId,
@@ -81,7 +81,7 @@ impl ValueSequence<'_, '_> {
         Ok(output)
     }
 
-    pub(super) fn constant(
+    pub(in crate::instruction_selection::selection::scalar_graph) fn constant(
         &mut self,
         bits: u64,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
@@ -126,32 +126,25 @@ impl ValueSequence<'_, '_> {
     }
 }
 
-pub(crate) mod accessor_scalar_access;
-pub(crate) mod aggregate_argument;
-pub(crate) mod aggregate_memory;
-pub(crate) mod aggregate_return;
-pub(crate) mod atomic_access;
-pub(crate) mod boolean_value;
-pub(crate) mod byte_input;
-pub(crate) mod byte_output;
-pub(crate) mod call_arguments;
-pub(crate) mod cleanup_call;
-pub(crate) mod control;
-pub(crate) mod float_result_policy;
-pub(crate) mod ieee_comparison;
-pub(crate) mod ieee_float_arithmetic;
-pub(crate) mod integer_arithmetic;
-pub(crate) mod integer_conversion;
-pub(crate) mod no_normal;
-pub(crate) mod normalized_foreign;
-pub(crate) mod operation_control;
-pub(crate) mod process_exit;
-pub(crate) mod register_access;
-pub(crate) mod scalar_call;
-pub(crate) mod scalar_stack;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_structural as structural;
-pub(crate) mod structural_case;
-pub(crate) mod unit_call;
+pub(crate) mod aggregates;
+pub(crate) mod arithmetic;
+pub(crate) mod calls;
+pub(crate) mod control_flow;
+pub(crate) mod memory;
+
+pub(crate) use crate::instruction_selection::selection::structural;
+pub(crate) use aggregates::{aggregate_argument, aggregate_memory, aggregate_return, scalar_stack};
+pub(crate) use arithmetic::{
+    boolean_value, float_result_policy, ieee_comparison, ieee_float_arithmetic, integer_arithmetic,
+    integer_conversion,
+};
+pub(crate) use calls::{call_arguments, cleanup_call, normalized_foreign, scalar_call, unit_call};
+pub(crate) use control_flow::{
+    control, no_normal, operation_control, process_exit, structural_case,
+};
+pub(crate) use memory::{
+    accessor_scalar_access, atomic_access, byte_input, byte_output, register_access,
+};
 
 pub(crate) fn block_containing_operation(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
