@@ -1740,6 +1740,7 @@ pub(crate) fn check<'a>(
         if !parallel_groups.is_empty() {
             use rayon::prelude::*;
             let record_counterexamples = counterexamples.is_some();
+            let want_diagnose = decided.is_some();
             let context = machine.context;
             let graph = machine.graph;
             let id = machine.id;
@@ -1771,6 +1772,7 @@ pub(crate) fn check<'a>(
                                     slot,
                                     &mut local_activity,
                                     record_counterexamples.then_some(&mut local_ce),
+                                    want_diagnose && !can_weaken,
                                 )
                                 .map(Discharged::Certificate),
                                 Err(refused) => Err(refused.clone()),
@@ -1912,6 +1914,7 @@ pub(crate) fn check<'a>(
                         slot,
                         activity,
                         counterexamples.as_deref_mut(),
+                        decided.is_some(),
                     )
                     .map(Discharged::Certificate)
                 };

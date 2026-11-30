@@ -140,19 +140,22 @@ pub(crate) fn infer(
         while !pending.is_empty() {
             // Collect a maximal independent wave: no machine in `wave` has a
             // callee in `wave` or an earlier unscheduled callee in `next`.
+            // At most one `indirect` machine may start a wave (so it sees all
+            // earlier summaries); non-`indirect` unblocked machines after it
+            // are independent of it and can share the same wave.
             let mut wave = Vec::new();
             let mut next = Vec::new();
             let mut blocked = arena::IdSet::new();
-            let mut stop_wave = false;
+            let mut wave_has_indirect = false;
             for id in pending {
-                if !stop_wave
-                    && !blocked.contains(id)
-                    && (!indirect.contains(id) || wave.is_empty())
+                let is_indirect = indirect.contains(id);
+                if !blocked.contains(id)
+                    && (!is_indirect || (wave.is_empty() && !wave_has_indirect))
                 {
                     wave.push(id);
                     mark_callers(scope, id, &mut blocked);
-                    if indirect.contains(id) {
-                        stop_wave = true;
+                    if is_indirect {
+                        wave_has_indirect = true;
                     }
                 } else {
                     next.push(id);
@@ -173,9 +176,20 @@ pub(crate) fn infer(
             let evaluated: Vec<_> = if wave.len() >= 2 && activity.has_constant_search_budget() {
                 let scope_ref: &crate::ReplayScope<'_> = scope;
                 let unreached_ref: &crate::Unreached = unreached;
-                wave.into_par_iter()
+                let tables = &scope_ref.source().tables.machines;
+                // Schedule larger machines first (LPT) so dominant bodies start
+                // immediately on workers, then restore wave order before
+                // recording continuations and publishing proposals.
+                let mut jobs: Vec<(usize, MachineId)> = wave.into_iter().enumerate().collect();
+                jobs.sort_unstable_by(|&(a_ord, a_id), &(b_ord, b_id)| {
+                    let a_len = tables.get(a_id).map_or(0, |t| t.obligations.len());
+                    let b_len = tables.get(b_id).map_or(0, |t| t.obligations.len());
+                    (b_len, a_ord).cmp(&(a_len, b_ord))
+                });
+                let mut done: Vec<_> = jobs
+                    .into_par_iter()
                     .with_max_len(1)
-                    .map(|id| {
+                    .map(|(ord, id)| {
                         let mut beyond = false;
                         let mut local_activity = activity.continuation();
                         let proposal = summarize(
@@ -187,6 +201,12 @@ pub(crate) fn infer(
                             &mut beyond,
                             &mut local_activity,
                         );
+                        (ord, id, beyond, proposal, local_activity)
+                    })
+                    .collect();
+                done.sort_unstable_by_key(|(ord, ..)| *ord);
+                done.into_iter()
+                    .map(|(_, id, beyond, proposal, local_activity)| {
                         (id, beyond, proposal, local_activity)
                     })
                     .collect()
