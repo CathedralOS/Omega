@@ -53,14 +53,22 @@ fn resolve_provider_grants<'grant>(
         else {
             continue;
         };
-        let key = (declaration.as_str(), application.as_deref().unwrap_or(""));
-        let first = selected_rows.partition_point(|(_, plan)| application_key(plan) < key);
-        let last = selected_rows.partition_point(|(_, plan)| application_key(plan) <= key);
-        let [(index, plan)] = &selected_rows[first..last] else {
+        let lookup = |key: (&str, &str)| {
+            let first = selected_rows.partition_point(|(_, plan)| application_key(plan) < key);
+            let last = selected_rows.partition_point(|(_, plan)| application_key(plan) <= key);
+            &selected_rows[first..last]
+        };
+        let mut matches = lookup((declaration.as_str(), application.as_deref().unwrap_or("")));
+        if matches.is_empty()
+            && let Some(app) = application.as_deref()
+        {
+            matches = lookup((app, app));
+        }
+        let [(index, plan)] = matches else {
             return Err(Diagnostic::error(format!(
                 "root grant `{}` has {} selected plans for its exact provider declaration and application",
                 authored.selector,
-                last - first,
+                matches.len(),
             )));
         };
         if plan.provider_type_package_identity != authored.subject_package {

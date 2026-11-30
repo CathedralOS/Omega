@@ -586,11 +586,33 @@ impl PolicySource<'_> {
                 }
             }
             ExpressionNode::Call(call) => {
+                let source = self.typed();
+                let is_identity = source
+                    .symbols
+                    .fixed_core_declaration_for_symbol(call.target_symbol)
+                    == Some(symbols::FixedCoreDeclaration::Identity);
+                let has_nonempty_application =
+                    if call.authored_machine_application.is_valid() && !is_identity {
+                        let application = source
+                            .expression_table
+                            .static_machine_application(call.authored_machine_application);
+                        !application.arguments.is_empty()
+                            || !application.selected_machine_arguments.is_empty()
+                            || !application.input_selections.is_empty()
+                            || !application.bindings.is_empty()
+                            || !application.lifetime_bindings.is_empty()
+                            || application.conformance_selection.is_some()
+                            || application.callable_contract_source.is_valid()
+                            || application.source_record_receiver.is_some()
+                            || !application.forwarded_machine_binders.is_empty()
+                    } else {
+                        false
+                    };
                 if call.runtime_call.is_some()
-                    || call.authored_machine_application.is_valid()
+                    || has_nonempty_application
                     || call.static_machine_parameter.is_valid()
                     || call.static_requirement_dispatch.is_some()
-                    || !call.machine_arguments.is_empty()
+                    || (!call.machine_arguments.is_empty() && !is_identity)
                     || !call.evidence_arguments.is_empty()
                     || call.quotient_operation.is_some()
                     || call.private_layout_operation.is_some()
@@ -604,12 +626,37 @@ impl PolicySource<'_> {
                         "the complete static, evidence or builtin arguments of this contract call",
                     ));
                 }
-                let source = self.typed();
+                let mut static_arguments = Vec::new();
                 let target = if let Some(function) = source
                     .symbols
                     .builtin_function_for_symbol(call.target_symbol)
                 {
                     PackageReviewContractCallTarget::BuiltinFunction(function)
+                } else if is_identity {
+                    let [argument] = call.machine_arguments.as_ref() else {
+                        return Err(unavailable(
+                            "the complete static, evidence or builtin arguments of this contract call",
+                        ));
+                    };
+                    if call.arguments.len() != 2
+                        || !argument.type_reference.is_valid()
+                        || argument.const_literal.is_some()
+                        || argument.evidence_projection.is_some()
+                        || argument.authored_machine_application.is_valid()
+                        || argument.application.is_some()
+                    {
+                        return Err(unavailable(
+                            "the complete static, evidence or builtin arguments of this contract call",
+                        ));
+                    }
+                    static_arguments.push(
+                        review_evidence::record::PackageReviewContractStaticArgument::Type(
+                            self.declared_type(scope.owner, argument.type_reference)?,
+                        ),
+                    );
+                    PackageReviewContractCallTarget::ProofView {
+                        name: String::from("Identity"),
+                    }
                 } else {
                     let binding = call
                         .authored_call_binding
@@ -638,6 +685,18 @@ impl PolicySource<'_> {
                                         )
                                 })
                         }
+                        symbols::SymbolKind::State => {
+                            let parent = source.symbols.get(binding.selected).parent;
+                            source.machine(parent).is_some_and(|machine| {
+                                machine.is_public
+                                    && machine.type_parameters.is_empty()
+                                    && source
+                                        .machine_states
+                                        .span(machine.states)
+                                        .and_then(|states| states.as_array())
+                                        .is_some_and(|[state]| state.symbol == binding.selected)
+                            })
+                        }
                         _ => source.machine(binding.selected).is_some_and(|machine| {
                             machine.is_public && machine.type_parameters.is_empty()
                         }),
@@ -664,7 +723,7 @@ impl PolicySource<'_> {
                 Expression::Call {
                     receiver,
                     target,
-                    static_arguments: Vec::new(),
+                    static_arguments,
                     evidence_arguments: Vec::new(),
                     arguments,
                 }

@@ -630,3 +630,404 @@ fn a_resident_view_requires_a_qualified_index_of_its_value_type() {
         assert!(report.contains(expected), "{report}");
     }
 }
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+fn host_alloc_and_exit_bindings() -> (&'static str, &'static str, &'static str) {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    {
+        (
+            "linux_x86_64",
+            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned {
+                object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.2.5"
+            } }"#,
+            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned {
+                object: "libc.so.6", symbol: "exit", version: "GLIBC_2.2.5"
+            } }"#,
+        )
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        (
+            "macos_arm64",
+            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol {
+                install_name: "libSystem.B.dylib", symbol: "_calloc"
+            } }"#,
+            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol {
+                install_name: "libSystem.B.dylib", symbol: "_exit"
+            } }"#,
+        )
+    }
+}
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+const SHARED_POLICY_LIFECYCLE_PREAMBLE: &str = r#"use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/content.omg as content;
+use {omega}/language/core/nat.omg as nat;
+use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/run.omg as run;
+
+data TestMemory {}
+public data Word { prefix: u64; value: u64; suffix: u64; }
+public data WordStorage = |layout|::LayoutStorage<Word, WordLayout>;
+public domain Word::Placed access WordAccess;
+public domain Word::Other access WordAccess;
+public data WordPlacement = Word in Word::Placed;
+
+public WordLayout satisfies |layout|::FixedLayout<Word> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none crashes none terminates {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
+        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 16 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 3, size_fixed: 24, size_is_dynamic: false, align: 8 }
+    }
+}
+
+public WordAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Word::value),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Word::suffix),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
+    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile {
+        let services: [u64; 32];
+        let mutable regions: [|layout|::ResourceRegion; 32];
+        regions[0] = |layout|::ResourceRegion {
+            range: |layout|::RelativeRange { offset: 0, length: storage.length },
+            peer: |layout|::PeerWritability::Exclusive,
+            stable: |layout|::StableCapability::ReadWrite,
+            external: |layout|::ExternalCapability::None,
+            atomic: |layout|::AtomicCapability::None,
+            reach: |layout|::BoundaryReach { services: services, service_count: 0 },
+        };
+        |layout|::ResourceProfile { regions: regions, region_count: 1 }
+    }
+}
+
+boundary trait NativeAllocation {
+    machine allocate(count: u64, width: u64) -> address reaches none crashes none;
+}
+TestRoots satisfies |extent|::ExtentRootProvider {
+    machine grant(root: |extent|::Extent) -> |extent|::Extent
+    reaches none
+    ensures |extent|::no_wrap(result.base, result.length)
+    crashes Trap
+    {
+        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
+            true -> ok(root),
+            false -> reject_wrap(root)
+        }
+        machine ok(root: |extent|::Extent) -> |extent|::Extent
+        requires root.length <= 1048576, root.base <= 18446744073708503039
+        ensures |extent|::no_wrap(result.base, result.length)
+        { root }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent { crash Trap; }
+    }
+}
+TestVacant satisfies |extent|::VacantContentTransfer {
+    machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
+        ensures result in |extent|::Extent::Granted,
+            |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+                |extent|::Granted::content(old(@storage)),
+                |extent|::Granted::content(@result)
+            )
+    { storage as - |extent|::Extent::Granted }
+}
+"#;
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn shared_policy_resident_views_agree_natively_and_in_psi_and_refuse_wrong_domain_or_missing_custody()
+ {
+    let (target, alloc_binding, exit_binding) = host_alloc_and_exit_bindings();
+    let build = format!(
+        r#"use main.omg as app;
+use {{omega}}/language/core/external_binding.omg as binding;
+use {{omega}}/language/core/extent.omg as extent;
+use {{omega}}/language/core/process_exit.omg as process;
+use {{omega}}/language/core/layout.omg as layout;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "resident_view_domains" }};
+    Build::accept_boundary::<|app|::MemorySupply>(builder);
+    Build::accept_boundary::<|layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder);
+    Build::accept_boundary::<|app|::TestRoots>(builder);
+    Build::accept_boundary::<|app|::TestVacant>(builder);
+    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, {target});
+    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, {target});
+    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, {target});
+    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, {target});
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, {target}, {alloc_binding});
+    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, {target}, {exit_binding});
+}}"#
+    );
+    let main_body = r#"
+const CAPACITY: u64 = 64;
+machine main() crashes Trap crashes Abort {
+    let address: address = NativeAllocation::allocate(1, CAPACITY);
+    transition address != 0 { true -> allocated(address), false -> bad() }
+    machine allocated(address: address) requires address != 0 {
+        let granted: |extent|::Extent in |extent|::Extent::Granted =
+            |extent|::ExtentRootProvider::grant(|extent|::Extent { base: address, length: CAPACITY })
+                as + |extent|::Extent::Granted;
+        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |extent|::VacantContentTransfer::transfer(granted)
+                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
+        transition vacant.length == CAPACITY { true -> exercise(vacant), false -> bad() }
+    }
+    machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY {
+        transition |access|::initialize_owned::<WordPlacement, Word>(vacant, Word { prefix: 101, value: 17, suffix: 103 }) {
+            |layout|::AccessOutcome::Ready { view } -> mutate_and_extract(view),
+            |layout|::AccessOutcome::Rejected { returned, reason } -> bad()
+        }
+    }
+    machine mutate_and_extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>) {
+        let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
+        let view: @mutable WordStorage in Word::Placed =
+            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
+        let before: u64 = view.value;
+        view.value = 29u64;
+        let released: |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, Word> =
+            |access|::move_out_owned::<WordPlacement, Word>(retained);
+        transition before == 17 && released.custody.value == 29 && released.custody.prefix == 101 && released.custody.suffix == 103 {
+            true -> done(released.source),
+            false -> bad()
+        }
+    }
+    machine done(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) { |process|::ProcessExit::exit_process(0); }
+    machine bad() { crash Trap; }
+}
+"#;
+    let source = format!("{SHARED_POLICY_LIFECYCLE_PREAMBLE}\n{main_body}");
+    let directory = project::stage(
+        "resident-view-shared-policy",
+        &[("build.omg", &build), ("main.omg", &source)],
+    );
+    let inputs = [
+        "--target",
+        target,
+        "--build-input",
+        "build.omg",
+        "--build-input",
+        "main.omg",
+        "build.omg",
+    ];
+    let interpreted = project::omega(directory.path(), &[&["run"][..], &inputs].concat());
+    assert_eq!(interpreted.status.code(), Some(0), "{interpreted:?}");
+    let native = project::build_and_run(directory.path(), &inputs);
+    assert_eq!(native.status.code(), Some(0), "{native:?}");
+
+    // Negative twins: wrong domain sharing the same WordAccess policy, and missing custody.
+    let wrong_domain_view = source
+        .replace(
+            "let view: @mutable WordStorage in Word::Placed =",
+            "let view: @mutable WordStorage in Word::Other =",
+        )
+        .replace(
+            "view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>",
+            "view_resident_mut::<WordPlacement, Word, WordStorage in Word::Other>",
+        );
+    let wrong_domain_extract = source.replace(
+        "move_out_owned::<WordPlacement, Word>(retained)",
+        "move_out_owned::<Word in Word::Other, Word>(retained)",
+    );
+    let missing_resident_custody = source.replace(
+        "let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;\n        let view: @mutable WordStorage in Word::Placed =\n            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);",
+        "let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;\n        let mutable bare_grant: |extent|::Extent in |extent|::Extent::Granted = retained as = |extent|::Extent::Granted - |extent|::Extent::Resident<WordPlacement, Word>;\n        let view: @mutable WordStorage in Word::Placed =\n            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable bare_grant);",
+    );
+    let missing_granted_custody = format!(
+        "{DOMAINS}\nmachine carry(input: @mutable |extent|::Extent in |extent|::Extent::Resident<WordPlacement, Word>) -> @mutable Word in Word::Placed {{\n    |access|::view_resident_mut::<WordPlacement, Word, Word in Word::Placed>(input)\n}}\nmachine main() {{}}"
+    );
+    for (name, bad_source, expected) in [
+        (
+            "wrong domain on resident view",
+            wrong_domain_view,
+            "Word::Other",
+        ),
+        (
+            "wrong domain on resident extraction",
+            wrong_domain_extract,
+            "Word::Other",
+        ),
+        (
+            "missing resident custody on view",
+            missing_resident_custody,
+            "Resident",
+        ),
+    ] {
+        let bad_dir = project::stage(
+            "resident-view-shared-policy-neg",
+            &[("build.omg", &build), ("main.omg", &bad_source)],
+        );
+        let output = project::omega(bad_dir.path(), &[&["run"][..], &inputs].concat());
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!output.status.success(), "{name} should fail:\n{report}");
+        assert!(
+            report.contains(expected),
+            "{name} expected `{expected}`:\n{report}"
+        );
+    }
+    let (output, report) = program::invoke(
+        &missing_granted_custody,
+        &["psi", "inspect", "--machine", "carry"],
+    );
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("Extent::Granted"), "{report}");
+}
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn shared_policy_run_transfers_agree_natively_and_in_psi_and_refuse_wrong_domain_or_missing_custody()
+ {
+    let (target, alloc_binding, exit_binding) = host_alloc_and_exit_bindings();
+    let build = format!(
+        r#"use main.omg as app;
+use {{omega}}/language/core/external_binding.omg as binding;
+use {{omega}}/language/core/extent.omg as extent;
+use {{omega}}/language/core/process_exit.omg as process;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "run_transfer_domains" }};
+    Build::accept_boundary::<|app|::TestRoots>(builder);
+    Build::accept_boundary::<|app|::TestVacant>(builder);
+    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, {target});
+    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, {target});
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, {target}, {alloc_binding});
+    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, {target}, {exit_binding});
+}}"#
+    );
+    let main_body = r#"
+const CAPACITY: u64 = 64;
+data PlacedCells = |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>;
+
+machine forward_placed(cells: PlacedCells) -> PlacedCells
+ensures result.count == cells.count, result.storage.base == cells.storage.base, result.storage.length == cells.storage.length {
+    cells
+}
+
+machine main() crashes Trap crashes Abort {
+    let address: address = NativeAllocation::allocate(1, CAPACITY);
+    transition address != 0 { true -> allocated(address), false -> bad() }
+    machine allocated(address: address) requires address != 0 {
+        let granted: |extent|::Extent in |extent|::Extent::Granted =
+            |extent|::ExtentRootProvider::grant(|extent|::Extent { base: address, length: CAPACITY })
+                as + |extent|::Extent::Granted;
+        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |extent|::VacantContentTransfer::transfer(granted)
+                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
+        transition vacant.length == CAPACITY { true -> run_transfer(vacant), false -> bad() }
+    }
+    machine run_transfer(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY {
+        let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(vacant, 0);
+        let empty: PlacedCells = |run|::empty::<WordPlacement, Word>(parts.taken);
+        let moved: PlacedCells = forward_placed(empty);
+        transition moved.count == 0 && moved.storage.length == 0 && moved.storage.base == parts.rest.base {
+            true -> done(moved, parts.rest),
+            false -> bad()
+        }
+    }
+    machine done(cells: PlacedCells, rest: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) {
+        |process|::ProcessExit::exit_process(0);
+    }
+    machine bad() { crash Trap; }
+}
+"#;
+    let source = format!("{SHARED_POLICY_LIFECYCLE_PREAMBLE}\n{main_body}");
+    let directory = project::stage(
+        "run-transfer-shared-policy",
+        &[("build.omg", &build), ("main.omg", &source)],
+    );
+    let inputs = [
+        "--target",
+        target,
+        "--build-input",
+        "build.omg",
+        "--build-input",
+        "main.omg",
+        "build.omg",
+    ];
+    let interpreted = project::omega(directory.path(), &[&["run"][..], &inputs].concat());
+    assert_eq!(interpreted.status.code(), Some(0), "{interpreted:?}");
+    let native = project::build_and_run(directory.path(), &inputs);
+    assert_eq!(native.status.code(), Some(0), "{native:?}");
+
+    // Negative twins: wrong domain sharing WordAccess on live run transfer / release, and missing Run::Live custody.
+    let cases = [
+        (
+            "live run transfer to other domain sharing WordAccess",
+            r#"
+machine carry(input: |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>)
+    -> |run|::Run<Word in Word::Other, Word> in |run|::Run::Live<Word in Word::Other, Word> {
+    input
+}"#,
+            "Word::Other",
+        ),
+        (
+            "release_empty with other domain sharing WordAccess",
+            r#"
+machine carry(input: |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>)
+    -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+requires input.count == 0, input.storage.length == 0 {
+    |run|::release_empty::<Word in Word::Other, Word>(input)
+}"#,
+            "Word::Other",
+        ),
+        (
+            "run transfer missing Run::Live custody",
+            r#"
+machine carry(input: |run|::Run<WordPlacement, Word>)
+    -> |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word> {
+    input
+}"#,
+            "Run::Live",
+        ),
+        (
+            "release_empty missing Run::Live custody",
+            r#"
+machine carry(input: |run|::Run<WordPlacement, Word>)
+    -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+requires input.count == 0, input.storage.length == 0 {
+    |run|::release_empty::<WordPlacement, Word>(input)
+}"#,
+            "Run::Live",
+        ),
+    ];
+    for (name, declaration, expected) in cases {
+        let (output, report) = inspect(declaration);
+        assert!(!output.status.success(), "{name} should fail:\n{report}");
+        assert!(
+            report.contains(expected),
+            "{name} expected `{expected}`:\n{report}"
+        );
+    }
+}

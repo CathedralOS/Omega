@@ -18,6 +18,7 @@ pub(super) struct Visitor<Contains> {
     failure: Option<Error>,
     unreadable: Option<MalformedIdentityExcerpt>,
     declared_lifetimes: Option<usize>,
+    allow_descriptive_toolchain: bool,
 }
 
 impl<Contains: FnMut(PackageKeyIdentity) -> bool> Visitor<Contains> {
@@ -30,6 +31,7 @@ impl<Contains: FnMut(PackageKeyIdentity) -> bool> Visitor<Contains> {
             failure: None,
             unreadable: None,
             declared_lifetimes: None,
+            allow_descriptive_toolchain: false,
         }
     }
     pub(super) fn usage(&self) -> Usage {
@@ -159,17 +161,21 @@ impl<Contains: FnMut(PackageKeyIdentity) -> bool> Observer for Visitor<Contains>
         if identity.as_bytes().first().is_some_and(u8::is_ascii_digit) {
             return self.type_identity(identity);
         }
+        let previous = std::mem::replace(&mut self.allow_descriptive_toolchain, true);
         let result = application_identity::type_identity::visit_static_argument_package_owners(
             identity, self,
         )
         .map_err(|_| self.failure.unwrap_or(Error::MalformedIdentity));
+        self.allow_descriptive_toolchain = previous;
         self.explain(result, "static argument", identity)
     }
     fn service_application(&mut self, identity: &str) -> Result<(), Error> {
+        let previous = std::mem::replace(&mut self.allow_descriptive_toolchain, true);
         let result = application_identity::type_identity::visit_trait_application_package_owners(
             identity, self,
         )
         .map_err(|_| self.failure.unwrap_or(Error::MalformedIdentity));
+        self.allow_descriptive_toolchain = previous;
         self.explain(result, "service application", identity)
     }
     fn nominal_path(&mut self, path: &str) -> Result<(), Error> {
@@ -220,5 +226,14 @@ impl<Contains: FnMut(PackageKeyIdentity) -> bool> TypeIdentityPackageOwnerVisito
         let result = self.visit_name(name);
         let result = self.explain(result, "embedded name", name);
         self.bridge(result)
+    }
+    fn descriptive_toolchain_owner(&mut self) -> Result<(), TypeIdentityVisitError> {
+        if self.allow_descriptive_toolchain {
+            Ok(())
+        } else {
+            Err(TypeIdentityVisitError::Unadmitted(
+                application_identity::type_identity::vocabulary::Unadmitted::InvalidIdentity,
+            ))
+        }
     }
 }

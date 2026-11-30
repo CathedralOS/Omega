@@ -672,6 +672,8 @@ pub(crate) fn assess_target_supply(
         if matches!(
             declaration.execution,
             terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
         ) || (matches!(
             declaration.execution,
             terminal_psi::CheckedBoundaryExecution::AccessInitialize

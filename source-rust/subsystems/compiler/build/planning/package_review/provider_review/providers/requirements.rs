@@ -290,8 +290,16 @@ impl PolicySource<'_> {
         let authored_routes = source.state_signature_contracts(signature).iter().any(|clause| {
             matches!(clause.kind, source_compiler::representations::source_state::signature::SignatureContractKind::Crashes { .. })
         });
+        let review_signature = if source
+            .closed_requirement_application(applied_signature.symbol)
+            .is_some()
+        {
+            applied_signature
+        } else {
+            signature
+        };
         declarations.validate_parameter_domains(
-            signature,
+            review_signature,
             &requirement,
             boundary,
             &contracts,
@@ -328,14 +336,28 @@ impl PolicySource<'_> {
             declaration.execution,
             declaration.execution != CheckedBoundaryExecution::Provider
         );
+        let structural_positions: Vec<_> = boundary
+            .parameter_positions(terminal_psi::BoundaryParameterKind::Structural)
+            .collect();
+        let source_parameters = source.state_signature_parameters(review_signature);
         for parameter in &boundary.structural_parameters {
-            unretained!(
+            let parameter_multiplicity_ok = matches!(
                 parameter.multiplicity,
-                !matches!(
-                    parameter.multiplicity,
-                    terminal_psi::nonlinear_multiplicity_pair_pattern!()
-                )
-            );
+                terminal_psi::nonlinear_multiplicity_pair_pattern!()
+            ) || (parameter.access
+                == terminal_psi::StructuralAccess::Owned
+                && structural_positions
+                    .get(parameter.position as usize)
+                    .and_then(|&position| source_parameters.get(position))
+                    .is_some_and(|declared| {
+                        super::structural_data::multiplicity_retained(
+                            declarations.accepted,
+                            parameter.structural_type,
+                            parameter.multiplicity,
+                            declared.type_reference,
+                        )
+                    }));
+            unretained!(parameter.multiplicity, !parameter_multiplicity_ok);
             unretained!(parameter.additional_input_qualifications);
         }
         unretained!(boundary.normal_qualifications);
@@ -350,7 +372,39 @@ impl PolicySource<'_> {
                 )
         );
         unretained!(boundary.program_local_root_introductions);
-        unretained!(boundary.content_guarantees);
+        let content_guarantees_retained = boundary.content_guarantees.is_empty()
+            || (boundary.content_guarantees.iter().all(|guarantee| {
+                matches!(
+                    guarantee,
+                    terminal_psi::BoundaryContentGuarantee::Conservation(_)
+                )
+            }) && {
+                use review_evidence::record::{
+                    PackageReviewContractCallTarget, PackageReviewContractExpression,
+                    PackageReviewContractFact, PackageReviewContractKind,
+                };
+                let reviewed_identities = contracts
+                    .iter()
+                    .filter(|clause| {
+                        clause.kind == PackageReviewContractKind::Ensures
+                            && matches!(
+                                &clause.fact,
+                                PackageReviewContractFact::Expression(
+                                    PackageReviewContractExpression::Call {
+                                        target: PackageReviewContractCallTarget::ProofView { name },
+                                        static_arguments,
+                                        arguments,
+                                        ..
+                                    }
+                                ) if name == "Identity"
+                                    && static_arguments.len() == 1
+                                    && arguments.len() == 2
+                            )
+                    })
+                    .count();
+                reviewed_identities == boundary.content_guarantees.len()
+            });
+        unretained!(boundary.content_guarantees, !content_guarantees_retained);
         unretained!(boundary.result_reference_regions);
         if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
             unretained!(
@@ -359,16 +413,26 @@ impl PolicySource<'_> {
                     && !super::structural_data::result_multiplicity_retained(
                         declarations.accepted,
                         result,
-                        signature.return_type,
+                        review_signature.return_type,
                     )
             );
-            unretained!(result.qualifications);
+            let result_domains_ok = if completes_normally {
+                super::structural_data::result_domains_retained(
+                    declarations.accepted,
+                    result,
+                    review_signature.return_type,
+                    private_owner,
+                )
+            } else {
+                result.qualifications.is_empty()
+            };
+            unretained!(result.qualifications, !result_domains_ok);
             let fields_retained = if completes_normally {
                 super::structural_data::field_domains_retained(
                     declarations.accepted,
                     result.structural_type,
                     &result.projected_qualifications,
-                    signature.return_type,
+                    review_signature.return_type,
                     private_owner,
                 )
             } else {
@@ -390,7 +454,9 @@ impl PolicySource<'_> {
             boundary,
         )
         .map_err(unavailable)?;
-        let metadata = declarations.accepted.requirement_review(signature.symbol);
+        let metadata = declarations
+            .accepted
+            .requirement_review(review_signature.symbol);
         let scoped = !groups.is_empty()
             || !boundary.reference_outputs.is_empty()
             || !signature.lifetime_parameters.is_empty()

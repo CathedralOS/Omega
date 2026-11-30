@@ -380,18 +380,30 @@ impl PolicySource<'_> {
             }
             // A compiler-generated field accessor belongs to an already-validated
             // access view plan and carries no independent service or crash authority.
+            // Sealed core access lifecycle/view and run-partition primitives
+            // likewise carry no independent service or crash authority.
             if boundary.owning_service.is_none()
                 && boundary.published_service_ceiling.is_empty()
                 && boundary.published_synchronous_entries.is_empty()
                 && boundary.crash_routes.is_empty()
-                && module.access.access_view_plans.iter().any(|plan| {
+                && (boundary.declaration.as_ref().is_some_and(|declaration| {
+                    matches!(
+                        declaration.execution,
+                        terminal_psi::CheckedBoundaryExecution::AccessInitialize
+                            | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
+                            | terminal_psi::CheckedBoundaryExecution::AccessRelocate
+                            | terminal_psi::CheckedBoundaryExecution::AccessView
+                            | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                            | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+                    )
+                }) || module.access.access_view_plans.iter().any(|plan| {
                     plan.fields.iter().any(|field| {
                         field
                             .operations
                             .iter()
                             .any(|operation| operation.boundary == boundary.id)
                     })
-                })
+                }))
             {
                 reviewed.push(boundary.id);
                 continue;

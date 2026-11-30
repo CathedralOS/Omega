@@ -497,6 +497,33 @@ impl<'a> MachineCalls<'a> {
     }
 }
 
+/// A checked provider boundary may forward memberships that already appear on
+/// an owned structural parameter of the same carrier type. Every candidate
+/// realization proves those exact result memberships in `static_contracts.rs`.
+fn provider_forwards_result_memberships(
+    module: &TerminalModule,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+    result: &terminal_psi::BoundaryStructuralResultDeclaration,
+) -> bool {
+    let is_provider = boundary.declaration.as_ref().is_some_and(|declaration| {
+        declaration.execution == terminal_psi::CheckedBoundaryExecution::Provider
+    });
+    if !is_provider {
+        return false;
+    }
+    result.qualifications.iter().all(|id| {
+        let Some(domain) = module.structural_domain(*id) else {
+            return false;
+        };
+        domain.carrier == result.structural_type
+            && boundary.structural_parameters.iter().any(|formal| {
+                formal.access == terminal_psi::StructuralAccess::Owned
+                    && formal.structural_type == result.structural_type
+                    && formal.qualifications.contains(id)
+            })
+    })
+}
+
 /// Releasing an empty run returns the stored extent. Memberships on that exact
 /// field travel with it. Any new membership must name this release as an issuer.
 fn run_partition_returns_memberships(
@@ -725,7 +752,8 @@ pub(crate) fn invocation_with_inputs<'a>(
                 || matches!(&boundary.result, terminal_psi::BoundaryMachineResult::Structural(result)
                 if !result.qualifications.is_empty()
                     && !empty_release_returns_memberships(module, boundary)
-                    && !run_partition_returns_memberships(module, boundary))
+                    && !run_partition_returns_memberships(module, boundary)
+                    && !provider_forwards_result_memberships(module, boundary, result))
             {
                 return Err(crate::refusal(
                     RefusalReason::Unsupported,

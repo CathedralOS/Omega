@@ -46,12 +46,13 @@ pub(super) fn declared_data(
     Some(data)
 }
 
-pub(super) fn result_multiplicity_retained(
+pub(super) fn multiplicity_retained(
     accepted: &AcceptedTerminalSource,
-    result: &BoundaryStructuralResultDeclaration,
+    structural_type: StructuralTypeId,
+    multiplicity: StructuralMultiplicity,
     reference: TypeReferenceHandle,
 ) -> bool {
-    if result.multiplicity == StructuralMultiplicity::Unrestricted {
+    if multiplicity == StructuralMultiplicity::Unrestricted {
         return true;
     }
     let table = &accepted.source().type_reference_table;
@@ -60,17 +61,17 @@ pub(super) fn result_multiplicity_retained(
     }
     // A borrow's referent does not declare the borrow's ownership.
     let reference = table.unconstrained_type_reference(reference);
-    let Some(data) = declared_data(accepted, result.structural_type, reference) else {
+    let Some(data) = declared_data(accepted, structural_type, reference) else {
         return false;
     };
     data.is_public
         && data.supply_mode == language_core::DataSupplyMode::CheckedShape
         && accepted
             .module()
-            .structural_type(result.structural_type)
-            .is_some_and(|declaration| declaration.multiplicity == result.multiplicity)
+            .structural_type(structural_type)
+            .is_some_and(|declaration| declaration.multiplicity == multiplicity)
         && matches!(
-            (data.properties.multiplicity, result.multiplicity),
+            (data.properties.multiplicity, multiplicity),
             (
                 language_core::Multiplicity::Affine,
                 StructuralMultiplicity::Affine
@@ -79,6 +80,81 @@ pub(super) fn result_multiplicity_retained(
                 StructuralMultiplicity::Linear
             )
         )
+}
+
+pub(super) fn result_multiplicity_retained(
+    accepted: &AcceptedTerminalSource,
+    result: &BoundaryStructuralResultDeclaration,
+    reference: TypeReferenceHandle,
+) -> bool {
+    multiplicity_retained(
+        accepted,
+        result.structural_type,
+        result.multiplicity,
+        reference,
+    )
+}
+
+pub(super) fn result_domains_retained(
+    accepted: &AcceptedTerminalSource,
+    result: &BoundaryStructuralResultDeclaration,
+    reference: TypeReferenceHandle,
+    private_owner: Option<PackageKeyIdentity>,
+) -> bool {
+    if result.qualifications.is_empty() {
+        return true;
+    }
+    if !reference.is_valid() {
+        return false;
+    }
+    let source = accepted.source();
+    let table = &source.type_reference_table;
+    let mut current = reference;
+    let mut declared = BTreeSet::new();
+    while let TypeReferenceNode::Constrained {
+        base_type,
+        constraints,
+    } = table.type_reference(current)
+    {
+        for constraint in table.constraints(*constraints) {
+            if let TypeConstraintNode::Domain(domain) = constraint
+                && domain.subject == DomainConstraintSubject::Declared
+            {
+                let Some(definition) = source.domain_definition(domain.symbol) else {
+                    return false;
+                };
+                if !definition.is_public
+                    && (private_owner.is_none()
+                        || source.symbols.symbol_package_identity(domain.symbol) != private_owner)
+                {
+                    return false;
+                }
+                if !declared.insert((
+                    domain.symbol.arena_index(),
+                    domain.symbol.generation(),
+                    domain.semantic_id.0,
+                )) {
+                    return false;
+                }
+            }
+        }
+        current = *base_type;
+    }
+    let origins = &accepted.closure().elaboration().domain_sources;
+    let mut published = BTreeSet::new();
+    for &id in &result.qualifications {
+        let Some(origin) = accepted
+            .module()
+            .structural_domain(id)
+            .and_then(|decl| origins.get(decl.semantic_domain))
+        else {
+            return false;
+        };
+        if !published.insert(origin.application.coordinates()) {
+            return false;
+        }
+    }
+    declared == published
 }
 
 pub(super) fn field_domains_retained(
@@ -157,6 +233,10 @@ impl FieldDomains<'_> {
             return None;
         }
         let remaining = self.pending.len();
+        let substitutions = owner
+            .application
+            .as_ref()
+            .map_or(&[][..], |application| application.substitutions.as_slice());
         let module = program.module();
         let declaration = module.structural_type(record)?;
         for (case, field) in declaration.shape.fields_with_case() {
@@ -181,7 +261,7 @@ impl FieldDomains<'_> {
                 self.path.push(StructuralPathSegment::Case(case.id));
             }
             self.path.push(StructuralPathSegment::Field(field.identity));
-            self.check_field(child, authored)?;
+            self.check_field(child, authored, substitutions)?;
             self.path.truncate(depth);
         }
         self.active.remove(record);
@@ -205,13 +285,23 @@ impl FieldDomains<'_> {
         &mut self,
         mut storage: StructuralTypeId,
         mut reference: TypeReferenceHandle,
+        substitutions: &[(symbols::SymbolHandle, TypeReferenceHandle)],
     ) -> Option<()> {
         let source = self.accepted.source();
         let table = &source.type_reference_table;
         let module = self.accepted.module();
         let mut memberships = Vec::new();
+        let mut depth = 0usize;
         loop {
             match table.type_reference(reference) {
+                TypeReferenceNode::Named { symbol, .. }
+                    if depth < 16 && substitutions.iter().any(|(param, _)| *param == *symbol) =>
+                {
+                    let (_, replacement) =
+                        substitutions.iter().find(|(param, _)| *param == *symbol)?;
+                    reference = *replacement;
+                    depth += 1;
+                }
                 TypeReferenceNode::Constrained {
                     base_type,
                     constraints,
@@ -274,7 +364,7 @@ impl FieldDomains<'_> {
                 TypeReferenceNode::Slice { element_type },
             ) => {
                 self.path.push(StructuralPathSegment::AllElements);
-                self.check_field(*element, *element_type)
+                self.check_field(*element, *element_type, substitutions)
             }
             _ => self.check_record(storage),
         }

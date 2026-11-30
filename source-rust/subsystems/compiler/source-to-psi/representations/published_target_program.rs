@@ -181,7 +181,9 @@ impl RuntimePermissionDeclarations {
         for (grant, selecting_package) in
             self.root_grants.iter().zip(self.root_grant_packages.iter())
         {
-            if *selecting_package != Some(root) || grant.subject_package != Some(root) {
+            if *selecting_package != Some(root)
+                || grant.subject_package.is_some_and(|package| package != root)
+            {
                 return Err(vec![Diagnostic::error(
                     "a locked root Build cannot grant a dependency's claims through its own source",
                 )

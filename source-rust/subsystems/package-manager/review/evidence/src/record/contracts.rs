@@ -14,13 +14,13 @@ pub use expressions::{
     PackageReviewArithmeticDomain, PackageReviewByteSequencePredicate, PackageReviewCallableSupply,
     PackageReviewCastForm, PackageReviewContractBinaryOperator, PackageReviewContractCallTarget,
     PackageReviewContractExpression, PackageReviewContractKind,
-    PackageReviewContractOperatorMeaning, PackageReviewContractUnaryOperator,
-    PackageReviewFloatLiteral, PackageReviewLayoutQueryKind, PackageReviewOperatorCoordinate,
-    PackageReviewReferenceAccess,
+    PackageReviewContractOperatorMeaning, PackageReviewContractStaticArgument,
+    PackageReviewContractUnaryOperator, PackageReviewFloatLiteral, PackageReviewLayoutQueryKind,
+    PackageReviewOperatorCoordinate, PackageReviewReferenceAccess,
 };
 pub(crate) use expressions::{
     PackageReviewAtomicLoadOrdering, PackageReviewContractEvidenceArgument,
-    PackageReviewContractStaticArgument, PackageReviewOperatorRealization,
+    PackageReviewOperatorRealization,
 };
 #[cfg(any(test, feature = "full-policy-recovery"))]
 pub(crate) use expressions::{

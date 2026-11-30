@@ -61,7 +61,21 @@ boundary trait NativeAllocation {
     machine allocate(count: u64, width: u64) -> address reaches none crashes none;
 }
 TestRoots satisfies |extent|::ExtentRootProvider {
-    machine grant(root: |extent|::Extent) -> |extent|::Extent { root }
+    machine grant(root: |extent|::Extent) -> |extent|::Extent
+    reaches none
+    ensures |extent|::no_wrap(result.base, result.length)
+    crashes Trap
+    {
+        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
+            true -> ok(root),
+            false -> reject_wrap(root)
+        }
+        machine ok(root: |extent|::Extent) -> |extent|::Extent
+        requires root.length <= 1048576, root.base <= 18446744073708503039
+        ensures |extent|::no_wrap(result.base, result.length)
+        { root }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent { crash Trap; }
+    }
 }
 TestVacant satisfies |extent|::VacantContentTransfer {
     machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
@@ -75,10 +89,10 @@ TestVacant satisfies |extent|::VacantContentTransfer {
 
 // Place: other_state.
 const CAPACITY: u64 = 64;
-machine main() crashes Trap {
+machine main() crashes Trap crashes Abort {
     let address: address = NativeAllocation::allocate(1, CAPACITY);
     transition address != 0 { true -> allocated(address), false -> bad() }
-    machine allocated(address: address) {
+    machine allocated(address: address) requires address != 0 {
         let granted: |extent|::Extent in |extent|::Extent::Granted =
             |extent|::ExtentRootProvider::grant(|extent|::Extent { base: address, length: CAPACITY })
                 as + |extent|::Extent::Granted;
