@@ -427,25 +427,25 @@ impl TypedTrees {
         self.lifetime_declaration_owner_with_templates(
             owner,
             |owner| {
-                let mut templates = self
-                    .machine_specializations
-                    .for_instance(owner)
-                    .map(|application| application.template)
-                    .chain(
-                        self.captured_declarations()
-                            .filter(|(_, application)| application.instance == owner)
-                            .map(|(_, application)| application.template),
-                    );
-                match templates.next() {
-                    None => LifetimeTemplateCandidates::Absent,
-                    Some(template) => {
-                        if templates.next().is_some() {
-                            LifetimeTemplateCandidates::Ambiguous
-                        } else {
-                            LifetimeTemplateCandidates::One(template)
-                        }
+                let mut candidates = LifetimeTemplateCandidates::Absent;
+                for application in self.machine_specializations.for_instance(owner) {
+                    candidates.include(application.template);
+                    if matches!(candidates, LifetimeTemplateCandidates::Ambiguous) {
+                        return candidates;
                     }
                 }
+                self.with_captured_declarations_for_instance(owner, |rows| {
+                    for &(handle, position) in rows {
+                        let template = self.captured_machine_applications.get(handle).declarations
+                            [position as usize]
+                            .template;
+                        candidates.include(template);
+                        if matches!(candidates, LifetimeTemplateCandidates::Ambiguous) {
+                            break;
+                        }
+                    }
+                });
+                candidates
             },
             |symbol| self.retained_static_machine_contract(symbol).is_some(),
         )

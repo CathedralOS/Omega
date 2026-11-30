@@ -590,20 +590,12 @@ impl Program<'_> {
     /// the ones already minted for it.
     fn mint_lifetime(&mut self, owner: SymbolHandle) -> Region {
         let declared = self.declared_lifetimes(owner).len();
-        let minted = match self
+        let entry = self
             .elided_lifetimes
-            .iter_mut()
-            .find(|(machine, _)| *machine == owner)
-        {
-            Some((_, minted)) => {
-                *minted += 1;
-                *minted
-            }
-            None => {
-                self.elided_lifetimes.push((owner, 1));
-                1
-            }
-        };
+            .entry(owner.arena_index() as usize)
+            .or_insert(0);
+        *entry += 1;
+        let minted = *entry;
         Region::Parameter(LifetimeParameterIdentity {
             declaration: owner,
             ordinal: declared + minted - 1,
@@ -639,11 +631,14 @@ impl Program<'_> {
     ) -> Vec<LifetimeParameterIdentity> {
         let declared = self.declared_lifetimes(machine);
         let declared_count = declared.len();
-        let elided = self
-            .elided_lifetimes
-            .iter()
-            .find(|(owner, _)| *owner == machine)
-            .map_or(0, |(_, minted)| *minted);
+        let elided = if !machine.is_valid() || self.elided_lifetimes.is_empty() {
+            0
+        } else {
+            self.elided_lifetimes
+                .get(&(machine.arena_index() as usize))
+                .copied()
+                .unwrap_or(0)
+        };
         // Elided inputs belong to this signature, not its template. Moving
         // them to another owner would join independent input positions.
         declared

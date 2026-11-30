@@ -194,6 +194,17 @@ impl<'t> Program<'t> {
 
     /// The `MachineId` of a callee, reading its signature the first time.
     pub fn machine(&mut self, symbol: SymbolHandle) -> Checked<MachineId> {
+        if !self.rigid
+            && !self.mathematical
+            && symbol.is_valid()
+            && let Some(&id) = self
+                .closed_machines_by_symbol
+                .get(&(symbol.arena_index() as usize))
+            && self.implementation_body != Some(id)
+            && self.row_is_read(id)
+        {
+            return Ok(id);
+        }
         if let Some((_, refusal)) = self
             .refused_signatures
             .iter()
@@ -330,6 +341,13 @@ impl<'t> Program<'t> {
             }
             _ => Reading::Closed,
         };
-        self.read_machine(id, symbol, reading)
+        let is_closed = matches!(reading, Reading::Closed);
+        let id = self.read_machine(id, symbol, reading)?;
+        if is_closed && !self.rigid && !self.mathematical && symbol.is_valid() {
+            self.closed_machines_by_symbol
+                .entry(symbol.arena_index() as usize)
+                .or_insert(id);
+        }
+        Ok(id)
     }
 }

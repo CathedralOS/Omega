@@ -616,22 +616,32 @@ impl TypedTrees {
         &self,
         instance: SymbolHandle,
     ) -> Result<Option<MachineInstantiation<'_>>, &'static str> {
-        let mut receipts = self
+        let mut specializations = self
             .machine_specializations
             .for_instance(instance)
-            .map(MachineInstantiation::Specialization)
-            .chain(
-                self.captured_declarations()
-                    .filter(|(_, declaration)| declaration.instance == instance)
-                    .map(|(receipt, declaration)| {
-                        MachineInstantiation::Capture(receipt, declaration)
-                    }),
-            );
-        let selected = receipts.next();
-        if receipts.next().is_some() {
+            .map(MachineInstantiation::Specialization);
+        let first_spec = specializations.next();
+        if specializations.next().is_some() {
             return Err("callable has multiple capture or specialization receipts");
         }
-        Ok(selected)
+        let capture =
+            self.with_captured_declarations_for_instance(instance, |rows| match rows {
+                [] => Ok(None),
+                [(handle, position)] => Ok(Some((*handle, *position as usize))),
+                _ => Err("callable has multiple capture or specialization receipts"),
+            })?;
+        match (first_spec, capture) {
+            (Some(_), Some(_)) => Err("callable has multiple capture or specialization receipts"),
+            (Some(spec), None) => Ok(Some(spec)),
+            (None, Some((handle, position))) => {
+                let receipt = self.captured_machine_applications.get(handle);
+                Ok(Some(MachineInstantiation::Capture(
+                    receipt,
+                    &receipt.declarations[position],
+                )))
+            }
+            (None, None) => Ok(None),
+        }
     }
 
     pub fn machine_instantiation_path(
