@@ -459,3 +459,82 @@ public machine emit_macho64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64,
         true
     }
 }
+
+// --- M19 macOS GUI Application Bundle (`builder.identifier`, `Info.plist`, `CS_CodeDirectory`) ---
+
+public const SUBSYS_CONSOLE: u8      = 1;
+public const SUBSYS_GUI: u8          = 2;
+public const CHK_MACOS_BUNDLE_ID: u8 = 161;
+
+machine is_bundle_id_char(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45
+}
+
+// Validate `builder.identifier`: nonempty ASCII in `A-Z a-z 0-9 . -` with no empty `.`-separated segment.
+public machine validate_macos_bundle_id(id: @[u8]) -> bool {
+    transition id.length > 0 {
+        true -> walk(id, 0, true),
+        _ -> false
+    }
+    machine walk(id: @[u8], i: u64, seg_start: bool) -> bool {
+        transition i < id.length {
+            true -> step(id, i, seg_start),
+            _ -> !seg_start
+        }
+    }
+    machine step(id: @[u8], i: u64, seg_start: bool) -> bool
+    requires i < id.length {
+        let c: u8 = id[i];
+        transition {
+            c == 46 && seg_start -> false, // leading '.' or '..' empty segment
+            c == 46 -> walk(id, i + 1, true),
+            is_bundle_id_char(c) -> walk(id, i + 1, false),
+            _ -> false
+        }
+    }
+}
+
+machine slices_eq_macho(a: @[u8], b: @[u8]) -> bool {
+    transition a.length == b.length {
+        true -> walk(a, b, 0),
+        _ -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length {
+        transition i < a.length {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length, i < a.length {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Fail-closed macOS GUI bundle consistency check (`wiki/spec/build/macos_application.md`).
+// GUI apps require a valid `builder.identifier` that matches `Info.plist` (`CFBundleIdentifier`)
+// and `CS_CodeDirectory` signing identity identically. Console apps allow empty identifier.
+public machine verify_macos_gui_bundle(
+    subsystem: u8,
+    builder_id: @[u8],
+    plist_id: @[u8],
+    codedir_id: @[u8]
+) -> u8 {
+    transition subsystem == SUBSYS_GUI {
+        true -> check_gui(builder_id, plist_id, codedir_id),
+        _ -> 0
+    }
+    machine check_gui(bid: @[u8], pid: @[u8], cid: @[u8]) -> u8 {
+        let valid: bool = validate_macos_bundle_id(bid)
+            && slices_eq_macho(bid, pid)
+            && slices_eq_macho(bid, cid);
+        transition valid {
+            true -> 0,
+            _ -> CHK_MACOS_BUNDLE_ID
+        }
+    }
+}

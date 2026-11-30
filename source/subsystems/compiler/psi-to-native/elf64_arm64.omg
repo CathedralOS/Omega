@@ -156,3 +156,33 @@ public machine emit_elf64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64, i
         true
     }
 }
+
+// --- M19 ELF64 ARM64 64 KiB PT_LOAD alignment & PT_INTERP validation ---
+
+public const ELF_ARM64_PT_LOAD_ALIGN_64K: u64 = 65536; // 0x10000
+
+public machine validate_elf_arm64_load_align_64k(p_align: u64) -> bool {
+    p_align >= ELF_ARM64_PT_LOAD_ALIGN_64K && ((p_align & (p_align - 1)) == 0)
+}
+
+public machine validate_elf_arm64_pt_interp(interp: @[u8]) -> bool {
+    let want_a64: [u8; 24] = "/lib/ld-linux-aarch64.so";
+    transition interp.length >= 24 {
+        true -> walk(interp, @want_a64[..], 0),
+        _ -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length >= 24, b.length == 24 {
+        transition i < 24 {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length >= 24, b.length == 24, i < 24 {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}

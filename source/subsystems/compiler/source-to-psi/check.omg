@@ -191,6 +191,33 @@ public const CHK_EXT_ROOT_FENCE: u8           = 144;
 public const CHK_AP_LIFECYCLE: u8             = 145;
 public const CHK_STATE_PLAN_FOOTPRINT: u8     = 146;
 public const CHK_STATE_PLAN_CLOBBER: u8       = 147;
+// M19 Package manager, build ecosystem & advanced proofs diagnostic codes (148..=173):
+public const CHK_PKG_KEY_INVALID: u8          = 148;
+public const CHK_LOCK_VERSION_INVALID: u8     = 149;
+public const CHK_LOCK_STALE_INPUT: u8         = 150;
+public const CHK_LOCK_ASSUMED_BINDING: u8     = 151;
+public const CHK_LOCK_CONTROL_STATE: u8       = 152;
+public const CHK_GRAPH_CYCLE: u8              = 153;
+public const CHK_GRAPH_CONFLICT: u8           = 154;
+public const CHK_GRAPH_REACH_CEILING: u8      = 155;
+public const CHK_GRAPH_CARRIED_TYPE: u8       = 156;
+public const CHK_RESOLVER_SECURITY: u8        = 157;
+public const CHK_REVIEW_PRE_EXEC: u8          = 158;
+public const CHK_TEST_COMPARE_MISMATCH: u8    = 159;
+public const CHK_WX_PLACEMENT: u8             = 160;
+public const CHK_MACOS_BUNDLE_ID: u8          = 161;
+public const CHK_PHYS_AUTHORITY: u8           = 162;
+public const CHK_OCREQ_FRAMING: u8            = 163;
+public const CHK_BEHAVIOR_EXCLUDED: u8        = 164;
+public const CHK_OPT_INVALID: u8              = 165;
+public const CHK_BOUNDARY_SHAPE: u8           = 166;
+public const CHK_QUOTIENT_INVALID: u8         = 167;
+public const CHK_CLASSICAL_RULE: u8           = 168;
+public const CHK_KERNEL_PREFIX_ORDER: u8      = 169;
+public const CHK_KERNEL_STRICT_POS: u8        = 170;
+public const CHK_KERNEL_STEP_CEILING: u8      = 171;
+public const CHK_PSI_ADMISSION: u8            = 172;
+public const CHK_STRUCT_PRED_CANON: u8        = 173;
 
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
 public const FLT_KNOWN_FINITE: u8  = 1;
@@ -354,6 +381,13 @@ public data CheckState {
     ap_state_cur: u8;
     m18_dirty: u8;
 
+    // M19 per-machine scalar counters (<= 32 bytes; 0 bytes added to CfgStates!):
+    proof_step_budget: u64;
+    proof_steps_used: u64;
+    cert_assumption_mask: u32;
+    classicality_ok: u8;
+    m19_dirty: u8;
+
     // High-water marks for O(active) reset_check_state:
     dirty_places: u64;
     dirty_vals: u64;
@@ -431,6 +465,16 @@ public machine reset_check_state(cs: @mutable CheckState) {
             cs.irq_ack_pending = 0;
             cs.ap_state_cur = 0;
             cs.m18_dirty = 0;
+        },
+        _ -> {}
+    };
+    match cs.m19_dirty != 0 {
+        true -> {
+            cs.proof_step_budget = 0;
+            cs.proof_steps_used = 0;
+            cs.cert_assumption_mask = 0;
+            cs.classicality_ok = 0;
+            cs.m19_dirty = 0;
         },
         _ -> {}
     };
@@ -7823,6 +7867,245 @@ machine check_m18_ptr_marshal(ins: |fir|::Inst, idx: u64, cs: @mutable CheckStat
     }
 }
 
+// --- M19 Exhaustive Classicality Audit & Fail-Closed Pass 3 Checkers (160..=169) ---
+
+// Exhaustive classification of all 32 certificate rules (`wiki/spec/proofs/classicality.md`).
+// Zero admitted rules map to PROOF_FOUND_CLASSICAL (4); only SemanticAxiom (tag 2) maps to TRUSTED (3).
+public machine classify_proof_rule(rule_tag: u8) -> u8 {
+    transition rule_tag {
+        1  -> |fir|::PROOF_FOUND_DECIDABLE,    // Primitive
+        2  -> |fir|::PROOF_FOUND_TRUSTED,      // SemanticAxiom (the ONLY TrustedAdmission)
+        3  -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // Assumption
+        4  -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // ConjunctionIntroduction
+        5  -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // ConjunctionElimination
+        6  -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // DisjunctionIntroduction
+        7  -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // DisjunctionElimination
+        8  -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // ImplicationIntroduction
+        9  -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // ImplicationElimination
+        10 -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // EqualitySymmetry
+        11 -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // EqualityTransitivity
+        12 -> |fir|::PROOF_FOUND_DECIDABLE,    // PredicateDenotation
+        13 -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // ValueEqualityTransport
+        14 -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // IntegerOrderWeakening
+        15 -> |fir|::PROOF_FOUND_DECIDABLE,    // IntegerOrderDiscreteness
+        16 -> |fir|::PROOF_FOUND_DECIDABLE,    // IntegerSubtractOrder
+        17 -> |fir|::PROOF_FOUND_DECIDABLE,    // IntegerAddOrder
+        18 -> |fir|::PROOF_FOUND_DECIDABLE,    // IntegerSubtractAntitone
+        19 -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // IntegerMathOrderTranslation
+        20 -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // IntegerOrderAntisymmetry
+        21 -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // IntegerLessOrEqualTransitivity
+        22 -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // IntegerStrictOrderTransitivity
+        23 -> |fir|::PROOF_FOUND_CONSTRUCTIVE, // IntegerOrderSubstitution
+        24 -> |fir|::PROOF_FOUND_DECIDABLE,    // IntegerAffineBound
+        25 -> |fir|::PROOF_FOUND_DECIDABLE,    // IntegerExactAddDefinitionBound
+        26 -> |fir|::PROOF_FOUND_DECIDABLE,    // IntegerExactSubtractDefinitionBound
+        27 -> |fir|::PROOF_FOUND_DECIDABLE,    // IntegerCastBound / CorrelatedForbiddenRoots
+        // Provisional rules (tags 28..=32 under proof-system marker 9):
+        28 -> |fir|::PROOF_FOUND_DECIDABLE,    // IntegerPowerOfTwoOrder (provisional)
+        29 -> |fir|::PROOF_FOUND_DECIDABLE,    // IeeeFloatOrderChain (provisional)
+        30 -> |fir|::PROOF_FOUND_DECIDABLE,    // FloatMeaningNormalization (provisional)
+        31 -> |fir|::PROOF_FOUND_DECIDABLE,    // FloatIntegerConversion (provisional)
+        32 -> |fir|::PROOF_FOUND_DECIDABLE,    // IntegerFloatExact (provisional)
+        _  -> |fir|::PROOF_FOUND_CLASSICAL     // Unknown or forbidden Classical rule (EM/DNE/Choice)
+    }
+}
+
+public machine audit_all_proof_rules_constructive() -> bool {
+    walk(1)
+    machine walk(tag: u8) -> bool {
+        transition tag <= 32 {
+            true -> step(tag),
+            _ -> true
+        }
+    }
+    machine step(tag: u8) -> bool {
+        let f: u8 = classify_proof_rule(tag);
+        let ok: bool = f != |fir|::PROOF_FOUND_CLASSICAL
+            && (tag == 2 || f != |fir|::PROOF_FOUND_TRUSTED);
+        transition ok {
+            true -> walk(tag + 1),
+            _ -> false
+        }
+    }
+}
+
+machine check_m19_quotient_project(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let slot: u64 = ins.arg0;
+    cs.m19_dirty = 1;
+    transition slot > 0 && slot <= prog.quotients.count && slot < 16 {
+        true -> chk_q(prog, slot, idx, ins.src_tok, cs),
+        _ -> reject(cs, CHK_QUOTIENT_INVALID, idx, ins.src_tok)
+    }
+    machine chk_q(prog: @|arena|::ProgramArena, slot: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires slot < 16 {
+        let fl: u8 = prog.quotients.flags[slot];
+        let has_mere_eq: bool = (fl & |arena|::QUOTF_MERE_EQ) != 0;
+        let has_is_mere: bool = (fl & |arena|::QUOTF_IS_MERE) != 0;
+        transition has_mere_eq && has_is_mere {
+            true -> true,
+            _ -> reject(cs, CHK_QUOTIENT_INVALID, idx, pos)
+        }
+    }
+}
+
+machine check_m19_quotient_lift(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let slot: u64 = ins.arg0;
+    let cong_ok: bool = ins.arg1 != 0;
+    let needs_decides: bool = (ins.imm & 2) != 0;
+    let opaque_breach: bool = (ins.imm & 4) != 0;
+    cs.m19_dirty = 1;
+    transition slot > 0 && slot <= prog.quotients.count && slot < 16 {
+        true -> chk_l(prog, slot, cong_ok, needs_decides, opaque_breach, idx, ins.src_tok, cs),
+        _ -> reject(cs, CHK_QUOTIENT_INVALID, idx, ins.src_tok)
+    }
+    machine chk_l(prog: @|arena|::ProgramArena, slot: u64, cong_ok: bool, needs_dec: bool, breach: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires slot < 16 {
+        let fl: u8 = prog.quotients.flags[slot];
+        let base_ok: bool = (fl & |arena|::QUOTF_MERE_EQ) != 0 && (fl & |arena|::QUOTF_IS_MERE) != 0;
+        let dec_ok: bool = !needs_dec || ((fl & |arena|::QUOTF_DECIDES_EQ) != 0);
+        transition base_ok && !breach && cong_ok && dec_ok {
+            true -> true,
+            _ -> reject(cs, CHK_QUOTIENT_INVALID, idx, pos)
+        }
+    }
+}
+
+machine check_m19_proof_rule(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let tag: u8 = (ins.arg0 & 255) as u8;
+    let prov_admitted: bool = ins.arg1 != 0;
+    let marker: u64 = ins.imm;
+    let found: u8 = classify_proof_rule(tag);
+    let is_prov: bool = tag >= 28 && tag <= 32;
+    cs.m19_dirty = 1;
+    let ok: bool = found != |fir|::PROOF_FOUND_CLASSICAL
+        && marker == |fir|::PROOF_SYSTEM_MARKER_V9
+        && (!is_prov || prov_admitted);
+    transition ok {
+        true -> {
+            cs.classicality_ok = 1;
+            true
+        },
+        _ -> {
+            cs.classicality_ok = 0;
+            reject(cs, CHK_CLASSICAL_RULE, idx, ins.src_tok)
+        }
+    }
+}
+
+machine check_m19_contra_elim(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let falsehood_proved: bool = ins.arg0 != 0;
+    let escapes_scope: bool = ins.imm != 0;
+    cs.m19_dirty = 1;
+    transition falsehood_proved && !escapes_scope {
+        true -> true,
+        _ -> reject(cs, CHK_CLASSICAL_RULE, idx, ins.src_tok)
+    }
+}
+
+machine check_m19_kernel_sig(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let decl_idx: u64 = ins.arg0;
+    let ref_idx: u64 = ins.arg1;
+    let strict_pos_ok: bool = (ins.imm & 1) != 0;
+    let assum_bit: u32 = ((ins.imm >> 8) & 65535) as u32;
+    cs.m19_dirty = 1;
+    transition {
+        ref_idx >= decl_idx && ref_idx > 0 -> reject(cs, CHK_KERNEL_PREFIX_ORDER, idx, ins.src_tok),
+        !strict_pos_ok -> reject(cs, CHK_KERNEL_STRICT_POS, idx, ins.src_tok),
+        _ -> {
+            cs.cert_assumption_mask = cs.cert_assumption_mask | assum_bit;
+            true
+        }
+    }
+}
+
+machine check_m19_kernel_convert(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let steps: u64 = ins.arg0;
+    let bud: u64 = match ins.arg1 > 0 {
+        true -> ins.arg1,
+        _ -> match cs.proof_step_budget > 0 { true -> cs.proof_step_budget, _ -> 1024 }
+    };
+    cs.m19_dirty = 1;
+    cs.proof_step_budget = bud;
+    transition steps <= bud && cs.proof_steps_used <= bud - steps {
+        true -> {
+            cs.proof_steps_used = cs.proof_steps_used + steps;
+            true
+        },
+        _ -> reject(cs, CHK_KERNEL_STEP_CEILING, idx, ins.src_tok)
+    }
+}
+
+machine check_m19_struct_pred(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let slot: u64 = ins.arg0;
+    cs.m19_dirty = 1;
+    transition slot > 0 && slot <= prog.struct_preds.count && slot < 16 {
+        true -> chk_sp(prog, slot, idx, ins.src_tok, cs),
+        _ -> reject(cs, CHK_STRUCT_PRED_CANON, idx, ins.src_tok)
+    }
+    machine chk_sp(prog: @|arena|::ProgramArena, slot: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires slot < 16 {
+        let sk: u8 = prog.struct_preds.shape_kind[slot];
+        let fl: u8 = prog.struct_preds.flags[slot];
+        let canon_ok: bool = (fl & |arena|::SPREDF_CANON_ORDER) != 0 && (fl & |arena|::SPREDF_NO_DUP) != 0;
+        let ieee_ok: bool = (fl & |arena|::SPREDF_HAS_IEEE) == 0 || (fl & |arena|::SPREDF_IEEE_EXACT) != 0;
+        let shape_ok: bool = sk != |arena|::SPRED_SHAPE_ALL_ERASED && sk >= 1 && sk <= 5;
+        transition canon_ok && ieee_ok && shape_ok {
+            true -> true,
+            _ -> reject(cs, CHK_STRUCT_PRED_CANON, idx, pos)
+        }
+    }
+}
+
+machine check_m19_behavior_excl(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let slot: u64 = ins.arg0;
+    let excl_crash: u8 = (ins.arg1 & 255) as u8;
+    let excl_svc: u64 = ins.imm & 65535;
+    let excl_phys: u16 = ((ins.imm >> 16) & 65535) as u16;
+    cs.m19_dirty = 1;
+    transition slot > 0 && slot <= prog.preopt.count && slot < 16 {
+        true -> chk_be(prog, slot, excl_crash, excl_svc, excl_phys, idx, ins.src_tok, cs),
+        _ -> reject(cs, CHK_BEHAVIOR_EXCLUDED, idx, ins.src_tok)
+    }
+    machine chk_be(prog: @|arena|::ProgramArena, slot: u64, ec: u8, es: u64, ep: u16, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires slot < 16 {
+        // Must evaluate against PRE-OPT summary and require retained history!
+        let hist_ok: bool = prog.preopt.history_retained[slot] != 0;
+        let crash_bad: bool = (prog.preopt.crash_mask[slot] & ec) != 0;
+        let svc_bad: bool = (prog.preopt.svc_mask[slot] & es) != 0;
+        let phys_bad: bool = (prog.preopt.phys_mask[slot] & ep) != 0;
+        transition hist_ok && !crash_bad && !svc_bad && !phys_bad {
+            true -> true,
+            _ -> reject(cs, CHK_BEHAVIOR_EXCLUDED, idx, pos)
+        }
+    }
+}
+
+machine check_m19_boundary_shape(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let shape: u64 = ins.arg0;
+    let non_erased: u64 = ins.arg1;
+    let has_custom_abi: bool = (ins.imm & 2) != 0;
+    cs.m19_dirty = 1;
+    transition {
+        shape == |fir|::BSHAPE_ALL_ERASED -> reject(cs, CHK_BOUNDARY_SHAPE, idx, ins.src_tok),
+        shape == |fir|::BSHAPE_BARE_SLICE && !has_custom_abi -> reject(cs, CHK_BOUNDARY_SHAPE, idx, ins.src_tok),
+        shape == |fir|::BSHAPE_CASE_BEARING && !has_custom_abi -> reject(cs, CHK_BOUNDARY_SHAPE, idx, ins.src_tok),
+        (shape == |fir|::BSHAPE_FIXED_RECORD || shape == |fir|::BSHAPE_DARWIN_INT_AGG) && non_erased == 0 -> reject(cs, CHK_BOUNDARY_SHAPE, idx, ins.src_tok),
+        shape >= 1 && shape <= 8 -> true,
+        _ -> reject(cs, CHK_BOUNDARY_SHAPE, idx, ins.src_tok)
+    }
+}
+
+machine check_m19_phys_auth(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let exercised: u64 = ins.arg0 & 65535;
+    let permitted: u64 = ins.arg1 & 65535;
+    let is_classified: bool = ins.imm != 0;
+    cs.m19_dirty = 1;
+    transition is_classified && ((exercised & (~permitted)) == 0) {
+        true -> true,
+        _ -> reject(cs, CHK_PHYS_AUTHORITY, idx, ins.src_tok)
+    }
+}
+
 machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.op {
         1  -> check_const_inst(prog, ins, idx, cs),                // OP_CONST_INT
@@ -7973,6 +8256,16 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         155 -> check_m18_state_plan(ins, idx, cs),                 // OP_STATE_PLAN_CHK
         156 -> true,                                               // OP_ASM_HALT (modeled `hlt`)
         157 -> check_m18_ptr_marshal(ins, idx, cs),                // OP_PTR_MARSHAL
+        160 -> check_m19_quotient_project(prog, ins, idx, cs),     // OP_QUOTIENT_PROJECT
+        161 -> check_m19_quotient_lift(prog, ins, idx, cs),        // OP_QUOTIENT_LIFT
+        162 -> check_m19_proof_rule(ins, idx, cs),                 // OP_PROOF_RULE_CHECK
+        163 -> check_m19_contra_elim(ins, idx, cs),                // OP_CONTRA_ELIM
+        164 -> check_m19_kernel_sig(ins, idx, cs),                 // OP_KERNEL_SIG_CHECK
+        165 -> check_m19_kernel_convert(ins, idx, cs),             // OP_KERNEL_CONVERT
+        166 -> check_m19_struct_pred(prog, ins, idx, cs),          // OP_STRUCT_PRED_EQ
+        167 -> check_m19_behavior_excl(prog, ins, idx, cs),        // OP_BEHAVIOR_EXCL_CHK
+        168 -> check_m19_boundary_shape(ins, idx, cs),             // OP_BOUNDARY_SHAPE_CHK
+        169 -> check_m19_phys_auth(ins, idx, cs),                  // OP_PHYS_AUTH_CHK
         _  -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
 }

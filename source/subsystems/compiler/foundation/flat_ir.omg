@@ -767,6 +767,34 @@ public const OP_AP_TRANSITION: u8 = 154;   // arg0 = root_slot, arg1 = from_stat
 public const OP_STATE_PLAN_CHK: u8 = 155;  // arg0 = actual_fp, arg1 = permitted_fp, imm = (clob<<32)|(unsaved<<16)|exit_ok
 public const OP_ASM_HALT: u8 = 156;        // imm = halt_code (modeled `hlt` -> PSI_OUTCOME_HALTED = 5)
 public const OP_PTR_MARSHAL: u8 = 157;     // dst = ValId, arg0 = ptr_place, arg1 = (0=ok,1=deref_bad,2=idx_bad,3=w_init,4=w_read_bad)
+// M19 Package manager, build ecosystem & advanced proofs opcodes (160..=169):
+public const OP_QUOTIENT_PROJECT: u8 = 160;  // arg0 = quotient_slot, arg1 = rep_val, imm = 0
+public const OP_QUOTIENT_LIFT: u8 = 161;     // arg0 = quotient_slot, arg1 = cong_proved(0/1), imm = (opaque_breach<<2)|(decides_eq<<1)|is_define
+public const OP_PROOF_RULE_CHECK: u8 = 162;  // arg0 = rule_tag, arg1 = provisional_admitted(0/1), imm = marker_version
+public const OP_CONTRA_ELIM: u8 = 163;       // arg0 = falsehood_proved(0/1), arg1 = local_scope_id, imm = escapes_scope(0/1)
+public const OP_KERNEL_SIG_CHECK: u8 = 164;  // arg0 = decl_idx, arg1 = ref_decl_idx, imm = (assumption_bit<<8)|strict_pos_ok(0/1)
+public const OP_KERNEL_CONVERT: u8 = 165;    // arg0 = steps_needed, arg1 = budget_override(0=default), imm = strict_sort(0/1)
+public const OP_STRUCT_PRED_EQ: u8 = 166;    // arg0 = struct_pred_slot, arg1 = flags, imm = shape_kind
+public const OP_BEHAVIOR_EXCL_CHK: u8 = 167; // arg0 = preopt_slot, arg1 = excl_crash_mask, imm = (excl_phys_mask<<16)|excl_svc_mask
+public const OP_BOUNDARY_SHAPE_CHK: u8 = 168;// arg0 = BSHAPE_*, arg1 = non_erased_fields, imm = (has_custom_abi<<1)|is_darwin_int_agg
+public const OP_PHYS_AUTH_CHK: u8 = 169;     // arg0 = exercised_mask, arg1 = permitted_mask, imm = is_classified(0/1)
+
+// M19 BoundarySignature shape kinds (`wiki/spec/build/boundary_shapes.md`):
+public const BSHAPE_SCALAR: u64          = 1;
+public const BSHAPE_FIXED_RECORD: u64    = 2;
+public const BSHAPE_FIXED_ARRAY: u64     = 3;
+public const BSHAPE_DARWIN_INT_AGG: u64  = 4;
+public const BSHAPE_BARE_SLICE: u64      = 5; // Rejected at default foreign leaf
+public const BSHAPE_ALL_ERASED: u64      = 6; // Rejected: no by-value ABI carrier
+public const BSHAPE_CASE_BEARING: u64    = 7; // Rejected without public ABI shape
+public const BSHAPE_CALLBACK_FPTR: u64   = 8;
+
+// M19 ProofRuleFoundation classification (`wiki/spec/proofs/classicality.md`):
+public const PROOF_FOUND_CONSTRUCTIVE: u8 = 1;
+public const PROOF_FOUND_DECIDABLE: u8    = 2;
+public const PROOF_FOUND_TRUSTED: u8      = 3;
+public const PROOF_FOUND_CLASSICAL: u8    = 4; // Reserved: zero admitted rules map here!
+public const PROOF_SYSTEM_MARKER_V9: u64  = 9;
 
 // M18 Closed checked-assembly instruction catalog (1..=20 valid; 0 or >20 rejected):
 public const ASM_OP_NOP: u64       = 1;
@@ -1058,6 +1086,8 @@ public data FlatIR {
     has_bounded_growth: u8;
     // M18 single-byte fast-path gate flag (0 new arrays in FlatIR!):
     has_m18_ops: u8;
+    // M19 single-byte fast-path gate flag (0 new arrays in FlatIR!):
+    has_m19_ops: u8;
     // Compact 16-entry suspension crossing table (~320 B, O(1) reset):
     crossings: [SuspensionCrossing; 16];
     crossing_count: u8;
@@ -1295,6 +1325,7 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.has_content_op = 0;
     ir.has_bounded_growth = 0;
     ir.has_m18_ops = 0;
+    ir.has_m19_ops = 0;
     ir.crossing_count = 0;
     ir.block_count = 0;
     ir.cur_blk = 0;
@@ -1516,6 +1547,10 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
         };
         match ins.op >= OP_ASM_BEGIN && ins.op <= OP_PTR_MARSHAL {
             true -> { ir.has_m18_ops = 1; },
+            _ -> {}
+        };
+        match ins.op >= OP_QUOTIENT_PROJECT && ins.op <= OP_PHYS_AUTH_CHK {
+            true -> { ir.has_m19_ops = 1; },
             _ -> {}
         };
         next

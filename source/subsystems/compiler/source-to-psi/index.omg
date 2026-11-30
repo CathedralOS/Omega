@@ -7691,3 +7691,17 @@ public machine scan_file(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mut
     |arena|::reset_program(prog);
     scan_file_append(src, 0, 0, 0, src.length, ts, prog)
 }
+
+// --- M19 Pass 1 registration helpers (Quotients, PreOptSummary, StructPredTable) ---
+
+public machine register_quotient_decl(prog: @mutable |arena|::ProgramArena, decl_id: u16, carrier_decl: u16, flags: u8, rel_hash: u64) -> u64 {
+    |arena|::push_quotient(prog, decl_id, carrier_decl, flags, rel_hash)
+}
+
+public machine register_preopt_summary(prog: @mutable |arena|::ProgramArena, decl_id: u16, crash_mask: u8, svc_mask: u64, phys_mask: u16, opt_enabled: u32, hist_ret: u8) -> u64 {
+    |arena|::push_preopt_summary(prog, decl_id, crash_mask, svc_mask, phys_mask, opt_enabled, hist_ret)
+}
+
+public machine register_struct_pred(prog: @mutable |arena|::ProgramArena, decl_id: u16, shape_kind: u8, field_count: u8, rel_count: u8, flags: u8) -> u64 {
+    |arena|::push_struct_pred(prog, decl_id, shape_kind, field_count, rel_count, flags)
+}

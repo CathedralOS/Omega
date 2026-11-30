@@ -227,6 +227,33 @@ public const CHK_EXT_ROOT_FENCE: u8           = 144;
 public const CHK_AP_LIFECYCLE: u8             = 145;
 public const CHK_STATE_PLAN_FOOTPRINT: u8     = 146;
 public const CHK_STATE_PLAN_CLOBBER: u8       = 147;
+// M19 Package manager, build ecosystem & advanced proofs diagnostic codes (148..=173):
+public const CHK_PKG_KEY_INVALID: u8          = 148;
+public const CHK_LOCK_VERSION_INVALID: u8     = 149;
+public const CHK_LOCK_STALE_INPUT: u8         = 150;
+public const CHK_LOCK_ASSUMED_BINDING: u8     = 151;
+public const CHK_LOCK_CONTROL_STATE: u8       = 152;
+public const CHK_GRAPH_CYCLE: u8              = 153;
+public const CHK_GRAPH_CONFLICT: u8           = 154;
+public const CHK_GRAPH_REACH_CEILING: u8      = 155;
+public const CHK_GRAPH_CARRIED_TYPE: u8       = 156;
+public const CHK_RESOLVER_SECURITY: u8        = 157;
+public const CHK_REVIEW_PRE_EXEC: u8          = 158;
+public const CHK_TEST_COMPARE_MISMATCH: u8    = 159;
+public const CHK_WX_PLACEMENT: u8             = 160;
+public const CHK_MACOS_BUNDLE_ID: u8          = 161;
+public const CHK_PHYS_AUTHORITY: u8           = 162;
+public const CHK_OCREQ_FRAMING: u8            = 163;
+public const CHK_BEHAVIOR_EXCLUDED: u8        = 164;
+public const CHK_OPT_INVALID: u8              = 165;
+public const CHK_BOUNDARY_SHAPE: u8           = 166;
+public const CHK_QUOTIENT_INVALID: u8         = 167;
+public const CHK_CLASSICAL_RULE: u8           = 168;
+public const CHK_KERNEL_PREFIX_ORDER: u8      = 169;
+public const CHK_KERNEL_STRICT_POS: u8        = 170;
+public const CHK_KERNEL_STEP_CEILING: u8      = 171;
+public const CHK_PSI_ADMISSION: u8            = 172;
+public const CHK_STRUCT_PRED_CANON: u8        = 173;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
 
@@ -693,6 +720,55 @@ public data ExternalRootTable {
     stack_bytes: [u32; 64];
 }
 
+// --- M19 dirty-gated SoA tables (QuotientTable, PreOptSummary, StructPredTable) ---
+
+public const QUOTF_MERE_EQ: u8    = 1;  // Selected MereEquivalence<C, rel> conformance
+public const QUOTF_IS_MERE: u8    = 2;  // Relation proved MereRelation (IsMere)
+public const QUOTF_OPAQUE: u8     = 4;  // Mathematical carrier is opaque (no direct rep access)
+public const QUOTF_DECIDES_EQ: u8 = 8;  // Selected DecidesEquivalence<C, rel> executable witness
+public const QUOTF_CONG_OK: u8    = 16; // Lift/define congruence proof checked
+
+public data QuotientTable {
+    dirty: u8;
+    count: u64;                 // 1..=15 (slot 0 sentinel)
+    decl_id: [u16; 16];
+    carrier_decl: [u16; 16];
+    flags: [u8; 16];            // QUOTF_*
+    rel_hash: [u64; 16];
+}
+
+public data PreOptSummary {
+    dirty: u8;
+    count: u64;                 // 1..=15 (slot 0 sentinel)
+    decl_id: [u16; 16];
+    crash_mask: [u8; 16];       // Pre-opt crash causes (CRASH_TRAP | CRASH_ABORT)
+    svc_mask: [u64; 16];        // Pre-opt abstract service contributions
+    phys_mask: [u16; 16];       // Pre-opt 16-bit PhysicalAuthorityClass mask
+    opt_enabled_mask: [u32; 16];
+    history_retained: [u8; 16]; // 1 if pre-opt history retained in Psi
+}
+
+public const SPRED_SHAPE_RECORD: u8      = 1;
+public const SPRED_SHAPE_ZERO_REC: u8    = 2; // Truly zero-member record -> true
+public const SPRED_SHAPE_ALL_ERASED: u8  = 3; // All-erased record (NOT zero-member!)
+public const SPRED_SHAPE_SUM_NOPAY: u8   = 4; // Payload-less sum
+public const SPRED_SHAPE_SUM_PAY: u8     = 5; // Payload-bearing sum
+
+public const SPREDF_CANON_ORDER: u8 = 1;
+public const SPREDF_NO_DUP: u8      = 2;
+public const SPREDF_HAS_IEEE: u8    = 4;
+public const SPREDF_IEEE_EXACT: u8  = 8; // Preserves NaN non-reflexivity & signed-zero equality
+
+public data StructPredTable {
+    dirty: u8;
+    count: u64;                 // 1..=15 (slot 0 sentinel)
+    decl_id: [u16; 16];
+    shape_kind: [u8; 16];       // SPRED_SHAPE_*
+    field_count: [u8; 16];
+    relevant_count: [u8; 16];
+    flags: [u8; 16];            // SPREDF_*
+}
+
 public data TypeEntry [copy] {
     kind: u8;         // TYK_* constant; 0 = None (ZII).
     flags: u8;        // TYF_* bitmask.
@@ -958,6 +1034,9 @@ public data ProgramArena {
     opaques: OpaqueTable;          // Flat 1D SoA M18 Opaque representations (dirty-gated O(1) reset).
     callbacks: CallbackTable;      // Flat 1D SoA M18 private callback slots & thunks (dirty-gated O(1) reset).
     ext_roots: ExternalRootTable;  // Flat 1D SoA M18 unified external root ledger & AP states (dirty-gated O(1) reset).
+    quotients: QuotientTable;      // Flat 1D SoA M19 quotient types & equivalence conformances (dirty-gated O(1) reset).
+    preopt: PreOptSummary;         // Flat 1D SoA M19 pre-opt behavior exclusion summaries (dirty-gated O(1) reset).
+    struct_preds: StructPredTable; // Flat 1D SoA M19 structural predicate & Equatable expansions (dirty-gated O(1) reset).
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
@@ -2394,6 +2473,115 @@ public machine push_ext_root(
     }
 }
 
+// --- M19 dirty-gated table reset & push helpers ---
+
+machine reset_quotients(t: @mutable QuotientTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_q(t, 1, lim), _ -> {} };
+    machine clear_q(t: @mutable QuotientTable, i: u64, lim: u64) {
+        transition i <= lim && i < 16 { true -> step_q(t, i, lim), _ -> {} }
+    }
+    machine step_q(t: @mutable QuotientTable, i: u64, lim: u64)
+    requires i < 16 {
+        t.decl_id[i] = 0; t.carrier_decl[i] = 0; t.flags[i] = 0; t.rel_hash[i] = 0;
+        transition { _ -> clear_q(t, i + 1, lim) }
+    }
+}
+
+machine reset_preopt(t: @mutable PreOptSummary) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_p(t, 1, lim), _ -> {} };
+    machine clear_p(t: @mutable PreOptSummary, i: u64, lim: u64) {
+        transition i <= lim && i < 16 { true -> step_p(t, i, lim), _ -> {} }
+    }
+    machine step_p(t: @mutable PreOptSummary, i: u64, lim: u64)
+    requires i < 16 {
+        t.decl_id[i] = 0; t.crash_mask[i] = 0; t.svc_mask[i] = 0;
+        t.phys_mask[i] = 0; t.opt_enabled_mask[i] = 0; t.history_retained[i] = 0;
+        transition { _ -> clear_p(t, i + 1, lim) }
+    }
+}
+
+machine reset_struct_preds(t: @mutable StructPredTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_sp(t, 1, lim), _ -> {} };
+    machine clear_sp(t: @mutable StructPredTable, i: u64, lim: u64) {
+        transition i <= lim && i < 16 { true -> step_sp(t, i, lim), _ -> {} }
+    }
+    machine step_sp(t: @mutable StructPredTable, i: u64, lim: u64)
+    requires i < 16 {
+        t.decl_id[i] = 0; t.shape_kind[i] = 0; t.field_count[i] = 0;
+        t.relevant_count[i] = 0; t.flags[i] = 0;
+        transition { _ -> clear_sp(t, i + 1, lim) }
+    }
+}
+
+public machine push_quotient(prog: @mutable ProgramArena, decl_id: u16, carrier_decl: u16, flags: u8, rel_hash: u64) -> u64 {
+    transition prog.quotients.count < 15 {
+        true -> write_q(prog, decl_id, carrier_decl, flags, rel_hash),
+        _ -> 0
+    }
+    machine write_q(prog: @mutable ProgramArena, did: u16, cid: u16, fl: u8, rh: u64) -> u64
+    requires prog.quotients.count < 15 {
+        let next: u64 = prog.quotients.count + 1;
+        prog.quotients.dirty = 1;
+        prog.quotients.decl_id[next] = did;
+        prog.quotients.carrier_decl[next] = cid;
+        prog.quotients.flags[next] = fl;
+        prog.quotients.rel_hash[next] = rh;
+        prog.quotients.count = next;
+        next
+    }
+}
+
+public machine push_preopt_summary(prog: @mutable ProgramArena, decl_id: u16, crash_mask: u8, svc_mask: u64, phys_mask: u16, opt_enabled: u32, hist_ret: u8) -> u64 {
+    transition prog.preopt.count < 15 {
+        true -> write_po(prog, decl_id, crash_mask, svc_mask, phys_mask, opt_enabled, hist_ret),
+        _ -> 0
+    }
+    machine write_po(prog: @mutable ProgramArena, did: u16, cm: u8, sm: u64, pm: u16, oe: u32, hr: u8) -> u64
+    requires prog.preopt.count < 15 {
+        let next: u64 = prog.preopt.count + 1;
+        prog.preopt.dirty = 1;
+        prog.preopt.decl_id[next] = did;
+        prog.preopt.crash_mask[next] = cm;
+        prog.preopt.svc_mask[next] = sm;
+        prog.preopt.phys_mask[next] = pm;
+        prog.preopt.opt_enabled_mask[next] = oe;
+        prog.preopt.history_retained[next] = hr;
+        prog.preopt.count = next;
+        next
+    }
+}
+
+public machine push_struct_pred(prog: @mutable ProgramArena, decl_id: u16, shape_kind: u8, field_count: u8, rel_count: u8, flags: u8) -> u64 {
+    transition prog.struct_preds.count < 15 {
+        true -> write_sp(prog, decl_id, shape_kind, field_count, rel_count, flags),
+        _ -> 0
+    }
+    machine write_sp(prog: @mutable ProgramArena, did: u16, sk: u8, fc: u8, rc: u8, fl: u8) -> u64
+    requires prog.struct_preds.count < 15 {
+        let next: u64 = prog.struct_preds.count + 1;
+        prog.struct_preds.dirty = 1;
+        prog.struct_preds.decl_id[next] = did;
+        prog.struct_preds.shape_kind[next] = sk;
+        prog.struct_preds.field_count[next] = fc;
+        prog.struct_preds.relevant_count[next] = rc;
+        prog.struct_preds.flags[next] = fl;
+        prog.struct_preds.count = next;
+        next
+    }
+}
+
 public machine reset_program(prog: @mutable ProgramArena) {
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_decls: u64 = prog.decl_count;
@@ -2448,6 +2636,9 @@ public machine reset_program(prog: @mutable ProgramArena) {
     reset_opaques(@mutable prog.opaques);
     reset_callbacks(@mutable prog.callbacks);
     reset_ext_roots(@mutable prog.ext_roots);
+    reset_quotients(@mutable prog.quotients);
+    reset_preopt(@mutable prog.preopt);
+    reset_struct_preds(@mutable prog.struct_preds);
     clear_dirty(prog, 0, dbc);
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) {

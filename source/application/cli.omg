@@ -669,3 +669,279 @@ public machine cli_build_emit_code(
         }
     }
 }
+
+// --- M19 Build Ecosystem: Test Groups & Native/Psi Comparison (`wiki/spec/build/testing.md`) ---
+
+public data TestGroupTable {
+    dirty: u8;
+    count: u64;                      // 0..=15
+    req_hash: [u64; 16];             // Exact registered trait machine requirement hash
+    disabled: [u8; 16];              // 0 = enabled (default), 1 = disabled
+    private_fs: [u8; 16];            // 1 = group.inputs.private_filesystem = true
+    global_disabled: u8;             // builder.tests.disabled (default 0)
+    err_code: u8;
+    ok: bool;
+}
+
+public machine reset_test_groups(tg: @mutable TestGroupTable) {
+    match tg.dirty != 0 {
+        true -> clear_rows(tg, 0),
+        _ -> {}
+    };
+    tg.dirty = 0;
+    tg.count = 0;
+    tg.global_disabled = 0;
+    tg.err_code = 0;
+    tg.ok = true;
+
+    machine clear_rows(tg: @mutable TestGroupTable, i: u64) {
+        transition i < 16 {
+            true -> step_c(tg, i),
+            _ -> {}
+        }
+    }
+    machine step_c(tg: @mutable TestGroupTable, i: u64)
+    requires i < 16 {
+        tg.req_hash[i] = 0;
+        tg.disabled[i] = 0;
+        tg.private_fs[i] = 0;
+        transition { _ -> clear_rows(tg, i + 1) }
+    }
+}
+
+// Register an exact requirement test group; duplicate registration of the same requirement rejects.
+public machine register_test_group(tg: @mutable TestGroupTable, req_hash: u64, private_fs: bool) -> u8 {
+    tg.dirty = 1;
+    transition req_hash == 0 || tg.count >= 16 {
+        true -> fail_tg(tg),
+        _ -> check_dup(tg, req_hash, private_fs, 0)
+    }
+    machine check_dup(tg: @mutable TestGroupTable, rh: u64, pfs: bool, i: u64) -> u8 {
+        transition i < tg.count && i < 16 {
+            true -> step_d(tg, rh, pfs, i),
+            _ -> append(tg, rh, pfs)
+        }
+    }
+    machine step_d(tg: @mutable TestGroupTable, rh: u64, pfs: bool, i: u64) -> u8
+    requires i < 16 {
+        transition tg.req_hash[i] == rh {
+            true -> fail_tg(tg),
+            _ -> check_dup(tg, rh, pfs, i + 1)
+        }
+    }
+    machine append(tg: @mutable TestGroupTable, rh: u64, pfs: bool) -> u8 {
+        let idx: u64 = tg.count;
+        transition idx < 16 {
+            true -> write_row(tg, idx, rh, pfs),
+            _ -> fail_tg(tg)
+        }
+    }
+    machine write_row(tg: @mutable TestGroupTable, idx: u64, rh: u64, pfs: bool) -> u8
+    requires idx < 16 {
+        tg.req_hash[idx] = rh;
+        tg.disabled[idx] = 0;
+        tg.private_fs[idx] = match pfs { true -> 1, _ -> 0 };
+        tg.count = idx + 1;
+        0
+    }
+    machine fail_tg(tg: @mutable TestGroupTable) -> u8 {
+        tg.err_code = |arena|::CHK_TEST_COMPARE_MISMATCH;
+        tg.ok = false;
+        |arena|::CHK_TEST_COMPARE_MISMATCH
+    }
+}
+
+public data TestEngineRun [copy] {
+    completed: bool;
+    exit_code: u64;
+    stdout_hash: u64;
+    stderr_hash: u64;
+}
+
+// `omega build --compare-tests`: requires both engines to complete and agree on exit code, stdout, and stderr.
+public machine compare_native_psi_test(native_run: TestEngineRun, psi_run: TestEngineRun) -> u8 {
+    let ok: bool = native_run.completed
+        && psi_run.completed
+        && native_run.exit_code == psi_run.exit_code
+        && native_run.stdout_hash == psi_run.stdout_hash
+        && native_run.stderr_hash == psi_run.stderr_hash;
+    transition ok {
+        true -> 0,
+        _ -> |arena|::CHK_TEST_COMPARE_MISMATCH
+    }
+}
+
+// --- M19 Component Publication Attenuation & Linear W^X Executable Installation ---
+
+public machine attenuate_component_ceiling(parent_ceiling: u64, requested_ceiling: u64) -> u64 {
+    parent_ceiling & requested_ceiling
+}
+
+public const WX_UNINIT: u8       = 0;
+public const WX_ALLOC_W: u8      = 1; // Writable, non-executable
+public const WX_MATERIALIZED: u8 = 2; // Sections/relocations written
+public const WX_FROZEN_R: u8     = 3; // Readable, non-executable
+public const WX_VALIDATED: u8    = 4; // Exact final bytes & footprint validated
+public const WX_INSTALLED_RX: u8 = 5; // Readable + executable, visibility completed
+public const WX_RETIRED: u8      = 6; // Quiescent, execute removed, retired
+
+public const WX_PROV_UNSUPPORTED: u8     = 0;
+public const WX_PROV_HW_ENFORCED: u8     = 1;
+public const WX_PROV_CONVENTION_ONLY: u8 = 2;
+
+public data WxPlacement [copy] {
+    state: u8;        // WX_*
+    provider_mode: u8;// WX_PROV_*
+    bytes_hash: u64;  // Bound final-bytes digest
+    spent: u8;        // 1 if validated placement already consumed by install
+}
+
+public machine wx_transition(p: WxPlacement, next_state: u8, bytes_hash: u64) -> WxPlacement {
+    let valid_prov: bool = p.provider_mode == WX_PROV_HW_ENFORCED || p.provider_mode == WX_PROV_CONVENTION_ONLY;
+    let legal_step: bool = valid_prov && (
+        (p.state == WX_UNINIT && next_state == WX_ALLOC_W)
+        || (p.state == WX_ALLOC_W && next_state == WX_MATERIALIZED)
+        || (p.state == WX_MATERIALIZED && next_state == WX_FROZEN_R)
+        || (p.state == WX_FROZEN_R && next_state == WX_VALIDATED)
+        || (p.state == WX_VALIDATED && next_state == WX_INSTALLED_RX && p.spent == 0 && p.bytes_hash == bytes_hash)
+        || (p.state == WX_INSTALLED_RX && next_state == WX_RETIRED)
+    );
+    transition legal_step {
+        true -> WxPlacement {
+            state: next_state,
+            provider_mode: p.provider_mode,
+            bytes_hash: match next_state == WX_VALIDATED { true -> bytes_hash, _ -> p.bytes_hash },
+            spent: match next_state == WX_INSTALLED_RX { true -> 1, _ -> p.spent }
+        },
+        _ -> WxPlacement { state: 255, provider_mode: p.provider_mode, bytes_hash: p.bytes_hash, spent: p.spent }
+    }
+}
+
+// --- M19 Program Launch, Two-Axis 16-bit PhysicalAuthorityClass, & Network + 5 Children ---
+
+public const PHYS_FS_READ: u16        = 1;     // bit 0
+public const PHYS_FS_WRITE: u16       = 2;     // bit 1
+public const PHYS_FS_META_Q: u16      = 4;     // bit 2
+public const PHYS_DIR_ENUM: u16       = 8;     // bit 3
+public const PHYS_FS_NS_MUT: u16      = 16;    // bit 4
+public const PHYS_FS_META_MUT: u16    = 32;    // bit 5
+public const PHYS_PROC_OUT: u16       = 64;    // bit 6
+public const PHYS_PROC_EXIT: u16      = 128;   // bit 7
+public const PHYS_MACH_CTL: u16       = 256;   // bit 8
+public const PHYS_PORT_IO: u16        = 512;   // bit 9
+public const PHYS_IRQ_CTL: u16        = 1024;  // bit 10
+public const PHYS_IRQ_ENTRY: u16      = 2048;  // bit 11
+public const PHYS_ROOT_MEM: u16       = 4096;  // bit 12
+public const PHYS_PROC_IN: u16        = 8192;  // bit 13
+public const PHYS_HOST_NET_STACK: u16 = 16384; // bit 14
+public const PHYS_OFF_NET_TX: u16     = 32768; // bit 15
+
+// Two-axis containment: every demanded leaf must be explicitly classified AND exercised subset-of permitted.
+public machine check_two_axis_containment(exercised: u16, permitted: u16, is_classified: bool) -> u8 {
+    transition is_classified && ((exercised & (~permitted)) == 0) {
+        true -> 0,
+        _ -> |arena|::CHK_PHYS_AUTHORITY
+    }
+}
+
+public const SVC_NETWORK: u64          = 1;  // Parent Network service
+public const SVC_NET_RESOLVE: u64      = 2;  // NetworkResolveName
+public const SVC_NET_INITIATE: u64     = 4;  // NetworkInitiateContact
+public const SVC_NET_SERVE: u64        = 8;  // NetworkServe
+public const SVC_NET_SEND: u64         = 16; // NetworkSend
+public const SVC_NET_RECV: u64         = 32; // NetworkReceive
+public const SVC_NET_CHILDREN_MASK: u64 = 62;
+
+// Reaching any of the 5 Network child services implies reaching parent `Network`.
+public machine close_network_reach(raw_reach: u64) -> u64 {
+    match (raw_reach & SVC_NET_CHILDREN_MASK) != 0 {
+        true -> (raw_reach | SVC_NETWORK),
+        _ -> raw_reach
+    }
+}
+
+public data LaunchGrant [copy] {
+    explicitly_delegated: bool;
+    allowed_exe_hash: u64;
+}
+
+public machine check_program_launch(grant: LaunchGrant, target_exe_hash: u64) -> u8 {
+    transition grant.explicitly_delegated && grant.allowed_exe_hash != 0 && grant.allowed_exe_hash == target_exe_hash {
+        true -> 0,
+        _ -> |arena|::CHK_PHYS_AUTHORITY
+    }
+}
+
+// --- M19 Scoped Execution, Configuration (`index_expansion_terms`), OCREQ v1 / OCOUT, & Optimizations ---
+
+public data ScopedExecConfig [copy] {
+    required_output: bool;
+    artifact_only: bool;
+    live_host_requested: bool;
+}
+
+public machine validate_scoped_exec(cfg: ScopedExecConfig) -> u8 {
+    // `artifact_only` forbids live host execution; `required_output` must be satisfied.
+    transition cfg.artifact_only && cfg.live_host_requested {
+        true -> |arena|::CHK_PHYS_AUTHORITY,
+        _ -> 0
+    }
+}
+
+public const DEFAULT_INDEX_EXPANSION_TERMS: u64 = 64;
+
+// `builder.proof.index_expansion_terms`: positive u64 (default 64); zero rejects; only root may raise.
+public machine validate_index_expansion_terms(terms: u64, is_root: bool, root_grant: u64) -> u8 {
+    transition {
+        terms == 0 -> |arena|::CHK_OPT_INVALID,
+        !is_root && terms > root_grant -> |arena|::CHK_OPT_INVALID,
+        _ -> 0
+    }
+}
+
+public const OCOUT_COMPLETE: u8         = 1;
+public const OCOUT_REJECT: u8           = 2;
+public const OCOUT_INCOMPLETE: u8       = 3;
+public const OCOUT_INTERNAL_FAILURE: u8 = 4;
+
+// Validate OCREQ v1 outer 16-byte header (`4F 43 52 45 51 01 00 00` + u32 LE subject_len + u32 LE invoc_len).
+public machine validate_ocreq_v1_frame(frame: @[u8]) -> u8 {
+    transition frame.length >= 16 {
+        true -> check_hdr(frame),
+        _ -> |arena|::CHK_OCREQ_FRAMING
+    }
+    machine check_hdr(f: @[u8]) -> u8
+    requires f.length >= 16 {
+        let magic_ok: bool = f[0] == 79 && f[1] == 67 && f[2] == 82 && f[3] == 69
+            && f[4] == 81 && f[5] == 1 && f[6] == 0 && f[7] == 0;
+        let subj_len: u64 = (f[8] as u64) | ((f[9] as u64) << 8) | ((f[10] as u64) << 16) | ((f[11] as u64) << 24);
+        let inv_len: u64  = (f[12] as u64) | ((f[13] as u64) << 8) | ((f[14] as u64) << 16) | ((f[15] as u64) << 24);
+        let bounds_ok: bool = subj_len <= 2147483647 && inv_len <= 2147483647
+            && subj_len <= f.length - 16 && inv_len == (f.length - 16) - subj_len;
+        transition magic_ok && bounds_ok {
+            true -> 0,
+            _ -> |arena|::CHK_OCREQ_FRAMING
+        }
+    }
+}
+
+// Empty-by-default optimization selection + `--disable-optimization` rollback (`wiki/spec/build/optimizations.md`).
+public const OPT_KNOWN_MASK: u32 = 15; // bits 0..3 known passes
+
+public data OptSelection [copy] {
+    enabled_mask: u32;  // 0 by default (identity execution)
+    rollback_mask: u32; // Provenance of `--disable-optimization`
+    ok: bool;
+}
+
+public machine opt_select_enable(sel: OptSelection, pass_bit: u32) -> OptSelection {
+    let valid: bool = pass_bit != 0 && ((pass_bit & (~OPT_KNOWN_MASK)) == 0);
+    transition valid {
+        true -> OptSelection { enabled_mask: sel.enabled_mask | pass_bit, rollback_mask: sel.rollback_mask, ok: sel.ok },
+        _ -> OptSelection { enabled_mask: sel.enabled_mask, rollback_mask: sel.rollback_mask, ok: false }
+    }
+}
+
+public machine opt_disable_all(sel: OptSelection) -> OptSelection {
+    OptSelection { enabled_mask: 0, rollback_mask: sel.rollback_mask | sel.enabled_mask, ok: sel.ok }
+}

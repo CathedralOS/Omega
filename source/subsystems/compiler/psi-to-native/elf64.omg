@@ -295,3 +295,33 @@ public machine lifecycle_example() -> bool {
         && emit_elf64(@out, 1, @mutable img);
     ok && img.ok && img.len == 212 && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15 && img.bytes[133] == 5
 }
+
+// --- M19 ELF64 64 KiB PT_LOAD alignment & PT_INTERP validation (`wiki/spec/build/configuration.md`) ---
+
+public const ELF_PT_LOAD_ALIGN_64K: u64 = 65536; // 0x10000
+
+public machine validate_elf_load_align_64k(p_align: u64) -> bool {
+    p_align >= ELF_PT_LOAD_ALIGN_64K && ((p_align & (p_align - 1)) == 0)
+}
+
+public machine validate_elf_pt_interp(interp: @[u8]) -> bool {
+    let want_x64: [u8; 27] = "/lib64/ld-linux-x86-64.so.2";
+    transition interp.length == 27 {
+        true -> walk(interp, @want_x64[..], 0),
+        _ -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == 27, b.length == 27 {
+        transition i < 27 {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == 27, b.length == 27, i < 27 {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}

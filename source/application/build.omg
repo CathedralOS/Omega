@@ -20,6 +20,9 @@ machine build(builder: @mutable BuildPlan) {
     let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
         location: "../subsystems/interpreter"
     }));
+    let pkg_mgr: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../subsystems/package-manager"
+    }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 2] = [
         Build::service::<|process_authority|::StandardOutput>(builder),

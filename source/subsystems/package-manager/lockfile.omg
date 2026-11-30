@@ -1,0 +1,250 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+Version 4 LF-only `omega.lock` parser and fail-closed validator
+(`wiki/spec/packages/locks.md`):
+  - Enforces outer format `version = 4` and LF-only line endings (rejects CRLF).
+  - Rejects historical `assumed_binding` rows (`CHK_LOCK_ASSUMED_BINDING`).
+  - Stale-input check compares exact source identity, compiler input identity,
+    and target section; never falls back to unlocked mode (`CHK_LOCK_STALE_INPUT`).
+  - Root `omega.lock` (including ASCII case variants) is project control state
+    excluded from local source capture; symlinks into excluded root control
+    files reject (`CHK_LOCK_CONTROL_STATE`), while nested `sub/omega.lock`
+    remains ordinary source.
+*/
+
+public const LOCK_VERSION_V4: u8           = 4;
+public const CHK_LOCK_VERSION_INVALID: u8  = 149;
+public const CHK_LOCK_STALE_INPUT: u8      = 150;
+public const CHK_LOCK_ASSUMED_BINDING: u8  = 151;
+public const CHK_LOCK_CONTROL_STATE: u8    = 152;
+
+public const LOCK_MAX_PKGS: u64 = 16;
+
+public data LockState {
+    dirty: u8;
+    version: u8;
+    target_mask: u8;               // Bitmask (1 << TGT_*) of recorded target sections
+    pkg_count: u64;                // 0..=15
+    pkg_key_hash: [u64; 16];
+    pkg_src_hash: [u64; 16];
+    pkg_compiler_hash: [u64; 16];
+    pkg_target_mask: [u8; 16];
+    err_code: u8;
+    ok: bool;
+}
+
+public machine reset_lock_state(ls: @mutable LockState) {
+    match ls.dirty != 0 {
+        true -> clear_rows(ls, 0),
+        _ -> {}
+    };
+    ls.dirty = 0;
+    ls.version = 0;
+    ls.target_mask = 0;
+    ls.pkg_count = 0;
+    ls.err_code = 0;
+    ls.ok = false;
+
+    machine clear_rows(ls: @mutable LockState, i: u64) {
+        transition i < 16 {
+            true -> step_c(ls, i),
+            _ -> {}
+        }
+    }
+    machine step_c(ls: @mutable LockState, i: u64)
+    requires i < 16 {
+        ls.pkg_key_hash[i] = 0;
+        ls.pkg_src_hash[i] = 0;
+        ls.pkg_compiler_hash[i] = 0;
+        ls.pkg_target_mask[i] = 0;
+        transition { _ -> clear_rows(ls, i + 1) }
+    }
+}
+
+machine has_prefix_at(buf: @[u8], pos: u64, lit: @[u8]) -> bool {
+    transition pos <= buf.length && lit.length <= buf.length - pos {
+        true -> walk(buf, pos, lit, 0),
+        _ -> false
+    }
+    machine walk(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    requires pos <= buf.length, lit.length <= buf.length - pos {
+        transition i < lit.length {
+            true -> step(buf, pos, lit, i),
+            _ -> true
+        }
+    }
+    machine step(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    requires pos <= buf.length, lit.length <= buf.length - pos, i < lit.length {
+        transition buf[pos + i] == lit[i] {
+            true -> walk(buf, pos, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine contains_crlf(buf: @[u8]) -> bool {
+    walk(buf, 0)
+    machine walk(buf: @[u8], i: u64) -> bool {
+        transition i < buf.length {
+            true -> step(buf, i),
+            _ -> false
+        }
+    }
+    machine step(buf: @[u8], i: u64) -> bool
+    requires i < buf.length {
+        transition buf[i] == 13 {
+            true -> true,
+            _ -> walk(buf, i + 1)
+        }
+    }
+}
+
+machine contains_substr(buf: @[u8], needle: @[u8]) -> bool {
+    transition needle.length > 0 && needle.length <= buf.length {
+        true -> walk(buf, needle, 0),
+        _ -> false
+    }
+    machine walk(buf: @[u8], needle: @[u8], i: u64) -> bool
+    requires needle.length > 0, needle.length <= buf.length {
+        transition i <= buf.length - needle.length {
+            true -> step(buf, needle, i),
+            _ -> false
+        }
+    }
+    machine step(buf: @[u8], needle: @[u8], i: u64) -> bool
+    requires needle.length > 0, needle.length <= buf.length, i <= buf.length - needle.length {
+        transition has_prefix_at(buf, i, needle) {
+            true -> true,
+            _ -> walk(buf, needle, i + 1)
+        }
+    }
+}
+
+// Parse & validate v4 LF-only lockfile text.
+public machine parse_lockfile_v4(src: @[u8], ls: @mutable LockState) -> bool {
+    reset_lock_state(ls);
+    ls.dirty = 1;
+    let hdr_v4: [u8; 12] = "version = 4\n";
+    let bad_assumed: [u8; 15] = "assumed_binding";
+    transition {
+        contains_crlf(src) -> fail_ls(ls, CHK_LOCK_VERSION_INVALID),
+        !has_prefix_at(src, 0, @hdr_v4[..]) -> fail_ls(ls, CHK_LOCK_VERSION_INVALID),
+        contains_substr(src, @bad_assumed[..]) -> fail_ls(ls, CHK_LOCK_ASSUMED_BINDING),
+        _ -> ok_ls(ls)
+    }
+    machine ok_ls(ls: @mutable LockState) -> bool {
+        ls.version = LOCK_VERSION_V4;
+        ls.err_code = 0;
+        ls.ok = true;
+        true
+    }
+    machine fail_ls(ls: @mutable LockState, code: u8) -> bool {
+        ls.err_code = code;
+        ls.ok = false;
+        false
+    }
+}
+
+public machine register_lock_pkg(
+    ls: @mutable LockState,
+    key_hash: u64,
+    src_hash: u64,
+    compiler_hash: u64,
+    target_bit: u8
+) -> bool {
+    let idx: u64 = ls.pkg_count;
+    transition ls.ok && idx < 15 {
+        true -> write_row(ls, idx, key_hash, src_hash, compiler_hash, target_bit),
+        _ -> false
+    }
+    machine write_row(ls: @mutable LockState, idx: u64, key_hash: u64, src_hash: u64, compiler_hash: u64, target_bit: u8) -> bool
+    requires idx < 15 {
+        ls.dirty = 1;
+        ls.pkg_key_hash[idx] = key_hash;
+        ls.pkg_src_hash[idx] = src_hash;
+        ls.pkg_compiler_hash[idx] = compiler_hash;
+        ls.pkg_target_mask[idx] = target_bit;
+        ls.target_mask = ls.target_mask | target_bit;
+        ls.pkg_count = idx + 1;
+        true
+    }
+}
+
+// Fail-closed stale-input check: never falls back to unlocked behavior.
+public machine verify_lock_inputs(
+    ls: @LockState,
+    key_hash: u64,
+    cur_src_hash: u64,
+    cur_compiler_hash: u64,
+    target_bit: u8
+) -> u8 {
+    transition !ls.ok || ls.version != LOCK_VERSION_V4 {
+        true -> CHK_LOCK_VERSION_INVALID,
+        _ -> walk(ls, key_hash, cur_src_hash, cur_compiler_hash, target_bit, 0)
+    }
+    machine walk(ls: @LockState, key_hash: u64, cur_src: u64, cur_comp: u64, tbit: u8, i: u64) -> u8 {
+        transition i < ls.pkg_count && i < 16 {
+            true -> step(ls, key_hash, cur_src, cur_comp, tbit, i),
+            _ -> CHK_LOCK_STALE_INPUT
+        }
+    }
+    machine step(ls: @LockState, key_hash: u64, cur_src: u64, cur_comp: u64, tbit: u8, i: u64) -> u8
+    requires i < 16 {
+        transition ls.pkg_key_hash[i] == key_hash {
+            true -> check_match(ls, cur_src, cur_comp, tbit, i),
+            _ -> walk(ls, key_hash, cur_src, cur_comp, tbit, i + 1)
+        }
+    }
+    machine check_match(ls: @LockState, cur_src: u64, cur_comp: u64, tbit: u8, i: u64) -> u8
+    requires i < 16 {
+        let src_ok: bool = ls.pkg_src_hash[i] == cur_src;
+        let comp_ok: bool = ls.pkg_compiler_hash[i] == cur_comp;
+        let tgt_ok: bool = tbit != 0 && ((ls.pkg_target_mask[i] & tbit) != 0);
+        transition src_ok && comp_ok && tgt_ok {
+            true -> 0,
+            _ -> CHK_LOCK_STALE_INPUT
+        }
+    }
+}
+
+// --- Control-state exclusion (`omega.lock` root ASCII case-insensitive) ---
+
+machine to_ascii_lower(c: u8) -> u8 {
+    transition c >= 65 && c <= 90 {
+        true -> (c + 32),
+        _ -> c
+    }
+}
+
+// Returns true iff `rel_path` is root `omega.lock` (any ASCII case variant).
+// Nested paths like `sub/omega.lock` return false (remain ordinary source).
+public machine is_excluded_control_file(rel_path: @[u8]) -> bool {
+    let want: [u8; 10] = "omega.lock";
+    transition rel_path.length == 10 {
+        true -> walk(rel_path, @want[..], 0),
+        _ -> false
+    }
+    machine walk(p: @[u8], w: @[u8], i: u64) -> bool
+    requires p.length == 10, w.length == 10 {
+        transition i < 10 {
+            true -> step(p, w, i),
+            _ -> true
+        }
+    }
+    machine step(p: @[u8], w: @[u8], i: u64) -> bool
+    requires p.length == 10, w.length == 10, i < 10 {
+        transition to_ascii_lower(p[i]) == w[i] {
+            true -> walk(p, w, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Symlinks into excluded root control files reject (`CHK_LOCK_CONTROL_STATE`).
+public machine check_control_symlink(is_symlink: bool, target_rel_path: @[u8]) -> u8 {
+    transition is_symlink && is_excluded_control_file(target_rel_path) {
+        true -> CHK_LOCK_CONTROL_STATE,
+        _ -> 0
+    }
+}

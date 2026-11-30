@@ -3150,3 +3150,58 @@ public machine run_psi_module_with_env(m: @PsiModule, env: PsiTargetEnv, budget:
         _ -> PsiExecResult { outcome: PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
     }
 }
+
+// --- M19 `psi-execution-admission`, Pre-Opt History Retention & Structural Predicates ---
+
+public const PSI_ADMIT_TRUSTED: u8   = 1;
+public const PSI_ADMIT_UNTRUSTED: u8 = 2;
+public const PSI_ADMIT_INSPECT: u8   = 3;
+
+public const PSI_USE_INTERPRET: u8 = 1;
+public const PSI_USE_NATIVE: u8    = 2;
+public const PSI_USE_INSPECT: u8   = 3;
+
+// Ratified `psi-execution-admission` matrix (`wiki/spec/terminal-psi/product.md`):
+// - Trusted + Interpret|Native: requires host-supplied trust witness & exact digest match.
+// - Untrusted + Interpret: admitted for contained interpretation.
+// - Untrusted + Native: ALWAYS REFUSED!
+// - Inspect: structural validation only; refuses Interpret and Native.
+public machine admit_psi_execution(
+    admit_kind: u8,
+    use_kind: u8,
+    host_witness_ok: bool,
+    digest_match: bool
+) -> bool {
+    match admit_kind {
+        1 -> host_witness_ok && digest_match && (use_kind == PSI_USE_INTERPRET || use_kind == PSI_USE_NATIVE || use_kind == PSI_USE_INSPECT),
+        2 -> use_kind == PSI_USE_INTERPRET || use_kind == PSI_USE_INSPECT,
+        3 -> use_kind == PSI_USE_INSPECT,
+        _ -> false
+    }
+}
+
+// Verify pre-opt retained history covers executable body's contributions (`product.md#semantic-boundary`).
+// Missing history supplies no absence evidence and fails closed.
+public machine psi_verify_preopt_history(
+    history_retained: bool,
+    preopt_ops_mask: u64,
+    exec_ops_mask: u64
+) -> bool {
+    history_retained && ((exec_ops_mask & (~preopt_ops_mask)) == 0)
+}
+
+// Verify canonical `Equatable` structural predicate expansion (`structural_predicates.md`).
+public machine psi_validate_struct_pred_canon(
+    shape_kind: u8,
+    canon_order: bool,
+    no_dup: bool,
+    has_ieee: bool,
+    ieee_exact: bool
+) -> bool {
+    shape_kind >= 1
+        && shape_kind <= 5
+        && shape_kind != |arena|::SPRED_SHAPE_ALL_ERASED
+        && canon_order
+        && no_dup
+        && (!has_ieee || ieee_exact)
+}
