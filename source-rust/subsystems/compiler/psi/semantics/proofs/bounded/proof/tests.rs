@@ -97,6 +97,179 @@ fn shared_transport_diamond_dag_verifies_in_linear_time() {
 }
 
 #[test]
+fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assumptions() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_ty = ScalarType::Integer(integer);
+    let levels = 12u64;
+    let mut types = Vec::new();
+    for i in 1..=(levels + 1) {
+        types.push((ValueId::new(i).unwrap(), u64_ty));
+    }
+    let context = PropositionContext::from_value_types(types).unwrap();
+    let var = |i: u64| ScalarTerm::value(ValueId::new(i).unwrap(), u64_ty);
+    let zero = ScalarTerm::integer(integer, IntegerValue::Unsigned(0)).unwrap();
+
+    // Ambient assumptions: v1 == 0, v2 == v1, ..., v_{levels+1} == v_levels,
+    // plus two disjunctions for sibling and nested branching.
+    let mut assumptions = Vec::new();
+    assumptions.push(Proposition::Equal(var(1), zero.clone()));
+    for i in 1..=levels {
+        assumptions.push(Proposition::Equal(var(i + 1), var(i)));
+    }
+    let disj_a = Proposition::Disjunction(vec![
+        Proposition::Atom(PropositionId::new(1).unwrap()),
+        Proposition::Atom(PropositionId::new(2).unwrap()),
+    ]);
+    let disj_b = Proposition::Disjunction(vec![
+        Proposition::Atom(PropositionId::new(3).unwrap()),
+        Proposition::Atom(PropositionId::new(4).unwrap()),
+    ]);
+    let disj_c = Proposition::Disjunction(vec![
+        Proposition::Atom(PropositionId::new(5).unwrap()),
+        Proposition::Atom(PropositionId::new(6).unwrap()),
+    ]);
+    let disj_d = Proposition::Disjunction(vec![
+        Proposition::Atom(PropositionId::new(7).unwrap()),
+        Proposition::Atom(PropositionId::new(8).unwrap()),
+    ]);
+    let tri_disj = Proposition::Disjunction(vec![
+        Proposition::Atom(PropositionId::new(101).unwrap()),
+        Proposition::Atom(PropositionId::new(102).unwrap()),
+        Proposition::Atom(PropositionId::new(103).unwrap()),
+    ]);
+    let disj_indices: Vec<(Proposition, usize)> = [disj_a, disj_b, disj_c, disj_d]
+        .into_iter()
+        .map(|d| {
+            let idx = assumptions.len();
+            assumptions.push(d.clone());
+            (d, idx)
+        })
+        .collect();
+    let tri_idx = assumptions.len();
+    assumptions.push(tri_disj.clone());
+
+    // Build one shared ambient transport diamond concluding v_{levels+1} == 0.
+    let mut current = std::sync::Arc::new(assumption_proof(assumptions[0].clone(), 0));
+    let mut chain = vec![current.clone()];
+    for i in 1..=levels {
+        let step_eq = std::sync::Arc::new(assumption_proof(
+            assumptions[usize::try_from(i).unwrap()].clone(),
+            usize::try_from(i).unwrap(),
+        ));
+        let mut equalities = chain.clone();
+        equalities.push(step_eq);
+        let next = std::sync::Arc::new(ProofNode {
+            conclusion: Proposition::Equal(var(i + 1), zero.clone()),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: current,
+                equalities,
+            },
+        });
+        chain.push(next.clone());
+        current = next;
+    }
+    let goal = current.conclusion.clone();
+    let single_denoted_slots =
+        crate::denote_bounded_certificate(&context, &goal, &assumptions, &[], &current)
+            .unwrap()
+            .arena
+            .len();
+
+    // Reuse the exact same shared `Arc<ProofNode>` across all 16 leaves of a
+    // 4-level binary split (same de Bruijn depth -> zero shifts, O(1) slots).
+    let wrap_ambient = || ProofNode {
+        conclusion: goal.clone(),
+        rule: ProofRule::ValueEqualityTransport {
+            premise: current.clone(),
+            equalities: vec![std::sync::Arc::new(assumption_proof(
+                assumptions[0].clone(),
+                0,
+            ))],
+        },
+    };
+    let mut split_proof = wrap_ambient();
+    for (disj, idx) in disj_indices.iter().rev() {
+        split_proof = ProofNode {
+            conclusion: goal.clone(),
+            rule: ProofRule::DisjunctionElimination {
+                disjunction: Box::new(assumption_proof(disj.clone(), *idx)),
+                branches: vec![split_proof.clone(), split_proof],
+            },
+        };
+    }
+    let split_denoted_slots =
+        crate::denote_bounded_certificate(&context, &goal, &assumptions, &[], &split_proof)
+            .unwrap()
+            .arena
+            .len();
+    assert!(
+        split_denoted_slots < single_denoted_slots * 2,
+        "ambient DAG should share elaborated arena slots across 16 same-depth leaves (single={}, split={})",
+        single_denoted_slots,
+        split_denoted_slots
+    );
+    accept_certificate(&context, &goal, &assumptions, &[], &split_proof).unwrap();
+
+    // Also verify cross-depth shift reuse across a 3-way disjunction (where
+    // branch 0 is at depth +1 and branches 1..2 are at depth +2).
+    let tri_proof = ProofNode {
+        conclusion: goal.clone(),
+        rule: ProofRule::DisjunctionElimination {
+            disjunction: Box::new(assumption_proof(tri_disj, tri_idx)),
+            branches: vec![wrap_ambient(), wrap_ambient(), wrap_ambient()],
+        },
+    };
+    accept_certificate(&context, &goal, &assumptions, &[], &tri_proof).unwrap();
+
+    // Negative twin: a shared `Arc<ProofNode>` citing the local branch
+    // hypothesis (at index `assumptions.len()`) must NOT leak across sibling
+    // branches whose local assumptions differ.
+    let local_idx = assumptions.len();
+    let local_p0 = Proposition::Equal(
+        var(1),
+        ScalarTerm::integer(integer, IntegerValue::Unsigned(1)).unwrap(),
+    );
+    let local_p1 = Proposition::Equal(
+        var(1),
+        ScalarTerm::integer(integer, IntegerValue::Unsigned(2)).unwrap(),
+    );
+    let mut neg_assumptions = assumptions.clone();
+    let neg_disj = Proposition::Disjunction(vec![local_p0.clone(), local_p1]);
+    let neg_disj_idx = neg_assumptions.len();
+    neg_assumptions.push(neg_disj.clone());
+    let shared_local = std::sync::Arc::new(assumption_proof(local_p0.clone(), local_idx + 1));
+    let forged_branch = || ProofNode {
+        conclusion: local_p0.clone(),
+        rule: ProofRule::ValueEqualityTransport {
+            premise: shared_local.clone(),
+            equalities: vec![std::sync::Arc::new(assumption_proof(
+                neg_assumptions[0].clone(),
+                0,
+            ))],
+        },
+    };
+    let forged = ProofNode {
+        conclusion: local_p0.clone(),
+        rule: ProofRule::DisjunctionElimination {
+            disjunction: Box::new(assumption_proof(neg_disj, neg_disj_idx)),
+            branches: vec![forged_branch(), forged_branch()],
+        },
+    };
+    assert!(matches!(
+        accept_certificate(&context, &local_p0, &neg_assumptions, &[], &forged),
+        Err(ProofError::AssumptionConclusionMismatch(_, _))
+    ));
+    assert!(matches!(
+        crate::denote_bounded_certificate(&context, &local_p0, &neg_assumptions, &[], &forged),
+        Err(crate::BoundedDenotationError::Certificate(
+            ProofError::AssumptionConclusionMismatch(_, _)
+        ))
+    ));
+}
+
+#[test]
 fn exact_citations_use_the_current_local_premise() {
     let implication = |premise: Proposition| ProofNode {
         conclusion: Proposition::Implication {

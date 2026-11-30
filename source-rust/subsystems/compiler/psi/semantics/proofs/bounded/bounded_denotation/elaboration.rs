@@ -118,6 +118,7 @@ pub(super) struct PartialNode<'p> {
     pub(super) awaiting: Option<&'p ProofNode>,
     pub(super) evidence: Vec<(&'p ProofNode, TermHandle)>,
     pub(super) premises: Option<Vec<Proposition>>,
+    pub(super) uses_local: bool,
 }
 
 impl<'p> PartialNode<'p> {
@@ -231,6 +232,7 @@ impl<'p> PartialNode<'p> {
             awaiting: None,
             evidence: Vec::with_capacity(count),
             premises,
+            uses_local: false,
         })
     }
 
@@ -442,19 +444,41 @@ impl<'a> Elaboration<'a> {
         let (mut pending, mut cur) = (Vec::new(), W::Node(proof));
         // Within one `scope_id`, `depth`, `roster`, and `positions` are
         // identical, so a shared `Arc<ProofNode>` elaborates to the exact
-        // same de Bruijn `TermHandle` and records the same deduplicated rules
-        // and premises.
-        let mut scoped_terms: HashMap<(u64, usize), TermHandle> = HashMap::new();
+        // same de Bruijn `TermHandle`. Nodes that cite only ambient premises
+        // (`!uses_local`) are also reusable across sibling and deeper scopes
+        // by shifting their free de Bruijn variables when `self.depth` grows.
+        let mut scoped_terms: HashMap<(u64, usize), (TermHandle, bool)> = HashMap::new();
+        let mut ambient_terms: HashMap<usize, (u32, TermHandle)> = HashMap::new();
         'drive: loop {
-            let mut val = match cur {
+            let (mut val, mut val_uses_local) = match cur {
                 W::Node(p) => {
-                    let key = (self.scope_id, p as *const ProofNode as usize);
-                    if let Some(&cached) = scoped_terms.get(&key) {
+                    let ptr = p as *const ProofNode as usize;
+                    let key = (self.scope_id, ptr);
+                    if let Some(&(cached, uses_local)) = scoped_terms.get(&key) {
                         self.steps += 1;
                         if self.steps > MAX_ELABORATION_NODES {
                             return Err(BoundedDenotationError::DepthLimitExceeded);
                         }
-                        cached
+                        (cached, uses_local)
+                    } else if let Some(&(cached_depth, cached_term)) = ambient_terms.get(&ptr)
+                        && self.depth >= cached_depth
+                    {
+                        self.steps += 1;
+                        if self.steps > MAX_ELABORATION_NODES {
+                            return Err(BoundedDenotationError::DepthLimitExceeded);
+                        }
+                        let term = if self.depth == cached_depth {
+                            cached_term
+                        } else {
+                            shift(
+                                &mut self.denotation.arena,
+                                cached_term,
+                                0,
+                                self.depth - cached_depth,
+                            )
+                        };
+                        scoped_terms.insert(key, (term, false));
+                        (term, false)
                     } else {
                         self.enter(p)?;
                         match &p.rule {
@@ -485,9 +509,23 @@ impl<'a> Elaboration<'a> {
                                     cur = W::Node(c);
                                     continue 'drive;
                                 }
+                                let uses_local = matches!(
+                                    p.rule,
+                                    ProofRule::Assumption { index } if index >= self.ambient
+                                );
                                 let term = node.finish(self, subjects, budget)?;
-                                scoped_terms.insert(key, term);
-                                term
+                                scoped_terms.insert(key, (term, uses_local));
+                                if !uses_local {
+                                    ambient_terms
+                                        .entry(ptr)
+                                        .and_modify(|entry| {
+                                            if self.depth < entry.0 {
+                                                *entry = (self.depth, term);
+                                            }
+                                        })
+                                        .or_insert((self.depth, term));
+                                }
+                                (term, uses_local)
                             }
                         }
                     }
@@ -507,6 +545,7 @@ impl<'a> Elaboration<'a> {
                 match pending.pop() {
                     Some(P::Children(mut node)) => {
                         let src = node.awaiting.take().expect("scheduled child");
+                        node.uses_local |= val_uses_local;
                         node.evidence.push((src, val));
                         if let Some(c) = node.next_child() {
                             pending.push(P::Children(node));
@@ -514,8 +553,24 @@ impl<'a> Elaboration<'a> {
                             continue 'drive;
                         }
                         let done_ptr = node.proof as *const ProofNode as usize;
+                        let uses_local = node.uses_local
+                            || matches!(
+                                node.proof.rule,
+                                ProofRule::Assumption { index } if index >= self.ambient
+                            );
                         val = node.finish(self, subjects, budget)?;
-                        scoped_terms.insert((self.scope_id, done_ptr), val);
+                        val_uses_local = uses_local;
+                        scoped_terms.insert((self.scope_id, done_ptr), (val, uses_local));
+                        if !uses_local {
+                            ambient_terms
+                                .entry(done_ptr)
+                                .and_modify(|entry| {
+                                    if self.depth < entry.0 {
+                                        *entry = (self.depth, val);
+                                    }
+                                })
+                                .or_insert((self.depth, val));
+                        }
                     }
                     Some(P::Imp(p, body, dom, sc)) => {
                         sc.close_hypothesis(self);
@@ -529,7 +584,9 @@ impl<'a> Elaboration<'a> {
                         self.rules
                             .insert(AcceptedProofRule::ImplicationIntroduction);
                         val = term;
-                        scoped_terms.insert((self.scope_id, p as *const ProofNode as usize), val);
+                        val_uses_local = true;
+                        scoped_terms
+                            .insert((self.scope_id, p as *const ProofNode as usize), (val, true));
                     }
                     Some(P::Disj(p, disj, branches)) => {
                         let Proposition::Disjunction(ds) = &disj.conclusion else {
@@ -555,7 +612,9 @@ impl<'a> Elaboration<'a> {
                             return Err(cert_err!(ProofError::DisjunctionBranchConclusionMismatch));
                         }
                         self.rules.insert(AcceptedProofRule::DisjunctionElimination);
-                        scoped_terms.insert((self.scope_id, p as *const ProofNode as usize), val);
+                        val_uses_local = true;
+                        scoped_terms
+                            .insert((self.scope_id, p as *const ProofNode as usize), (val, true));
                     }
                     Some(P::CaseZero(case, first, sc)) => {
                         sc.close_hypothesis(self);
@@ -615,6 +674,7 @@ impl<'a> Elaboration<'a> {
                             one,
                             parts.case.conclusion,
                         );
+                        val_uses_local = true;
                     }
                     None => return Ok(val),
                 }
