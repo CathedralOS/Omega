@@ -20,6 +20,8 @@ psi-scalar-applications = { path = "../../../../psi/execution-inputs/scalar-appl
 psi-provider-selections = { path = "../../../../psi/execution-inputs/providers" }
 psi-entry-memory = { path = "../../../../psi/execution-inputs/entry-memory" }
 program-entry-contracts = { path = "../../../representations/program-entry-contracts" }
+target-bound-program = { path = "../../../representations/target-bound-program" }
+target-bound-proposal = { path = "../../../representations/target-bound-program/proposal" }
 target-vocabulary = { path = "../../../representations/target-operations/target-vocabulary" }
 published-runtime-input = { path = "../../../verification/runtime-publication" }
 wire = { path = "../../../../../../foundation/wire" }

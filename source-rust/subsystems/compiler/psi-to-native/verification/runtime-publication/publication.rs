@@ -33,7 +33,7 @@ pub struct RuntimeComponent {
 
 impl RuntimeComponent {
     pub fn admit(
-        call: &verified_optimization_input::AdmittedNativeComponentCall<'_>,
+        call: &target_bound_proposal::AdmittedNativeComponentCall<'_>,
         runtime: TerminalCallableRuntimeProvisions<RuntimeAdapterIdentity>,
         authority: provider_admission::AdmittedNativeCallableAuthority,
         demand: &StackDemand,

@@ -11,7 +11,7 @@ use semantic_vocabulary::BoundaryMachineId;
 use std::collections::BTreeSet;
 use target_bound_program::PreparedNativeExecution;
 use terminal_codec::CanonicalTerminalArtifact;
-use verified_optimization_input::TerminalNativeRealizationProposal;
+use target_bound_proposal::TerminalNativeRealizationProposal;
 
 pub struct RetainedNativeProviderInputs<'input> {
     pub execution: &'input PreparedNativeExecution,

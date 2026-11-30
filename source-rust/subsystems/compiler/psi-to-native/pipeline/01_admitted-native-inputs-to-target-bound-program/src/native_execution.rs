@@ -3,7 +3,7 @@ use diagnostics::Diagnostic;
 use native_execution_scope::derive_native_scope;
 pub use target_bound_program::PreparedNativeExecution;
 use target_bound_program_issuer::BINDER;
-use verified_optimization_input::TerminalNativeRealizationProposal;
+use target_bound_proposal::TerminalNativeRealizationProposal;
 
 mod provider_bindings;
 

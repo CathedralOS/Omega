@@ -9,7 +9,7 @@ use provider_realization::published_application::{
     NativeApplicationSettings, bind_component_export,
 };
 use std::sync::Arc;
-use verified_optimization_input::{
+use target_bound_proposal::{
     ComponentImport, RetainedTerminalArtifact, TerminalNativeRealizationProposal,
 };
 
@@ -316,7 +316,7 @@ pub(crate) fn emit<'a>(
 }
 
 fn export_ordinals(
-    call: &verified_optimization_input::AdmittedNativeComponentCall<'_>,
+    call: &target_bound_proposal::AdmittedNativeComponentCall<'_>,
 ) -> Result<Vec<u32>, Vec<Diagnostic>> {
     let selected = call.selection();
     let module = call.component().module();

@@ -1267,6 +1267,16 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 "entry reachability uses the checked program entry and selected providers",
             )?);
         }
+        violations.extend(transitive_exact_violations(
+            &metadata,
+            &[
+                linear_pipeline::NATIVE_STAGES[1],
+                TARGET_BOUND_PROGRAM,
+                "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/proposal",
+            ],
+            "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input",
+            "stage 01 and target-bound representations must not reach stage 02's verified-optimization-input; keep realization proposals in target-bound-program/proposal",
+        )?);
         violations.extend(transitive_forbidden_violations(
             &metadata,
             SELECTION_REPRESENTATIONS,

@@ -13,7 +13,7 @@ use crate::{
 };
 use diagnostics::Diagnostic;
 use psi_target_layouts::terminal_target_context;
-use verified_optimization_input::{
+use target_bound_program::entry_settlement::{
     NativeProgramEntrySettlement, ValidatedNativeProgramEntrySettlement,
 };
 

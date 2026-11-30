@@ -1,6 +1,6 @@
 //! Join a selected native provider plan to exports independently verified from a component.
-use component_description::VerifiedComponent;
 use build_providers::plans::{ProviderBinding, ProviderPlan};
+use component_description::VerifiedComponent;
 
 pub(super) fn selected_plan_export_positions(
     component: &VerifiedComponent,
@@ -25,12 +25,12 @@ pub(super) fn selected_plan_export_positions(
             });
         }
     }
-    let rows = target_provider_admission::selected_provider_candidate_rows(plan, component.module()).map_err(
-        |detail| IndependentRealizationMismatch::InvalidPlan {
-            plan: plan.name.clone(),
-            detail,
-        },
-    )?;
+    let rows =
+        target_provider_admission::selected_provider_candidate_rows(plan, component.module())
+            .map_err(|detail| IndependentRealizationMismatch::InvalidPlan {
+                plan: plan.name.clone(),
+                detail,
+            })?;
     let mut exports = Vec::new();
     for projected in rows {
         if projected.candidate_positions.is_empty() {
@@ -57,7 +57,8 @@ pub(super) fn selected_plan_export_positions(
     }
     let unresolved: Vec<String> = component
         .module()
-        .interfaces.root_service_reach
+        .interfaces
+        .root_service_reach
         .installation_dependencies
         .iter()
         .map(|dependency| {

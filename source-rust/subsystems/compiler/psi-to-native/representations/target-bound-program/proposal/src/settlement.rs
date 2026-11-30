@@ -192,7 +192,9 @@ pub mod comparison_settlement {
     use super::comparison_occurrences::{
         TerminalIeeeFloatComparisonOccurrenceProposal, TerminalIntegerComparisonOccurrenceProposal,
     };
-    use boundary_applications::{BoundaryApplicationRealization, TerminalBoundaryApplicationCoverage};
+    use boundary_applications::{
+        BoundaryApplicationRealization, TerminalBoundaryApplicationCoverage,
+    };
     use diagnostics::Diagnostic;
     use native_intrinsics::{
         CompilerIntrinsicExecutionIdentity, CompilerPrimitiveFloatBinaryOperation,

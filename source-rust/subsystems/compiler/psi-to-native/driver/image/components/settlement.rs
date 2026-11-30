@@ -7,7 +7,7 @@ use provider_stack_contribution::{
     SameStackContributionAdmissionReceiptId, SameStackProviderPlanCommitment,
 };
 use std::sync::Arc;
-use verified_optimization_input::AdmittedNativeComponentCall;
+use target_bound_proposal::AdmittedNativeComponentCall;
 use wire::digest_encoder::DomainDigestEncoder;
 
 #[derive(Debug)]

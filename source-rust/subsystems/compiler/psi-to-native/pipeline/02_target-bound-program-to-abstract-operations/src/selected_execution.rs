@@ -1,7 +1,7 @@
 //! Lower the selected root or callable to abstract operations.
 use diagnostics::Diagnostic;
 use target_bound_program::{BoundNativeCallable, PreparedNativeExecution};
-use verified_optimization_input::TerminalNativeRealizationProposal;
+use target_bound_proposal::TerminalNativeRealizationProposal;
 
 /// Lower one independently bound callable to abstract operations.
 ///

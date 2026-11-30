@@ -11,7 +11,7 @@ use optimization_core::{
 };
 use semantic_vocabulary::OperationId;
 use terminal_psi::TerminalPsiIdentity;
-use verified_optimization_input::publication::EmissionProgramFacts;
+use target_vocabulary::publication::EmissionProgramFacts;
 
 use super::{
     ValidatedOptimizedNativePhysicalEvidenceScope, native_optimization_projection,
@@ -266,7 +266,7 @@ mod tests {
     use optimization_core::{OptimizationSelectionIdentity, OptimizationUnitIdentity};
     use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId, OperationId};
     use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
-    use verified_optimization_input::publication::{
+    use target_vocabulary::publication::{
         EmissionFunctionFacts, EmissionOperationProvenance, EmissionProgramFacts,
     };
 

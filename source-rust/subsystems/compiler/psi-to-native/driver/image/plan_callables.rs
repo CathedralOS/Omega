@@ -6,7 +6,7 @@ use provider_admission::realization_error;
 use provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal;
 use provider_realization::native_execution::PreparedNativeExecution;
 use std::sync::Arc;
-use verified_optimization_input::TerminalNativeRealizationProposal;
+use target_bound_proposal::TerminalNativeRealizationProposal;
 
 pub struct NativeProgramPlanningRequest<'request, 'contract> {
     pub(crate) clock: &'request crate::driver::observations::NativeTimings,

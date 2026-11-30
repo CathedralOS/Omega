@@ -21,42 +21,12 @@ pub mod publication;
 
 mod callable_bindings;
 pub use callable_bindings::NativeCallableBindings;
-pub use target_bound_program::NativeExecutionScope;
-
-pub mod callback_settlement;
-pub mod component_inputs;
-pub use target_bound_program::entry_settlement;
-pub mod native_proposal;
-pub mod settlement;
-pub use component_inputs::{AdmittedNativeComponentCall, ComponentImport};
-pub use target_bound_program::ScopedProviderSelection;
+pub use target_bound_program::{
+    NativeExecutionScope, ScopedProviderSelection, SelectedProgramEntryCall,
+};
 mod runtime_input;
 pub mod runtime_provisions;
-pub use callback_settlement::{
-    CallbackRegistrarOccurrence, settle_callback_registrar_imports,
-    settle_native_callback_placements,
-};
-pub use entry_settlement::{
-    NativeProgramEntrySettlement, NativeProgramEntrySettlementError, PhysicalProgramEntry,
-    ValidatedNativeProgramEntrySettlement, validate_native_program_entry_settlement,
-};
-pub use native_proposal::{
-    NativeRootNomination, RetainedTerminalArtifact, TerminalNativeProposalRequest,
-    TerminalNativeRealizationProposal,
-};
-pub use provider_admission::{
-    InstalledInterruptNativeEntryProposal, NativeCallbackArgumentProposal, SelectedProviderAdapter,
-};
-pub use provider_correspondence::callbacks::{
-    TerminalCallbackOccurrenceProposal, TerminalCallbackThunkArtifact,
-};
 pub use runtime_input::AdmittedRuntimeInput;
-pub use settlement::boundary_application_settlement::BoundaryApplicationSettlement;
-
-// Saved native inputs are read and written beside the retained artifact they
-// rebuild, so a saved product is recovered without running an Omega stage.
-
-pub use target_bound_program::SelectedProgramEntryCall;
 
 /// The selections used to construct the plan. They enter together so later
 /// provider admission cannot relabel the scalar values or reach used to lower it.
