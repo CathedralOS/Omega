@@ -105,9 +105,13 @@ pub fn plan_function_body(
     let (semantic, installations) = std::sync::Arc::unwrap_or_clone(facts)
         .into_framed_body_facts(&private_references)
         .map_err(BodyPreparationError::Imports)?;
-    let physical =
-        frame_planning::physical_facts::for_emission(&frame, &installations, &semantic.program)
-            .map_err(BodyPreparationError::Imports)?;
+    let physical = frame_planning::PhysicalEmissionFactsCapture {
+        frame: &frame,
+        installations: &installations,
+        semantic: &semantic.program,
+    }
+    .capture()
+    .map_err(BodyPreparationError::Imports)?;
     Ok(PreparedFunctionBody {
         program: PlannedFunctionBody {
             frame,

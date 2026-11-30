@@ -100,7 +100,7 @@ fn current_port_events_keep_service_authored_order_and_exact_native_owners() {
     let run = |fragment: &_, publication: &_| {
         let mut rows = Vec::new();
         let origins =
-            frame_planning::physical_facts::port_writes_for_function(machine, &instructions)
+            frame_planning::test_support::port_writes_for_function(machine, &instructions)
                 .map_err(Error::Mismatch)?;
         append_function_effects(&origins, fragment, publication, 32, &mut rows)?;
         Ok::<_, Error>(rows)

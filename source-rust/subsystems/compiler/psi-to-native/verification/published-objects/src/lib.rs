@@ -261,50 +261,16 @@ fn verify_physical_origins(
     let facts = source.emission_facts();
     let physical = &facts.physical;
     let mismatch = diagnostics::Diagnostic::error;
-    let calls = frame_planning::call_origins::capture(program);
-    if &calls != physical.calls.as_ref() || &calls != artifact.call_origins().as_ref() {
-        return Err(mismatch(
-            "object call origins differ from retained physical instructions",
-        ));
-    }
-    let foreign = frame_planning::foreign_call_plans::capture(program, &current.program().frame);
-    if foreign.as_ref() != physical.foreign_calls.as_ref().map(std::sync::Arc::as_ref)
-        || foreign.as_ref().ok() != Some(artifact.foreign_call_plans().as_ref())
-    {
-        return Err(mismatch(
-            "object foreign call plans differ from retained physical instructions",
-        ));
-    }
-    if frame_planning::image_origins::capture(program.functions.iter()) != physical.image_origins {
-        return Err(mismatch(
-            "image address origins differ from retained physical instructions",
-        ));
-    }
-    if frame_planning::physical_facts::temporary_stack_bounds(program) != physical.temporary_stack {
-        return Err(mismatch(
-            "temporary stack demands differ from retained physical instructions",
-        ));
-    }
-    if frame_planning::physical_facts::port_writes(program) != physical.port_writes {
-        return Err(mismatch(
-            "port event origins differ from retained physical instructions",
-        ));
-    }
-    if frame_planning::boundary_settlements::capture(program) != physical.boundary_settlements {
-        return Err(mismatch(
-            "boundary settlements differ from retained physical instructions",
-        ));
-    }
-    if frame_planning::internal_call_plans::capture(
+    frame_planning::PhysicalEmissionFactsAudit {
         program,
-        &current.program().frame,
-        &facts.semantic.program,
-    ) != physical.internal_calls
-    {
-        return Err(mismatch(
-            "internal call plans differ from retained physical instructions",
-        ));
+        layout: &current.program().frame,
+        semantic: &facts.semantic.program,
+        physical,
+        artifact_calls: artifact.call_origins().as_ref(),
+        artifact_foreign: artifact.foreign_call_plans().as_ref(),
     }
+    .verify()
+    .map_err(mismatch)?;
     if installation_admission::selected::cpu_origins::capture(program) != physical.cpu {
         return Err(mismatch(
             "CPU origins differ from retained physical instructions",

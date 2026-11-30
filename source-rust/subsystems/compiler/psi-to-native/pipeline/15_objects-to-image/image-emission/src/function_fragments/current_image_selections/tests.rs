@@ -7,7 +7,7 @@ use selected_instructions::{
 };
 use semantic_vocabulary::{MachineId, OperationId, ScalarType};
 fn current(functions: &[PhysicalFunction]) -> Result<CurrentImageSelections, &'static str> {
-    frame_planning::image_origins::capture(functions).map(CurrentImageSelections)
+    frame_planning::test_support::capture_image_origins(functions).map(CurrentImageSelections)
 }
 use selected_instructions::{
     SelectedBlock, SelectedBlockOrigin, SelectedFunctionContracts, SelectedInstruction,
@@ -119,7 +119,7 @@ fn placed_addresses_keep_exact_current_owners_references_and_types() {
     assert!(
         CurrentImageSelections::prepare_for(
             &[],
-            &frame_planning::image_origins::capture(std::iter::once(&function))
+            &frame_planning::test_support::capture_image_origins(std::iter::once(&function))
         )
         .unwrap()
         .is_none()

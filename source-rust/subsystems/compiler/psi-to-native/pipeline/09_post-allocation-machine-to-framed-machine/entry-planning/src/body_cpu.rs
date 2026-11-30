@@ -2,7 +2,7 @@
 use calling_conventions::{
     MachineState, MachineStateSet, Preemption, RegisterSet, StateEffectsEvidence,
 };
-use frame_planning::instruction_roster::SelectedInstructionRoster;
+use frame_planning::SelectedInstructionRoster;
 use installation_admission::cpu::{
     BodyCpuEffects, Error, Footprint, callable_cpu_targets, check_mask_operation, is_call,
 };
