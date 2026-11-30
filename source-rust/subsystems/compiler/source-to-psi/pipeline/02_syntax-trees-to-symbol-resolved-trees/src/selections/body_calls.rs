@@ -105,8 +105,19 @@ pub(crate) fn retarget_machine_calls(
 */
 pub(crate) fn retarget_signature_contract_calls(
     program: &mut SymbolResolvedTrees,
+    first_contract: usize,
     decide: &mut dyn FnMut(&CallSite<'_>) -> Option<SymbolHandle>,
 ) {
+    if program
+        .tables
+        .declarations
+        .signature_contracts
+        .storage_slice()
+        .len()
+        <= first_contract
+    {
+        return;
+    }
     let mut expressions = Vec::new();
     append_contract_expressions(
         program,
@@ -114,7 +125,7 @@ pub(crate) fn retarget_signature_contract_calls(
             .tables
             .declarations
             .signature_contracts
-            .iter()
+            .iter_from(first_contract)
             .map(|(_, contract)| contract),
         &mut expressions,
     );

@@ -224,9 +224,16 @@ struct AmbiguousUse {
 */
 pub(crate) fn validate_signature_free_requirement_compatibility(
     program: &SymbolResolvedTrees,
+    first_type_parameter: usize,
+    first_domain: usize,
 ) -> Vec<diagnostics::Diagnostic> {
     let mut uses = Vec::new();
-    for (_, parameter) in program.tables.declarations.data_type_parameters.iter() {
+    for (_, parameter) in program
+        .tables
+        .declarations
+        .data_type_parameters
+        .iter_from(first_type_parameter)
+    {
         let Some((requirement, _, rendered)) = super::authored_nominal_requirement(parameter)
         else {
             continue;
@@ -241,7 +248,7 @@ pub(crate) fn validate_signature_free_requirement_compatibility(
             &mut uses,
         );
     }
-    for domain in &program.domain_definitions {
+    for domain in program.domain_definitions.iter().skip(first_domain) {
         for route in &domain.authored_routes {
             if resolve_signature_free_machine(program, route).is_ok()
                 && resolve_signature_free_requirement(program, route).is_err()
@@ -259,6 +266,9 @@ pub(crate) fn validate_signature_free_requirement_compatibility(
                 &mut uses,
             );
         }
+    }
+    if uses.is_empty() {
+        return Vec::new();
     }
     uses.sort_by_key(|use_site| {
         (
@@ -349,4 +359,83 @@ fn collect_ambiguous_use(
         use_span: requirement_name.source_span(),
         message,
     });
+}
+
+/// A bare trait member passed to the core callable query has no call
+/// signature. Select it before the authored path records its declaration.
+pub(super) fn bind_reflected_requirement_paths(
+    program: &mut SymbolResolvedTrees,
+    expressions: &[crate::source_resolved::expression::ExpressionHandle],
+) -> Result<(), diagnostics::Diagnostic> {
+    use crate::source_resolved::expression::ExpressionNode;
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    use symbols::SymbolKind;
+
+    for &expression in expressions {
+        let table = &program.tables.bodies.expressions;
+        let ExpressionNode::Call(call) = table.expression(expression) else {
+            continue;
+        };
+        let mut query = call.target_symbol;
+        if !program.symbols.symbols().nodes().is_valid(query) {
+            continue;
+        }
+        if program.symbols.get(query).kind == SymbolKind::State {
+            query = program.symbols.get(query).parent;
+        }
+        if program.symbols.core_vocabulary(query)
+            != Some(CoreVocabulary::Reflection(ReflectionDeclaration::Callable))
+        {
+            continue;
+        }
+        let [operand] = table.expression_handles(call.arguments) else {
+            continue;
+        };
+        let operand = *operand;
+        let ExpressionNode::Name(path) = table.expression(operand) else {
+            continue;
+        };
+        if path.static_application.is_valid()
+            || (path.head_symbol.is_valid()
+                && !matches!(
+                    program.symbols.get(path.head_symbol).kind,
+                    SymbolKind::Module | SymbolKind::Trait
+                ))
+        {
+            continue;
+        }
+        let members = table.name_path_members(path.members);
+        let selected = match resolve_signature_free_requirement(program, members) {
+            Ok(selected) => selected.requirement.symbol,
+            Err(SignatureFreeRequirementResolutionError::RequirementNotUnique) => {
+                return Err(diagnostics::Diagnostic::error(format!(
+                    "callable description `{}` must name one exact requirement without an overload signature",
+                    members.joined_path()
+                ))
+                .with_source_span(table.source_span(operand)));
+            }
+            Err(_) => continue,
+        };
+        let coordinates = path.member_symbols;
+        let mut owners = crate::resolution::names::qualified_declaration_owners(
+            &program.symbols,
+            members,
+            path.head_symbol,
+        );
+        owners.push(selected);
+        if owners.len() != coordinates.count() as usize {
+            return Err(diagnostics::Diagnostic::error(
+                "the reflected requirement is missing its qualified declaration owners",
+            )
+            .with_source_span(table.source_span(operand)));
+        }
+        let table = &mut program.tables.bodies.expressions;
+        if let ExpressionNode::Name(path) = table.expression_mut(operand) {
+            path.symbol = selected;
+        }
+        for (offset, owner) in (0u32..).zip(owners) {
+            table.set_name_path_member_symbol_at_offset(coordinates, offset, owner);
+        }
+    }
+    Ok(())
 }

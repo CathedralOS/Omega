@@ -16,7 +16,7 @@ use calling_conventions::frame_unwind::{
 use image::{
     FinalFunctionUnwind, FinalImage, FinalImageMemory, FinalImageSection, FinalImageSymbol,
 };
-use object_file::SymbolKind;
+use native_object::SymbolKind;
 use target::NativeTarget;
 
 #[repr(C, align(16))]

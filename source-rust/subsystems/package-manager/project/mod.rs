@@ -85,6 +85,7 @@ pub fn resolve_build_sources(
     let acquired = acquisitions.retain_root(acquired)?;
     let mut host = SourceHost {
         staged: false,
+        check_log: None,
         root_programs: inputs.programs,
         root_network: inputs.network,
         session,
@@ -224,8 +225,11 @@ impl ExecutedBuild {
     }
 }
 
+type BuildLogSink<'a> = &'a dyn Fn(&[u8]) -> std::io::Result<()>;
+
 struct SourceHost<'session, 'policy> {
     staged: bool,
+    check_log: Option<BuildLogSink<'session>>,
     root_programs: package_compilation::build_execution::BuildProgramInvocation,
     root_network: package_compilation::build_execution::BuildNetworkInvocation,
     session: &'session mut PackageBuildSession,
@@ -288,37 +292,11 @@ impl SourceHost<'_, '_> {
     ) -> Result<ResolvedProject, PackageCommandError> {
         let declaration = acquired.declare_build(root.returned())?;
         let root_identity = declaration.identity();
-        let mut returns = Vec::<(
-            AcquiredBuildSource,
-            DeclaredBuildSource,
-            ReturnedPlanningStage,
-            Vec<package_compilation::DelegatedProgram>,
-        )>::new();
         let mut reused = Vec::<usize>::new();
         let mut next = declaration.clone().resolve()?;
         loop {
             let pending = match next {
                 ExecutedSourceResolution::Complete(graph) => {
-                    for (acquired, declaration, mut stage, required_programs) in returns {
-                        let inputs = graph.join_source_result(
-                            declaration.identity(),
-                            &mut stage.source_result()?,
-                        )?;
-                        let settled = stage.settle_dependency(inputs)?;
-                        self.session.record_source_completion(
-                            settled.evaluated().source_completion_accounting.clone(),
-                        );
-                        self.remember_settled(SettledSource {
-                            source: acquired,
-                            registrations: vec![SettledRegistration {
-                                network: None,
-                                required_programs,
-                            }],
-                            declaration,
-                            build: settled,
-                            graph: graph.clone(),
-                        })?;
-                    }
                     for i in reused {
                         let settled = &self.settled[i];
                         let current = graph.compilation_inputs(settled.declaration.identity())?;
@@ -339,7 +317,6 @@ impl SourceHost<'_, '_> {
                 ExecutedSourceResolution::Request(pending) => pending,
             };
             let requester = std::iter::once(&declaration)
-                .chain(returns.iter().map(|(_, declared, _, _)| declared))
                 .chain(self.settled.iter().map(|settled| &settled.declaration))
                 .find(|declared| declared.identity() == pending.requester())
                 .ok_or_else(|| {
@@ -360,15 +337,12 @@ impl SourceHost<'_, '_> {
             next = loop {
                 match acquisition {
                     BuildSourceAcquisition::Reused(source, next) => {
-                        if backing.network.is_none()
-                            && let Some((_, _, _, used)) = returns
-                                .iter()
-                                .find(|(acquired, _, _, _)| acquired.same_source(&source))
-                        {
-                            require_programs(used, &backing.programs)?;
-                        } else {
-                            self.settle_dependency(&source, purpose, &backing, alias.as_deref())?;
-                        }
+                        self.settle_dependency_command(
+                            &source,
+                            purpose,
+                            &backing,
+                            alias.as_deref(),
+                        )?;
                         break next;
                     }
                     BuildSourceAcquisition::Workspace { pending, workspace } => {
@@ -377,32 +351,15 @@ impl SourceHost<'_, '_> {
                     }
                     BuildSourceAcquisition::Execute(dependency) => {
                         let acquired = dependency.acquired_source();
-                        if backing.network.is_some()
-                            || self
-                                .settled
-                                .iter()
-                                .any(|settled| settled.source.same_source(acquired))
-                        {
-                            let i = self.settle_dependency(
-                                acquired,
-                                purpose,
-                                &backing,
-                                alias.as_deref(),
-                            )?;
-                            let (_, next) =
-                                dependency.complete_declared(&self.settled[i].declaration)?;
-                            reused.push(i);
-                            break next;
-                        }
-                        let acquired = acquired.clone();
-                        let executed =
-                            self.member_or_execute(&acquired, purpose, &backing, alias.as_deref())?;
-                        let acquired = executed.receiving;
-                        let stage = executed.stage;
-                        let required_programs = stage.used_programs();
-                        let declaration = acquired.declare_build(stage.returned())?;
-                        let (_, next) = dependency.complete_declared(&declaration)?;
-                        returns.push((acquired, declaration, stage, required_programs));
+                        let i = self.settle_dependency_command(
+                            acquired,
+                            purpose,
+                            &backing,
+                            alias.as_deref(),
+                        )?;
+                        let (_, next) =
+                            dependency.complete_declared(&self.settled[i].declaration)?;
+                        reused.push(i);
                         break next;
                     }
                 }
@@ -424,8 +381,9 @@ impl SourceHost<'_, '_> {
                 .iter()
                 .position(|(source, _)| source.same_source(acquired))
         {
-            let (source, stage) = self.observed.swap_remove(i);
+            let (source, mut stage) = self.observed.swap_remove(i);
             acquired.verify_reused_capture(&source)?;
+            stage.receiving.adopt_selection(acquired)?;
             Ok(stage)
         } else {
             self.execute(
@@ -684,10 +642,11 @@ pub fn open_products(
 /// A catalog may produce check subjects only when the invocation requests a check.
 enum OpenPurpose<'a> {
     Product,
-    Check,
+    Check(BuildLogSink<'a>),
     Member(
         &'a AcquiredBuildSource,
         &'a Arc<crate::resolution::source::LocalWorkspaceMembers>,
+        BuildLogSink<'a>,
     ),
 }
 
@@ -748,7 +707,7 @@ fn open_products_with(
     let staged = !matches!(input, ProjectInput::File(_));
     let preparation = open_timings
         .record_result(OPEN_PREPARE, || match purpose {
-            OpenPurpose::Member(source, _) => {
+            OpenPurpose::Member(source, ..) => {
                 crate::operations::LocalProjectPreparation::for_unlocked_member(
                     source, profiles, offline,
                 )
@@ -778,12 +737,12 @@ fn open_products_with(
             _ => None,
         };
         let acquired = match (&purpose, selected) {
-            (OpenPurpose::Member(source, _), _) => (*source).clone(),
+            (OpenPurpose::Member(source, ..), _) => (*source).clone(),
             (_, Some(selection)) => preparation.acquire_selected_root(selection)?,
             (_, None) => preparation.acquire_root()?,
         };
         let mut acquisitions = preparation.source_acquisitions()?;
-        if let OpenPurpose::Member(_, members) = purpose {
+        if let OpenPurpose::Member(_, members, _) = purpose {
             acquisitions.local_members = Some(Arc::clone(members));
         }
         let acquired = acquisitions.retain_root(acquired)?;
@@ -792,6 +751,10 @@ fn open_products_with(
         }
         let mut host = SourceHost {
             staged,
+            check_log: match purpose {
+                OpenPurpose::Product => None,
+                OpenPurpose::Check(log) | OpenPurpose::Member(_, _, log) => Some(log),
+            },
             root_programs: root_inputs.programs,
             root_network: root_inputs.network,
             session: &mut session,
@@ -803,7 +766,7 @@ fn open_products_with(
             active: Vec::new(),
             settled: Vec::new(),
         };
-        let entry = if matches!(purpose, OpenPurpose::Check)
+        let entry = if matches!(purpose, OpenPurpose::Check(_))
             && root.file_name().is_some_and(|name| name == "main.omg")
         {
             acquired.entry_path()
@@ -821,7 +784,7 @@ fn open_products_with(
         let returned = executed.stage;
         let name = match returned.returned().declaration() {
             Some(build_declarations::BuildDeclaration::Workspace(_)) => match purpose {
-                OpenPurpose::Check => {
+                OpenPurpose::Check(_) => {
                     preparation.require_unlocked_anonymous()?;
                     return Ok(OpenedRoot::Catalog(
                         returned.settle_workspace_declaration()?,

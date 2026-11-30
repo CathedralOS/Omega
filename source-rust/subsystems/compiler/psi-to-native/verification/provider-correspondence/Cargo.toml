@@ -20,5 +20,6 @@ target = { path = "../../targets/target" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 
+provider-cohorts = { path = "../provider-admission/cohorts" }
 symbols = { path = "../../../foundation/declaration-identity" }
 terminal-codec = { path = "../../../psi/artifact/codec" }

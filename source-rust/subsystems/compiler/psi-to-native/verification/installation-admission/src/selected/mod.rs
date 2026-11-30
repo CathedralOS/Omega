@@ -121,7 +121,7 @@ pub fn correlate_native_instruction_sources(
 }
 
 pub fn verify_privileged_termination(
-    execution: Option<&provider_admission::AdmittedInstalledEntryExecution>,
+    execution: Option<&provider_cohorts::AdmittedInstalledEntryExecution>,
     selected: &post_allocation_machine::PostAllocationMachineProgram,
 ) -> Result<(), Error> {
     use selected_instructions::{SelectedInstructionKind as Kind, SelectedTerminator};

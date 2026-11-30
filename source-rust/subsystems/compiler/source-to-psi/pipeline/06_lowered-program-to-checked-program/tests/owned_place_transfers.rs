@@ -497,3 +497,85 @@ fn an_element_view_read_measures_and_reads_its_own_view() {
     let refusal = verdict.refused();
     assert!(refusal.detail.contains(UNHELD_PROJECTION), "{refusal:?}");
 }
+
+/// Moving a runtime-indexed element `p[i]` out of `@mutable [Token; 4]` and
+/// restoring it at `p[j]` under `requires i == j` lowers the store with
+/// `Vacant` disposition. Mutating that store's lowered index to an unrelated
+/// scalar formal `k` causes the checker to reject the ambiguous store and
+/// unrestored element.
+#[test]
+fn a_runtime_indexed_borrowed_element_store_discharges_only_a_proved_equal_index() {
+    let program = Program::of(
+        "data Token { value: u8; }\n\
+         machine edit(p: @mutable [Token; 4], i: u64, j: u64, k: u64)\n\
+         requires i < 4 && j < 4 && k < 4 && i == j {\n\
+             let old: Token = move p[i];\n\
+             p[j] = move old;\n\
+         }",
+    );
+    let machine = program.machine("edit");
+    let (i, j, k) = (
+        scalar_formal(machine, 0),
+        scalar_formal(machine, 1),
+        scalar_formal(machine, 2),
+    );
+    let moved = the_operation(machine, |kind| {
+        matches!(kind, OperationKind::MoveStructuralField { .. })
+    });
+    let OperationKind::MoveStructuralField { source, path, .. } = &moved.kind else {
+        unreachable!()
+    };
+    assert_eq!(*source, formal(machine, 0));
+    assert!(
+        matches!(
+            path.as_slice(),
+            [StructuralPathSegment::RuntimeIndex { index, .. }] if *index == i
+        ),
+        "expected RuntimeIndex(i), got {path:?}"
+    );
+    let stored = the_operation(machine, |kind| {
+        matches!(
+            kind,
+            OperationKind::StoreStructuralField { destination, .. }
+                if *destination == formal(machine, 0)
+        )
+    });
+    let OperationKind::StoreStructuralField {
+        destination,
+        path,
+        disposition,
+        ..
+    } = &stored.kind
+    else {
+        unreachable!()
+    };
+    assert_eq!(*destination, formal(machine, 0));
+    assert_eq!(*disposition, StructuralStoreDisposition::Vacant);
+    assert!(
+        matches!(
+            path.as_slice(),
+            [StructuralPathSegment::RuntimeIndex { index, .. }] if *index == j
+        ),
+        "expected RuntimeIndex(j), got {path:?}"
+    );
+    program.judged(|_| {}).accepted();
+
+    // Mutate only the store's lowered runtime index from `j` (proved `== i`)
+    // to `k` (no relation to `i`). The checker must refuse it.
+    let store_id = stored.id;
+    let verdict = program.judged_in("edit", |machine| {
+        let OperationKind::StoreStructuralField { path, .. } =
+            &mut operation_mut(machine, store_id).kind
+        else {
+            unreachable!()
+        };
+        let StructuralPathSegment::RuntimeIndex { index, .. } = &mut path[0] else {
+            unreachable!()
+        };
+        *index = k;
+    });
+    assert!(
+        !matches!(verdict, Verdict::Accepted),
+        "mutating store index to unrelated k must not be accepted: {verdict:?}"
+    );
+}

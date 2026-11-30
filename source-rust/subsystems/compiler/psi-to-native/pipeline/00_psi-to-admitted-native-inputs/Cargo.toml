@@ -5,7 +5,9 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
-provider-demand = { path = "provider-demand" }
+admitted-native-inputs = { path = "../../representations/admitted-native-inputs" }
+admitted-native-inputs-issuer = { path = "../../representations/admitted-native-inputs/issuer" }
+provider-demand = { path = "../../representations/admitted-native-inputs/provider-demand" }
 psi-authorization = { path = "../../../psi/artifact/authorization" }
 
 [dev-dependencies]

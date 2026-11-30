@@ -12,7 +12,7 @@ use native_artifact::{
 };
 use provider_admission::realization_error;
 use published_object_verification::NativeStageReplay;
-use verified_optimization_input::ValidatedNativeProgramEntrySettlement;
+use target_bound_proposal::ValidatedNativeProgramEntrySettlement;
 
 pub(crate) struct EmittedRealizationObject {
     pub stage_replay: NativeStageReplay,
@@ -71,15 +71,17 @@ pub(crate) fn emit_realization_object(
                 }
             })
         });
-    if physical_root.is_some_and(|entry| entry.adapter != target.execution_plan().plan().entry) {
+    if physical_root.is_some_and(|entry| entry.adapter != target.plan.execution_plan().plan().entry)
+    {
         return Err(realization_error(
             "installed arrival stack",
             "physical adapter differs from the emitted root",
         ));
     }
-    let requirements = prepare_installed_callbacks(&target, &prepared_callbacks, physical_root)?;
-    let selections = target.selections().clone();
-    let architecture = target.execution_plan().plan().target.architecture;
+    let requirements =
+        prepare_installed_callbacks(&target.plan, &prepared_callbacks, physical_root)?;
+    let selections = target.plan.selections().clone();
+    let architecture = target.plan.execution_plan().plan().target.architecture;
     let root_error = |error| match error {
         BodyEmissionError::Physical(error) => {
             selected_physical_pipeline_failed(&selections, architecture, error)
@@ -101,7 +103,7 @@ pub(crate) fn emit_realization_object(
         let program = &physical.stage.program().frame.instructions;
         let receiver = program_entry
             .map(|entry| {
-                verified_optimization_input::hosted_receiver::AdmittedHostedReceiver::admit(
+                entry.admit_hosted_receiver(
                     program.target,
                     program.contracts.profile(),
                     &physical.stage.facts().semantic.admission,
@@ -114,7 +116,6 @@ pub(crate) fn emit_realization_object(
                         .iter()
                         .find(|function| function.machine == program.entry),
                     program.contracts.function_abi(program.entry),
-                    entry,
                 )
             })
             .transpose()
@@ -179,12 +180,8 @@ pub(crate) fn emit_realization_object(
             entry_planning::physical_entry::plan_physical_entry(
                 entry_planning::physical_entry::PhysicalEntryPlanningRequest {
                     frame: &physical.stage.program().frame,
-                    selection: physical
-                        .stage
-                        .facts()
-                        .semantic
-                        .admission
-                        .physical_entry(entry)
+                    selection: entry
+                        .admit_physical_entry(&physical.stage.facts().semantic.admission)
                         .map_err(|reason| realization_error("physical image entry", reason))?,
                     installations: physical.stage.installations().for_entry_planning(),
                     private_entries: &private_entries,
@@ -251,9 +248,9 @@ pub(crate) fn emit_realization_object(
     let runtime_provisions = runtime_provisions
         .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::construct));
     let hosted_entry =
-        hosted_entry.map(object_file::program_entry_object::HostedProgramObject::from_layout);
+        hosted_entry.map(object_file::program_entry_object::build_hosted_program_object);
     let physical_entry =
-        physical_entry.map(object_file::program_entry_object::PhysicalProgramObject::from_layout);
+        physical_entry.map(object_file::program_entry_object::build_physical_program_object);
     let objects = observation.timings.measure(
         artifacts::compile_timings::StageMeta::new("Native 14", "PlacedFunctions", "BodyObjects"),
         || {
@@ -276,7 +273,7 @@ pub(crate) fn emit_realization_object(
     let physical_originals = native_artifact::NativePhysicalOriginals::new(private_originals)
         .map_err(|reason| realization_error("private physical originals", reason))?;
     let object = observation.timings.measure(
-        artifacts::compile_timings::StageMeta::new("Native 14", "BodyObjects", "FragmentObject"),
+        artifacts::compile_timings::StageMeta::new("Native 15", "BodyObjects", "FragmentObject"),
         || {
             publish_fragment_object(
                 objects.root.projection,

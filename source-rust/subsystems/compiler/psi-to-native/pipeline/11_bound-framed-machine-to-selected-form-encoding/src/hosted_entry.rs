@@ -1,6 +1,11 @@
 //! Encode hosted entry operations and emit symbolic placement fields.
 use calling_conventions::MachineRegister as R;
-use machine_code::hosted_entry::{EncodedHostedEntry, EntryFixup, EntryFixupKind, EntrySymbol};
+use machine_code::hosted_entry::{
+    EncodedHostedEntry, EntryFixup, EntryFixupKind, EntrySymbol,
+    HOSTED_OBSERVATION_FAILURE_EXIT_CODE, WINDOWS_OBSERVATION_GENERIC_WRITE,
+    WINDOWS_OBSERVATION_OPEN_EXISTING, WINDOWS_OBSERVATION_PIPE_BUFFER_BYTES,
+    WINDOWS_OBSERVATION_PIPE_ENV,
+};
 use physical_recipes::hosted_entry::{
     A64Template, FailureCondition, HostedEntryProgram, Operation, X86Reference, X86Template,
 };
@@ -84,17 +89,30 @@ pub fn encode_hosted_entry<Origin>(
                 }
                 bytes.extend(count.to_le_bytes());
             }
-            Operation::X86Failure(condition) => {
-                bytes.extend([
-                    0x0f,
-                    match condition {
-                        FailureCondition::Zero => 0x84,
-                        FailureCondition::NotEqual => 0x85,
-                        FailureCondition::AboveOrEqual => 0x83,
-                    },
-                ]);
-                failures.push(bytes.len());
-                bytes.extend([0; 4]);
+            Operation::Failure(condition) => {
+                if contract.target.architecture == Architecture::X86_64 {
+                    bytes.extend([
+                        0x0f,
+                        match condition {
+                            FailureCondition::Zero => 0x84,
+                            FailureCondition::NotEqual => 0x85,
+                            FailureCondition::AboveOrEqual => 0x83,
+                        },
+                    ]);
+                    failures.push(bytes.len());
+                    bytes.extend([0; 4]);
+                } else {
+                    // Skip the unconditional branch when the failure condition
+                    // is false so the 26-bit branch reaches any shim size.
+                    let skip_condition = match condition {
+                        FailureCondition::Zero => 0x1,         // b.ne +8
+                        FailureCondition::NotEqual => 0x0,     // b.eq +8
+                        FailureCondition::AboveOrEqual => 0x3, // b.lo +8
+                    };
+                    words(&mut bytes, &[0x5400_0040 | skip_condition]);
+                    failures.push(bytes.len());
+                    words(&mut bytes, &[0x1400_0000]);
+                }
             }
             Operation::FailureLabel => {
                 if failed.replace(bytes.len()).is_some() {
@@ -147,9 +165,18 @@ pub fn encode_hosted_entry<Origin>(
     }
     for offset in failures {
         let target = failed.ok_or("hosted failure branch lost its target")?;
-        let delta = i32::try_from(target as i128 - offset as i128 - 4)
-            .map_err(|_| "hosted failure branch exceeds rel32")?;
-        bytes[offset..offset + 4].copy_from_slice(&delta.to_le_bytes());
+        if contract.target.architecture == Architecture::X86_64 {
+            let delta = i32::try_from(target as i128 - offset as i128 - 4)
+                .map_err(|_| "hosted failure branch exceeds rel32")?;
+            bytes[offset..offset + 4].copy_from_slice(&delta.to_le_bytes());
+        } else {
+            let delta = target as i128 - offset as i128;
+            if delta % 4 != 0 || !(-134_217_728..134_217_728).contains(&delta) {
+                return Err("hosted failure branch exceeds AArch64 imm26");
+            }
+            let branch = 0x1400_0000 | ((delta / 4) as u32 & 0x03ff_ffff);
+            bytes[offset..offset + 4].copy_from_slice(&branch.to_le_bytes());
+        }
     }
     Ok(EncodedHostedEntry {
         target: contract.target,
@@ -211,11 +238,26 @@ fn encode_x86_template(template: X86Template, bytes: &mut Vec<u8>) {
         AlignStack => &[0x48, 0x83, 0xe4, 0xf0],
         ObserverFrame => &[0x48, 0x81, 0xec, 0, 1, 0, 0],
         EnvironmentArgument => {
-            for (index, byte) in b"OMEGA_PRIVATE_OBSERVATION_PIPE\0".iter().enumerate() {
+            for (index, byte) in WINDOWS_OBSERVATION_PIPE_ENV.iter().enumerate() {
                 bytes.extend([0xc6, 0x44, 0x24, 64 + index as u8, *byte]);
             }
             &[
-                0x48, 0x8d, 0x4c, 0x24, 64, 0x48, 0x8d, 0x54, 0x24, 96, 0x41, 0xb8, 128, 0, 0, 0,
+                0x48,
+                0x8d,
+                0x4c,
+                0x24,
+                64,
+                0x48,
+                0x8d,
+                0x54,
+                0x24,
+                96,
+                0x41,
+                0xb8,
+                WINDOWS_OBSERVATION_PIPE_BUFFER_BYTES as u8,
+                0,
+                0,
+                0,
             ]
         }
         OpenFileArguments => &[
@@ -246,30 +288,67 @@ fn encode_x86_template(template: X86Template, bytes: &mut Vec<u8>) {
 }
 fn encode_a64_template(template: A64Template, bytes: &mut Vec<u8>) {
     use A64Template::*;
-    words(
-        bytes,
-        match template {
-            SaveStackLink => &[0x9100_03ea, 0xa900_792a],
-            SwitchStack => &[0x9100_015f],
-            LoadFd => &[0xd280_0060],
-            DarwinWrite => &[0xd280_0090, 0xd400_1001, 0x5400_00a2],
-            LinuxWrite => &[0xd280_0808, 0xd400_0001],
-            CheckWrite => &[0xeb09_001f, 0x5400_00a0],
-            DarwinFailure => &[0xd280_1900, 0xd280_0030, 0xd400_1001, 0xd420_0000],
-            LinuxFailure => &[0xd280_1900, 0xd280_0bc8, 0xd400_0001, 0xd420_0000],
-            DarwinComplete => &[0xa940_792a, 0x9100_015f, 0x5280_0000, 0xd65f_03c0],
-            LinuxComplete => &[
-                0xa940_792a,
-                0x9100_015f,
-                0x5280_0000,
-                0xd280_0bc8,
-                0xd400_0001,
-                0xd420_0000,
-            ],
-            SaveLoaderFrame => &[0xa9bf_7bfd, 0x9100_03fd],
-            RestoreLoaderFrame => &[0xa8c1_7bfd],
-            ReturnZero => &[0x5280_0000, 0xd65f_03c0],
-            LinuxExitZero => &[0xd280_0000, 0xd280_0bc8, 0xd400_0001, 0xd420_0000],
-        },
-    );
+    let encoded: &[u32] = match template {
+        SaveStackLink => &[0x9100_03ea, 0xa900_792a],
+        SwitchStack => &[0x9100_015f],
+        LoadFd => &[0xd280_0060],
+        DarwinWrite => &[0xd280_0090, 0xd400_1001, 0x5400_00a2],
+        LinuxWrite => &[0xd280_0808, 0xd400_0001],
+        CheckWrite => &[0xeb09_001f, 0x5400_00a0],
+        DarwinFailure => &[0xd280_1900, 0xd280_0030, 0xd400_1001, 0xd420_0000],
+        LinuxFailure => &[0xd280_1900, 0xd280_0bc8, 0xd400_0001, 0xd420_0000],
+        DarwinComplete => &[0xa940_792a, 0x9100_015f, 0x5280_0000, 0xd65f_03c0],
+        LinuxComplete => &[
+            0xa940_792a,
+            0x9100_015f,
+            0x5280_0000,
+            0xd280_0bc8,
+            0xd400_0001,
+            0xd420_0000,
+        ],
+        SaveLoaderFrame => &[0xa9bf_7bfd, 0x9100_03fd],
+        RestoreLoaderFrame => &[0xa8c1_7bfd],
+        ReturnZero => &[0x5280_0000, 0xd65f_03c0],
+        LinuxExitZero => &[0xd280_0000, 0xd280_0bc8, 0xd400_0001, 0xd420_0000],
+        WindowsSaveLoaderStack => &[0x9100_03ea, 0xf900_012a, 0xd104_03ff],
+        WindowsEnvironmentArguments => {
+            for (index, byte) in WINDOWS_OBSERVATION_PIPE_ENV.iter().enumerate() {
+                words(
+                    bytes,
+                    &[
+                        0x5280_000a | (u32::from(*byte) << 5),
+                        0x3900_03ea | (((64 + index) as u32) << 10),
+                    ],
+                );
+            }
+            &[
+                0x9101_03e0,
+                0x9101_83e1,
+                0x5280_0002 | (WINDOWS_OBSERVATION_PIPE_BUFFER_BYTES << 5),
+            ]
+        }
+        WindowsCheckBool => &[0x7100_001f],
+        WindowsCheckEnvironmentExtent => {
+            &[0x7100_001f | (WINDOWS_OBSERVATION_PIPE_BUFFER_BYTES << 10)]
+        }
+        WindowsOpenFileArguments => &[
+            0x9101_83e0,
+            0x52a0_0001 | ((WINDOWS_OBSERVATION_GENERIC_WRITE >> 16) << 5),
+            0x5280_0002,
+            0xd280_0003,
+            0x5280_0004 | (WINDOWS_OBSERVATION_OPEN_EXISTING << 5),
+            0x5280_0005,
+            0xd280_0006,
+        ],
+        WindowsCheckFileHandle => &[0xb100_041f],
+        WindowsStoreHandle => &[0xf900_0520],
+        WindowsRestoreObserverStack => &[0xf940_012a, 0xd101_015f],
+        WindowsLoadHandle => &[0xf940_0520],
+        WindowsWriteArguments => &[0x9100_c3e3, 0xd280_0004],
+        WindowsCheckWritten => &[0xb940_33e9, 0x6b0a_013f],
+        WindowsObserverSuccess => &[0x5280_0000, 0x1400_0002],
+        WindowsObserverFailure => &[0x5280_0000 | (HOSTED_OBSERVATION_FAILURE_EXIT_CODE << 5)],
+        WindowsRestoreAndReturn => &[0xf940_012a, 0x9100_015f, 0xa8c1_7bfd, 0xd65f_03c0],
+    };
+    words(bytes, encoded);
 }

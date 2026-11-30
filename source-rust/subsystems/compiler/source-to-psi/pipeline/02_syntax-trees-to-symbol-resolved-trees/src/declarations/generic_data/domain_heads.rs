@@ -45,21 +45,19 @@ pub(crate) fn normalize(
                 let Some(carrier) = members.first() else {
                     continue;
                 };
-                let Some(parameter) = parameters
-                    .iter()
-                    .find(|parameter| parameter.name.as_str(syntax) == carrier.as_str(syntax))
-                else {
+                if !parameters.iter().any(|parameter| {
+                    parameter.name.as_str(syntax) == carrier.as_str(syntax)
+                        && matches!(parameter.kind, TypeParameterKind::Type)
+                }) {
                     continue;
-                };
+                }
                 let [_, leaf] = members else {
                     return Err(vec![Diagnostic::error(format!(
                     "domain alias carrier type binder `{}` must be followed by one domain name",
                     carrier.as_str(syntax)
                 )).with_source_span(carrier.source_span())]);
                 };
-                if !matches!(parameter.kind, TypeParameterKind::Type)
-                    || named_carrier(syntax, domain.target_type) != Some(carrier.as_str(syntax))
-                {
+                if named_carrier(syntax, domain.target_type) != Some(carrier.as_str(syntax)) {
                     return Err(vec![Diagnostic::error(format!(
                     "domain alias constituent `{}::{}` must name this alias's carrier type binder",
                     carrier.as_str(syntax), leaf.as_str(syntax)
@@ -135,15 +133,14 @@ pub(crate) fn normalize(
                         else {
                             continue;
                         };
-                        let Some(parameter) = parameters.iter().find(|parameter| {
+                        if !parameters.iter().any(|parameter| {
                             parameter.name.as_str(syntax) == carrier
+                                && matches!(parameter.kind, TypeParameterKind::Type)
                                 && !hidden.iter().any(|name| name == carrier)
-                        }) else {
+                        }) {
                             continue;
-                        };
-                        if !matches!(parameter.kind, TypeParameterKind::Type)
-                            || named_carrier(syntax, *base_type) != Some(carrier)
-                        {
+                        }
+                        if named_carrier(syntax, *base_type) != Some(carrier) {
                             return Err(vec![Diagnostic::error(format!(
                             "domain qualification `{}` must name this field's carrier type binder",
                             domain.name.as_str(syntax)

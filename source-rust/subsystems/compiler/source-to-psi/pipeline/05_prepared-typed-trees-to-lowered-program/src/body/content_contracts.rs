@@ -8,6 +8,7 @@ pub struct ContentEquation {
     pub algebra: semantic_vocabulary::ContentAlgebra,
     pub left: ProjectedContent,
     pub right: ProjectedContent,
+    pub text: crate::ClauseText,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

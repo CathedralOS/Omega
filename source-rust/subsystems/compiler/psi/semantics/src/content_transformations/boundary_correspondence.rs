@@ -1,4 +1,3 @@
-
 use semantic_vocabulary::StructuralPlaceKind;
 use semantic_vocabulary::{
     ContentPlaceSegment, ContentPlaceVersion, ContentTerm, PlaceId, StructuralTypeId,
@@ -99,9 +98,7 @@ pub(crate) fn validate_relation(
             )?,
         );
         if used.contains(&false) || equation != derived.conservation {
-            return Err(
-                "boundary body custody differs from the complete substituted public law",
-            );
+            return Err("boundary body custody differs from the complete substituted public law");
         }
     }
     Ok(())
@@ -268,7 +265,8 @@ pub(crate) fn validate_authority(
         }
         for output in &derived.outputs {
             let domain = module
-                .types.structural_domains
+                .types
+                .structural_domains
                 .iter()
                 .find(|domain| {
                     domain
@@ -314,13 +312,9 @@ pub(crate) fn validate_backing(
             } else {
                 return Err("boundary backing output names another occurrence");
             };
-            let path = super::structural_path(
-                types.iter(),
-                identities,
-                root,
-                &binding.subject.segments,
-            )
-            .ok_or("boundary backing claim has no exact typed owned path")?;
+            let path =
+                super::structural_path(types.iter(), identities, root, &binding.subject.segments)
+                    .ok_or("boundary backing claim has no exact typed owned path")?;
             let carrier = crate::runtime_structural_path_tip(types.iter(), root, &path)
                 .ok_or("boundary backing claim carrier is absent")?;
             for relative in owned_addresses(types, identities, carrier.id, addresses.len())? {
@@ -516,6 +510,7 @@ fn owned_addresses(
                 }
             }
             StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
             | StructuralTypeShape::TypeParameter
             | StructuralTypeShape::Reference { .. }
             | StructuralTypeShape::ByteSequence(_)

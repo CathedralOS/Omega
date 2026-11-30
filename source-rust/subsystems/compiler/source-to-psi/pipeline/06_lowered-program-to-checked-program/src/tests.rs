@@ -202,6 +202,7 @@ fn call(callee: u64, arguments: Vec<Expression>) -> Expression {
         ExpressionKind::Call {
             required_contract: None,
             static_reach_binding: None,
+            forwarded_binders: Vec::new(),
             static_reach_arguments: Vec::new(),
             proof_arguments: Vec::new(),
             callee: id::<MachineId>(callee).into(),
@@ -1707,6 +1708,7 @@ fn transferred_when(flag: usize, value: usize) -> Expression {
             ExpressionKind::Call {
                 required_contract: None,
                 static_reach_binding: None,
+                forwarded_binders: Vec::new(),
                 static_reach_arguments: Vec::new(),
                 proof_arguments: Vec::new(),
                 callee: id::<MachineId>(2).into(),
@@ -2373,6 +2375,7 @@ fn a_copy_reads_as_what_its_source_held_and_a_call_result_as_its_own_unknown_lea
                     ExpressionKind::Call {
                         required_contract: None,
                         static_reach_binding: None,
+                        forwarded_binders: Vec::new(),
                         static_reach_arguments: Vec::new(),
                         proof_arguments: Vec::new(),
                         callee: id::<MachineId>(3).into(),
@@ -3368,6 +3371,7 @@ fn every_use_of_storage_has_exactly_one_verdict() {
                     ExpressionKind::Call {
                         required_contract: None,
                         static_reach_binding: None,
+                        forwarded_binders: Vec::new(),
                         static_reach_arguments: Vec::new(),
                         proof_arguments: Vec::new(),
                         callee: id::<MachineId>(2).into(),
@@ -4434,6 +4438,7 @@ fn returned_span_store(stored: u128) -> (crate::lowering::Elaboration, Discharge
                         ExpressionKind::Call {
                             required_contract: None,
                             static_reach_binding: None,
+                            forwarded_binders: Vec::new(),
                             static_reach_arguments: Vec::new(),
                             proof_arguments: Vec::new(),
                             callee: id::<MachineId>(2).into(),
@@ -5078,6 +5083,7 @@ fn a_read_of_what_a_call_returned_carries_its_types_clause() {
                         ExpressionKind::Call {
                             required_contract: None,
                             static_reach_binding: None,
+                            forwarded_binders: Vec::new(),
                             static_reach_arguments: Vec::new(),
                             proof_arguments: Vec::new(),
                             callee: id::<MachineId>(3).into(),
@@ -5141,6 +5147,7 @@ fn peeking(argument: Expression) -> Expression {
         ExpressionKind::Call {
             required_contract: None,
             static_reach_binding: None,
+            forwarded_binders: Vec::new(),
             static_reach_arguments: Vec::new(),
             proof_arguments: Vec::new(),
             callee: id::<MachineId>(2).into(),
@@ -5195,6 +5202,7 @@ fn a_requirement_over_a_field_of_a_record_formal_is_decided_by_the_actuals_leaf(
                 ExpressionKind::Call {
                     required_contract: None,
                     static_reach_binding: None,
+                    forwarded_binders: Vec::new(),
                     static_reach_arguments: Vec::new(),
                     proof_arguments: Vec::new(),
                     callee: id::<MachineId>(3).into(),
@@ -5223,7 +5231,7 @@ fn a_requirement_over_a_field_of_a_record_formal_is_decided_by_the_actuals_leaf(
     assert!(
         refusal
             .detail
-            .contains("the bounds do not decide the comparison"),
+            .contains("does not follow from the premises in scope"),
         "{}",
         refusal.detail
     );
@@ -5303,6 +5311,7 @@ fn taking(callee: u64, argument: Expression) -> Expression {
         ExpressionKind::Call {
             required_contract: None,
             static_reach_binding: None,
+            forwarded_binders: Vec::new(),
             static_reach_arguments: Vec::new(),
             proof_arguments: Vec::new(),
             callee: id::<MachineId>(callee).into(),

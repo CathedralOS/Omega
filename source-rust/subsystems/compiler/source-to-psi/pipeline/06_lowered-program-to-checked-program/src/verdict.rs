@@ -129,9 +129,12 @@ pub enum RouteVerdict {
 }
 
 pub use super::publication::AcceptedClosure;
+#[cfg(any(test, feature = "test-support"))]
 pub use checked_program::{CheckedPublicationModule, PublicationError, RoutePublication};
+#[cfg(any(test, feature = "test-support"))]
 use checked_program_issuer::CHECKER;
 
+#[cfg(any(test, feature = "test-support"))]
 impl AcceptedClosure {
     /// The advisory diagnostics of this accepted closure, in machine order.
     /// An advisory is information about a program the route accepted: it is
@@ -344,6 +347,7 @@ fn a_source_arm_with_two_entries_requires_two_refutations_and_warns_once() {
     assert_eq!(impossible_authored_arms(&branches, &impossible).count(), 1);
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl AcceptedClosure {
     pub fn prepare_publication(&self) -> Result<CheckedPublicationModule, PublicationError> {
         checked_program::prepare_accepted_publication(
@@ -1031,6 +1035,7 @@ fn examine(
         Ok(prepared) => prepared,
         Err(refused) => {
             let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+                .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
                 .map_err(|error| no_shared_analyses(&elaboration, error))?;
             let _ = check_affine(&elaboration, &analyses, further)?;
             return Err(fall_back_or_defect(
@@ -1042,6 +1047,7 @@ fn examine(
     // rankings are published. Build the shared analyses once here, and let
     // the affine check and every machine check read them.
     let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+        .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
         .map_err(|error| no_shared_analyses(&elaboration, error))?;
     let (affine_unestablished, verified) = check_affine(&elaboration, &analyses, further)?;
     let finished = crate::finish_discharge(
@@ -1427,13 +1433,24 @@ fn conclude(
                 }
                 _ => None,
             };
+            let detail = match result
+                .counterexamples
+                .iter()
+                .find(|(id, _)| *id == obligation)
+            {
+                Some((_, counterexample)) => format!(
+                    "does not follow from the premises in scope (counterexample: {})",
+                    describe::counterexample(&elaboration, machine, tables, counterexample)
+                ),
+                None => refused.detail.clone(),
+            };
             unproved.push(UnprovedObligation {
                 machine,
                 source: ObligationSource::Lowered(obligation),
                 kind: row.kind,
                 site: claim_site.unwrap_or(site),
                 cause,
-                detail: refused.detail.clone(),
+                detail,
                 statement: describe::unproved(
                     &elaboration,
                     machine,
@@ -1609,7 +1626,10 @@ fn conclude(
             ProgressFailure::Unproved
             | ProgressFailure::UnprovedExternal
             | ProgressFailure::UnprovedImport
-            | ProgressFailure::UnprovedContinuation => {
+            | ProgressFailure::UnprovedContinuation
+            | ProgressFailure::LockOrderCycle
+            | ProgressFailure::CircularCompletion
+            | ProgressFailure::CapacityExhausted => {
                 let sources =
                     terminal_check_tables::row(&elaboration.sources, machine, machine, at)?;
                 unproved.push(UnprovedObligation {
@@ -1695,7 +1715,9 @@ fn conclude(
     // analyses no longer describe it. One bundle over the edited module
     // serves every machine here. Without one (a machine declared twice),
     // each machine asks alone, as before.
-    let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module).ok();
+    let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+        .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
+        .ok();
     for machine in &elaboration.module.machines {
         let conditions = match &analyses {
             Some(analyses) => {
@@ -1834,7 +1856,7 @@ pub fn judge_compilation_with_policy(
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
     judge_compilation_with_activity_and_policy(
         input,
-        &mut crate::ProofSearchActivity::default(),
+        &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
         policy,
     )
 }
@@ -1853,6 +1875,7 @@ fn judge_compilation_with_activity_and_policy(
     policy: crate::ProofWorkPolicy,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
     use terminal_check_tables::compilation::TerminalCompilation;
+    activity.set_mode(policy.automatic_discharge);
     let prepared = match input {
         TerminalCompilation::FormationFailures(formations) => {
             return vec![Ok(reject_formations(formations))];
@@ -1912,6 +1935,25 @@ fn judge_compilation_with_activity_and_policy(
     let mut verdicts = Vec::with_capacity(1 + forms.len() + examined_witnesses.len());
     verdicts.push(closure_verdict.map_err(CompilationRefusal::Elaboration));
     append_form_and_witness_verdicts(forms, examined_witnesses, &mut verdicts, &mut further);
+    // A proof-only helper requirement grants no field-write precision. It
+    // nevertheless needs the concrete, independently judged root declaration.
+    // Join the verdicts only after every adapter and the root have been judged.
+    if let Some((Ok(RouteVerdict::Accepted(root)), others)) = verdicts.split_first() {
+        if !root.elaboration().root_witness_callees.is_empty() {
+            return vec![Err(CompilationRefusal::Elaboration(Refusal::at(
+                RefusalReason::ForeignIdentity,
+                terminal_check_tables::RefusalSite::Program,
+                "the root cannot import its own witness helpers",
+            )))];
+        }
+        for verdict in others {
+            if let Ok(RouteVerdict::Accepted(witness)) = verdict
+                && let Err(refused) = check_root_callees(root.elaboration(), witness.elaboration())
+            {
+                return vec![Err(CompilationRefusal::Elaboration(refused))];
+            }
+        }
+    }
     // Report additional lowering refusals in the order lowering found them.
     // Classify each the same way as the closure's own refusal.
     verdicts.extend(
@@ -1933,6 +1975,56 @@ fn judge_compilation_with_activity_and_policy(
         }));
     }
     verdicts
+}
+
+fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> {
+    for link in &witness.root_witness_callees {
+        let (requirement, body) = (link.requirement, link.body);
+        let matches = witness
+            .module
+            .machine(requirement)
+            .zip(root.module.machine(body))
+            .is_some_and(|(header, concrete)| {
+                header.blocks.is_empty()
+                    && header.contract.published_writes.is_none()
+                    && header.contract.requires == concrete.contract.requires
+                    && header.contract.ensures.iter().all(|claimed| {
+                        concrete
+                            .contract
+                            .ensures
+                            .iter()
+                            .any(|proved| claimed.proposition == proved.proposition)
+                    })
+                    && witness.requirements.contains(&requirement)
+                    && !concrete.blocks.is_empty()
+                    && !root.requirements.contains(&body)
+                    && !root.private_inputs.contains(&body)
+                    && witness
+                        .machines
+                        .get(requirement)
+                        .zip(root.machines.get(body))
+                        .is_some_and(|(a, b)| a == b && a.is_valid())
+                    && link
+                        .declaration
+                        .as_ref()
+                        .zip(concrete.declaration.as_ref())
+                        .is_some_and(|(a, b)| {
+                            a.same_identity_as(
+                                &witness.module.identities,
+                                b,
+                                &root.module.identities,
+                            )
+                        })
+            });
+        if !matches {
+            return Err(Refusal::at(
+                RefusalReason::ForeignIdentity,
+                terminal_check_tables::RefusalSite::Program,
+                "witness helper does not match a checked root body with fixed inputs",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn reject_formations(
@@ -1993,9 +2085,10 @@ fn examine_forms_and_witnesses(
             let examined = examine_witnesses(witnesses, laws, activity);
             (forms, examined)
         } else {
+            let mode = activity.mode();
             let mut forms_further = Vec::new();
-            let mut forms_activity = crate::ProofSearchActivity::default();
-            let mut witness_activity = crate::ProofSearchActivity::default();
+            let mut forms_activity = crate::ProofSearchActivity::with_mode(mode);
+            let mut witness_activity = crate::ProofSearchActivity::with_mode(mode);
             let (forms, examined) = rayon::join(
                 || {
                     examine_generic_forms(
@@ -2127,11 +2220,12 @@ fn examine_witnesses(
                 .sum::<usize>()
         }))
     });
+    let mode = activity.mode();
     let mut results: Vec<_> = scheduled
         .into_par_iter()
         .with_max_len(1)
         .map(|(index, witness)| {
-            let mut local_activity = crate::ProofSearchActivity::default();
+            let mut local_activity = crate::ProofSearchActivity::with_mode(mode);
             let mut further = Vec::new();
             let examined = examine(witness, &[], laws, None, &mut local_activity, &mut further);
             (index, ((examined, further), local_activity))

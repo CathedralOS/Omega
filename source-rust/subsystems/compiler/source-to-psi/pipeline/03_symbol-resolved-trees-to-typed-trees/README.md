@@ -170,3 +170,8 @@ Constant initializers stay detached roots in the resolved base, not runtime
 constant storage or decoded review strings. Only new initializers are
 name-resolved; later imports cannot reinterpret existing constructors. Typing
 drops the initializer link but keeps the declaration and use records.
+
+When typing a suffixed integer operator in a contract, the expression retains
+both fixed operand carriers. A structural callable can therefore distinguish
+operators, arithmetic policies and shift-count types in the guarantees its
+caller requires. A wholly anonymous operand pair has no such identity.

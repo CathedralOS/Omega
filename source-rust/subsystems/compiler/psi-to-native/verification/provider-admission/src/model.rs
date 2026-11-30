@@ -9,8 +9,7 @@
 // are constructed only after admission checks succeed.
 
 use crate::ProviderExecutionEvidence;
-use calling_conventions::NativePlace;
-use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
+use semantic_vocabulary::BoundaryMachineId;
 use target_operations::{BoundaryRealization, BoundarySettlementRealization};
 
 use super::{TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy};
@@ -58,8 +57,17 @@ pub struct NativeProviderSettlement<'execution> {
     pub realization: NativeBoundaryRealization<'execution>,
 }
 
+/// Psi runs its sealed worker operations in the interpreter. Native execution
+/// must also supply a physical implementation for each of those operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionEngine {
+    Psi,
+    Native,
+}
+
 #[derive(Clone, Copy)]
 pub struct ProviderAdmissionRequest<'request, 'execution> {
+    pub engine: ExecutionEngine,
     pub profile: target::TargetProfile,
     pub bootstrap_entry: semantic_vocabulary::MachineId,
     pub program_provider_context:
@@ -85,163 +93,6 @@ pub struct ProviderAdmissionRequest<'request, 'execution> {
 impl ProviderAdmissionRequest<'_, '_> {
     pub fn target(&self) -> target::NativeTarget {
         self.profile.native_target()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeCallbackArgumentProposal {
-    pub registrar_invokes_callback: bool,
-    pub registrar_machine: MachineId,
-    pub terminal_operation: OperationId,
-    pub placement_index: usize,
-    pub callback_function: function_identity::MachineFunctionIdentity,
-    pub destination: NativePlace,
-    pub field_placements: Option<calling_conventions::PrivateCallbackPlacements>,
-    pub application: calling_conventions::NativeParameterApplication,
-    pub registrar_boundary_entry_plan: calling_conventions::BoundaryEntryPlan,
-    pub registrar_context: calling_conventions::CallbackMaterializationContext,
-    pub registrar_application_commitment: [u8; 32], // Nonempty compiler-origin application-v3 commitment projection.
-    pub registrar_application: calling_conventions::BoundaryCallingApplication,
-    pub binder: calling_conventions::StaticMachineBinderId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstalledInterruptNativeEntryProposal {
-    pub machine: MachineId,
-    pub operation: OperationId,
-    pub placement_index: usize,
-    pub callback_function: function_identity::MachineFunctionIdentity,
-    pub placement: provider_correspondence::callbacks::NativeCallbackPlacement,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdmittedInstalledInterruptEntry {
-    proposal: InstalledInterruptNativeEntryProposal,
-    entry: AdmittedCallbackEntry,
-}
-
-impl AdmittedInstalledInterruptEntry {
-    pub(super) fn admit(
-        proposal: InstalledInterruptNativeEntryProposal,
-        entry: AdmittedCallbackEntry,
-    ) -> Self {
-        Self { proposal, entry }
-    }
-
-    pub fn entry(&self) -> &AdmittedCallbackEntry {
-        &self.entry
-    }
-}
-
-impl std::ops::Deref for AdmittedInstalledInterruptEntry {
-    type Target = InstalledInterruptNativeEntryProposal;
-    fn deref(&self) -> &Self::Target {
-        &self.proposal
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdmittedInstalledInterruptScope {
-    pub(super) facts: std::sync::Arc<bound_installations::BoundInterruptInstallation>,
-}
-
-impl AdmittedInstalledInterruptScope {
-    pub fn shared_facts(&self) -> &std::sync::Arc<bound_installations::BoundInterruptInstallation> {
-        &self.facts
-    }
-}
-
-impl std::ops::Deref for AdmittedInstalledInterruptScope {
-    type Target = bound_installations::BoundInterruptInstallation;
-
-    fn deref(&self) -> &Self::Target {
-        &self.facts
-    }
-}
-
-pub use bound_installations::{
-    BoundFatalInterruptEntry as AdmittedFatalInterruptEntry,
-    BoundInterruptContextAnchor as AdmittedInterruptContextAnchor,
-};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdmittedInstalledInterruptHelper {
-    pub(super) installation_machine: MachineId,
-    pub(super) installation: OperationId,
-    pub(super) machine: MachineId,
-    pub(super) callback_application: u32,
-    pub(super) operation: OperationId,
-    pub(super) kind: language_core::static_interrupts::StaticInterruptOperation,
-}
-
-impl AdmittedInstalledInterruptHelper {
-    pub const fn installation_machine(&self) -> MachineId {
-        self.installation_machine
-    }
-
-    pub const fn machine(&self) -> MachineId {
-        self.machine
-    }
-
-    pub const fn installation(&self) -> OperationId {
-        self.installation
-    }
-
-    pub const fn callback_application(&self) -> u32 {
-        self.callback_application
-    }
-
-    pub const fn operation(&self) -> OperationId {
-        self.operation
-    }
-
-    pub const fn kind(&self) -> language_core::static_interrupts::StaticInterruptOperation {
-        self.kind
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdmittedNativeCallbackArgument {
-    proposal: NativeCallbackArgumentProposal,
-    entry: AdmittedCallbackEntry,
-}
-
-impl AdmittedNativeCallbackArgument {
-    pub(super) fn admit(
-        proposal: NativeCallbackArgumentProposal,
-        entry: AdmittedCallbackEntry,
-    ) -> Self {
-        Self { proposal, entry }
-    }
-
-    pub fn entry(&self) -> &AdmittedCallbackEntry {
-        &self.entry
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdmittedCallbackEntry {
-    pub(super) contract: std::sync::Arc<bound_installations::BoundCallbackEntry>,
-}
-
-impl AdmittedCallbackEntry {
-    pub fn shared_contract(&self) -> &std::sync::Arc<bound_installations::BoundCallbackEntry> {
-        &self.contract
-    }
-}
-
-impl std::ops::Deref for AdmittedCallbackEntry {
-    type Target = bound_installations::BoundCallbackEntry;
-
-    fn deref(&self) -> &Self::Target {
-        &self.contract
-    }
-}
-
-impl std::ops::Deref for AdmittedNativeCallbackArgument {
-    type Target = NativeCallbackArgumentProposal;
-    fn deref(&self) -> &Self::Target {
-        &self.proposal
     }
 }
 

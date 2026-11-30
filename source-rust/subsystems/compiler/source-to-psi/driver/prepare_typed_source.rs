@@ -11,9 +11,10 @@ use typed_trees_to_prepared_typed_trees::{
     EntryApplication, SelectedDeclaration, SelectedProvider,
 };
 
-/// Authored overrides and package defaults for a single interpreted invocation.
+/// The deployment rows, authored overrides and package defaults for an interpreted invocation.
 #[derive(Clone, Copy, Default)]
 pub(super) struct InvocationProviders<'a> {
+    pub(super) targets: &'a [&'a str],
     pub(super) overrides: &'a [ProviderSelection],
     pub(super) defaults: &'a [ProviderSelection],
 }
@@ -27,6 +28,8 @@ pub struct SourceAdmission<'request> {
     /// this Build's executed requests (`collect_opaque_representations`).
     pub representations: &'request [OpaqueRepresentationSelection],
     pub layout_scopes: &'request [crate::compile_time_invocations::FixedLayoutTargetScope],
+    pub(crate) constant_providers:
+        crate::compile_time_invocations::ConstantProviderInputs<'request>,
     pub layout_selection_authority: Option<Arc<declaration_scope::PackageDeclarationScope>>,
 }
 
@@ -92,6 +95,7 @@ impl<'request> SourcePreparationRequest<'request> {
                 &crate::compile_time_invocations::ValueDemand {
                     compilation: self.compilation,
                     layout_scopes: self.admission.layout_scopes,
+                    constant_providers: self.admission.constant_providers,
                     authority: self.admission.layout_selection_authority,
                     source_consent: self.admission.invocation_sources,
                 },

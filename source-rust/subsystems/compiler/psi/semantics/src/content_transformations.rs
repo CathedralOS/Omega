@@ -24,6 +24,23 @@ pub mod entry_claims;
 pub mod forwarding;
 pub(crate) mod partition;
 
+/// A refusal to accept the ownership or conservation of a returned value.
+/// A well-formed equation that lacks a proof names its contract obligation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConservationRefusal {
+    pub detail: &'static str,
+    pub unproved: Option<semantic_vocabulary::ObligationId>,
+}
+
+impl From<&'static str> for ConservationRefusal {
+    fn from(detail: &'static str) -> Self {
+        Self {
+            detail,
+            unproved: None,
+        }
+    }
+}
+
 /// Check the module's content laws once per provider declaration, machine body and call site.
 /// A candidate promises the boundary's equation, its body proves the promise on return,
 /// and a caller accounts for the owned inputs and results of its own calls.
@@ -34,7 +51,7 @@ pub fn verify_module(analyses: &crate::ModuleAnalyses<'_>) -> Result<(), &'stati
     }
     let has_boundary_content = boundary_calls::has_declared_conservation(module);
     for machine in &module.machines {
-        forwarding::checked_returns_in(analyses, machine)?;
+        forwarding::checked_returns_in(analyses, machine).map_err(|refusal| refusal.detail)?;
         if has_boundary_content || !machine.content_partition_compositions.is_empty() {
             boundary_calls::verify_compositions_in(analyses, machine)?;
         }

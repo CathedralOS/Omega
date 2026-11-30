@@ -75,7 +75,7 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
                 rows.push(ConditionId::Predicate(position));
             }
         }
-        if !rows.is_empty() {
+        if !rows.is_empty() || observations.providers().providers().next().is_some() {
             let root = scope
                 .callable_declaration(TargetMachineCallable::Machine(entry))
                 .ok_or("scalar prerequisite entry has no checked declaration")?;
@@ -85,6 +85,16 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
                 observations.providers().providers(),
                 root,
             )?;
+            if invocation
+                .closure
+                .invocations
+                .iter()
+                .any(|edge| edge.provider)
+            {
+                let facts =
+                    terminal_semantics::evaluation_scope::evaluation_declaration(scope, root)?;
+                invocation.require_hermetic(scope, &facts.name, None)?;
+            }
             let applies = |subject| -> Result<bool, String> {
                 Ok(match subject {
                     ScalarConditionSubject::Declaration(owner) => {

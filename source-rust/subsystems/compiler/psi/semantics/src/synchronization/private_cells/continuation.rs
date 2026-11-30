@@ -17,6 +17,7 @@ pub(super) fn unproved(
     summaries: &mut Summaries,
     local_waits: bool,
     imported_obligations: bool,
+    from_readiness: bool,
 ) -> Option<PrivateWaitFailure> {
     let mut pending = frames
         .iter()
@@ -32,6 +33,17 @@ pub(super) fn unproved(
         *start = first;
         let machine = module.machine(machine_id)?;
         let block = machine.block(&block_id)?;
+        if local_waits
+            && let Some((site, wait)) = summaries.leading_retry(module, machine)
+            && block.operations.iter().skip(first).any(|op| op.id == *site)
+            && (from_readiness || wait.can_block_without_inputs())
+        {
+            return Some(PrivateWaitFailure {
+                machine: machine_id,
+                operation: *site,
+                cause: ProgressFailure::UnprovedContinuation,
+            });
+        }
         let mut enter = |callee: MachineId| {
             if let Some(body) = module.machine(callee) {
                 pending.push((body.id, body.entry, 0));
@@ -39,13 +51,13 @@ pub(super) fn unproved(
         };
         let mut visit = |id: MachineId, site| {
             if local_waits && let Some(wait) = summaries.get(module, id, boundary) {
-                return wait
-                    .can_block_without_inputs()
-                    .then_some(PrivateWaitFailure {
+                return (from_readiness || wait.can_block_without_inputs()).then_some(
+                    PrivateWaitFailure {
                         machine: machine_id,
                         operation: site,
                         cause: ProgressFailure::UnprovedContinuation,
-                    });
+                    },
+                );
             }
             enter(id);
             None
@@ -61,14 +73,18 @@ pub(super) fn unproved(
                 {
                     return Some(failure);
                 }
-                if imported_obligations && !targets.is_some_and(|row| row.targets_are_resolved()) {
+                if (imported_obligations || from_readiness)
+                    && !targets.is_some_and(|row| row.targets_are_resolved())
+                {
                     let envelope = module
                         .execution
                         .callables
                         .contract(call.contract)
                         .map(|c| &c.envelope);
-                    if envelope
-                        .is_none_or(|e| !e.invocations.is_empty() || !e.service_reach.is_empty())
+                    if from_readiness
+                        || envelope.is_none_or(|e| {
+                            !e.invocations.is_empty() || !e.service_reach.is_empty()
+                        })
                     {
                         return Some(PrivateWaitFailure {
                             machine: machine_id,

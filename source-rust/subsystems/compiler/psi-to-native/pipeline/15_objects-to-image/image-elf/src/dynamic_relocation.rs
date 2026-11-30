@@ -20,7 +20,7 @@ use image::{
     final_image_imports_symbol, place_data_extent,
 };
 use machine_code::import_code::{EncodedImportBody, ImportOperandKind, ImportOperandTarget};
-use object_file::RelocationKind;
+use native_object::RelocationKind;
 use target::TargetProfile;
 
 const R_X86_64_JUMP_SLOT: u32 = 7;
@@ -795,7 +795,7 @@ mod tests {
         IMPORTS, UTF8_IMPORTS, dynamic_import_inputs, text_entry, versioned_import,
     };
     use image::{FinalImageRelocation, FinalImageSection};
-    use object_file::RelocationKind;
+    use native_object::RelocationKind;
     use target::TargetProfile;
 
     #[test]

@@ -41,9 +41,7 @@ pub fn validate_selections(module: &terminal_psi::TerminalModule) -> Result<(), 
 /// Automatic cleanup must finish normally on every path. Check the
 /// actual closed bodies without publishing a stronger contract; calls
 /// through a requirement still need its public termination promise.
-pub fn validate_normal_returns(
-    module: &terminal_psi::TerminalModule,
-) -> Result<(), &'static str> {
+pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<(), &'static str> {
     use std::collections::BTreeMap;
     use terminal_psi::Terminator;
     let positions: BTreeMap<_, _> = module
@@ -57,7 +55,8 @@ pub fn validate_normal_returns(
     }
     let mut visited = vec![0u8; module.machines.len()];
     for selection in module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .filter_map(|ty| ty.nominal_cleanup.as_ref())
     {
@@ -110,9 +109,7 @@ pub fn validate_normal_returns(
                         | Terminator::InvokeNoNormal { .. }
                         | Terminator::EliminateEmpty { .. }
                 ) {
-                    return Err(
-                        "automatic cleanup has no proven normal completion on every path",
-                    );
+                    return Err("automatic cleanup has no proven normal completion on every path");
                 }
                 for invocation in block.module_invocations() {
                     let inputs = invocation.inputs;
@@ -129,9 +126,7 @@ pub fn validate_normal_returns(
                             .ok_or("cleanup call lost its required public contract")?;
                         safe_header(header)?;
                         if header.termination != semantic_vocabulary::Termination::Terminates {
-                            return Err(
-                                "cleanup call's required contract promises no termination",
-                            );
+                            return Err("cleanup call's required contract promises no termination");
                         }
                     }
                     callees.push(
@@ -221,12 +216,9 @@ pub(crate) fn decomposition_authorized(
     if current == selection.cleanup_machine {
         return Ok(());
     }
-    let declaration =
-        declaration.ok_or("decomposition lost its original machine declaration")?;
-    let carrier_owner = crate::closed_conformances::identity_package(
-        identities,
-        selection.declaration.identity(),
-    )?;
+    let declaration = declaration.ok_or("decomposition lost its original machine declaration")?;
+    let carrier_owner =
+        crate::closed_conformances::identity_package(identities, selection.declaration.identity())?;
     // The machine's nominal identity names its owning package in the same
     // grammar as the carrier's. Its semantic declaration is the hermetic
     // `package:<digest>::declaration(...)` form, which that grammar refuses.
@@ -266,9 +258,12 @@ pub fn decomposition(
     let root = machine
         .structural_place_type(subject.place)
         .ok_or("decomposition subject has no exact declared type")?;
-    let declaration =
-        crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, &subject.path)
-            .ok_or("decomposition subject has no exact component shape")?;
+    let declaration = crate::runtime_structural_path_tip(
+        module.types.structural_types.iter(),
+        root,
+        &subject.path,
+    )
+    .ok_or("decomposition subject has no exact component shape")?;
     let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return Err("nominal decomposition of a non-record is not served");
     };

@@ -1,0 +1,21 @@
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/access/access.omg;
+
+ProtectedField satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_writers(@mutable plan, |reflect|::field(Cell::protected), []);
+        plan
+    }
+}
+data Cell { open: AtomicU32; protected: AtomicU32; }
+domain Cell::Guarded access ProtectedField;
+data Endpoint<'s> { address: @'s Cell in Guarded; }
+trait Sink { machine put(cell: @Cell in Guarded) reaches none crashes none; }
+Writer satisfies Sink {
+    machine put(cell: @Cell in Guarded) reaches none crashes none { cell.open.store(7u32, Publish); }
+}
+machine send<'s>(endpoint: Endpoint<'s>) reaches none crashes none {
+    Writer::put(endpoint.address)
+}

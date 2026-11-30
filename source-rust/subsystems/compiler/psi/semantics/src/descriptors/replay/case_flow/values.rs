@@ -182,14 +182,17 @@ impl<'read> Transfer<'read> {
 }
 
 pub(crate) struct Storage {
-    roots: BTreeSet<PlaceId>,
+    // Each owned place records whether all of its storage has ordinary value shape.
+    // Size this table by the declared places, including for sparse input identities.
+    roots: Vec<(PlaceId, bool)>,
     case_types: BTreeSet<StructuralTypeId>,
+    typed_callees: Vec<MachineId>,
     pub(crate) limit: usize,
 }
 
 impl Storage {
     pub(crate) fn new(replay: &Replay<'_>, machine: &DescriptorMachine) -> Self {
-        let mut roots = BTreeSet::new();
+        let mut roots = Vec::with_capacity(machine.places.len());
         let local_roots = std::cell::LazyCell::new(|| owned_local_roots(machine));
         let mut ordinary_types = BTreeMap::new();
         let mut case_types = BTreeMap::new();
@@ -197,10 +200,19 @@ impl Storage {
             let Some(structural_type) = machine.place_types.get(&row.place) else {
                 continue;
             };
-            if !*ordinary_types
+            let owned = match row.definition {
+                DescriptorDefinition::Parameter { access, .. }
+                | DescriptorDefinition::Arrival { access } => access == StructuralAccess::Owned,
+                DescriptorDefinition::Local => local_roots.binary_search(&row.place).is_ok(),
+                DescriptorDefinition::Literal => true,
+            };
+            let ordinary = *ordinary_types
                 .entry(*structural_type)
-                .or_insert_with(|| ordinary_type(replay, *structural_type, &mut BTreeSet::new()))
-            {
+                .or_insert_with(|| ordinary_type(replay, *structural_type, &mut BTreeSet::new()));
+            if owned {
+                roots.push((row.place, ordinary));
+            }
+            if !ordinary {
                 continue;
             }
             contains_case(
@@ -209,18 +221,11 @@ impl Storage {
                 &mut case_types,
                 &mut BTreeSet::new(),
             );
-            let owned = match row.definition {
-                DescriptorDefinition::Parameter { access, .. }
-                | DescriptorDefinition::Arrival { access } => access == StructuralAccess::Owned,
-                DescriptorDefinition::Local => local_roots.binary_search(&row.place).is_ok(),
-                DescriptorDefinition::Literal => true,
-            };
-            if owned {
-                roots.insert(row.place);
-            }
         }
+        roots.sort_unstable_by_key(|(place, _)| *place);
         Self {
             roots,
+            typed_callees: Self::typed_callees(replay, machine),
             case_types: case_types
                 .into_iter()
                 .filter_map(|(identity, tagged)| tagged.then_some(identity))
@@ -229,8 +234,85 @@ impl Storage {
         }
     }
 
+    // Untyped native writes and unknown callees can reach beyond an argument's
+    // declared value. Preserve private tags only across fully known Omega calls.
+    fn typed_callees(replay: &Replay<'_>, machine: &DescriptorMachine) -> Vec<MachineId> {
+        if machine.private_storage.case_tags.is_empty() {
+            return Vec::new();
+        }
+        let mut callees: Vec<_> = machine
+            .calls
+            .keys()
+            .filter_map(|at| {
+                let call = machine.direct_call(*at)?;
+                match call.target {
+                    DescriptorInvocationTarget::Machine(callee) => Some(callee),
+                    _ => None,
+                }
+            })
+            .collect();
+        callees.sort_unstable();
+        callees.dedup();
+        callees.retain(|&callee| {
+            let mut pending = vec![callee];
+            let mut seen = Vec::new();
+            while let Some(next) = pending.pop() {
+                let Err(index) = seen.binary_search(&next) else {
+                    continue;
+                };
+                seen.insert(index, next);
+                let Some(body) = replay.machine(next) else {
+                    return false;
+                };
+                if !body.private_storage.typed_memory || !body.unresolved_contents_writes.is_empty()
+                {
+                    return false;
+                }
+                for calls in body.calls.values() {
+                    let Some(calls) = calls else { return false };
+                    for call in calls {
+                        let DescriptorInvocationTarget::Machine(target) = call.target else {
+                            return false;
+                        };
+                        pending.push(target);
+                    }
+                }
+            }
+            true
+        });
+        callees
+    }
+
+    pub(crate) fn keeps_private_tags_through(&self, call: &DescriptorInvocation) -> bool {
+        matches!(call.target, DescriptorInvocationTarget::Machine(callee)
+            if self.typed_callees.binary_search(&callee).is_ok())
+    }
+
+    fn ordinary_owned_root(&self, place: PlaceId) -> Option<bool> {
+        let index = self
+            .roots
+            .binary_search_by_key(&place, |(id, _)| *id)
+            .ok()?;
+        Some(self.roots[index].1)
+    }
+
+    /// Owned fields occupy their own home even when they hold references.
+    /// An index into a view or a dereference can instead name other storage.
+    pub(crate) fn owns_location(&self, location: &DescriptorLocation) -> bool {
+        match self.ordinary_owned_root(location.root) {
+            Some(true) => !location.path.contains(&DescriptorPathSegment::Referent),
+            Some(false) => location.path.iter().all(|segment| {
+                matches!(
+                    segment,
+                    DescriptorPathSegment::Field(_) | DescriptorPathSegment::Case(_)
+                )
+            }),
+            None => false,
+        }
+    }
+
     pub(crate) fn contains(&self, location: &DescriptorLocation) -> bool {
-        self.roots.contains(&location.root)
+        self.ordinary_owned_root(location.root) == Some(true)
             && !location.path.contains(&DescriptorPathSegment::Referent)
     }
 
@@ -413,4 +495,22 @@ pub(crate) fn overlaps(left: &DescriptorLocation, right: &DescriptorLocation) ->
         return false;
     }
     crate::storage::place_paths::may_overlap(&left.path, &right.path)
+}
+
+/// A store to a payload field can change its contents while preserving
+/// the case that owns it. A store to the entire sum can replace its tag.
+pub(crate) fn overwrites_tag(write: &DescriptorLocation, subject: &DescriptorLocation) -> bool {
+    if write.root == subject.root
+        && let Some(
+            [DescriptorPathSegment::Field(_), ..]
+            | [
+                DescriptorPathSegment::Case(_),
+                DescriptorPathSegment::Field(_),
+                ..,
+            ],
+        ) = write.path.strip_prefix(subject.path.as_slice())
+    {
+        return false;
+    }
+    overlaps(write, subject)
 }

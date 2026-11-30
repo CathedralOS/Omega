@@ -1,0 +1,562 @@
+//! Verify that a boundary requirement's published reference outputs are
+//! completely determined by the reviewed signature and its retained data
+//! declarations. Private or opaque carriers inside a public boundary still
+//! refuse so no hidden reference-output obligation escapes review.
+
+use arena::IdSet;
+use language_core::{DataSupplyMode, ReferenceAccess};
+use semantic_vocabulary::{PackageKeyIdentity, StructuralTypeId};
+use source_compiler::publication::AcceptedTerminalSource;
+use source_compiler::representations::source_state::data::DataDefinition;
+use source_compiler::representations::source_state::name::Identifier;
+use source_compiler::representations::source_state::signature::StateSignature;
+use source_compiler::representations::source_state::types::{
+    TypeReferenceHandle, TypeReferenceNode,
+};
+use terminal_psi::{
+    BoundaryLifetimeDependency, BoundaryMachineDeclaration, BoundaryParameterKind,
+    BoundaryReferenceDestination, BoundaryReferenceOutput, ByteSequenceCarrier, StructuralAccess,
+    StructuralMultiplicity, StructuralParameterDeclaration, StructuralPathSegment,
+    StructuralTypeDeclaration, StructuralTypeShape,
+};
+use terminal_semantics::descriptor_lifetimes::descriptor_path;
+use terminal_semantics::descriptor_results::DescriptorSlotKind;
+use terminal_semantics::references::{
+    boundary_descriptor_access, boundary_lifetime_slots,
+    validate_declared_boundary_reference_outputs,
+};
+
+use super::structural_data::declared_data;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Region {
+    Binder(usize),
+    Elided(usize),
+}
+
+pub(super) fn retained(
+    accepted: &AcceptedTerminalSource,
+    signature: &StateSignature,
+    boundary: &BoundaryMachineDeclaration,
+    private_owner: Option<PackageKeyIdentity>,
+) -> bool {
+    let module = accepted.module();
+    let types = &module.types.structural_types;
+    if validate_declared_boundary_reference_outputs(types, boundary).is_err() {
+        return false;
+    }
+    let source = accepted.source();
+    let Some((owner, _)) = source.trait_machine_signature(signature.symbol) else {
+        return false;
+    };
+    if !owner.lifetime_parameters.is_empty() {
+        return false;
+    }
+    let formals = source.state_signature_parameters(signature);
+    if !boundary.has_valid_parameter_order() || formals.len() != boundary.parameter_order.len() {
+        return false;
+    }
+    let mut outputs = Vec::new();
+    for parameter in &boundary.structural_parameters {
+        for kind in [DescriptorSlotKind::References, DescriptorSlotKind::Views] {
+            let Some(slots) = kind.writable_slots(
+                types,
+                parameter.place,
+                parameter.structural_type,
+                parameter.access,
+            ) else {
+                return false;
+            };
+            for slot in slots {
+                let Some(path) = descriptor_path(types, parameter.structural_type, &slot.path)
+                    .filter(|path| {
+                        path.iter().all(|segment| {
+                            matches!(
+                                segment,
+                                StructuralPathSegment::Field(_)
+                                    | StructuralPathSegment::Case(_)
+                                    | StructuralPathSegment::FixedIndex(_)
+                            )
+                        })
+                    })
+                else {
+                    return false;
+                };
+                outputs.push((parameter.position, path));
+            }
+        }
+    }
+    if outputs.is_empty() {
+        return boundary.reference_outputs.is_empty();
+    }
+
+    let root_env = signature
+        .lifetime_parameters
+        .iter()
+        .enumerate()
+        .map(|(ordinal, name)| (name.clone(), Region::Binder(ordinal)))
+        .collect::<Vec<_>>();
+    let mut collector = InputCollector {
+        accepted,
+        private_owner,
+        next_elided: 0,
+        inputs: Vec::new(),
+        path: Vec::new(),
+        active: IdSet::new(),
+    };
+    for (lane, (source_pos, formal)) in boundary
+        .parameter_positions(BoundaryParameterKind::Structural)
+        .zip(&boundary.structural_parameters)
+        .enumerate()
+    {
+        if formal.position as usize != lane {
+            return false;
+        }
+        let Some(authored) = formals.get(source_pos) else {
+            return false;
+        };
+        if collector
+            .collect_formal(formal, authored.type_reference, &root_env)
+            .is_none()
+        {
+            return false;
+        }
+    }
+    collector.inputs.sort_unstable();
+    let mut stored = collector
+        .inputs
+        .iter()
+        .filter_map(|(region, input)| match input {
+            BoundaryLifetimeDependency::Stored {
+                argument_index,
+                path,
+                ..
+            } => Some(((*argument_index, path.as_slice()), *region)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    stored.sort_unstable_by_key(|(destination, _)| *destination);
+
+    let mut declared = Vec::with_capacity(outputs.len());
+    for (position, path) in outputs {
+        let family = declared_storage_path(&path);
+        let destination = (position, family.as_slice());
+        let first = stored.partition_point(|(key, _)| *key < destination);
+        let last = stored.partition_point(|(key, _)| *key <= destination);
+        let [(_, region)] = &stored[first..last] else {
+            return false;
+        };
+        let Some(formal) = boundary
+            .structural_parameters
+            .get(position as usize)
+            .filter(|formal| formal.position == position)
+        else {
+            return false;
+        };
+        let Some(access) = boundary_descriptor_access(types, formal, &path) else {
+            return false;
+        };
+        let start = collector
+            .inputs
+            .partition_point(|(other, _)| *other < *region);
+        let end = collector
+            .inputs
+            .partition_point(|(other, _)| *other <= *region);
+        let Some(dependencies) = boundary_output_dependencies(
+            types,
+            &boundary.structural_parameters,
+            &collector.inputs[start..end],
+        ) else {
+            return false;
+        };
+        if dependencies.is_empty() {
+            return false;
+        }
+        declared.push(BoundaryReferenceOutput {
+            destination: BoundaryReferenceDestination::Parameter(position),
+            path,
+            access,
+            dependencies,
+        });
+    }
+    declared.sort_unstable();
+    declared == boundary.reference_outputs
+}
+
+struct InputCollector<'a> {
+    accepted: &'a AcceptedTerminalSource,
+    private_owner: Option<PackageKeyIdentity>,
+    next_elided: usize,
+    inputs: Vec<(Region, BoundaryLifetimeDependency)>,
+    path: Vec<StructuralPathSegment>,
+    active: IdSet<StructuralTypeId>,
+}
+
+impl InputCollector<'_> {
+    fn fresh_elided(&mut self) -> Region {
+        let region = Region::Elided(self.next_elided);
+        self.next_elided += 1;
+        region
+    }
+
+    fn resolve_lifetime(
+        &mut self,
+        lifetime: &Option<Identifier>,
+        env: &[(Identifier, Region)],
+    ) -> Option<Region> {
+        match lifetime {
+            Some(name) => env
+                .iter()
+                .rev()
+                .find_map(|(binder, region)| (binder == name).then_some(*region)),
+            None => Some(self.fresh_elided()),
+        }
+    }
+
+    fn collect_formal(
+        &mut self,
+        formal: &StructuralParameterDeclaration,
+        reference: TypeReferenceHandle,
+        env: &[(Identifier, Region)],
+    ) -> Option<()> {
+        let table = &self.accepted.source().type_reference_table;
+        if !table.contains_type_reference(reference) {
+            return None;
+        }
+        let reference = table.unconstrained_type_reference(reference);
+        if formal.access != StructuralAccess::Owned {
+            let TypeReferenceNode::Reference {
+                referee,
+                access,
+                lifetime,
+            } = table.type_reference(reference)
+            else {
+                return None;
+            };
+            if structural_access(*access) != formal.access {
+                return None;
+            }
+            let region = self.resolve_lifetime(lifetime, env)?;
+            self.inputs.push((
+                region,
+                BoundaryLifetimeDependency::Referent {
+                    argument_index: formal.position,
+                    access: formal.access,
+                },
+            ));
+            let referee = table.unconstrained_type_reference(*referee);
+            if let TypeReferenceNode::Slice { element_type } = table.type_reference(referee) {
+                return self.collect_slice_elements(
+                    formal.position,
+                    formal.structural_type,
+                    *element_type,
+                    env,
+                );
+            }
+            self.walk_storage(formal.position, formal.structural_type, referee, env)
+        } else {
+            self.walk_storage(formal.position, formal.structural_type, reference, env)
+        }
+    }
+
+    fn collect_slice_elements(
+        &mut self,
+        lane: u32,
+        storage: StructuralTypeId,
+        element_type: TypeReferenceHandle,
+        env: &[(Identifier, Region)],
+    ) -> Option<()> {
+        match &self.accepted.module().structural_type(storage)?.shape {
+            StructuralTypeShape::ElementView { element, .. } => {
+                let depth = self.path.len();
+                self.path.push(StructuralPathSegment::AllElements);
+                self.walk_storage(lane, *element, element_type, env)?;
+                self.path.truncate(depth);
+                Some(())
+            }
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. }) => Some(()),
+            _ => None,
+        }
+    }
+
+    fn walk_storage(
+        &mut self,
+        lane: u32,
+        storage: StructuralTypeId,
+        reference: TypeReferenceHandle,
+        env: &[(Identifier, Region)],
+    ) -> Option<()> {
+        let source = self.accepted.source();
+        let table = &source.type_reference_table;
+        if !table.contains_type_reference(reference) {
+            return None;
+        }
+        let reference = table.unconstrained_type_reference(reference);
+        let module = self.accepted.module();
+        let types = &module.types.structural_types;
+        if terminal_semantics::borrowed_result_leaves(
+            types.iter(),
+            storage,
+            StructuralMultiplicity::Unrestricted,
+            0,
+        )
+        .is_ok()
+        {
+            return Some(());
+        }
+        match table.type_reference(reference) {
+            TypeReferenceNode::Reference {
+                referee,
+                access,
+                lifetime,
+            } => {
+                let expected = structural_access(*access);
+                let region = self.resolve_lifetime(lifetime, env)?;
+                let shape = &module.structural_type(storage)?.shape;
+                let referee = table.unconstrained_type_reference(*referee);
+                match shape {
+                    StructuralTypeShape::Reference {
+                        referent,
+                        access: actual,
+                    } if *actual == expected => {
+                        self.inputs.push((
+                            region,
+                            BoundaryLifetimeDependency::Stored {
+                                argument_index: lane,
+                                path: self.path.clone(),
+                                access: expected,
+                            },
+                        ));
+                        let depth = self.path.len();
+                        self.path.push(StructuralPathSegment::Referent);
+                        self.walk_storage(lane, *referent, referee, env)?;
+                        self.path.truncate(depth);
+                        Some(())
+                    }
+                    StructuralTypeShape::ElementView {
+                        element,
+                        access: actual,
+                    } if *actual == Some(expected) => {
+                        let TypeReferenceNode::Slice { element_type } =
+                            table.type_reference(referee)
+                        else {
+                            return None;
+                        };
+                        self.inputs.push((
+                            region,
+                            BoundaryLifetimeDependency::Stored {
+                                argument_index: lane,
+                                path: self.path.clone(),
+                                access: expected,
+                            },
+                        ));
+                        let depth = self.path.len();
+                        self.path.push(StructuralPathSegment::AllElements);
+                        self.walk_storage(lane, *element, *element_type, env)?;
+                        self.path.truncate(depth);
+                        Some(())
+                    }
+                    StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                        access: Some(actual),
+                    }) if *actual == expected
+                        && matches!(
+                            table.type_reference(referee),
+                            TypeReferenceNode::Slice { .. }
+                        ) =>
+                    {
+                        self.inputs.push((
+                            region,
+                            BoundaryLifetimeDependency::Stored {
+                                argument_index: lane,
+                                path: self.path.clone(),
+                                access: expected,
+                            },
+                        ));
+                        Some(())
+                    }
+                    _ => None,
+                }
+            }
+            TypeReferenceNode::FixedArray { element_type, .. } => {
+                match &module.structural_type(storage)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. } => {
+                        let depth = self.path.len();
+                        self.path.push(StructuralPathSegment::AllElements);
+                        self.walk_storage(lane, *element, *element_type, env)?;
+                        self.path.truncate(depth);
+                        Some(())
+                    }
+                    _ => None,
+                }
+            }
+            TypeReferenceNode::Named { .. } | TypeReferenceNode::Generic { .. } => {
+                let data = declared_data(self.accepted, storage, reference)?;
+                if !self.data_retained(data) {
+                    return None;
+                }
+                if !self.active.insert(storage) {
+                    return None;
+                }
+                let child_env = self.data_lifetime_env(data, reference, env)?;
+                let records = self.accepted.source_records();
+                let owner = &records[records
+                    .binary_search_by_key(&storage, |row| row.record)
+                    .ok()?];
+                let declaration = module.structural_type(storage)?;
+                for (case, field) in declaration.shape.fields_with_case() {
+                    let Some(child) = field.field_type.as_structural() else {
+                        continue;
+                    };
+                    let coordinate = owner.fields.iter().find(|row| row.field == field.id)?;
+                    let authored = source
+                        .data_member_fields(source.data_members(data))
+                        .find(|row| row.symbol == coordinate.declaration)?
+                        .type_reference;
+                    let depth = self.path.len();
+                    if let Some(case) = case {
+                        self.path.push(StructuralPathSegment::Case(case.id));
+                    }
+                    self.path.push(StructuralPathSegment::Field(field.identity));
+                    self.walk_storage(lane, child, authored, &child_env)?;
+                    self.path.truncate(depth);
+                }
+                self.active.remove(storage);
+                Some(())
+            }
+            TypeReferenceNode::Unit => Some(()),
+            _ => None,
+        }
+    }
+
+    fn data_retained(&self, data: &DataDefinition) -> bool {
+        let source = self.accepted.source();
+        let retained = |definition: &DataDefinition| {
+            let visible = definition.is_public
+                || (self.private_owner.is_some()
+                    && source.symbols.symbol_package_identity(definition.symbol)
+                        == self.private_owner);
+            visible
+                && definition.supply_mode == DataSupplyMode::CheckedShape
+                && definition.conformance_bounds.is_empty()
+                && definition.quotient.is_none()
+        };
+        if !retained(data) {
+            return false;
+        }
+        if let Some(instance) = data.generic_instance {
+            let TypeReferenceNode::Generic { base_symbol, .. } =
+                source.type_reference_table.type_reference(instance)
+            else {
+                return false;
+            };
+            return source
+                .unique_data_definition_by_symbol(*base_symbol)
+                .is_some_and(retained);
+        }
+        true
+    }
+
+    fn data_lifetime_env(
+        &mut self,
+        data: &DataDefinition,
+        reference: TypeReferenceHandle,
+        env: &[(Identifier, Region)],
+    ) -> Option<Vec<(Identifier, Region)>> {
+        let lifetime_arguments = match self
+            .accepted
+            .source()
+            .type_reference_table
+            .type_reference(reference)
+        {
+            TypeReferenceNode::Generic {
+                lifetime_arguments, ..
+            } => lifetime_arguments.as_slice(),
+            TypeReferenceNode::Named { .. } => &[],
+            _ => return None,
+        };
+        if data.lifetime_parameters.is_empty() {
+            if !lifetime_arguments.is_empty() {
+                return None;
+            }
+            return Some(if data.generic_instance.is_some() {
+                env.to_vec()
+            } else {
+                Vec::new()
+            });
+        }
+        if lifetime_arguments.len() == data.lifetime_parameters.len() {
+            let mut mapped = Vec::with_capacity(data.lifetime_parameters.len());
+            for (parameter, argument) in data.lifetime_parameters.iter().zip(lifetime_arguments) {
+                let region = env
+                    .iter()
+                    .rev()
+                    .find_map(|(binder, region)| (binder == argument).then_some(*region))?;
+                mapped.push((parameter.clone(), region));
+            }
+            Some(mapped)
+        } else if lifetime_arguments.is_empty() {
+            Some(
+                data.lifetime_parameters
+                    .iter()
+                    .map(|parameter| (parameter.clone(), self.fresh_elided()))
+                    .collect(),
+            )
+        } else {
+            None
+        }
+    }
+}
+
+fn structural_access(access: ReferenceAccess) -> StructuralAccess {
+    match access {
+        ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
+        ReferenceAccess::Mutable => StructuralAccess::MutableBorrow,
+        ReferenceAccess::WriteOnly => StructuralAccess::WriteOnlyBorrow,
+    }
+}
+
+fn declared_storage_path(path: &[StructuralPathSegment]) -> Vec<StructuralPathSegment> {
+    path.iter()
+        .map(|segment| match segment {
+            StructuralPathSegment::FixedIndex(_) => StructuralPathSegment::AllElements,
+            segment => segment.clone(),
+        })
+        .collect()
+}
+
+fn boundary_output_dependencies(
+    types: &[StructuralTypeDeclaration],
+    parameters: &[StructuralParameterDeclaration],
+    inputs: &[(Region, BoundaryLifetimeDependency)],
+) -> Option<Vec<BoundaryLifetimeDependency>> {
+    let mut dependencies = Vec::new();
+    for (_, input) in inputs {
+        let BoundaryLifetimeDependency::Stored {
+            argument_index,
+            path,
+            ..
+        } = input
+        else {
+            dependencies.push(input.clone());
+            continue;
+        };
+        let parameter = parameters
+            .get(*argument_index as usize)
+            .filter(|parameter| parameter.position == *argument_index)?;
+        if parameter.access == StructuralAccess::WriteOnlyBorrow {
+            continue;
+        }
+        for slot in boundary_lifetime_slots(types, parameter, path).ok()? {
+            let path = descriptor_path(types, parameter.structural_type, &slot.path)?;
+            let access = boundary_descriptor_access(types, parameter, &path)?;
+            dependencies.push(BoundaryLifetimeDependency::Stored {
+                argument_index: *argument_index,
+                path,
+                access,
+            });
+        }
+    }
+    dependencies.sort_unstable();
+    dependencies.dedup();
+    Some(dependencies)
+}

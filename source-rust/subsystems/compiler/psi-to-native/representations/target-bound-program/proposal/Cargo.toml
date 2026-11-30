@@ -1,0 +1,37 @@
+[package]
+name = "target-bound-proposal"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+name = "target_bound_proposal"
+path = "src/lib.rs"
+
+[dependencies]
+application-identity = { path = "../../../../psi/identities/applications" }
+boundary-applications = { path = "../../operation-evidence/boundary-applications" }
+build-model = { path = "../../../../build/model" }
+build-providers = { path = "../../../../build/providers" }
+calling-conventions = { path = "../../../targets/calling-conventions" }
+component-description = { path = "../../../verification/component-description" }
+diagnostics = { path = "../../../../../../foundation/diagnostics" }
+direct-boundary-bindings = { path = "../../../verification/provider-correspondence/direct-boundaries" }
+function-identity = { path = "../../function-identity" }
+native-behavior-exclusions = { path = "../../../verification/behavior-exclusions" }
+native-binding-admission = { path = "../../../verification/native-bindings" }
+native-intrinsics = { path = "../../../targets/intrinsics" }
+numeric-literals = { path = "../../../../foundation/numeric-literals" }
+numerics = { path = "../../../../foundation/numerics" }
+optimization-selections = { path = "../../../../foundation/optimization-selections" }
+provider-admission = { path = "../../../verification/provider-admission" }
+provider-correspondence = { path = "../../../verification/provider-correspondence" }
+psi-authorization = { path = "../../../../psi/artifact/authorization" }
+psi-provider-selections = { path = "../../../../psi/execution-inputs/providers" }
+psi-publication-records = { path = "../../../../psi/artifact/publication" }
+semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+target = { path = "../../../targets/target" }
+target-bound-program = { path = ".." }
+target-provider-admission = { path = "../../../verification/target-providers" }
+terminal-codec = { path = "../../../../psi/artifact/codec" }
+terminal-psi = { path = "../../../../psi" }

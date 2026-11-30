@@ -1,0 +1,10 @@
+[package]
+name = "machine-body"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+machine-body-issuer = { path = "issuer" }
+physical-program = { path = "../body-facts" }
+post-allocation-machine = { path = ".." }

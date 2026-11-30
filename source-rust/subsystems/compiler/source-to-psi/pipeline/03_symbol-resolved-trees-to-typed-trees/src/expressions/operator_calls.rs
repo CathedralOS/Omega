@@ -7,12 +7,16 @@ use crate::declaration_selection::AuthoredDeclarationSelectionLateBinding as Lat
 use crate::declaration_selection::AuthoredDeclarationSelectionTarget as Target;
 use crate::source_state::TypedTrees;
 use crate::source_state::expression::{ExpressionNode, TableCallExpression};
-use crate::source_state::operator::ClosedOperatorApplicationArgument;
+use crate::source_state::operator::{BoundTraitOperatorMeaning, ClosedOperatorApplicationArgument};
+use crate::source_state::types::TypeReferenceHandle;
 use diagnostics::Diagnostic;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SelectedOperator {
-    pub target: symbols::SymbolHandle,
+    target: symbols::SymbolHandle,
+    pub result_type: Option<TypeReferenceHandle>,
+    label: crate::source_state::name::Identifier,
+    receiver: Option<symbols::SymbolHandle>,
     pub arguments: Vec<ClosedOperatorApplicationArgument>,
     collection_borrow: Option<language_core::ReferenceAccess>,
 }
@@ -131,7 +135,7 @@ pub(crate) fn selection(
             *slot = reference;
         }
         if let Some(selected) =
-            selection_for_operands(program, form, &operands[..form.count], span)?
+            selection_for_operands(program, owner, form, &operands[..form.count], span)?
         {
             return Ok(Some((selected, form)));
         }
@@ -141,6 +145,7 @@ pub(crate) fn selection(
 
 pub(crate) fn selection_for_operands(
     program: &TypedTrees,
+    owner: symbols::SymbolHandle,
     form: OperatorForm,
     operands: &[Option<crate::source_state::types::TypeReferenceHandle>],
     span: source_text::SourceSpan,
@@ -161,6 +166,27 @@ pub(crate) fn selection_for_operands(
             program, spelling, operands, span,
         )
     };
+    let bound = crate::source_state::operator::bound_trait_operator_meanings(
+        program, owner, spelling, operands,
+    );
+    match bound.as_slice() {
+        [] => {}
+        [meaning] if candidates.is_empty() => {
+            return select_bound_member(program, meaning, form, operands, span).map(Some);
+        }
+        [_] => {
+            return Err(Diagnostic::error(
+                "operator matches both a direct declaration and a static implementation binder",
+            )
+            .with_source_span(span));
+        }
+        _ => {
+            return Err(Diagnostic::error(
+                "operator has several applicable static implementation binders",
+            )
+            .with_source_span(span));
+        }
+    }
     let selected = match candidates.as_slice() {
         [] => return Ok(None),
         [selected] => selected,
@@ -216,13 +242,19 @@ pub(crate) fn selection_for_operands(
     else {
         return Ok(None);
     };
-    let Some(arguments) =
-        crate::source_state::operator::operator_call_arguments(program, selected.operator, operands)
-    else {
+    let Some(arguments) = crate::source_state::operator::operator_call_arguments(
+        program,
+        selected.operator,
+        operands,
+    ) else {
         return Ok(None);
     };
     let collection_borrow = if form.indexed {
-        collection_borrow(program, selected.operator, operands)
+        collection_borrow(
+            program,
+            program.operator_parameters(selected.operator),
+            operands,
+        )
     } else {
         None
     };
@@ -231,16 +263,85 @@ pub(crate) fn selection_for_operands(
     }
     Ok(Some(SelectedOperator {
         target: machine.symbol,
+        result_type: program
+            .machine_states(machine)
+            .first()
+            .map(|state| state.return_type),
+        label: machine.name.clone(),
+        receiver: None,
         arguments,
         collection_borrow,
     }))
+}
+
+/// A record parameter selects the original requirement. A compatibility
+/// evidence binder names the corresponding child in its resolved namespace.
+fn select_bound_member(
+    program: &TypedTrees,
+    meaning: &BoundTraitOperatorMeaning<'_>,
+    form: OperatorForm,
+    operands: &[Option<TypeReferenceHandle>],
+    span: source_text::SourceSpan,
+) -> Result<SelectedOperator, Diagnostic> {
+    let failure = |reason: &str| Diagnostic::error(reason).with_source_span(span);
+    let requirement = meaning.requirement;
+    if !requirement.conformance_bounds.is_empty() {
+        return Err(failure(
+            "token-bearing requirement needs explicit invocation evidence",
+        ));
+    }
+    let arguments = meaning.call_arguments(program).ok_or_else(|| {
+        failure("token-bearing requirement needs its complete invocation application")
+    })?;
+    let receiver = meaning.binder;
+    let target = if program.symbols.get(receiver).kind == symbols::SymbolKind::ConformanceParameter
+    {
+        let mut selected = None;
+        for child in program
+            .symbols
+            .child_handles(receiver)
+            .into_iter()
+            .flatten()
+        {
+            let declaration = program
+                .evidence_requirement_declaration(child)
+                .map_err(|reason| failure(&reason))?;
+            if declaration.is_some_and(|signature| signature.symbol == requirement.symbol)
+                && selected.replace(child).is_some()
+            {
+                return Err(failure(
+                    "operator evidence binder repeats its declared member",
+                ));
+            }
+        }
+        selected.ok_or_else(|| failure("operator evidence binder lost its declared member"))?
+    } else {
+        requirement.symbol
+    };
+    let collection_borrow = if form.indexed {
+        collection_borrow(
+            program,
+            program.state_signature_parameters(requirement),
+            operands,
+        )
+    } else {
+        None
+    };
+    Ok(SelectedOperator {
+        target,
+        receiver: Some(receiver),
+        label: requirement.name.clone(),
+        result_type: meaning.result_type(program),
+        arguments,
+        collection_borrow,
+    })
 }
 
 /// Index and range syntax lend an owned collection when operand zero
 /// of the selected declaration requires a reference.
 fn collection_borrow(
     program: &TypedTrees,
-    operator: &crate::source_state::operator::OperatorDefinition,
+    parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
     operands: &[Option<crate::source_state::types::TypeReferenceHandle>],
 ) -> Option<language_core::ReferenceAccess> {
     use crate::source_state::types::TypeReferenceNode;
@@ -254,7 +355,7 @@ fn collection_borrow(
         }
     };
     let written = operands.first().copied().flatten()?;
-    let parameter = program.operator_parameters(operator).first()?;
+    let parameter = parameters.first()?;
     if reference_access(written).is_some() {
         return None;
     }
@@ -364,6 +465,7 @@ fn declared_domains(
 enum SelectedMeaning {
     Declaration((SelectedOperator, OperatorForm)),
     Core(numerics::intrinsics::CoreIntegerOperatorSignature),
+    PolicyOperands([numerics::integer_carrier::FixedInteger; 2]),
 }
 
 fn core_application(
@@ -371,12 +473,9 @@ fn core_application(
     types: &mut crate::types::typing_queries::DeclaredExpressionTypes,
     owner: symbols::SymbolHandle,
     binary: crate::source_state::expression::TableBinaryExpression,
-) -> Option<numerics::intrinsics::CoreIntegerOperatorSignature> {
+) -> Option<SelectedMeaning> {
     use numerics::arithmetic::ArithmeticDomain;
     use numerics::intrinsics::{CoreIntegerOperand, CoreIntegerOperatorSignature};
-    if binary.policy != ArithmeticDomain::Exact {
-        return None;
-    }
     let operation = binary.operator.scalar_operation()?;
     let references = [
         types.get(program, owner, binary.left),
@@ -406,10 +505,28 @@ fn core_application(
         carrier,
         policy: ArithmeticDomain::Exact,
     };
-    let application = CoreIntegerOperatorSignature::select(
-        operation,
-        [left.unwrap_or(plain), right.unwrap_or(plain)],
-    )?;
+    let operands = [left.unwrap_or(plain), right.unwrap_or(plain)];
+    if binary.policy != ArithmeticDomain::Exact {
+        let [left, right] = operands;
+        use numerics::intrinsics::ScalarBinaryOperation as Op;
+        return (matches!(
+            operation,
+            Op::Add
+                | Op::Subtract
+                | Op::Multiply
+                | Op::Divide
+                | Op::Remainder
+                | Op::ShiftLeft
+                | Op::ShiftRight
+        ) && left.policy == ArithmeticDomain::Exact
+            && right.policy == ArithmeticDomain::Exact
+            && (binary.operator.is_shift() || left.carrier == right.carrier))
+            .then_some(SelectedMeaning::PolicyOperands([
+                left.carrier,
+                right.carrier,
+            ]));
+    }
+    let application = CoreIntegerOperatorSignature::select(operation, operands)?;
     let spelling = crate::source_state::operator::binary_operator_spelling(binary.operator)?;
     (!crate::source_state::operator::has_scoped_operator_meaning(
         program,
@@ -417,7 +534,7 @@ fn core_application(
         spelling,
         &references,
     ))
-    .then_some(application)
+    .then_some(SelectedMeaning::Core(application))
 }
 
 fn retain_core_application(
@@ -487,9 +604,7 @@ pub(crate) fn prepare_site(
     for owner in owners.expression_owners(handle) {
         let selected = match selection(program, types, owner, handle)? {
             Some(selected) => Some(SelectedMeaning::Declaration(selected)),
-            None => binary
-                .and_then(|binary| core_application(program, types, owner, binary))
-                .map(SelectedMeaning::Core),
+            None => binary.and_then(|binary| core_application(program, types, owner, binary)),
         };
         if answer
             .as_ref()
@@ -515,6 +630,14 @@ pub(crate) fn prepare_site(
         return Ok(());
     };
     let selected = match selected {
+        SelectedMeaning::PolicyOperands(operands) => {
+            let ExpressionNode::Binary(binary) = program.expression_table.expression_mut(handle)
+            else {
+                unreachable!("a policy operator has a binary expression");
+            };
+            binary.policy_operands = Some(operands);
+            return Ok(());
+        }
         SelectedMeaning::Core(application) => {
             return retain_core_application(program, handle, application);
         }
@@ -522,16 +645,8 @@ pub(crate) fn prepare_site(
     };
     let (selected, form) = selected;
     let target = selected.target;
-    let Some(machine) = program.machine_by_symbol(target) else {
-        return Err(
-            Diagnostic::error("selected operator lost its declaration").with_source_span(span)
-        );
-    };
-    let label = machine.name.clone();
-    let result_type = program
-        .machine_states(machine)
-        .first()
-        .map(|state| state.return_type);
+    let label = selected.label.clone();
+    let result_type = selected.result_type;
     let selections = program
         .expression_table
         .authored_selection_occurrences(handle)
@@ -591,17 +706,33 @@ pub(crate) fn prepare_site(
         .insert_expression_handles(operands[..form.count].iter().copied());
     let (machine_arguments, application, result_type) =
         retain_application(program, &selected, caller, &label, result_type, span)?;
+    let receiver = if let Some(binder) = selected.receiver {
+        let name = crate::source_state::name::Identifier::generated(program.symbols.name(binder));
+        let receiver = program.expression_table.insert_name_path(
+            &crate::source_state::expression::NamePath::resolved(vec![name], binder, binder),
+        );
+        program.expression_table.set_source_span(receiver, span);
+        receiver
+    } else {
+        Default::default()
+    };
     *program.expression_table.expression_mut(handle) = ExpressionNode::Call(TableCallExpression {
         runtime_call: None,
         authored_call_selection: Some(*occurrence),
-        authored_call_binding: None,
+        authored_call_binding: selected.receiver.map(|_| {
+            crate::declaration_selection::ResolvedAuthoredCallBinding {
+                selected: target,
+                original: target,
+            }
+        }),
         authored_machine_application: application,
         build_selection: Default::default(),
         exact_coercion_target: Default::default(),
         requirement_application: Default::default(),
-        receiver: Default::default(),
+        receiver,
         target_symbol: target,
         static_machine_parameter: Default::default(),
+        callback_result_relation: Default::default(),
         target: label,
         static_requirement_dispatch: None,
         machine_arguments: machine_arguments.into(),
@@ -643,7 +774,7 @@ fn retain_application(
     use crate::source_state::static_applications::{
         StaticMachineBinding, StaticMachineBindingValue,
     };
-    if selected.arguments.is_empty() {
+    if selected.arguments.is_empty() && selected.receiver.is_none() {
         return Ok((Vec::new(), Default::default(), None));
     }
     let failure = |reason| Diagnostic::error(reason).with_source_span(span);
@@ -696,6 +827,20 @@ fn retain_application(
         });
         substitutions.push((parameter, reference));
     }
+    let application = program.expression_table.retain_static_machine_application(
+        selected.target,
+        label.clone(),
+        &arguments,
+    );
+    program
+        .expression_table
+        .static_machine_application_mut(application)
+        .lexical_owner = caller;
+    // The binder's ordinary named call carries the supplied operands. Its
+    // specialization owns the requirement's parameter bindings and result.
+    if selected.receiver.is_some() {
+        return Ok((arguments, application, None));
+    }
     let result_type = result_type
         .filter(|reference| reference.is_valid())
         .map(|reference| {
@@ -707,16 +852,10 @@ fn retain_application(
                 })
         })
         .transpose()?;
-    let application = program.expression_table.retain_static_machine_application(
-        selected.target,
-        label.clone(),
-        &arguments,
-    );
-    let row = program
+    program
         .expression_table
-        .static_machine_application_mut(application);
-    row.lexical_owner = caller;
-    row.binding_declaration = selected.target;
+        .static_machine_application_mut(application)
+        .binding_declaration = selected.target;
     program
         .expression_table
         .set_static_machine_application_bindings(application, &bindings);

@@ -1,4 +1,3 @@
-
 use semantic_vocabulary::{IntegerSign, StructuralDomainId, StructuralTypeId};
 use terminal_psi::{
     BoundaryMachineResult, BoundaryStructuralResultDeclaration, StructuralCaseDeclaration,
@@ -74,18 +73,14 @@ pub fn access_result_contract<'module>(
     let BoundaryMachineResult::Structural(result) = &boundary.result else {
         return Err("access lifecycle must return its owned structural outcome");
     };
-    if result.multiplicity != StructuralMultiplicity::Affine
-        || !result.qualifications.is_empty()
-    {
+    if result.multiplicity != StructuralMultiplicity::Affine || !result.qualifications.is_empty() {
         return Err("placement outcome changed its core ownership or root qualifications");
     }
     let cases = sum_cases(module, result.structural_type)?;
     match plan.operation {
         TerminalAccessLifecycleOperation::View => {
             let [ready, rejected] = cases else {
-                return Err(
-                    "borrowed placement requires exactly Ready and Rejected outcomes",
-                );
+                return Err("borrowed placement requires exactly Ready and Rejected outcomes");
             };
             let [view] = ready.fields.as_slice() else {
                 return Err("borrowed placement Ready must carry one reference");
@@ -94,9 +89,7 @@ pub fn access_result_contract<'module>(
                 .structural_type(structural_type(view)?)
                 .map(|declaration| &declaration.shape)
             else {
-                return Err(
-                    "borrowed placement Ready does not retain its reference carrier",
-                );
+                return Err("borrowed placement Ready does not retain its reference carrier");
             };
             let storage = boundary
                 .structural_parameters
@@ -108,14 +101,10 @@ pub fn access_result_contract<'module>(
                     view.carrier == *referent && crate::access_view_matches_lifecycle(view, plan)
                 })
             {
-                return Err(
-                    "borrowed placement Ready changed its exact placed interpretation",
-                );
+                return Err("borrowed placement Ready changed its exact placed interpretation");
             }
             let [returned, reason] = rejected.fields.as_slice() else {
-                return Err(
-                    "borrowed placement Rejected must retain its empty return and reason",
-                );
+                return Err("borrowed placement Rejected must retain its empty return and reason");
             };
             let returned = module
                 .structural_type(structural_type(returned)?)
@@ -158,10 +147,10 @@ pub fn access_result_contract<'module>(
             else {
                 return Err("placement rejection lost its returned-input record");
             };
-            let returned: &[StructuralFieldDeclaration; 2] =
-                fields.as_slice().try_into().map_err(
-                    |_| "placement rejection must return exactly storage and value",
-                )?;
+            let returned: &[StructuralFieldDeclaration; 2] = fields
+                .as_slice()
+                .try_into()
+                .map_err(|_| "placement rejection must return exactly storage and value")?;
             require_type(&returned[0], plan.storage.carrier)?;
             require_type(&returned[1], plan.schema)?;
             let failures = failure_cases(module, reason)?;
@@ -182,9 +171,8 @@ pub fn access_result_contract<'module>(
                     singleton,
                     ..
                 } => {
-                    let singleton = singleton.ok_or(
-                        "typed run initialization lost its singleton qualification",
-                    )?;
+                    let singleton = singleton
+                        .ok_or("typed run initialization lost its singleton qualification")?;
                     let (whole, descendants) = StructuralPathQualification::select(
                         &result.qualifications,
                         &result.projected_qualifications,
@@ -241,12 +229,8 @@ pub fn access_result_contract<'module>(
                     StructuralPathSegment::Field(returned[1].identity),
                 ],
             );
-            if whole != value.qualifications
-                || descendants != value.projected_qualifications
-            {
-                return Err(
-                    "placement rejection changed the original value qualifications",
-                );
+            if whole != value.qualifications || descendants != value.projected_qualifications {
+                return Err("placement rejection changed the original value qualifications");
             }
             Ok(AccessResultContract::Initialize {
                 result,
@@ -262,9 +246,7 @@ pub fn access_result_contract<'module>(
                 return Err("run relocation requires Ready and Rejected outcomes");
             };
             let [moved_field] = ready.fields.as_slice() else {
-                return Err(
-                    "run relocation Ready must carry its moved run and vacated backing",
-                );
+                return Err("run relocation Ready must carry its moved run and vacated backing");
             };
             let [returned_field, reason] = rejected.fields.as_slice() else {
                 return Err("run relocation Rejected must retain both inputs and a reason");
@@ -299,9 +281,7 @@ pub fn access_result_contract<'module>(
                 || !nested.is_empty()
                 || descendants.len() != 1
             {
-                return Err(
-                    "run relocation changed its live owner or backing qualifications",
-                );
+                return Err("run relocation changed its live owner or backing qualifications");
             }
             storage_qualifications(
                 result,
@@ -388,10 +368,9 @@ fn failure_cases<'module>(
     module: &'module TerminalModule,
     reason: &StructuralFieldDeclaration,
 ) -> Result<&'module [StructuralCaseDeclaration; 3], &'static str> {
-    let failures: &[StructuralCaseDeclaration; 3] =
-        sum_cases(module, structural_type(reason)?)?
-            .try_into()
-            .map_err(|_| "placement rejection lost its three core failure cases")?;
+    let failures: &[StructuralCaseDeclaration; 3] = sum_cases(module, structural_type(reason)?)?
+        .try_into()
+        .map_err(|_| "placement rejection lost its three core failure cases")?;
     let [range, alignment, incompatible] = failures;
     for case in [range, alignment] {
         let [first, second] = case.fields.as_slice() else {
@@ -432,9 +411,7 @@ fn sum_cases(
     }
 }
 
-fn structural_type(
-    field: &StructuralFieldDeclaration,
-) -> Result<StructuralTypeId, &'static str> {
+fn structural_type(field: &StructuralFieldDeclaration) -> Result<StructuralTypeId, &'static str> {
     if field.relevance.is_erased() {
         return Err("placement result cannot erase an owned payload");
     }
@@ -470,9 +447,7 @@ fn storage_qualifications(
         || !whole.contains(&content)
         || !descendants.is_empty()
     {
-        return Err(
-            "placement result storage lost its exact grant and content qualifications",
-        );
+        return Err("placement result storage lost its exact grant and content qualifications");
     }
     Ok(())
 }

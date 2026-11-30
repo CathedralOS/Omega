@@ -255,6 +255,25 @@ impl Program<'_> {
             return Ok(view);
         }
         let Some((referent, access)) = self.reference_referent(machine, expected)? else {
+            if let Some(borrow) = self.typed.expression_table.borrow_expression(argument)
+                && let Ok(place) = self.place(
+                    machine,
+                    slots,
+                    borrow.target,
+                    None,
+                    super::authority::Access::Borrow,
+                )
+                && let Some(actual) = place.result
+                && let Some(rejection) = self.fixed_array_slice_rejection(
+                    machine,
+                    source,
+                    expected,
+                    actual,
+                    Some(borrow.access),
+                )
+            {
+                return Err(rejection);
+            }
             return Err(refuse_at(
                 machine,
                 Unserved::Typing("borrow without a reference destination"),
@@ -380,7 +399,7 @@ impl Program<'_> {
     /// region within that storage's, which the places the loan is given to
     /// decide (`regions::RegionVariable`). A view passed on is no new loan
     /// and keeps its own region (`loan_regions`).
-    fn formed_loan_regions(
+    pub(super) fn formed_loan_regions(
         &mut self,
         machine: MachineId,
         slots: &[super::Slot],
@@ -460,7 +479,7 @@ impl Program<'_> {
 
     /// Borrowing a descriptor's home is distinct from borrowing the storage
     /// the descriptor views. Its backing lifetime cannot keep that home live.
-    pub(super) fn storage_loan_regions(
+    fn storage_loan_regions(
         &mut self,
         machine: MachineId,
         slots: &[super::Slot],

@@ -141,7 +141,7 @@ fn walks_sharing_one_round_answer_as_they_do_alone() {
         .ok()
         .expect("the chain has reference-end candidates");
     for order in [ids(&module), ids(&module).into_iter().rev().collect()] {
-        let round = ModuleWalks::new(&module);
+        let round = ModuleWalks::new(&module, &[]);
         let sharing = round
             .reference_end_candidates()
             .ok()
@@ -235,10 +235,11 @@ fn applying_plans_shares_one_round_until_an_application_edits_a_machine() {
     );
     assert_eq!(module.machines[0].attachment, Some(id(LEFT)));
     // Each walk asserted it planned what it plans alone. On several workers
-    // every machine is planned in advance and the ones after the edit again.
+    // static callee-first waves plan and apply LEAF and MIDDLE before LEFT's
+    // edit, so only RIGHT needs re-planning after LEFT mutates (5 walks total).
     let (parallel, parallel_module) = applied(4, LEFT);
     assert_eq!(parallel_module, module);
-    assert_eq!(parallel.len(), 2 * 4 - 1);
+    assert_eq!(parallel.len(), 5);
 }
 
 /// Storage planning as `finish_storage` runs it: each walk reads its round's
@@ -271,6 +272,7 @@ fn storage_rounds_through_shared_walks_leave_the_module_planning_alone_leaves() 
         let mut module = chain().module;
         crate::lower::machine_order::plan_then_apply_with(
             &mut module,
+            &[],
             parallel,
             |round, machine| round.affine(machine.id).and_then(|walks| walks.plan()),
             |plan| {

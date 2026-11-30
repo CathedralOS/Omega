@@ -33,14 +33,26 @@ fn layout_queries_observe_the_selected_c_layout_in_native_and_psi() {
     declared_exit::assert_declared_exit(&project, "main.omg");
 
     let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "saved-c-layout-query", false,
-    ).unwrap();
+        "saved-c-layout-query",
+        false,
+    )
+    .unwrap();
     let saved = scratch.path().join("query.psi");
     let output = project::omega(
         &project,
-        &["--emit-psi", saved.to_str().unwrap(), "--target", "linux_x86_64", "build.omg"],
+        &[
+            "--emit-psi",
+            saved.to_str().unwrap(),
+            "--target",
+            "linux_x86_64",
+            "build.omg",
+        ],
     );
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let artifact = std::fs::read(saved).unwrap();
     let _reconstructed = terminal_codec::CanonicalTerminalArtifact::from_bytes(&artifact)
         .expect("the saved schema reconstructs the target's address field geometry");
@@ -77,4 +89,340 @@ fn a_literal_cannot_stand_in_for_a_borrowed_locations_alignment() {
         report.contains("cannot prove ensures contract for exit from alignment"),
         "{report}"
     );
+}
+
+#[test]
+fn a_layout_query_preserves_the_last_value_stored_in_a_field() {
+    let source = r#"data Cell { field: u16; }
+machine main() crashes Trap {
+    let mutable cell: Cell = Cell { field: 0u16 };
+    cell.field = 3u16;
+    transition size_of::<Cell>() == 2u64 && cell.field == 3u16 {
+        true -> done(), false -> bad()
+    }
+    machine done() {}
+    machine bad() { crash Trap; }
+}"#;
+    let fixture = project::stage(
+        "stored-field-layout-guard",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+
+    let overwritten = source.replace(
+        "cell.field = 3u16;",
+        "cell.field = 3u16;\n    cell.field = 4u16;",
+    );
+    project::write(fixture.path(), &[("main.omg", &overwritten)]);
+    let run = project::omega(fixture.path(), &["run", "main.omg"]);
+    let report = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        !run.status.success() && report.contains("Psi crash: Trap"),
+        "{report}"
+    );
+}
+
+#[test]
+fn indexed_and_shorthand_integer_operands_query_the_same_storage() {
+    let source = r"const u13: u64 = 7u64;
+machine value<const N: u64>() -> u64 { N }
+machine select<T>() -> u64 { 11u64 }
+machine main() crashes Trap {
+    let bytes: u64 = size_of::<u13>();
+    let alignment: u64 = align_of::<i<65>>();
+    match bytes >= 2u64 && bytes == size_of::<u<13>>()
+        && size_of::<i65>() >= 9u64 && alignment == align_of::<i65>()
+        && alignment > 0u64 && value::<u13>() == 7u64
+        && select::<u<13>>() == 11u64 {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+    let fixture = project::stage(
+        "indexed-integer-layout-queries",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+}
+
+#[test]
+fn layout_queries_measure_the_width_supplied_to_each_application() {
+    let source = r"machine extent<const Bits: u64>() -> u64
+requires Bits > 0u64
+{ size_of::<u<Bits>>() }
+machine alignment<const Bits: u64>() -> u64
+requires Bits > 0u64
+{ align_of::<i<Bits>>() }
+machine main() crashes Trap {
+    match extent::<13u64>() == size_of::<u13>()
+        && extent::<65u64>() == size_of::<u65>()
+        && extent::<13u64>() < extent::<65u64>()
+        && alignment::<65u64>() == align_of::<i65>() {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+    let fixture = project::stage(
+        "layout-queries-at-supplied-widths",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+}
+
+#[test]
+fn a_named_integer_width_has_the_same_carrier_as_a_literal_width() {
+    let source = r"const Bits: u64 = 13u64;
+machine select<T>() -> u64 { size_of::<T>() }
+machine main() crashes Trap {
+    match size_of::<u<Bits>>() == size_of::<u13>()
+        && select::<i<Bits>>() == select::<i13>() {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+    let fixture = project::stage(
+        "named-integer-width-in-type-selections",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+    for declaration in ["u32 = 13u32", "bool = true"] {
+        let wrong = source.replace("u64 = 13u64", declaration);
+        let fixture = project::stage("invalid-width", &[("main.omg", &wrong)]);
+        let (output, report) = check(fixture.path(), "main.omg");
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("an integer width requires a value of type u64"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn uncalled_layout_queries_still_require_positive_widths() {
+    for body in [
+        "{ size_of::<u<Bits>>() }",
+        "requires size_of::<i<Bits>>() > 0u64 { 1u64 }",
+    ] {
+        let source =
+            format!("machine extent<const Bits: u64>() -> u64 {body}\nmachine main() {{}}");
+        let fixture = project::stage("layout-query-width-formation", &[("main.omg", &source)]);
+        let (output, report) = check(fixture.path(), "main.omg");
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("positive") && report.contains("Bits"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn evaluated_integer_widths_form_the_same_field_and_query_types_as_literals() {
+    let source = r"machine width() -> u64 { 13u64 }
+const Bits: u64 = width();
+const Wide: u64 = 60u64 + 5u64;
+data Computed { low: u<Bits>; high: i<Wide>; }
+data Written { low: u<13u64>; high: i65; }
+machine main() crashes Trap {
+    match size_of::<Computed>() == size_of::<Written>()
+        && align_of::<Computed>() == align_of::<Written>()
+        && size_of::<i<Wide>>() == size_of::<i65>()
+        && align_of::<u<Bits>>() == align_of::<u13>() {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+    let fixture = project::stage(
+        "computed-width-layout",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+}
+
+#[test]
+fn explicit_integer_widths_must_have_the_receiving_carrier() {
+    for width in ["13u32", "13i64"] {
+        let source = format!(
+            "data Cell {{ value: u<{width}>; }}
+machine read(cell: Cell) -> u13 {{ cell.value }}
+machine main() {{}}"
+        );
+        let fixture = project::stage("numeric-input", &[("main.omg", &source)]);
+        let (output, report) = check(fixture.path(), "main.omg");
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("const argument for `width` of `u` must be a `u64`"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn scalar_and_generic_layout_bounds_carry_through_arithmetic_in_native_and_psi() {
+    let source = r#"data Row { tag: u8; count: u64; }
+machine extent<T>() -> u64 requires size_of::<T>() <= 1024u64, align_of::<T>() <= 64u64 {
+    size_of::<T>() + align_of::<T>()
+}
+machine slots<T>(x: u64) -> u64 { x / align_of::<T>() }
+machine ratio<T>() -> u64 { size_of::<T>() / align_of::<T>() }
+machine bytes<T>(count: u64) -> u64 requires count <= 100u64, size_of::<T>() <= 1024u64 {
+    count * size_of::<T>()
+}
+machine align_up<T>(x: u64) -> u64 requires x <= 1000u64, align_of::<T>() <= 64u64 {
+    let a: u64 = align_of::<T>();
+    ((x + (a - 1u64)) / a) * a
+}
+machine padding<T>(x: u64) -> u64 {
+    let a: u64 = align_of::<T>();
+    a - (x % a)
+}
+machine small_size<T>() -> u32 requires size_of::<T>() <= 65536u64 {
+    size_of::<T>() as u32
+}
+machine guarded_bytes(count: u64) -> u64 {
+    match count <= 100u64 {
+        true -> count * size_of::<Row>(),
+        false -> 0u64,
+    }
+}
+machine concrete_round(x: u64) -> u64 requires x <= 1000u64 {
+    let a: u64 = align_of::<Row>();
+    ((x + (a - 1u64)) / a) * a
+}
+machine concrete_narrow() -> u32 { size_of::<Row>() as u32 }
+machine main() crashes Trap {
+    let scalar_sum: u64 = size_of::<u8>() + align_of::<u8>() + size_of::<u32>() + align_of::<u64>();
+    let row_extent: u64 = extent::<Row>();
+    let u64_extent: u64 = extent::<u64>();
+    let row_slots: u64 = slots::<Row>(32u64);
+    let u32_slots: u64 = slots::<u32>(12u64);
+    let row_ratio: u64 = ratio::<Row>();
+    let row_bytes: u64 = bytes::<Row>(4u64);
+    let u32_bytes: u64 = bytes::<u32>(5u64);
+    let rounded: u64 = align_up::<Row>(17u64);
+    let concrete_rounded: u64 = concrete_round(17u64);
+    let pad: u64 = padding::<Row>(11u64);
+    let narrow: u32 = small_size::<Row>();
+    let row_narrow: u32 = concrete_narrow();
+    let guarded: u64 = guarded_bytes(3u64);
+    transition scalar_sum == 14u64 && row_extent == 24u64 && u64_extent == 16u64
+        && row_slots == 4u64 && u32_slots == 3u64 && row_ratio == 2u64
+        && row_bytes == 64u64 && u32_bytes == 20u64 && rounded == 24u64
+        && concrete_rounded == 24u64 && pad == 5u64 && narrow == 16u32
+        && row_narrow == 16u32 && guarded == 48u64 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() { crash Trap; }
+}"#;
+    let fixture = project::stage(
+        "layout-bounds-arithmetic-scalar-generic",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+
+    // Negative twins: unproved overflow, underflow, division by zero-sized type,
+    // unbounded open generic arithmetic, and installation-violating generic
+    // layout requirements must all reject.
+    for (name, bad_source, expected_fragment) in [
+        (
+            "scalar-underflow",
+            "machine main() { let x: u64 = size_of::<u8>() - 2u64; }",
+            "bounds [-1, -1] lie outside",
+        ),
+        (
+            "concrete-overflow",
+            "data Row { tag: u8; count: u64; }
+machine bad() -> u64 { size_of::<Row>() + 18446744073709551615u64 }
+machine main() { let x: u64 = bad(); }",
+            "lie outside",
+        ),
+        (
+            "unbounded-runtime-mul",
+            "data Row { tag: u8; count: u64; }
+public machine bad(n: u64) -> u64 { n * size_of::<Row>() }
+machine main() { let x: u64 = bad(1u64); }",
+            "lie outside",
+        ),
+        (
+            "zst-division",
+            "data Empty {}
+machine bad(x: u64) -> u64 { x / size_of::<Empty>() }
+machine main() { let y: u64 = bad(8u64); }",
+            "bounds [0, 0] lie outside [1,",
+        ),
+        (
+            "open-generic-overflow",
+            "data Row { tag: u8; count: u64; }
+machine bad<T>() -> u64 { size_of::<T>() + 18446744073709551615u64 }
+machine main() { let x: u64 = bad::<Row>(); }",
+            "may overflow",
+        ),
+        (
+            "generic-call-violating-layout-contract",
+            "data Big { bytes: [u8; 2048]; }
+machine small<T>() -> u64 requires size_of::<T>() <= 1024u64 { size_of::<T>() + 1u64 }
+machine main() { let x: u64 = small::<Big>(); }",
+            "scalar predicate is false",
+        ),
+    ] {
+        let negative = project::stage(name, &[("main.omg", bad_source)]);
+        let (output, report) = check(negative.path(), "main.omg");
+        assert!(!output.status.success(), "{name} should fail: {report}");
+        assert!(
+            report.contains(expected_fragment),
+            "{name} expected `{expected_fragment}` in: {report}"
+        );
+    }
+}
+
+#[test]
+fn align_of_view_carries_checked_bounds_through_arithmetic_in_native_and_psi() {
+    let source = r#"data Row { tag: u8; count: u64; }
+machine view_arith(view: @[u64]) -> u64 requires view.length > 0u64 {
+    let a: u64 = align_of(view);
+    (a + 1u64) + (a - 1u64) + (16u64 / a) + (size_of::<Row>() - a)
+}
+machine main() crashes Trap {
+    let words: [u64; 2] = [10u64, 20u64];
+    let view: @[u64] = @words[..];
+    let fresh_slack: u64 = align_of(view) - 8u64;
+    let combined: u64 = view_arith(view);
+    // a == 8 -> (9) + (7) + (2) + (16 - 8 = 8) = 26
+    transition fresh_slack == 0u64 && combined == 26u64 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() { crash Trap; }
+}"#;
+    let fixture = project::stage(
+        "align-of-view-bounds-arithmetic",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+
+    // Negative twins: unguarded public slice, empty slice call, unproved public
+    // alignment underflow, and invalid literal operand.
+    for (name, bad_source) in [
+        (
+            "view-align-unguarded-public-slice",
+            "public machine bad(view: @[u64]) -> u64 { align_of(view) }",
+        ),
+        (
+            "view-align-empty-slice",
+            "machine bad(view: @[u64]) -> u64 { align_of(view) }
+machine main() { let a: [u64; 1] = [1u64]; let x: u64 = bad(@a[0..0]); }",
+        ),
+        (
+            "view-align-unproved-sub-2",
+            "public machine bad(view: @[u64]) -> u64 requires view.length > 0u64 {
+    align_of(view) - 2u64
+}",
+        ),
+        (
+            "view-align-invalid-literal",
+            "machine main() { let x: u64 = align_of(7u64); }",
+        ),
+    ] {
+        let negative = project::stage(name, &[("main.omg", bad_source)]);
+        let (output, report) = check(negative.path(), "main.omg");
+        assert!(!output.status.success(), "{name} should fail: {report}");
+    }
 }

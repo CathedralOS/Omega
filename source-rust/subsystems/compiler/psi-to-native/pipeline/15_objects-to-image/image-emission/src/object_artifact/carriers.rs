@@ -1,0 +1,488 @@
+use machine_code::{BoundarySettlementRecord, PortEffectRecord, SemanticCodeAttribution};
+use native_object::{ObjectPlan, ObjectSymbolHandle, RelocationPlan};
+use program_entry_contracts::hosted_receiver::AdmittedHostedReceiver;
+use published_object::{ObjectByteLiteralPool, ObjectForeignCall};
+use semantic_vocabulary::MachineId;
+use target::NativeTarget;
+use target_vocabulary::{CallSiteOwner, TerminalPsiProvenance};
+use terminal_psi::TerminalPsiIdentity;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectArtifact {
+    pub(crate) emission_input: std::sync::Arc<crate::object_input::ObjectEmissionInput>,
+    pub(crate) image_data: crate::function_fragments::image_data::ObjectImageData,
+    pub(crate) foreign_call_plans:
+        std::sync::Arc<machine_code::foreign_call_plans::PhysicalForeignCallPlans>,
+    pub(crate) imports: std::sync::Arc<machine_code::import_code::EncodedImportProgram>,
+    pub(crate) windows_internet: Option<std::sync::Arc<machine_code::WindowsInternetProviderCode>>,
+    pub(crate) projected: crate::function_fragments::ProjectedObject,
+    pub(crate) hosted_entry: Option<crate::hosted_program::EncodedHostedProgramEntry>,
+    pub(crate) physical_entry: Option<crate::PhysicalEntryBinding>,
+    pub(crate) retained_entry_storage: ObjectSymbolHandle,
+    pub(crate) requires_graph_storage_replay: bool,
+    pub(crate) fragment_replay: Option<crate::function_fragments::replay::FragmentReplay>,
+    pub(crate) composition_source: Option<std::sync::Arc<ObjectArtifact>>,
+    pub(crate) psi: TerminalPsiIdentity,
+    pub(crate) target: NativeTarget,
+    pub(crate) profile: Option<target::TargetProfile>,
+    pub(crate) entry: MachineId,
+    pub(crate) object: ObjectPlan,
+    pub(crate) relocations: RelocationPlan,
+    pub(crate) text_bytes: Vec<u8>,
+    pub(crate) data_bytes: Vec<u8>,
+    pub(crate) functions: Vec<ObjectFunction>,
+    pub(crate) private_functions: Vec<ObjectCompilerPrivateFunction>,
+    pub(crate) semantic_code_attribution: Vec<ObjectCodeAttribution>,
+    pub(crate) port_effects: Vec<ObjectPortEffect>,
+    pub(crate) boundary_settlements: Vec<ObjectBoundarySettlement>,
+    pub(crate) foreign_calls: Vec<ObjectForeignCall>,
+    pub(crate) byte_literal_pool: Option<ObjectByteLiteralPool>,
+    pub(crate) native_code_layout_pool:
+        Option<crate::function_fragments::native_code_layouts::NativeCodeLayoutPool>,
+    pub(crate) code_descriptor_pool:
+        Option<crate::function_fragments::code_descriptors::ObjectCodeDescriptorPool>,
+}
+
+impl ObjectArtifact {
+    pub fn publication(&self) -> &published_object::ObjectPublication {
+        self.emission_input.publication()
+    }
+
+    pub fn emission_facts(&self) -> &target_vocabulary::publication::SemanticEmissionFacts {
+        &self.emission_input.emission_facts().semantic
+    }
+
+    pub(crate) fn physical_facts(&self) -> &physical_program::PhysicalEmissionFacts {
+        &self.emission_input.emission_facts().physical
+    }
+
+    pub fn foreign_call_plans(
+        &self,
+    ) -> &std::sync::Arc<machine_code::foreign_call_plans::PhysicalForeignCallPlans> {
+        &self.foreign_call_plans
+    }
+    pub fn call_origins(&self) -> &std::sync::Arc<machine_code::call_origins::PhysicalCallOrigins> {
+        &self.physical_facts().calls
+    }
+
+    pub(crate) fn has_free_unit_entry(&self) -> Result<bool, diagnostics::Diagnostic> {
+        let (function, _) = self.entry_facts()?;
+        Ok(matches!(
+            function.result,
+            operation_operands::values::AbstractFunctionResult::Unit
+        ) && function.entry_claims.is_empty()
+            && function.parameters.is_empty()
+            && function.structural_parameters.is_empty())
+    }
+
+    pub fn entry_call_plan(&self) -> Option<&calling_conventions::CallPlan> {
+        self.physical_facts()
+            .contracts
+            .function_abi(self.entry)
+            .map(|abi| &abi.call_plan)
+    }
+
+    pub(crate) fn entry_facts(
+        &self,
+    ) -> Result<
+        (
+            &target_vocabulary::publication::EmissionFunctionFacts,
+            &target_vocabulary::LegalizedFunctionAbi,
+        ),
+        diagnostics::Diagnostic,
+    > {
+        let absent =
+            || diagnostics::Diagnostic::error("entry has no current function or calling contract");
+        let function = self
+            .emission_facts()
+            .program
+            .functions
+            .iter()
+            .find(|row| row.machine == self.entry)
+            .ok_or_else(absent)?;
+        let abi = self
+            .physical_facts()
+            .contracts
+            .function_abi(self.entry)
+            .ok_or_else(absent)?;
+        Ok((function, abi))
+    }
+
+    /// Audit inputs for the root body before any private functions were composed.
+    pub fn retained_body_replay(&self) -> Option<&crate::FragmentReplay> {
+        self.composition_source
+            .as_deref()
+            .unwrap_or(self)
+            .fragment_replay
+            .as_ref()
+    }
+
+    /// Borrows the retained producer for the root object, including after
+    /// private-body composition. Private bodies retain their own producers.
+    pub fn retained_fragment_source(
+        &self,
+    ) -> Option<&published_object::StagedOptimizedRelocationFreeObjectContainer> {
+        self.retained_body_replay()
+            .map(crate::FragmentReplay::fragment_source)
+    }
+
+    pub fn native_instruction_source_rows(&self) -> Option<NativeInstructionSourceRows<'_>> {
+        let physical = &self.retained_body_replay()?.original_encoding()?.physical;
+        Some(NativeInstructionSourceRows {
+            selected: physical,
+            physical: physical
+                .machine
+                .functions
+                .iter()
+                .flat_map(|function| {
+                    function
+                        .instructions()
+                        .map(move |instruction| (function.machine, instruction.instruction))
+                })
+                .collect(),
+        })
+    }
+
+    pub(crate) fn installed_entry_execution(
+        &self,
+    ) -> Option<&provider_cohorts::AdmittedInstalledEntryExecution> {
+        self.emission_input
+            .installation_authority()
+            .installed_entry_execution()
+    }
+
+    pub fn installation_environment_assumptions(
+        &self,
+    ) -> Vec<&installation_conditions::InstallationEnvironmentAssumption> {
+        fn collect<'a>(
+            object: &'a ObjectArtifact,
+            rows: &mut Vec<&'a installation_conditions::InstallationEnvironmentAssumption>,
+        ) {
+            let source = object.composition_source.as_deref().unwrap_or(object);
+            for scope in source
+                .emission_input
+                .installation_authority()
+                .installed_interrupts()
+                .scopes()
+            {
+                for assumption in scope.installation_assumptions() {
+                    if !rows.contains(&assumption) {
+                        rows.push(assumption);
+                    }
+                }
+            }
+            for private in &object.private_functions {
+                collect(&private.body, rows);
+            }
+        }
+        let mut rows = Vec::new();
+        collect(self, &mut rows);
+        rows.sort_unstable_by_key(|row| (row.entry(), row.installation(), row.condition_tag()));
+        rows
+    }
+
+    pub const fn physical_entry_binding(&self) -> Option<&crate::PhysicalEntryBinding> {
+        self.physical_entry.as_ref()
+    }
+
+    pub const fn byte_literal_pool(&self) -> Option<&ObjectByteLiteralPool> {
+        self.byte_literal_pool.as_ref()
+    }
+
+    pub const fn hosted_receiver_binding(&self) -> Option<&AdmittedHostedReceiver> {
+        match &self.hosted_entry {
+            Some(entry) => entry.context().receiver(),
+            None => None,
+        }
+    }
+    pub const fn psi(&self) -> TerminalPsiIdentity {
+        self.psi
+    }
+
+    pub const fn target(&self) -> NativeTarget {
+        self.target
+    }
+
+    /// Returns the retained deployment, never inferred from machine geometry.
+    pub const fn profile(&self) -> Option<target::TargetProfile> {
+        self.profile
+    }
+
+    pub const fn entry(&self) -> MachineId {
+        self.entry
+    }
+
+    /// Rejoins the functions selected for native execution with this object.
+    /// Objects without retained admission return no scope; their consumers
+    /// must validate the full module or refuse, rather than assume no work.
+    pub fn native_execution_scope(
+        &self,
+        identity: terminal_psi::TerminalPsiIdentity,
+        selected_provider_closure: [u8; 32],
+    ) -> Result<Option<&native_execution_reach::ExecutionReach>, &'static str> {
+        let facts = self.emission_facts().admission.entry_facts();
+        facts.selected_terminal_entry(identity, self.entry, self.target)?;
+        facts.native_execution_scope_for(
+            identity,
+            self.target,
+            self.entry,
+            selected_provider_closure,
+        )
+    }
+
+    pub fn validate_terminal_entry(
+        &self,
+        identity: terminal_psi::TerminalPsiIdentity,
+    ) -> Result<(), &'static str> {
+        let entry = self.emission_facts().admission.entry_facts();
+        if self.psi != identity || !entry.has_entry_body(self.entry) {
+            return Err("native object entry has no exact Terminal body or identity");
+        }
+        let installed_entry = entry.selected_terminal_entry(identity, self.entry, self.target)?;
+        let selected_entry = if let Some(entry) = installed_entry {
+            entry
+        } else {
+            match entry.original_entry() {
+                Some(terminal_psi::TargetMachineCallable::Machine(machine)) => machine,
+                Some(terminal_psi::TargetMachineCallable::Boundary(_)) | None => {
+                    return Err("native entry requires retained deployment selection");
+                }
+            }
+        };
+        if selected_entry != self.entry {
+            return Err("native object entry substituted the exact installed Terminal member");
+        }
+        Ok(())
+    }
+
+    pub const fn object(&self) -> &ObjectPlan {
+        &self.object
+    }
+
+    pub const fn relocations(&self) -> &RelocationPlan {
+        &self.relocations
+    }
+
+    pub fn text_bytes(&self) -> &[u8] {
+        &self.text_bytes
+    }
+
+    pub fn data_bytes(&self) -> &[u8] {
+        &self.data_bytes
+    }
+
+    pub fn functions(&self) -> &[ObjectFunction] {
+        &self.functions
+    }
+
+    pub fn function_on_machine(&self, machine: MachineId) -> Option<&ObjectFunction> {
+        self.functions
+            .iter()
+            .find(|function| function.machine == machine)
+    }
+
+    pub fn borrowed_storage_layouts(&self) -> &runtime_abi::NativeBorrowedStorageLayouts {
+        &self.physical_facts().contracts.borrowed_storage_layouts
+    }
+
+    pub fn private_functions(&self) -> &[ObjectCompilerPrivateFunction] {
+        &self.private_functions
+    }
+
+    pub(crate) fn entry_function(&self) -> &ObjectFunction {
+        self.function_on_machine(self.entry)
+            .expect("artifact construction requires one entry function")
+    }
+
+    pub fn boundary_settlements(&self) -> &[ObjectBoundarySettlement] {
+        &self.boundary_settlements
+    }
+
+    pub fn foreign_calls(&self) -> &[ObjectForeignCall] {
+        &self.foreign_calls
+    }
+
+    pub fn port_effects(&self) -> &[ObjectPortEffect] {
+        &self.port_effects
+    }
+
+    pub fn semantic_code_attribution(&self) -> &[ObjectCodeAttribution] {
+        &self.semantic_code_attribution
+    }
+}
+
+pub struct NativeInstructionSourceRows<'a> {
+    pub selected: &'a post_allocation_machine::PostAllocationMachineProgram,
+    pub physical: Vec<(MachineId, selected_instructions::SelectedInstructionId)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectFunction {
+    pub location: published_object::ObjectFunctionLocation,
+    pub attachment: Option<semantic_vocabulary::StructuralTypeId>,
+    pub scalar_abi: Option<target_vocabulary::ScalarFunctionAbi>,
+    pub mixed_structural_scalar_abi: Option<target_vocabulary::MixedStructuralScalarFunctionAbi>,
+    pub parameter_abi: Option<machine_code::ParameterFunctionAbiRecord>,
+    pub provenance: TerminalPsiProvenance,
+    pub unit_stack: Option<ObjectUnitStack>,
+    pub scalar_stack: Option<ObjectScalarStack>,
+    pub unit_call_stacks: Vec<ObjectUnitCallStack>,
+    pub scalar_call_stacks: Vec<ObjectScalarCallStack>,
+    pub internal_unit_calls: Vec<machine_code::InternalUnitCallRecord>,
+    pub unit_parameters: Vec<machine_code::UnitParameterRecord>,
+    pub unit_parameter_homes: Vec<machine_code::UnitParameterHomeRecord>,
+    pub scalar_structural_parameters: Vec<machine_code::UnitParameterRecord>,
+    pub scalar_structural_parameter_homes: Vec<machine_code::UnitParameterHomeRecord>,
+}
+
+impl std::ops::Deref for ObjectFunction {
+    type Target = published_object::ObjectFunctionLocation;
+
+    fn deref(&self) -> &Self::Target {
+        &self.location
+    }
+}
+impl AsRef<published_object::ObjectFunctionLocation> for ObjectFunction {
+    fn as_ref(&self) -> &published_object::ObjectFunctionLocation {
+        &self.location
+    }
+}
+impl ObjectFunction {
+    pub fn call_arguments(
+        &self,
+    ) -> impl Iterator<Item = &machine_code::InternalUnitCallArgumentRecord> + '_ {
+        machine_code::unit_call_arguments(&self.internal_unit_calls)
+    }
+}
+
+impl ObjectFunction {
+    pub fn scalar_structural_parameter(
+        &self,
+        place: semantic_vocabulary::PlaceId,
+    ) -> Option<&machine_code::UnitParameterRecord> {
+        self.scalar_structural_parameters
+            .iter()
+            .find(|parameter| parameter.place == place)
+    }
+
+    pub fn bytes<'artifact>(&self, artifact: &'artifact ObjectArtifact) -> &'artifact [u8] {
+        &artifact.text_bytes[self.text_offset..self.text_offset + self.byte_count]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectCompilerPrivateFunction {
+    pub identity: function_identity::MachineFunctionIdentity,
+    pub source_psi: TerminalPsiIdentity,
+    pub function: ObjectPrivateFunctionEntry,
+    pub body: std::sync::Arc<ObjectArtifact>,
+    pub entry_bridge: Option<crate::NativeEntryBridge>,
+    pub entry_effects: calling_conventions::StateEffectsEvidence,
+    pub inbound: calling_conventions::BoundaryEntryPlan,
+    pub inbound_ordinals: Vec<u32>,
+    pub text_offset: usize,
+    pub data_offset: usize,
+    pub symbol_bindings: arena::Arena<PrivateObjectSymbolBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectPrivateFunctionEntry {
+    pub machine: MachineId,
+    pub scalar_abi: Option<target_vocabulary::ScalarFunctionAbi>,
+    pub symbol: ObjectSymbolHandle,
+    pub text_offset: usize,
+    pub byte_count: usize,
+}
+
+impl ObjectPrivateFunctionEntry {
+    pub(crate) fn from_function(
+        function: &ObjectFunction,
+        symbol: ObjectSymbolHandle,
+        text_offset: usize,
+    ) -> Self {
+        Self {
+            machine: function.machine,
+            scalar_abi: function.scalar_abi.clone(),
+            symbol,
+            text_offset,
+            byte_count: function.byte_count,
+        }
+    }
+
+    pub fn bytes<'artifact>(&self, artifact: &'artifact ObjectArtifact) -> &'artifact [u8] {
+        &artifact.text_bytes[self.text_offset..self.text_offset + self.byte_count]
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrivateObjectSymbolBinding {
+    pub local: ObjectSymbolHandle,
+    pub linked: ObjectSymbolHandle,
+}
+
+pub struct PrivateFunctionObject {
+    pub identity: function_identity::MachineFunctionIdentity,
+    pub body: std::sync::Arc<ObjectArtifact>,
+    pub entry_bridge: Option<crate::NativeEntryBridge>,
+    pub entry_effects: calling_conventions::StateEffectsEvidence,
+    pub inbound: calling_conventions::BoundaryEntryPlan,
+    pub inbound_ordinals: Vec<u32>,
+}
+
+impl ObjectCompilerPrivateFunction {
+    pub fn bytes<'artifact>(&self, artifact: &'artifact ObjectArtifact) -> &'artifact [u8] {
+        self.function.bytes(artifact)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectUnitCallStack {
+    pub owner: CallSiteOwner,
+    pub target: MachineId,
+    pub text_offset: usize,
+    pub active_frame_bytes: u32,
+    pub transient_bytes: u32,
+    pub caller_live_bytes: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectScalarCallStack {
+    pub owner: CallSiteOwner,
+    pub target: MachineId,
+    pub text_offset: usize,
+    pub caller_live_bytes: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectUnitStack {
+    pub frame_bytes: u32,
+    pub local_peak_bytes: u32,
+    pub stack_alignment: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectScalarStack {
+    pub local_peak_bytes: u32,
+    pub stack_alignment: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectBoundarySettlement {
+    pub machine: MachineId,
+    pub settlement: BoundarySettlementRecord,
+    pub text_offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectPortEffect {
+    pub machine: MachineId,
+    pub effect: PortEffectRecord,
+    pub text_offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectCodeAttribution {
+    pub machine: MachineId,
+    pub attribution: SemanticCodeAttribution,
+    pub text_offset: usize,
+}

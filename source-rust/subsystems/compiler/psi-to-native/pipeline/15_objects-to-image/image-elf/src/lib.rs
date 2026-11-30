@@ -140,7 +140,7 @@ pub(crate) mod test_support {
 
     pub(crate) fn text_entry(image: &mut FinalImage, offset: usize) {
         use image::{FinalImageSection, FinalImageSymbol};
-        use object_file::SymbolKind;
+        use native_object::SymbolKind;
 
         let entry = image.symbol_table.symbols.insert(FinalImageSymbol {
             name: "_start".to_owned(),
@@ -173,7 +173,7 @@ pub(crate) mod test_support {
         offsets: &[usize],
     ) -> image::FinalImageSymbolHandle {
         use image::{FinalImageImport, FinalImageRelocation, FinalImageSection, FinalImageSymbol};
-        use object_file::{RelocationKind, SymbolKind};
+        use native_object::{RelocationKind, SymbolKind};
 
         let imported = image.symbol_table.symbols.insert(FinalImageSymbol {
             name: name.into(),
@@ -316,7 +316,7 @@ pub(crate) mod test_support {
         sites: impl IntoIterator<Item = (usize, image::FinalImageSymbolHandle)>,
     ) {
         use image::{FinalImageRelocation, FinalImageSection};
-        use object_file::RelocationKind;
+        use native_object::RelocationKind;
         for (instruction_offset, symbol_handle) in sites {
             let (relocation_offset, kind) = match target {
                 TargetProfile::LinuxX64 => {
@@ -354,7 +354,7 @@ pub(crate) mod test_support {
         locator_expect: &str,
     ) -> image::FinalImageSymbolHandle {
         use image::{FinalImageImport, FinalImageImportPlan, FinalImageSection, FinalImageSymbol};
-        use object_file::SymbolKind;
+        use native_object::SymbolKind;
         use target::{ForeignLocatorCandidate, normalize_foreign_locator};
         let imported = image.symbol_table.symbols.insert(FinalImageSymbol {
             name: name.into(),

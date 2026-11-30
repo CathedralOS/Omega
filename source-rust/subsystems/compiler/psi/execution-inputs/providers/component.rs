@@ -7,8 +7,8 @@ use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_codec::{TerminalArtifactView, TerminalExecutionIdentity, TerminalExecutionView};
 use terminal_psi::TerminalPsiIdentity;
 use terminal_semantics::synchronization::{
-    NormalEffects, PrivateWaitFailure, ProgressScope, SelectedCall, SpinWait, component_normal_effects,
-    component_spin_wait, private_wait_failure,
+    LockOrderSummary, NormalEffects, PrivateWaitFailure, ProgressScope, SelectedCall, SpinWait,
+    component_lock_order, component_normal_effects, component_spin_wait, private_wait_failure,
 };
 
 use crate::{
@@ -32,7 +32,11 @@ pub struct AdmittedComponentProvider {
 enum ImportProgress {
     Closed,
     Waiting(SpinWait),
-    Effects(std::sync::Arc<NormalEffects>),
+    Effects(
+        std::sync::Arc<NormalEffects>,
+        Option<std::sync::Arc<LockOrderSummary>>,
+    ),
+    LockOrder(std::sync::Arc<LockOrderSummary>),
     Unresolved,
 }
 
@@ -61,7 +65,13 @@ impl AdmittedComponentProvider {
     pub fn invocation_scope(&self) -> ProgressScope {
         match self.progress {
             ImportProgress::Waiting(_) => ProgressScope::OpenInterface,
-            ImportProgress::Effects(ref effects) if effects.requires_progress() => {
+            ImportProgress::Effects(ref effects, ref lock_order)
+                if effects.requires_progress()
+                    || lock_order.as_ref().is_some_and(|s| s.has_lock_behavior()) =>
+            {
+                ProgressScope::OpenInterface
+            }
+            ImportProgress::LockOrder(ref summary) if summary.has_lock_behavior() => {
                 ProgressScope::OpenInterface
             }
             _ => ProgressScope::Executable,
@@ -191,7 +201,21 @@ pub fn admit_component_provider<'receiver>(
             provider.module(),
             selected.candidate,
         ) {
-            ImportProgress::Effects(std::sync::Arc::new(effects))
+            let lock_order = component_lock_order(
+                receiver.module(),
+                receiving,
+                provider.module(),
+                selected.candidate,
+            )
+            .map(std::sync::Arc::new);
+            ImportProgress::Effects(std::sync::Arc::new(effects), lock_order)
+        } else if let Some(summary) = component_lock_order(
+            receiver.module(),
+            receiving,
+            provider.module(),
+            selected.candidate,
+        ) {
+            ImportProgress::LockOrder(std::sync::Arc::new(summary))
         } else if private_wait_failure(
             provider.module(),
             selected.candidate,
@@ -209,12 +233,14 @@ pub fn admit_component_provider<'receiver>(
     })
 }
 
-/// Check the entry with its receiving scope and the actual installed provider bodies.
+/// Check calls from the supplied starting point with the installed provider bodies.
+/// A readiness starting point describes a conditional suffix. Only the receiving
+/// interpreter can attest that its own activation actually reached those sites.
 /// Only a selection admitted for this receiver can describe one of its calls.
 /// Missing, opaque and unrecognized suppliers leave that call unknown.
-pub fn invocation_progress_failure<'a, 'receiver>(
+pub fn invocation_progress_failure<'a, 'receiver, 'start>(
     receiver: impl Into<TerminalExecutionView<'receiver>>,
-    entry: MachineId,
+    start: impl Into<terminal_semantics::synchronization::ProgressStart<'start>>,
     scope: ProgressScope,
     installed: impl IntoIterator<Item = &'a AdmittedComponentProvider>,
     local: impl Fn(BoundaryMachineId) -> Option<MachineId>,
@@ -226,7 +252,7 @@ pub fn invocation_progress_failure<'a, 'receiver>(
         .filter(|supplier| supplier.receiver() == &identity)
         .collect();
     imports.sort_unstable_by_key(|supplier| supplier.receiving_boundary);
-    private_wait_failure(receiver.module(), entry, scope, |slot| {
+    private_wait_failure(receiver.module(), start, scope, |slot| {
         let first = imports.partition_point(|supplier| supplier.receiving_boundary < slot);
         let Some(supplier) = imports
             .get(first)
@@ -243,7 +269,13 @@ pub fn invocation_progress_failure<'a, 'receiver>(
         match &supplier.progress {
             ImportProgress::Closed => None,
             ImportProgress::Waiting(wait) => Some(SelectedCall::ImportedWait(wait.clone())),
-            ImportProgress::Effects(effects) => Some(SelectedCall::ImportedEffects(effects.clone())),
+            ImportProgress::Effects(effects, lock_order) => Some(SelectedCall::ImportedEffects(
+                effects.clone(),
+                lock_order.clone(),
+            )),
+            ImportProgress::LockOrder(summary) => {
+                Some(SelectedCall::ImportedLockOrder(summary.clone()))
+            }
             ImportProgress::Unresolved => Some(SelectedCall::UnresolvedImport),
         }
     })

@@ -83,6 +83,7 @@ impl Program<'_> {
             callee: CallTarget::Machine(callee),
             required_contract: None,
             static_reach_binding: None,
+            forwarded_binders,
             static_reach_arguments,
             proof_arguments,
             arguments,
@@ -91,7 +92,10 @@ impl Program<'_> {
         else {
             return;
         };
-        if !static_reach_arguments.is_empty() || !proof_arguments.is_empty() {
+        if !forwarded_binders.is_empty()
+            || !static_reach_arguments.is_empty()
+            || !proof_arguments.is_empty()
+        {
             return;
         }
         let theorem = self
@@ -202,6 +206,36 @@ impl Program<'_> {
                 if !value.diverges() && !self.agrees(value.result, Some(value_type)) {
                     return Err(assigned(self, &value, value_type));
                 }
+                let value = if !value.diverges()
+                    && let ValueType::Record(record, _, _) = value_type
+                {
+                    let indices = self.record_value_indices(id, record)?;
+                    if indices.is_empty() {
+                        value
+                    } else {
+                        let result = value.result;
+                        let value_source = value.source;
+                        crate::Expression {
+                            call_context: None,
+                            kind: ExpressionKind::RequireValueIndices {
+                                operand: Box::new(value),
+                                indices: indices
+                                    .into_iter()
+                                    .map(|(_, field, _)| {
+                                        (
+                                            field,
+                                            crate::body::ValueIndexExpectation::SameAsSlot(slot),
+                                        )
+                                    })
+                                    .collect(),
+                            },
+                            result,
+                            source: value_source,
+                        }
+                    }
+                } else {
+                    value
+                };
                 self.authorized(id, value_type, Access::Replace)?;
                 // A record local, a homed scalar and a borrowed formal all
                 // name storage that loans may still observe. Replace there
@@ -458,37 +492,96 @@ impl Program<'_> {
             // the captured reference decides, and the capture keeps that
             // reference's exact type.
             let declared = self.local_type(id, *referee)?;
-            // The capture names the reference binding itself. Reading it as
-            // a value of the referent's type would be the dereference only
-            // `$` may write, so the binding is found by name.
-            let ExpressionNode::Name(path) = self.node(id, local.initial_value)? else {
-                return unserved("reference capture without an existing reference binding");
-            };
-            let original = self.slot_of(id, slots, path)?;
-            if slots[original].erased {
-                return unserved("reference capture of an erased binding");
+            // The capture names either an existing reference binding or a
+            // newly borrowed record place (`transition @inventory.roots[i]`).
+            // Reading an existing reference binding as a value would dereference
+            // it, so names stay on `CaptureReference` while explicit borrows
+            // observe the borrowed place directly.
+            match self.node(id, local.initial_value)? {
+                ExpressionNode::Name(path) => {
+                    let original = self.slot_of(id, slots, path)?;
+                    if slots[original].erased {
+                        return unserved("reference capture of an erased binding");
+                    }
+                    let value_type = slots[original].value_type;
+                    if slots[original].borrowed != Some(*access)
+                        || !self.same_type(Some(value_type), declared)
+                    {
+                        return unserved("reference capture without matching storage and access");
+                    }
+                    return Ok((
+                        Slot {
+                            symbol: local.symbol,
+                            value_type,
+                            assignable: slots[original].assignable,
+                            homed: slots[original].homed,
+                            erased: false,
+                            borrowed: Some(*access),
+                            borrowed_regions: slots[original].borrowed_regions,
+                        },
+                        Statement::CaptureReference {
+                            slot: self.next_slot(slots),
+                            original,
+                        },
+                    ));
+                }
+                ExpressionNode::Borrow(borrow) => {
+                    if borrow.access != *access {
+                        return unserved("reference capture without matching storage and access");
+                    }
+                    let value = self.expression(id, slots, borrow.target, Some(declared))?;
+                    let Some(value_type) = value.result else {
+                        return unserved("reference capture without matching storage and access");
+                    };
+                    if !self.same_type(Some(value_type), declared) {
+                        return unserved("reference capture without matching storage and access");
+                    }
+                    if !matches!(value_type, ValueType::Record(..)) {
+                        return unserved("reference capture of a non-record borrow");
+                    }
+                    let Some(root) = super::storage_path::root_slot(id, &value, &self.captures)?
+                    else {
+                        return unserved("reference capture without a storage root");
+                    };
+                    if slots[root].erased {
+                        return unserved("reference capture of an erased binding");
+                    }
+                    let permitted = match *access {
+                        language_core::ReferenceAccess::Shared => true,
+                        language_core::ReferenceAccess::Mutable => {
+                            slots[root].borrowed == Some(language_core::ReferenceAccess::Mutable)
+                                || (slots[root].borrowed.is_none() && slots[root].assignable)
+                        }
+                        language_core::ReferenceAccess::WriteOnly => {
+                            return unserved("reference capture of a write-only borrow");
+                        }
+                    };
+                    if !permitted {
+                        return Err(crate::reject(
+                            id,
+                            value.source,
+                            "cannot borrow immutable or shared storage mutably",
+                        ));
+                    }
+                    let borrowed_regions = self.formed_loan_regions(id, slots, &value)?;
+                    return Ok((
+                        Slot {
+                            symbol: local.symbol,
+                            value_type,
+                            assignable: false,
+                            homed: false,
+                            erased: false,
+                            borrowed: Some(*access),
+                            borrowed_regions,
+                        },
+                        Statement::Observe {
+                            slot: self.next_slot(slots),
+                            value,
+                        },
+                    ));
+                }
+                _ => return unserved("reference capture without an existing reference binding"),
             }
-            let value_type = slots[original].value_type;
-            if slots[original].borrowed != Some(*access)
-                || !self.same_type(Some(value_type), declared)
-            {
-                return unserved("reference capture without matching storage and access");
-            }
-            return Ok((
-                Slot {
-                    symbol: local.symbol,
-                    value_type,
-                    assignable: slots[original].assignable,
-                    homed: slots[original].homed,
-                    erased: false,
-                    borrowed: Some(*access),
-                    borrowed_regions: slots[original].borrowed_regions,
-                },
-                Statement::CaptureReference {
-                    slot: self.next_slot(slots),
-                    original,
-                },
-            ));
         }
         if local.relevance != language_core::BindingRelevance::Relevant {
             return self.erased_local(id, slots, local);
@@ -605,6 +698,32 @@ impl Program<'_> {
         // A bottom initializer produces no value, but the declared local
         // keeps its annotation for source checking after the call. Keep
         // existing inferred regions when the ordinary carriers already agree.
+        let value = if declared.is_some() && !value.diverges() {
+            let literal_from_same =
+                match self.typed.expression_table.expression(local.initial_value) {
+                    ExpressionNode::StructLiteral(literal) => {
+                        let chosen = if literal.application_type.is_valid() {
+                            literal.application_type
+                        } else {
+                            self.typed
+                                .expression_table
+                                .constructed_value_type_reference(local.initial_value)
+                        };
+                        chosen.is_valid()
+                            && (chosen == local.type_reference
+                                || self.typed.normalized_type_identity(chosen)
+                                    == self.typed.normalized_type_identity(local.type_reference))
+                    }
+                    _ => false,
+                };
+            if literal_from_same {
+                value
+            } else {
+                self.require_value_indices(id, slots, value, local.type_reference)?
+            }
+        } else {
+            value
+        };
         let value_type = declared
             .filter(|declared| declared.erased() != value_type.erased())
             .unwrap_or(value_type);

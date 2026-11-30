@@ -163,11 +163,14 @@ impl BuildProviderScope {
         let entry = module
             .entry
             .ok_or_else(|| failure("Build declaration admission has no entry"))?;
-        let checked =
-            psi_provider_selections::logical_reach::admit_interpreted_providers(artifact)?;
+        let checked = psi_provider_selections::logical_reach::admit_interpreted_providers(
+            artifact,
+            Some(
+                semantic_vocabulary::source_selections::ProductTarget::Interpreter.canonical_name(),
+            ),
+        )?;
         let implementations = checked
             .providers()
-
             .map(|(boundary, machine)| {
                 terminal_semantics::callable_values::CallableBoundaryImplementation {
                     boundary,

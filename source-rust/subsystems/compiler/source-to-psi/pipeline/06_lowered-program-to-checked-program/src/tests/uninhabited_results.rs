@@ -1079,3 +1079,512 @@ fn inhabited_result_statements_still_require_explicit_discard() {
         assert_discard_required(text);
     }
 }
+
+#[test]
+fn a_nonreturning_boundary_requirement_ends_control_without_inventing_a_value() {
+    let source = r#"
+public data Empty requires false {}
+public boundary trait Halt {
+    machine stop(code: u32) -> Empty
+    requires code > 0u32
+    reaches Halt
+    crashes none;
+}
+public machine quit(code: u32) -> u32
+requires code > 0u32
+reaches Halt
+crashes none
+{
+    let value: u32 = Halt::stop(code);
+    let first_dead: u32 = value + 1u32;
+    let second_dead: u32 = first_dead + 2u32;
+    second_dead
+}
+machine main() reaches Halt crashes none {
+    Halt::stop(1u32);
+}
+"#;
+    let judged = accepted(source);
+    let module = &judged.elaboration.module;
+    let query = Inhabitation::prepare(&TerminalContracts::new(
+        module.types.structural_types.iter(),
+    ))
+    .unwrap();
+    assert!(
+        module.interfaces.boundary_machines.iter().any(|boundary| {
+            matches!(
+                &boundary.result,
+                terminal_psi::BoundaryMachineResult::Structural(result)
+                    if query.status(result.structural_type) == Status::ProvedEmpty
+            )
+        }),
+        "the boundary requirement keeps its genuine empty result declaration"
+    );
+    assert!(
+        module.machines.iter().any(|machine| {
+            machine.blocks.iter().any(|block| {
+                block.operations.iter().any(|operation| {
+                    matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::BoundaryCall { .. }
+                    )
+                }) && matches!(
+                    block.terminator,
+                    terminal_psi::Terminator::EliminateEmpty { .. }
+                )
+            })
+        }),
+        "non-external empty boundary calls keep BoundaryCall and end in EliminateEmpty"
+    );
+    assert_eq!(
+        judged.elaboration.unreachable_statements().count(),
+        1,
+        "multiple statements after a non-returning boundary call emit one warning"
+    );
+    judged.publish_invocation().unwrap();
+    let closed = terminal_codec::ClosedTerminalModule::new(module.clone()).unwrap();
+    let received =
+        terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes())
+            .expect("receiving admission retains BoundaryCall + EliminateEmpty");
+    assert_eq!(received.semantic_bytes(), closed.semantic_bytes());
+    assert_eq!(received.identity(), closed.identity());
+
+    // Negative twin 1: the reachable prefix still checks call requirements.
+    let bad_req = program(&source.replace("Halt::stop(1u32);", "Halt::stop(0u32);"));
+    assert!(
+        matches!(&bad_req[0], Ok(RouteVerdict::Rejected { unproved, .. })
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))),
+        "non-returning boundary call must still prove its entry requirements: {bad_req:?}"
+    );
+
+    // Negative twin 2: removing `requires false` makes the result inhabited and rejects `let value: u32 = ...`.
+    type_refusal(&source.replacen("requires false", "", 1));
+}
+
+#[test]
+fn a_nonreturning_runtime_callable_ends_control_with_empty_elimination() {
+    let source = r#"
+public data Empty requires false {}
+data Stop = machine() -> Empty reaches none crashes Trap;
+public machine run(stop: Stop) -> u32 crashes Trap {
+    let value: u32 = stop();
+    let dead_a: u32 = value + 1u32;
+    let dead_b: u32 = dead_a + 1u32;
+    dead_b
+}
+machine crash_now() -> Empty reaches none crashes Trap { crash Trap; }
+machine main() -> u32 crashes Trap {
+    run(crash_now)
+}
+"#;
+    let judged = accepted(source);
+    let module = &judged.elaboration.module;
+    assert!(
+        module.machines.iter().any(|machine| {
+            machine.blocks.iter().any(|block| {
+                block.operations.iter().any(|operation| {
+                    matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::CallMachine { .. }
+                    )
+                }) && matches!(
+                    block.terminator,
+                    terminal_psi::Terminator::EliminateEmpty { .. }
+                )
+            })
+        }),
+        "empty-returning runtime callable keeps CallMachine and ends in EliminateEmpty"
+    );
+    assert_eq!(
+        judged.elaboration.unreachable_statements().count(),
+        1,
+        "one warning at the first unreachable statement after a nonreturning callable"
+    );
+    judged.publish_invocation().unwrap();
+    let closed = terminal_codec::ClosedTerminalModule::new(module.clone()).unwrap();
+    let received =
+        terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes())
+            .expect("receiving admission retains CallMachine + EliminateEmpty");
+    assert_eq!(received.semantic_bytes(), closed.semantic_bytes());
+    assert_eq!(received.identity(), closed.identity());
+}
+
+#[test]
+fn uefi_os_handoff_termination_publishes_never_and_checks_without_unreachable_loops() {
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let main_source = r#"
+use {omega}/language/core/never.omg;
+machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -> u32
+    reaches |handoff|::UefiOsHandoffTermination
+    invokes |handoff|::UefiOsHandoffTermination
+{
+    transition ready {
+        true -> |handoff|::uefi_os_handoff_terminal_transfer(terminal),
+        false -> |handoff|::uefi_os_handoff_terminal_firmware_return(terminal, 1u64)
+    }
+}
+"#;
+    let client_package = super::build_purpose::package();
+    let system_package = semantic_vocabulary::PackageKeyIdentity::from_digest([9; 32]).unwrap();
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let mut syntax = None;
+    let mut parse_file = |path: std::path::PathBuf,
+                          root: std::path::PathBuf,
+                          text: &str,
+                          owner: Option<semantic_vocabulary::PackageKeyIdentity>,
+                          origin: source_admission::SourceOrigin,
+                          scope: source_provenance::DependencyScope| {
+        let id = sources
+            .add_checked_instance(
+                path,
+                text,
+                root,
+                owner,
+                origin,
+                source_admission::SourceResolutionStratum::Base,
+                scope,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        match &mut syntax {
+            None => {
+                syntax =
+                    Some(crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap());
+            }
+            Some(syntax) => {
+                crate::frontend_fixture::parse(syntax, id, &tokens).unwrap();
+            }
+        }
+        id
+    };
+    let main_id = parse_file(
+        std::path::Path::new("package/main.omg").into(),
+        "package".into(),
+        main_source,
+        Some(client_package),
+        source_admission::SourceOrigin::User,
+        source_provenance::DependencyScope::Product,
+    );
+    let system_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../source/library/system");
+    let handoff_id = parse_file(
+        system_root.join("uefi_x86_64_handoff.omg"),
+        system_root.clone(),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../source/library/system/uefi_x86_64_handoff.omg"
+        )),
+        Some(system_package),
+        source_admission::SourceOrigin::Toolchain,
+        source_provenance::DependencyScope::Product,
+    );
+    for (file, text) in [
+        (
+            "targets/uefi_x86_64/handoff.omg",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../../../source/library/system/targets/uefi_x86_64/handoff.omg"
+            )),
+        ),
+        (
+            "targets/uefi_x86_64/tables.omg",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../../../source/library/system/targets/uefi_x86_64/tables.omg"
+            )),
+        ),
+    ] {
+        parse_file(
+            system_root.join(file),
+            system_root.clone(),
+            text,
+            Some(system_package),
+            source_admission::SourceOrigin::Toolchain,
+            source_provenance::DependencyScope::Product,
+        );
+    }
+    let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../source/library/core");
+    for (file, text) in [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+    ] {
+        parse_file(
+            core_root.join(file),
+            core_root.clone(),
+            text,
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_provenance::DependencyScope::Product,
+        );
+    }
+    let mut request = crate::resolution::ResolutionRequest::new(syntax.unwrap());
+    request.sources = Some(std::sync::Arc::new(sources));
+    request.top_level_bindings.push(
+        crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+            main_id, handoff_id, "handoff",
+        ),
+    );
+    let resolved = crate::resolution::resolve(request).unwrap();
+    let typed = crate::typing::lower_symbol_resolved_trees(&resolved).unwrap();
+    let judged = accepted_verdicts(program_from_typed(typed));
+    assert_eq!(
+        judged.elaboration.unreachable_statements().count(),
+        0,
+        "migrated UEFI OS handoff cycle should have no unreachable tail loops"
+    );
+    let module = &judged.elaboration.module;
+    let query = Inhabitation::prepare(&TerminalContracts::new(
+        module.types.structural_types.iter(),
+    ))
+    .unwrap();
+    let empty_boundaries = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .filter(|boundary| {
+            matches!(
+                &boundary.result,
+                terminal_psi::BoundaryMachineResult::Structural(result)
+                    if query.status(result.structural_type) == Status::ProvedEmpty
+            )
+        })
+        .count();
+    assert_eq!(
+        empty_boundaries, 2,
+        "both UefiOsHandoffTermination::transfer and firmware_return must publish Never"
+    );
+    judged.publish_invocation().unwrap();
+    let closed = terminal_codec::ClosedTerminalModule::new(module.clone()).unwrap();
+    let received =
+        terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes())
+            .expect("receiving admission retains migrated UEFI handoff module");
+    assert_eq!(received.semantic_bytes(), closed.semantic_bytes());
+    assert_eq!(received.identity(), closed.identity());
+}
+
+#[test]
+fn static_interrupt_work_requires_never_and_rejects_returning_implementations() {
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("interrupt.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+        core!("static_interrupt.omg"),
+    ];
+    let valid = r#"
+use {omega}/language/core/assembly.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/static_interrupt.omg;
+data Ctx { word: u64; }
+MyWork satisfies |static_interrupt|::StaticInterruptWork<Ctx> {
+    machine run(context: @Ctx) -> |never|::Never
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    crashes Trap {
+        crash Trap;
+    }
+}
+machine main(ctx: @Ctx) -> u32
+reaches |assembly|::MachineControl + |assembly|::PortIo
+invokes |static_interrupt|::StaticInterruptWork<Ctx>
+crashes Trap {
+    |static_interrupt|::StaticInterruptWork::<Ctx>::run(ctx)
+}
+"#;
+    let typed = super::build_purpose::frontier_with_core(
+        valid,
+        "machine build_entry() {}",
+        source_provenance::DependencyScope::Product,
+        &core,
+    );
+    let judged = accepted_verdicts(program_from_typed(typed));
+    let module = &judged.elaboration.module;
+    let query = Inhabitation::prepare(&TerminalContracts::new(
+        module.types.structural_types.iter(),
+    ))
+    .unwrap();
+    assert!(
+        module.interfaces.boundary_machines.iter().any(|boundary| {
+            matches!(
+                &boundary.result,
+                terminal_psi::BoundaryMachineResult::Structural(result)
+                    if query.status(result.structural_type) == Status::ProvedEmpty
+            )
+        }),
+        "StaticInterruptWork::run must publish a proved-empty result"
+    );
+    judged.publish_invocation().unwrap();
+    let closed = terminal_codec::ClosedTerminalModule::new(module.clone()).unwrap();
+    let received =
+        terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes())
+            .expect("receiving admission retains StaticInterruptWork::run -> Never");
+    assert_eq!(received.semantic_bytes(), closed.semantic_bytes());
+    assert_eq!(received.identity(), closed.identity());
+
+    // Negative twin: returning Unit instead of Never cannot satisfy StaticInterruptWork::run.
+    let dropped_never = valid.replace("-> |never|::Never", "");
+    let typed_bad = super::build_purpose::frontier_with_core(
+        &dropped_never,
+        "machine build_entry() {}",
+        source_provenance::DependencyScope::Product,
+        &core,
+    );
+    let verdicts = program_from_typed(typed_bad);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| !matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "dropping -> Never from StaticInterruptWork::run must reject: {verdicts:?}"
+    );
+}
+
+#[test]
+fn an_implementation_inherits_its_requirements_no_return_guarantee() {
+    // Requirement with `ensures false`: an implementation cannot drop it and return normally.
+    let returning_impl = r#"
+trait Halt {
+    machine stop() -> u32 ensures false crashes Trap;
+}
+Bad satisfies Halt {
+    machine stop() -> u32 crashes Trap { 7u32 }
+}
+machine main() crashes Trap {
+    let value: u32 = Bad::stop();
+}
+"#;
+    let verdicts = program(returning_impl);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| !matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "implementation that returns normally must fail requirement's ensures false: {verdicts:?}"
+    );
+
+    // Requirement with `-> Empty`: an implementation cannot change its result type to u32.
+    let wrong_result = r#"
+public data Empty requires false {}
+trait Halt {
+    machine stop() -> Empty crashes Trap;
+}
+Bad satisfies Halt {
+    machine stop() -> u32 crashes Trap { 7u32 }
+}
+machine main() crashes Trap {
+    let value: u32 = Bad::stop();
+}
+"#;
+    let verdicts = program(wrong_result);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| !matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "implementation that drops -> Empty must be rejected: {verdicts:?}"
+    );
+}
+
+#[test]
+fn coverage_skips_nested_and_multi_field_empty_payloads_but_not_open_generics() {
+    let nested_and_multi = r#"
+public data Empty requires false {}
+public data Wrap { inner: Empty; }
+public data Detailed {
+    case Ok(value: u32);
+    case Multi(code: u32, impossible: Empty);
+    case Nested(wrapper: Wrap);
+}
+public machine take_match(d: Detailed) -> u32 {
+    match d {
+        Detailed::Ok { value } -> value
+    }
+}
+public machine take_transition(d: Detailed) -> u32 {
+    transition d {
+        Detailed::Ok { value } -> value
+    }
+}
+machine main() crashes Trap {
+    let a: u32 = take_match(Detailed::Ok { value: 5u32 });
+    let b: u32 = take_transition(Detailed::Ok { value: 6u32 });
+    transition a == 5u32 && b == 6u32 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    accepted(nested_and_multi).publish_invocation().unwrap();
+
+    // Negative twin: a generic body over `E` still must cover `Err` even when
+    // its caller instantiates `E = Empty`.
+    let open_generic = r#"
+public data Empty requires false {}
+public data Outcome<T, E> {
+    case Ok(value: T);
+    case Err(error: E);
+}
+public machine take_generic<T, E>(outcome: Outcome<T, E>) -> T {
+    match outcome {
+        Outcome::Ok { value } -> value
+    }
+}
+machine main() -> u32 {
+    take_generic::<u32, Empty>(Outcome::Ok { value: 42u32 })
+}
+"#;
+    let verdicts = program(open_generic);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| !matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "generic Outcome<T, E> must still require Err arm even when called with Empty: {verdicts:?}"
+    );
+}

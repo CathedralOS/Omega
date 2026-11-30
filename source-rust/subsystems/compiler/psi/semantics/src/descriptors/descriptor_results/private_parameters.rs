@@ -1,18 +1,20 @@
-//! A scalar-only boundary observation can leave a caller's unexposed, owned input intact.
-//! Other stores and other callers continue to use the ordinary conservative write frame.
+//! A call cannot write a caller's private home without a route to its bytes.
 
-use super::{DescriptorPosition, PlaceId};
+use super::{DescriptorLocation, DescriptorPosition, PlaceId};
 use terminal_psi::{OperationKind, StructuralAccess, TerminalMachine, TerminalModule};
 
-/// All approved observations share the machine's same unexposed input roots.
-/// Both collections contain sorted declared identities, independent of their numbering.
+/// Scalar-only observations share one set of unexposed inputs. An ordinary
+/// call can also preserve a selected case whose tag the caller never exposes.
 #[derive(Default)]
-pub struct PrivateObservationInputs {
+pub struct PrivateStorage {
     observations: Vec<DescriptorPosition>,
     roots: Vec<PlaceId>,
+    pub(crate) unexposed_locals: Vec<PlaceId>,
+    pub(crate) case_tags: Vec<DescriptorLocation>,
+    pub(crate) typed_memory: bool,
 }
 
-impl PrivateObservationInputs {
+impl PrivateStorage {
     pub(super) fn at(&self, position: DescriptorPosition) -> &[PlaceId] {
         if self.observations.binary_search(&position).is_ok() {
             &self.roots
@@ -25,7 +27,7 @@ impl PrivateObservationInputs {
 pub(super) fn across_closed_observations(
     module: &TerminalModule,
     machine: &TerminalMachine,
-) -> PrivateObservationInputs {
+) -> PrivateStorage {
     let mut observations = Vec::new();
     for block in &machine.blocks {
         for (index, operation) in block.operations.iter().enumerate() {
@@ -69,7 +71,7 @@ pub(super) fn across_closed_observations(
         }
     }
     if observations.is_empty() {
-        return PrivateObservationInputs::default();
+        return PrivateStorage::default();
     }
     let mut candidates: Vec<_> = machine
         .structural_parameters
@@ -123,12 +125,90 @@ pub(super) fn across_closed_observations(
         .filter_map(|(place, private)| private.then_some(place))
         .collect();
     if roots.is_empty() {
-        return PrivateObservationInputs::default();
+        return PrivateStorage::default();
     }
     observations.sort_unstable();
     observations.dedup();
-    PrivateObservationInputs {
+    PrivateStorage {
         observations,
         roots,
+        unexposed_locals: Vec::new(),
+        case_tags: Vec::new(),
+        typed_memory: false,
+    }
+}
+
+/// A caller's local home or inline tag stays private until an operation
+/// exposes the storage that contains it. Borrowing a selected field gives access only to that field.
+/// Taking a raw address also rules out this proof for the enclosing storage.
+pub(super) struct PrivateLocations(Vec<(DescriptorLocation, bool)>);
+
+impl PrivateLocations {
+    pub(super) fn new(mut tags: Vec<DescriptorLocation>) -> Self {
+        tags.sort_unstable();
+        tags.dedup();
+        Self(tags.into_iter().map(|tag| (tag, true)).collect())
+    }
+
+    pub(super) fn observe(&mut self, root: PlaceId, selected: Option<&DescriptorLocation>) {
+        let start = self.0.partition_point(|(tag, _)| tag.root < root);
+        for (tag, private) in &mut self.0[start..] {
+            if tag.root != root {
+                break;
+            }
+            if *private
+                && selected.is_none_or(|used| {
+                    crate::descriptors::replay::case_flow::values::overwrites_tag(used, tag)
+                })
+            {
+                *private = false;
+            }
+        }
+    }
+
+    pub(super) fn finish(self) -> Vec<DescriptorLocation> {
+        self.0
+            .into_iter()
+            .filter_map(|(tag, private)| private.then_some(tag))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::descriptor_lifetimes::DescriptorPathSegment;
+    use semantic_vocabulary::{StructuralCaseId, StructuralFieldId};
+
+    #[test]
+    fn a_payload_loan_keeps_its_tag_private_until_an_alias_can_reach_the_whole_sum() {
+        let tag = DescriptorLocation::whole(PlaceId::new(1).unwrap());
+        let mut payload = tag.clone();
+        payload.path.extend([
+            DescriptorPathSegment::Case(StructuralCaseId::new(1).unwrap()),
+            DescriptorPathSegment::Field(StructuralFieldId::new(1).unwrap()),
+        ]);
+        let alias = DescriptorLocation::whole(PlaceId::new(2).unwrap());
+
+        // A helper receives only the selected field, directly or through a reborrow.
+        let mut field_loan = PrivateLocations::new(vec![tag.clone(), payload.clone()]);
+        field_loan.observe(payload.root, Some(&payload));
+        field_loan.observe(alias.root, Some(&alias));
+        assert_eq!(field_loan.finish(), vec![tag.clone()]);
+
+        // Passing the sum to a helper exposes every nested tag. Forwarding an alias
+        // to another helper does not recover the case that preceded its formation.
+        for forwarded in [false, true] {
+            let mut whole_loan = PrivateLocations::new(vec![tag.clone(), payload.clone()]);
+            whole_loan.observe(tag.root, Some(&tag));
+            if forwarded {
+                whole_loan.observe(alias.root, Some(&alias));
+            }
+            assert!(whole_loan.finish().is_empty());
+        }
+
+        let mut raw_address = PrivateLocations::new(vec![tag.clone()]);
+        raw_address.observe(payload.root, None);
+        assert!(raw_address.finish().is_empty());
     }
 }

@@ -18,7 +18,7 @@ frame-admission = { path = "../../representations/machine-code/frame-admission" 
 installation-conditions = { path = "conditions" }
 machine-code = { path = "../../representations/machine-code" }
 post-allocation-machine = { path = "../../representations/post-allocation-machine" }
-provider-admission = { path = "../provider-admission" }
+provider-cohorts = { path = "../provider-admission/cohorts" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 
 [dev-dependencies]

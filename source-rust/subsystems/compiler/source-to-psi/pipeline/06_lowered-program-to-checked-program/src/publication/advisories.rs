@@ -194,7 +194,8 @@ mod tests {
             terminal_codec::TerminalPublication::Invocation,
         )
         .unwrap();
-        let (_, advisories) = crate::judge_publication(lowered, Default::default()).unwrap();
+        let (_, advisories) =
+            crate::judge_publication(lowered, Default::default(), Default::default()).unwrap();
         advisories
     }
 

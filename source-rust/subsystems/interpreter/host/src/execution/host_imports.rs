@@ -227,6 +227,7 @@ fn host_supplies_target(target: TargetProfile) -> bool {
         TargetProfile::MacosArm64 => cfg!(all(target_os = "macos", target_arch = "aarch64")),
         TargetProfile::MacosX64 => cfg!(all(target_os = "macos", target_arch = "x86_64")),
         TargetProfile::WindowsX64 => cfg!(all(target_os = "windows", target_arch = "x86_64")),
+        TargetProfile::WindowsArm64 => cfg!(all(target_os = "windows", target_arch = "aarch64")),
         _ => false,
     }
 }
@@ -277,7 +278,7 @@ pub(super) fn matches_platform_c_symbol(
             }
             Ok(false)
         }
-        TargetProfile::WindowsX64 => match windows_library {
+        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => match windows_library {
             Some(library) => matches(target::ForeignLocatorCandidate::PeByName {
                 library: library.to_vec(),
                 export: symbol.to_vec(),
@@ -557,6 +558,13 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                 ));
+                bind_admitted!(filesystem::WindowsFilesystemImport::admit(
+                    &context.filesystem,
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
                 let filesystem =
                     context
                         .filesystem
@@ -649,10 +657,15 @@ pub(super) fn bind<'host>(
                     input.as_ref().cloned(),
                     output.clone(),
                 ));
+                let qualification = if context.filesystem.is_mapped() {
+                    " under the granted directories"
+                } else {
+                    ""
+                };
                 return Err(TerminalRuntimeError::missing(
                     "runtime-host-import-bindings",
                     format!(
-                        "no trusted host implementation matches boundary {:?} `{}` with mechanism {:?}",
+                        "no trusted host implementation matches boundary {:?} `{}` with mechanism {:?}{qualification}",
                         declaration.id,
                         program
                             .module()

@@ -17,6 +17,7 @@ use product_publication::CompletedProduct;
 use project_build::PlannedProduct;
 use std::cell::RefCell;
 use std::fmt::Write as _;
+use std::io::Write as _;
 use target::TargetProfile;
 
 struct Timeline {
@@ -81,6 +82,7 @@ pub(crate) fn run(arguments: CompileArguments, output: DiagnosticOutput) {
     let started = Instant::now();
     let outcome = compile_project(&arguments, output, started);
     if arguments.timings {
+        print_work_counters();
         print_elapsed(started);
     }
     if outcome != CompilerRequestOutcome::Complete {
@@ -208,6 +210,7 @@ fn compile_targets(
                     arguments.timings,
                     &base,
                     root_inputs,
+                    &|bytes| std::io::stderr().lock().write_all(bytes),
                 )
             });
             match subjects {
@@ -309,9 +312,16 @@ fn compile_subject(
         ..
     } = *targets;
     // Announce every selected target's test plan before starting any of its guests.
-    let prepared = timeline.borrow_mut().record("prepare_targets", || {
-        preparation::prepare_targets(arguments, plans.as_ref(), targets, declaration_usage)
-    });
+    // Target preparation now contains the timed projection of each shared source
+    // publication. Leave the timeline available to record those nested intervals.
+    let preparation_start = started.elapsed().as_micros();
+    let prepared =
+        preparation::prepare_targets(arguments, plans.as_ref(), targets, declaration_usage);
+    timeline.borrow_mut().push(
+        "prepare_targets",
+        preparation_start,
+        started.elapsed().as_micros(),
+    );
     for target in prepared
         .iter()
         .filter_map(|(_, result)| result.as_ref().ok())
@@ -541,7 +551,7 @@ fn compile_target(
             print_phases(&format!("Product ({})", profile.target_name()), timings);
         }
     };
-    match product.as_ref() {
+    match product {
         PreparedProduct::BuildOutputs(_) => {
             kind = "build outputs";
             if completed.is_none() || arguments.emit_psi.is_some() {
@@ -580,7 +590,7 @@ fn compile_target(
             };
             portable = Some(CompletedProduct::from_published_psi(artifact).map_err(output_error)?);
         }
-        PreparedProduct::Check(stage) => {
+        PreparedProduct::Check(shared) => {
             let reason;
             (kind, reason) = if arguments.check_only {
                 ("check", "--check produces no native target operations")
@@ -593,43 +603,54 @@ fn compile_target(
             rows = arguments
                 .stage_validators
                 .stages_not_produced(&[profile.target_name()], |_| reason)?;
-            let checked = timeline.borrow_mut().record("product_check", || {
-                stage.check_with_declaration_usage(profile, Some(declaration_usage), &mut timings)
+            // A named native validator may refuse this request before source checking.
+            // The first target that reaches this point checks the whole opened Product.
+            let checked = shared.checked.get_or_init(|| {
+                let result = timeline.borrow_mut().record("product_check", || {
+                    shared.stage.check_targets(
+                        &shared.deployments,
+                        Some(declaration_usage),
+                        &mut timings,
+                    )
+                });
+                if arguments.timings {
+                    print_phases("Product (source)", &timings);
+                }
+                result
             });
-            print_product_timings(&timings);
-            // The dependency rechecks ran alongside this check. Settle them
-            // before its advisories or refusal are reported.
             settle_rechecks()?;
-            advisories = checked?;
+            let checked = checked.as_ref().map_err(Clone::clone)?;
+            if !shared.shared_advisories_reported.replace(true) {
+                let mut shared_advisories = checked.shared_advisories();
+                print_advisories(planned, &mut shared_advisories);
+            }
+            advisories = checked.for_target(profile)?;
             test_roster = tests.execute()?;
         }
-        PreparedProduct::Native(publication) => {
+        PreparedProduct::Native(deployment) => {
             kind = "native artifact";
-            let program = timeline.borrow_mut().record("prepare_native_program", || {
-                publication.program(
-                    profile,
-                    arguments
-                        .installation_assumptions
-                        .iter()
-                        .filter(|row| row.profile() == profile)
-                        .cloned()
-                        .collect(),
-                )
-            })?;
+            let assumptions = arguments
+                .installation_assumptions
+                .iter()
+                .filter(|row| row.profile() == profile)
+                .cloned()
+                .collect();
             let compiled = timeline.borrow_mut().record("compile_native", || {
-                compiler::compile_with_timings(
-                    CompileRequest::Native {
-                        program,
-                        entry_memory: &[],
-                    },
-                    compiler::CompileOptions {
-                        validators: Some(&arguments.stage_validators),
-                        advisories: Some(&mut advisories),
-                        declaration_usage: Some(declaration_usage),
-                    },
-                    &mut timings,
-                )
-            });
+                deployment.with_program(assumptions, |program| {
+                    compiler::compile_with_timings(
+                        CompileRequest::Native {
+                            program,
+                            entry_memory: &[],
+                        },
+                        compiler::CompileOptions {
+                            validators: Some(&arguments.stage_validators),
+                            advisories: Some(&mut advisories),
+                            declaration_usage: Some(declaration_usage),
+                        },
+                        &mut timings,
+                    )
+                })
+            })?;
             print_product_timings(&timings);
             let compiled = compiled?;
             rows = compiled.validations;
@@ -640,13 +661,46 @@ fn compile_target(
             };
             test_roster = tests.execute()?;
             // Publication consumes the program. Retain its process-exit capability
-            // with the report so artifact tests can distinguish return from exit(0).
+            // and realized canonical float operations with the report.
+            let mut float_realizations = Vec::new();
             let can_exit = arguments.report_file.as_ref().and_then(|_| {
                 product.retained_native_program().map(|program| {
-                    program
-                        .psi_artifact()
-                        .semantic_module()
-                        .can_end_the_process()
+                    let module = program.psi_artifact().semantic_module();
+                    for boundary in &module.interfaces.boundary_machines {
+                        if !boundary.declaration.as_ref().is_some_and(|declaration| {
+                            declaration.execution
+                                == terminal_psi::CheckedBoundaryExecution::NumericPrimitive
+                        }) {
+                            continue;
+                        }
+                        let Some(requirement) = module.identities.text(boundary.identity) else {
+                            continue;
+                        };
+                        if let Some(realization) = profile.canonical_float_realization(requirement)
+                        {
+                            let label = target::canonical_float_operation_name(requirement)
+                                .map(|name| {
+                                    if name.starts_with("Float::") {
+                                        match boundary.scalar_parameters.first() {
+                                            Some(semantic_vocabulary::ScalarType::IeeeFloat(
+                                                semantic_vocabulary::IeeeFloatFormat::Binary32,
+                                            )) => format!("{name}(f32)"),
+                                            Some(semantic_vocabulary::ScalarType::IeeeFloat(
+                                                semantic_vocabulary::IeeeFloatFormat::Binary64,
+                                            )) => format!("{name}(f64)"),
+                                            _ => name.to_owned(),
+                                        }
+                                    } else {
+                                        name.to_owned()
+                                    }
+                                })
+                                .unwrap_or_else(|| requirement.to_owned());
+                            float_realizations.push((label, realization.report_summary()));
+                        }
+                    }
+                    float_realizations.sort();
+                    float_realizations.dedup();
+                    module.can_end_the_process()
                 })
             });
             if arguments.report_file.is_some()
@@ -693,6 +747,9 @@ fn compile_target(
                 let trap = project_build::observations::trap_presentation(profile)
                     .map_or_else(|| "unknown".into(), |status| status.describe());
                 writeln!(process_evidence, "{admission}\ntrap-presentation: {trap}").unwrap();
+                for (operation, summary) in &float_realizations {
+                    writeln!(process_evidence, "float-realization {operation}: {summary}").unwrap();
+                }
             }
             if let Some(package) = published.checked_native_package_path() {
                 writeln!(
@@ -894,6 +951,19 @@ fn print_phases(scope: &str, timings: &CompileTimings) {
             phase.measurements
         );
     }
+}
+
+fn print_work_counters() {
+    let counts = artifacts::compile_timings::counters::compile_work_counters();
+    eprintln!(
+        "Work counters: kernel_verifications={} join_prepares={} join_plan_discards={} result_summary_evals={} compile_time_judgments={} lowered_machines={}",
+        counts.kernel_verifications,
+        counts.join_prepares,
+        counts.join_plan_discards,
+        counts.result_summary_evals,
+        counts.compile_time_judgments,
+        counts.lowered_machines,
+    );
 }
 
 fn print_elapsed(started: Instant) {

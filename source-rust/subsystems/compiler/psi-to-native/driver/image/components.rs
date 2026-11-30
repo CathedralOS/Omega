@@ -9,7 +9,7 @@ use provider_realization::published_application::{
     NativeApplicationSettings, bind_component_export,
 };
 use std::sync::Arc;
-use verified_optimization_input::{
+use target_bound_proposal::{
     ComponentImport, RetainedTerminalArtifact, TerminalNativeRealizationProposal,
 };
 
@@ -23,6 +23,7 @@ pub(crate) struct Export<'a> {
 
 pub(crate) fn bind<'a>(
     receiver: &'a TerminalNativeRealizationProposal,
+    receiver_module: &terminal_psi::TerminalModule,
     execution: &provider_realization::native_execution::PreparedNativeExecution,
     suppliers: &VerifiedSuppliers,
 ) -> Result<Vec<Export<'a>>, Vec<Diagnostic>> {
@@ -52,6 +53,19 @@ pub(crate) fn bind<'a>(
                 "component import differs from its verified supplier",
             )]);
         }
+        let mut effective_exclusions = supplier.exclusions.clone();
+        if !receiver.behavior_exclusions().is_empty() {
+            let supplier_module = supplier
+                .selection
+                .published_authorization()
+                .shared_artifact()
+                .semantic_module();
+            effective_exclusions.extend(
+                receiver
+                    .behavior_exclusions()
+                    .project_to_supplier(receiver_module, supplier_module)?,
+            );
+        }
         for (index, selected) in import.calls().iter().enumerate() {
             if !execution
                 .scope()
@@ -68,7 +82,7 @@ pub(crate) fn bind<'a>(
                     optimizations: &supplier.optimizations,
                     x86_scalar_fma_provider: supplier.x86_scalar_fma_provider,
                 },
-                &supplier.exclusions,
+                &effective_exclusions,
             )?;
             exports.push(Export {
                 import,
@@ -92,6 +106,7 @@ pub(crate) struct Emission<'request> {
     pub scalar_receipts: &'request mut Vec<native_scalar_inputs::EvaluationReceipt>,
     pub retain_stage_inputs: bool,
     pub products: Vec<Arc<native_artifact::NativeComponentProduct>>,
+    pub exclusion_receipts: Vec<Arc<native_behavior_exclusions::BehaviorExclusionReceipt>>,
     pub originals: Vec<(
         [u8; 32],
         Box<published_object_verification::RetainedPhysicalInputs>,
@@ -102,6 +117,7 @@ impl Emission<'_> {
     fn record(
         &mut self,
         product: &Arc<native_artifact::NativeComponentProduct>,
+        receipt: &Arc<native_behavior_exclusions::BehaviorExclusionReceipt>,
         originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
     ) -> Result<(), Vec<Diagnostic>> {
         let slot = *product.locator().slot_commitment();
@@ -121,6 +137,7 @@ impl Emission<'_> {
             self.originals.push((slot, originals));
         }
         self.products.push(Arc::clone(product));
+        self.exclusion_receipts.push(Arc::clone(receipt));
         Ok(())
     }
 }
@@ -145,14 +162,27 @@ pub(crate) fn emit<'a>(
             )
             .map_err(|why| vec![Diagnostic::error(why)])?;
         // A diamond can reach the same receiving slot and provider export more than once.
-        // Rejoin its checked occurrence before compiling any of its children again.
-        if let Some(product) = emission.products.iter().find(|product| {
-            product.selection() == call.selection()
-                && product.application() == call.application()
-                && product.artifact().manifest().identity() == artifact.manifest().identity()
-        }) {
+        // Rejoin its checked occurrence only when the existing receipt also covers
+        // this proposal's exclusion set; otherwise verify under the stricter policy.
+        let required_canonical =
+            native_behavior_exclusions::CanonicalBehaviorExclusionSet::from_behavior_exclusions(
+                proposal.behavior_exclusions(),
+                artifact.semantic_module(),
+            )?;
+        if let Some((product, receipt)) = emission
+            .products
+            .iter()
+            .zip(&emission.exclusion_receipts)
+            .find(|(product, receipt)| {
+                product.selection() == call.selection()
+                    && product.application() == call.application()
+                    && product.artifact().manifest().identity() == artifact.manifest().identity()
+                    && receipt.exclusions().covers(&required_canonical)
+            })
+        {
             calls.push(ComponentCall::join(
                 Arc::clone(product),
+                Arc::clone(receipt),
                 call,
                 export.plan,
                 receiver.providers().selection.identities(),
@@ -182,22 +212,33 @@ pub(crate) fn emit<'a>(
                 .as_ref()
                 .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
         )?;
-        let dependencies = bind(proposal, &execution, emission.suppliers)?;
+        let dependencies = bind(
+            proposal,
+            artifact.semantic_module(),
+            &execution,
+            emission.suppliers,
+        )?;
         let children = emit(emission, proposal, &dependencies)?;
         let mut settlements = prepared.program_settlements();
         settlements.extend(children.iter().map(ComponentCall::settlement));
-        let admission = prepared.admission_request(
+        let child_exclusions: Vec<_> = children
+            .iter()
+            .map(ComponentCall::verified_exclusion)
+            .collect();
+        let mut admission = prepared.admission_request(
             &settlements,
             emission.authority,
             emission.permissions,
             emission.isolated_execution_grant,
             &[],
         );
+        admission.verified_component_exclusions = &child_exclusions;
         let admitted = artifact_lowering::admit_prepared_native_realization(
             abstract_input,
             artifact,
             &admission,
         )?;
+        let exclusion_receipt = admitted.behavior_exclusion_receipt.clone();
         let (target, evidence) = super::plan_callables::plan_callable(
             admitted,
             admission,
@@ -240,7 +281,7 @@ pub(crate) fn emit<'a>(
         );
         let function = image_emission::prepare_component_function_image(
             object.projection.into_object(),
-            object_file::CallableEntryTransport::from_layout(entry),
+            object_file::build_callable_entry_transport(entry),
             slot,
         )
         .map_err(|why| vec![why])?;
@@ -258,20 +299,24 @@ pub(crate) fn emit<'a>(
             execution.selection(),
         )
         .map_err(|why| vec![Diagnostic::error(why)])?;
+        let exclusion_receipt = Arc::new(
+            exclusion_receipt.with_realization_identity(*product.locator().identity_digest()),
+        );
         let joined = ComponentCall::join(
             Arc::new(product),
+            Arc::clone(&exclusion_receipt),
             call,
             export.plan,
             receiver.providers().selection.identities(),
         )?;
-        emission.record(&joined.product, object.stage_originals)?;
+        emission.record(&joined.product, &exclusion_receipt, object.stage_originals)?;
         calls.push(joined);
     }
     Ok(calls)
 }
 
 fn export_ordinals(
-    call: &verified_optimization_input::AdmittedNativeComponentCall<'_>,
+    call: &target_bound_proposal::AdmittedNativeComponentCall<'_>,
 ) -> Result<Vec<u32>, Vec<Diagnostic>> {
     let selected = call.selection();
     let module = call.component().module();

@@ -15,17 +15,118 @@ fn capability_flow_kind_names_are_stable() {
 }
 
 #[test]
-fn template_commitments_bind_the_base_and_both_callback_dependencies() {
+fn template_commitments_bind_the_base_and_all_callback_dependencies() {
     use super::{ContractDependency, template_contract_commitment};
 
     let selected = ContractDependency::parameter(0, true);
-    let absent = false.into();
-    let commit = |base, count, suspension, blocking| {
-        template_contract_commitment(base, count, suspension, blocking)
+    let absent: ContractDependency<bool, Vec<u32>> = false.into();
+    let none_crashes = [absent.clone(), absent.clone()];
+    let trap_crashes = [selected.clone(), absent.clone()];
+    let commit = |base, count, suspension, blocking, crashes, termination| {
+        template_contract_commitment(base, count, suspension, blocking, crashes, termination)
     };
-    let expected = commit([7; 32], 1, &selected, &absent).unwrap();
-    assert_ne!(expected, commit([6; 32], 1, &selected, &absent).unwrap());
-    assert_ne!(expected, commit([7; 32], 2, &selected, &absent).unwrap());
-    assert_ne!(expected, commit([7; 32], 1, &absent, &selected).unwrap());
-    assert!(commit([7; 32], 0, &selected, &absent).is_err());
+    let expected = commit([7; 32], 1, &selected, &absent, &none_crashes, &absent).unwrap();
+    assert_ne!(
+        expected,
+        commit([6; 32], 1, &selected, &absent, &none_crashes, &absent).unwrap()
+    );
+    assert_ne!(
+        expected,
+        commit([7; 32], 2, &selected, &absent, &none_crashes, &absent).unwrap()
+    );
+    assert_ne!(
+        expected,
+        commit([7; 32], 1, &absent, &selected, &none_crashes, &absent).unwrap()
+    );
+    assert_ne!(
+        expected,
+        commit([7; 32], 1, &selected, &absent, &trap_crashes, &absent).unwrap()
+    );
+    assert_ne!(
+        expected,
+        commit([7; 32], 1, &selected, &absent, &none_crashes, &selected).unwrap()
+    );
+    assert!(commit([7; 32], 0, &selected, &absent, &none_crashes, &absent).is_err());
+}
+
+#[test]
+fn boolean_dependency_join_is_associative_commutative_idempotent_and_absorbing() {
+    use super::ContractDependency;
+
+    let a = ContractDependency::parameter(2u32, true);
+    let b = ContractDependency::parameter(0u32, true);
+    let c = ContractDependency::parameter(1u32, true);
+
+    let mut ab_c = a.clone();
+    ab_c.join(&b);
+    ab_c.join(&c);
+
+    let mut bc = b.clone();
+    bc.join(&c);
+    let mut a_bc = a.clone();
+    a_bc.join(&bc);
+    assert_eq!(ab_c, a_bc);
+    assert_eq!(ab_c.parameters, vec![0, 1, 2]);
+    assert!(ab_c.is_normalized());
+
+    // Commutativity and idempotence
+    let mut ba = b.clone();
+    ba.join(&a);
+    let mut ab = a.clone();
+    ab.join(&b);
+    assert_eq!(ab, ba);
+    ab.join(&ab.clone());
+    assert_eq!(ab, ba);
+
+    // Absorption by concrete `true`
+    ab.join(&true.into());
+    assert_eq!(ab, true.into());
+    assert!(ab.parameters.is_empty());
+    assert!(ab.is_normalized());
+
+    // Substitution through renamed/swapped binders
+    let renamed: ContractDependency<bool, Vec<u32>> = ba
+        .substitute(|p| Ok::<_, ()>(ContractDependency::parameter(10 - p, true)))
+        .unwrap();
+    assert_eq!(renamed.parameters, vec![8, 10]);
+    assert!(renamed.evaluate(|p| Ok::<_, ()>(p == 10)).unwrap());
+    assert!(!renamed.evaluate(|_| Ok::<_, ()>(false)).unwrap());
+}
+
+#[test]
+fn set_dependency_join_and_substitution_normalize() {
+    use super::ContractDependency;
+
+    let mut left = ContractDependency {
+        concrete: vec![3u32, 1],
+        parameters: vec![2u32, 0, 2],
+    };
+    left.normalize();
+    assert_eq!(left.concrete, vec![1, 3]);
+    assert_eq!(left.parameters, vec![0, 2]);
+    assert!(left.is_normalized());
+
+    let substituted: ContractDependency<Vec<u32>, Vec<u32>> = left
+        .substitute(|p| {
+            Ok::<_, ()>(if p == 0 {
+                ContractDependency {
+                    concrete: vec![2],
+                    parameters: vec![5],
+                }
+            } else {
+                ContractDependency {
+                    concrete: vec![1],
+                    parameters: vec![],
+                }
+            })
+        })
+        .unwrap();
+    assert_eq!(substituted.concrete, vec![1, 2, 3]);
+    assert_eq!(substituted.parameters, vec![5]);
+    assert_eq!(
+        substituted
+            .evaluate(|p| Ok::<_, ()>(if p == 5 { &[4u32][..] } else { &[] }))
+            .unwrap(),
+        vec![1, 2, 3, 4]
+    );
 }

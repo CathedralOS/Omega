@@ -389,7 +389,7 @@ impl<'t> Program<'t> {
                 continue;
             }
             let expression = self.fact(id, fact)?;
-            if !self.states_nothing(id, expression, false)? {
+            if !self.states_nothing(id, expression, true)? {
                 predicates.push(Predicate {
                     instance: domain,
                     domain: definition,
@@ -402,6 +402,88 @@ impl<'t> Program<'t> {
         Ok(())
     }
 
+    /// Open a clause-application collection scope for a non-callable subject
+    /// (a domain predicate, cast, or data declaration) when no outer callable
+    /// signature is already collecting clause calls.
+    pub(super) fn with_subject_clause_calls<T>(
+        &mut self,
+        id: MachineId,
+        parameters: Vec<ValueType>,
+        read: impl FnOnce(&mut Self) -> Checked<T>,
+    ) -> Checked<T> {
+        if self.reading_clause_calls.is_some() {
+            return read(self);
+        }
+        let outer_calls = self.reading_clause_calls.replace(Vec::new());
+        let outer_phase = std::mem::replace(&mut self.clause_at_completion, false);
+        let outer_premises = std::mem::take(&mut self.enclosing_requires);
+        let result = read(self);
+        self.enclosing_requires = outer_premises;
+        self.clause_at_completion = outer_phase;
+        let calls = std::mem::replace(&mut self.reading_clause_calls, outer_calls)
+            .expect("reading a declaration opened a clause scope");
+        let value = result?;
+        if !calls.is_empty() {
+            let signature = crate::body::Signature {
+                parameters,
+                ..crate::body::Signature::unread()
+            };
+            self.clause_applications.push((id, signature, calls));
+        }
+        Ok(value)
+    }
+
+    /// Ancestor predicates of every refinement domain in `qualification`
+    /// (`A::B::C` inherits `A::B`) that are not already in `qualification`.
+    /// Reading a child domain's clauses may rely on its parents' predicates,
+    /// because establishing the child always establishes every ancestor first.
+    fn ancestor_domains(
+        &self,
+        id: MachineId,
+        qualification: Qualification,
+    ) -> Checked<Qualification> {
+        let mut ancestors = Vec::new();
+        for instance in qualification.domains.members() {
+            let mut chain = Vec::new();
+            let mut current = instance;
+            while let Some(parent) = crate::source_state::domain::refinement_parent(
+                self.typed,
+                self.domain_theory(id, current)?,
+            ) {
+                let next = crate::body::DomainInstance {
+                    declaration: parent.domain_symbol,
+                    identity: parent.semantic_domain,
+                };
+                if next == instance || chain.contains(&next) {
+                    break;
+                }
+                chain.push(next);
+                current = next;
+            }
+            chain.reverse();
+            for ancestor in chain {
+                if !qualification
+                    .domains
+                    .members()
+                    .any(|member| member == ancestor)
+                    && !ancestors.contains(&ancestor)
+                {
+                    ancestors.push(ancestor);
+                }
+            }
+        }
+        let mut domains = crate::body::DomainSet::EMPTY;
+        for ancestor in ancestors {
+            domains = domains
+                .with(ancestor)
+                .ok_or_else(|| refuse_at(id, Unserved::Type("domain refinement depth")))?;
+        }
+        Ok(Qualification {
+            policy: None,
+            domains,
+        })
+    }
+
     /// The predicates of `qualification` about one scalar value, `subject`,
     /// read in `scope` with each clause's `self` bound to that value.
     fn of_value(
@@ -411,34 +493,67 @@ impl<'t> Program<'t> {
         qualification: Qualification,
         subject: &ScalarTerm,
     ) -> Checked<Vec<(Proposition, ExpressionHandle)>> {
-        let mut clauses = Vec::new();
-        for predicate in self.predicates(id, qualification)? {
-            if !predicate.domain.subject_symbol.is_valid() {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Spelling("domain predicate without a subject symbol"),
-                ));
-            }
-            let mut bound = scope.bound.to_vec();
-            bound.push((predicate.domain.subject_symbol, subject.clone()));
-            let scope = ClauseScope {
-                bound: &bound,
-                owner: predicate.domain.symbol,
-                ..*scope
-            };
-            clauses.push((
-                self.clause(id, &scope, predicate.expression)
+        let ancestors = self.ancestor_domains(id, qualification)?;
+        let ancestor_predicates = self.predicates(id, ancestors)?;
+        let predicates = self.predicates(id, qualification)?;
+        let saved = self.enclosing_requires.len();
+        let read = (|| {
+            for predicate in ancestor_predicates {
+                if !predicate.domain.subject_symbol.is_valid() {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Spelling("domain predicate without a subject symbol"),
+                    ));
+                }
+                let mut bound = scope.bound.to_vec();
+                bound.push((predicate.domain.subject_symbol, subject.clone()));
+                let scope = ClauseScope {
+                    bound: &bound,
+                    owner: predicate.domain.symbol,
+                    ..*scope
+                };
+                let clause = self
+                    .clause(id, &scope, predicate.expression)
                     .map_err(|refusal| {
                         self.read_failure_at(
                             refusal,
                             predicate.domain.symbol,
                             "the domain predicate",
                         )
-                    })?,
-                predicate.expression,
-            ));
-        }
-        Ok(clauses)
+                    })?;
+                self.enclosing_requires.push(clause);
+            }
+            let mut clauses = Vec::with_capacity(predicates.len());
+            for predicate in predicates {
+                if !predicate.domain.subject_symbol.is_valid() {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Spelling("domain predicate without a subject symbol"),
+                    ));
+                }
+                let mut bound = scope.bound.to_vec();
+                bound.push((predicate.domain.subject_symbol, subject.clone()));
+                let scope = ClauseScope {
+                    bound: &bound,
+                    owner: predicate.domain.symbol,
+                    ..*scope
+                };
+                let clause = self
+                    .clause(id, &scope, predicate.expression)
+                    .map_err(|refusal| {
+                        self.read_failure_at(
+                            refusal,
+                            predicate.domain.symbol,
+                            "the domain predicate",
+                        )
+                    })?;
+                self.enclosing_requires.push(clause.clone());
+                clauses.push((clause, predicate.expression));
+            }
+            Ok(clauses)
+        })();
+        self.enclosing_requires.truncate(saved);
+        read
     }
 
     /// What the domains of a callable's formals and result add to its
@@ -639,34 +754,45 @@ impl<'t> Program<'t> {
         self.declared_domains[slot].complete_predicate_theory = self
             .domain_theory(id, instance)?
             .has_complete_predicate_theory();
-        self.declared_domains[slot].predicate = match carrier {
-            ValueType::Scalar(scalar, _) => {
-                let (clauses, _) = self.cast_predicates(id, qualification, scalar)?;
-                if clauses.is_empty() {
-                    None
-                } else {
-                    Some(crate::canonical::conjunction(clauses, id)?)
+        let subject_param = carrier
+            .qualified(Qualification::NONE)
+            .ok_or_else(|| refuse_at(id, Unserved::Type("domain retains an unresolved carrier")))?;
+        let open_schema = self.declared_domains[slot].schema_scope.is_some()
+            && self
+                .typed
+                .domain_application(instance.declaration, instance.identity)
+                .is_some_and(|application| !application.is_closed);
+        self.declared_domains[slot].predicate =
+            self.with_subject_clause_calls(id, vec![subject_param], |program| match carrier {
+                ValueType::Scalar(scalar, _) => {
+                    if open_schema {
+                        Ok(None)
+                    } else {
+                        let (clauses, _, _) = program.cast_predicates(id, qualification, scalar)?;
+                        if clauses.is_empty() {
+                            Ok(None)
+                        } else {
+                            Ok(Some(crate::canonical::conjunction(clauses, id)?))
+                        }
+                    }
                 }
-            }
-            ValueType::Record(record, _, regions) => {
-                if super::has_predicates(self.domain_theory(id, instance)?) {
-                    let clauses = self.field_predicates(
-                        id,
-                        &[],
-                        ValueType::Record(record, qualification, regions),
-                    )?;
-                    Some(crate::canonical::conjunction(clauses, id)?)
-                } else {
-                    None
+                ValueType::Record(record, _, regions) => {
+                    if super::has_predicates(program.domain_theory(id, instance)?) {
+                        let clauses = program.field_predicates(
+                            id,
+                            &[],
+                            ValueType::Record(record, qualification, regions),
+                        )?;
+                        Ok(Some(crate::canonical::conjunction(clauses, id)?))
+                    } else {
+                        Ok(None)
+                    }
                 }
-            }
-            ValueType::Rigid(_) => {
-                return Err(refuse_at(
+                ValueType::Rigid(_) => Err(refuse_at(
                     id,
                     Unserved::Type("domain retains an unresolved carrier"),
-                ));
-            }
-        };
+                )),
+            })?;
         Ok(())
     }
 
@@ -675,14 +801,30 @@ impl<'t> Program<'t> {
         id: MachineId,
         added: Qualification,
         carrier: ScalarType,
-    ) -> Checked<(Vec<Proposition>, String)> {
+    ) -> Checked<(Vec<Proposition>, String, Vec<ValueId>)> {
         let Some(subject) = ValueId::new(1) else {
             return Err(refuse_at(id, Unserved::Contract("cast subject identity")));
         };
+        let mut bound = Vec::new();
+        let mut const_values = Vec::new();
+        for binding in &self.const_scope {
+            if binding.owner == id {
+                let placeholder = ValueId::new(bound.len() as u64 + 2)
+                    .ok_or_else(|| refuse_at(id, Unserved::Contract("cast const identity")))?;
+                bound.push((
+                    binding.symbol,
+                    ScalarTerm::Value {
+                        id: placeholder,
+                        scalar_type: binding.scalar_type,
+                    },
+                ));
+                const_values.push(binding.value);
+            }
+        }
         let scope = ClauseScope {
             slots: &[],
             values: &[],
-            bound: &[],
+            bound: &bound,
             owner: SymbolHandle::invalid(),
             result: ResultTerm::Absent("result in a domain predicate"),
             subject: None,
@@ -694,12 +836,18 @@ impl<'t> Program<'t> {
             scalar_type: carrier,
         };
         let stated = self.stated(id, added)?;
-        let clauses = self
-            .of_value(id, &scope, added, &subject)?
-            .into_iter()
-            .map(|(clause, _)| clause)
-            .collect();
-        Ok((clauses, stated))
+        let mut subject_params = vec![ValueType::plain(carrier)];
+        for (_, term) in &bound {
+            subject_params.push(ValueType::plain(term.scalar_type()));
+        }
+        let clauses = self.with_subject_clause_calls(id, subject_params, |program| {
+            Ok(program
+                .of_value(id, &scope, added, &subject)?
+                .into_iter()
+                .map(|(clause, _)| clause)
+                .collect())
+        })?;
+        Ok((clauses, stated, const_values))
     }
 
     /// The predicates `value as +D` proves of an array, a record or a
@@ -732,6 +880,9 @@ impl<'t> Program<'t> {
         let Some(root) = crate::body::self_place() else {
             return Err(unserved("cast subject place identity"));
         };
+        let plain = result
+            .qualified(Qualification::NONE)
+            .ok_or_else(|| unserved("cast of a rigid value into a domain with predicates"))?;
         let value_type = result
             .qualified(added)
             .ok_or_else(|| unserved("cast of a rigid value into a domain with predicates"))?;
@@ -745,11 +896,13 @@ impl<'t> Program<'t> {
             formal_fields: false,
             logical: None,
         };
-        let clauses = self
-            .storage_predicates(id, &scope, value_type, root, &[])?
-            .into_iter()
-            .map(|(clause, _)| clause)
-            .collect();
+        let clauses = self.with_subject_clause_calls(id, vec![plain], |program| {
+            Ok(program
+                .storage_predicates(id, &scope, value_type, root, &[])?
+                .into_iter()
+                .map(|(clause, _)| clause)
+                .collect())
+        })?;
         Ok((clauses, self.stated(id, added)?))
     }
 
@@ -896,15 +1049,18 @@ impl<'t> Program<'t> {
                 let domains = crate::body::DomainSet::EMPTY
                     .with(domain)
                     .ok_or_else(|| refuse_at(id, Unserved::Declaration("domain identity")))?;
-                self.cast_predicates(
-                    id,
-                    Qualification {
-                        policy: None,
-                        domains,
-                    },
-                    scalar_type,
-                )
-                .map(|_| ())
+                self.with_subject_clause_calls(id, vec![ValueType::plain(scalar_type)], |program| {
+                    program
+                        .cast_predicates(
+                            id,
+                            Qualification {
+                                policy: None,
+                                domains,
+                            },
+                            scalar_type,
+                        )
+                        .map(|_| ())
+                })
             }
             // Registration requires Qualifications to read the generic
             // predicate before the module can reach the lowered checker.
@@ -939,76 +1095,113 @@ impl<'t> Program<'t> {
                 Unserved::Declaration("storage of a rigid type in a domain with predicates"),
             ));
         };
-        let mut clauses = Vec::with_capacity(predicates.len());
-        for predicate in predicates {
-            if let Some((expression, _)) =
-                crate::source_state::byte_predicates::byte_slice_domain_predicate(
-                    self.typed,
-                    predicate.domain,
-                )
-                && expression == predicate.expression
-            {
-                let ValueType::Record(carrier, _, _) = plain else {
+        let ancestors = self.ancestor_domains(id, value_type.qualification())?;
+        let ancestor_predicates = self.predicates(id, ancestors)?;
+        let saved = self.enclosing_requires.len();
+        let read = (|| {
+            for predicate in ancestor_predicates {
+                if !predicate.domain.subject_symbol.is_valid() {
                     return Err(refuse_at(
                         id,
-                        Unserved::Type("primitive byte domain on non-byte storage"),
-                    ));
-                };
-                if !self.is_readable_byte_view(id, carrier)? {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Type("primitive byte domain without its readable descriptor"),
+                        Unserved::Spelling("domain predicate without a subject symbol"),
                     ));
                 }
-                let domains = crate::body::DomainSet::EMPTY
-                    .with(predicate.instance)
-                    .ok_or_else(|| {
-                        refuse_at(id, Unserved::Type("primitive byte domain identity"))
-                    })?;
-                // Retain the exact descriptor membership and its theory.
-                // The ordinary clause reader below also states the canonical
-                // byte predicate at this storage root, so every call and
-                // return must prove it from the actual source.
-                self.retain_byte_domains(
-                    id,
-                    carrier,
-                    Qualification {
-                        policy: None,
-                        domains,
-                    },
-                )?;
-            }
-            if !predicate.domain.subject_symbol.is_valid() {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Spelling("domain predicate without a subject symbol"),
-                ));
-            }
-            let scope = ClauseScope {
-                owner: predicate.domain.symbol,
-                result: ResultTerm::Absent("result in a domain predicate"),
-                subject: Some(DataSubject {
-                    value_type: plain,
-                    symbol: predicate.domain.subject_symbol,
-                    root,
-                    path,
-                    bare_fields: false,
-                }),
-                ..*scope
-            };
-            clauses.push((
-                self.clause(id, &scope, predicate.expression)
+                let scope = ClauseScope {
+                    owner: predicate.domain.symbol,
+                    result: ResultTerm::Absent("result in a domain predicate"),
+                    subject: Some(DataSubject {
+                        value_type: plain,
+                        symbol: predicate.domain.subject_symbol,
+                        root,
+                        path,
+                        bare_fields: false,
+                    }),
+                    ..*scope
+                };
+                let clause = self
+                    .clause(id, &scope, predicate.expression)
                     .map_err(|refusal| {
                         self.read_failure_at(
                             refusal,
                             predicate.domain.symbol,
                             "the domain predicate",
                         )
-                    })?,
-                predicate.expression,
-            ));
-        }
-        Ok(clauses)
+                    })?;
+                self.enclosing_requires.push(clause);
+            }
+            let mut clauses = Vec::with_capacity(predicates.len());
+            for predicate in predicates {
+                if let Some((expression, _)) =
+                    crate::source_state::byte_predicates::byte_slice_domain_predicate(
+                        self.typed,
+                        predicate.domain,
+                    )
+                    && expression == predicate.expression
+                {
+                    let ValueType::Record(carrier, _, _) = plain else {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Type("primitive byte domain on non-byte storage"),
+                        ));
+                    };
+                    if !self.is_readable_byte_view(id, carrier)? {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Type("primitive byte domain without its readable descriptor"),
+                        ));
+                    }
+                    let domains = crate::body::DomainSet::EMPTY
+                        .with(predicate.instance)
+                        .ok_or_else(|| {
+                            refuse_at(id, Unserved::Type("primitive byte domain identity"))
+                        })?;
+                    // Retain the exact descriptor membership and its theory.
+                    // The ordinary clause reader below also states the canonical
+                    // byte predicate at this storage root, so every call and
+                    // return must prove it from the actual source.
+                    self.retain_byte_domains(
+                        id,
+                        carrier,
+                        Qualification {
+                            policy: None,
+                            domains,
+                        },
+                    )?;
+                }
+                if !predicate.domain.subject_symbol.is_valid() {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Spelling("domain predicate without a subject symbol"),
+                    ));
+                }
+                let scope = ClauseScope {
+                    owner: predicate.domain.symbol,
+                    result: ResultTerm::Absent("result in a domain predicate"),
+                    subject: Some(DataSubject {
+                        value_type: plain,
+                        symbol: predicate.domain.subject_symbol,
+                        root,
+                        path,
+                        bare_fields: false,
+                    }),
+                    ..*scope
+                };
+                let clause = self
+                    .clause(id, &scope, predicate.expression)
+                    .map_err(|refusal| {
+                        self.read_failure_at(
+                            refusal,
+                            predicate.domain.symbol,
+                            "the domain predicate",
+                        )
+                    })?;
+                self.enclosing_requires.push(clause.clone());
+                clauses.push((clause, predicate.expression));
+            }
+            Ok(clauses)
+        })();
+        self.enclosing_requires.truncate(saved);
+        read
     }
 
     /// Instantiate domain clauses at a field path under `self`. An empty
@@ -1056,11 +1249,20 @@ impl<'t> Program<'t> {
             logical: None,
             subject: None,
         };
-        Ok(self
-            .storage_predicates(id, &scope, value_type, root, path)?
-            .into_iter()
-            .map(|(clause, _)| clause)
-            .collect())
+        let read = |program: &mut Self| -> Checked<Vec<Proposition>> {
+            Ok(program
+                .storage_predicates(id, &scope, value_type, root, path)?
+                .into_iter()
+                .map(|(clause, _)| clause)
+                .collect())
+        };
+        if path.is_empty()
+            && let Some(plain) = value_type.qualified(Qualification::NONE)
+        {
+            self.with_subject_clause_calls(id, vec![plain], read)
+        } else {
+            read(self)
+        }
     }
 }
 

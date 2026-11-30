@@ -162,6 +162,22 @@ impl SourceTypeScope {
         })
     }
 
+    pub fn storage_type_identity(
+        &self,
+        typed: &TypedTrees,
+        reference: TypeReferenceHandle,
+    ) -> NormalizedTypeIdentity {
+        self.with_substitutions(|substitutions, starts, _| {
+            typed.scoped_storage_type_identity(
+                TypeIdentityRequest {
+                    substitutions,
+                    ..TypeIdentityRequest::ordinary(reference)
+                },
+                starts,
+            )
+        })
+    }
+
     pub fn index_identity(
         &self,
         typed: &TypedTrees,
@@ -298,6 +314,10 @@ impl SourceTypeScope {
 impl SourceTypeApplication {
     pub fn type_identity(&self, typed: &TypedTrees) -> NormalizedTypeIdentity {
         self.scope.type_identity(typed, self.reference)
+    }
+
+    pub fn storage_type_identity(&self, typed: &TypedTrees) -> NormalizedTypeIdentity {
+        self.scope.storage_type_identity(typed, self.reference)
     }
 }
 

@@ -5,7 +5,7 @@
 use super::*;
 use terminal_semantics::descriptor_results::DescriptorCallOrigin;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct CapturedRegion {
     place: Lineage,
     /// A captured window's enclosing place bounds overlap. A write through
@@ -40,6 +40,35 @@ enum CaptureComparison {
 }
 
 impl Backing {
+    pub(super) fn single_inline_pair<'l, 'r>(
+        &'l self,
+        other: &'r Self,
+    ) -> Option<(&'l Lineage, &'r Lineage)> {
+        let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
+            return None;
+        };
+        if !a.place_is_exact
+            || !b.place_is_exact
+            || a.place.root != b.place.root
+            || a.origin != b.origin
+            || a.place.segments.contains(&Segment::Referent)
+            || b.place.segments.contains(&Segment::Referent)
+        {
+            return None;
+        }
+        Some((&a.place, &b.place))
+    }
+
+    pub(super) fn has_runtime_index(&self) -> bool {
+        self.regions.iter().any(|region| {
+            region
+                .place
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+        })
+    }
+
     /// The incoming places whose payload every captured region of this
     /// backing selects directly, when there is at least one region and each
     /// is such a selection.
@@ -145,6 +174,57 @@ impl Backing {
             native_operand: None,
             subject: owner.map(|owner| (owner, subject.clone())),
         })
+    }
+
+    /// Combines the possible storage backings of one joined view or reference.
+    /// Every alternative stays in the resulting region family for overlap and
+    /// conflict checks, without claiming that one address is always chosen.
+    pub(super) fn union(subject: &Lineage, mut parts: Vec<Self>) -> Result<Self, &'static str> {
+        let Some(first) = parts.first() else {
+            return Err("captured storage has no actual address");
+        };
+        if parts.len() == 1 {
+            return Ok(parts.pop().expect("single backing"));
+        }
+        if parts
+            .iter()
+            .skip(1)
+            .all(|other| first.same_single_region(other))
+        {
+            return Ok(parts.swap_remove(0));
+        }
+        let shared_native_operand = first.native_operand.filter(|address| {
+            parts
+                .iter()
+                .all(|part| part.native_operand == Some(*address))
+        });
+        let total = parts.iter().map(|part| part.regions.len()).sum();
+        let mut regions = Vec::with_capacity(total);
+        for part in parts {
+            regions.extend(part.regions);
+        }
+        regions.sort_by(|left, right| {
+            (
+                left.place.root,
+                left.native_storage,
+                &left.place.segments,
+                left.place_is_exact,
+                left.index_can_change_on_reentry,
+                &left.origin,
+            )
+                .cmp(&(
+                    right.place.root,
+                    right.native_storage,
+                    &right.place.segments,
+                    right.place_is_exact,
+                    right.index_can_change_on_reentry,
+                    &right.origin,
+                ))
+        });
+        regions.dedup();
+        let mut backing = Self::captured(subject, regions, None)?;
+        backing.native_operand = shared_native_operand;
+        Ok(backing)
     }
 
     /// The same borrowed block input keeps its selected address during this
@@ -1023,6 +1103,62 @@ impl<'a> Storage<'a> {
             .map(Some)
     }
 
+    /// A borrowed element and a read or write through a view can select the
+    /// same inline array cell. Resolve the original selection only when every
+    /// offset has one fixed value in this machine.
+    pub(super) fn fixed_array_cell(
+        &self,
+        source: PlaceId,
+        projection: &terminal_semantics::borrowed_storage::Projection,
+        concerns: Construct,
+    ) -> Checked<Option<(Lineage, StructuralTypeId)>> {
+        if projection.is_native_enclosing_storage() {
+            return Ok(None);
+        }
+        let Some(path) = projection.fixed_storage_path_with(|at, value| {
+            let (block, position) = at;
+            if usize::try_from(position).ok()? > self.block(block).ok()?.operations.len() {
+                return None;
+            }
+            let expressions = self.read_selectors.get_or_init(|| {
+                terminal_semantics::descriptor_results::TerminalScalarExpressions::new(self.lowered)
+            });
+            let (_, literal) = expressions.expression(value)?.integer_value()?;
+            super::read_selectors::fixed_index(literal)
+        }) else {
+            return Ok(None);
+        };
+        let Some((StructuralPathSegment::FixedIndex(position), prefix)) = path.split_last() else {
+            return Ok(None);
+        };
+        if !prefix.iter().all(|step| {
+            matches!(
+                step,
+                StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::FixedIndex(_)
+            )
+        }) {
+            return Ok(None);
+        }
+        let mut array = self.stored_at(source, prefix, concerns)?;
+        let Some(array_type) = self.projection_type(&array, concerns) else {
+            return Ok(None);
+        };
+        let StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(length),
+        } = self.declaration(array_type, concerns)?.shape
+        else {
+            return Ok(None);
+        };
+        if *position >= length {
+            return Ok(None);
+        }
+        array.segments.push(Segment::FixedIndex(*position));
+        Ok(Some((array, element)))
+    }
+
     /// Ordinary uses and cleanup actions interpret the same authenticated
     /// addresses; only the replay point that supplies them differs.
     pub(super) fn captured_backing(
@@ -1041,20 +1177,28 @@ impl<'a> Storage<'a> {
                     "reference backing is not an original storage address",
                 ));
             };
-            let (resolved, place_is_exact) = match projection
+            let retained = projection
                 .validate_captured_storage_address(|_| true)
-                .map_err(|detail| self.unsupported(concerns, detail))?
-            {
-                Some(path) => (self.stored_beneath(*source, &path, suffix, concerns)?, true),
-                None => {
-                    let owner = projection.enclosing_storage().ok_or_else(|| {
-                        self.unsupported(concerns, "a captured window has no enclosing storage")
-                    })?;
-                    (
-                        self.stored_beneath(*source, &owner.path, &[], concerns)?,
-                        false,
-                    )
-                }
+                .map_err(|detail| self.unsupported(concerns, detail))?;
+            let cell = if retained.is_none() || projection.index_captures().next().is_some() {
+                self.fixed_array_cell(*source, projection, concerns)?
+            } else {
+                None
+            };
+            let (resolved, place_is_exact) = if let Some((mut cell, _)) = cell {
+                cell.segments.extend_from_slice(suffix);
+                self.shape(&cell, concerns)?;
+                (cell, true)
+            } else if let Some(path) = retained {
+                (self.stored_beneath(*source, &path, suffix, concerns)?, true)
+            } else {
+                let owner = projection.enclosing_storage().ok_or_else(|| {
+                    self.unsupported(concerns, "a captured window has no enclosing storage")
+                })?;
+                (
+                    self.stored_beneath(*source, &owner.path, &[], concerns)?,
+                    false,
+                )
             };
             let mut index_can_change_on_reentry = false;
             for (selector, (block, _)) in projection.index_captures() {

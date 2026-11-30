@@ -85,6 +85,48 @@ fn enumerating_fields_requires_a_type_operand() {
 }
 
 #[test]
+fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
+    let build = include_str!("fixtures/reflection/run/field_enumeration/build.omg");
+    let fixture = include_str!("fixtures/reflection/run/field_enumeration/main.omg");
+    let schema = "schema::<Ledger<Balance>>()";
+    let field = "field(Ledger::<Balance>::balance)";
+    for (original, replacement, expected) in [
+        (
+            schema,
+            "schema::<Balance>()",
+            "no exact data or scalar declaration",
+        ),
+        (
+            schema,
+            "schema::<|vec|::Vec<Balance>>()",
+            "not public to a foreign package",
+        ),
+        (
+            field,
+            "field(|extent|::ExtentSlot::Live::extent)",
+            "not public to a foreign package",
+        ),
+        (
+            field,
+            "field(Ledger::<Balance>::missing)",
+            "lost its selected declaration",
+        ),
+    ] {
+        let main = format!(
+            "use {{omega}}/language/core/vec.omg;\nuse {{omega}}/language/core/extent.omg;\n{}",
+            fixture.replace(original, replacement),
+        );
+        let project = project::stage(
+            "reflection-author",
+            &[("build.omg", build), ("main.omg", &main)],
+        );
+        let (status, report) = run_project(&["--check"], project.path());
+        assert_ne!(status, Some(0), "{replacement}: {report}");
+        assert!(report.contains(expected), "{replacement}: {report}");
+    }
+}
+
+#[test]
 fn inspecting_a_record_calls_the_callback_once_per_field_when_interpreted_and_built() {
     for command in ["run", "build"] {
         let (success, report) = invoke(

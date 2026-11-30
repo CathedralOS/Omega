@@ -8,6 +8,11 @@ I/O port effects (`PortEffectRecord`). Object and installation verifiers rederiv
 custody from the enclosing settlement rather than trusting serialized report coordinates.
 */
 
+pub mod cpu_origins;
+pub mod fault_origins;
+pub mod image_origins;
+pub mod physical_settlements;
+
 use crate::ForeignCallScalarArgumentRecord;
 use calling_conventions::{ConventionalSumLayout, ValuePlacement};
 use semantic_vocabulary::{BoundaryMachineId, EdgeId, OperationId, ScalarType, ServiceId, ValueId};
@@ -130,6 +135,7 @@ pub mod execution {
     /// coordinates. Completion receipts continue to require ProviderExecutionRecord.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ExternalExecutionRecord {
+        FixedActivation(target_vocabulary::FixedActivationBinding),
         CompilerImport(target_vocabulary::CompilerImport),
         Provider(ProviderExecutionRecord),
         NativeBinding(NativeBindingExecution),
@@ -138,6 +144,7 @@ pub mod execution {
     impl From<ExternalExecutionBinding> for ExternalExecutionRecord {
         fn from(binding: ExternalExecutionBinding) -> Self {
             match binding {
+                ExternalExecutionBinding::FixedActivation(call) => Self::FixedActivation(call),
                 ExternalExecutionBinding::CompilerImport(import) => Self::CompilerImport(import),
                 ExternalExecutionBinding::Provider(provider) => Self::Provider(provider.into()),
                 ExternalExecutionBinding::NativeBinding(native) => Self::NativeBinding(native),

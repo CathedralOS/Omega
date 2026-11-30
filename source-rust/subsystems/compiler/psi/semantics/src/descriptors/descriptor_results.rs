@@ -27,6 +27,7 @@ pub(crate) use semantic_vocabulary::ScalarTerm;
 pub(crate) use semantic_vocabulary::ValueId;
 pub(crate) mod contents;
 pub(crate) mod payload_entry;
+mod prepared_owner;
 pub(crate) use payload_entry::prove as prove_payload_predicate;
 pub(crate) mod payload_history;
 pub(crate) use payload_history::completed_payload_contract;
@@ -81,7 +82,7 @@ pub(crate) use owned_shape::{owned_shared_byte_descriptor_shape, plain_owned_sha
 pub(crate) mod invocation;
 pub use invocation::selected_stored_effects_row;
 mod private_parameters;
-pub use private_parameters::PrivateObservationInputs;
+pub use private_parameters::PrivateStorage;
 pub(crate) mod provider_invocation;
 pub use provider_invocation::provider_invocation;
 pub(crate) use provider_invocation::provider_outputs_cover_writable_slots;
@@ -165,6 +166,7 @@ pub fn native_code_layout_regions(
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DescriptorSourceOrigin {
+    OwnerBacking(replay::OwnerBacking<DescriptorSourceOrigin>),
     Provider(DescriptorProviderOrigin<DescriptorSourceOrigin>),
     Backing(DescriptorCallOrigin),
     IncomingSlot(DescriptorLocation),
@@ -172,6 +174,27 @@ pub enum DescriptorSourceOrigin {
         query: DescriptorContentsQuery,
         projection: Projection,
     },
+}
+
+impl replay::OwnerBacking<DescriptorSourceOrigin> {
+    /// The incoming owner retains the borrow. Its own address is never the
+    /// address of the slice released by a returning step.
+    pub(crate) fn owner_query(&self) -> Option<DescriptorContentsQuery> {
+        let mut query = match self.owner.as_ref() {
+            DescriptorSourceOrigin::IncomingSlot(slot) => {
+                DescriptorContentsQuery::from_location(slot)
+            }
+            DescriptorSourceOrigin::IncomingContents { query, projection }
+                if *projection == Projection::new(&[]) =>
+            {
+                query.clone()
+            }
+            _ => return None,
+        };
+        (query.steps.pop()?
+            == DescriptorContentsStep::Address(DescriptorPathSegment::UnknownContents))
+        .then_some(query)
+    }
 }
 
 impl DescriptorSourceOrigin {
@@ -328,8 +351,8 @@ pub struct DescriptorMachine {
     pub payload_scalar_bindings: BTreeMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
     pub scalar_payload_writes: BTreeMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
     pub payload_invalidations: BTreeMap<DescriptorPosition, Vec<Option<DescriptorContentsQuery>>>,
-    /// Owned input occurrences whose concrete bytes and claims a closed boundary cannot reach.
-    pub private_observation_inputs: PrivateObservationInputs,
+    /// Private caller inputs and inline tags that a checked call cannot reach through its arguments.
+    pub private_storage: PrivateStorage,
     pub unresolved_contents_writes: BTreeSet<DescriptorPosition>,
     pub storage_derivations: BTreeSet<(DescriptorPosition, DescriptorLocation, DescriptorLocation)>,
     /// Missing is not a call; None is a real invocation whose effects
@@ -816,6 +839,13 @@ pub struct DescriptorInvocation {
 
 pub enum DescriptorInvocationTarget {
     Machine(MachineId),
+    /// Preparing this owner snapshots the sources of the worker's eventual
+    /// structural result. The worker has not run or produced effects at prepare.
+    PrepareWorker {
+        worker: MachineId,
+        results: Vec<DescriptorResultSlot>,
+        contents: Vec<DescriptorResultSlot>,
+    },
     Provider {
         results: Vec<DescriptorResultSlot>,
         effects: Vec<DescriptorStoredEffect>,
@@ -829,6 +859,17 @@ pub enum DescriptorInvocationTarget {
         contents: Vec<DescriptorResultSlot>,
         invalidates_contents: bool,
     },
+}
+
+impl DescriptorMachine {
+    pub(crate) fn activation_access(
+        &self,
+        position: DescriptorPosition,
+        owner: DescriptorInvocationOwner,
+    ) -> Option<crate::descriptor_lifetimes::ActivationAccess> {
+        let (operation, access) = self.flow.get(&position)?.activation_access?;
+        (owner == DescriptorInvocationOwner::Operation(operation)).then_some(access)
+    }
 }
 
 impl DescriptorInvocation {
@@ -915,6 +956,7 @@ impl DescriptorInvocation {
         match self.target {
             DescriptorInvocationTarget::Machine(machine) => Some(machine),
             DescriptorInvocationTarget::Public { .. }
+            | DescriptorInvocationTarget::PrepareWorker { .. }
             | DescriptorInvocationTarget::Provider { .. } => None,
         }
     }

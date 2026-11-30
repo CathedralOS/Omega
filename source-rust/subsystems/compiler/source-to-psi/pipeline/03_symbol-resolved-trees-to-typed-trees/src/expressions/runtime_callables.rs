@@ -1133,6 +1133,7 @@ pub(crate) fn bind_calls_in_cohort(
     expression_frontier: usize,
     type_frontier: usize,
     retained_unchanged: bool,
+    mut owners: Option<&mut crate::expressions::operand_owners::CohortOperandOwners>,
 ) -> Result<RuntimeCallableAdmission, Diagnostic> {
     let has_new_callable_type = program
         .type_reference_table
@@ -1285,6 +1286,9 @@ pub(crate) fn bind_calls_in_cohort(
                     ));
                 };
                 binding.contract = contract;
+                if let Some(owners) = owners.as_deref_mut() {
+                    owners.propagate_expression(program, expression);
+                }
             }
             CallUse::Statement(statement) => {
                 let typed::statement::StatementNode::Call(call) =
@@ -1300,6 +1304,13 @@ pub(crate) fn bind_calls_in_cohort(
                     ));
                 };
                 binding.contract = contract;
+                if let Some(owners) = owners.as_deref_mut() {
+                    owners.propagate_statement_under(
+                        program,
+                        owner.symbol(),
+                        program.statement_table.statement(statement),
+                    );
+                }
             }
         }
     }

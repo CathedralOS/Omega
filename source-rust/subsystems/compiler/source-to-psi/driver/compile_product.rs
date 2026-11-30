@@ -79,6 +79,9 @@ pub struct ProductSourceInputs<'a> {
     pub declaration_scope: Option<Arc<declaration_scope::PackageDeclarationScope>>,
     pub build_host: semantic_vocabulary::source_selections::ProductTarget,
     pub targets: &'a [crate::compile_product::source_targets::SourceTarget],
+    /// Deployments requested for output from this checked Product.
+    pub realization_targets: &'a [&'a str],
+    /// Deployments whose calling contracts must be checked, including other bound entries.
     pub calling_targets: &'a [&'a str],
     pub subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     /// Entry selections from the authored Build or the core default.
@@ -89,6 +92,7 @@ pub struct ProductSourceInputs<'a> {
     pub native_bindings: NativeBindingInputs<'a>,
     pub optimizations: optimization::PsiOptimizationSelections,
     pub proof_index_expansion_terms: u64,
+    pub automatic_discharge: crate::AutomaticDischargeMode,
 }
 
 pub(crate) struct CompletedProductSource {
@@ -100,6 +104,7 @@ pub(crate) struct CompletedProductSource {
     pub(crate) terminal_publication: Arc<judge_lowered_source::SourcePublication>,
     review_package: bool,
     deployments: Vec<String>,
+    numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities>,
     pub(crate) explicit_providers: Vec<provider_choice_inputs::ProviderSelection>,
     pub(crate) native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     pub(crate) declaration_usage: crate::DeclarationUsageAdvisories,
@@ -178,6 +183,7 @@ impl CompletedProductSource {
                 &self.native_supplies,
                 self.review_package,
                 &self.reach_policy,
+                None,
             )?;
         } else {
             for target in &self.deployments {
@@ -204,12 +210,17 @@ impl CompletedProductSource {
                 "source compilation did not select deployment `{target}`",
             ))]);
         }
+        let numeric_support = self
+            .numeric_supports
+            .iter()
+            .find(|support| support.target == target);
         self.terminal_publication.prepare_provider_demand(
             Some(target),
             &self.explicit_providers,
             &self.native_supplies,
             self.review_package,
             &self.reach_policy,
+            numeric_support,
         )
     }
 }
@@ -280,6 +291,11 @@ pub(crate) fn prepare_lower_and_check(
             )?,
         ),
     };
+    let source_defaults = if has_defaults {
+        product_provider_defaults(&typed, &default_provider_selections)?
+    } else {
+        Vec::new()
+    };
     let mut unprepared = timings.record_scope(
         artifacts::compile_timings::StageMeta::new(
             "Product/retain provider fallback",
@@ -295,9 +311,11 @@ pub(crate) fn prepare_lower_and_check(
         exported_providers: admitted.exports,
         representations: admitted.representations,
         declarations: admitted.declarations,
+        exclusions: admitted.exclusions,
         native_supplies,
         roots,
         default_provider_selections,
+        source_defaults,
         entry,
         initial_accounting: accounting.clone(),
         accounting,
@@ -396,7 +414,8 @@ pub(crate) fn prepare_lower_and_check(
                 pass.inputs.optimizations.clone(),
                 lowered_program_to_checked_program::ProofWorkPolicy::with_index_expansion_terms(
                     pass.inputs.proof_index_expansion_terms,
-                ),
+                )
+                .with_automatic_discharge(pass.inputs.automatic_discharge),
                 pass.timings,
             )?,
         );
@@ -492,9 +511,19 @@ pub(crate) fn prepare_lower_and_check(
         }
         for provider in &pass.explicit_providers {
             usage_roots.push(provider.provider_type.symbol);
+            usage_roots.extend_from_slice(&provider.record_constants);
         }
         for supply in &pass.native_supplies {
             usage_roots.extend([supply.selection.subject, supply.selection.requirement]);
+        }
+        for exclusion in &pass.exclusions {
+            if let build_model::behavior_exclusions::AuthoredBehaviorExclusionKind::Service {
+                service_symbol,
+                ..
+            } = exclusion.kind
+            {
+                usage_roots.push(service_symbol);
+            }
         }
         pass.timings.record_scope(stages::OBSERVE_USAGE, |_| {
             declaration_usage
@@ -519,10 +548,16 @@ pub(crate) fn prepare_lower_and_check(
             .iter()
             .map(|target| (*target).to_owned())
             .collect(),
+        numeric_supports: pass
+            .inputs
+            .targets
+            .iter()
+            .map(|profile| profile.numeric_support.clone())
+            .collect(),
         explicit_providers: pass.explicit_providers,
         grants: admitted.grants,
         declarations: pass.declarations,
-        exclusions: admitted.exclusions,
+        exclusions: pass.exclusions,
         native_supplies: pass.native_supplies,
         declaration_usage,
     })
@@ -534,7 +569,6 @@ fn predicted_default_layouts(
     pass: &mut ProductSourcePass<'_, '_>,
     typed: &crate::source_state::TypedTrees,
 ) -> Result<Vec<provider_settlement::ChosenDefaultLayout>, Vec<Diagnostic>> {
-    let defaults = product_provider_defaults(typed, &pass.default_provider_selections)?;
     let roots = program_roots(pass.roots.direct());
     let targets = pass
         .inputs
@@ -551,7 +585,7 @@ fn predicted_default_layouts(
                 &targets,
                 &pass.explicit_providers,
                 &pass.native_supplies,
-                &defaults,
+                &pass.source_defaults,
             ))
         },
     )
@@ -583,9 +617,11 @@ struct ProductSourcePass<'a, 'f> {
     representations:
         Vec<crate::source_state::opaque_representations::OpaqueRepresentationSelection>,
     declarations: crate::compile_product::declarations::AdmittedProductDeclarations,
+    exclusions: Vec<build_model::behavior_exclusions::AuthoredBehaviorExclusion>,
     native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     roots: ProductRoots,
     default_provider_selections: Vec<provider_choice_inputs::ProviderSelection>,
+    source_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
     entry: ProductEntry<'f>,
     initial_accounting: crate::compile_time_invocations::SourceCompletionAccounting,
     accounting: &'f mut crate::compile_time_invocations::SourceCompletionAccounting,

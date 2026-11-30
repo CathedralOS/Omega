@@ -39,13 +39,19 @@ impl PackageReviewRound<'_> {
         let checked = stage.review_policy(profile).map_err(compilation_error)?;
         self.accounting.append(checked.source_completion_accounting);
         let subject = checked.sources.package_subject().ok_or_else(invalid)?;
+        let handoff_subject = product.handoff_subject().map_err(compilation_error)?;
         let build_handoff = product.build_handoff(profile).map_err(compilation_error)?;
         let evaluated = product.evaluated();
         let build = &evaluated.configuration;
         let source_consumption_commitment = subject.source_consumption_commitment();
+        let handoff_source_consumption_commitment = handoff_subject.source_consumption_commitment();
         if subject.root() != key.identity()
+            || handoff_subject.root() != subject.root()
+            || (occurrence.purpose.is_product()
+                && handoff_source_consumption_commitment != source_consumption_commitment)
             || build_handoff.package() != subject.root()
-            || build_handoff.source_consumption_commitment() != source_consumption_commitment
+            || build_handoff.source_consumption_commitment()
+                != handoff_source_consumption_commitment
             || build_handoff.target() != profile
             || build_handoff.purpose() != occurrence.purpose
             || build_handoff.build_execution_profile() != self.execution_profile
@@ -75,6 +81,8 @@ impl PackageReviewRound<'_> {
         let policy_bytes = policy.bytes.len();
         let facts = OccurrenceFacts {
             consumed_units: subject.consumed_units().to_vec(),
+            handoff_consumed_units: (!occurrence.purpose.is_product())
+                .then(|| handoff_subject.consumed_units().to_vec()),
             component_description: checked.component_description,
         };
         let review = CompilerIssuedPackageReview {
@@ -83,6 +91,7 @@ impl PackageReviewRound<'_> {
             key: key.clone(),
             resolution: occurrence.resolution.clone(),
             source_consumption_commitment,
+            handoff_source_consumption_commitment,
             selected_build_machine_identity: checked.selected_build_machine_identity,
             build_evaluation_usage: build.evaluation_usage,
             build_observation_summary: build.observation_summary.clone(),

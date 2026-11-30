@@ -4,8 +4,9 @@ has no layout, so no value of it is stored and no machine over it runs: such a
 machine is a definition or a law, read into the compilation's mathematical
 signature (`crate::mathematics`) and never lowered to operations.
 Data with a field of such a type has no layout either, so it is mathematical
-too, however many declarations lie between, and so is data that takes a
-static machine parameter. An erased field is not one of
+too, however many declarations lie between. A static machine parameter
+indexes a proof family on declared fields and cases, or selects an executable
+worker on an opaque provider type. An erased field is not one of
 those: it has no layout of its own, so it gives its record none either.
 
 The test reads the declaration as written. A field or payload field that
@@ -70,7 +71,14 @@ impl Program<'_> {
     /// fields of other declarations. The declarations it so reaches and that
     /// reach it again are one mutual block with it (`signature::record_block`).
     pub(crate) fn contains_itself(&self, data: &DataDefinition) -> bool {
-        self.reaches(data, data.symbol, &mut Vec::new())
+        // Instantiated fields can mention the same constructor at a smaller
+        // type argument, as in Option<Option<A>>. Recursion is a property of
+        // the declared field types.
+        let declaration = self
+            .typed
+            .unique_data_definition_by_symbol(data.symbol)
+            .unwrap_or(data);
+        self.reaches(declaration, declaration.symbol, &mut Vec::new())
     }
 
     /// Each declaration a field of `data`, or of one of its cases, names.
@@ -180,13 +188,20 @@ impl Program<'_> {
     }
 
     /// Whether the declaration of `data` takes a static machine parameter,
-    /// as `Sequence<S, const At: Sampler<S>>` does. Finite-layout data
-    /// rejects such a binder (generics.md: "Recursive proof-only data may
-    /// use machine binders as family indices; finite-layout data rejects
-    /// those binders"), so every application of it is proof-only.
-    fn has_machine_binder(&self, data: &DataDefinition) -> bool {
+    /// as the proof family `Sequence<S, const At: Sampler<S>>` and the
+    /// opaque execution owner `ReadyActivation` both do.
+    pub(super) fn has_machine_binder(&self, data: &DataDefinition) -> bool {
+        let template = data
+            .generic_instance
+            .and_then(
+                |origin| match self.typed.type_reference_table.type_reference(origin) {
+                    TypeReferenceNode::Generic { base_symbol, .. } => Some(*base_symbol),
+                    _ => None,
+                },
+            )
+            .unwrap_or(data.symbol);
         self.typed
-            .unique_data_definition_by_symbol(data.symbol)
+            .unique_data_definition_by_symbol(template)
             .is_some_and(|template| {
                 self.typed
                     .data_type_parameters(template)
@@ -207,7 +222,12 @@ impl Program<'_> {
     }
 
     fn mathematical_within(&self, data: &DataDefinition, visiting: &mut Vec<SymbolHandle>) -> bool {
-        if self.contains_itself(data) || self.has_machine_binder(data) {
+        // An opaque provider can index its executable owner by the selected machine.
+        // Only a checked shape uses a machine binder as evidence of proof-only data.
+        if self.contains_itself(data)
+            || (data.supply_mode == language_core::DataSupplyMode::CheckedShape
+                && self.has_machine_binder(data))
+        {
             return true;
         }
         // A quotient has the layout of what it is a quotient of: none, when
@@ -411,16 +431,13 @@ impl Program<'_> {
         })
     }
 
-    /// Higher-order propositions quantify over mathematical functions. Their
-    /// definitions and erased theorems share the kernel's dependent functions.
-    pub(crate) fn higher_order_proposition(
+    /// A law observing an inductive value or a value of a bound type needs
+    /// the same kernel terms for its inputs, definition and erased proof.
+    pub(crate) fn kernel_term_proposition(
         &self,
         definition: &crate::source_state::mathematical::MathematicalDefinition,
     ) -> bool {
         use crate::source_state::mathematical::{MathematicalBody, MathematicalType};
-        let MathematicalBody::DependentArrow { binders, .. } = definition.body else {
-            return false;
-        };
         if !self.typed.mathematical_types.is_valid(definition.result) {
             return false;
         }
@@ -431,16 +448,61 @@ impl Program<'_> {
         self.typed
             .mathematical_sort_argument(*reference)
             .is_some_and(|(sort, _)| sort == symbols::FixedCoreDeclaration::Type)
-            && self
-                .typed
-                .mathematical_parameters(binders)
-                .iter()
-                .any(|parameter| {
-                    matches!(
-                        self.typed.mathematical_type(parameter.ty),
-                        MathematicalType::Arrow { .. }
-                    )
-                })
+            && match definition.body {
+                MathematicalBody::DependentArrow { binders, .. } => self
+                    .typed
+                    .mathematical_parameters(binders)
+                    .iter()
+                    .any(|parameter| {
+                        matches!(
+                            self.typed.mathematical_type(parameter.ty),
+                            MathematicalType::Arrow { .. }
+                        )
+                    }),
+                MathematicalBody::Definition(body) => {
+                    use crate::source_state::expression::ExpressionNode;
+                    let ExpressionNode::Call(call) = self.typed.expression_table.expression(body)
+                    else {
+                        return false;
+                    };
+                    let [carrier] = call.machine_arguments.as_ref() else {
+                        return false;
+                    };
+                    if self
+                        .typed
+                        .symbols
+                        .fixed_core_declaration_for_symbol(call.target_symbol)
+                        != Some(symbols::FixedCoreDeclaration::Identity)
+                    {
+                        return false;
+                    }
+                    if self.names_data(carrier.type_reference).is_some() {
+                        return true;
+                    }
+                    let binders = self
+                        .typed
+                        .data_type_parameters
+                        .span_or_empty(definition.binders);
+                    self.typed
+                        .mathematical_parameters(definition.parameters)
+                        .iter()
+                        .any(|input| {
+                            let MathematicalType::Ordinary(reference) =
+                                self.typed.mathematical_type(input.ty)
+                            else {
+                                return false;
+                            };
+                            self.names_data(*reference).is_some()
+                                || (reference.is_valid()
+                                    && matches!(
+                                        self.typed.type_reference_table.type_reference(*reference),
+                                        TypeReferenceNode::Named { symbol, .. }
+                                            if binders.iter().any(|binder| binder.symbol == *symbol)
+                                    ))
+                        })
+                }
+                MathematicalBody::Assumption => false,
+            }
     }
 
     pub(super) fn mathematical_binder(
@@ -503,7 +565,7 @@ impl Program<'_> {
         };
         let (_, definition) = self.mathematical_definition(call.target_symbol)?;
         (contract.kind == SignatureContractKind::Ensures
-            && self.higher_order_proposition(definition))
+            && self.kernel_term_proposition(definition))
         .then_some(expression)
     }
 

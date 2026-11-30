@@ -2277,6 +2277,7 @@ pub(crate) mod declaration_foundations {
                         && !matches!(
                             declaration.shape,
                             StructuralTypeShape::Opaque
+                                | StructuralTypeShape::BorrowingOpaque { .. }
                                 | StructuralTypeShape::TypeParameter
                                 | StructuralTypeShape::Reference { .. }
                                 | StructuralTypeShape::ElementView { .. }
@@ -2677,9 +2678,10 @@ pub(crate) mod declaration_foundations {
     }
 
     pub(crate) fn validate_boundary_machine(
-        module: &TerminalModule,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
         boundary: &BoundaryMachineDeclaration,
     ) -> Result<(), CodecError> {
+        let module = analyses.module();
         terminal_psi::validate_numeric_intrinsic_signature(
             boundary,
             &module.types.structural_types,
@@ -2706,14 +2708,16 @@ pub(crate) mod declaration_foundations {
             return malformed("boundary machine has an unknown attachment type");
         }
         validate_structural_parameters(module, &boundary.structural_parameters)?;
-        terminal_semantics::boundary_result_lifetimes(&module.types.structural_types, boundary)
-            .map_err(CodecError::MalformedStructuralFoundation)?;
+        terminal_semantics::closed_conformances::validate_boundary_result_lifetimes(
+            module, boundary,
+        )
+        .map_err(CodecError::MalformedStructuralFoundation)?;
         terminal_semantics::references::validate_declared_boundary_reference_outputs(
             &module.types.structural_types,
             boundary,
         )
         .map_err(CodecError::MalformedStructuralFoundation)?;
-        super::scalar_observations::boundary(module, boundary)?;
+        super::scalar_observations::boundary(analyses, boundary)?;
         if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
             if !has_structural_type(module, result.structural_type) {
                 return malformed("boundary result references an unknown structural type");
@@ -3192,15 +3196,60 @@ pub(crate) mod installed_interrupts {
         Ok(())
     }
 }
-/// Empty-domain elimination gains no authority from a producer's marker.
-/// Reconstruct the declaration proof, actual value availability, and every
-/// enclosing selected case from the same shared mechanisms checking uses.
-mod empty_elimination_foundations {
+/// A declared case field exists only on routes that establish its case.
+/// Reopen that proof before releasing a descriptor or observing an empty value.
+mod case_path_foundations {
     use super::*;
     use terminal_semantics::DescriptorRows;
-    use terminal_semantics::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment};
-    use terminal_semantics::descriptor_results::{DescriptorCasePredicate, DescriptorSlotKind};
+    use terminal_semantics::descriptor_lifetimes::{DescriptorPosition, descriptor_location};
+    use terminal_semantics::descriptor_results::{
+        DescriptorAnalysis, DescriptorCasePredicate, DescriptorSlotKind,
+    };
     use terminal_semantics::inhabitation::{Inhabitation, Status, TerminalContracts};
+
+    fn case_release(operation: &Operation) -> Option<(PlaceId, &[StructuralPathSegment])> {
+        let OperationKind::ReleaseReference { source, path } = &operation.kind else {
+            return None;
+        };
+        path.iter()
+            .any(|step| matches!(step, StructuralPathSegment::Case(_)))
+            .then_some((*source, path))
+    }
+
+    fn cases_established(
+        analysis: &mut DescriptorAnalysis<'_>,
+        module: &TerminalModule,
+        machine: &TerminalMachine,
+        position: DescriptorPosition,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> bool {
+        let Some(root) = structural_place_type(machine, source) else {
+            return false;
+        };
+        path.iter().enumerate().all(|(ordinal, segment)| {
+            let StructuralPathSegment::Case(case) = segment else {
+                return true;
+            };
+            descriptor_location(
+                &module.types.structural_types,
+                source,
+                root,
+                &path[..ordinal],
+                None,
+            )
+            .is_some_and(|subject| {
+                analysis.case_is_established(
+                    machine.id,
+                    position,
+                    &DescriptorCasePredicate {
+                        subject: subject.into(),
+                        case: *case,
+                    },
+                )
+            })
+        })
+    }
 
     pub(super) fn validate(
         analyses: &terminal_semantics::ModuleAnalyses<'_>,
@@ -3212,10 +3261,13 @@ mod empty_elimination_foundations {
             .machines
             .iter()
             .filter(|machine| {
-                machine
-                    .blocks
-                    .iter()
-                    .any(|block| matches!(block.terminator, Terminator::EliminateEmpty { .. }))
+                machine.blocks.iter().any(|block| {
+                    matches!(block.terminator, Terminator::EliminateEmpty { .. })
+                        || block
+                            .operations
+                            .iter()
+                            .any(|operation| case_release(operation).is_some())
+                })
             })
             .collect::<Vec<_>>();
         if machines.is_empty() {
@@ -3233,18 +3285,31 @@ mod empty_elimination_foundations {
         // The same module-aware walk stage 06 judges with: a call made while
         // borrowed storage is vacant is judged by its callee in this module.
         for machine in machines {
-            let availability = analyses
-                .affine(machine.id)
-                .and_then(|walk| walk.verify())
-            .map_err(|_| {
-                CodecError::MalformedStructuralFoundation(
-                    "empty elimination has no complete value-availability judgment",
-                )
-            })?;
-            if !availability.unavailable.is_empty() {
-                return malformed("empty elimination observes unavailable storage");
-            }
             for block in &machine.blocks {
+                for (ordinal, operation) in block.operations.iter().enumerate() {
+                    let Some((source, path)) = case_release(operation) else {
+                        continue;
+                    };
+                    let position = (
+                        block.id,
+                        u32::try_from(ordinal).map_err(|_| {
+                            CodecError::MalformedStructuralFoundation(
+                                "reference release operation ordinal exceeds u32",
+                            )
+                        })?,
+                    );
+                    if !cases_established(&mut analysis, module, machine, position, source, path) {
+                        return Err(super::operation_foundation_error(
+                            module,
+                            machine,
+                            block.id,
+                            operation,
+                            CodecError::MalformedStructuralFoundation(
+                                "reference release has no current selected case at its source path",
+                            ),
+                        ));
+                    }
+                }
                 let Terminator::EliminateEmpty { source, path, .. } = &block.terminator else {
                     continue;
                 };
@@ -3275,29 +3340,32 @@ mod empty_elimination_foundations {
                         )
                     })?,
                 );
-                let mut observed = DescriptorLocation::whole(*source);
-                for (ordinal, segment) in path.iter().enumerate() {
-                    observed.path.push(match segment {
-                        StructuralPathSegment::Case(case) => {
-                            if !analysis.case_is_established(machine.id, position, &DescriptorCasePredicate {
-                                subject: observed.clone().into(),
-                                case: *case,
-                            }) {
-                                return malformed("empty elimination has no current selected case at its source path");
-                            }
-                            DescriptorPathSegment::Case(*case)
-                        }
-                        StructuralPathSegment::Field(_) => {
-                            let field = terminal_semantics::runtime_structural_field(
-                                module.types.structural_types.iter(), root, &path[..=ordinal],
-                            ).ok_or(CodecError::MalformedStructuralFoundation("empty elimination has an unknown structural field"))?;
-                            DescriptorPathSegment::Field(field.id)
-                        }
-                        StructuralPathSegment::FixedIndex(index) => DescriptorPathSegment::FixedIndex(*index),
-                        StructuralPathSegment::Referent => DescriptorPathSegment::Referent,
-                        _ => return malformed("empty elimination observation path is outside the served vocabulary"),
-                    });
+                if !cases_established(&mut analysis, module, machine, position, *source, path) {
+                    return malformed(
+                        "empty elimination has no current selected case at its source path",
+                    );
                 }
+            }
+            let availability = analyses
+                .affine(machine.id)
+                .and_then(|walk| walk.verify())
+                .map_err(|_| {
+                    CodecError::MalformedStructuralFoundation(
+                        "case-path operation has no complete value-availability judgment",
+                    )
+                })?;
+            if !availability.unavailable.is_empty() {
+                return malformed(
+                    if machine
+                        .blocks
+                        .iter()
+                        .any(|block| matches!(block.terminator, Terminator::EliminateEmpty { .. }))
+                    {
+                        "empty elimination observes unavailable storage"
+                    } else {
+                        "reference release observes unavailable storage"
+                    },
+                );
             }
         }
         Ok(())
@@ -3464,8 +3532,7 @@ mod empty_elimination_foundations {
             );
         }
 
-        #[test]
-        fn empty_payload_needs_its_actual_selected_case_on_every_arrival() {
+        fn case_dispatch() -> TerminalModule {
             use semantic_vocabulary::{BlockId, StructuralCaseId, StructuralFieldId};
             use terminal_psi::{
                 StructuralCaseDeclaration, StructuralCaseSuccessorEdge, StructuralFieldDeclaration,
@@ -3534,6 +3601,84 @@ mod empty_elimination_foundations {
                     .collect(),
             };
             machine.blocks.extend([normal, excluded]);
+            module
+        }
+
+        #[test]
+        fn descriptor_release_requires_its_own_selected_case_and_owned_root() {
+            let mut module = case_dispatch();
+            let source = PlaceId::new(1).unwrap();
+            let descriptor = &mut module.types.structural_types[0];
+            descriptor.requires.clear();
+            descriptor.shape = StructuralTypeShape::Reference {
+                referent: StructuralTypeId::new(2).unwrap(),
+                access: StructuralAccess::SharedBorrow,
+            };
+            let release = Operation::unsuspended(
+                semantic_vocabulary::OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::ReleaseReference {
+                    source,
+                    path: vec![
+                        StructuralPathSegment::Case(
+                            semantic_vocabulary::StructuralCaseId::new(2).unwrap(),
+                        ),
+                        StructuralPathSegment::Field(TerminalIdentityIndex(3)),
+                    ],
+                },
+            );
+            // The empty arm retires the carrier immediately; the other arm
+            // keeps it until its descriptor has been released.
+            let retire = terminal_psi::TerminalAffineCleanupAction::RetireHome(source);
+            let Terminator::StructuralCase { cases, .. } =
+                &mut module.machines[0].blocks[0].terminator
+            else {
+                unreachable!()
+            };
+            cases[0].cleanup_actions.push(retire.clone());
+            let block = &mut module.machines[0].blocks[2];
+            block.terminator = Terminator::ReturnUnit {
+                edge: EdgeId::new(4).unwrap(),
+                cleanup_actions: vec![retire],
+            };
+            block.operations.push(release.clone());
+            storage_foundations::validate_release_reference(&module, &module.machines[0], &release)
+                .unwrap();
+            admitted(&module).unwrap();
+
+            let mut duplicate = release.clone();
+            duplicate.id = semantic_vocabulary::OperationId::new(2).unwrap();
+            module.machines[0].blocks[2].operations.push(duplicate);
+            assert_eq!(
+                admitted(&module),
+                malformed("reference release observes unavailable storage")
+            );
+
+            let machine = &mut module.machines[0];
+            machine.blocks[2].operations.clear();
+            machine.blocks[1].operations.push(release.clone());
+            assert!(matches!(
+                admitted(&module),
+                Err(CodecError::MalformedOperationFoundation {
+                    reason: "reference release has no current selected case at its source path",
+                    ..
+                })
+            ));
+
+            module.machines[0].structural_parameters[0].access = StructuralAccess::SharedBorrow;
+            assert!(
+                storage_foundations::validate_release_reference(
+                    &module,
+                    &module.machines[0],
+                    &release
+                )
+                .is_err()
+            );
+        }
+
+        #[test]
+        fn empty_payload_needs_its_actual_selected_case_on_every_arrival() {
+            let mut module = case_dispatch();
             admitted(&module).unwrap();
             let Terminator::StructuralCase { cases, .. } =
                 &mut module.machines[0].blocks[0].terminator
@@ -3625,7 +3770,7 @@ pub(crate) mod machine_foundations {
         }
         validate_structural_parameters(module, &machine.structural_parameters)?;
         super::call_foundations::validate_outcome_subjects(module, machine)?;
-        super::scalar_observations::machine(module, machine)?;
+        super::scalar_observations::machine(analyses, machine)?;
         structural_result_wire::validate_reference_sources(analyses, machine)?;
         for block in &machine.blocks {
             validate_block_parameters(module, machine, block)?;
@@ -3649,10 +3794,8 @@ pub(crate) mod machine_foundations {
                     &scalar_index,
                 )
                 .map_err(|error| {
-                        super::operation_foundation_error(
-                            module, machine, block.id, operation, error,
-                        )
-                    })?;
+                    super::operation_foundation_error(module, machine, block.id, operation, error)
+                })?;
                 previous = Some(operation);
             }
         }
@@ -5942,9 +6085,10 @@ pub(crate) mod scalar_observations {
     use terminal_semantics::{canonical_structural_path_tip, structural_read_scalar_type};
 
     pub(crate) fn machine(
-        module: &TerminalModule,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
         machine: &TerminalMachine,
     ) -> Result<(), CodecError> {
+        let module = analyses.module();
         let root = |place| {
             let parameter = machine
                 .structural_parameters
@@ -5979,7 +6123,13 @@ pub(crate) mod scalar_observations {
             .iter()
             .filter(|row| row.machine == machine.id)
         {
-            validate(module, &invariant.predicate, &root, &value)?;
+            validate(
+                analyses,
+                Some(machine.id),
+                &invariant.predicate,
+                &root,
+                &value,
+            )?;
         }
         for operation in machine.operations() {
             use terminal_psi::OperationKind;
@@ -6029,7 +6179,13 @@ pub(crate) mod scalar_observations {
             )?;
             for route in routes.iter().flat_map(|row| &row.alternatives) {
                 if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
-                    validate(module, predicate.proposition(), &root, &value)?;
+                    validate(
+                        analyses,
+                        Some(machine.id),
+                        predicate.proposition(),
+                        &root,
+                        &value,
+                    )?;
                 }
             }
         }
@@ -6052,7 +6208,13 @@ pub(crate) mod scalar_observations {
                     .flat_map(|row| &row.alternatives)
                 {
                     if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
-                        validate(module, predicate.proposition(), &root, &value)?;
+                        validate(
+                            analyses,
+                            Some(machine.id),
+                            predicate.proposition(),
+                            &root,
+                            &value,
+                        )?;
                     }
                 }
             }
@@ -6071,7 +6233,13 @@ pub(crate) mod scalar_observations {
                     .collect(),
                 Terminator::Crash { site_guard, .. } => {
                     for predicate in site_guard {
-                        validate(module, predicate.proposition(), &root, &value)?;
+                        validate(
+                            analyses,
+                            Some(machine.id),
+                            predicate.proposition(),
+                            &root,
+                            &value,
+                        )?;
                     }
                     Vec::new()
                 }
@@ -6088,7 +6256,7 @@ pub(crate) mod scalar_observations {
     }
 
     pub(crate) fn boundary(
-        module: &TerminalModule,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
         boundary: &BoundaryMachineDeclaration,
     ) -> Result<(), CodecError> {
         let input_place = |place| {
@@ -6112,13 +6280,14 @@ pub(crate) mod scalar_observations {
                     _ => None,
                 }),
         ) {
-            validate(module, proposition, &input_place, &input_value)?;
+            validate(analyses, None, proposition, &input_place, &input_value)?;
         }
         let structural_result = boundary.structural_contract_result();
         let scalar_result = boundary.scalar_contract_result();
         for guarantee in &boundary.scalar_ensures {
             validate(
-                module,
+                analyses,
+                None,
                 guarantee,
                 &|place| {
                     input_place(place).or_else(|| {
@@ -6141,11 +6310,13 @@ pub(crate) mod scalar_observations {
     }
 
     pub(super) fn validate(
-        module: &TerminalModule,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
+        owner: Option<semantic_vocabulary::MachineId>,
         proposition: &Proposition,
         root_type: &impl Fn(PlaceId) -> Option<StructuralTypeId>,
         value_type: &impl Fn(ValueId) -> Option<ScalarType>,
     ) -> Result<(), CodecError> {
+        let module = analyses.module();
         let mut propositions = vec![proposition];
         let mut scalars = Vec::new();
         while let Some(proposition) = propositions.pop() {
@@ -6198,6 +6369,17 @@ pub(crate) mod scalar_observations {
                                         "Identity input disagrees with its exact data carrier",
                                     );
                                 }
+                            }
+                            (
+                                carrier,
+                                ClauseOperand::Application {
+                                    declaration,
+                                    arguments,
+                                },
+                            ) => {
+                                terminal_semantics::closed_conformances::validate_clause_application(
+                                    analyses, owner, *declaration, arguments, &clause.values, carrier,
+                                ).map_err(CodecError::MalformedStructuralFoundation)?;
                             }
                             (_, ClauseOperand::Scalar(term)) => scalars.push((term, false)),
                             // Its rows passed their catalog checks when the
@@ -8663,10 +8845,14 @@ pub(crate) mod storage_foundations {
             return malformed("reference release source is absent");
         };
         if operation.result != OperationResult::Unit
+            || terminal_semantics::structural_argument_source(machine, *source, 0)
+                .is_none_or(|owner| owner.access != StructuralAccess::Owned)
             || path.iter().any(|segment| {
                 !matches!(
                     segment,
-                    StructuralPathSegment::Field(_) | StructuralPathSegment::FixedIndex(_)
+                    StructuralPathSegment::Case(_)
+                        | StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::FixedIndex(_)
                 )
             })
         {
@@ -9526,7 +9712,16 @@ pub(crate) mod structural_type_foundations {
                     );
                 }
             }
-            StructuralTypeShape::Opaque => {
+            StructuralTypeShape::Opaque | StructuralTypeShape::BorrowingOpaque { .. } => {
+                if matches!(
+                    declaration.shape,
+                    StructuralTypeShape::BorrowingOpaque { .. }
+                ) && (declaration.is_copyable() || declaration.no_code_affine_cleanup)
+                {
+                    return malformed(
+                        "an opaque borrower cannot duplicate or silently discard its custody",
+                    );
+                }
                 if declaration.quotient_carrier.is_some()
                     || declaration.scalar_restriction.is_some()
                     || !declaration.requires.is_empty()
@@ -10203,12 +10398,9 @@ pub(crate) mod target_layouts {
                         return malformed("layout schema argument has stale field correspondence");
                     }
                     let geometry = if let Some(scalar) = source.field_type.scalar_type() {
-                        terminal_semantics::scalar_field_storage_geometry(
-                            scalar,
-                            Some(carriers),
-                        )
-                        .ok()
-                        .map(|(size, align)| (size, align, TargetLayoutSchemaFieldKind::Scalar))
+                        terminal_semantics::scalar_field_storage_geometry(scalar, Some(carriers))
+                            .ok()
+                            .map(|(size, align)| (size, align, TargetLayoutSchemaFieldKind::Scalar))
                     } else if let Some(terminal_psi::ByteSequenceCarrier::BoundedOwned {
                         capacity,
                     }) = source.field_type.byte_sequence_carrier()
@@ -11779,9 +11971,11 @@ fn declaration_identity_references(
 // whether the module also contains its body. In particular, an entry-time
 // field read needs an actual input; a result has no invocation-entry value.
 fn validate_contract_formals(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    owner: Option<semantic_vocabulary::MachineId>,
     contract: &terminal_psi::MachineContract,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
     use semantic_vocabulary::{PropositionContext, StructuralPlaceKind};
     use terminal_psi::TerminalMachineResult;
 
@@ -11826,7 +12020,7 @@ fn validate_contract_formals(
         requires
             .validate(proposition)
             .map_err(CodecError::MalformedProposition)?;
-        scalar_observations::validate(module, proposition, &input_root, &input_value)
+        scalar_observations::validate(analyses, owner, proposition, &input_root, &input_value)
     };
     for proposition in contract
         .requires
@@ -11878,7 +12072,8 @@ fn validate_contract_formals(
             .validate(proposition)
             .map_err(CodecError::MalformedProposition)?;
         scalar_observations::validate(
-            module,
+            analyses,
+            owner,
             proposition,
             &|place| {
                 input_root(place).or_else(|| {
@@ -11937,7 +12132,10 @@ mod declaration_observation_tests;
 
 // Bodyless declarations retain descriptive source identities. Their absence
 // of code adds no trust to the promises shared with executable contracts.
-fn validate_callable_contracts(module: &TerminalModule) -> Result<(), CodecError> {
+fn validate_callable_contracts(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+) -> Result<(), CodecError> {
+    let module = analyses.module();
     // Existing bodies are addressed by MachineId, even when an older producer
     // reused a contract coordinate. A new declaration-only coordinate must
     // never alias one of those body-owned contracts.
@@ -11959,14 +12157,33 @@ fn validate_callable_contracts(module: &TerminalModule) -> Result<(), CodecError
     {
         return malformed("a physical body contract carries an invocation-specific selection");
     }
-    for (contract, application) in module.execution.declaration_contracts.iter()
-        .map(|contract| (contract, None))
-        .chain(module.machines.iter().map(|machine| (
-            &machine.contract, machine.closed_reach_application.as_ref(),
-        )))
+    for (contract, application, owner) in module
+        .execution
+        .declaration_contracts
+        .iter()
+        .map(|contract| {
+            (
+                contract,
+                None,
+                contract
+                    .selected_application
+                    .as_ref()
+                    .map(|selected| selected.realization),
+            )
+        })
+        .chain(module.machines.iter().map(|machine| {
+            (
+                &machine.contract,
+                machine.closed_reach_application.as_ref(),
+                Some(machine.id),
+            )
+        }))
     {
         let [suspension, blocking] =
-            terminal_semantics::calls::operational_dependencies::fixed_ceilings(contract, application);
+            terminal_semantics::calls::operational_dependencies::fixed_ceilings(
+                contract,
+                application,
+            );
         if contract
             .declared_service_reach
             .as_ref()
@@ -11975,14 +12192,12 @@ fn validate_callable_contracts(module: &TerminalModule) -> Result<(), CodecError
                 .declared_synchronous_entries
                 .as_ref()
                 .is_some_and(|row| row != &contract.published_synchronous_entries)
-            || contract
-                .declared_crash_routes
-                .as_ref()
-                .is_some_and(|row| row != &contract.crash_routes)
-            || suspension
-                .is_some_and(|allowed| allowed != contract.published_may_suspend)
-            || blocking
-                .is_some_and(|allowed| allowed != contract.published_may_block)
+            || !terminal_semantics::calls::operational_dependencies::declared_crash_routes_match(
+                contract,
+                application,
+            )
+            || suspension.is_some_and(|allowed| allowed != contract.published_may_suspend)
+            || blocking.is_some_and(|allowed| allowed != contract.published_may_block)
         {
             return malformed("authored callable effects differ from their published promises");
         }
@@ -12000,7 +12215,7 @@ fn validate_callable_contracts(module: &TerminalModule) -> Result<(), CodecError
                 .as_deref()
                 .unwrap_or_default(),
         )?;
-        validate_contract_formals(module, contract)?;
+        validate_contract_formals(analyses, owner, contract)?;
     }
     for contract in &module.execution.declaration_contracts {
         contract
@@ -12164,14 +12379,14 @@ pub(crate) fn validate_structural_foundation(
         .map_err(CodecError::MalformedStructuralFoundation)?;
     terminal_semantics::callable_envelopes::validate_callable_operational_refinements(module)
         .map_err(CodecError::MalformedStructuralFoundation)?;
-    validate_callable_contracts(module)?;
+    validate_callable_contracts(analyses)?;
     terminal_semantics::calls::callable_refinement::validate_callable_result_refinements_in(
         analyses,
     )
     .map_err(|error| CodecError::MalformedCallableResult {
-            machine: error.machine,
-            reason: error.detail,
-        })?;
+        machine: error.machine,
+        reason: error.detail,
+    })?;
     terminal_semantics::nominal_cleanup::validate_selections(module)
         .map_err(CodecError::MalformedStructuralFoundation)?;
     terminal_semantics::nominal_cleanup::validate_normal_returns(module)
@@ -12294,7 +12509,7 @@ pub(crate) fn validate_structural_foundation(
     unoptimized_behavior::validate(module)?;
     declaration_foundations::validate_calling_signatures(module)?;
     for boundary in &module.interfaces.boundary_machines {
-        declaration_foundations::validate_boundary_machine(module, boundary)?;
+        declaration_foundations::validate_boundary_machine(analyses, boundary)?;
         terminal_semantics::content_transformations::declarations::boundary(module, boundary)
             .map_err(CodecError::MalformedStructuralFoundation)?;
     }
@@ -12388,7 +12603,7 @@ pub(crate) fn validate_structural_foundation(
     }
     terminal_semantics::content_transformations::verify_module(analyses)
         .map_err(CodecError::MalformedStructuralFoundation)?;
-    empty_elimination_foundations::validate(analyses, &contracts, &inhabitation)?;
+    case_path_foundations::validate(analyses, &contracts, &inhabitation)?;
     terminal_semantics::activation_storage::validate_module(module)
         .map_err(CodecError::MalformedStructuralFoundation)?;
     terminal_semantics::calls::evidence_calls::validate_runtime_evidence_inputs_with_analyses(
@@ -12545,7 +12760,12 @@ fn validate_reference_origin_path(
             return malformed("structural case path requires its payload field");
         }
         structural_type = match (segment, &declaration.shape) {
-            (_, StructuralTypeShape::Opaque | StructuralTypeShape::TypeParameter) => {
+            (
+                _,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::TypeParameter,
+            ) => {
                 return malformed("opaque contents have no guest-visible storage projection");
             }
             (StructuralPathSegment::AllElements, _) => {
@@ -12895,6 +13115,24 @@ fn validate_operation_foundation(
             storage_foundations::validate_establish_mutable_element_view(
                 analyses, machine, operation,
             )?
+        }
+        OperationKind::FixedArrayLength { source } => {
+            terminal_semantics::fixed_array_length(analyses.types(), machine, operation)
+                .map_err(CodecError::MalformedStructuralFoundation)?;
+            let owner = terminal_semantics::structural_argument_source(machine, source.place, 0)
+                .ok_or(CodecError::MalformedStructuralFoundation(
+                    "fixed-array length has no source declaration",
+                ))?;
+            if !terminal_semantics::reference_source_projection_accessible(
+                module.types.structural_types.iter(),
+                owner.structural_type,
+                owner.multiplicity,
+                owner.access,
+                &source.path,
+                source.access,
+            ) {
+                return malformed("fixed-array length source does not permit the requested read");
+            }
         }
         OperationKind::ElementViewLength { .. } => {
             storage_foundations::validate_element_view_length(module, machine, operation)?

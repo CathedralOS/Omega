@@ -276,6 +276,7 @@ pub struct BoundaryTraitSettlement {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeSelectedSupply {
+    FixedActivation(target_vocabulary::FixedActivationBinding),
     ProviderPlan(NativeSelectedProviderPlanDigest),
     NativeBinding([u8; 32]),
 }
@@ -400,12 +401,12 @@ pub enum PhysicalRelocationDisposition {
 pub struct NormalizedForeignCallRelocation {
     locator_identity: [u8; 32],
     boundary_plan_identity: [u8; 32],
-    object_symbol: object_file::ObjectSymbolHandle,
-    origin: object_file::RelocationOrigin,
+    object_symbol: native_object::ObjectSymbolHandle,
+    origin: native_object::RelocationOrigin,
     offset: usize,
     byte_width: usize,
     addend: i64,
-    kind: object_file::RelocationKind,
+    kind: native_object::RelocationKind,
     callbacks: Vec<NormalizedForeignCallbackRelocations>,
     final_image_symbol_identity: [u8; 32],
 }
@@ -425,12 +426,12 @@ pub enum NormalizedForeignCallbackRelocations {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NormalizedForeignCallbackRelocation {
-    object_symbol: object_file::ObjectSymbolHandle,
-    origin: object_file::RelocationOrigin,
+    object_symbol: native_object::ObjectSymbolHandle,
+    origin: native_object::RelocationOrigin,
     offset: usize,
     byte_width: usize,
     addend: i64,
-    kind: object_file::RelocationKind,
+    kind: native_object::RelocationKind,
 }
 
 macro_rules! copied_accessors {
@@ -445,12 +446,12 @@ macro_rules! copied_accessors {
 
 impl NormalizedForeignCallbackRelocation {
     copied_accessors! {
-        object_symbol: object_file::ObjectSymbolHandle,
-        origin: object_file::RelocationOrigin,
+        object_symbol: native_object::ObjectSymbolHandle,
+        origin: native_object::RelocationOrigin,
         offset: usize,
         byte_width: usize,
         addend: i64,
-        kind: object_file::RelocationKind,
+        kind: native_object::RelocationKind,
     }
 }
 
@@ -462,11 +463,11 @@ pub struct NormalizedForeignCallImportField {
     invocation_site: semantic_vocabulary::InvocationSite,
     boundary: BoundaryMachineId,
     ordinal: u32,
-    object_symbol: object_file::ObjectLocalSymbolId,
+    object_symbol: native_object::ObjectLocalSymbolId,
     offset: usize,
     byte_width: usize,
     addend: i64,
-    kind: object_file::RelocationKind,
+    kind: native_object::RelocationKind,
     final_image_symbol_identity: [u8; 32],
 }
 
@@ -495,7 +496,7 @@ impl NormalizedForeignCallImportField {
         self.ordinal
     }
 
-    pub const fn object_symbol(&self) -> object_file::ObjectLocalSymbolId {
+    pub const fn object_symbol(&self) -> native_object::ObjectLocalSymbolId {
         self.object_symbol
     }
 
@@ -511,7 +512,7 @@ impl NormalizedForeignCallImportField {
         self.addend
     }
 
-    pub const fn kind(&self) -> object_file::RelocationKind {
+    pub const fn kind(&self) -> native_object::RelocationKind {
         self.kind
     }
 
@@ -530,12 +531,12 @@ impl NormalizedForeignCallRelocation {
     }
 
     copied_accessors! {
-        object_symbol: object_file::ObjectSymbolHandle,
-        origin: object_file::RelocationOrigin,
+        object_symbol: native_object::ObjectSymbolHandle,
+        origin: native_object::RelocationOrigin,
         offset: usize,
         byte_width: usize,
         addend: i64,
-        kind: object_file::RelocationKind,
+        kind: native_object::RelocationKind,
     }
 
     pub fn callbacks(&self) -> &[NormalizedForeignCallbackRelocations] {
@@ -848,12 +849,12 @@ pub(crate) fn sole_terminal_operation(
 pub(crate) fn normalized_foreign_call_relocation(
     locator_identity: [u8; 32],
     boundary_plan_identity: [u8; 32],
-    object_symbol: object_file::ObjectSymbolHandle,
-    origin: object_file::RelocationOrigin,
+    object_symbol: native_object::ObjectSymbolHandle,
+    origin: native_object::RelocationOrigin,
     offset: usize,
     byte_width: usize,
     addend: i64,
-    kind: object_file::RelocationKind,
+    kind: native_object::RelocationKind,
     callbacks: Vec<NormalizedForeignCallbackRelocations>,
     final_image_symbol_identity: [u8; 32],
 ) -> NormalizedForeignCallRelocation {
@@ -879,11 +880,11 @@ pub(crate) fn normalized_foreign_call_import_field(
     invocation_site: semantic_vocabulary::InvocationSite,
     boundary: BoundaryMachineId,
     ordinal: u32,
-    object_symbol: object_file::ObjectLocalSymbolId,
+    object_symbol: native_object::ObjectLocalSymbolId,
     offset: usize,
     byte_width: usize,
     addend: i64,
-    kind: object_file::RelocationKind,
+    kind: native_object::RelocationKind,
     final_image_symbol_identity: [u8; 32],
 ) -> NormalizedForeignCallImportField {
     NormalizedForeignCallImportField {
@@ -903,12 +904,12 @@ pub(crate) fn normalized_foreign_call_import_field(
 }
 
 fn normalized_foreign_callback_relocation(
-    object_symbol: object_file::ObjectSymbolHandle,
-    origin: object_file::RelocationOrigin,
+    object_symbol: native_object::ObjectSymbolHandle,
+    origin: native_object::RelocationOrigin,
     offset: usize,
     byte_width: usize,
     addend: i64,
-    kind: object_file::RelocationKind,
+    kind: native_object::RelocationKind,
 ) -> NormalizedForeignCallbackRelocation {
     NormalizedForeignCallbackRelocation {
         object_symbol,

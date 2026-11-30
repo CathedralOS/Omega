@@ -38,14 +38,38 @@ impl std::fmt::Display for WriteFrameError {
 pub fn inferred_write_frames(
     module: &terminal_psi::TerminalModule,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
-    derive_write_frames(module, &|_| Ok(()))
+    derive_write_frames(module, &|_| true, &|_| Ok(()))
+}
+
+/// Borrowed storage and native addresses need write frames at executable
+/// calls. A contract applying a selected operation also needs a frame: the
+/// receiver checks that the operation writes nothing, even for scalar inputs.
+pub fn inferred_published_write_frames(
+    module: &terminal_psi::TerminalModule,
+    selected_operations: impl Iterator<Item = MachineId>,
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    let mut operations: Vec<_> = selected_operations.collect();
+    operations.sort_unstable();
+    operations.dedup();
+    let tracks_native_addresses = crate::storage::native_borrows::tracks_native_addresses(module);
+    derive_write_frames(
+        module,
+        &|machine| {
+            !machine.structural_parameters.is_empty()
+                || (tracks_native_addresses && !machine.parameters.is_empty())
+                || operations.binary_search(&machine.id).is_ok()
+        },
+        &|_| Ok(()),
+    )
 }
 
 fn derive_write_frames(
     module: &terminal_psi::TerminalModule,
+    include: &(dyn Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
     unreadable: &dyn Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
     let mut frames = IdTable::default();
+    let mut any_included = false;
     for machine in &module.machines {
         if frames.push(None) != machine.id {
             return Err(WriteFrameError::at(
@@ -53,6 +77,10 @@ fn derive_write_frames(
                 "write-frame machines are not at their declared positions",
             ));
         }
+        any_included |= include(machine);
+    }
+    if !any_included {
+        return Ok(frames);
     }
     let mut graph = Vec::new();
     for row in write_frame_rows(module) {
@@ -67,17 +95,260 @@ fn derive_write_frames(
             }
         }
     }
-    let mut analysis =
-        DescriptorAnalysis::with_borrowed_storage_slots(&module.types.structural_types, &graph);
-    for body in &graph {
+    if worker_budget::current_workers() <= 1 || graph.len() < 2 {
+        let mut analysis =
+            DescriptorAnalysis::with_borrowed_storage_slots(&module.types.structural_types, &graph);
+        for body in &graph {
+            let machine = frame_owner(module, body.id)?;
+            if !include(machine) {
+                continue;
+            }
+            let frame = machine_write_frame(machine, &mut analysis)
+                .map_err(|detail| WriteFrameError::at(machine.id, detail))?;
+            *frames.get_mut(machine.id).ok_or_else(|| {
+                WriteFrameError::at(machine.id, "write-frame owner disappeared")
+            })? = frame;
+            analysis.release_storage_snapshots();
+        }
+        return Ok(frames);
+    }
+
+    // Partition acyclic machines into callee-first waves so each wave's
+    // write frames run in parallel while borrowing completed callee summaries
+    // from earlier waves. Cyclic machines (and their callers) finish in the
+    // sequential tail with the same precomputed callee summaries.
+    let mut slot_by_id = vec![None; module.machines.len() + 1];
+    for (slot, body) in graph.iter().enumerate() {
+        let index = body.id.get() as usize;
+        if let Some(entry) = slot_by_id.get_mut(index) {
+            *entry = Some(slot);
+        }
+    }
+    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); graph.len()];
+    for (slot, body) in graph.iter().enumerate() {
+        let row_callees = &mut callees[slot];
+        let mut add_callee = |target: MachineId| {
+            if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize)
+                && callee_slot != slot
+            {
+                row_callees.push(callee_slot);
+            }
+        };
+        for (_, call) in body.known_invocations() {
+            match &call.target {
+                DescriptorInvocationTarget::Machine(id) => add_callee(*id),
+                DescriptorInvocationTarget::Public {
+                    effects_machine,
+                    realizations,
+                    ..
+                } => {
+                    effects_machine
+                        .iter()
+                        .chain(realizations)
+                        .copied()
+                        .for_each(&mut add_callee);
+                }
+                DescriptorInvocationTarget::Provider { .. }
+                | DescriptorInvocationTarget::PrepareWorker { .. } => {}
+            }
+        }
+        row_callees.sort_unstable();
+        row_callees.dedup();
+    }
+
+    let mut needed = vec![false; graph.len()];
+    let mut worklist = Vec::new();
+    for (slot, body) in graph.iter().enumerate() {
         let machine = frame_owner(module, body.id)?;
-        let frame = machine_write_frame(machine, &mut analysis)
-            .map_err(|detail| WriteFrameError::at(machine.id, detail))?;
-        *frames
-            .get_mut(machine.id)
-            .ok_or_else(|| WriteFrameError::at(machine.id, "write-frame owner disappeared"))? =
-            frame;
-        analysis.release_storage_snapshots();
+        if include(machine) {
+            needed[slot] = true;
+            worklist.push(slot);
+        }
+    }
+    while let Some(slot) = worklist.pop() {
+        for &callee_slot in &callees[slot] {
+            if !needed[callee_slot] {
+                needed[callee_slot] = true;
+                worklist.push(callee_slot);
+            }
+        }
+    }
+
+    // Condense the needed call graph into Tarjan SCCs and partition SCCs into
+    // callee-first waves so every independent SCC (including callers above a
+    // cycle) runs in parallel while borrowing completed callee summaries from
+    // earlier waves.
+    let n = graph.len();
+    let mut index_of = vec![u32::MAX; n];
+    let mut lowlink = vec![0u32; n];
+    let mut on_stack = vec![false; n];
+    let mut tarjan_stack = Vec::new();
+    let mut call_stack: Vec<(usize, usize)> = Vec::new();
+    let mut scc_of = vec![usize::MAX; n];
+    let mut sccs: Vec<Vec<usize>> = Vec::new();
+    let mut next_index = 0u32;
+    for start in 0..n {
+        if !needed[start] || index_of[start] != u32::MAX {
+            continue;
+        }
+        index_of[start] = next_index;
+        lowlink[start] = next_index;
+        next_index += 1;
+        tarjan_stack.push(start);
+        on_stack[start] = true;
+        call_stack.push((start, 0));
+        while let Some((v, edge_pos)) = call_stack.last_mut() {
+            let v = *v;
+            if *edge_pos < callees[v].len() {
+                let w = callees[v][*edge_pos];
+                *edge_pos += 1;
+                if !needed[w] {
+                    continue;
+                }
+                if index_of[w] == u32::MAX {
+                    index_of[w] = next_index;
+                    lowlink[w] = next_index;
+                    next_index += 1;
+                    tarjan_stack.push(w);
+                    on_stack[w] = true;
+                    call_stack.push((w, 0));
+                } else if on_stack[w] {
+                    lowlink[v] = lowlink[v].min(index_of[w]);
+                }
+            } else {
+                call_stack.pop();
+                if let Some(&(parent, _)) = call_stack.last() {
+                    lowlink[parent] = lowlink[parent].min(lowlink[v]);
+                }
+                if lowlink[v] == index_of[v] {
+                    let scc_id = sccs.len();
+                    let mut members = Vec::new();
+                    while let Some(member) = tarjan_stack.pop() {
+                        on_stack[member] = false;
+                        scc_of[member] = scc_id;
+                        members.push(member);
+                        if member == v {
+                            break;
+                        }
+                    }
+                    members.sort_unstable();
+                    sccs.push(members);
+                }
+            }
+        }
+    }
+
+    let scc_count = sccs.len();
+    let mut scc_callers: Vec<Vec<usize>> = vec![Vec::new(); scc_count];
+    let mut remaining_callees = vec![0usize; scc_count];
+    for (scc_id, members) in sccs.iter().enumerate() {
+        let mut deps = Vec::new();
+        for &slot in members {
+            for &callee_slot in &callees[slot] {
+                if needed[callee_slot] {
+                    let dep_scc = scc_of[callee_slot];
+                    if dep_scc != scc_id {
+                        deps.push(dep_scc);
+                    }
+                }
+            }
+        }
+        deps.sort_unstable();
+        deps.dedup();
+        remaining_callees[scc_id] = deps.len();
+        for dep_scc in deps {
+            scc_callers[dep_scc].push(scc_id);
+        }
+    }
+
+    let mut frontier: Vec<usize> = (0..scc_count)
+        .filter(|&scc_id| remaining_callees[scc_id] == 0)
+        .collect();
+    let mut waves: Vec<Vec<usize>> = Vec::new();
+    while !frontier.is_empty() {
+        let mut next = Vec::new();
+        for &scc_id in &frontier {
+            for &caller_scc in &scc_callers[scc_id] {
+                remaining_callees[caller_scc] -= 1;
+                if remaining_callees[caller_scc] == 0 {
+                    next.push(caller_scc);
+                }
+            }
+        }
+        waves.push(frontier);
+        frontier = next;
+    }
+
+    let type_index = crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let mut completed = vec![None; module.machines.len() + 1];
+    for wave in waves {
+        use rayon::prelude::*;
+        let eval_scc = |analysis: &mut DescriptorAnalysis<'_>, scc_id: usize| {
+            let members = &sccs[scc_id];
+            let mut out = Vec::with_capacity(members.len());
+            for &slot in members {
+                let body = &graph[slot];
+                let machine = frame_owner(module, body.id)?;
+                let want_frame = include(machine);
+                let frame = if want_frame {
+                    Some(
+                        machine_write_frame(machine, analysis)
+                            .map_err(|detail| WriteFrameError::at(machine.id, detail))?,
+                    )
+                } else {
+                    analysis
+                        .prepare_write_frame_only(machine.id)
+                        .map_err(|detail| WriteFrameError::at(machine.id, detail))?;
+                    None
+                };
+                let summary = analysis.summary_for(machine.id);
+                analysis.release_storage_snapshots();
+                out.push((machine.id, frame, summary));
+            }
+            Ok::<_, WriteFrameError>(out)
+        };
+        let results: Vec<_> = if wave.len() >= 2 {
+            wave.into_par_iter()
+                .with_max_len(1)
+                .map_init(
+                    || {
+                        DescriptorAnalysis::with_borrowed_storage_slots_precomputed(
+                            &module.types.structural_types,
+                            &type_index,
+                            &graph,
+                            &completed,
+                        )
+                    },
+                    |analysis, scc_id| eval_scc(analysis, scc_id),
+                )
+                .collect()
+        } else {
+            let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots_precomputed(
+                &module.types.structural_types,
+                &type_index,
+                &graph,
+                &completed,
+            );
+            wave.into_iter()
+                .map(|scc_id| eval_scc(&mut analysis, scc_id))
+                .collect()
+        };
+        for scc_results in results {
+            for (id, frame, summary) in scc_results? {
+                if let Some(frame) = frame {
+                    *frames.get_mut(id).ok_or_else(|| {
+                        WriteFrameError::at(id, "write-frame owner disappeared")
+                    })? = frame;
+                }
+                if let Some(summary) = summary
+                    && let Some(slot) = completed.get_mut(id.get() as usize)
+                {
+                    *slot = Some(summary);
+                }
+            }
+        }
     }
     Ok(frames)
 }
@@ -104,7 +375,16 @@ fn write_frame_rows(
             &zeroed,
         )
     };
-    let mut rows: Vec<_> = roster.iter().map(|body| adapt(body, None)).collect();
+    let mut rows: Vec<_> = if worker_budget::current_workers() > 1 && roster.len() >= 2 {
+        use rayon::prelude::*;
+        roster
+            .par_iter()
+            .with_min_len(8)
+            .map(|body| adapt(body, None))
+            .collect()
+    } else {
+        roster.iter().map(|body| adapt(body, None)).collect()
+    };
     // The closure also refuses a known callee absent from the module. The
     // caller can publish an effects body or multiple possible realizations.
     let mut missing = None;
@@ -127,7 +407,8 @@ fn write_frame_rows(
                         .chain(realizations)
                         .for_each(&mut check_target);
                 }
-                DescriptorInvocationTarget::Provider { .. } => {}
+                DescriptorInvocationTarget::Provider { .. }
+                | DescriptorInvocationTarget::PrepareWorker { .. } => {}
             }
         }
     }
@@ -160,10 +441,19 @@ fn write_frame_rows(
             Err(error) => failures.push(Err(error)),
         }
     }
-    let replacements: Vec<_> = callers
-        .into_iter()
-        .map(|(index, body)| (index, adapt(body, Some(&initial))))
-        .collect();
+    let replacements: Vec<_> = if worker_budget::current_workers() > 1 && callers.len() >= 2 {
+        use rayon::prelude::*;
+        callers
+            .into_par_iter()
+            .with_min_len(4)
+            .map(|(index, body)| (index, adapt(body, Some(&initial))))
+            .collect()
+    } else {
+        callers
+            .into_iter()
+            .map(|(index, body)| (index, adapt(body, Some(&initial))))
+            .collect()
+    };
     let mut rows: Vec<_> = initial.into_iter().map(Ok).chain(failures).collect();
     for (index, replacement) in replacements {
         rows[index] = replacement;
@@ -261,22 +551,26 @@ pub fn validate_write_frames(module: &terminal_psi::TerminalModule) -> Result<()
     {
         return Ok(());
     }
-    let inferred = derive_write_frames(module, &|error| {
-        let machine = error.machine();
-        if frame_owner(module, machine)?
-            .contract
-            .published_writes
-            .is_some()
-        {
-            return Err(WriteFrameError::at(
-                machine,
-                error.detail().unwrap_or(
-                    "cannot read the storage used by a body with a published write frame",
-                ),
-            ));
-        }
-        Ok(())
-    })?;
+    let inferred = derive_write_frames(
+        module,
+        &|machine| machine.contract.published_writes.is_some(),
+        &|error| {
+            let machine = error.machine();
+            if frame_owner(module, machine)?
+                .contract
+                .published_writes
+                .is_some()
+            {
+                return Err(WriteFrameError::at(
+                    machine,
+                    error.detail().unwrap_or(
+                        "cannot read the storage used by a body with a published write frame",
+                    ),
+                ));
+            }
+            Ok(())
+        },
+    )?;
     for machine in &module.machines {
         let Some(published) = &machine.contract.published_writes else {
             continue;

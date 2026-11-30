@@ -1,0 +1,527 @@
+//! Views of a fixed array (`wiki/spec/language/expressions.md#views-of-a-fixed-array`):
+//!
+//! - Full-range views (`@array[..]` and `@mutable array[..]`) cover all `N`
+//!   elements without copy or allocation and establish `view.length == N` for
+//!   concrete and symbolic `const N` extents across calls, locals, fields,
+//!   assignments, state transfers, and returns.
+//! - Implicit fixed-array borrows (`@array`, `@mutable array`, or an existing
+//!   `@[T; N]` / `@mutable [T; N]` reference) do not coerce to a slice at any
+//!   receiving position and diagnose `@array[..]` or `@mutable array[..]`.
+//! - Generic inference sees the written view type: `length(@bytes[..])` infers
+//!   `T = u8` for `machine length<T>(items: @[T]) -> u64`.
+
+#[path = "support/observations.rs"]
+mod observations;
+use observations::project;
+
+use platform_custody::temporary_directory::TemporaryDirectory;
+
+const BUILD: &str = "use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: \"array_element_views\" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
+";
+
+fn stage(name: &str, main: &str) -> TemporaryDirectory {
+    project::stage(name, &[("build.omg", BUILD), ("main.omg", main)])
+}
+
+/// Full-range shared and mutable views establish exact length `N` across calls,
+/// locals, assignments, struct fields, state transfers, returns, and fields of
+/// structs, and writes through `@mutable array[..]` update only the target
+/// element of the backing array on both Psi and native execution.
+#[test]
+fn explicit_fixed_array_views_establish_length_and_write_backing_across_positions() {
+    let main = r#"
+data SharedHolder<'a> { view: @'a [u8]; }
+data MutHolder<'a> { view: @'a mutable [u8]; }
+data Packet { bytes: [u8; 38]; }
+
+machine require_38(buffer: @[u8]) -> u64
+requires buffer.length == 38
+{
+    (buffer[0] as u64) + (buffer[1] as u64) + (buffer[37] as u64)
+}
+
+machine set_second(buffer: @mutable [u8], value: u8)
+requires buffer.length == 38
+{
+    buffer[1] = value;
+}
+
+machine borrow_whole<'a>(bytes: @'a [u8; 38]) -> @'a [u8]
+ensures result.length == 38
+{
+    @bytes[..]
+}
+
+machine borrow_whole_mut<'a>(bytes: @'a mutable [u8; 38]) -> @'a mutable [u8]
+ensures result.length == 38
+{
+    @mutable bytes[..]
+}
+
+machine sum_words(words: @[u32]) -> u64
+requires words.length == 4
+{
+    (words[0] as u64) + (words[3] as u64)
+}
+
+machine set_word(words: @mutable [u32], value: u32)
+requires words.length == 4
+{
+    words[2] = value;
+}
+
+machine transfer_check(buffer: @[u8]) -> u64
+requires buffer.length == 38
+{
+    transition {
+        _ -> finish(buffer)
+    }
+    machine finish(view: @[u8]) -> u64
+    requires view.length == 38
+    {
+        view.length
+    }
+}
+
+public machine main() crashes Trap {
+    let mutable bytes: [u8; 38];
+    bytes[0] = 3u8;
+    bytes[1] = 4u8;
+    bytes[2] = 5u8;
+    bytes[37] = 9u8;
+
+    // Call argument + writeback to backing storage without disturbing neighbours.
+    set_second(@mutable bytes[..], 40u8);
+    let after_call: u64 = require_38(@bytes[..]);
+
+    // Local initializer and assignment.
+    let mutable local_view: @[u8] = @bytes[..];
+    let from_local: u64 = require_38(local_view);
+    local_view = @bytes[..];
+    let from_assigned: u64 = require_38(local_view);
+
+    // Struct field (shared and mutable).
+    let shared_holder: SharedHolder = SharedHolder { view: @bytes[..] };
+    let from_field: u64 = require_38(shared_holder.view);
+    let mut_holder: MutHolder = MutHolder { view: @mutable bytes[..] };
+    set_second(mut_holder.view, 42u8);
+
+    // Returned views from borrowed fixed-array parameters with exact length ensures.
+    let returned_mut: @mutable [u8] = borrow_whole_mut(@mutable bytes);
+    set_second(returned_mut, 44u8);
+    let returned_shared: @[u8] = borrow_whole(@bytes);
+    let from_return: u64 = require_38(returned_shared);
+
+    // Struct-field fixed array backing.
+    let mutable packet: Packet = Packet { .. };
+    packet.bytes[0] = 1u8;
+    packet.bytes[37] = 2u8;
+    set_second(@mutable packet.bytes[..], 7u8);
+    let from_packet: u64 = require_38(@packet.bytes[..]);
+
+    // State transfer.
+    let from_transfer: u64 = transfer_check(@bytes[..]);
+
+    // Local fixed-array reference backing (`@[u8; 38]` and `@mutable [u8; 38]`).
+    let mut_ref: @mutable [u8; 38] = @mutable bytes;
+    set_second(@mutable mut_ref[..], 46u8);
+    let shared_ref: @[u8; 38] = @bytes;
+    let from_ref: u64 = require_38(@shared_ref[..]);
+
+    // Non-byte fixed arrays `[u32; 4]`.
+    let mutable words: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
+    set_word(@mutable words[..], 99u32);
+    let word_sum: u64 = sum_words(@words[..]);
+
+    transition after_call == 52u64
+        && from_local == 52u64
+        && from_assigned == 52u64
+        && from_field == 52u64
+        && from_return == 56u64
+        && from_ref == 58u64
+        && bytes[0] == 3u8
+        && bytes[1] == 46u8
+        && bytes[2] == 5u8
+        && bytes[37] == 9u8
+        && from_packet == 10u64
+        && from_transfer == 38u64
+        && word_sum == 50u64
+        && words[2] == 99u32
+    {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    observations::assert_silent_return(|| stage("array-views-positions", main), &["build.omg"]);
+}
+
+/// Symbolic const-generic extents (`const N: u64`) establish `view.length == N`
+/// for both byte arrays and typed arrays, and reject out-of-bounds `view[N]`.
+#[test]
+fn const_generic_fixed_array_views_establish_symbolic_length_and_reject_oob() {
+    let positive = r#"
+machine require_n<const N: u64>(view: @[u8]) -> u64
+requires view.length == N
+ensures result == N
+{
+    view.length
+}
+
+machine touch_n<const N: u64>(view: @mutable [u8])
+requires view.length == N && N > 0
+{
+    view[0] = 11u8;
+}
+
+machine check_bytes<const N: u64>(bytes: @mutable [u8; N]) -> u64
+requires N > 0 && N < 1000
+{
+    touch_n::<N>(@mutable bytes[..]);
+    let view: @[u8] = @bytes[..];
+    require_n::<N>(view) + (view[0] as u64)
+}
+
+machine require_words_n<const N: u64>(view: @[u32]) -> u64
+requires view.length == N
+ensures result == N
+{
+    view.length
+}
+
+machine check_words<const N: u64>(words: @[u32; N]) -> u64
+requires N > 0 && N < 1000
+{
+    let view: @[u32] = @words[..];
+    require_words_n::<N>(view) + (view[0] as u64)
+}
+
+public machine main() crashes Trap {
+    let mutable bytes: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+    let b: u64 = check_bytes::<5>(@mutable bytes);
+    let words: [u32; 3] = [7u32, 8u32, 9u32];
+    let w: u64 = check_words::<3>(@words);
+    transition b == 16u64 && bytes[0] == 11u8 && bytes[1] == 2u8 && w == 10u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    observations::assert_silent_return(
+        || stage("array-views-const-generic", positive),
+        &["build.omg"],
+    );
+
+    // Negative twins: out-of-bounds `view[N]` on concrete and const-generic views,
+    // and subrange `bytes[..37]` against `requires buffer.length == 38`.
+    for (name, main, expected_error) in [
+        (
+            "concrete-oob",
+            "public machine main() { let mutable bytes: [u8; 38]; let view: @[u8] = @bytes[..]; let _x: u8 = view[38]; }",
+            "cannot prove",
+        ),
+        (
+            "short-subrange",
+            "machine require_38(buffer: @[u8]) -> u64 requires buffer.length == 38 { buffer.length }
+public machine main() {
+    let mutable bytes: [u8; 38];
+    _ = require_38(@bytes[..37]);
+}",
+            "cannot prove requires contract",
+        ),
+        (
+            "const-generic-oob-bytes",
+            "machine bad<const N: u64>(bytes: @[u8; N]) -> u8 {
+    let view: @[u8] = @bytes[..];
+    view[N]
+}
+public machine main() {
+    let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    _ = bad::<4>(@bytes);
+}",
+            "cannot prove",
+        ),
+        (
+            "const-generic-oob-words",
+            "machine bad<const N: u64>(words: @[u32; N]) -> u32 {
+    let view: @[u32] = @words[..];
+    view[N]
+}
+public machine main() {
+    let words: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    _ = bad::<4>(@words);
+}",
+            "cannot prove",
+        ),
+    ] {
+        let scratch = stage(name, main);
+        let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+        assert!(!output.status.success(), "{name}: {report}");
+        assert!(
+            report.contains(expected_error),
+            "{name}: expected `{expected_error}` in:\n{report}"
+        );
+    }
+}
+
+/// Zero-length fixed arrays form empty views with `view.length == 0`, reject
+/// element indexing, and cannot return a view of local storage.
+#[test]
+fn zero_length_fixed_array_view_is_empty_and_rejects_indexing_and_escape() {
+    let positive = r#"
+machine check_empty(view: @[u8]) -> u64
+requires view.length == 0
+{
+    view.length
+}
+public machine main() crashes Trap {
+    let empty: [u8; 0] = [];
+    let view: @[u8] = @empty[..];
+    transition check_empty(view) == 0u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    observations::assert_silent_return(
+        || stage("array-views-zero-length", positive),
+        &["build.omg"],
+    );
+
+    for (name, main, expected_error) in [
+        (
+            "zero-length-index",
+            "public machine main() { let empty: [u8; 0] = []; let view: @[u8] = @empty[..]; let _x: u8 = view[0]; }",
+            "cannot prove",
+        ),
+        (
+            "zero-length-local-escape",
+            "machine escape<'a>() -> @'a [u8] { let empty: [u8; 0] = []; @empty[..] }
+public machine main() { _ = escape(); }",
+            "borrows storage owned by the current invocation",
+        ),
+        (
+            "nonempty-local-escape",
+            "machine escape<'a>() -> @'a [u8] { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; @bytes[..] }
+public machine main() { _ = escape(); }",
+            "borrows storage owned by the current invocation",
+        ),
+    ] {
+        let scratch = stage(name, main);
+        let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+        assert!(!output.status.success(), "{name}: {report}");
+        assert!(
+            report.contains(expected_error),
+            "{name}: expected `{expected_error}` in:\n{report}"
+        );
+    }
+}
+
+/// Generic inference sees the written view type directly: `length(@bytes[..])`
+/// infers `T = u8` for `machine length<T>(items: @[T]) -> u64`, while bare
+/// `length(@bytes)` does not infer a slice element type from an array borrow.
+#[test]
+fn generic_slice_call_infers_element_type_from_explicit_array_view() {
+    let main = r#"
+machine length<T>(items: @[T]) -> u64 {
+    items.length
+}
+machine mut_length<T>(items: @mutable [T]) -> u64 {
+    items.length
+}
+public machine main() crashes Trap {
+    let mutable bytes: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    let words: [u32; 3] = [10u32, 20u32, 30u32];
+    let a: u64 = length(@bytes[..]);
+    let b: u64 = mut_length(@mutable bytes[..]);
+    let c: u64 = length(@words[..]);
+    transition a == 6u64 && b == 6u64 && c == 3u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    observations::assert_silent_return(|| stage("array-views-generic-infer", main), &["build.omg"]);
+
+    let negative = r#"
+machine length<T>(items: @[T]) -> u64 { items.length }
+public machine main() {
+    let bytes: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    _ = length(@bytes);
+}
+"#;
+    let scratch = stage("array-views-generic-no-coercion", negative);
+    let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+    assert!(!output.status.success(), "{report}");
+}
+
+/// Implicit fixed-array borrows are rejected at every receiving position
+/// (calls, locals, assignments, struct fields, returns, and state transfers)
+/// for both byte and non-byte arrays, pointing to `@array[..]` or
+/// `@mutable array[..]`.
+#[test]
+fn implicit_fixed_array_borrows_diagnose_explicit_range_at_every_position() {
+    let cases = [
+        (
+            "call-shared-bytes",
+            "machine take(items: @[u8]) -> u64 { items.length }
+public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = take(@bytes); }",
+            "@array[..]",
+        ),
+        (
+            "call-mutable-bytes",
+            "machine take(items: @mutable [u8]) -> u64 { items.length }
+public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = take(@mutable bytes); }",
+            "@mutable array[..]",
+        ),
+        (
+            "call-shared-words",
+            "machine take(items: @[u32]) -> u64 { items.length }
+public machine main() { let words: [u32; 4] = [1u32, 2u32, 3u32, 4u32]; _ = take(@words); }",
+            "@array[..]",
+        ),
+        (
+            "call-mutable-words",
+            "machine take(items: @mutable [u32]) -> u64 { items.length }
+public machine main() { let mutable words: [u32; 4] = [1u32, 2u32, 3u32, 4u32]; _ = take(@mutable words); }",
+            "@mutable array[..]",
+        ),
+        (
+            "call-owned-bytes",
+            "machine take(items: @[u8]) -> u64 { items.length }
+public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = take(bytes); }",
+            "@array[..]",
+        ),
+        (
+            "call-formal-array-ref",
+            "machine take(items: @[u32]) -> u64 { items.length }
+machine via(words: @[u32; 4]) -> u64 { take(words) }
+public machine main() { let words: [u32; 4] = [1u32, 2u32, 3u32, 4u32]; _ = via(@words); }",
+            "@array[..]",
+        ),
+        (
+            "local-shared-bytes",
+            "public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _view: @[u8] = @bytes; }",
+            "@array[..]",
+        ),
+        (
+            "local-mutable-bytes",
+            "public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _view: @mutable [u8] = @mutable bytes; }",
+            "@mutable array[..]",
+        ),
+        (
+            "local-shared-words",
+            "public machine main() { let words: [u32; 4] = [1u32, 2u32, 3u32, 4u32]; let _view: @[u32] = @words; }",
+            "@array[..]",
+        ),
+        (
+            "local-existing-ref",
+            "public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let arr: @[u8; 4] = @bytes; let _view: @[u8] = arr; }",
+            "@array[..]",
+        ),
+        (
+            "assign-shared-bytes",
+            "public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let mutable view: @[u8] = @bytes[..]; view = @bytes; }",
+            "@array[..]",
+        ),
+        (
+            "field-shared-bytes",
+            "data Holder<'a> { view: @'a [u8]; }
+public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _h: Holder = Holder { view: @bytes }; }",
+            "@array[..]",
+        ),
+        (
+            "field-mutable-bytes",
+            "data Holder<'a> { view: @'a mutable [u8]; }
+public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _h: Holder = Holder { view: @mutable bytes }; }",
+            "@mutable array[..]",
+        ),
+        (
+            "return-shared-bytes",
+            "machine bad<'a>(bytes: @'a [u8; 4]) -> @'a [u8] { bytes }
+public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = bad(@bytes); }",
+            "@array[..]",
+        ),
+        (
+            "return-mutable-bytes",
+            "machine bad<'a>(bytes: @'a mutable [u8; 4]) -> @'a mutable [u8] { @mutable bytes }
+public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = bad(@mutable bytes); }",
+            "@mutable array[..]",
+        ),
+        (
+            "state-transfer-mutable-bytes",
+            "public machine main() {
+    let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    transition { _ -> sink(@mutable bytes) }
+    machine sink(items: @mutable [u8]) {}
+}",
+            "@mutable array[..]",
+        ),
+    ];
+
+    for (name, main, expected_hint) in cases {
+        let scratch = stage(name, main);
+        let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+        assert!(!output.status.success(), "{name}: {report}");
+        assert!(
+            report.contains(expected_hint),
+            "{name}: expected `{expected_hint}` in:\n{report}"
+        );
+    }
+}
+
+/// Access discipline: bare `bytes[..]` cannot form a mutable view, and a
+/// mutable view cannot be formed through a shared ancestor.
+#[test]
+fn fixed_array_view_access_discipline_rejects_mutable_upgrades() {
+    for (name, main, expected_error) in [
+        (
+            "bare-range-to-mut-param",
+            "machine take(items: @mutable [u8]) {}
+public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(bytes[..]); }",
+            "lends only immutable access",
+        ),
+        (
+            "bare-range-to-mut-local",
+            "public machine main() { let mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let _view: @mutable [u8] = bytes[..]; }",
+            "lends only immutable access",
+        ),
+        (
+            "mut-view-under-shared-formal",
+            "machine take(items: @mutable [u8]) {}
+machine bad(bytes: @[u8; 4]) { take(@mutable bytes[..]); }
+public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; bad(@bytes); }",
+            "mutable array view without exclusive backing access",
+        ),
+        (
+            "mut-view-under-immutable-local",
+            "machine take(items: @mutable [u8]) {}
+public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(@mutable bytes[..]); }",
+            "mutable array view without exclusive backing access",
+        ),
+    ] {
+        let scratch = stage(name, main);
+        let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+        assert!(!output.status.success(), "{name}: {report}");
+        assert!(
+            report.contains(expected_error),
+            "{name}: expected `{expected_error}` in:\n{report}"
+        );
+    }
+}

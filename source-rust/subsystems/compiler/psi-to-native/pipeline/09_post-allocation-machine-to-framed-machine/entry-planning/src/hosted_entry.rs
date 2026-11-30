@@ -75,6 +75,9 @@ pub fn plan_hosted_entry(
                 },
             ));
         }
+        HostedEntryMode::Receiver if target == NativeTarget::windows_arm64() => {
+            plan_windows_aarch64(storage, &mut operations, &mut imports)?
+        }
         _ if target.architecture == Architecture::Aarch64 => {
             plan_aarch64(target, storage, &mut operations)?
         }
@@ -326,45 +329,151 @@ fn plan_linux(storage: &[ReceiverStorage], ops: &mut Vec<Operation>) -> Result<(
     Ok(())
 }
 
+fn plan_windows_aarch64(
+    storage: &[ReceiverStorage],
+    ops: &mut Vec<Operation>,
+    imports: &mut Vec<target::NormalizedForeignLocator>,
+) -> Result<(), &'static str> {
+    imports.extend(machine_code::hosted_entry::windows_receiver_import_locators(
+        NativeTarget::windows_arm64(),
+    )?);
+    ops.push(Operation::A64Fixed(A64Template::SaveLoaderFrame));
+    ops.push(Operation::A64Address {
+        register: 9,
+        destination: EntrySymbol::Scratch,
+    });
+    ops.push(Operation::A64Fixed(A64Template::WindowsSaveLoaderStack));
+    ops.push(Operation::A64Fixed(
+        A64Template::WindowsEnvironmentArguments,
+    ));
+    ops.push(Operation::Call(EntrySymbol::Import(0)));
+    ops.push(Operation::A64Fixed(A64Template::WindowsCheckBool));
+    ops.push(Operation::Failure(FailureCondition::Zero));
+    ops.push(Operation::A64Fixed(
+        A64Template::WindowsCheckEnvironmentExtent,
+    ));
+    ops.push(Operation::Failure(FailureCondition::AboveOrEqual));
+    ops.push(Operation::A64Fixed(A64Template::WindowsOpenFileArguments));
+    ops.push(Operation::Call(EntrySymbol::Import(1)));
+    ops.push(Operation::A64Fixed(A64Template::WindowsCheckFileHandle));
+    ops.push(Operation::Failure(FailureCondition::Zero));
+    ops.push(Operation::A64Address {
+        register: 9,
+        destination: EntrySymbol::Scratch,
+    });
+    ops.push(Operation::A64Fixed(A64Template::WindowsStoreHandle));
+    ops.push(Operation::A64Address {
+        register: 10,
+        destination: EntrySymbol::StackTop,
+    });
+    ops.push(Operation::A64Fixed(A64Template::SwitchStack));
+    for (index, row) in storage.iter().enumerate() {
+        ops.push(Operation::A64Initialize {
+            destination: EntrySymbol::PrivateRam(index),
+            contents: row.contents.clone(),
+        });
+    }
+    for (register, index) in runtime_order(storage, 8)?.into_iter().enumerate() {
+        ops.push(Operation::A64Address {
+            register: register as u8,
+            destination: EntrySymbol::PrivateRam(index),
+        });
+    }
+    ops.push(Operation::Call(EntrySymbol::Body));
+    ops.push(Operation::A64Address {
+        register: 9,
+        destination: EntrySymbol::Scratch,
+    });
+    ops.push(Operation::A64Fixed(
+        A64Template::WindowsRestoreObserverStack,
+    ));
+    for (index, row) in storage.iter().enumerate() {
+        ops.push(Operation::A64Initialize {
+            destination: EntrySymbol::ObservationHeader(index),
+            contents: row.observation_header.clone(),
+        });
+        for (destination, length) in [
+            (
+                EntrySymbol::ObservationHeader(index),
+                row.observation_header.len(),
+            ),
+            (EntrySymbol::PrivateRam(index), row.contents.len()),
+        ] {
+            let value = u32::try_from(length).map_err(|_| "hosted observation exceeds u32")?;
+            ops.push(Operation::A64Address {
+                register: 9,
+                destination: EntrySymbol::Scratch,
+            });
+            ops.push(Operation::A64Fixed(A64Template::WindowsLoadHandle));
+            ops.push(Operation::A64Address {
+                register: 1,
+                destination,
+            });
+            ops.push(Operation::A64Count { register: 2, value });
+            ops.push(Operation::A64Fixed(A64Template::WindowsWriteArguments));
+            ops.push(Operation::Call(EntrySymbol::Import(2)));
+            ops.push(Operation::A64Fixed(A64Template::WindowsCheckBool));
+            ops.push(Operation::Failure(FailureCondition::Zero));
+            ops.push(Operation::A64Count {
+                register: 10,
+                value,
+            });
+            ops.push(Operation::A64Fixed(A64Template::WindowsCheckWritten));
+            ops.push(Operation::Failure(FailureCondition::NotEqual));
+        }
+    }
+    for index in [3, 4] {
+        ops.push(Operation::A64Address {
+            register: 9,
+            destination: EntrySymbol::Scratch,
+        });
+        ops.push(Operation::A64Fixed(A64Template::WindowsLoadHandle));
+        ops.push(Operation::Call(EntrySymbol::Import(index)));
+        ops.push(Operation::A64Fixed(A64Template::WindowsCheckBool));
+        ops.push(Operation::Failure(FailureCondition::Zero));
+    }
+    ops.push(Operation::A64Fixed(A64Template::WindowsObserverSuccess));
+    ops.push(Operation::FailureLabel);
+    ops.push(Operation::A64Fixed(A64Template::WindowsObserverFailure));
+    ops.push(Operation::A64Address {
+        register: 9,
+        destination: EntrySymbol::Scratch,
+    });
+    ops.push(Operation::A64Fixed(A64Template::WindowsRestoreAndReturn));
+    Ok(())
+}
+
 fn plan_windows(
     storage: &[ReceiverStorage],
     ops: &mut Vec<Operation>,
     imports: &mut Vec<target::NormalizedForeignLocator>,
 ) -> Result<(), &'static str> {
-    for name in [
-        "GetEnvironmentVariableA",
-        "CreateFileA",
-        "WriteFile",
-        "FlushFileBuffers",
-        "CloseHandle",
-    ] {
-        imports.push(
-            target::normalize_foreign_locator(
-                target::ForeignLocatorCandidate::PeByName {
-                    library: b"kernel32.dll".to_vec(),
-                    export: name.as_bytes().to_vec(),
-                },
-                target::TargetProfile::WindowsX64,
-            )
-            .map_err(|_| "private entry observer import is invalid")?,
-        );
-    }
+    imports.extend(
+        machine_code::hosted_entry::windows_receiver_import_locators(NativeTarget::windows_x64())?,
+    );
     reference(ops, X86Reference::StoreRsp, EntrySymbol::Scratch, 0);
     ops.push(Operation::X86Fixed(X86Template::AlignStack));
     ops.push(Operation::X86Fixed(X86Template::ObserverFrame));
     ops.push(Operation::X86Fixed(X86Template::EnvironmentArgument));
     ops.push(Operation::Call(EntrySymbol::Import(0)));
     ops.push(Operation::X86Fixed(X86Template::TestEax));
-    ops.push(Operation::X86Failure(FailureCondition::Zero));
+    ops.push(Operation::Failure(FailureCondition::Zero));
     ops.push(Operation::X86Fixed(X86Template::CheckEnvironmentExtent));
-    ops.push(Operation::X86Failure(FailureCondition::AboveOrEqual));
+    ops.push(Operation::Failure(FailureCondition::AboveOrEqual));
     ops.push(Operation::X86Fixed(X86Template::OpenFileArguments));
-    for (offset, value) in [(32, 3), (40, 0), (48, 0)] {
+    for (offset, value) in [
+        (
+            32,
+            machine_code::hosted_entry::WINDOWS_OBSERVATION_OPEN_EXISTING,
+        ),
+        (40, 0),
+        (48, 0),
+    ] {
         ops.push(Operation::X86StackConstant { offset, value });
     }
     ops.push(Operation::Call(EntrySymbol::Import(1)));
     ops.push(Operation::X86Fixed(X86Template::CheckFileHandle));
-    ops.push(Operation::X86Failure(FailureCondition::Zero));
+    ops.push(Operation::Failure(FailureCondition::Zero));
     reference(ops, X86Reference::StoreRax, EntrySymbol::Scratch, 8);
     reference(
         ops,
@@ -418,19 +527,19 @@ fn plan_windows(
             ops.push(Operation::X86Fixed(X86Template::WriteArguments));
             ops.push(Operation::Call(EntrySymbol::Import(2)));
             ops.push(Operation::X86Fixed(X86Template::TestEax));
-            ops.push(Operation::X86Failure(FailureCondition::Zero));
+            ops.push(Operation::Failure(FailureCondition::Zero));
             ops.push(Operation::X86CompareLength {
                 bytes,
                 windows: true,
             });
-            ops.push(Operation::X86Failure(FailureCondition::NotEqual));
+            ops.push(Operation::Failure(FailureCondition::NotEqual));
         }
     }
     for index in [3, 4] {
         reference(ops, X86Reference::LoadRcx, EntrySymbol::Scratch, 8);
         ops.push(Operation::Call(EntrySymbol::Import(index)));
         ops.push(Operation::X86Fixed(X86Template::TestEax));
-        ops.push(Operation::X86Failure(FailureCondition::Zero));
+        ops.push(Operation::Failure(FailureCondition::Zero));
     }
     ops.push(Operation::X86Fixed(X86Template::ObserverSuccess));
     ops.push(Operation::FailureLabel);
@@ -483,7 +592,7 @@ fn operation_effects(architecture: Architecture, operations: &[Operation]) -> St
                     writes.extend([R::X86Rax, R::X86Rcx, R::X86R11]);
                 }
             }
-            Operation::X86Failure(_) => used.push(S::Flags),
+            Operation::Failure(_) => used.push(S::Flags),
             Operation::X86Initialize { .. } | Operation::FailureLabel => {}
             Operation::A64Address { register, .. } => {
                 reads.push(R::Aarch64X(*register));
@@ -671,6 +780,172 @@ fn a64_template_effects(
         ReturnZero => {
             writes.push(x(0));
             reads.push(x(30));
+        }
+        WindowsSaveLoaderStack => {
+            reads.extend([x(9), x(10)]);
+            writes.push(x(10));
+            used.push(S::StackPointer);
+            clobbered.push(S::StackPointer);
+        }
+        WindowsEnvironmentArguments => {
+            reads.push(x(10));
+            writes.extend([x(0), x(1), x(2), x(10)]);
+            used.push(S::StackPointer);
+        }
+        WindowsCheckBool | WindowsCheckEnvironmentExtent | WindowsCheckFileHandle => {
+            reads.push(x(0));
+            clobbered.push(S::Flags);
+        }
+        WindowsOpenFileArguments => {
+            writes.extend([x(0), x(1), x(2), x(3), x(4), x(5), x(6)]);
+            used.push(S::StackPointer);
+        }
+        WindowsStoreHandle => {
+            reads.extend([x(0), x(9)]);
+        }
+        WindowsRestoreObserverStack => {
+            reads.extend([x(9), x(10)]);
+            writes.push(x(10));
+            clobbered.push(S::StackPointer);
+        }
+        WindowsLoadHandle => {
+            reads.push(x(9));
+            writes.push(x(0));
+        }
+        WindowsWriteArguments => {
+            writes.extend([x(3), x(4)]);
+            used.push(S::StackPointer);
+        }
+        WindowsCheckWritten => {
+            reads.extend([x(9), x(10)]);
+            writes.push(x(9));
+            used.push(S::StackPointer);
+            clobbered.push(S::Flags);
+        }
+        WindowsObserverSuccess | WindowsObserverFailure => {
+            writes.push(x(0));
+        }
+        WindowsRestoreAndReturn => {
+            reads.extend([x(9), x(10), x(30)]);
+            writes.extend([x(10), x(29), x(30)]);
+            used.push(S::StackPointer);
+            clobbered.push(S::StackPointer);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn storage_row(runtime_position: u32, contents: &[u8], header: &[u8]) -> ReceiverStorage {
+        ReceiverStorage {
+            contents: contents.to_vec(),
+            observation_header: header.to_vec(),
+            runtime_position,
+        }
+    }
+
+    #[test]
+    fn windows_arm64_receiver_uses_windows_imports_and_preserves_teb_and_callee_saved_registers() {
+        let storage = [
+            storage_row(1, &[0x29, 0, 0, 0, 0x03, 0, 0, 0], b"HDR-1"),
+            storage_row(0, &[0x07, 0x0b, 0x0d, 0x11], b"HDR-0"),
+        ];
+        let plan = plan_hosted_entry(
+            NativeTarget::windows_arm64(),
+            HostedEntryMode::Receiver,
+            &storage,
+        )
+        .expect("windows_arm64 receiver plan");
+        assert_eq!(plan.call_overhead(), 0);
+        let expected_imports = machine_code::hosted_entry::windows_receiver_import_locators(
+            NativeTarget::windows_arm64(),
+        )
+        .expect("Windows ARM64 imports");
+        assert_eq!(plan.imports(), expected_imports.as_slice());
+
+        let effects = plan.effects();
+        assert!(
+            !effects
+                .registers_read()
+                .as_slice()
+                .contains(&R::Aarch64X(18))
+                && !effects.registers().as_slice().contains(&R::Aarch64X(18)),
+            "Windows ARM64 receiver must leave TEB register x18 untouched"
+        );
+        for register in 19..=28 {
+            assert!(
+                !effects
+                    .registers_read()
+                    .as_slice()
+                    .contains(&R::Aarch64X(register))
+                    && !effects
+                        .registers()
+                        .as_slice()
+                        .contains(&R::Aarch64X(register)),
+                "Windows ARM64 receiver must not clobber callee-saved x{register}"
+            );
+        }
+
+        // Eight parameters fit in AAPCS64 x0..x7; a ninth must be refused.
+        let eight = (0..8)
+            .map(|position| storage_row(position, &[position as u8], b"H"))
+            .collect::<Vec<_>>();
+        assert!(
+            plan_hosted_entry(
+                NativeTarget::windows_arm64(),
+                HostedEntryMode::Receiver,
+                &eight,
+            )
+            .is_ok()
+        );
+        let nine = (0..9)
+            .map(|position| storage_row(position, &[position as u8], b"H"))
+            .collect::<Vec<_>>();
+        assert!(
+            plan_hosted_entry(
+                NativeTarget::windows_arm64(),
+                HostedEntryMode::Receiver,
+                &nine,
+            )
+            .is_err()
+        );
+        // Duplicate or out-of-range runtime positions must be refused.
+        let duplicate = [storage_row(0, &[1], b"H"), storage_row(0, &[2], b"H")];
+        assert!(
+            plan_hosted_entry(
+                NativeTarget::windows_arm64(),
+                HostedEntryMode::Receiver,
+                &duplicate,
+            )
+            .is_err()
+        );
+        assert!(
+            plan_hosted_entry(
+                NativeTarget::windows_arm64(),
+                HostedEntryMode::Receiver,
+                &[]
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn windows_arm64_unit_entries_emit_no_imports_and_preserve_x18() {
+        for mode in [HostedEntryMode::LoaderStack, HostedEntryMode::OwnedStack] {
+            let plan = plan_hosted_entry(NativeTarget::windows_arm64(), mode, &[])
+                .expect("windows_arm64 unit entry plan");
+            assert!(plan.imports().is_empty(), "{mode:?}");
+            let effects = plan.effects();
+            assert!(
+                !effects
+                    .registers_read()
+                    .as_slice()
+                    .contains(&R::Aarch64X(18))
+                    && !effects.registers().as_slice().contains(&R::Aarch64X(18)),
+                "{mode:?}"
+            );
         }
     }
 }

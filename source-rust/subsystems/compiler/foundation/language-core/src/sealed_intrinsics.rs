@@ -33,12 +33,6 @@ pub enum SealedIntrinsic {
     EqualityEvidence,
     /// A bodyless machine supplied by a closed portable compiler catalog.
     CompilerPrimitive(CompilerPrimitive),
-    /// A member of core's `NativeFloats` realization of `FloatNativeOperations`.
-    NativeFloatOperation,
-    /// Core's `NativeFloats` map itself.
-    NativeFloatMap,
-    /// The private `FloatNativeOperations` trait `NativeFloats` realizes.
-    NativeFloatOperationsTrait,
     /// A public `Float`, `F32`, `F64` or integer-from-float conversion
     /// operation in core `float_operations.omg`.
     FloatOperationRequirement,
@@ -113,6 +107,9 @@ pub enum NativeBorrow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ActivationOperation {
     Park,
+    Prepare,
+    StepFixed,
+    Resume,
 }
 
 /// The checked packed-integer instructions. Each one is the contract of one
@@ -669,18 +666,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreNat,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NaturalRanking),
     ),
-    row(
-        "float_provider.omg",
-        "NativeFloats",
-        BundledFile::CoreFloatProvider,
-        SealedIntrinsic::NativeFloatMap,
-    ),
-    row(
-        "float_provider.omg",
-        "FloatNativeOperations",
-        BundledFile::CoreFloatProvider,
-        SealedIntrinsic::NativeFloatOperationsTrait,
-    ),
     member_row(
         "float_operations.omg",
         "Float",
@@ -918,12 +903,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
         ),
     ),
     SealedIntrinsicRow {
-        file: "float_provider.omg",
-        declaration: SealedDeclaration::MemberOf("NativeFloats"),
-        source: BundledFile::CoreFloatProvider,
-        intrinsic: SealedIntrinsic::NativeFloatOperation,
-    },
-    SealedIntrinsicRow {
         file: "static_interrupt.omg",
         declaration: SealedDeclaration::Exact("X86StaticInterruptScope::run"),
         source: BundledFile::CoreStaticInterrupt,
@@ -952,6 +931,24 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "park",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::Park),
+    ),
+    row(
+        "activation.omg",
+        "prepare",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::Prepare),
+    ),
+    row(
+        "activation.omg",
+        "step_fixed",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::StepFixed),
+    ),
+    row(
+        "activation.omg",
+        "resume",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::Resume),
     ),
     SealedIntrinsicRow {
         file: "task.omg",

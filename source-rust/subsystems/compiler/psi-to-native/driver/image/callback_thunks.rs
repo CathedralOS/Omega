@@ -140,7 +140,7 @@ impl LaidOutPrivateBody {
     pub(super) fn construct_object(self) -> Result<PrivateBodyObject, Vec<Diagnostic>> {
         let emitted = self.callable.construct_object()?;
         let object = image_emission::bind_private_function_entry(
-            object_file::PrivateEntryObject::from_layout(self.entry),
+            object_file::build_private_entry_object(self.entry),
             Arc::new(emitted.projection.into_object()),
         )
         .map_err(|error| realization_error("callback entry ABI", error))?;
@@ -155,7 +155,7 @@ impl LaidOutPrivateBody {
 impl<'contract> PreparedCallbackBodies<'contract> {
     pub fn from_roster(
         roster: super::plan_callables::PlannedProgramBodies<'contract>,
-    ) -> Result<(target_lowering::NativeBodyPlan, Self), Vec<Diagnostic>> {
+    ) -> Result<(target_lowering::TargetLoweringOutput, Self), Vec<Diagnostic>> {
         let (root, placement_count, planned) = roster.into_parts();
         let mut selected = vec![None; placement_count];
         let mut target_bodies = (0..placement_count).map(|_| None).collect::<Vec<_>>();
@@ -167,13 +167,13 @@ impl<'contract> PreparedCallbackBodies<'contract> {
             order.push(index);
         }
         let mut installed_plans = PreparedEntryPlans::new(placement_count);
-        let root_handlers = installed_plans.dependencies(&root, &selected)?;
+        let root_handlers = installed_plans.dependencies(&root.plan, &selected)?;
         let mut edges = vec![Vec::new(); placement_count];
         for &index in &order {
             let body = target_bodies[index]
                 .as_ref()
                 .expect("closed roster contains this target");
-            edges[index] = installed_plans.dependencies(&body.target, &selected)?;
+            edges[index] = installed_plans.dependencies(&body.target.plan, &selected)?;
         }
         let (before_root, after_root) =
             handler_order::handler_planning_order(&edges, &root_handlers, &order)
@@ -362,6 +362,7 @@ fn plan_physical_callback(
         settlement,
         prepared
             .target
+            .plan
             .semantic_facts()
             .admission
             .installed_interrupts(),
@@ -369,7 +370,7 @@ fn plan_physical_callback(
     let execution = installed_plan
         .as_ref()
         .map(|(_, execution)| execution.clone());
-    let requirements = prepare_installed_callbacks(&prepared.target, prepared_objects, None)?;
+    let requirements = prepare_installed_callbacks(&prepared.target.plan, prepared_objects, None)?;
     let callable =
         super::callable_objects::prepare_callable_physical(prepared, execution, requirements)?;
     let emitted = &callable

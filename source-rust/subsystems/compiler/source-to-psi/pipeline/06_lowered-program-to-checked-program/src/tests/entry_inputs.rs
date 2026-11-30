@@ -360,6 +360,56 @@ OTHER_BODY
 }
 
 #[test]
+fn a_private_writer_receives_the_extent_of_the_slice_each_caller_passes() {
+    let source = r"
+machine entry() {
+    let mutable backing: [u8; 16];
+    forward(@mutable backing[WINDOW]);
+}
+machine forward(bytes: @mutable [u8]) { write_back(bytes); }
+machine write_back(bytes: @mutable [u8]) { bytes[0] = 1u8; }
+";
+    for (window, nonempty) in [("..", true), ("1..1", false)] {
+        let result = judge_source_arrivals(
+            &source.replace("WINDOW", window),
+            &["forward", "write_back"],
+        );
+        match result {
+            RouteVerdict::Accepted(accepted) if nonempty => {
+                accepted.publish_invocation().unwrap();
+            }
+            RouteVerdict::Rejected { unproved, .. } if !nonempty => {
+                assert!(unproved.iter().any(|row| safety(&row.kind)), "{unproved:?}");
+            }
+            other => panic!("unexpected judgment for window {window}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_private_reader_receives_the_length_of_the_selected_record_field() {
+    let program = r#"
+data Holder<'a> { other: @'a [u8]; bytes: @'a [u8]; }
+machine entry() -> u8 {
+    let holder: Holder = Holder { other: "safe", bytes: "z" };
+    read(@holder)
+}
+machine read<'a>(holder: @Holder<'a>) -> u8 { holder.bytes[0] }
+"#;
+    let result = judge_source_arrivals(program, &["read"]);
+    let RouteVerdict::Accepted(accepted) = result else {
+        panic!("the record carries its field's nonempty view: {result:?}");
+    };
+    accepted.publish_invocation().unwrap();
+    let empty = program.replace(r#"bytes: "z""#, r#"bytes: """#);
+    let result = judge_source_arrivals(&empty, &["read"]);
+    let RouteVerdict::Rejected { unproved, .. } = result else {
+        panic!("the nonempty sibling cannot authorize this read: {result:?}");
+    };
+    assert!(unproved.iter().any(|row| safety(&row.kind)), "{unproved:?}");
+}
+
+#[test]
 fn private_arrival_retains_a_guard_on_the_computed_argument() {
     let source = r#"
 machine entry(bytes: @[u8], index: u64) -> u8 {
@@ -516,6 +566,7 @@ fn a_private_helper_that_returns_nothing_receives_its_inferred_input() {
             ExpressionKind::Call {
                 required_contract: None,
                 static_reach_binding: None,
+                forwarded_binders: Vec::new(),
                 static_reach_arguments: Vec::new(),
                 proof_arguments: Vec::new(),
                 callee: id::<MachineId>(2).into(),

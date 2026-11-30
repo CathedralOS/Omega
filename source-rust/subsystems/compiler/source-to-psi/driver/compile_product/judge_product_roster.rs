@@ -80,12 +80,27 @@ pub(super) fn prepare_roster(
             .flat_map(|supply| [supply.selection.subject, supply.selection.requirement])
     };
     selected.extend(claimed_declarations());
+    for exclusion in &pass.exclusions {
+        if let build_model::behavior_exclusions::AuthoredBehaviorExclusionKind::Service {
+            service_symbol,
+            ..
+        } = exclusion.kind
+        {
+            selected.push(service_symbol);
+        }
+    }
     // Opaque representations enter the source frontier when a value requires them.
 
     let source_admission = prepare_typed_source::SourceAdmission {
         invocation_sources: None,
         entry_applications: pass.roots.applications(),
         layout_scopes: &layout_scopes,
+        constant_providers: crate::compile_time_invocations::ConstantProviderInputs {
+            targets: build.realization_targets,
+            build: &pass.explicit_providers,
+            defaults: &pass.source_defaults,
+            native_bindings: &pass.native_supplies,
+        },
         layout_selection_authority: build.declaration_scope.clone(),
         representations: &pass.representations,
     };

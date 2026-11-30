@@ -210,6 +210,7 @@ pub fn derive_component_inventory(
                     | OperationKind::EstablishByteSequenceLiteral { .. }
                     | OperationKind::StorageAddress { .. }
                     | OperationKind::StorageAlignment { .. }
+                    | OperationKind::FixedArrayLength { .. }
                     | OperationKind::PrimitiveScalarRead { .. }
                     | OperationKind::AtomicFence { .. }
                     | OperationKind::AtomicAccess { .. }

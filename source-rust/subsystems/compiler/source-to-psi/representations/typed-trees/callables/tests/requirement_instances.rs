@@ -417,3 +417,132 @@ fn requirement_machine_operands_keep_callable_identity_across_entry_selection() 
             .unwrap()
     );
 }
+
+#[test]
+fn prepare_requirement_in_scope_keeps_polymorphic_lifetimes_and_refuses_explicit_bindings() {
+    let mut symbols = SymbolTableBuilder::default();
+    let trait_symbol = symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("Probe"));
+    let role_param = symbols.insert_root(SymbolKind::TypeParameter, SymbolNameRef::Static("Role"));
+    let template = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("value"));
+    let caller = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("caller"));
+    let u64_symbol = symbols.insert_root(SymbolKind::BuiltinType, SymbolNameRef::Static("u64"));
+    let mut program = TypedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    program.push_machine(Machine {
+        symbol: caller,
+        name: Identifier::generated("caller"),
+        lifetime_parameters: vec![Identifier::generated("outer")],
+        ..Default::default()
+    });
+    let u64_ref = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Named {
+            symbol: u64_symbol,
+            name: Identifier::generated("u64"),
+        });
+    let trait_type_parameters =
+        program
+            .data_type_parameters
+            .insert_many([crate::source_state::data::TypeParameter {
+                symbol: role_param,
+                name: Identifier::generated("Role"),
+                kind: data::TypeParameterKind::Type,
+                ..Default::default()
+            }]);
+    let mut declaration = crate::source_state::trait_definition::TraitDefinition {
+        symbol: trait_symbol,
+        name: Identifier::generated("Probe"),
+        is_boundary: true,
+        type_parameters: trait_type_parameters,
+        ..Default::default()
+    };
+    program.push_trait_machine_signature(
+        &mut declaration,
+        signature::StateSignature {
+            symbol: template,
+            name: Identifier::generated("value"),
+            lifetime_parameters: vec![Identifier::generated("call")],
+            return_type: u64_ref,
+            ..Default::default()
+        },
+    );
+    program.push_trait_definition(declaration);
+    let generic_args = program
+        .type_reference_table
+        .insert_type_reference_handles([u64_ref]);
+    let generic_trait = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Generic {
+            base_symbol: trait_symbol,
+            base_name: Identifier::generated("Probe"),
+            arguments: generic_args,
+            lifetime_arguments: Vec::new(),
+        });
+    let environment =
+        crate::source_state::trait_definition::AppliedTraitScope::from_type_reference(
+            &program,
+            generic_trait,
+            caller,
+        )
+        .expect("closed generic trait application resolves its scope")
+        .environment();
+
+    let polymorphic = program.expression_table.retain_static_machine_application(
+        template,
+        Identifier::generated("value"),
+        &[],
+    );
+    program
+        .expression_table
+        .static_machine_application_mut(polymorphic)
+        .lexical_owner = caller;
+    let closed = crate::static_operand_binding::prepare_requirement_in_scope(
+        &mut program,
+        &environment,
+        template,
+        polymorphic,
+        &[],
+    )
+    .expect("polymorphic requirement lifetimes stay on the closed header")
+    .expect("generic trait application produces a closed requirement instance");
+    let (_, signature) = program.trait_machine_signature(closed).unwrap();
+    assert_eq!(
+        signature.lifetime_parameters,
+        vec![Identifier::generated("call")]
+    );
+
+    let explicit = program.expression_table.retain_static_machine_application(
+        template,
+        Identifier::generated("value"),
+        &[],
+    );
+    program
+        .expression_table
+        .static_machine_application_mut(explicit)
+        .lexical_owner = caller;
+    program
+        .expression_table
+        .set_static_machine_application_lifetimes(
+            explicit,
+            template,
+            &[static_applications::StaticMachineLifetimeBinding {
+                parameter: Identifier::generated("call"),
+                argument: Identifier::generated("outer"),
+            }],
+        );
+    let error = crate::static_operand_binding::prepare_requirement_in_scope(
+        &mut program,
+        &environment,
+        template,
+        explicit,
+        &[],
+    )
+    .expect_err("explicit requirement lifetime bindings must still be refused");
+    assert!(matches!(
+        error,
+        crate::static_operand_binding::Stop::Unserved(message)
+            if message == "a requirement application still has its own lifetime arguments"
+    ));
+}

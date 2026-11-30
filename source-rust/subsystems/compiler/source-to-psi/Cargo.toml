@@ -17,6 +17,7 @@ test-support = [
 ]
 
 [dependencies]
+closed-predicates = { path = "../psi/semantics/closed-predicates" }
 build-time-evaluation = { path = "../build/build-time" }
 build-model = { path = "../build/model" }
 retained-product-selections = { path = "representations/retained-product-selections" }
@@ -41,6 +42,7 @@ symbol-resolved-trees-to-typed-trees = { path = "pipeline/03_symbol-resolved-tre
 syntax-trees-to-symbol-resolved-trees = { path = "pipeline/02_syntax-trees-to-symbol-resolved-trees" }
 source-declarations = { path = "representations/symbol-resolved-trees/declarations" }
 source-symbol-table = { path = "representations/symbol-resolved-trees/symbol-table" }
+prepared-source = { path = "representations/prepared-source" }
 typed-trees = { path = "representations/typed-trees" }
 source-parser = { path = "pipeline/01_tokens-to-syntax-trees" }
 source-lexer = { path = "pipeline/00_source-files-to-tokens" }

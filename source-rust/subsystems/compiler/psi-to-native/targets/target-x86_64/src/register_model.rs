@@ -661,6 +661,14 @@ mod constraint_catalog {
                     allocatable(1, Access::Def, GPR64),
                 ],
             ),
+            condition_clobbering_row(
+                RegisterConstraintId(0),
+                crate::X86_64_EXTEND_INTEGER_WORD,
+                vec![
+                    allocatable(0, Access::Use, GPR64),
+                    allocatable(1, Access::Def, GPR64),
+                ],
+            ),
             condition_defining_row(
                 RegisterConstraintId(8),
                 X86_64_COMPARE_I64_ZERO,
@@ -2343,6 +2351,7 @@ mod operation_keys {
     pub const X86_64_MATERIALIZE_I64: Key = Key::instruction(0);
 
     pub const X86_64_COPY_I64: Key = Key::instruction(1);
+    pub const X86_64_EXTEND_INTEGER_WORD: Key = Key::instruction(848);
 
     pub const X86_64_COMPARE_I64_ZERO: Key = Key::instruction(2);
 
@@ -2425,7 +2434,7 @@ mod operation_keys {
 
     pub const X86_64_JUMP: Key = Key::instruction(9);
 
-    pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 140] = [
+    pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 141] = [
         X86_64_PACKED_ADD_I16X8,
         X86_64_PACKED_SUB_I16X8,
         X86_64_PACKED_SHUFFLE_I16X8,
@@ -2473,6 +2482,7 @@ mod operation_keys {
         X86_64_INLINE_ASSEMBLY_DEFAULT,
         X86_64_MATERIALIZE_I64,
         X86_64_COPY_I64,
+        X86_64_EXTEND_INTEGER_WORD,
         X86_64_COMPARE_I64_ZERO,
         X86_64_CONDITIONAL_BRANCH,
         X86_64_ADD_I64,
@@ -3355,6 +3365,15 @@ mod tests {
         assert_eq!(copy.operands[0].access, RegisterOperandAccess::Use);
         assert_eq!(copy.operands[1].access, RegisterOperandAccess::Def);
 
+        let extension = row(catalog, crate::X86_64_EXTEND_INTEGER_WORD);
+        assert_eq!(extension.operands, copy.operands);
+        assert!(extension.implicit_uses.is_empty());
+        assert!(extension.implicit_defs.is_empty());
+        assert_eq!(
+            extension.clobbers,
+            model.model().view_named("condition_flags").unwrap().units
+        );
+
         let compare = row(catalog, X86_64_COMPARE_I64_ZERO);
         assert_eq!(compare.key, X86_64_COMPARE_I64_ZERO);
         assert_eq!(compare.operands[0].class, GPR64);
@@ -3791,6 +3810,7 @@ pub use mixed_aggregate_calls::{
 pub use mixed_calls::{
     x86_64_microsoft_mixed_unit_call_keys, x86_64_system_v_mixed_unit_call_keys,
 };
+pub use operation_keys::X86_64_EXTEND_INTEGER_WORD;
 pub use operation_keys::{
     X86_64_ACCESSOR_READ, X86_64_ACCESSOR_WRITE, X86_64_ADD_I64, X86_64_ADD_I64_IMMEDIATE,
     X86_64_ADDRESS_OFFSET, X86_64_ATOMIC_BITWISE_UPDATE, X86_64_ATOMIC_COMPARE_EXCHANGE,

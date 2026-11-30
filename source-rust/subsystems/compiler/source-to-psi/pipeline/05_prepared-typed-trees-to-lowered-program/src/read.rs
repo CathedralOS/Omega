@@ -121,12 +121,20 @@ pub(crate) fn unavailable(
     }
 }
 
+/// What one parameter slot stands for in a static partition alternative.
+#[derive(Clone, Copy)]
+pub(crate) enum AlternativeArgument {
+    Rigid,
+    Closed(crate::source_state::types::TypeReferenceHandle),
+    CarrierFamily(carriers::CarrierFamily),
+}
+
 /// One member of a complete static type partition. An opaque remainder
 /// excludes exactly the closed types checked by the other members, so an
 /// open classifier's fallback is checked without inventing runtime RTTI.
 #[derive(Clone)]
 pub(crate) struct TypeAlternative {
-    pub arguments: Vec<Option<crate::source_state::types::TypeReferenceHandle>>,
+    pub arguments: Vec<AlternativeArgument>,
     pub remainder: Option<(usize, Vec<crate::source_state::types::TypeReferenceHandle>)>,
 }
 
@@ -219,6 +227,17 @@ pub(crate) struct DeclarationSelection {
     pub owner: SymbolHandle,
 }
 
+/// The concrete row a symbolic contract application selected and the equality
+/// relating that operation to a call of its implementation.
+pub(crate) struct AppliedOperation {
+    pub owner: MachineId,
+    pub supplier: SymbolHandle,
+    pub requirement: SymbolHandle,
+    pub realization: SymbolHandle,
+    pub declaration: semantic_vocabulary::ClauseDeclaration,
+    pub statement: semantic_vocabulary::Proposition,
+}
+
 pub(crate) struct Program<'t> {
     pub(crate) field_openings: field_openings::FieldOpenings,
     type_purpose: storage_metadata::TypePurpose,
@@ -271,6 +290,9 @@ pub(crate) struct Program<'t> {
     /// These checking headers never enter the executable callable catalog.
     pub(crate) checking_envelopes:
         IdTable<MachineId, Option<crate::callables::static_contracts::StaticSourceEnvelope>>,
+    /// Per-cause `[Trap, Abort]` crash ceilings authored on a closed
+    /// specialization that may narrow when its selected callbacks are crash-free.
+    pub(crate) binder_crash_relaxations: IdTable<MachineId, [bool; 2]>,
     /// Contracts and exact code selections named by the read program. A
     /// selection retains code without adding an invocation to its call graph.
     pub callables: crate::callables::CallableNamespace,
@@ -332,7 +354,14 @@ pub(crate) struct Program<'t> {
     /// (`clause_terms::closed_conformance_requirement`), with what a call
     /// of it returns over its own formals, by the machine whose contract
     /// names it. Lowering hands each to the machines it was read for.
-    pub(crate) applied_operations: Vec<(MachineId, SymbolHandle, semantic_vocabulary::Proposition)>,
+    pub(crate) applied_operations: Vec<AppliedOperation>,
+    /// Opaque per-invocation callback result relations (`F::ensures(args, r)`)
+    /// established on normal return of each abstract static callback requirement.
+    pub(crate) callback_result_relations: Vec<(
+        MachineId,
+        semantic_vocabulary::ClauseDeclaration,
+        semantic_vocabulary::Proposition,
+    )>,
     /// Each member of an implementation whose own written contract ensures
     /// something, with those clauses over its formals and result, read
     /// before its caller-facing contract became its requirement's
@@ -356,6 +385,13 @@ pub(crate) struct Program<'t> {
     /// clauses are currently being read, so clause unfolding can verify
     /// called-machine preconditions.
     enclosing_requires: Vec<semantic_vocabulary::Proposition>,
+    reading_clause_calls: Option<Vec<terminal_check_tables::program::ClauseCall>>,
+    clause_at_completion: bool,
+    pub(crate) clause_applications: Vec<(
+        MachineId,
+        Signature,
+        Vec<terminal_check_tables::program::ClauseCall>,
+    )>,
     /// The services a Build selection awaits a provider for, in first-read
     /// order (`designate`, `publish_readiness`).
     readiness: Vec<semantic_vocabulary::ServiceId>,
@@ -364,6 +400,7 @@ pub(crate) struct Program<'t> {
     rigid: bool,
     /// The machines that are a requirement's contract with no body.
     pub requirements: Vec<MachineId>,
+    pub(crate) root_witness_callees: Vec<(MachineId, MachineId, crate::body::Signature)>,
     /// Stubbed requirement callees whose original body does not return normally.
     pub(crate) non_returning_requirements: Vec<MachineId>,
     /// Only the ordinary/callable header reader allocates this family. Record
@@ -454,6 +491,13 @@ pub(crate) struct Program<'t> {
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     /// The symbols each record type was resolved from, by the same identity.
     record_sources: IdTable<StructuralTypeId, places::RecordSource>,
+    record_applications: std::collections::BTreeMap<
+        (
+            usize,
+            Option<crate::source_state::type_identity::NormalizedTypeIdentity>,
+        ),
+        Vec<StructuralTypeId>,
+    >,
     package_witnesses: Vec<(SymbolHandle, StructuralTypeId)>,
     pub(crate) package_schemas: Vec<terminal_psi::TerminalPackageSchema>,
     /// The data declarations being resolved, outermost first: a declaration
@@ -492,6 +536,13 @@ pub(crate) struct Program<'t> {
     region_variables: Vec<regions::RegionVariable>,
     /// What an elided lifetime stands for where a type is being read.
     elision: regions::Elision,
+    /// Synthetic region parameters bound to elided reference handles while
+    /// reading the substituted members of an applied generic record.
+    elided_member_regions: Vec<(
+        crate::source_state::types::TypeReferenceHandle,
+        usize,
+        regions::Region,
+    )>,
     /// How many fresh lifetime parameters each machine's signature was
     /// given for its elided applications.
     elided_lifetimes: Vec<(SymbolHandle, usize)>,
@@ -518,6 +569,10 @@ pub(crate) struct Program<'t> {
     /// The operations the subject's implementations select, set aside by
     /// `subject_declarations`.
     pub conformance_witnesses: Vec<crate::ConformanceWitness>,
+    /// Polymorphic callbacks supplied to closed specializations, checked in
+    /// separate rigid witness forms so no type-parameter storage enters a
+    /// closed executable closure.
+    pub callback_witnesses: Vec<crate::CallbackWitness>,
     /// The machine each chosen provider gives each requirement it supplies,
     /// recorded by `supplied_slots`.
     pub supplied: Vec<crate::SuppliedRequirement>,
@@ -655,6 +710,7 @@ impl<'t> Program<'t> {
             theorem_parameter_sources: Vec::new(),
             declared_envelope_policies: IdTable::default(),
             checking_envelopes: IdTable::default(),
+            binder_crash_relaxations: IdTable::default(),
             callables: crate::callables::CallableNamespace::default(),
             boundaries: crate::declare::boundaries::BoundaryNamespace::default(),
             external_providers:
@@ -676,6 +732,7 @@ impl<'t> Program<'t> {
             executable_quotients: Vec::new(),
             quotient_soundness: Vec::new(),
             applied_operations: Vec::new(),
+            callback_result_relations: Vec::new(),
             realized_ensures: Vec::new(),
             families: Vec::new(),
             family_theorems: Vec::new(),
@@ -683,9 +740,13 @@ impl<'t> Program<'t> {
             lifted_operations: Vec::new(),
             clause_arguments: Vec::new(),
             enclosing_requires: Vec::new(),
+            reading_clause_calls: None,
+            clause_at_completion: false,
+            clause_applications: Vec::new(),
             readiness: Vec::new(),
             rigid,
             requirements: Vec::new(),
+            root_witness_callees: Vec::new(),
             requirement_headers: Vec::new(),
             fixed_contracts: Vec::new(),
             subject_machines: Vec::new(),
@@ -716,6 +777,7 @@ impl<'t> Program<'t> {
             declared_domains: Vec::new(),
             inhabitation: Default::default(),
             record_sources: IdTable::default(),
+            record_applications: Default::default(),
             package_witnesses: Default::default(),
             package_schemas: Vec::new(),
             resolving: Vec::new(),
@@ -727,6 +789,7 @@ impl<'t> Program<'t> {
             fixed_regions: Vec::new(),
             region_variables: Vec::new(),
             elision: regions::Elision::Declaration,
+            elided_member_regions: Vec::new(),
             elided_lifetimes: Vec::new(),
             expected: None,
             fields_minted: 0,
@@ -735,6 +798,7 @@ impl<'t> Program<'t> {
             clause_match_subjects: Vec::new(),
             generic_templates: Vec::new(),
             conformance_witnesses: Vec::new(),
+            callback_witnesses: Vec::new(),
             supplied: Vec::new(),
             collected: None,
             refused_signatures: Vec::new(),
@@ -1237,6 +1301,7 @@ mod tests {
                 machines: &program.signatures,
                 declarations: &program.declarations,
                 declaration_aliases: None,
+                binder_crash_relaxations: None,
                 boundaries: &program.boundaries,
             },
             &program.records,
@@ -1410,6 +1475,7 @@ mod tests {
                 receiver: ExpressionHandle::invalid(),
                 target_symbol,
                 static_machine_parameter: SymbolHandle::invalid(),
+                callback_result_relation: SymbolHandle::invalid(),
                 target: Identifier::generated("method"),
                 static_requirement_dispatch: None,
                 machine_arguments: Box::new([]),
@@ -1646,6 +1712,7 @@ mod tests {
             .insert(ExpressionNode::Boolean(false));
         let node = ExpressionNode::Binary(TableBinaryExpression {
             policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            policy_operands: None,
             negation: false,
             left,
             operator: BinaryOperator::CaseMembership,
@@ -1679,6 +1746,7 @@ mod tests {
                 .expression_table
                 .insert(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left,
                     operator,
@@ -2104,6 +2172,7 @@ mod tests {
                     receiver: ExpressionHandle::invalid(),
                     target_symbol,
                     static_machine_parameter: SymbolHandle::invalid(),
+                    callback_result_relation: SymbolHandle::invalid(),
                     target: Identifier::generated("old"),
                     static_requirement_dispatch: None,
                     machine_arguments: Box::new([]),
@@ -2142,6 +2211,7 @@ mod tests {
                     operator: BinaryOperator::Add,
                     right: literal,
                     policy: numerics::arithmetic::ArithmeticDomain::Wrapping,
+                    policy_operands: None,
                     negation: false,
                 }))
         };
@@ -2180,6 +2250,7 @@ mod tests {
                     operator: BinaryOperator::Equal,
                     right: named,
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                 }));
         let completion = crate::source_state::signature::SignatureContract {
@@ -2606,6 +2677,7 @@ mod tests {
                 required_contract: None,
                 static_reach_binding: None,
                 static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
                 proof_arguments: Vec::new(),
             },
             result: None,
@@ -3185,6 +3257,7 @@ mod tests {
                 operator: crate::source_state::expression::BinaryOperator::Subtract,
                 right: initial,
                 policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
                 negation: false,
             },
         ));
@@ -3474,6 +3547,7 @@ mod tests {
                     receiver: ExpressionHandle::invalid(),
                     target_symbol,
                     static_machine_parameter: SymbolHandle::invalid(),
+                    callback_result_relation: SymbolHandle::invalid(),
                     target: Identifier::generated("embed"),
                     static_requirement_dispatch: None,
                     machine_arguments: Box::new([]),
@@ -3496,6 +3570,7 @@ mod tests {
                 .expression_table
                 .insert(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left,
                     operator,

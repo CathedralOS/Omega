@@ -11,7 +11,7 @@ machine = { package = "register-homes-to-post-allocation-machine", path = "../..
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 register-model = { path = "../../targets/register-model" }
 register-environment = { path = "../../targets/register-environment" }
-selected-instruction-analyses = { path = "../../pipeline/06_selected-instructions-to-selected-instructions/analyses" }
+selected-instruction-analyses = { path = "../../representations/selected-instructions/analyses" }
 post-allocation-machine = { path = "../../representations/post-allocation-machine" }
 register-homes = { path = "../../representations/register-homes" }
 machine-code = { path = "../../representations/machine-code" }
@@ -19,6 +19,8 @@ frame-admission = { path = "../../representations/machine-code/frame-admission" 
 register-allocation = { package = "selected-instructions-to-register-homes", path = "../../pipeline/07_selected-instructions-to-register-homes" }
 encoding-admission = { path = "../../representations/machine-code/encoding-admission" }
 frame-planning = { package = "post-allocation-machine-to-framed-machine", path = "../../pipeline/09_post-allocation-machine-to-framed-machine" }
+function-layout = { path = "../../pipeline/13_resolved-layout-to-placed-functions" }
+object-file = { path = "../../pipeline/14_placed-functions-to-objects" }
 target-lowering = { package = "abstract-operations-to-target-operations", path = "../../pipeline/04_abstract-operations-to-target-operations" }
 installation-admission = { path = "../installation-admission" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
@@ -29,6 +31,7 @@ optimization-unit-semantics = { path = "../../representations/abstract-operation
 target-operations = { path = "../../representations/target-operations" }
 terminal-psi = { path = "../../../psi" }
 terminal-semantics = { path = "../../../psi/semantics" }
+verified-optimization-input = { path = "../../representations/abstract-operations/verified-optimization-input" }
 
 [dev-dependencies]
 calling-conventions = { path = "../../targets/calling-conventions" }

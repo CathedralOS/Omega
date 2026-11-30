@@ -34,7 +34,7 @@ pub(crate) fn foreign_storage_extent_dependencies(
                 StructuralTypeShape::TypeParameter => {
                     return Err("a boundary value requires a specialized storage type".into());
                 }
-                StructuralTypeShape::Opaque => {
+                StructuralTypeShape::Opaque | StructuralTypeShape::BorrowingOpaque { .. } => {
                     return Err(
                         "opaque boundary value has no selected storage representation".into(),
                     );
@@ -145,11 +145,13 @@ fn storage_has_slots(
         return Ok(false);
     };
     let native = module
-        .layouts.native_layouts
+        .layouts
+        .native_layouts
         .record(record)
         .ok_or("callback backing record lost its native layout association")?;
     if module
-        .layouts.native_layouts
+        .layouts
+        .native_layouts
         .for_target(native, target)?
         .is_some_and(|row| !row.report.private_callback_demands.is_empty())
     {

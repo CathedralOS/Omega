@@ -1,5 +1,7 @@
 //! Form each public conservation law against its own structural parameters and normal result.
 
+use super::structural_path;
+use crate::canonical_static_projection;
 use semantic_vocabulary::{
     ContentConservation, ContentPlaceVersion, PlaceId, Proposition, StructuralDomainId,
     StructuralTypeId,
@@ -9,8 +11,6 @@ use terminal_psi::{
     RuntimeDomainMembership, StructuralParameterDeclaration, StructuralPathQualification,
     TerminalModule,
 };
-use crate::canonical_static_projection;
-use super::structural_path;
 
 #[derive(Clone, Copy)]
 struct Subject<'a> {
@@ -27,10 +27,7 @@ struct Header<'a> {
     normal_memberships: &'a [RuntimeDomainMembership],
 }
 
-pub fn contract(
-    module: &TerminalModule,
-    contract: &MachineContract,
-) -> Result<(), &'static str> {
+pub fn contract(module: &TerminalModule, contract: &MachineContract) -> Result<(), &'static str> {
     let header = Header {
         inputs: &contract.structural_parameters,
         result: contract.result.structural().map(|result| Subject {

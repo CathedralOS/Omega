@@ -1,0 +1,36 @@
+//! Settle closed builtin integer-family applications (`i<W>`, `u<W>`) into
+//! their builtin carrier types during typed preparation.
+
+use crate::source_state::TypedTrees;
+use crate::source_state::types::TypeReferenceNode;
+
+/// At preparation, an evaluated width names the same builtin carrier as its
+/// literal spelling. Replace the family at its existing occurrence so fields,
+/// operands and contracts all observe the same type.
+pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), &'static str> {
+    let table = &program.type_reference_table;
+    let mut families = Vec::new();
+    for (site, node) in table.type_reference_rows() {
+        if let TypeReferenceNode::Generic {
+            base_symbol,
+            arguments,
+            lifetime_arguments,
+            ..
+        } = node
+            && let Some(sign) = program.symbols.integer_family(*base_symbol)
+            && lifetime_arguments.is_empty()
+            && let [argument] = table.type_reference_handles(*arguments)
+        {
+            families.push((site, sign, *argument));
+        }
+    }
+    for (site, sign, argument) in families {
+        let width = program.static_operand_from_type_reference(argument)?;
+        if let Some(carrier) = program.closed_integer_family_reference(sign, &width)? {
+            program
+                .type_reference_table
+                .substitute_from(site, carrier)?;
+        }
+    }
+    Ok(())
+}

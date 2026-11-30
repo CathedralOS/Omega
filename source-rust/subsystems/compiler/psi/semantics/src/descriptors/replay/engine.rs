@@ -2,7 +2,10 @@ use super::dispatch::join;
 use super::*;
 use crate::descriptors::descriptor_lifetimes;
 use crate::descriptors::descriptor_lifetimes::DescriptorFlowSource;
+use prepared_worker::prepared_worker_summary;
 use std::sync::Arc;
+
+mod prepared_worker;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Origin {
@@ -11,6 +14,7 @@ pub(crate) enum Origin {
     Incoming(DescriptorLocation),
     IncomingContents(DescriptorContentsQuery, Projection),
     ProducedContents(ProducedContents<Origin>),
+    OwnerBacking(OwnerBacking<Origin>),
     Storage(DescriptorLocation),
     /// A borrowed header captures an address account, not a fresh lookup
     /// through a descriptor that may subsequently be replaced.
@@ -413,7 +417,8 @@ fn selected_target_summary(target: &DescriptorInvocationTarget, body: &Summary) 
 
 fn direct_target_summary(target: &DescriptorInvocationTarget) -> Option<Summary> {
     match target {
-        DescriptorInvocationTarget::Machine(_) => None,
+        DescriptorInvocationTarget::Machine(_)
+        | DescriptorInvocationTarget::PrepareWorker { .. } => None,
         DescriptorInvocationTarget::Provider {
             results,
             effects,
@@ -567,6 +572,9 @@ pub(crate) struct Replay<'a> {
     /// a storage frame later copies the summary first if anything else
     /// still holds it (`Arc::make_mut`).
     pub(crate) summaries: BTreeMap<MachineId, Option<Arc<Summary>>>,
+    /// Completed summaries (with write frames attached) from earlier
+    /// bottom-up waves in `derive_write_frames`, indexed by `MachineId::get()`.
+    pub(crate) precomputed: Option<&'a [Option<Option<Arc<Summary>>>]>,
     pub(crate) snapshots: BTreeMap<MachineId, PreparedStateCache>,
     /// Completed summaries this module's other analyses may already hold.
     pub(crate) shared: Option<&'a super::module_summaries::ModuleSummaries<'a>>,
@@ -696,6 +704,7 @@ impl<'a> Replay<'a> {
             slice_rows: machines.as_slice().map(SliceRowsById::new),
             machines,
             summaries: BTreeMap::new(),
+            precomputed: None,
             snapshots: BTreeMap::new(),
             shared: None,
             requested: Vec::new(),
@@ -1036,15 +1045,20 @@ impl<'a> Replay<'a> {
         if self.summary(identity, 0).is_none() {
             return Ok(());
         }
+        if self
+            .summaries
+            .get(&identity)
+            .and_then(Option::as_ref)
+            .is_some_and(|summary| summary.storage_frame.writes.is_some())
+        {
+            return Ok(());
+        }
         let summary = self
             .summaries
             .get_mut(&identity)
             .and_then(Option::as_mut)
             .map(Arc::make_mut)
             .ok_or("write frame has no prepared body summary")?;
-        if summary.storage_frame.writes.is_some() {
-            return Ok(());
-        }
         // A recursive dependency sees an unknown frame. It cannot turn
         // incomplete inference into an empty set of writes.
         summary.storage_frame.writes = Some(Arc::new(None));
@@ -1076,7 +1090,7 @@ impl<'a> Replay<'a> {
             return Ok(());
         }
         summary.storage_frame.accesses = Some(Arc::new(None));
-        let accesses = self.infer_access_frame(identity)?;
+        let accesses = self.infer_access_frame(identity, &[])?;
         self.summaries
             .get_mut(&identity)
             .and_then(Option::as_mut)
@@ -1087,9 +1101,10 @@ impl<'a> Replay<'a> {
         Ok(())
     }
 
-    fn infer_access_frame(
+    pub(super) fn infer_access_frame(
         &mut self,
         identity: MachineId,
+        isolated: &[(DescriptorPosition, terminal_psi::InvocationOwner)],
     ) -> Result<Option<Vec<(DescriptorPosition, usize)>>, &'static str> {
         if self.prepare_states(identity).is_none() {
             return Ok(None);
@@ -1135,8 +1150,20 @@ impl<'a> Replay<'a> {
                 }
                 // Public and provider calls need their retained interface
                 // effect owner. A possible private implementation is not it.
-                let Some(callee) = invocation.callee() else {
-                    return Ok(None);
+                use crate::descriptor_lifetimes::ActivationAccess;
+                let callee = match machine.activation_access(position, invocation.owner) {
+                    Some(ActivationAccess::Prepare(_) | ActivationAccess::Resume) => continue,
+                    Some(ActivationAccess::Step(worker)) => worker,
+                    None => match invocation.callee() {
+                        Some(callee) => callee,
+                        None if isolated
+                            .binary_search(&(position, invocation.owner))
+                            .is_ok() =>
+                        {
+                            continue;
+                        }
+                        None => return Ok(None),
+                    },
                 };
                 self.prepare_access_frame(callee)?;
                 let complete = self
@@ -2515,7 +2542,7 @@ impl<'a> Replay<'a> {
             .as_ref()?
             .iter()
             .map(|origin| match origin {
-                Origin::ProducedContents(_) => None,
+                Origin::ProducedContents(_) | Origin::OwnerBacking(_) => None,
                 Origin::CapturedStorage(account) => {
                     let values = self.project(
                         machine,
@@ -2651,6 +2678,10 @@ impl<'a> Replay<'a> {
         value?
             .into_iter()
             .map(|origin| match origin {
+                Origin::OwnerBacking(mut held) => {
+                    held.projection = held.projection.then(projection);
+                    Some(Origin::OwnerBacking(held))
+                }
                 Origin::ProducedContents(_) => None,
                 Origin::CapturedStorage(account) => {
                     let reason =
@@ -3495,8 +3526,42 @@ impl<'a> Replay<'a> {
                                 reads,
                             )
                             .ok_or("returned contents do not retain their input loans")?;
+                        let activation_backing = match &produced.activation_backing {
+                            Some(backing) => {
+                                let mut sources = BTreeSet::new();
+                                for source in &backing.sources {
+                                    sources.extend(
+                                        self.substitute_with_depth(
+                                            machine, before, call, source, reads,
+                                        )
+                                        .ok_or("activation lost its private backing")?,
+                                    );
+                                }
+                                let mut worker_result = BTreeMap::new();
+                                for (path, inputs) in &backing.worker_result {
+                                    let mut bound = BTreeSet::new();
+                                    for input in inputs {
+                                        bound.extend(
+                                            self.substitute_with_depth(
+                                                machine, before, call, input, reads,
+                                            )
+                                            .ok_or(
+                                                "activation lost a worker result's input loan",
+                                            )?,
+                                        );
+                                    }
+                                    worker_result.insert(path.clone(), bound.into_iter().collect());
+                                }
+                                Some(ActivationBacking {
+                                    preparation: backing.preparation,
+                                    sources: sources.into_iter().collect(),
+                                    worker_result,
+                                })
+                            }
+                            None => None,
+                        };
                         origins.insert(Origin::ProducedContents(
-                            produced.with_dependencies(dependencies),
+                            produced.with_mapped_sources(dependencies, activation_backing),
                         ));
                         continue;
                     }
@@ -4051,7 +4116,10 @@ impl<'a> Replay<'a> {
             _ => None,
         };
         match &call.target {
-            DescriptorInvocationTarget::Machine(identity) => failed(*identity),
+            DescriptorInvocationTarget::Machine(identity)
+            | DescriptorInvocationTarget::PrepareWorker {
+                worker: identity, ..
+            } => failed(*identity),
             DescriptorInvocationTarget::Public {
                 effects_machine: Some(identity),
                 ..
@@ -4195,6 +4263,10 @@ impl<'a> Replay<'a> {
     ) -> Option<Arc<Summary>> {
         match &call.target {
             DescriptorInvocationTarget::Machine(machine) => self.summary(*machine, depth),
+            target @ DescriptorInvocationTarget::PrepareWorker { worker, .. } => {
+                let body = self.summary(*worker, depth)?;
+                Some(Arc::new(prepared_worker_summary(target, &body)?))
+            }
             target @ DescriptorInvocationTarget::Public {
                 effects_machine: Some(machine),
                 ..
@@ -4222,6 +4294,10 @@ impl<'a> Replay<'a> {
     ) -> Option<Arc<Summary>> {
         match &call.target {
             DescriptorInvocationTarget::Machine(machine) => self.summaries.get(machine)?.clone(),
+            target @ DescriptorInvocationTarget::PrepareWorker { worker, .. } => {
+                let body = self.summaries.get(worker)?.as_ref()?;
+                Some(Arc::new(prepared_worker_summary(target, body)?))
+            }
             target @ DescriptorInvocationTarget::Public {
                 effects_machine: Some(machine),
                 ..
@@ -4350,6 +4426,49 @@ impl<'a> Replay<'a> {
         reads: &DescriptorReadDepth<'_>,
     ) -> Value {
         match origin {
+            DescriptorStoredOrigin::OwnerBacking(query) => {
+                let _read = reads.enter()?;
+                let owners = self.substitute_actuals_with_depth(
+                    machine,
+                    state,
+                    actuals,
+                    &query.owner,
+                    reads,
+                )?;
+                let mut backing = BTreeSet::new();
+                for owner in owners {
+                    match owner {
+                        Origin::ProducedContents(packet) => {
+                            let retained = packet.activation_backing?;
+                            if retained.preparation != query.preparation {
+                                return None;
+                            }
+                            let sources = match &query.worker_result {
+                                None => retained.sources,
+                                Some(path) => retained.worker_result.get(path)?.clone(),
+                            };
+                            if sources.is_empty() {
+                                return None;
+                            }
+                            backing.extend(self.project(
+                                machine,
+                                Some(sources.into_iter().collect()),
+                                Some(&query.projection),
+                            )?);
+                        }
+                        Origin::Incoming(_) | Origin::IncomingContents(_, _) => {
+                            backing.insert(Origin::OwnerBacking(OwnerBacking {
+                                preparation: query.preparation,
+                                owner: Box::new(owner),
+                                worker_result: query.worker_result.clone(),
+                                projection: query.projection.clone(),
+                            }));
+                        }
+                        _ => return None,
+                    }
+                }
+                Some(backing)
+            }
             DescriptorStoredOrigin::Invocation {
                 carrier_type,
                 projection,
@@ -4729,6 +4848,9 @@ impl<'a> Replay<'a> {
         origin: &Origin,
     ) -> Option<DescriptorStoredOrigin> {
         match origin {
+            Origin::OwnerBacking(query) => Some(DescriptorStoredOrigin::OwnerBacking(
+                query.map_owner(|owner| self.exported(machine, owner))?,
+            )),
             Origin::ProducedContents(produced) => {
                 let dependencies = produced
                     .lifetime_dependencies
@@ -4740,8 +4862,32 @@ impl<'a> Replay<'a> {
                         })
                     })
                     .collect::<Option<_>>()?;
+                let backing = match &produced.activation_backing {
+                    Some(backing) => Some(ActivationBacking {
+                        preparation: backing.preparation,
+                        worker_result: backing
+                            .worker_result
+                            .iter()
+                            .map(|(path, sources)| {
+                                Some((
+                                    path.clone(),
+                                    sources
+                                        .iter()
+                                        .map(|origin| self.exported(machine, origin))
+                                        .collect::<Option<Vec<_>>>()?,
+                                ))
+                            })
+                            .collect::<Option<_>>()?,
+                        sources: backing
+                            .sources
+                            .iter()
+                            .map(|origin| self.exported(machine, origin))
+                            .collect::<Option<_>>()?,
+                    }),
+                    None => None,
+                };
                 Some(DescriptorStoredOrigin::ProducedContents(
-                    produced.with_dependencies(dependencies),
+                    produced.with_mapped_sources(dependencies, backing),
                 ))
             }
             Origin::CapturedStorage(account) => {
@@ -4840,6 +4986,14 @@ impl<'a> Replay<'a> {
             requests.push(identity);
         }
         if let Some(cached) = self.summaries.get(&identity) {
+            return cached.clone();
+        }
+        if let Some(cached) = self
+            .precomputed
+            .and_then(|table| table.get(identity.get() as usize))
+            .and_then(Option::as_ref)
+        {
+            self.summaries.insert(identity, cached.clone());
             return cached.clone();
         }
         if let Some(summary) = self.adopted_summary(identity, depth) {
@@ -5088,6 +5242,11 @@ impl<'a> Replay<'a> {
                     if origins.is_empty() {
                         return None;
                     }
+                    if is_empty_case_slot(&origins)
+                        && cases.excludes_payload(structural_type, &slot.path)
+                    {
+                        continue;
+                    }
                     for origin in origins {
                         slot.merge(self.exported_result(
                             machine,
@@ -5119,6 +5278,17 @@ impl<'a> Replay<'a> {
             }
             let mut slots = slots?;
             slots.retain(|slot| !unknown_results.contains(&slot.path));
+            for slot in &mut slots {
+                if slot.origins.is_empty() {
+                    if !result_type
+                        .zip(result_cases.as_ref())
+                        .is_some_and(|(ty, cases)| cases.excludes_payload(ty, &slot.path))
+                    {
+                        return None;
+                    }
+                    slot.origins.push(DescriptorStoredOrigin::Empty);
+                }
+            }
             DescriptorResultSlot::canonicalize(&mut slots)?;
             Some(slots)
         } else {
@@ -5344,6 +5514,14 @@ impl<'a> Replay<'a> {
                 Origin::IncomingContents(query, projection) => {
                     Some(DescriptorSourceOrigin::IncomingContents { query, projection })
                 }
+                Origin::OwnerBacking(held) => {
+                    let symbolic = held.map_owner(|owner| {
+                        let mut origins =
+                            self.symbolic(machine, BTreeSet::from([owner.clone()]))?;
+                        (origins.len() == 1).then(|| origins.remove(0))
+                    })?;
+                    Some(DescriptorSourceOrigin::OwnerBacking(symbolic))
+                }
                 Origin::ProducedContents(_) => None,
             })
             .collect()
@@ -5355,6 +5533,16 @@ impl<'a> Replay<'a> {
     ) -> Option<DescriptorCallOrigin> {
         match origin {
             DescriptorSourceOrigin::Provider(_) => None,
+            DescriptorSourceOrigin::OwnerBacking(held) => {
+                let query = held.owner_query()?;
+                let root_type = *machine.place_types.get(&query.root)?;
+                Some(DescriptorCallOrigin::Argument {
+                    source: query.root,
+                    projection: query
+                        .conservative_projection(self.types, root_type)?
+                        .then(&held.projection),
+                })
+            }
             DescriptorSourceOrigin::Backing(origin) => Some(origin),
             DescriptorSourceOrigin::IncomingSlot(location) => {
                 let DescriptorCallOrigin::Argument {
@@ -5432,12 +5620,36 @@ fn merge_state(existing: &mut State, incoming: &State) -> bool {
             changed = true;
         }
     }
+    let prior_cases = before.cases.clone();
     drop(before);
-    changed |= merge_slots(&mut existing.slots, &incoming.slots);
-    changed |= merge_slots(&mut existing.arrival_backing, &incoming.arrival_backing);
+    changed |= merge_slots(
+        &mut existing.slots,
+        &incoming.slots,
+        Some((&prior_cases, &incoming.cases)),
+    );
+    changed |= merge_slots(
+        &mut existing.arrival_backing,
+        &incoming.arrival_backing,
+        None,
+    );
     changed
 }
-fn merge_slots(existing: &mut Arc<Slots>, incoming: &Arc<Slots>) -> bool {
+fn is_empty_case_slot(origins: &BTreeSet<Origin>) -> bool {
+    origins.len() == 1
+        && matches!(
+            origins.first(),
+            Some(Origin::Backing(DescriptorCallOrigin::Empty))
+        )
+}
+
+fn merge_slots(
+    existing: &mut Arc<Slots>,
+    incoming: &Arc<Slots>,
+    cases: Option<(
+        &super::case_flow::CurrentCases,
+        &super::case_flow::CurrentCases,
+    )>,
+) -> bool {
     if Arc::ptr_eq(existing, incoming) {
         return false;
     }
@@ -5483,6 +5695,21 @@ fn merge_slots(existing: &mut Arc<Slots>, incoming: &Arc<Slots>) -> bool {
                 previous.and_then(Option::as_ref),
                 arriving.and_then(Option::as_ref),
             ) {
+                // An inactive sum field holds a placeholder on this edge. Its
+                // sibling edge still has to supply a complete origin of its own.
+                (Some(left), Some(right))
+                    if is_empty_case_slot(left)
+                        && cases.is_some_and(|(before, _)| before.excludes_payload(location)) =>
+                {
+                    Some(right.clone())
+                }
+                (Some(left), Some(right))
+                    if is_empty_case_slot(right)
+                        && cases
+                            .is_some_and(|(_, arriving)| arriving.excludes_payload(location)) =>
+                {
+                    Some(left.clone())
+                }
                 (Some(left), Some(right)) => Some(left.union(right).cloned().collect()),
                 _ => None,
             };

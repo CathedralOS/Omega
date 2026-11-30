@@ -1,8 +1,9 @@
 //! The closed service reach of an applied machine.
 use semantic_vocabulary::ServiceId;
 use terminal_psi::{
-    ClosedReachApplication, ClosedReachArgument, ClosedReachCall, ClosedReachCallApplication,
-    ClosedReachCapture, ClosedReachMachineBinding, ClosedReachParameter, ClosedReachSchema,
+    CallSite, ClosedForwardedCall, ClosedReachApplication, ClosedReachArgument, ClosedReachCall,
+    ClosedReachCallApplication, ClosedReachCapture, ClosedReachMachineBinding,
+    ClosedReachParameter, ClosedReachSchema, ContractDependency,
 };
 
 use super::CodecError;
@@ -28,6 +29,8 @@ pub fn encode(
         application.template_base_commitment,
         &application.suspension_dependency,
         &application.blocking_dependency,
+        &application.crash_dependencies,
+        &application.termination_dependency,
     )?;
     writer.bytes(&application.specialization_commitment);
     encode_kinds(writer, &application.parameter_kinds)?;
@@ -41,14 +44,19 @@ pub fn encode(
             capture.template_base_commitment,
             &capture.suspension_dependency,
             &capture.blocking_dependency,
+            &capture.crash_dependencies,
+            &capture.termination_dependency,
         )?;
         writer.bytes(&capture.specialization_commitment);
         encode_kinds(writer, &capture.parameter_kinds)?;
         encode_telescope(writer, &capture.telescope)?;
     }
-    encode_service_ceiling(writer, &application.fixed)?;
-    writer.len("reach dependencies", application.dependencies.len())?;
-    for binder in &application.dependencies {
+    encode_service_ceiling(writer, &application.reach_dependency.concrete)?;
+    writer.len(
+        "reach dependencies",
+        application.reach_dependency.parameters.len(),
+    )?;
+    for binder in &application.reach_dependency.parameters {
         writer.u32(*binder);
     }
     writer.len("reach calls", application.calls.len())?;
@@ -65,7 +73,38 @@ pub fn encode(
             }
         }
     }
+    writer.len("forwarded calls", application.forwarded_calls.len())?;
+    for call in &application.forwarded_calls {
+        encode_call_site(writer, call.site);
+        writer.id(call.callee);
+        writer.len("forwarded call bindings", call.bindings.len())?;
+        for &(callee_binder, caller_binder) in &call.bindings {
+            writer.u32(callee_binder);
+            writer.u32(caller_binder);
+        }
+    }
     Ok(())
+}
+
+fn encode_call_site(writer: &mut Writer, site: CallSite) {
+    match site {
+        CallSite::Operation(operation) => {
+            writer.u8(0);
+            writer.id(operation);
+        }
+        CallSite::Edge(edge) => {
+            writer.u8(1);
+            writer.id(edge);
+        }
+    }
+}
+
+fn decode_call_site(reader: &mut Reader<'_>) -> Result<CallSite, CodecError> {
+    match reader.u8()? {
+        0 => Ok(CallSite::Operation(reader.id("OperationId")?)),
+        1 => Ok(CallSite::Edge(reader.id("EdgeId")?)),
+        tag => Err(CodecError::InvalidTag("CallSite", tag)),
+    }
 }
 
 fn encode_kinds(writer: &mut Writer, kinds: &[u8]) -> Result<(), CodecError> {
@@ -122,10 +161,14 @@ fn encode_telescope(
                 }
                 writer.boolean(binding.upper_bound_may_suspend);
                 writer.boolean(binding.upper_bound_may_block);
-                writer.boolean(binding.upper_bound_crashes_none);
+                writer.boolean(binding.upper_bound_crashes[0]);
+                writer.boolean(binding.upper_bound_crashes[1]);
+                writer.boolean(binding.upper_bound_terminates);
                 writer.boolean(binding.selected_may_suspend);
                 writer.boolean(binding.selected_may_block);
-                writer.boolean(binding.selected_may_crash);
+                writer.boolean(binding.selected_crashes[0]);
+                writer.boolean(binding.selected_crashes[1]);
+                writer.boolean(binding.selected_terminates);
                 writer.u32(binding.selected_identity.0);
                 writer.bytes(&binding.selected_contract_commitment);
                 encode_service_ceiling(writer, &binding.selected_reach)?;
@@ -147,8 +190,13 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
     }
     let template_identity = TerminalIdentityIndex(reader.u32()?);
     let template_commitment = reader.array()?;
-    let (template_base_commitment, suspension_dependency, blocking_dependency) =
-        decode_operational(reader)?;
+    let (
+        template_base_commitment,
+        suspension_dependency,
+        blocking_dependency,
+        crash_dependencies,
+        termination_dependency,
+    ) = decode_operational(reader)?;
     let specialization_commitment = reader.array()?;
     let parameter_kinds = decode_kinds(reader)?;
     let telescope = decode_telescope(reader)?;
@@ -159,6 +207,8 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
             template_base_commitment,
             suspension_dependency,
             blocking_dependency,
+            crash_dependencies,
+            termination_dependency,
         ) = decode_operational(reader)?;
         Some(ClosedReachCapture {
             template_identity,
@@ -166,6 +216,8 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
             template_base_commitment,
             suspension_dependency,
             blocking_dependency,
+            crash_dependencies,
+            termination_dependency,
             specialization_commitment: reader.array()?,
             parameter_kinds: decode_kinds(reader)?,
             telescope: decode_telescope(reader)?,
@@ -179,12 +231,16 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
         template_base_commitment,
         suspension_dependency,
         blocking_dependency,
+        crash_dependencies,
+        termination_dependency,
         specialization_commitment,
         parameter_kinds,
         telescope,
         capture,
-        fixed: decode_ids(reader, "ServiceId")?,
-        dependencies: decode_counted(reader, |reader| reader.u32())?,
+        reach_dependency: ContractDependency {
+            concrete: decode_ids(reader, "ServiceId")?,
+            parameters: decode_counted(reader, |reader| reader.u32())?,
+        },
         calls: decode_counted(reader, |reader| {
             Ok(ClosedReachCall {
                 site: InvocationSite::read(reader)?,
@@ -198,6 +254,13 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
                 } else {
                     None
                 },
+            })
+        })?,
+        forwarded_calls: decode_counted(reader, |reader| {
+            Ok(ClosedForwardedCall {
+                site: decode_call_site(reader)?,
+                callee: reader.id("MachineId")?,
+                bindings: decode_counted(reader, |reader| Ok((reader.u32()?, reader.u32()?)))?,
             })
         })?,
     }))
@@ -239,10 +302,12 @@ pub fn decode_telescope(reader: &mut Reader<'_>) -> Result<Vec<ClosedReachParame
                     },
                     upper_bound_may_suspend: reader.boolean()?,
                     upper_bound_may_block: reader.boolean()?,
-                    upper_bound_crashes_none: reader.boolean()?,
+                    upper_bound_crashes: [reader.boolean()?, reader.boolean()?],
+                    upper_bound_terminates: reader.boolean()?,
                     selected_may_suspend: reader.boolean()?,
                     selected_may_block: reader.boolean()?,
-                    selected_may_crash: reader.boolean()?,
+                    selected_crashes: [reader.boolean()?, reader.boolean()?],
+                    selected_terminates: reader.boolean()?,
                     selected_identity: TerminalIdentityIndex(reader.u32()?),
                     selected_contract_commitment: reader.array()?,
                     selected_reach: decode_ids(reader, "ServiceId")?,
@@ -280,21 +345,38 @@ fn decode_term(reader: &mut Reader<'_>) -> Result<Dependency, CodecError> {
     })
 }
 
+type OperationalTerms = (
+    [u8; 32],
+    Dependency,
+    Dependency,
+    [Dependency; 2],
+    Dependency,
+);
+
 fn encode_operational(
     writer: &mut Writer,
     base: [u8; 32],
     suspension: &Dependency,
     blocking: &Dependency,
+    crashes: &[Dependency; 2],
+    termination: &Dependency,
 ) -> Result<(), CodecError> {
     writer.bytes(&base);
     encode_term(writer, suspension)?;
-    encode_term(writer, blocking)
+    encode_term(writer, blocking)?;
+    encode_term(writer, &crashes[0])?;
+    encode_term(writer, &crashes[1])?;
+    encode_term(writer, termination)
 }
 
-fn decode_operational(
-    reader: &mut Reader<'_>,
-) -> Result<([u8; 32], Dependency, Dependency), CodecError> {
-    Ok((reader.array()?, decode_term(reader)?, decode_term(reader)?))
+fn decode_operational(reader: &mut Reader<'_>) -> Result<OperationalTerms, CodecError> {
+    Ok((
+        reader.array()?,
+        decode_term(reader)?,
+        decode_term(reader)?,
+        [decode_term(reader)?, decode_term(reader)?],
+        decode_term(reader)?,
+    ))
 }
 
 pub fn encode_argument(writer: &mut Writer, argument: &ClosedReachArgument) {
@@ -346,18 +428,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_generic_contract_ends_after_its_blocking_dependency() {
+    fn the_generic_contract_ends_after_its_termination_dependency() {
         let mut writer = Writer::default();
         let suspend = Dependency::parameter(3, true);
-        let block = true.into();
-        encode_operational(&mut writer, [7; 32], &suspend, &block).unwrap();
+        let block: Dependency = true.into();
+        let crashes = [Dependency::parameter(1, true), false.into()];
+        let termination = Dependency::parameter(2, true);
+        encode_operational(
+            &mut writer,
+            [7; 32],
+            &suspend,
+            &block,
+            &crashes,
+            &termination,
+        )
+        .unwrap();
         let mut expected = vec![7; 32];
-        expected.extend_from_slice(&[0, 1, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0]);
+        expected.extend_from_slice(&[
+            0, 1, 0, 0, 0, 3, 0, 0, 0, // suspend: false, [3]
+            1, 0, 0, 0, 0, // block: true, []
+            0, 1, 0, 0, 0, 1, 0, 0, 0, // trap: false, [1]
+            0, 0, 0, 0, 0, // abort: false, []
+            0, 1, 0, 0, 0, 2, 0, 0, 0, // termination: false, [2]
+        ]);
         assert_eq!(writer.finish(), expected);
         let mut reader = Reader::new(&expected);
         assert_eq!(
             decode_operational(&mut reader).unwrap(),
-            ([7; 32], suspend, block)
+            ([7; 32], suspend, block, crashes, termination)
         );
         assert_eq!(reader.remaining(), 0);
     }

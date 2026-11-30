@@ -2,7 +2,7 @@
 use diagnostics::Diagnostic;
 use native_scalar_inputs::EvaluationReceipt;
 use psi_scalar_applications::AdmittedScalarApplications;
-use verified_optimization_input::TerminalNativeRealizationProposal;
+use target_bound_proposal::TerminalNativeRealizationProposal;
 
 pub(crate) fn complete(
     artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,

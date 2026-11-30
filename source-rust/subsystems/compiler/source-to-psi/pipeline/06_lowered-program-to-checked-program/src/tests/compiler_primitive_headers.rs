@@ -1383,3 +1383,276 @@ machine main() crashes Trap {
         )), "a missing replacement bound or invalid prior cell must not restore the array: {verdicts:?}");
     }
 }
+
+#[test]
+fn checked_inline_assembly_register_and_gdt_operations_publish_and_enforce_authority() {
+    const ASSEMBLY_CORE: &str =
+        include_str!("../../../../../../../../source/library/core/assembly.omg");
+    let check_source = |source: &str| {
+        let typed = super::build_purpose::frontier_with_core(
+            source,
+            "machine build_entry() {}",
+            source_provenance::DependencyScope::Product,
+            &[("assembly.omg", "assembly", ASSEMBLY_CORE)],
+        );
+        judge_observed(&typed)
+    };
+
+    let positive = r#"use {omega}/language/core/assembly.omg;
+
+machine main() -> u64
+reaches |assembly|::PortIo + |assembly|::MachineControl
+{
+    let mutable status: u8 = 0;
+    asm { out 1019, 128 }
+    asm { in status, 1021 }
+    let mutable cr0: u64 = 0;
+    let mutable cr3: u64 = 0;
+    let mutable efer: u64 = 0;
+    let mutable saved: u64 = 0;
+    let msr: u32 = 3221225600;
+    asm { cli }
+    asm { read_cr0 cr0 }
+    asm { read_cr3 cr3 }
+    asm { write_cr3 cr3 }
+    asm { rdmsr efer, msr }
+    asm clobbers r10, r15 { pushfq saved }
+    let mutable gdtr: [u8; 10];
+    asm clobbers r10 { sgdt @write gdtr }
+    asm clobbers r10 { lgdt @gdtr }
+    asm { hlt }
+    cr0 ^ cr3 ^ efer ^ saved ^ (status as u64)
+}
+"#;
+    let verdicts = check_source(positive);
+    assert!(!verdicts.is_empty());
+    for verdict in verdicts {
+        let Ok(crate::RouteVerdict::Accepted(accepted)) = verdict else {
+            panic!("cataloged register and GDT assembly operations must pass: {verdict:?}");
+        };
+        let _publication = accepted
+            .publish_invocation()
+            .expect("published module with RegisterAccess and GlobalDescriptorTable must validate");
+    }
+
+    // Negative twin 1: missing `PortIo` reach on `asm { in ... }` must reject.
+    let missing_port = positive.replace(
+        "reaches |assembly|::PortIo + |assembly|::MachineControl",
+        "reaches |assembly|::MachineControl",
+    );
+    let verdicts = check_source(&missing_port);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| matches!(v, Ok(crate::RouteVerdict::Rejected { .. }))),
+        "port I/O without PortIo reach must reject: {verdicts:?}"
+    );
+
+    // Negative twin 2: missing `MachineControl` reach on control/GDT instructions must reject.
+    let missing_machine_control = r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::PortIo
+{
+    let mutable gdtr: [u8; 10];
+    asm clobbers r10 { sgdt @write gdtr }
+}
+"#;
+    let verdicts = check_source(missing_machine_control);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| matches!(v, Ok(crate::RouteVerdict::Rejected { .. }))),
+        "sgdt without MachineControl reach must reject: {verdicts:?}"
+    );
+}
+
+#[test]
+fn checked_descriptor_control_operations_publish_and_enforce_authority_and_bounds() {
+    const ASSEMBLY_CORE: &str =
+        include_str!("../../../../../../../../source/library/core/assembly.omg");
+    const CODE_SEGMENT_CORE: &str =
+        include_str!("../../../../../../../../source/library/core/code_segment.omg");
+    const DATA_SEGMENT_CORE: &str =
+        include_str!("../../../../../../../../source/library/core/data_segment.omg");
+    const TASK_REGISTER_CORE: &str =
+        include_str!("../../../../../../../../source/library/core/task_register.omg");
+    let check_source = |source: &str| {
+        let typed = super::build_purpose::frontier_with_core(
+            source,
+            "machine build_entry() {}",
+            source_provenance::DependencyScope::Product,
+            &[
+                ("assembly.omg", "assembly", ASSEMBLY_CORE),
+                ("code_segment.omg", "code_segment", CODE_SEGMENT_CORE),
+                ("data_segment.omg", "data_segment", DATA_SEGMENT_CORE),
+                ("task_register.omg", "task_register", TASK_REGISTER_CORE),
+            ],
+        );
+        let find_trait = |trees: &crate::source_state::TypedTrees, name: &str| {
+            trees
+                .traits()
+                .iter()
+                .find(|t| t.name.as_str() == name)
+                .map(|t| t.symbol)
+        };
+        let find_conformance = |trees: &crate::source_state::TypedTrees, name: &str| {
+            trees
+                .conformances()
+                .iter()
+                .find(|c| trees.symbols.name(c.symbol) == name)
+                .map(|c| c.symbol)
+        };
+        let mut selected = Vec::new();
+        for provider_name in [
+            "X86CodeSegmentControl",
+            "X86DataSegmentControl",
+            "X86TaskRegisterControl",
+        ] {
+            if let Some(declaration) = find_conformance(&typed, provider_name) {
+                selected.push(crate::preparation::SelectedDeclaration::Provider(
+                    crate::preparation::SelectedProvider {
+                        declaration,
+                        application: None,
+                    },
+                ));
+            }
+        }
+        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &selected)
+            .expect("prepare descriptor control fixture");
+        let trees = prepared.trees();
+        let mut supplies = Vec::new();
+        for (trait_name, provider_name) in [
+            ("CodeSegmentControl", "X86CodeSegmentControl"),
+            ("DataSegmentControl", "X86DataSegmentControl"),
+            ("TaskRegisterControl", "X86TaskRegisterControl"),
+        ] {
+            if let (Some(slot), Some(provider)) = (
+                find_trait(trees, trait_name),
+                find_conformance(trees, provider_name),
+            ) {
+                supplies.push(crate::lowering::Supply { slot, provider });
+            }
+        }
+        let main = super::build_purpose::symbol(trees, "main");
+        crate::judge_compilation(
+            crate::lowering::prepare_compilation(
+                &prepared,
+                crate::lowering::Compilation {
+                    calling: None,
+                    providers: None,
+                    declaration_metadata: &[],
+                    entries: &[main],
+                    subjects: &[],
+                    purpose: source_provenance::DependencyScope::Product,
+                    selected: &[],
+                    bindings: &[],
+                    supplies: &supplies,
+                },
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .expect("descriptor control fixture must lower to checker input")
+            .program,
+        )
+    };
+
+    let positive = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/code_segment.omg;
+use {omega}/language/core/data_segment.omg;
+use {omega}/language/core/task_register.omg;
+
+machine main(tss: @[u8; 104]) -> u16
+reaches |assembly|::MachineControl + |code_segment|::CodeSegmentControl + |data_segment|::DataSegmentControl + |task_register|::TaskRegisterControl
+invokes |code_segment|::CodeSegmentControl
+invokes |data_segment|::DataSegmentControl
+invokes |task_register|::TaskRegisterControl
+{
+    let mutable gdt: [u64; 5] = [0, 0, 0, 0, 0];
+    let cs_ok: bool = |code_segment|::CodeSegmentControl::reload::<5>(@mutable gdt, 8);
+    let ds_ok: bool = |data_segment|::DataSegmentControl::reload::<5>(@mutable gdt, 16);
+    let tr_ok: bool = |task_register|::TaskRegisterControl::activate::<5>(@mutable gdt, tss, 24);
+    let cs: u16 = |code_segment|::CodeSegmentControl::selector();
+    let ds: |data_segment|::DataSelectors = |data_segment|::DataSegmentControl::selectors();
+    let tr: u16 = |task_register|::TaskRegisterControl::selector();
+    let combined: u16 = cs ^ ds.ds ^ ds.es ^ ds.ss ^ ds.fs ^ ds.gs ^ tr;
+    transition (cs_ok && ds_ok && tr_ok) {
+        true -> { combined },
+        false -> { 0 }
+    }
+}
+"#;
+    let verdicts = check_source(positive);
+    assert!(!verdicts.is_empty());
+    let mut saw_reload_code = false;
+    let mut saw_reload_data = false;
+    let mut saw_activate_tr = false;
+    let mut saw_read_tr = false;
+    let mut saw_read_seg = 0usize;
+    for (part, verdict) in verdicts.into_iter().enumerate() {
+        let Ok(crate::RouteVerdict::Accepted(accepted)) = verdict else {
+            panic!("descriptor control part {part} must pass: {verdict:?}");
+        };
+        if part != 0 {
+            continue;
+        }
+        let publication = accepted
+            .publish_invocation()
+            .expect("published module with descriptor control operations must validate");
+        for machine in &publication.artifact.view().module().machines {
+            for operation in machine.operations() {
+                match &operation.kind {
+                    terminal_psi::OperationKind::ReloadSegmentDescriptors {
+                        kind: language_core::descriptor_tables::SegmentReload::Code,
+                        entries: 5,
+                        ..
+                    } => saw_reload_code = true,
+                    terminal_psi::OperationKind::ReloadSegmentDescriptors {
+                        kind: language_core::descriptor_tables::SegmentReload::Data,
+                        entries: 5,
+                        ..
+                    } => saw_reload_data = true,
+                    terminal_psi::OperationKind::ActivateTaskRegister { entries: 5, .. } => {
+                        saw_activate_tr = true;
+                    }
+                    terminal_psi::OperationKind::ReadTaskRegister { .. } => saw_read_tr = true,
+                    terminal_psi::OperationKind::ReadSegmentSelector { .. } => saw_read_seg += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert!(
+        saw_reload_code && saw_reload_data && saw_activate_tr && saw_read_tr && saw_read_seg >= 6,
+        "expected all descriptor operations in published Terminal Psi (code={saw_reload_code}, data={saw_reload_data}, activate_tr={saw_activate_tr}, read_tr={saw_read_tr}, read_seg={saw_read_seg})"
+    );
+
+    // Negative twin 1: omitting `MachineControl` reach must reject.
+    let missing_authority = positive.replace("|assembly|::MachineControl + ", "");
+    let verdicts = check_source(&missing_authority);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| matches!(v, Ok(crate::RouteVerdict::Rejected { .. }))),
+        "descriptor control without MachineControl reach must reject: {verdicts:?}"
+    );
+
+    // Negative twin 2: `activate` with Entries = 1 violates Entries >= 2 and must reject.
+    let out_of_range = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/task_register.omg;
+
+machine main(tss: @[u8; 104]) -> bool
+reaches |assembly|::MachineControl + |task_register|::TaskRegisterControl
+invokes |task_register|::TaskRegisterControl
+{
+    let mutable gdt: [u64; 1] = [0];
+    |task_register|::TaskRegisterControl::activate::<1>(@mutable gdt, tss, 8)
+}
+"#;
+    let verdicts = check_source(out_of_range);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| matches!(v, Ok(crate::RouteVerdict::Rejected { .. }))),
+        "activate_task_register with Entries=1 must reject: {verdicts:?}"
+    );
+}

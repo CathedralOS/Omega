@@ -1,0 +1,274 @@
+use crate::declaration_selection::AuthoredDeclarationSelectionKind;
+use crate::declaration_selection::AuthoredDeclarationSelectionLateBinding;
+use crate::declaration_selection::AuthoredDeclarationSelectionTarget;
+use crate::expressions::operand_owners::CohortOperandOwners;
+use crate::source_state::TypedTrees;
+use crate::source_state::expression::ExpressionNode;
+use crate::source_state::types::{
+    DomainConstraint, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
+};
+use crate::tables::expression_table;
+use crate::types::type_reference::domain_constraints::normalize_domain_constraints_for_type;
+use diagnostics::Diagnostic;
+use symbols::SymbolHandle;
+
+pub(crate) fn normalize_qualification_casts_in_cohort(
+    source: &crate::source_resolved::SymbolResolvedTrees,
+    program: &mut TypedTrees,
+    cohort: &crate::lowerer::TypingCohort<'_>,
+    owners: &mut CohortOperandOwners,
+    cast_destinations: &[TypeReferenceHandle],
+) -> Result<(), Diagnostic> {
+    let expression_frontier = cohort.typed_expressions;
+    let sites = expression_table(program)
+        .iter_expressions_from(expression_frontier + 1)
+        .filter_map(|(handle, expression)| {
+            let ExpressionNode::Cast(_) = expression else {
+                return None;
+            };
+            Some(handle)
+        })
+        .collect::<Vec<_>>();
+    // A value cast's declared target supplies its result type before an
+    // enclosing operator or domain-entry run reads that operand. Checking
+    // the conversion itself still belongs to the lowered-form checker.
+    for handle in &sites {
+        let cast = *program.expression_table.cast_node(*handle).unwrap();
+        if !cast.semantic_domain.is_empty() || cast.form.entry().is_some() {
+            continue;
+        }
+        let result = if cast.domain == numerics::arithmetic::ArithmeticDomain::Exact {
+            Some(cast.target_type)
+        } else if let TypeReferenceNode::Named { symbol, .. } = program
+            .type_reference_table
+            .type_reference(cast.target_type)
+        {
+            program
+                .type_reference_table
+                .find_arithmetic_result_type_reference(*symbol, cast.domain)
+        } else {
+            program
+                .type_reference_table
+                .find_policy_qualified_type_reference(cast.target_type, cast.domain)
+        };
+        let result = result.unwrap_or_default();
+        if let ExpressionNode::Cast(target) = program.expression_table.expression_mut(*handle) {
+            target.result_type = result;
+        }
+        if result.is_valid() {
+            owners.propagate_expression(program, *handle);
+        }
+    }
+    crate::expressions::expression_meanings::prepare_in_cohort(
+        source,
+        program,
+        cohort,
+        owners,
+        cast_destinations,
+    )?;
+    let mut updates = Vec::with_capacity(sites.len());
+    let mut types = crate::types::typing_queries::DeclaredExpressionTypes::default();
+    let mut mutated_casts = Vec::new();
+
+    for handle in sites {
+        let cast = *program.expression_table.cast_node(handle).unwrap();
+        if cast.form == language_core::CastForm::Value && cast.semantic_domain.is_empty() {
+            owners.ensure(program, cohort);
+            let mut carriers = owners
+                .expression_owners(handle)
+                .map(|owner| types.get(program, owner, cast.value));
+            if let Some(Some(carrier)) = carriers.next()
+                && carriers.all(|other| other == Some(carrier))
+                && let ExpressionNode::Cast(row) = program.expression_table.expression_mut(handle)
+            {
+                row.operand_type = carrier;
+                mutated_casts.push(handle);
+            }
+        }
+        // A run typing deferred to its declaration has no types to settle.
+        if cast.form.entry().is_some() && !cast.result_type.is_valid() {
+            continue;
+        }
+        // Policy entries were accounted together; ordinary value casts
+        // already retain the result of their declared target above.
+        if cast.semantic_domain.is_empty() {
+            continue;
+        }
+        let matching_occurrences = expression_table(program)
+            .authored_selection_occurrences(handle)
+            .filter(|occurrence| {
+                program
+                    .authored_declaration_selections()
+                    .get(*occurrence)
+                    .is_some_and(|selection| {
+                        selection.kind() == AuthoredDeclarationSelectionKind::DomainMembership
+                    })
+            })
+            .collect::<Vec<_>>();
+        let [authored_occurrence] = matching_occurrences.as_slice() else {
+            return Err(Diagnostic::error(format!(
+                "semantic qualification cast retains {} authored domain-selection occurrences; expected exactly one",
+                matching_occurrences.len(),
+            )));
+        };
+        let authored_occurrence = *authored_occurrence;
+        let Some(authored_selection) = program
+            .authored_declaration_selections()
+            .get(authored_occurrence)
+        else {
+            return Err(Diagnostic::error(
+                "semantic qualification cast retains an unknown authored domain-selection occurrence",
+            ));
+        };
+        if authored_selection.source_span().span.start >= authored_selection.source_span().span.end
+            || !matches!(
+                authored_selection.target(),
+                AuthoredDeclarationSelectionTarget::LateBound(
+                    AuthoredDeclarationSelectionLateBinding::CheckedDomainMembership
+                ) | AuthoredDeclarationSelectionTarget::Resolved(_)
+            )
+        {
+            return Err(
+            Diagnostic::error(
+                "semantic qualification cast authored domain custody is empty or has the wrong binding family",
+            )
+            .with_source_span(authored_selection.source_span()),
+        );
+        }
+        if cast.form.entry().is_some() {
+            // Accounting selected this entry against both sides of the cast.
+            // In particular, its result can have removed the domain's carrier
+            // qualifications. Finalize the original selection at its source.
+            updates.push((
+                handle,
+                authored_occurrence,
+                cast.semantic_domain_symbol,
+                cast.semantic_domain_id,
+            ));
+            continue;
+        }
+        let name = expression_table(program).name_path_string(cast.semantic_domain);
+        let arguments = program
+            .type_reference_table
+            .type_reference_handles(cast.semantic_domain_arguments)
+            .to_vec();
+        let carrier = cast.target_type;
+        let matches = crate::types::type_reference::domain_constraints::select_domain_candidates(
+            source,
+            program,
+            carrier,
+            &name,
+            Some(authored_selection.source_span()),
+            SymbolHandle::invalid(),
+            &arguments,
+        );
+        let [domain] = matches.as_slice() else {
+            updates.push((
+                handle,
+                authored_occurrence,
+                SymbolHandle::invalid(),
+                semantic_vocabulary::SemanticDomainId::NULL,
+            ));
+            continue;
+        };
+        let index_parameters = crate::source_state::domain::index_parameters(program, domain);
+        if arguments.len() != index_parameters.len() {
+            return Err(Diagnostic::error(format!(
+                "domain family `{}` requires {} closed index argument(s), but {} were supplied by `as ... in {name}`",
+                domain.name,
+                index_parameters.len(),
+                arguments.len(),
+            )));
+        }
+        let (semantic_id, supplied) = crate::types::type_reference::selected_domain_application(
+            program,
+            domain.symbol,
+            carrier,
+            cast.semantic_domain_arguments,
+        )?;
+        if let ExpressionNode::Cast(selected) = program.expression_table.expression_mut(handle) {
+            selected.semantic_domain_arguments = supplied;
+        }
+        mutated_casts.push(handle);
+        updates.push((handle, authored_occurrence, domain.symbol, semantic_id));
+    }
+
+    let mut selections = program.authored_declaration_selections().clone();
+    for (_, authored_occurrence, domain, _) in &updates {
+        if !domain.is_valid() {
+            continue;
+        }
+        if let Some(resolved) = selections
+            .get(*authored_occurrence)
+            .and_then(|selection| selection.target().as_resolved().copied())
+        {
+            if resolved.selected_symbol() != *domain {
+                return Err(Diagnostic::error(
+                    "copied qualification cast changes its authored domain declaration",
+                ));
+            }
+            continue;
+        }
+        selections
+            .finalize_late_bound(
+                *authored_occurrence,
+                AuthoredDeclarationSelectionLateBinding::CheckedDomainMembership,
+                *domain,
+            )
+            .map_err(|error| {
+                Diagnostic::error(format!(
+                    "failed to finalize semantic qualification-cast domain custody: {error:?}",
+                ))
+            })?;
+    }
+    program.retain_authored_declaration_selections(selections);
+
+    for (handle, _, domain, semantic_id) in updates {
+        let Some(authored) = program.expression_table.cast_node(handle) else {
+            continue;
+        };
+        let authored = *authored;
+        if authored.form.entry().is_some() {
+            continue;
+        }
+        let result_type = if let Some(declaration) = program.domain_definition(domain) {
+            let qualification = DomainConstraint {
+                name: declaration.name.clone(),
+                symbol: domain,
+                arguments: program
+                    .type_reference_table
+                    .type_reference_handles(authored.semantic_domain_arguments)
+                    .to_vec(),
+                ..DomainConstraint::default()
+            };
+            let constraints = program
+                .type_reference_table
+                .insert_constraints([TypeConstraintNode::Domain(qualification)]);
+            let result = program
+                .type_reference_table
+                .insert(TypeReferenceNode::Constrained {
+                    base_type: authored.target_type,
+                    constraints,
+                });
+            normalize_domain_constraints_for_type(source, program, result)?;
+            result
+        } else {
+            TypeReferenceHandle::invalid()
+        };
+        let ExpressionNode::Cast(cast) = program.expression_table.expression_mut(handle) else {
+            continue;
+        };
+        cast.semantic_domain_symbol = domain;
+        cast.semantic_domain_id = semantic_id;
+        cast.result_type = result_type;
+        if cast.form.is_recast() && result_type.is_valid() {
+            cast.target_type = result_type;
+        }
+        if result_type.is_valid() {
+            mutated_casts.push(handle);
+        }
+    }
+    owners.propagate_expressions(program, mutated_casts);
+    owners.sync_applications(program);
+    Ok(())
+}

@@ -196,7 +196,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
         payload_scalar_bindings: BTreeMap::new(),
         scalar_payload_writes: BTreeMap::new(),
         payload_invalidations: BTreeMap::new(),
-        private_observation_inputs: Default::default(),
+        private_storage: Default::default(),
         unresolved_contents_writes: BTreeSet::new(),
         storage_derivations: BTreeSet::new(),
         calls: BTreeMap::new(),
@@ -709,7 +709,7 @@ fn bare_machine(
         payload_scalar_bindings: BTreeMap::new(),
         scalar_payload_writes: BTreeMap::new(),
         payload_invalidations: BTreeMap::new(),
-        private_observation_inputs: Default::default(),
+        private_storage: Default::default(),
         unresolved_contents_writes: BTreeSet::new(),
         storage_derivations,
         calls: BTreeMap::new(),
@@ -1595,6 +1595,42 @@ fn storage_access_frames_keep_helper_identity_and_unknown_calls() {
             .storage_access_frame(caller_id)
             .unwrap()
             .is_none()
+    );
+    // A sealed transfer owns no worker execution. Only the matching step
+    // must resolve the worker's actual accesses, including nested calls.
+    let call = graph[0].calls.get_mut(&entry).unwrap().as_mut().unwrap();
+    let DescriptorInvocationTarget::Public {
+        effects_machine, ..
+    } = &mut call[0].target
+    else {
+        unreachable!()
+    };
+    *effects_machine = None;
+    graph[1].calls.insert(entry, None);
+    let checked = OperationId::new(1).unwrap();
+    let other = OperationId::new(2).unwrap();
+    use crate::descriptor_lifetimes::ActivationAccess::{Prepare, Resume, Step};
+    for (operation, access, complete) in [
+        (checked, Prepare(helper_id), true),
+        (checked, Resume, true),
+        (other, Resume, false),
+        (checked, Step(helper_id), false),
+    ] {
+        graph[0].flow.get_mut(&entry).unwrap().activation_access = Some((operation, access));
+        assert_eq!(
+            DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph)
+                .storage_access_frame(caller_id)
+                .unwrap()
+                .is_some(),
+            complete
+        );
+    }
+    graph[1].calls.clear();
+    assert!(
+        DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph)
+            .storage_access_frame(caller_id)
+            .unwrap()
+            .is_some()
     );
 }
 
@@ -2767,6 +2803,60 @@ fn an_indexed_reference_arrival_keeps_address_and_contents_separate() {
 }
 
 #[test]
+fn opaque_contents_follow_the_reference_to_their_actual_input() {
+    let value = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::TypeParameter,
+        ..scalar_type(1)
+    };
+    let reference = reference_type(2, value.id, StructuralAccess::SharedBorrow);
+    let source = location(1);
+    let borrowed = location(2);
+    let types = [value, reference];
+    let machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        vec![
+            DescriptorPlace {
+                producer: None,
+                place: source.root,
+                definition: DescriptorDefinition::Parameter {
+                    position: 0,
+                    access: StructuralAccess::Owned,
+                    structural_type: types[1].id,
+                },
+            },
+            DescriptorPlace {
+                producer: None,
+                place: borrowed.root,
+                definition: DescriptorDefinition::Local,
+            },
+        ],
+        BTreeMap::from([(source.root, types[1].id), (borrowed.root, types[1].id)]),
+        BTreeSet::new(),
+    );
+    let graph = [machine];
+    let replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
+    let machine = &graph[0];
+    let mut state = replay.initial(machine).unwrap();
+    let incoming = replay.read(machine, &state, &source).unwrap();
+    state.slots_mut().insert(borrowed.clone(), Some(incoming));
+    let packet = |mut location: DescriptorLocation| {
+        location.path.extend([
+            DescriptorPathSegment::Referent,
+            DescriptorPathSegment::UnknownContents,
+        ]);
+        DescriptorContentsQuery::from_location(&location)
+    };
+    let query = packet(borrowed.clone());
+    let expected = Origin::IncomingContents(packet(source), Projection::new(&[]));
+    assert_eq!(
+        replay.read_contents(machine, &state, &query),
+        Some(BTreeSet::from([expected]))
+    );
+    state.slots_mut().insert(borrowed, None);
+    assert_eq!(replay.read_contents(machine, &state, &query), None);
+}
+
+#[test]
 fn an_opaque_arrival_keeps_its_input_loan_observations() {
     use crate::descriptors::descriptor_lifetimes::{
         DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource, DescriptorFlowStep,
@@ -3734,5 +3824,130 @@ fn branch_selected_storage_keeps_every_backing_origin() {
         assert!(!super::case_flow::established(
             &replay, &machine, &written, fact
         ));
+    }
+}
+
+#[test]
+fn stepping_an_owner_returns_its_original_stack_and_keeps_other_loans_private() {
+    use semantic_vocabulary::{BoundaryMachineId, OperationId};
+    let owner = location(1);
+    let mut hidden = owner.clone();
+    hidden.path.push(DescriptorPathSegment::UnknownContents);
+    let preparation = BoundaryMachineId::new(1).unwrap();
+    let other_preparation = BoundaryMachineId::new(2).unwrap();
+    let identity = MachineId::new(1).unwrap();
+    let ty = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::BorrowingOpaque {
+            lifetime_count: 1.try_into().unwrap(),
+        },
+        ..scalar_type(1)
+    };
+    let id = ty.id;
+    let machine = bare_machine(
+        identity,
+        vec![DescriptorPlace {
+            producer: None,
+            place: owner.root,
+            definition: DescriptorDefinition::Parameter {
+                position: 0,
+                structural_type: id,
+                access: StructuralAccess::Owned,
+            },
+        }],
+        [(owner.root, id)].into(),
+        BTreeSet::new(),
+    );
+    let types = [ty];
+    let graph = [machine];
+    let machine = &graph[0];
+    let replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
+    let locations = [Some(owner.clone())];
+    let inputs = [Some(DescriptorContentsQuery::from_location(&owner))];
+    let actuals = DescriptorActualInputs {
+        arguments: &locations,
+        argument_contents: &inputs,
+        scalar_arguments: &[],
+        native_address_arguments: &[],
+    };
+    let query = |preparation, worker_result| {
+        DescriptorStoredOrigin::OwnerBacking(OwnerBacking {
+            preparation,
+            owner: Box::new(DescriptorStoredOrigin::IncomingSlot {
+                position: 0,
+                path: hidden.path.clone(),
+            }),
+            projection: Projection::new(&[]),
+            worker_result,
+        })
+    };
+    let mut state = State::default();
+    state.slots_mut().insert(
+        hidden.clone(),
+        Some([Origin::Incoming(hidden.clone())].into()),
+    );
+    let formal = replay
+        .substitute_actuals(machine, &state, actuals, &query(preparation, None))
+        .expect("a helper can retain the backing query for its incoming owner");
+    assert_eq!(formal.len(), 1);
+    let symbolic = replay.symbolic(machine, formal.clone()).unwrap();
+    assert!(
+        matches!(symbolic.as_slice(), [DescriptorSourceOrigin::OwnerBacking(held)]
+        if held.preparation == preparation && held.worker_result.is_none()
+        && held.owner_query().and_then(|query| query.exact_location()).as_ref() == Some(&owner))
+    );
+    let observed = replay.resolved(machine, formal.clone()).unwrap();
+    assert!(
+        matches!(observed.as_slice(), [DescriptorCallOrigin::Argument { source, projection }]
+        if *source == owner.root && projection.indirect && !projection.exact)
+    );
+    let summary = replay.exported(machine, formal.first().unwrap()).unwrap();
+    // Two activations of the same worker each return their own caller storage.
+    for stack_slot in [2, 4] {
+        let stack = Origin::Storage(location(stack_slot));
+        let argument_loan = Origin::Storage(location(3));
+        let packet = ProducedContents {
+            producer: DescriptorInvocationSite {
+                machine: identity,
+                owner: DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap()),
+            },
+            path: hidden.path.clone(),
+            structural_type: id,
+            lifetime_dependencies: vec![DescriptorLifetimeDebt {
+                origin: argument_loan.clone(),
+                access: StructuralAccess::SharedBorrow,
+            }],
+            activation_backing: Some(ActivationBacking {
+                preparation,
+                sources: vec![stack.clone()],
+                worker_result: [(Vec::new(), vec![argument_loan.clone()])].into(),
+            }),
+        };
+        state.slots_mut().insert(
+            hidden.clone(),
+            Some([Origin::ProducedContents(packet)].into()),
+        );
+        assert_eq!(
+            replay.substitute_actuals(machine, &state, actuals, &summary),
+            Some([stack].into())
+        );
+        assert_eq!(
+            replay.substitute_actuals(machine, &state, actuals, &query(preparation, Some(vec![]))),
+            Some([argument_loan].into())
+        );
+        assert!(
+            replay
+                .substitute_actuals(
+                    machine,
+                    &state,
+                    actuals,
+                    &query(preparation, Some(hidden.path.clone()))
+                )
+                .is_none()
+        );
+        assert!(
+            replay
+                .substitute_actuals(machine, &state, actuals, &query(other_preparation, None))
+                .is_none()
+        );
     }
 }

@@ -337,7 +337,7 @@ mod tests {
         FinalImage, FinalImageImport, FinalImageImportPlan, FinalImageMemory, FinalImageRelocation,
         FinalImageSection, FinalImageSymbol,
     };
-    use object_file::{RelocationKind, SymbolKind};
+    use native_object::{RelocationKind, SymbolKind};
     use target::NativeTarget;
 
     fn returning_image() -> FinalImage {

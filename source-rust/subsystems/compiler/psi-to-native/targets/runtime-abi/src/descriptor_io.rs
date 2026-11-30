@@ -9,7 +9,9 @@ finite input or buffered output. Recognizing an entry supplies no environment
 or permission to execute it through an unmodeled worker.
 */
 
-use target::{ForeignLocatorCandidate, NormalizedForeignLocator, TargetProfile};
+use target::{
+    ForeignLocatorCandidate, ForeignLocatorIdentityDigest, NormalizedForeignLocator, TargetProfile,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DescriptorOperation {
@@ -37,10 +39,16 @@ pub fn descriptor_import(
 pub fn descriptor_import_identity(
     locator: &NormalizedForeignLocator,
 ) -> Option<(DescriptorAbi, DescriptorOperation)> {
-    let target = locator.target();
+    descriptor_import_by_digest(locator.target(), locator.identity_digest())
+}
+
+pub fn descriptor_import_by_digest(
+    target: TargetProfile,
+    locator: ForeignLocatorIdentityDigest,
+) -> Option<(DescriptorAbi, DescriptorOperation)> {
     let abi = match target {
         TargetProfile::MacosArm64 | TargetProfile::MacosX64 => DescriptorAbi::DarwinLibSystem,
-        TargetProfile::WindowsX64 => DescriptorAbi::WindowsCrt,
+        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => DescriptorAbi::WindowsCrt,
         TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => DescriptorAbi::LinuxLibc,
         _ => return None,
     };
@@ -73,13 +81,37 @@ pub fn descriptor_import_identity(
         };
         if target::normalize_foreign_locator(candidate, target)
             .ok()
-            .as_ref()
-            == Some(locator)
+            .is_some_and(|offered| offered.identity_digest() == locator)
         {
             return Some((abi, operation));
         }
     }
     None
+}
+
+pub fn descriptor_mode_import(locator: &NormalizedForeignLocator) -> bool {
+    descriptor_mode_import_by_digest(locator.target(), locator.identity_digest())
+}
+
+pub fn descriptor_mode_import_by_digest(
+    target: TargetProfile,
+    locator: ForeignLocatorIdentityDigest,
+) -> bool {
+    if !matches!(
+        target,
+        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
+    ) {
+        return false;
+    }
+    target::normalize_foreign_locator(
+        ForeignLocatorCandidate::PeByName {
+            library: b"msvcrt.dll".to_vec(),
+            export: b"_setmode".to_vec(),
+        },
+        target,
+    )
+    .ok()
+    .is_some_and(|offered| offered.identity_digest() == locator)
 }
 
 pub fn descriptor_system_call(

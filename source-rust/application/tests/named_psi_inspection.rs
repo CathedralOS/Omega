@@ -137,6 +137,140 @@ machine second(x: u32) -> u32 { x +% 1u32 }
 }
 
 #[test]
+fn decoded_observation_profile_rejects_mutated_exit_crash_and_commitment_associations() {
+    use terminal_codec::{
+        OBSERVATION_PROFILE_DOMAIN, decode_observation_profile, encode_observation_profile,
+    };
+
+    let project = TemporaryDirectory::create("psi-observer-exit", false).unwrap();
+    let saved = TemporaryDirectory::create("psi-observer-exit-files", false).unwrap();
+    std::fs::write(
+        project.path().join("build.omg"),
+        r#"use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "observer_exit" };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        project.path().join("main.omg"),
+        r#"use {omega}/language/core/process_exit.omg as process;
+
+public machine main() reaches |process|::ProcessExit crashes Trap {
+    let status: i32 = checked_step(6);
+    |process|::ProcessExit::exit_process(status);
+}
+
+machine checked_step(value: i32) -> i32 crashes Trap {
+    transition value == 0 {
+        true -> fail(),
+        false -> ok(value)
+    }
+    machine fail() -> i32 { crash Trap; }
+    machine ok(v: i32) -> i32 { v +% 1i32 }
+}
+"#,
+    )
+    .unwrap();
+
+    let artifact_path = saved.path().join("program.psi");
+    let emitted_psi = omega(project.path())
+        .arg("--emit-psi")
+        .arg(&artifact_path)
+        .args(["--target", "linux_x86_64", "build.omg"])
+        .output()
+        .unwrap();
+    assert!(emitted_psi.status.success(), "{emitted_psi:?}");
+    drop(project);
+
+    let profile_path = saved.path().join("observer.bin");
+    let run_profile = |action: &str| {
+        omega(saved.path())
+            .args([
+                "psi",
+                "inspect",
+                "--artifact",
+                "program.psi",
+                action,
+                "observer.bin",
+            ])
+            .output()
+            .unwrap()
+    };
+    let emitted = run_profile("--emit-observation-profile");
+    assert!(emitted.status.success(), "{emitted:?}");
+    let genuine = std::fs::read(&profile_path).unwrap();
+
+    // Independent decoding exposes the exact root, crash edge, and ProcessExit rows.
+    let decoded = decode_observation_profile(&genuine).unwrap();
+    assert!(!decoded.crash_sites.is_empty());
+    assert_eq!(decoded.terminal_external_sites.len(), 1);
+    assert!(
+        decoded.terminal_external_sites[0]
+            .identity
+            .contains("ProcessExit"),
+        "{:?}",
+        decoded.terminal_external_sites[0]
+    );
+    let verified = run_profile("--verify-observation-profile");
+    assert!(verified.status.success(), "{verified:?}");
+
+    // 1. Mutated crash cause (Trap -> Abort) rejects.
+    let mut mutated_crash = decoded.clone();
+    mutated_crash.crash_sites[0].cause = semantic_vocabulary::CrashCause::Abort;
+    std::fs::write(
+        &profile_path,
+        encode_observation_profile(&mutated_crash).unwrap(),
+    )
+    .unwrap();
+    let rejected = run_profile("--verify-observation-profile");
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+
+    // 2. Renamed terminal-external requirement identity rejects.
+    let mut renamed_exit = decoded.clone();
+    renamed_exit.terminal_external_sites[0].identity = "forged::ProcessExit::exit_process".into();
+    std::fs::write(
+        &profile_path,
+        encode_observation_profile(&renamed_exit).unwrap(),
+    )
+    .unwrap();
+    let rejected = run_profile("--verify-observation-profile");
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+
+    // 3. Dropped terminal-external site rejects.
+    let mut dropped_exit = decoded.clone();
+    dropped_exit.terminal_external_sites.clear();
+    std::fs::write(
+        &profile_path,
+        encode_observation_profile(&dropped_exit).unwrap(),
+    )
+    .unwrap();
+    let rejected = run_profile("--verify-observation-profile");
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+
+    // 4. Changed module commitment rejects.
+    let mut foreign_commit = decoded.clone();
+    foreign_commit.identity.program_fingerprint =
+        terminal_codec::SemanticFingerprint::from_bytes([0xee; 32]);
+    std::fs::write(
+        &profile_path,
+        encode_observation_profile(&foreign_commit).unwrap(),
+    )
+    .unwrap();
+    let rejected = run_profile("--verify-observation-profile");
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+
+    // 5. Revision-1 domain tag rejects.
+    let mut v1 = genuine;
+    v1[OBSERVATION_PROFILE_DOMAIN.len() - 1] = b'1';
+    std::fs::write(&profile_path, v1).unwrap();
+    let rejected = run_profile("--verify-observation-profile");
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+}
+
+#[test]
 fn a_saved_process_exit_can_use_a_status_computed_before_a_borrow_ends() {
     let project = TemporaryDirectory::create("saved-process-exit-status", false).unwrap();
     std::fs::write(

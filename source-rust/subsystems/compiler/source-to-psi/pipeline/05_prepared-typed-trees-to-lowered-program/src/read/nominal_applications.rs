@@ -26,17 +26,48 @@ impl Program<'_> {
         if aq != eq || ar != er {
             return None;
         }
-        let actual = self.record_sources.get(actual)?.application.as_ref()?;
-        let expected = self.record_sources.get(expected)?.application.as_ref()?;
+        let actual_row = self.records.get(actual)?;
+        let expected_row = self.records.get(expected)?;
+        let actual_app = self.record_sources.get(actual)?.application.as_ref()?;
+        let expected_app = self.record_sources.get(expected)?.application.as_ref()?;
+        let unwrap_slice_reference = |app: &SourceTypeApplication| {
+            if let TypeReferenceNode::Reference { referee, .. } = self
+                .typed
+                .type_reference_table
+                .type_reference(app.reference)
+            {
+                SourceTypeApplication {
+                    reference: *referee,
+                    ..app.clone()
+                }
+            } else {
+                app.clone()
+            }
+        };
+        let (actual_app, expected_base) = match (&actual_row.shape, &expected_row.shape) {
+            (
+                crate::StorageShape::ElementView {
+                    access: Some(_), ..
+                },
+                crate::StorageShape::ElementView { access: None, .. },
+            ) => (unwrap_slice_reference(actual_app), expected_app.clone()),
+            (
+                crate::StorageShape::ElementView { access: None, .. },
+                crate::StorageShape::ElementView {
+                    access: Some(_), ..
+                },
+            ) => (actual_app.clone(), unwrap_slice_reference(expected_app)),
+            _ => (actual_app.clone(), expected_app.clone()),
+        };
         let expected = SourceTypeApplication {
             scope: Arc::new(SourceTypeScope {
-                parent: Some(expected.scope.clone()),
+                parent: Some(expected_base.scope.clone()),
                 substitutions: const_sources.to_vec(),
                 rigid_parameters: Vec::new(),
             }),
-            ..expected.clone()
+            ..expected_base
         };
-        let a = actual.type_identity(self.typed);
+        let a = actual_app.type_identity(self.typed);
         let e = expected.type_identity(self.typed);
         if !a.is_valid() || !e.is_valid() {
             return None;
@@ -49,7 +80,7 @@ use crate::body::{CallTarget, Expression, ExpressionKind};
 use crate::source_state::types::{FixedArrayLength, TypeConstraintNode, TypeReferenceNode};
 use crate::{SourceOrigin, Unserved, refuse};
 use semantic_vocabulary::{MachineId, ScalarTerm, StructuralTypeId, ValueId};
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::Checked;
 
 pub(super) struct NominalTypeSource {
     callee: MachineId,
@@ -213,27 +244,41 @@ impl Program<'_> {
         let Some(constructor) = self.nominal_constructor(storage) else {
             return Ok(None);
         };
-        if self
+        let Some(constructor_source) = self
             .record_sources
             .get(constructor)
-            .and_then(|row| row.constant_input_owner)
-            != Some(*callee)
+            .and_then(|row| row.application.as_ref())
+        else {
+            return Ok(None);
+        };
+        if !self
+            .nominal_const_inputs(constructor_source, *callee)
+            .is_some_and(|inputs| !inputs.is_empty())
         {
             return Ok(None);
         }
         let Some(source) = self
             .record_sources
             .get(storage)
-            .filter(|row| row.constant_input_owner == Some(*callee))
+            .filter(|row| {
+                row.constant_input_owner
+                    .is_none_or(|owner| owner == *callee)
+            })
             .and_then(|row| row.application.as_ref())
             .cloned()
         else {
             return Ok(None);
         };
+        let mut rigid_parameters = Vec::new();
+        let mut frame = Some(self.source_scope.as_ref());
+        while let Some(current) = frame {
+            rigid_parameters.extend_from_slice(&current.rigid_parameters);
+            frame = current.parent.as_deref();
+        }
         let scope = Arc::new(SourceTypeScope {
             parent: Some(source.scope),
             substitutions: const_sources.to_vec(),
-            rigid_parameters: Vec::new(),
+            rigid_parameters,
         });
         let saved = std::mem::replace(&mut self.source_scope, scope);
         let result = self.value_type(caller, source.reference);
@@ -305,7 +350,7 @@ impl Program<'_> {
         let Some(symbol) = symbol else {
             return Ok(None);
         };
-        let parameters = self.typed.machine_type_parameters(symbol);
+        let parameters = self.generic_parameters(*callee, symbol)?;
         let parameters = parameters
             .iter()
             .filter(|parameter| {
@@ -396,12 +441,11 @@ impl Program<'_> {
     pub(crate) fn publish_nominal_calls(
         &self,
         calls: &[crate::source_state::SourceCallCorrespondence],
-        folded_calls: &[(
-            MachineId,
+        folded_calls: &[crate::source_state::SourceCallCorrespondence<
             semantic_vocabulary::EdgeId,
-            SymbolHandle,
-            crate::source_state::SourceNode,
-        )],
+        >],
+        forwarded: &crate::components::ForwardedConsts,
+        frame_types: &crate::components::FoldedFrameTypes,
         module: &mut terminal_psi::TerminalModule,
     ) -> Checked<Vec<terminal_psi::generic_calls::NominalCallType>> {
         use terminal_psi::generic_calls::{NominalCallType, NominalConstArgument};
@@ -422,50 +466,63 @@ impl Program<'_> {
                 })
                 .collect::<Vec<_>>();
             sources.sort_unstable_by_key(|(key, _)| *key);
-            let mut operations = module
+            use terminal_psi::CallSite;
+
+            let targets = module
                 .machines
                 .iter()
                 .flat_map(|machine| {
-                    machine
-                        .operations()
-                        .map(move |operation| ((machine.id, operation.id), operation))
+                    let operations = machine.operations().filter_map(|operation| {
+                        let invocation = operation.declared_invocation()?;
+                        let semantic_vocabulary::TargetMachineCallable::Machine(callee) =
+                            invocation.callee
+                        else {
+                            return None;
+                        };
+                        Some(((machine.id, CallSite::Operation(operation.id)), callee))
+                    });
+                    let tails = machine
+                        .call_formations
+                        .iter()
+                        .filter_map(|call| Some(((machine.id, call.site), call.tail_callee?)));
+                    operations.chain(tails)
                 })
-                .collect::<Vec<_>>();
-            operations.sort_unstable_by_key(|(key, _)| *key);
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let operations = calls.iter().map(|call| {
+                let site = match call.site {
+                    semantic_vocabulary::InvocationSite::Operation(id) => {
+                        Some(CallSite::Operation(id))
+                    }
+                    _ => None,
+                };
+                (call.machine, call.source_member, call.source, site)
+            });
+            let tails = folded_calls.iter().map(|call| {
+                (
+                    call.machine,
+                    call.source_member,
+                    call.source,
+                    Some(CallSite::Edge(call.site)),
+                )
+            });
             let mut result = Vec::new();
-            for call in calls {
-                let key = source_key(call.source_member, call.source);
+            for (machine, member, node, site) in operations.chain(tails) {
+                let key = source_key(member, node);
                 let first = sources.partition_point(|(candidate, _)| *candidate < key);
                 let last = sources.partition_point(|(candidate, _)| *candidate <= key);
                 if first == last {
                     continue;
                 }
-                let semantic_vocabulary::InvocationSite::Operation(operation) = call.site else {
-                    return Err(refuse_at(
-                        call.machine,
-                        Unserved::Call("nominal const call lost its operation coordinate"),
-                    ));
-                };
-                let fault = |detail| {
-                    refuse(
-                        call.machine,
-                        Construct::Operation(operation),
-                        Unserved::Call(detail),
+                let site = site.ok_or_else(|| {
+                    refuse_at(
+                        machine,
+                        Unserved::Call("nominal const call lost its emitted coordinate"),
                     )
-                };
-                let operation = operations
-                    .binary_search_by_key(&(call.machine, operation), |(key, _)| *key)
-                    .ok()
-                    .and_then(|position| operations.get(position))
-                    .map(|(_, operation)| *operation)
-                    .ok_or_else(|| fault("nominal call lost its emitted operation"))?;
-                let invocation = operation
-                    .declared_invocation()
+                })?;
+                let fault = |detail| refuse(machine, site.into(), Unserved::Call(detail));
+                let &callee = targets
+                    .get(&(machine, site))
                     .ok_or_else(|| fault("nominal call lost its declared invocation"))?;
-                let semantic_vocabulary::TargetMachineCallable::Machine(callee) = invocation.callee
-                else {
-                    return Err(fault("nominal call changed its callee kind"));
-                };
                 for (_, (position, source)) in &sources[first..last] {
                     if source.types.iter().all(|input| input.callee == callee) {
                         consumed[*position] = true;
@@ -475,17 +532,14 @@ impl Program<'_> {
                             continue;
                         }
                         let callee = module
-                            .machines
-                            .get(
-                                usize::try_from(callee.get() - 1)
-                                    .map_err(|_| fault("nominal callee index overflow"))?,
-                            )
-                            .filter(|machine| machine.id == callee)
+                            .machine(callee)
                             .ok_or_else(|| fault("nominal call lost its exact callee"))?;
-                        let actual_constructor =
-                            module
-                                .structural_type(input.actual_constructor)
-                                .ok_or_else(|| fault("nominal call lost its actual constructor"))?;
+                        let actual_type = frame_types.type_in_frame(machine, member, input.actual);
+                        let actual_constructor_id =
+                            frame_types.type_in_frame(machine, member, input.actual_constructor);
+                        let actual_constructor = module
+                            .structural_type(actual_constructor_id)
+                            .ok_or_else(|| fault("nominal call lost its actual constructor"))?;
                         let expected_constructor = module
                             .structural_type(input.expected_constructor)
                             .ok_or_else(|| fault("nominal call lost its formal constructor"))?;
@@ -509,18 +563,19 @@ impl Program<'_> {
                                     })?;
                                 Ok(NominalConstArgument {
                                     parameter: position,
-                                    actual: actual.clone(),
+                                    actual: forwarded.term_in_frame(actual, member, machine, &self.signatures)
+                                        .ok_or_else(|| fault("nominal index changes across the folded call cycle"))?,
                                 })
                             })
                             .collect::<Checked<Vec<_>>>()?;
                         result.push(NominalCallType {
-                            caller: call.machine,
-                            operation: operation.id,
+                            caller: machine,
+                            site,
                             callee: callee.id,
                             position: input.position,
-                            actual: input.actual,
+                            actual: actual_type,
                             expected: input.expected,
-                            actual_constructor: input.actual_constructor,
+                            actual_constructor: actual_constructor_id,
                             expected_constructor: input.expected_constructor,
                             declaration: actual_constructor.declaration_identity,
                             actual_application: identities.intern(
@@ -544,18 +599,6 @@ impl Program<'_> {
                     }
                 }
             }
-            for (position, source) in self.nominal_calls.iter().enumerate() {
-                if !consumed[position]
-                    && let Some((owner, node)) = source.source.node()
-                    && folded_calls
-                        .iter()
-                        .any(|&(_, _, folded_owner, folded_node)| {
-                            folded_owner == owner && folded_node == node
-                        })
-                {
-                    consumed[position] = true;
-                }
-            }
             if let Some(position) = consumed.iter().position(|consumed| !consumed) {
                 let source = &self.nominal_calls[position];
                 return Err(refuse_at(
@@ -564,15 +607,15 @@ impl Program<'_> {
                 )
                 .with_source_span(source.source.span()));
             }
-            result.sort_unstable_by_key(|row| (row.caller, row.operation, row.position));
-            if result.windows(2).any(|pair| {
-                (pair[0].caller, pair[0].operation, pair[0].position)
-                    == (pair[1].caller, pair[1].operation, pair[1].position)
-            }) {
-                let row = &result[0];
+            result.sort_unstable_by_key(NominalCallType::key);
+            if let Some(pair) = result
+                .windows(2)
+                .find(|pair| pair[0].key() == pair[1].key())
+            {
+                let row = &pair[0];
                 return Err(refuse(
                     row.caller,
-                    Construct::Operation(row.operation),
+                    row.site.into(),
                     Unserved::Call("nominal call repeats its source correspondence"),
                 ));
             }
@@ -611,5 +654,453 @@ impl Program<'_> {
         result.sort_unstable();
         result.dedup();
         result
+    }
+
+    /// Map each `member`-owned structural type (whose symbolic inputs are
+    /// invariant across the folded component) to an equivalent `frame`-owned
+    /// structural type so every folded frame owns all of its own array extents
+    /// and record clauses.
+    pub(crate) fn prepare_folded_frame_types(
+        &mut self,
+        components: &crate::components::Components,
+    ) -> Checked<crate::components::FoldedFrameTypes> {
+        use crate::components::{FoldedFrameTypes, FrameTypeMap};
+
+        let mut result = FoldedFrameTypes::default();
+        let machine_ids: Vec<MachineId> = self.signatures.iter().map(|(id, _)| id).collect();
+        for frame in machine_ids {
+            let members = components.invocation_members(frame)?;
+            if members.len() <= 1 || components.forwarded_consts.slots(frame).is_empty() {
+                continue;
+            }
+            let Some(frame_signature) = self.signatures.get(frame) else {
+                continue;
+            };
+            let frame_values = frame_signature.formal_values();
+            let frame_slots = components.forwarded_consts.slots(frame);
+            for &member in members {
+                if member == frame {
+                    continue;
+                }
+                let Some(member_signature) = self.signatures.get(member) else {
+                    continue;
+                };
+                let member_values = member_signature.formal_values();
+                let member_slots = components.forwarded_consts.slots(member);
+                let mut value_map = Vec::new();
+                for (&member_slot, &frame_slot) in member_slots.iter().zip(frame_slots) {
+                    if let (Some(Some(from)), Some(Some(to))) =
+                        (member_values.get(member_slot), frame_values.get(frame_slot))
+                    {
+                        value_map.push((*from, *to));
+                    }
+                }
+                if value_map.is_empty() {
+                    continue;
+                }
+                let owned: Vec<StructuralTypeId> = self
+                    .record_sources
+                    .iter()
+                    .filter_map(|(id, source)| {
+                        (source.constant_input_owner == Some(member)).then_some(id)
+                    })
+                    .collect();
+                if owned.is_empty() {
+                    continue;
+                }
+                let mut map = FrameTypeMap::default();
+                let mut active = Vec::new();
+                for ty in owned {
+                    let _ = self.rebind_folded_record_type(
+                        ty,
+                        member,
+                        frame,
+                        &value_map,
+                        &mut map,
+                        &mut active,
+                    )?;
+                }
+                result.insert(frame, member, map);
+            }
+        }
+        Ok(result)
+    }
+
+    fn rebind_folded_record_type(
+        &mut self,
+        ty: StructuralTypeId,
+        member: MachineId,
+        frame: MachineId,
+        value_map: &[(ValueId, ValueId)],
+        map: &mut crate::components::FrameTypeMap,
+        active: &mut Vec<StructuralTypeId>,
+    ) -> Checked<Option<StructuralTypeId>> {
+        use crate::StorageShape;
+        use semantic_vocabulary::{ScalarTerm, StructuralCaseId, StructuralFieldId};
+
+        if let Some(mapped) = map.mapped_type(ty) {
+            return Ok(Some(mapped));
+        }
+        let Some(source) = self.record_sources.get(ty) else {
+            return Ok(None);
+        };
+        if source.constant_input_owner != Some(member) {
+            return Ok(Some(ty));
+        }
+        if active.contains(&ty) {
+            return Ok(None);
+        }
+        active.push(ty);
+        let Some(record) = self.records.get(ty).cloned() else {
+            active.pop();
+            return Ok(None);
+        };
+        let source_declaration = source.declaration;
+        let source_cleanup = source.cleanup;
+        let source_application = source.application.clone();
+        let source_region_owner = source.region_owner;
+        let source_fields = source.fields.clone();
+        let source_cases = source.cases.clone();
+        let source_erased = source.erased.clone();
+
+        let rebind_child = |this: &mut Self,
+                            child: StructuralTypeId,
+                            map: &mut crate::components::FrameTypeMap,
+                            active: &mut Vec<StructuralTypeId>|
+         -> Checked<Option<StructuralTypeId>> {
+            this.rebind_folded_record_type(child, member, frame, value_map, map, active)
+        };
+        let rebind_value_type = |this: &mut Self,
+                                 value_type: ValueType,
+                                 map: &mut crate::components::FrameTypeMap,
+                                 active: &mut Vec<StructuralTypeId>|
+         -> Checked<Option<ValueType>> {
+            match value_type {
+                ValueType::Record(child, qualification, regions) => {
+                    let Some(mapped) = rebind_child(this, child, map, active)? else {
+                        return Ok(None);
+                    };
+                    Ok(Some(ValueType::Record(mapped, qualification, regions)))
+                }
+                other => Ok(Some(other)),
+            }
+        };
+
+        let rebound_shape = match &record.shape {
+            StorageShape::Reference { referent, access } => {
+                let Some(referent) = rebind_child(self, *referent, map, active)? else {
+                    active.pop();
+                    return Ok(None);
+                };
+                StorageShape::Reference {
+                    referent,
+                    access: *access,
+                }
+            }
+            StorageShape::ElementView {
+                element,
+                qualification,
+                access,
+            } => {
+                let Some(element) = rebind_child(self, *element, map, active)? else {
+                    active.pop();
+                    return Ok(None);
+                };
+                StorageShape::ElementView {
+                    element,
+                    qualification: *qualification,
+                    access: *access,
+                }
+            }
+            StorageShape::FixedArray {
+                element,
+                qualification,
+                length,
+            } => {
+                let Some(element) = rebind_child(self, *element, map, active)? else {
+                    active.pop();
+                    return Ok(None);
+                };
+                let length = match *length {
+                    terminal_psi::ArrayExtent::Parameter { owner, value } if owner == member => {
+                        let Some(mapped) = value_map
+                            .iter()
+                            .find_map(|(from, to)| (*from == value).then_some(*to))
+                        else {
+                            active.pop();
+                            return Ok(None);
+                        };
+                        terminal_psi::ArrayExtent::Parameter {
+                            owner: frame,
+                            value: mapped,
+                        }
+                    }
+                    terminal_psi::ArrayExtent::Parameter { owner, .. } if owner != frame => {
+                        active.pop();
+                        return Ok(None);
+                    }
+                    other => other,
+                };
+                StorageShape::FixedArray {
+                    element,
+                    qualification: *qualification,
+                    length,
+                }
+            }
+            StorageShape::Record(fields) => {
+                let mut rebound = Vec::with_capacity(fields.len());
+                for field in fields {
+                    let Some(value_type) = rebind_value_type(self, field.value_type, map, active)?
+                    else {
+                        active.pop();
+                        return Ok(None);
+                    };
+                    let mut cloned = field.clone();
+                    cloned.value_type = value_type;
+                    rebound.push(cloned);
+                }
+                StorageShape::Record(rebound)
+            }
+            StorageShape::Sum(cases) => {
+                let mut rebound = Vec::with_capacity(cases.len());
+                for case in cases {
+                    let mut cloned = case.clone();
+                    for field in &mut cloned.fields {
+                        let Some(value_type) =
+                            rebind_value_type(self, field.value_type, map, active)?
+                        else {
+                            active.pop();
+                            return Ok(None);
+                        };
+                        field.value_type = value_type;
+                    }
+                    rebound.push(cloned);
+                }
+                StorageShape::Sum(rebound)
+            }
+            other => other.clone(),
+        };
+
+        let mut rebound_erased = Vec::with_capacity(record.erased.len());
+        for field in &record.erased {
+            let Some(value_type) = rebind_value_type(self, field.value_type, map, active)? else {
+                active.pop();
+                return Ok(None);
+            };
+            let mut cloned = field.clone();
+            cloned.value_type = value_type;
+            rebound_erased.push(cloned);
+        }
+
+        // Substitute forwarded scalar value IDs in record `requires` clauses.
+        let mut value_terms = Vec::new();
+        if let Some(frame_signature) = self.signatures.get(frame) {
+            for &(from, to) in value_map {
+                if let Some(scalar_type) = frame_signature
+                    .formal_values()
+                    .into_iter()
+                    .zip(&frame_signature.parameters)
+                    .find_map(|(value, param)| (value == Some(to)).then(|| param.scalar())?)
+                {
+                    value_terms.push((from, ScalarTerm::value(to, scalar_type)));
+                }
+            }
+        }
+        let lookup_term = |value: ValueId| {
+            value_terms
+                .iter()
+                .find_map(|(from, term)| (*from == value).then_some(term))
+        };
+        let mut rebound_requires = Vec::with_capacity(record.requires.len());
+        for clause in &record.requires {
+            let mut all_bound = true;
+            clause.visit_value_ids(|value| {
+                all_bound &= lookup_term(value).is_some();
+            });
+            if !all_bound {
+                active.pop();
+                return Ok(None);
+            }
+            rebound_requires.push(
+                terminal_semantics::substitution::substitute_proposition_values_with(
+                    clause,
+                    &lookup_term,
+                ),
+            );
+        }
+
+        // Reuse an existing frame-owned twin when one already exists.
+        let existing = self.records.iter().find_map(|(candidate_id, candidate)| {
+            let candidate_source = self.record_sources.get(candidate_id)?;
+            if candidate_source.constant_input_owner != Some(frame)
+                || candidate_source.declaration != source_declaration
+                || candidate.multiplicity != record.multiplicity
+                || candidate.authored_layout != record.authored_layout
+                || candidate.cleanup != record.cleanup
+                || candidate.erased.len() != rebound_erased.len()
+                || candidate.requires.len() != rebound_requires.len()
+            {
+                return None;
+            }
+            let shapes_match = match (&rebound_shape, &candidate.shape) {
+                (StorageShape::Record(left), StorageShape::Record(right)) => {
+                    left.len() == right.len()
+                        && left.iter().zip(right).all(|(a, b)| {
+                            a.identity == b.identity
+                                && a.value_type == b.value_type
+                                && a.byte_predicates == b.byte_predicates
+                        })
+                }
+                (StorageShape::Sum(left), StorageShape::Sum(right)) => {
+                    left.len() == right.len()
+                        && left.iter().zip(right).all(|(a, b)| {
+                            a.identity == b.identity
+                                && a.fields.len() == b.fields.len()
+                                && a.fields.iter().zip(&b.fields).all(|(af, bf)| {
+                                    af.identity == bf.identity
+                                        && af.value_type == bf.value_type
+                                        && af.byte_predicates == bf.byte_predicates
+                                })
+                        })
+                }
+                (left, right) => left == right,
+            };
+            if !shapes_match {
+                return None;
+            }
+            if !rebound_erased.iter().zip(&candidate.erased).all(|(a, b)| {
+                a.identity == b.identity
+                    && a.type_identity == b.type_identity
+                    && a.value_type == b.value_type
+                    && a.evidence == b.evidence
+                    && a.value_index == b.value_index
+                    && a.case == b.case
+                    && a.position == b.position
+            }) {
+                return None;
+            }
+            let mut local_map = crate::components::FrameTypeMap {
+                fields: map.fields.clone(),
+                cases: map.cases.clone(),
+                ..Default::default()
+            };
+            match (&record.shape, &candidate.shape) {
+                (StorageShape::Record(left), StorageShape::Record(right)) => {
+                    for (a, b) in left.iter().zip(right) {
+                        local_map.insert_field(a.id, b.id);
+                    }
+                }
+                (StorageShape::Sum(left), StorageShape::Sum(right)) => {
+                    for (a, b) in left.iter().zip(right) {
+                        local_map.insert_case(a.id, b.id);
+                        for (af, bf) in a.fields.iter().zip(&b.fields) {
+                            local_map.insert_field(af.id, bf.id);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            for (a, b) in record.erased.iter().zip(&candidate.erased) {
+                local_map.insert_field(a.id, b.id);
+            }
+            let requires_match = rebound_requires.iter().zip(&candidate.requires).all(
+                |(rebound, existing_clause)| {
+                    let mut rebound = rebound.clone();
+                    local_map.rebind_proposition(&mut rebound);
+                    rebound == *existing_clause
+                },
+            );
+            requires_match.then_some((candidate_id, local_map))
+        });
+
+        if let Some((candidate_id, local_map)) = existing {
+            for (from, to) in local_map.fields {
+                map.insert_field(from, to);
+            }
+            for (from, to) in local_map.cases {
+                map.insert_case(from, to);
+            }
+            map.insert_type(ty, candidate_id);
+            active.pop();
+            return Ok(Some(candidate_id));
+        }
+
+        // Otherwise synthesize the frame-owned twin with fresh field/case IDs.
+        let mut new_shape = rebound_shape;
+        match (&record.shape, &mut new_shape) {
+            (StorageShape::Record(old_fields), StorageShape::Record(new_fields)) => {
+                for (old, new) in old_fields.iter().zip(new_fields.iter_mut()) {
+                    self.fields_minted += 1;
+                    let minted = StructuralFieldId::new(self.fields_minted).ok_or_else(|| {
+                        refuse_at(frame, Unserved::Type("field identity overflow"))
+                    })?;
+                    new.id = minted;
+                    map.insert_field(old.id, minted);
+                }
+            }
+            (StorageShape::Sum(old_cases), StorageShape::Sum(new_cases)) => {
+                for (old_case, new_case) in old_cases.iter().zip(new_cases.iter_mut()) {
+                    self.cases_minted += 1;
+                    let minted_case =
+                        StructuralCaseId::new(self.cases_minted).ok_or_else(|| {
+                            refuse_at(frame, Unserved::Type("case identity overflow"))
+                        })?;
+                    new_case.id = minted_case;
+                    map.insert_case(old_case.id, minted_case);
+                    for (old_field, new_field) in
+                        old_case.fields.iter().zip(new_case.fields.iter_mut())
+                    {
+                        self.fields_minted += 1;
+                        let minted =
+                            StructuralFieldId::new(self.fields_minted).ok_or_else(|| {
+                                refuse_at(frame, Unserved::Type("field identity overflow"))
+                            })?;
+                        new_field.id = minted;
+                        map.insert_field(old_field.id, minted);
+                    }
+                }
+            }
+            _ => {}
+        }
+        for (old_erased, new_erased) in record.erased.iter().zip(rebound_erased.iter_mut()) {
+            self.fields_minted += 1;
+            let minted = StructuralFieldId::new(self.fields_minted)
+                .ok_or_else(|| refuse_at(frame, Unserved::Type("field identity overflow")))?;
+            new_erased.id = minted;
+            map.insert_field(old_erased.id, minted);
+        }
+        for clause in &mut rebound_requires {
+            map.rebind_proposition(clause);
+        }
+        let suffix = format!(" (checking machine {})", member.get());
+        let base_identity = record
+            .identity
+            .strip_suffix(&suffix)
+            .unwrap_or(&record.identity)
+            .to_owned();
+        let identity = super::places::storage_identity_for_inputs(base_identity, Some(frame));
+        let new_record = crate::body::RecordType {
+            multiplicity: record.multiplicity,
+            cleanup: record.cleanup,
+            identity,
+            shape: new_shape,
+            requires: rebound_requires,
+            authored_layout: record.authored_layout,
+            erased: rebound_erased,
+        };
+        let new_source = super::places::RecordSource {
+            constant_input_owner: Some(frame),
+            declaration: source_declaration,
+            cleanup: source_cleanup,
+            application: source_application,
+            region_owner: source_region_owner,
+            fields: source_fields,
+            cases: source_cases,
+            erased: source_erased,
+        };
+        let minted = self.push_record_row(new_record, new_source);
+        map.insert_type(ty, minted);
+        active.pop();
+        Ok(Some(minted))
     }
 }

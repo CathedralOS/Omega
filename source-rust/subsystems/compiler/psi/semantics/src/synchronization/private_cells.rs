@@ -9,18 +9,20 @@ mod continuation;
 mod control;
 mod effects;
 pub use effects::NormalEffects;
-pub(super) use effects::normal_effects;
+pub(super) use effects::{guard_locks, normal_effects};
 mod opaque_calls;
+mod readiness;
+pub use readiness::{PausedCall, ProgressStart};
 mod storage;
 mod successor;
 mod wait;
 
 use super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope, entry_scalars};
 use super::selected::{SelectedCall, Summaries};
-use super::spin::{may_spin, spin_observation};
+use super::spin::{has_atomic_dependent_same_arg_cycle, may_spin, spin_observation};
 use activation::{Bindings, Destination, Frame, ScalarArguments};
 use control::{Execution, Frontier};
-use semantic_vocabulary::{BoundaryMachineId, MachineId};
+use semantic_vocabulary::BoundaryMachineId;
 use std::rc::Rc;
 use storage::{Location, Storage};
 use terminal_psi::{StructuralAccess, TerminalAffineCleanupAction, TerminalModule, Terminator};
@@ -33,12 +35,16 @@ fn may_wait_locally(module: &TerminalModule) -> bool {
                 .fields()
                 .any(|field| field.field_type.atomic_cell_type().is_some())
     });
-    has_atomic_storage && module.machines.iter().any(may_spin)
+    has_atomic_storage
+        && module
+            .machines
+            .iter()
+            .any(|machine| may_spin(module, machine))
 }
 
-pub fn private_wait_failure(
+pub fn private_wait_failure<'a>(
     module: &TerminalModule,
-    entry: MachineId,
+    start: impl Into<ProgressStart<'a>>,
     scope: ProgressScope,
     boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
 ) -> Option<PrivateWaitFailure> {
@@ -50,62 +56,84 @@ pub fn private_wait_failure(
     if !imported_obligations && !may_wait_locally(module) {
         return None;
     }
-    let selected_entry = module.machine(entry)?;
-    let mut root_bindings = Bindings {
-        values: entry_scalars(selected_entry),
-        ..Bindings::new(module, selected_entry)
+    let (entry, paused) = match start.into() {
+        ProgressStart::Entry(entry) => (entry, None),
+        ProgressStart::Readiness {
+            entry,
+            callers,
+            parked,
+            boundary,
+        } => (entry, Some((callers, parked, boundary))),
     };
-    if crate::inhabitation::predicates_are_false_with(&selected_entry.requires, |value| {
-        root_bindings.values.get(&value)?.known_integer()
-    }) {
-        return None;
-    }
-    let mut memory = Storage::default();
-    for parameter in &selected_entry.structural_parameters {
-        let home = if parameter.access == StructuralAccess::SharedBorrow {
-            Location::input(parameter.place)
-        } else {
-            memory.input()
+    let selected_entry = match module.machine(entry) {
+        Some(machine) => machine,
+        None => {
+            return paused.map(|(_, parked, _)| PrivateWaitFailure {
+                machine: parked.machine,
+                operation: parked.operation,
+                cause: ProgressFailure::UnprovedContinuation,
+            });
+        }
+    };
+    let mut paths = Frontier::default();
+    if let Some((callers, parked, boundary)) = paused {
+        match readiness::continuation(module, entry, callers, parked, boundary) {
+            Ok(path) => paths.queue(path),
+            Err(failure) => return Some(failure),
+        }
+    } else {
+        let mut root_bindings = Bindings {
+            values: entry_scalars(selected_entry),
+            ..Bindings::new(module, selected_entry)
         };
-        root_bindings.places.insert(parameter.place, home);
-    }
-    if let Some((operation, wait)) = spin_observation(module, selected_entry) {
-        let arguments: Vec<_> = selected_entry
-            .structural_parameters
-            .iter()
-            .map(|formal| terminal_psi::StructuralArgument::whole(formal.place, formal.access))
-            .collect();
-        let cause = wait::apply(
-            &wait,
-            &root_bindings,
-            &mut memory,
-            &arguments,
-            |index| {
-                root_bindings
-                    .values
-                    .get(&selected_entry.parameters.get(index)?.id)
-                    .copied()
-            },
-            &selected_entry.requires,
-            scope,
-        )
-        .err()?;
-        return Some(PrivateWaitFailure {
-            machine: entry,
-            operation,
-            cause,
+        if crate::inhabitation::predicates_are_false_with(&selected_entry.requires, |value| {
+            root_bindings.values.get(&value)?.known_integer()
+        }) {
+            return None;
+        }
+        let mut memory = Storage::default();
+        for parameter in &selected_entry.structural_parameters {
+            let home = if parameter.access == StructuralAccess::SharedBorrow {
+                Location::input(parameter.place)
+            } else {
+                memory.input()
+            };
+            root_bindings.places.insert(parameter.place, home);
+        }
+        if let Some((operation, wait)) = spin_observation(module, selected_entry) {
+            let cause = entry_wait(
+                &wait,
+                &root_bindings,
+                &mut memory,
+                &selected_entry.requires,
+                scope,
+            )
+            .err()?;
+            return Some(PrivateWaitFailure {
+                machine: entry,
+                operation,
+                cause,
+            });
+        }
+        let entry = Frame::enter(selected_entry, root_bindings, Destination::Unit)?;
+        paths.queue(Execution {
+            stack: vec![Rc::new(entry)],
+            memory,
+            coverage: Default::default(),
         });
     }
-    let entry = Frame::enter(selected_entry, root_bindings, Destination::Unit)?;
-    let mut paths = Frontier::default();
-    paths.queue(Execution {
-        stack: vec![Rc::new(entry)],
-        memory,
-        coverage: Default::default(),
-    });
+    // Entry-value identities belong to a fresh invocation. A continuation starts
+    // with only the facts established for its surviving storage.
+    let requirements = if paused.is_some() {
+        &[][..]
+    } else {
+        &selected_entry.requires
+    };
     let mut summaries = Summaries::default();
     let computed = computed::Invocations::new(selected_entry.id);
     let mut unproved = None;
+    let mut bailed_out = false;
+    let mut bailed_spin_site = None;
     while let Some(mut path) = paths.next() {
         match advance(
             module,
@@ -113,8 +141,9 @@ pub fn private_wait_failure(
             &mut summaries,
             &computed,
             &mut path,
-            &selected_entry.requires,
+            requirements,
             scope,
+            paused.is_some(),
         ) {
             Some(Advance::Continue) => paths.queue(path),
             Some(Advance::Fork(arms)) => path.fork(&arms, |arm| paths.queue(arm)),
@@ -127,7 +156,27 @@ pub fn private_wait_failure(
             Some(Advance::Terminated) => {}
             outcome @ (Some(Advance::OpaqueReturn) | None) => {
                 let opaque_return = matches!(outcome, Some(Advance::OpaqueReturn));
-                if !opaque_return && !imported_obligations {
+                if !opaque_return && !path.stack.is_empty() {
+                    bailed_out = true;
+                    if bailed_spin_site.is_none() {
+                        for frame in path.stack.iter().rev() {
+                            if may_spin(module, frame.machine)
+                                && spin_observation(module, frame.machine).is_none()
+                                && has_atomic_dependent_same_arg_cycle(module, frame.machine)
+                                && let Some(op) = frame
+                                    .block
+                                    .operations
+                                    .get(frame.position)
+                                    .or_else(|| frame.block.operations.first())
+                                    .or_else(|| frame.machine.operations().next())
+                            {
+                                bailed_spin_site = Some((frame.machine.id, op.id));
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !opaque_return && !imported_obligations && paused.is_none() {
                     continue;
                 }
                 if let Some(failure) = continuation::unproved(
@@ -136,15 +185,59 @@ pub fn private_wait_failure(
                     &boundary,
                     &computed,
                     &mut summaries,
-                    opaque_return,
+                    opaque_return || paused.is_some(),
                     imported_obligations,
+                    paused.is_some(),
                 ) {
                     unproved.get_or_insert(failure);
                 }
             }
         }
     }
+    if unproved.is_none() && paused.is_none() {
+        if let Some(failure) =
+            super::lock_order::check_lock_order(module, entry, &boundary, bailed_out)
+        {
+            return Some(failure);
+        }
+        if let Some((machine, operation)) = bailed_spin_site {
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
+                cause: ProgressFailure::Unproved,
+            });
+        }
+    }
     unproved
+}
+
+fn entry_wait(
+    wait: &super::SpinWait,
+    bindings: &Bindings<'_>,
+    memory: &mut Storage,
+    requirements: &[semantic_vocabulary::Proposition],
+    scope: ProgressScope,
+) -> Result<(), ProgressFailure> {
+    let machine = bindings.machine;
+    let arguments: Vec<_> = machine
+        .structural_parameters
+        .iter()
+        .map(|formal| terminal_psi::StructuralArgument::whole(formal.place, formal.access))
+        .collect();
+    wait::apply(
+        wait,
+        bindings,
+        memory,
+        &arguments,
+        |index| {
+            bindings
+                .values
+                .get(&machine.parameters.get(index)?.id)
+                .copied()
+        },
+        requirements,
+        scope,
+    )
 }
 
 enum Advance {
@@ -163,12 +256,32 @@ fn advance<'m>(
     path: &mut Execution<'m>,
     requirements: &[semantic_vocabulary::Proposition],
     scope: ProgressScope,
+    from_readiness: bool,
 ) -> Option<Advance> {
     let certain = path.certain();
+    let blocked = |machine, operation, cause| {
+        let cause = if !certain && cause == ProgressFailure::Deadlock {
+            ProgressFailure::Unproved
+        } else {
+            cause
+        };
+        Advance::Blocked(PrivateWaitFailure {
+            machine,
+            operation,
+            cause,
+        })
+    };
     let memory = &mut path.memory;
     let stack = &mut path.stack;
     while let Some(frame) = stack.last_mut() {
         let frame = Rc::make_mut(frame);
+        if frame.block.id == frame.machine.entry
+            && frame.position == 0
+            && let Some((operation, wait)) = summaries.leading_retry(module, frame.machine)
+            && let Err(cause) = entry_wait(wait, &frame.bindings, memory, requirements, scope)
+        {
+            return Some(blocked(frame.machine.id, *operation, cause));
+        }
         if let Some(op) = frame.block.operations.get(frame.position) {
             let (selected, arguments, structural_arguments) =
                 if let Some(call) = op.declared_invocation() {
@@ -232,7 +345,7 @@ fn advance<'m>(
                     }
                 }
                 Some(SelectedCall::ImportedWait(wait)) => apply_wait(&wait, memory),
-                Some(SelectedCall::ImportedEffects(effects)) => {
+                Some(SelectedCall::ImportedEffects(effects, _)) => {
                     let result = effects.apply(
                         memory,
                         &frame.bindings,
@@ -242,6 +355,13 @@ fn advance<'m>(
                         scope,
                     );
                     let Some(result) = result else {
+                        if from_readiness && effects.requires_progress() {
+                            return Some(blocked(
+                                frame.machine.id,
+                                op.id,
+                                ProgressFailure::UnprovedImport,
+                            ));
+                        }
                         frame.position += 1;
                         return Some(Advance::OpaqueReturn);
                     };
@@ -298,20 +418,30 @@ fn advance<'m>(
                     }
                     return Some(Advance::Continue);
                 }
+                Some(SelectedCall::ImportedLockOrder(_)) => {
+                    frame.position += 1;
+                    return Some(Advance::OpaqueReturn);
+                }
                 Some(SelectedCall::UnresolvedImport) => Err(ProgressFailure::UnprovedImport),
             };
-            if let Err(mut cause) = progress {
-                if !certain && cause == ProgressFailure::Deadlock {
-                    cause = ProgressFailure::Unproved;
-                }
-                return Some(Advance::Blocked(PrivateWaitFailure {
-                    machine: frame.machine.id,
-                    operation: op.id,
-                    cause,
-                }));
+            if let Err(cause) = progress {
+                return Some(blocked(frame.machine.id, op.id, cause));
             }
             frame.position += 1;
             continue;
+        }
+        if from_readiness
+            && matches!(
+                frame.block.terminator,
+                Terminator::Crash { .. }
+                    | Terminator::EliminateEmpty { .. }
+                    | Terminator::ExternalCompletion {
+                        kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                        ..
+                    }
+            )
+        {
+            return Some(Advance::Terminated);
         }
         let cleanup = match successor::prepare(module, frame, memory)? {
             successor::Selection::Fork(arms) => return Some(Advance::Fork(arms)),

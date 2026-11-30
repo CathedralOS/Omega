@@ -918,3 +918,78 @@ pub fn validate_native_program_entry_settlement(
         private_entry_ram: Vec::new(),
     })
 }
+
+impl ValidatedNativeProgramEntrySettlement {
+    pub fn admit_hosted_receiver(
+        &self,
+        target: target::NativeTarget,
+        profile: Option<target::TargetProfile>,
+        admission: &target_vocabulary::publication::EmissionAdmission,
+        function: Option<&target_vocabulary::publication::EmissionFunctionFacts>,
+        abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
+    ) -> Result<
+        program_entry_contracts::hosted_receiver::AdmittedHostedReceiver,
+        diagnostics::Diagnostic,
+    > {
+        use program_entry_contracts::hosted_receiver::{
+            AdmittedHostedReceiver, ReceiverArgumentInput, invalid, physical_contract_matches,
+            validate_entry_arguments,
+        };
+        let invalid = || invalid(target);
+        let physical = self
+            .storage_entry()
+            .and_then(|storage| storage.physical_contract())
+            .ok_or_else(invalid)?;
+        if !physical_contract_matches(physical, target)
+            || profile != Some(physical.target_slot().owner)
+            || physical.target_slot() != self.source().target_slot()
+        {
+            return Err(invalid());
+        }
+        validate_entry_arguments(
+            ReceiverArgumentInput {
+                target,
+                admission: admission.entry_facts(),
+                function: function.ok_or_else(invalid)?,
+                abi: abi.ok_or_else(invalid)?,
+            },
+            self.source(),
+            self.checked_entry(),
+            self.private_entry_ram(),
+        )?;
+        Ok(AdmittedHostedReceiver::issue(
+            program_entry_contracts_issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
+            self.source().clone(),
+            self.checked_entry().clone(),
+            physical.clone(),
+            self.private_entry_ram().to_vec(),
+        ))
+    }
+
+    pub fn admit_physical_entry(
+        &self,
+        admission: &target_vocabulary::publication::EmissionAdmission,
+    ) -> Result<program_entry_contracts::AdmittedPhysicalEntry, &'static str> {
+        let adapter = self
+            .physical_adapter()
+            .ok_or("physical entry has no selected adapter")?;
+        let checked = self.checked_entry();
+        let entry_facts = admission.entry_facts();
+        if self.source().target_slot().owner != target::TargetProfile::UefiX64
+            || adapter.terminal() != entry_facts.terminal
+            || checked.terminal_psi_identity() != entry_facts.terminal
+            || adapter.machine() != entry_facts.entry
+        {
+            return Err("physical entry changed its selected UEFI contract");
+        }
+        Ok(program_entry_contracts::AdmittedPhysicalEntry::issue(
+            program_entry_contracts_issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
+            program_entry_contracts::PhysicalEntrySelection {
+                psi: entry_facts.terminal,
+                adapter: adapter.machine(),
+                semantic_entry: checked.terminal_entry(),
+                inbound_ordinals: adapter.parameter_formals().to_vec(),
+            },
+        ))
+    }
+}

@@ -148,6 +148,25 @@ pub(super) enum ResultTerm {
     Absent(&'static str),
 }
 
+/// Integer order has an ordered complement. Other propositions can express
+/// negation by implication to false, including unordered IEEE comparisons.
+fn negated(clause: Proposition) -> Proposition {
+    match clause {
+        Proposition::LessThan(left, right) => Proposition::LessOrEqual(right, left),
+        Proposition::LessOrEqual(left, right) => Proposition::LessThan(right, left),
+        Proposition::IntegerMathLessThan(left, right) => {
+            Proposition::IntegerMathLessOrEqual(right, left)
+        }
+        Proposition::IntegerMathLessOrEqual(left, right) => {
+            Proposition::IntegerMathLessThan(right, left)
+        }
+        premise => Proposition::Implication {
+            premise: Box::new(premise),
+            conclusion: Box::new(Proposition::Falsehood),
+        },
+    }
+}
+
 /// A supplied value or checked literal already forms. More complex terms
 /// need their formation obligations retained with the owning proposition.
 pub(super) fn needs_call_argument_formation(term: &ScalarTerm) -> bool {
@@ -227,44 +246,6 @@ impl Program<'_> {
         }
         let owner = self.contract_operator_owner(id, scope)?;
         self.complete_builtin_operator(id, owner, expression, &operands)
-    }
-
-    /// A width-parameterized integer (`u<N>`) has no builtin carrier to name,
-    /// so the operand keeps the declared type of the formal or result it
-    /// reads. Every other operand returns `None` here.
-    fn width_parameter_operand_reference(
-        &self,
-        scope: &ClauseScope<'_>,
-        expression: ExpressionHandle,
-        operand: ValueType,
-    ) -> Option<TypeReferenceHandle> {
-        let ValueType::Scalar(ScalarType::Integer(integer), qualification) = operand else {
-            return None;
-        };
-        if integer.bits().is_some() || !qualification.domains.is_empty() {
-            return None;
-        }
-        let typed = self.typed;
-        let ExpressionNode::Name(path) = typed.expression_table.expression(expression) else {
-            return None;
-        };
-        let state = typed.state_by_symbol(scope.owner)?;
-        let reference = if path.reserved_result_of.is_valid() {
-            state.return_type
-        } else {
-            typed
-                .state_parameter_by_symbol(state, path.resolved_symbol()?)?
-                .type_reference
-        };
-        let TypeReferenceNode::Generic { base_symbol, .. } =
-            typed.type_reference_table.type_reference(reference)
-        else {
-            return None;
-        };
-        typed
-            .symbols
-            .integer_family(*base_symbol)
-            .map(|_| reference)
     }
 
     pub(super) fn contract_operator_owner(
@@ -428,6 +409,23 @@ impl Program<'_> {
         }
     }
 
+    /// A field membership in a data requirement contributes the selected
+    /// domain's predicates at that field. A domain with no predicates contributes
+    /// truth only after the reader rules out any separate nominal evidence.
+    pub(super) fn data_requirement(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        fact: &ProofFact,
+    ) -> Checked<Proposition> {
+        if let ProofFact::Membership(membership) = fact {
+            return Ok(self
+                .runtime_membership_clause(id, scope, membership)?
+                .map_or(Proposition::Truth, |(clause, _)| clause));
+        }
+        self.clause(id, scope, self.fact(id, fact)?)
+    }
+
     /// The operands of one connective chain, in authored order.
     fn connective_parts(
         &self,
@@ -456,14 +454,22 @@ impl Program<'_> {
         scope: &ClauseScope<'_>,
         operands: &[ExpressionHandle],
     ) -> Checked<Proposition> {
-        let mut disjuncts = Vec::new();
-        for &operand in operands {
-            match self.clause(id, scope, operand)? {
-                Proposition::Disjunction(inner) => disjuncts.extend(inner),
-                other => disjuncts.push(other),
+        let saved = self.enclosing_requires.len();
+        let read = (|| {
+            let mut disjuncts = Vec::new();
+            for &operand in operands {
+                let clause = self.clause(id, scope, operand)?;
+                // Only a false left operand reaches the next alternative.
+                self.enclosing_requires.push(negated(clause.clone()));
+                match clause {
+                    Proposition::Disjunction(inner) => disjuncts.extend(inner),
+                    other => disjuncts.push(other),
+                }
             }
-        }
-        canonical::disjunction(disjuncts, id)
+            canonical::disjunction(disjuncts, id)
+        })();
+        self.enclosing_requires.truncate(saved);
+        read
     }
 
     /// Read one authored callable predicate at the observation its contract
@@ -539,16 +545,15 @@ impl Program<'_> {
         read.map(|result| (result, arguments))
     }
 
-    pub(super) fn retain_call_arguments(
+    pub(super) fn retain_term_formation(
         &mut self,
         id: MachineId,
-        bound: impl IntoIterator<Item = (SymbolHandle, ScalarTerm)>,
+        terms: impl IntoIterator<Item = ScalarTerm>,
     ) -> Checked<()> {
         // Declared scalar inputs and validated literals are already formed.
         // Projections and computations still need their own formation check.
-        let mut pending = bound
+        let mut pending = terms
             .into_iter()
-            .map(|(_, term)| term)
             .filter(needs_call_argument_formation)
             .peekable();
         if pending.peek().is_none() {
@@ -705,6 +710,7 @@ impl Program<'_> {
                 return match self.clause_term(id, scope, expression, ClauseUse::Proposition)? {
                     ClauseTerm::Proposition(proposition) => Ok(proposition),
                     ClauseTerm::Scalar(..)
+                    | ClauseTerm::Constructed(..)
                     | ClauseTerm::Place(..)
                     | ClauseTerm::Integer(_)
                     | ClauseTerm::Operand(_)
@@ -714,23 +720,7 @@ impl Program<'_> {
                 };
             }
             ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
-                // An integer order and its reverse cover every pair of values.
-                // Publish the reverse bound so subtraction can use it directly.
-                // IEEE comparisons have their own proposition and may be unordered.
-                return Ok(match self.clause(id, scope, unary.operand)? {
-                    Proposition::LessThan(left, right) => Proposition::LessOrEqual(right, left),
-                    Proposition::LessOrEqual(left, right) => Proposition::LessThan(right, left),
-                    Proposition::IntegerMathLessThan(left, right) => {
-                        Proposition::IntegerMathLessOrEqual(right, left)
-                    }
-                    Proposition::IntegerMathLessOrEqual(left, right) => {
-                        Proposition::IntegerMathLessThan(right, left)
-                    }
-                    premise => Proposition::Implication {
-                        premise: Box::new(premise),
-                        conclusion: Box::new(Proposition::Falsehood),
-                    },
-                });
+                return Ok(negated(self.clause(id, scope, unary.operand)?));
             }
             ExpressionNode::Name(path)
                 if path.static_application.is_valid()
@@ -824,8 +814,8 @@ impl Program<'_> {
         // the clause, and a disjunct decided false contributes nothing and
         // is not read (`guarded_false`). What is left must still be a clause
         // this reader serves; a clause decided false outright is refused.
-        if scope.subject.is_none() && operator == BinaryOperator::And {
-            if self.guarded_false(expression) {
+        if operator == BinaryOperator::And {
+            if scope.subject.is_none() && self.guarded_false(expression) {
                 return unserved("conjunction that type equations decide false");
             }
             let owner = self.contract_operator_owner(id, scope)?;
@@ -889,12 +879,25 @@ impl Program<'_> {
         }
         // Reading each operand as a clause keeps the same short-circuit
         // guards and case tests it has as a standalone predicate.
+        // A static Boolean operand (such as `carrier::<u8>().integer && carrier::<u8>().signed`)
+        // evaluates directly to its truth value instead of being refused as a false guard.
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && (self.is_clause_predicate(binary.left) || self.is_clause_predicate(binary.right))
         {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
-            let left = self.clause(id, scope, binary.left)?;
-            let right = self.clause(id, scope, binary.right)?;
+            let owner = self.contract_operator_owner(id, scope)?;
+            let read_side = |program: &mut Self, side| -> Checked<Proposition> {
+                match program.read_static_truth(id, owner, side, super::types::Reading::Clause)? {
+                    Some(TypeTruth::Known(truth)) => Ok(if truth {
+                        Proposition::Truth
+                    } else {
+                        Proposition::Falsehood
+                    }),
+                    _ => program.clause(id, scope, side),
+                }
+            };
+            let left = read_side(self, binary.left)?;
+            let right = read_side(self, binary.right)?;
             return compare_conditions(id, left, right, operator);
         }
         let comparison = match operator {
@@ -1031,11 +1034,7 @@ impl Program<'_> {
                 .scalar(id)?;
             (left, right)
         };
-        *operands =
-            [(binary.left, left_type), (binary.right, right_type)].map(|(expression, operand)| {
-                self.operator_operand_reference(operand)
-                    .or_else(|| self.width_parameter_operand_reference(scope, expression, operand))
-            });
+        *operands = [left_type, right_type].map(|operand| self.operator_operand_reference(operand));
         // Core policy comparisons have the same exact declared signatures
         // as executable comparisons. Plain cross-carrier comparisons keep
         // their separately specified mathematical-value relation below.
@@ -1729,6 +1728,13 @@ impl Program<'_> {
         let explicit_loan = matches!(
             self.typed.expression_table.expression(argument),
             ExpressionNode::Borrow(_)
+        ) || matches!(
+            self.typed.expression_table.expression(argument),
+            ExpressionNode::Name(path)
+                if scope.slots.iter().any(|slot| {
+                    slot.symbol == path.symbol
+                        && slot.borrowed == Some(language_core::ReferenceAccess::Shared)
+                })
         );
         let valid = match self.data_type(id, row)?.shape {
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
@@ -1751,6 +1757,17 @@ impl Program<'_> {
                 "byte predicate requires a byte view or fixed u8 array",
             ));
         }
+        self.complete_clause_slice_range(id, scope, argument, value_type)?;
+        Ok((root, path, value_type))
+    }
+
+    pub(super) fn complete_clause_slice_range(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        argument: ExpressionHandle,
+        value_type: ValueType,
+    ) -> Checked<()> {
         let collection = if let ExpressionNode::Borrow(borrow) =
             self.typed.expression_table.expression(argument)
             && let ExpressionNode::Indexed(indexed) =
@@ -1786,8 +1803,7 @@ impl Program<'_> {
             None
         };
         let owner = self.contract_operator_owner(id, scope)?;
-        self.complete_byte_observation_range(id, owner, argument, collection)?;
-        Ok((root, path, value_type))
+        self.complete_byte_observation_range(id, owner, argument, collection)
     }
 
     /// Form the source range of a logical byte observation. The declaration
@@ -2287,7 +2303,8 @@ impl Program<'_> {
                 let Some((root, mut base, receiver)) =
                     self.read_projection(id, scope, member.receiver, location_query)?
                 else {
-                    return Err(not_data());
+                    // A call can return a record value without giving the clause a storage place.
+                    return Ok(None);
                 };
                 let Some(record) = self.opened(id, Some(receiver), Access::Read)? else {
                     return Err(not_data());
@@ -2749,7 +2766,13 @@ impl Program<'_> {
             Some(alternatives) => Ok(alternatives
                 .into_iter()
                 .map(|arguments| super::TypeAlternative {
-                    arguments,
+                    arguments: arguments
+                        .into_iter()
+                        .map(|argument| match argument {
+                            Some(reference) => super::AlternativeArgument::Closed(reference),
+                            None => super::AlternativeArgument::Rigid,
+                        })
+                        .collect(),
                     remainder: None,
                 })
                 .collect()),
@@ -2959,13 +2982,19 @@ impl Program<'_> {
                     }
                 }
                 let Some(position) = selected else {
+                    if let Some(carrier_alternatives) =
+                        self.carrier_family_alternatives(id, machine, parameters)?
+                    {
+                        return Ok(carrier_alternatives);
+                    }
                     return unserved("type parameter that has no complete static partition");
                 };
                 let mut alternatives = listed
                     .iter()
                     .map(|reference| {
-                        let mut arguments = vec![None; parameters.len()];
-                        arguments[position] = Some(*reference);
+                        let mut arguments =
+                            vec![super::AlternativeArgument::Rigid; parameters.len()];
+                        arguments[position] = super::AlternativeArgument::Closed(*reference);
                         super::TypeAlternative {
                             arguments,
                             remainder: None,
@@ -2973,12 +3002,80 @@ impl Program<'_> {
                     })
                     .collect::<Vec<_>>();
                 alternatives.push(super::TypeAlternative {
-                    arguments: vec![None; parameters.len()],
+                    arguments: vec![super::AlternativeArgument::Rigid; parameters.len()],
                     remainder: Some((position, listed)),
                 });
                 Ok(alternatives)
             }
         }
+    }
+
+    /// Partition a generic machine across the five disjoint integer carrier
+    /// families (`i<N>`, `u<N>`, `i`, `u`, non-integer) when its contract or
+    /// body classifies a type parameter through `integer::carrier::<T>()`.
+    fn carrier_family_alternatives(
+        &self,
+        id: MachineId,
+        machine: &crate::source_state::machine::Machine,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+    ) -> Checked<Option<Vec<super::TypeAlternative>>> {
+        let mut requires_exprs = Vec::new();
+        let mut all_exprs = Vec::new();
+        let contracts = super::span(
+            |span| self.typed.signature_contracts.span(span),
+            machine.contracts,
+            id,
+            "contract span",
+        )?;
+        for contract in contracts {
+            for fact in super::span(
+                |span| self.typed.proof_facts.span(span),
+                contract.facts,
+                id,
+                "fact span",
+            )? {
+                if let ProofFact::Expression(expression) = fact {
+                    all_exprs.push(*expression);
+                    if contract.kind
+                        == crate::source_state::signature::SignatureContractKind::Requires
+                    {
+                        requires_exprs.push(*expression);
+                    }
+                }
+            }
+        }
+        for state in self.typed.machine_states(machine) {
+            for statement in self.typed.statement_table.statements(state.statement_nodes) {
+                self.collect_statement_expressions(statement, &mut all_exprs);
+            }
+        }
+        let classified = parameters.iter().enumerate().find(|(_, parameter)| {
+            parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                && self.expressions_read_carrier(parameter.symbol, &all_exprs)
+        });
+        let Some((position, parameter)) = classified else {
+            return Ok(None);
+        };
+        let admitted = self.admitted_carrier_families(parameter.symbol, &requires_exprs);
+        if admitted.is_empty() {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("integer carrier premises that contradict each other"),
+            ));
+        }
+        Ok(Some(
+            admitted
+                .into_iter()
+                .map(|family| {
+                    let mut arguments = vec![super::AlternativeArgument::Rigid; parameters.len()];
+                    arguments[position] = super::AlternativeArgument::CarrierFamily(family);
+                    super::TypeAlternative {
+                        arguments,
+                        remainder: None,
+                    }
+                })
+                .collect(),
+        ))
     }
 }
 

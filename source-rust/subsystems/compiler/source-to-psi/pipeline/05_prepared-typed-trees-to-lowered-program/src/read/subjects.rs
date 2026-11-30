@@ -233,6 +233,14 @@ impl Program<'_> {
         let typed = self.typed;
         let unserved = |what| Err(refuse_at(entry, Unserved::Declaration(what)));
         for supply in supplies {
+            if typed.symbols.sealed_intrinsic(supply.slot)
+                == Some(
+                    language_core::sealed_intrinsics::SealedIntrinsic::FloatOperationRequirement,
+                )
+            {
+                self.checked_float_machine_supply(entry, *supply)?;
+                continue;
+            }
             // The slot is a nominal trait, supplied whole, or one
             // exact requirement. Ordinary traits grant no boundary capability.
             let owner = match typed.trait_definition_by_symbol(supply.slot) {
@@ -353,6 +361,87 @@ impl Program<'_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn checked_float_machine_supply(
+        &mut self,
+        entry: MachineId,
+        supply: crate::Supply,
+    ) -> Checked<()> {
+        let typed = self.typed;
+        let unserved = |what| Err(refuse_at(entry, Unserved::Declaration(what)));
+        let Some(machine) = typed.machine_by_symbol(supply.provider) else {
+            return unserved("checked float realization has no machine declaration");
+        };
+        if !machine.body_is_present {
+            return unserved("checked float realization has no executable body");
+        }
+        let Some((boundary, signature)) = self.read_boundary_declaration(entry, supply.slot)?
+        else {
+            return unserved("checked float realization lost its numeric boundary");
+        };
+        let root = self.subject_machine(machine.symbol)?;
+        if !self
+            .fixed_contracts
+            .contains(&super::FixedContract::Interface(root))
+        {
+            self.fixed_contracts
+                .push(super::FixedContract::Interface(root));
+        }
+        let supplied = crate::SuppliedRequirement {
+            provider: machine.symbol,
+            requirement: supply.slot,
+            machine: root,
+        };
+        if self.supplied.contains(&supplied) {
+            return Ok(());
+        }
+        let Some(boundary_row) = self.boundaries.rows.get(boundary) else {
+            return unserved("checked float realization lost its boundary row");
+        };
+        let source_requirement = boundary_row.declaration.callable.clone();
+        let envelope = crate::callables::static_contracts::StaticSourceEnvelope {
+            service_reach: crate::callables::static_contracts::SourceServiceCeiling::Closed(
+                boundary_row.envelope.service_reach.clone(),
+            ),
+            invocations: boundary_row.envelope.invocations.clone(),
+            suspends: boundary_row.envelope.suspends,
+            blocks: boundary_row.envelope.blocks,
+            termination: boundary_row.envelope.termination.clone(),
+        };
+        let Some(source_candidate) = typed.machine_callable_identity_text(machine) else {
+            return unserved("checked float realization has no callable identity");
+        };
+        let provider_identity = typed.symbols.display_path(machine.symbol, "::");
+        if provider_identity.is_empty() {
+            return unserved("checked float realization has no declaration path");
+        }
+        let package = typed.symbols.symbol_package_identity(machine.symbol);
+        self.static_contracts.conformances.push(
+            crate::callables::static_contracts::SourceConformance {
+                declaration: machine.symbol,
+                requirement: supply.slot,
+                application: source_requirement.clone(),
+                implementation: crate::callables::static_contracts::SourceImplementation::Machine(
+                    root,
+                ),
+                captured_scalars: Vec::new(),
+                signature,
+                envelope,
+                provider: Some(
+                    crate::callables::static_contracts::StaticProviderCandidate {
+                        boundary,
+                        declaration: machine.symbol,
+                        provider_identity,
+                        source_requirement,
+                        source_candidate,
+                        package,
+                    },
+                ),
+            },
+        );
+        self.supplied.push(supplied);
         Ok(())
     }
 
@@ -652,7 +741,7 @@ impl Program<'_> {
                 // (`families::evidence_definition`).
                 if self.returns_indexed_data(definition)
                     || self.predicate_result(definition).is_none()
-                    || self.higher_order_proposition(definition)
+                    || self.kernel_term_proposition(definition)
                 {
                     return Ok(());
                 }
@@ -803,8 +892,9 @@ impl Program<'_> {
     /// application serves (`source_records::source_application`):
     ///
     /// - type parameters may require stored multiplicities; each application
-    ///   checks the supplied type against them. Constant carriers must be
-    ///   copyable and address-free. Lifetimes, conformance bounds, cleanup
+    ///   checks the supplied type against them. A const holds a copyable,
+    ///   address-free value or selects a named record at its declared trait
+    ///   application. Lifetimes, conformance bounds, cleanup
     ///   and quotients have separate formation rules;
     ///   a declared predicate has its own generic formation check;
     /// - each member is an ordinary runtime field or payload field, and its
@@ -846,10 +936,13 @@ impl Program<'_> {
                 TypeParameterKind::Const { type_reference }
                 | TypeParameterKind::Value { type_reference } => {
                     parameter.bounds == crate::source_state::data::DataProperties::default()
-                        && crate::source_state::canonical_const_carrier_is_supported(
+                        && (crate::source_state::canonical_const_carrier_is_supported(
                             typed,
                             type_reference,
-                        )
+                        ) || (matches!(parameter.kind, TypeParameterKind::Const { .. })
+                            && typed
+                                .static_record_schema(type_reference, data.symbol)
+                                .is_some()))
                 }
                 _ => false,
             };
@@ -859,27 +952,86 @@ impl Program<'_> {
                 ));
             }
         }
-        for member in typed.data_members(data) {
-            let fields = match member {
-                DataMember::Field(field) => {
-                    arena::RootRows::from_slice(std::slice::from_ref(field))
+        let package_parameters = typed
+            .data_type_parameters
+            .span_or_empty(data.package_parameters);
+        if package_parameters.iter().any(|parameter| {
+            parameter.kind != TypeParameterKind::Type
+                || !typed.symbols.symbols().nodes().is_valid(parameter.symbol)
+                || typed.symbols.get(parameter.symbol).parent != data.symbol
+        }) {
+            return Err(unserved("generic data with an unsupported package witness"));
+        }
+        let outer_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, data.symbol);
+        let result = (|| -> Checked<()> {
+            for member in typed.data_members(data) {
+                let fields = match member {
+                    DataMember::Field(field) => {
+                        arena::RootRows::from_slice(std::slice::from_ref(field))
+                    }
+                    DataMember::Variant(variant) => typed.data_payload_fields(variant),
+                };
+                for field in fields {
+                    // Erased evidence of indexed data is the mathematical
+                    // signature's to read (`families`); it must be at the
+                    // header's own value binders or at numbers.
+                    if field.relevance == language_core::BindingRelevance::Erased
+                        && self.names_indexed_data(field.type_reference)
+                    {
+                        self.evidence_field_indices(entry, parameters, field.type_reference)?;
+                        continue;
+                    }
+                    self.template_type(entry, data.symbol, parameters, field.type_reference, 0)?;
                 }
-                DataMember::Variant(variant) => typed.data_payload_fields(variant),
-            };
-            for field in fields {
-                // Erased evidence of indexed data is the mathematical
-                // signature's to read (`families`); it must be at the
-                // header's own value binders or at numbers.
-                if field.relevance == language_core::BindingRelevance::Erased
-                    && self.names_indexed_data(field.type_reference)
-                {
-                    self.evidence_field_indices(entry, parameters, field.type_reference)?;
-                    continue;
-                }
-                self.template_type(entry, data.symbol, parameters, field.type_reference, 0)?;
+            }
+            Ok(())
+        })();
+        self.lifetime_owner = outer_lifetime_owner;
+        result
+    }
+
+    /// Form a scalar index under the static parameters of its declaration.
+    /// Closed applications evaluate it using their actual arguments.
+    pub(in crate::read) fn template_scalar_expression_type(
+        &mut self,
+        machine: MachineId,
+        declaration: SymbolHandle,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+        expression: crate::source_state::expression::ExpressionHandle,
+        expected: Option<semantic_vocabulary::ScalarType>,
+    ) -> Checked<crate::body::ValueType> {
+        use super::clause_terms::ClauseUse;
+        use super::contracts::{ClauseScope, ResultTerm};
+        use crate::source_state::data::TypeParameterKind;
+        use semantic_vocabulary::{ScalarTerm, ValueId};
+        let unavailable = |reason| refuse_at(machine, Unserved::Type(reason));
+        let referenced =
+            crate::source_state::references::collect_expression_references(self.typed, expression);
+        let mut bound = Vec::new();
+        for parameter in parameters {
+            if let TypeParameterKind::Const { type_reference } = parameter.kind
+                && referenced.symbols.contains(&parameter.symbol)
+            {
+                let scalar_type = self.scalar_type(machine, type_reference)?;
+                let value = ValueId::new(bound.len() as u64 + 1)
+                    .ok_or_else(|| unavailable("too many scalar index parameters"))?;
+                bound.push((parameter.symbol, ScalarTerm::value(value, scalar_type)));
             }
         }
-        Ok(())
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &bound,
+            owner: declaration,
+            result: ResultTerm::Absent("a static index has no result binding"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        let (_, value_type) = self
+            .clause_term(machine, &scope, expression, ClauseUse::Scalar(expected))?
+            .scalar(machine)?;
+        Ok(value_type)
     }
 
     /// Form an open type in the declaration that owns its binders. A field
@@ -919,6 +1071,19 @@ impl Program<'_> {
                 .iter()
                 .any(|parameter| parameter.symbol == symbol && accepts(&parameter.kind))
         };
+        let own_package_witness = |symbol: SymbolHandle| {
+            typed
+                .unique_data_definition_by_symbol(declaration)
+                .is_some_and(|data| {
+                    typed
+                        .data_type_parameters
+                        .span_or_empty(data.package_parameters)
+                        .iter()
+                        .any(|parameter| {
+                            parameter.symbol == symbol && parameter.kind == TypeParameterKind::Type
+                        })
+                })
+        };
         let type_binder: fn(&TypeParameterKind) -> bool = |kind| *kind == TypeParameterKind::Type;
         let const_binder: fn(&TypeParameterKind) -> bool =
             |kind| matches!(kind, TypeParameterKind::Const { .. });
@@ -929,7 +1094,7 @@ impl Program<'_> {
                 match typed.symbols.builtin_type_atom(*symbol) {
                     Some(Atom::Bool | Atom::Integer(_) | Atom::F32 | Atom::F64) => Ok(()),
                     Some(_) => Err(unserved()),
-                    None if own(*symbol, type_binder) => Ok(()),
+                    None if own(*symbol, type_binder) || own_package_witness(*symbol) => Ok(()),
                     None if self.data_declaration(*symbol).is_some() => {
                         self.record_at(entry, reference).map(|_| ())
                     }
@@ -972,9 +1137,6 @@ impl Program<'_> {
                 lifetime_arguments,
                 ..
             } => {
-                if !lifetime_arguments.is_empty() {
-                    return Err(unserved());
-                }
                 // Applied at closed arguments it is a type like any other.
                 if typed.closed_data_definition(reference).is_some() {
                     return self.record_at(entry, reference).map(|_| ());
@@ -984,6 +1146,41 @@ impl Program<'_> {
                 let applied = typed
                     .unique_data_definition_by_symbol(*base_symbol)
                     .ok_or_else(unserved)?;
+                if !lifetime_arguments.is_empty() || !applied.lifetime_parameters.is_empty() {
+                    use super::places::RetainedLifetime;
+                    use crate::source_state::type_identity::{
+                        lifetime_parameter_identity, lifetime_parameter_name,
+                    };
+                    let table = &typed.type_reference_table;
+                    let retained: Vec<RetainedLifetime<'_>> = table
+                        .operand_lifetimes(reference)
+                        .iter()
+                        .map(|region| {
+                            if region.declaration.is_valid() {
+                                RetainedLifetime::Resolved(
+                                    lifetime_parameter_name(typed, *region)
+                                        .map(|name| name.as_str()),
+                                )
+                            } else {
+                                RetainedLifetime::Open
+                            }
+                        })
+                        .collect();
+                    let owner = match table.operand_lifetime_owner(reference) {
+                        retained if retained.is_valid() => retained,
+                        _ => declaration,
+                    };
+                    super::places::lifetime_application(
+                        entry,
+                        applied.lifetime_parameters.len(),
+                        lifetime_arguments,
+                        &retained,
+                        |tag| {
+                            owner.is_valid()
+                                && lifetime_parameter_identity(typed, owner, tag).is_some()
+                        },
+                    )?;
+                }
                 let formals = typed.data_type_parameters(applied);
                 let arguments = typed
                     .type_reference_table
@@ -1002,7 +1199,8 @@ impl Program<'_> {
                                 depth + 1,
                             )?;
                         }
-                        TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => {
+                        TypeParameterKind::Const { type_reference }
+                        | TypeParameterKind::Value { type_reference } => {
                             // A `const` formal needs a static argument; a
                             // value formal also takes this header's value
                             // binder.
@@ -1022,7 +1220,31 @@ impl Program<'_> {
                                     .static_const_literal_from_type_reference(*argument)
                                     .is_none()
                             {
-                                return Err(unserved());
+                                let TypeReferenceNode::ConstExpression(expression) =
+                                    typed.type_reference_table.type_reference(*argument)
+                                else {
+                                    return Err(unserved());
+                                };
+                                let expected = self.value_type(entry, type_reference)?;
+                                let crate::body::ValueType::Scalar(carrier, _) = expected else {
+                                    return Err(unserved());
+                                };
+                                let actual = self.template_scalar_expression_type(
+                                    entry,
+                                    declaration,
+                                    parameters,
+                                    *expression,
+                                    Some(carrier),
+                                )?;
+                                if expected != actual {
+                                    return Err(crate::reject(
+                                        entry,
+                                        crate::SourceOrigin::of(
+                                            typed.expression_table.source_span(*expression),
+                                        ),
+                                        "the computed type argument has another scalar carrier or qualification",
+                                    ));
+                                }
                             }
                         }
                         _ => return Err(unserved()),
@@ -1268,8 +1490,7 @@ pub(super) fn served_trait_header(
     Ok(())
 }
 
-/// The binder telescope of a trait: unbounded types and implementation
-/// binders with exactly one closed bound each, and nothing else.
+/// Check each trait binder before a conformance, parent, or requirement uses it.
 fn served_trait_parameters(
     typed: &crate::source_state::TypedTrees,
     declared: &crate::source_state::trait_definition::TraitDefinition,
@@ -1288,7 +1509,10 @@ fn served_trait_parameters(
             return Err("trait with a bounded type parameter");
         }
         match parameter.kind {
-            TypeParameterKind::Type => {}
+            TypeParameterKind::Type
+            | TypeParameterKind::Machine {
+                contract: crate::source_state::data::MachineParameterContract::RequirementIdentity,
+            } => {}
             TypeParameterKind::Const { type_reference }
                 if crate::source_state::canonical_const_carrier_is_supported(
                     typed,
@@ -1313,7 +1537,7 @@ fn served_trait_parameters(
                     return Err("implementation parameter bounded by an applied trait");
                 }
             }
-            _ => return Err("trait with a value, machine or proposition parameter"),
+            _ => return Err("trait with an unsupported static parameter"),
         }
     }
     if declared.conformance_bounds.len() != implementations {

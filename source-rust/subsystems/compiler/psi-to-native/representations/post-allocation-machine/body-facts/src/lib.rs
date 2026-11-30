@@ -3,27 +3,24 @@
 //! Each row states a particular publication or verification obligation. There
 //! are no blocks, executable operation sequences, source artifacts or callbacks.
 
-use verified_optimization_input::publication::SemanticEmissionFacts;
-pub use verified_optimization_input::publication::target_replay::{
-    BodyPublication, RetainedTargetOperations,
-};
+use target_vocabulary::publication::SemanticEmissionFacts;
 
 /// Target lowering closes private references and semantic obligations. Selection
 /// joins the installations for that body. All physical stages retain this record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeBodyFacts {
-    semantic: BodyPublication<SemanticEmissionFacts>,
+    semantic: SemanticEmissionFacts,
     private_references: Vec<function_identity::MachineFunctionIdentity>,
     installations: std::sync::Arc<installation_admission::PlannedInstallationResources>,
 }
 
 impl NativeBodyFacts {
     pub fn retains_stage_inputs(&self) -> bool {
-        self.semantic.original_for_audit().is_some()
+        self.semantic.retains_stage_inputs()
     }
 
     pub fn retain_selected_body_facts(
-        semantic: BodyPublication<SemanticEmissionFacts>,
+        semantic: SemanticEmissionFacts,
         private_references: Vec<function_identity::MachineFunctionIdentity>,
         installations: installation_admission::PlannedInstallationResources,
     ) -> Self {
@@ -39,7 +36,7 @@ impl NativeBodyFacts {
         actual_references: &[function_identity::MachineFunctionIdentity],
     ) -> Result<
         (
-            BodyPublication<SemanticEmissionFacts>,
+            SemanticEmissionFacts,
             std::sync::Arc<installation_admission::PlannedInstallationResources>,
         ),
         &'static str,

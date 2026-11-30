@@ -2,9 +2,8 @@ use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{OperationId, PlaceId, StructuralTypeId};
 use terminal_psi::StructuralRecordStorage;
 use terminal_psi::{
-    ByteSequenceCarrier, StructuralFieldDeclaration, StructuralFieldType,
-    StructuralMultiplicity, StructuralStoreDisposition, StructuralTypeDeclaration,
-    StructuralTypeShape, TerminalMachine,
+    ByteSequenceCarrier, StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+    StructuralStoreDisposition, StructuralTypeDeclaration, StructuralTypeShape, TerminalMachine,
 };
 
 pub fn structural_store_value_admitted<'types>(
@@ -62,8 +61,7 @@ pub fn validate_structural_store_values(
     let replacements = machine
         .operations()
         .filter_map(|operation| {
-            let terminal_psi::OperationKind::StoreStructuralField { value, .. } =
-                &operation.kind
+            let terminal_psi::OperationKind::StoreStructuralField { value, .. } = &operation.kind
             else {
                 return None;
             };
@@ -191,8 +189,7 @@ fn disposable_storage<'types>(
     if visiting.contains(&identity) {
         return false;
     }
-    let Some(declaration) =
-        exactly_one(types.clone(), |declaration| declaration.id == identity)
+    let Some(declaration) = exactly_one(types.clone(), |declaration| declaration.id == identity)
     else {
         return false;
     };
@@ -202,14 +199,14 @@ fn disposable_storage<'types>(
         // A [copy] binder permits discarding a copy during replacement.
         // The concrete application still checks the type and its loan paths.
         StructuralTypeShape::TypeParameter => declaration.is_copyable(),
+        StructuralTypeShape::BorrowingOpaque { .. } => false,
         StructuralTypeShape::PrimitiveScalar(_) => true,
         StructuralTypeShape::AtomicCell(_) => true,
         StructuralTypeShape::ByteSequence(carrier) => {
             descriptor_cleanup || matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
         }
         StructuralTypeShape::Record {
-            storage:
-                StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_),
+            storage: StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_),
             ..
         } => false,
         StructuralTypeShape::Record { fields, .. } => {
@@ -224,12 +221,7 @@ fn disposable_storage<'types>(
         StructuralTypeShape::Mixed { fields, cases } => {
             fields_are_disposable(types.clone(), fields, descriptor_cleanup, visiting)
                 && cases.iter().all(|case| {
-                    fields_are_disposable(
-                        types.clone(),
-                        &case.fields,
-                        descriptor_cleanup,
-                        visiting,
-                    )
+                    fields_are_disposable(types.clone(), &case.fields, descriptor_cleanup, visiting)
                 })
         }
         StructuralTypeShape::Reference { access, .. } => {
@@ -262,8 +254,7 @@ fn fields_are_disposable<'types>(
             }
             StructuralFieldType::ByteSequence(carrier)
             | StructuralFieldType::PredicateByteSequence { carrier, .. } => {
-                descriptor_cleanup
-                    || matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
+                descriptor_cleanup || matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
             }
             StructuralFieldType::Erased { .. } => false,
         })

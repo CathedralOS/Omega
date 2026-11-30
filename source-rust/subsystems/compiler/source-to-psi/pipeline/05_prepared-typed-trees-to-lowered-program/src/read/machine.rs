@@ -57,7 +57,7 @@ pub(super) enum RequirementHeaderOrigin {
 }
 
 #[derive(Clone, Copy)]
-enum RequirementValues<'a> {
+pub(super) enum RequirementValues<'a> {
     Bound(&'a [semantic_vocabulary::ScalarTerm]),
     Rigid,
 }
@@ -93,6 +93,7 @@ impl<'t> Program<'t> {
         &mut self,
         bodies: &arena::IdTable<MachineId, Body>,
     ) -> Checked<crate::components::Components> {
+        self.settle_callback_termination_signatures(bodies)?;
         crate::prepare_call_components(
             bodies,
             &mut self.signatures,
@@ -626,7 +627,29 @@ impl<'t> Program<'t> {
         elaboration.names = Default::default();
         elaboration.value_parameters = Default::default();
         elaboration.value_arguments = Default::default();
-        for (_, row) in self.machine_rows.iter_mut() {
+        for (id, row) in self.machine_rows.iter_mut() {
+            // Content guarantees follow ordinary ones in the published contract.
+            // Assemble their source text once from the final signature, then bind
+            // every published guarantee obligation to its authored source span.
+            if let Some(signature) = self.signatures.get(id) {
+                row.context.names.ensures.extend(
+                    signature
+                        .content_ensures
+                        .iter()
+                        .map(|equation| equation.text.clone()),
+                );
+            }
+            if let Some(machine) = elaboration.module.machine(id)
+                && let Some(sources) = elaboration.sources.get_mut(id)
+            {
+                for (guarantee, text) in machine.ensures.iter().zip(&row.context.names.ensures) {
+                    if let Some(span) = text.source
+                        && let Some(origin) = sources.obligations.get_mut(guarantee.obligation)
+                    {
+                        *origin = terminal_check_tables::program::SourceOrigin::of(span);
+                    }
+                }
+            }
             elaboration
                 .names
                 .push(std::mem::take(&mut row.context.names));
@@ -669,12 +692,6 @@ impl<'t> Program<'t> {
             .find(|(declaration, _)| *declaration == symbol)
         {
             return Err(refusal.clone());
-        }
-        if self.type_purpose == super::storage_metadata::TypePurpose::StorageDescription {
-            return Err(refuse_at(
-                self.next_identity()?,
-                Unserved::Declaration("machine admission after storage metadata"),
-            ));
         }
         if self.unapplied_map_body(symbol) && !(self.rigid && self.symbols.is_empty()) {
             return Err(refuse_at(
@@ -737,6 +754,14 @@ impl<'t> Program<'t> {
                 return Ok(id);
             }
         }
+        // Storage metadata may refer back to a previously checked predicate
+        // helper. Its roster is closed to new machine declarations.
+        if self.type_purpose == super::storage_metadata::TypePurpose::StorageDescription {
+            return Err(refuse_at(
+                diagnostic,
+                Unserved::Declaration("machine admission after storage metadata"),
+            ));
+        }
         let id = diagnostic;
         let alternative = if self.symbols.is_empty() {
             self.alternative.clone()
@@ -762,10 +787,17 @@ impl<'t> Program<'t> {
                                 == crate::source_state::data::TypeParameterKind::Type
                         })
                         .map(|(position, argument)| match argument {
-                            Some(argument) => self.value_type(id, argument),
-                            None => Ok(ValueType::Rigid(terminal_check_tables::values::RigidType(
-                                position as u32,
-                            ))),
+                            super::AlternativeArgument::Closed(argument) => {
+                                self.value_type(id, argument).map(AlternativeValue::Value)
+                            }
+                            super::AlternativeArgument::Rigid => {
+                                Ok(AlternativeValue::Value(ValueType::Rigid(
+                                    terminal_check_tables::values::RigidType(position as u32),
+                                )))
+                            }
+                            super::AlternativeArgument::CarrierFamily(family) => {
+                                Ok(AlternativeValue::CarrierFamily(family))
+                            }
                         })
                         .collect::<Checked<_>>()?,
                 )
@@ -964,13 +996,17 @@ impl<'t> Program<'t> {
                 .machine_type_parameters(machine)
                 .iter()
                 .zip(&alternative.arguments)
-                .filter_map(|(parameter, reference)| {
-                    reference.map(|reference| (parameter.symbol, reference))
+                .filter_map(|(parameter, argument)| match argument {
+                    super::AlternativeArgument::Closed(reference) => {
+                        Some((parameter.symbol, *reference))
+                    }
+                    _ => None,
                 })
                 .collect();
             self.source_scope = self.extended_source_scope(bindings);
         }
         let outer_widths = std::mem::take(&mut self.const_scope);
+        let outer_rigid_carriers = std::mem::take(&mut self.rigid_carriers);
         // An elided lifetime in the signature is a fresh parameter of this
         // machine, which each call instantiates (`regions::Elision`).
         let elision = std::mem::replace(&mut self.elision, super::regions::Elision::Inputs(symbol));
@@ -981,18 +1017,20 @@ impl<'t> Program<'t> {
         let scope = std::mem::replace(&mut self.scope, outer);
         let source_scope = std::mem::replace(&mut self.source_scope, outer_source);
         let widths = std::mem::replace(&mut self.const_scope, outer_widths);
-        let (signature, names, value_parameters) = read.map_err(|refusal| {
-            let refusal = self.read_failure_at(refusal, symbol, "the signature");
-            if self.collected.is_some()
-                && !self
-                    .refused_signatures
-                    .iter()
-                    .any(|(declaration, _)| *declaration == symbol)
-            {
-                self.refused_signatures.push((symbol, refusal.clone()));
-            }
-            refusal
-        })?;
+        let rigid_carriers = std::mem::replace(&mut self.rigid_carriers, outer_rigid_carriers);
+        let (signature, names, value_parameters, synthetic_width_binders) =
+            read.map_err(|refusal| {
+                let refusal = self.read_failure_at(refusal, symbol, "the signature");
+                if self.collected.is_some()
+                    && !self
+                        .refused_signatures
+                        .iter()
+                        .any(|(declaration, _)| *declaration == symbol)
+                {
+                    self.refused_signatures.push((symbol, refusal.clone()));
+                }
+                refusal
+            })?;
         self.admitted_declarations.include(symbol);
         if matches!(
             reading,
@@ -1035,6 +1073,8 @@ impl<'t> Program<'t> {
                 scope,
                 source_scope,
                 const_scope: widths,
+                rigid_carriers,
+                synthetic_width_binders,
             },
         })
     }
@@ -1105,7 +1145,8 @@ impl<'t> Program<'t> {
         // its introducing template: expanding changing-type recursion has no
         // established finite body closure. Every stored parent is an earlier
         // machine, so this walk cannot itself follow a cycle.
-        let mut ancestor = Some(caller);
+        let has_caller = self.symbols.get(caller).is_some();
+        let mut ancestor = has_caller.then_some(caller);
         while let Some(current) = ancestor {
             if self.machine_symbol(current)? == symbol
                 && !self
@@ -1138,7 +1179,7 @@ impl<'t> Program<'t> {
         let read = self.read_machine(diagnostic, symbol, Reading::Applied(arguments.clone()));
         self.source_scope = outer;
         let id = read?;
-        self.register_application(id, arguments, Some(caller));
+        self.register_application(id, arguments, has_caller.then_some(caller));
         // The body is read under its own public input contract. Reading it
         // for effect inference does not let caller facts narrow that boundary.
         self.fixed_contracts
@@ -1414,6 +1455,7 @@ impl<'t> Program<'t> {
                 scope: self.scope.clone(),
                 source_scope: self.source_scope.clone(),
                 const_scope: Vec::new(),
+                ..Default::default()
             },
         })
     }
@@ -1481,7 +1523,17 @@ impl<'t> Program<'t> {
                         )
                     })?
                     .signature();
-                self.binder_requirement(parameter.symbol, signature, &[])?;
+                let has_own_type_parameters = self
+                    .typed
+                    .state_signature_type_parameters(signature)
+                    .iter()
+                    .any(|inner| {
+                        inner.kind == crate::source_state::data::TypeParameterKind::Type
+                            && !self.scope.iter().any(|(binder, _)| *binder == inner.symbol)
+                    });
+                if !has_own_type_parameters {
+                    self.binder_requirement(parameter.symbol, signature, &[])?;
+                }
             }
         }
         self.requirement_form(
@@ -1646,6 +1698,18 @@ impl<'t> Program<'t> {
         let id = self.read_row(symbol, |program, id| {
             let (signature, names) = program.applied_requirement_signature(id, declared, values)?;
             program.retain_requirement_policy(id, declared, declared.symbol)?;
+            if let RequirementHeaderOrigin::CallableParameter(parameter) = origin
+                && let Some((declaration, statement)) =
+                    callback_result_relation_statement(id, parameter, &signature)?
+                && !program
+                    .callback_result_relations
+                    .iter()
+                    .any(|(known, _, _)| *known == id)
+            {
+                program
+                    .callback_result_relations
+                    .push((id, declaration, statement));
+            }
             if matches!(values, RequirementValues::Rigid) {
                 program.generic_binders.extend(
                     program
@@ -1667,12 +1731,22 @@ impl<'t> Program<'t> {
                     scope: program.scope.clone(),
                     source_scope: program.source_scope.clone(),
                     const_scope: Vec::new(),
+                    ..Default::default()
                 },
             })
         })?;
         self.requirements.push(id);
         self.requirement_headers.push((origin, id));
         Ok(id)
+    }
+
+    pub(super) fn callback_result_relation_declaration(
+        parameter: SymbolHandle,
+    ) -> semantic_vocabulary::ClauseDeclaration {
+        semantic_vocabulary::ClauseDeclaration::Source {
+            supplier: None,
+            member: (parameter.arena_index(), parameter.generation()),
+        }
     }
 
     /// State clauses outside their formals' existing membership remain
@@ -1927,7 +2001,34 @@ impl<'t> Program<'t> {
             }
             // Calls and finite alternatives bind the type slots only.
             // Const inputs and callable contracts retain their own positions.
-            Reading::Applied(arguments) | Reading::Alternative(arguments) => {
+            Reading::Applied(arguments) => {
+                if parameters
+                    .iter()
+                    .filter(|parameter| {
+                        parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                    })
+                    .count()
+                    != arguments.len() || parameters.iter().any(|parameter| {
+                    !matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Type
+                            | crate::source_state::data::TypeParameterKind::Const { .. }
+                            | crate::source_state::data::TypeParameterKind::Proof { .. }
+                            | crate::source_state::data::TypeParameterKind::Value { .. }
+                            | crate::source_state::data::TypeParameterKind::Machine {
+                                contract: crate::source_state::data::MachineParameterContract::Structural(
+                                    _
+                                )
+                                    | crate::source_state::data::MachineParameterContract::Nominal { .. }
+                            }
+                    )
+                }) {
+                    return unserved_parameters(
+                        "application differs from its complete type and const binder roster",
+                    );
+                }
+            }
+            Reading::Alternative(arguments) => {
                 if parameters
                     .iter()
                     .filter(|parameter| {
@@ -1992,6 +2093,7 @@ impl<'t> Program<'t> {
         id: MachineId,
         machine: &Machine,
         state: &State,
+        extra_scalar_binders: usize,
     ) -> Checked<PreparedFormalValues> {
         use crate::source_state::data::TypeParameterKind;
 
@@ -2042,7 +2144,13 @@ impl<'t> Program<'t> {
                 Unserved::Parameter("invalid or duplicate const binder"),
             ));
         }
-        let (prepared, inputs) = self.const_inputs(id, formals, state.return_type, &binders)?;
+        let (prepared, inputs) = self.const_inputs(
+            id,
+            formals,
+            state.return_type,
+            &binders,
+            extra_scalar_binders,
+        )?;
         self.const_scope = inputs;
         // These exact constants already have checking inputs. Retaining their
         // source binders lets nominal record headers keep symbolic extents;
@@ -2089,7 +2197,7 @@ impl<'t> Program<'t> {
             return Ok(Vec::new());
         }
         Ok(self
-            .const_inputs(id, formals, requirement.return_type, &binders)?
+            .const_inputs(id, formals, requirement.return_type, &binders, 0)?
             .1)
     }
 
@@ -2106,13 +2214,14 @@ impl<'t> Program<'t> {
             SymbolHandle,
             crate::source_state::types::TypeReferenceHandle,
         )],
+        extra_scalar_binders: usize,
     ) -> Checked<(PreparedFormalValues, Vec<super::ConstBinding>)> {
         use crate::body::FormalValueShape;
 
         let typed = self.typed;
         let mut scope = self.scope.clone();
         scope.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-        let mut shapes = Vec::with_capacity(formals.len() + binders.len());
+        let mut shapes = Vec::with_capacity(formals.len() + binders.len() + extra_scalar_binders);
         for formal in formals {
             let (shape_type, borrowed) = match formal.type_reference.is_valid().then(|| {
                 typed
@@ -2143,6 +2252,13 @@ impl<'t> Program<'t> {
         for (_, type_reference) in binders {
             shapes.push(FormalValueShape {
                 declared: self.declared_value_shape(id, *type_reference, &scope)?,
+                erased: false,
+                borrowed: false,
+            });
+        }
+        for _ in 0..extra_scalar_binders {
+            shapes.push(FormalValueShape {
+                declared: true,
                 erased: false,
                 borrowed: false,
             });
@@ -2357,32 +2473,62 @@ impl<'t> Program<'t> {
         id: MachineId,
         symbol: SymbolHandle,
         reading: &Reading,
-    ) -> Checked<(Signature, MachineNames, usize)> {
+    ) -> Checked<(Signature, MachineNames, usize, usize)> {
         let (machine, state) = self.declaration(id, symbol)?;
         self.served(id, symbol)?;
         self.machine_shape(id, machine, reading)?;
+        let mut carrier_width_binders = Vec::new();
         // What each type parameter stands for while this machine is read.
         self.scope = match reading {
             Reading::Implementation if self.rigid => self.generic_scope(id, machine)?,
             Reading::Closed | Reading::Implementation | Reading::Provider => Vec::new(),
             Reading::GenericEntry => self.generic_scope(id, machine)?,
-            Reading::Applied(arguments) | Reading::Alternative(arguments) => {
-                let parameters = if matches!(reading, Reading::Applied(_)) {
-                    self.generic_parameters(id, machine)?
-                } else {
-                    self.typed
-                        .machine_type_parameters(machine)
-                        .into_iter()
-                        .collect()
-                };
-                parameters
-                    .into_iter()
-                    .filter(|parameter| {
+            Reading::Applied(arguments) => self
+                .generic_parameters(id, machine)?
+                .into_iter()
+                .filter(|parameter| {
+                    parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                })
+                .map(|parameter| parameter.symbol)
+                .zip(arguments.iter().copied())
+                .collect(),
+            Reading::Alternative(arguments) => {
+                let mut scope = Vec::new();
+                for ((position, parameter), argument) in self
+                    .typed
+                    .machine_type_parameters(machine)
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, parameter)| {
                         parameter.kind == crate::source_state::data::TypeParameterKind::Type
                     })
-                    .map(|parameter| parameter.symbol)
                     .zip(arguments.iter().copied())
-                    .collect()
+                {
+                    let value = match argument {
+                        AlternativeValue::Value(value) => value,
+                        AlternativeValue::CarrierFamily(
+                            super::carriers::CarrierFamily::Unbounded(sign),
+                        ) => ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::unbounded(sign),
+                        )),
+                        AlternativeValue::CarrierFamily(super::carriers::CarrierFamily::Fixed(
+                            sign,
+                        )) => {
+                            carrier_width_binders.push((parameter.symbol, sign));
+                            ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::unbounded(sign),
+                            ))
+                        }
+                        AlternativeValue::CarrierFamily(super::carriers::CarrierFamily::Other) => {
+                            let rigid = terminal_check_tables::values::RigidType(position as u32);
+                            self.rigid_carriers
+                                .push((rigid, super::carriers::CarrierFamily::Other.facts()));
+                            ValueType::Rigid(rigid)
+                        }
+                    };
+                    scope.push((parameter.symbol, value));
+                }
+                scope
             }
         };
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))
@@ -2399,8 +2545,9 @@ impl<'t> Program<'t> {
         self.read_theorem_parameters(id, machine)?;
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_)) {
             // Definition arguments belong to this preceding scope. Keep their
-            // const binders here before adding any definition frame; actual
-            // scalar input identities are still allocated by const_inputs.
+            // const binders and carrier-family type binders here before adding
+            // any definition frame; actual scalar input identities are still
+            // allocated by const_inputs.
             let mut source = (*self.source_scope).clone();
             source.rigid_parameters.extend(
                 self.typed
@@ -2415,6 +2562,21 @@ impl<'t> Program<'t> {
                         .then_some(parameter.symbol)
                     }),
             );
+            if let Reading::Alternative(arguments) = reading {
+                source.rigid_parameters.extend(
+                    self.typed
+                        .machine_type_parameters(machine)
+                        .iter()
+                        .filter(|parameter| {
+                            parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                        })
+                        .zip(arguments.iter())
+                        .filter_map(|(parameter, argument)| {
+                            matches!(argument, AlternativeValue::CarrierFamily(_))
+                                .then_some(parameter.symbol)
+                        }),
+                );
+            }
             self.source_scope = std::sync::Arc::new(source);
             self.assume_type_equations(id, machine)?;
         }
@@ -2455,15 +2617,57 @@ impl<'t> Program<'t> {
             Reading::GenericEntry | Reading::Alternative(_) | Reading::Applied(_)
         ) || (self.rigid && matches!(reading, Reading::Implementation))
         {
-            Some(self.prepare_const_scope(id, machine, state)?)
+            Some(self.prepare_const_scope(id, machine, state, carrier_width_binders.len())?)
         } else {
             None
         };
-        let binders = if prepared.is_some() {
+        let mut binders = if prepared.is_some() {
             self.value_binders(id, machine)?
         } else {
             Vec::new()
         };
+        let mut synthetic_width_values = Vec::with_capacity(carrier_width_binders.len());
+        if !carrier_width_binders.is_empty()
+            && let Some(prepared) = &prepared
+        {
+            let width_scalar = semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::width_binder(),
+            );
+            let start = prepared.values.len() - carrier_width_binders.len();
+            for (index, ((param_symbol, sign), width_slot)) in carrier_width_binders
+                .iter()
+                .zip(&prepared.values[start..])
+                .enumerate()
+            {
+                let width_value = width_slot.ok_or_else(|| {
+                    refuse_at(
+                        id,
+                        Unserved::Parameter("carrier family width without an input identity"),
+                    )
+                })?;
+                if let Some((_, bound)) = self
+                    .scope
+                    .iter_mut()
+                    .find(|(binder, _)| binder == param_symbol)
+                {
+                    *bound = ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+                        semantic_vocabulary::IntegerType::parameterized(
+                            *sign,
+                            semantic_vocabulary::WidthParameter {
+                                owner: id,
+                                value: width_value,
+                            },
+                        ),
+                    ));
+                }
+                binders.push(ValueBinder {
+                    symbol: SymbolHandle::invalid(),
+                    name: format!("__carrier_width_{index}"),
+                    value_type: ValueType::plain(width_scalar),
+                });
+                synthetic_width_values.push(width_value);
+            }
+        }
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_)) {
             // Equality does not establish the formation of either operand.
             // Read each definition through ordinary storage/type formation
@@ -2521,6 +2725,29 @@ impl<'t> Program<'t> {
         );
         self.reading_template = None;
         let (mut signature, mut names) = read?;
+        if !synthetic_width_values.is_empty() {
+            let width_integer = semantic_vocabulary::IntegerType::width_binder();
+            let width_scalar = semantic_vocabulary::ScalarType::Integer(width_integer);
+            // Prepend width positivity before formal domain predicates and
+            // authored `requires` so contract term formation can rely on
+            // `0 < width` when proving literal fit at parameterized widths.
+            let mut prefix = Vec::with_capacity(synthetic_width_values.len());
+            for width_value in &synthetic_width_values {
+                prefix.push(semantic_vocabulary::Proposition::LessThan(
+                    semantic_vocabulary::ScalarTerm::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(0),
+                        scalar_type: width_integer,
+                    },
+                    semantic_vocabulary::ScalarTerm::value(*width_value, width_scalar),
+                ));
+            }
+            signature.requires.splice(0..0, prefix);
+            names.requires.splice(
+                0..0,
+                std::iter::repeat_with(crate::ClauseText::default)
+                    .take(synthetic_width_values.len()),
+            );
+        }
         if prepared
             .as_ref()
             .is_some_and(|prepared| !prepared.matches(&signature))
@@ -2636,7 +2863,12 @@ impl<'t> Program<'t> {
                 self.conformance_witnesses.push(witness);
             }
         }
-        Ok((signature, names, binders.len()))
+        Ok((
+            signature,
+            names,
+            binders.len(),
+            synthetic_width_values.len(),
+        ))
     }
 
     /// The one requirement that owns this body. A reference row owns no
@@ -2737,27 +2969,6 @@ impl<'t> Program<'t> {
             return Err(unserved(
                 "declared requirement needs its complete trait application",
             ));
-        }
-        // The trait header has checked the constant carrier. Both a static
-        // value and an unconstrained type have already been substituted in
-        // the requirement above; an implementation binder owes separate proof.
-        if span(
-            |span| typed.data_type_parameters.span(span),
-            definition.type_parameters,
-            id,
-            "trait type parameter span",
-        )?
-        .iter()
-        .any(|parameter| {
-            !matches!(
-                parameter.kind,
-                crate::source_state::data::TypeParameterKind::Type
-                    | crate::source_state::data::TypeParameterKind::Const { .. }
-                    | crate::source_state::data::TypeParameterKind::Value { .. }
-                    | crate::source_state::data::TypeParameterKind::Proposition { .. }
-            ) || parameter.bounds != crate::source_state::data::DataProperties::default()
-        }) {
-            return Err(unserved("applied trait parameter eligibility"));
         }
         if machine.is_public && !definition.is_public {
             return Err(unserved("conformer is more visible than its requirement"));
@@ -3066,7 +3277,6 @@ impl<'t> Program<'t> {
         let mut binders = Vec::with_capacity(parameters.len());
         for parameter in parameters {
             if parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                && self.rigid
                 && self
                     .scope
                     .iter()
@@ -3545,6 +3755,7 @@ impl<'t> Program<'t> {
                     scope: program.scope.clone(),
                     source_scope: program.source_scope.clone(),
                     const_scope: Vec::new(),
+                    ..Default::default()
                 },
             })
         })?;
@@ -3729,7 +3940,6 @@ impl<'t> Program<'t> {
             || !signature.conformance_bounds.is_empty()
             || (is_boundary && signature.is_default)
             || !signature.native_callback_parameters.is_empty()
-            || signature.spelling.is_some()
         {
             return Err(refuse_at(
                 id,
@@ -3811,7 +4021,7 @@ impl<'t> Program<'t> {
             .map(|(signature, _)| signature)
     }
 
-    fn applied_requirement_signature(
+    pub(super) fn applied_requirement_signature(
         &mut self,
         id: MachineId,
         requirement: &StateSignature,
@@ -3950,9 +4160,6 @@ impl<'t> Program<'t> {
                 })?;
             }
         }
-        if requirement.spelling.is_some() {
-            return unserved("operator spelling");
-        }
         // Named lifetimes belong to this declaration just as elided inputs
         // do. The shared contract reader retains their regions; each call
         // instantiates them and signature refinement checks their relations.
@@ -4067,7 +4274,10 @@ impl<'t> Program<'t> {
             id,
             "contract span",
         )?;
-        self.contract_parts(
+        let outer_calls = self.reading_clause_calls.replace(Vec::new());
+        let outer_phase = std::mem::replace(&mut self.clause_at_completion, false);
+        let outer_premises = std::mem::take(&mut self.enclosing_requires);
+        let read = self.contract_parts(
             id,
             owner,
             formals,
@@ -4076,7 +4286,17 @@ impl<'t> Program<'t> {
             declared,
             binders,
             bound,
-        )
+        );
+        self.enclosing_requires = outer_premises;
+        self.clause_at_completion = outer_phase;
+        let calls = std::mem::replace(&mut self.reading_clause_calls, outer_calls)
+            .expect("reading a signature opened a clause scope");
+        let (signature, names) = read?;
+        if !calls.is_empty() {
+            self.clause_applications
+                .push((id, signature.clone(), calls));
+        }
+        Ok((signature, names))
     }
 
     pub(super) fn contract_parts(
@@ -4271,6 +4491,7 @@ impl<'t> Program<'t> {
                 SignatureContractKind::Ensures => {
                     let saved_requires =
                         std::mem::replace(&mut self.enclosing_requires, requires.clone());
+                    let outer_phase = std::mem::replace(&mut self.clause_at_completion, true);
                     let read_ensures = (|| -> Checked<()> {
                         for fact in facts {
                             if let Some(equation) = self.content_equation(id, &exit, fact)? {
@@ -4301,6 +4522,7 @@ impl<'t> Program<'t> {
                         Ok(())
                     })();
                     self.enclosing_requires = saved_requires;
+                    self.clause_at_completion = outer_phase;
                     read_ensures?;
                 }
                 SignatureContractKind::EnsuresForResultCase { .. } => {
@@ -4350,6 +4572,57 @@ impl<'t> Program<'t> {
             if !ensures.contains(&clause) {
                 ensures.push(clause);
                 ensures_text.push(text);
+            }
+        }
+        // A runtime-indexed record formal or result ties its erased value-index
+        // fields to the application's actual arguments at entry and return.
+        for (position, formal) in formals.iter().enumerate() {
+            let slot = &slots[position];
+            let ValueType::Record(record, _, _) = slot.value_type else {
+                continue;
+            };
+            if slot.erased || self.record_value_indices(id, record)?.is_empty() {
+                continue;
+            }
+            let reference = match self
+                .typed
+                .type_reference_table
+                .type_reference(formal.type_reference)
+            {
+                TypeReferenceNode::Reference { referee, .. } if slot.borrowed.is_some() => *referee,
+                _ => formal.type_reference,
+            };
+            let root = super::contracts::formal_place(id, &slots, position)?;
+            for clause in
+                self.field_value_index_clauses(id, &required, root, &[], record, reference)?
+            {
+                if !requires.contains(&clause) {
+                    requires.push(clause);
+                    requires_text.push(crate::ClauseText::default());
+                }
+            }
+            if slot.borrowed == Some(language_core::ReferenceAccess::Mutable) {
+                for clause in
+                    self.field_value_index_clauses(id, &exit, root, &[], record, reference)?
+                {
+                    if !ensures.contains(&clause) {
+                        ensures.push(clause);
+                        ensures_text.push(crate::ClauseText::default());
+                    }
+                }
+            }
+        }
+        if let Some(ValueType::Record(record, _, _)) = result
+            && !self.record_value_indices(id, record)?.is_empty()
+            && let ResultTerm::Structural(root, _) = exit.result
+        {
+            for clause in
+                self.field_value_index_clauses(id, &exit, root, &[], record, return_type)?
+            {
+                if !ensures.contains(&clause) {
+                    ensures.push(clause);
+                    ensures_text.push(crate::ClauseText::default());
+                }
             }
         }
         // effects.md: "On a public checked body omitted `crashes` means no
@@ -4938,6 +5211,8 @@ impl<'t> Program<'t> {
         self.scope.clone_from(&row.context.scope);
         self.source_scope.clone_from(&row.context.source_scope);
         self.const_scope.clone_from(&row.context.const_scope);
+        self.rigid_carriers.clone_from(&row.context.rigid_carriers);
+        let synthetic_width_binders = row.context.synthetic_width_binders;
         self.lifetime_owner = symbol;
         let formals = span(
             |span| typed.state_parameters.span(span),
@@ -4947,11 +5222,23 @@ impl<'t> Program<'t> {
         )?;
         // A generic check form's value parameters are the formals after the
         // authored ones, as its signature was read.
-        let binders = if row.context.value_parameters == 0 {
+        let mut binders = if row.context.value_parameters == 0 {
             Vec::new()
         } else {
             self.value_binders(id, machine)?
         };
+        if synthetic_width_binders > 0 {
+            let width_scalar = semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::width_binder(),
+            );
+            for index in 0..synthetic_width_binders {
+                binders.push(ValueBinder {
+                    symbol: SymbolHandle::invalid(),
+                    name: format!("__carrier_width_{index}"),
+                    value_type: ValueType::plain(width_scalar),
+                });
+            }
+        }
         if formals.len() + binders.len() != signature.parameters.len() {
             return Err(refuse_at(
                 id,
@@ -5109,18 +5396,25 @@ impl<'t> Program<'t> {
                 }
                 StatementNode::Assignment(assignment) => self.assignment(id, &slots, assignment)?,
                 StatementNode::Call(call) => {
-                    let called = self.call_statement_at(
-                        id,
-                        &slots,
-                        state
-                            .statement_nodes
-                            .handle_at(u32::try_from(position).map_err(|_| {
-                                refuse_at(id, Unserved::Statement("statement coordinate overflows"))
-                            })?),
-                    )?;
-                    Statement::Evaluate {
-                        expression: called,
-                        discards_result: call.discards_result,
+                    if let Some((statement, _)) = self.assembly_call_statement(id, &slots, call)? {
+                        statement
+                    } else {
+                        let called = self.call_statement_at(
+                            id,
+                            &slots,
+                            state
+                                .statement_nodes
+                                .handle_at(u32::try_from(position).map_err(|_| {
+                                    refuse_at(
+                                        id,
+                                        Unserved::Statement("statement coordinate overflows"),
+                                    )
+                                })?),
+                        )?;
+                        Statement::Evaluate {
+                            expression: called,
+                            discards_result: call.discards_result,
+                        }
                     }
                 }
                 StatementNode::Evaluate {
@@ -5334,7 +5628,8 @@ fn bindings(statement: &Statement, slot_names: &[String], out: &mut Vec<(SourceS
         }
         Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
-        | Statement::PortWrite { .. }
+        | Statement::RegisterAccess { .. }
+        | Statement::GlobalDescriptorTable { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
         | Statement::Declare { .. }
@@ -5357,7 +5652,8 @@ fn value_exits(statement: &Statement, exits: &mut Vec<(SourceSpan, usize)>) {
             .collect(),
         Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
-        | Statement::PortWrite { .. }
+        | Statement::RegisterAccess { .. }
+        | Statement::GlobalDescriptorTable { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
         | Statement::Declare { .. }
@@ -5406,6 +5702,16 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
         ExpressionKind::Atomic(operation) => {
             for operand in operation.inputs() {
                 spans(operand, binder, out);
+            }
+        }
+        ExpressionKind::RegisterAccess { inputs, .. } => {
+            for input in inputs {
+                spans(input, binder, out);
+            }
+        }
+        ExpressionKind::DescriptorControl(operation) => {
+            for (input, _) in operation.inputs() {
+                spans(input, binder, out);
             }
         }
         ExpressionKind::SavedSubject(_)
@@ -5495,7 +5801,8 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::NativeBorrow { operand, .. }
         | ExpressionKind::Referent(operand)
-        | ExpressionKind::Establish { operand, .. } => {
+        | ExpressionKind::Establish { operand, .. }
+        | ExpressionKind::RequireValueIndices { operand, .. } => {
             spans(operand, binder, out);
         }
         ExpressionKind::Call {
@@ -5584,12 +5891,24 @@ pub(crate) struct MachineContext {
     pub(super) scope: Vec<(SymbolHandle, ValueType)>,
     pub(super) source_scope: std::sync::Arc<crate::source_state::SourceTypeScope>,
     pub(super) const_scope: Vec<super::ConstBinding>,
+    pub(super) rigid_carriers: Vec<(
+        terminal_check_tables::values::RigidType,
+        super::carriers::CarrierFacts,
+    )>,
+    pub(super) synthetic_width_binders: usize,
 }
 
 #[derive(Default)]
 pub(super) struct ReservedMachineRow {
     complete: bool,
     context: MachineContext,
+}
+
+/// One type parameter's binding in a `Reading::Alternative` check form.
+#[derive(Clone, Copy)]
+enum AlternativeValue {
+    Value(ValueType),
+    CarrierFamily(super::carriers::CarrierFamily),
 }
 
 /// How a machine's declaration is read.
@@ -5607,8 +5926,109 @@ enum Reading {
     /// A generic machine at the type arguments of one call in a generic
     /// check form's entry, in declaration order.
     Applied(Vec<ValueType>),
-    /// The entry of one alternative's check of a finite type family: the
-    /// generic machine with its body, each type parameter fixed to that
-    /// alternative's type (`elaborate_alternatives`).
-    Alternative(Vec<ValueType>),
+    /// The entry of one alternative's check of a finite or carrier-family type
+    /// partition: the generic machine with its body, each type parameter fixed
+    /// to that alternative's type or carrier family (`elaborate_alternatives`).
+    Alternative(Vec<AlternativeValue>),
+}
+
+/// Build the opaque per-invocation callback result-relation statement
+/// `F::ensures(a_0, ..., a_{n-1}, result) == true` over an abstract callback
+/// requirement's formals and result (immutable arguments first scope).
+fn callback_result_relation_statement(
+    id: MachineId,
+    parameter: SymbolHandle,
+    signature: &Signature,
+) -> Checked<
+    Option<(
+        semantic_vocabulary::ClauseDeclaration,
+        semantic_vocabulary::Proposition,
+    )>,
+> {
+    use semantic_vocabulary::{
+        ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, Proposition, ScalarTerm,
+        ScalarType, ValueId,
+    };
+    if !signature.erased.is_empty() || signature.borrowed.iter().any(|b| b.access.is_exclusive()) {
+        return Ok(None);
+    }
+    let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+    let mut values = Vec::new();
+    let mut scalar_count = 0u64;
+    let mut place_count = 0u64;
+    for (position, &ty) in signature.parameters.iter().enumerate() {
+        let is_borrowed = signature.borrowed(position).is_some();
+        let (carrier, operand) = match ty {
+            ValueType::Scalar(scalar_type, _) if !is_borrowed => {
+                scalar_count += 1;
+                let value =
+                    ValueId::new(scalar_count).ok_or_else(|| unavailable("formal identity"))?;
+                (
+                    ClauseCarrier::Scalar(scalar_type),
+                    ClauseOperand::Scalar(ScalarTerm::value(value, scalar_type)),
+                )
+            }
+            ValueType::Record(record, ..) => {
+                place_count += 1;
+                let place = semantic_vocabulary::PlaceId::new(place_count)
+                    .ok_or_else(|| unavailable("formal place identity"))?;
+                (
+                    ClauseCarrier::Structural(record),
+                    ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
+                        place,
+                        Vec::new(),
+                    )),
+                )
+            }
+            _ => return Ok(None),
+        };
+        values.push(ClauseValue { carrier, operand });
+    }
+    if let Some(result) = signature.result {
+        let (carrier, operand) = match result {
+            ValueType::Scalar(scalar_type, _) => {
+                let value =
+                    ValueId::new(scalar_count + 1).ok_or_else(|| unavailable("result identity"))?;
+                (
+                    ClauseCarrier::Scalar(scalar_type),
+                    ClauseOperand::Scalar(ScalarTerm::value(value, scalar_type)),
+                )
+            }
+            ValueType::Record(record, ..) => {
+                let place = semantic_vocabulary::PlaceId::new(place_count + 1)
+                    .ok_or_else(|| unavailable("result place identity"))?;
+                (
+                    ClauseCarrier::Structural(record),
+                    ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
+                        place,
+                        Vec::new(),
+                    )),
+                )
+            }
+            ValueType::Rigid(_) => return Ok(None),
+        };
+        values.push(ClauseValue { carrier, operand });
+    }
+    let declaration = Program::callback_result_relation_declaration(parameter);
+    let arg_count =
+        u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
+    values.push(ClauseValue {
+        carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+        operand: ClauseOperand::Application {
+            declaration,
+            arguments: (0..arg_count).collect(),
+        },
+    });
+    values.push(ClauseValue {
+        carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+        operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+    });
+    Ok(Some((
+        declaration,
+        Proposition::DeclarationIdentity(ClauseIdentity {
+            values,
+            left: arg_count,
+            right: arg_count + 1,
+        }),
+    )))
 }

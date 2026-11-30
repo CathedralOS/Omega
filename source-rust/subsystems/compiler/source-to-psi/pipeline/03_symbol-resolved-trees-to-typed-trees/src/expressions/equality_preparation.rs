@@ -137,10 +137,11 @@ fn prepare_selections(
 
 pub(crate) fn prepare_in_cohort(
     program: &mut TypedTrees,
-    frontier: usize,
-    conformance_frontier: usize,
-    collect_owners: impl FnOnce(&TypedTrees) -> crate::expressions::operand_owners::CohortOperandOwners,
+    cohort: &crate::lowerer::TypingCohort<'_>,
+    owners: &mut crate::expressions::operand_owners::CohortOperandOwners,
 ) -> Result<(), Diagnostic> {
+    let frontier = cohort.typed_expressions;
+    let conformance_frontier = cohort.conformances;
     let sites = program
         .expression_table
         .iter_expressions_from(frontier + 1)
@@ -190,6 +191,7 @@ pub(crate) fn prepare_in_cohort(
         program,
         family: &family,
     };
+    let mut composed_laws = Vec::new();
     for (application, conformance, evidence) in synthesized {
         let site = preparation.declaration_site(conformance);
         if let Some(path) = preparation.validate(application, site, evidence, &mut Vec::new())? {
@@ -201,13 +203,18 @@ pub(crate) fn prepare_in_cohort(
             .with_source_span(site));
         }
         if evidence {
-            preparation.compose_field_laws(application, conformance, site)?;
+            preparation.compose_field_laws(application, conformance, site, &mut composed_laws)?;
+        }
+    }
+    for (machine_symbol, body) in composed_laws {
+        for statement in preparation.program.statement_table.statements(body) {
+            owners.propagate_statement_under(preparation.program, machine_symbol, statement);
         }
     }
     if sites.is_empty() {
         return Ok(());
     }
-    let owners = collect_owners(preparation.program);
+    owners.ensure(preparation.program, cohort);
     for (handle, binary) in sites {
         let mut site = preparation.program.expression_table.source_span(handle);
         let mut operands = None;
@@ -354,6 +361,7 @@ pub(crate) fn prepare_in_cohort(
             .clone();
         complete_expanded_equality(preparation.program, handle)?;
         *preparation.program.expression_table.expression_mut(handle) = node;
+        owners.propagate_expression(preparation.program, handle);
     }
     Ok(())
 }
@@ -631,6 +639,10 @@ impl Preparation<'_> {
         application: TypeReferenceHandle,
         conformance: SymbolHandle,
         site: source_text::SourceSpan,
+        composed: &mut Vec<(
+            SymbolHandle,
+            arena::HandleSpan<crate::source_state::statement::StatementNode>,
+        )>,
     ) -> Result<(), Diagnostic> {
         use crate::source_state::statement::StatementNode;
 
@@ -692,6 +704,7 @@ impl Preparation<'_> {
             }
             let body = self.program.statement_table.insert_statements(statements);
             self.program.machine_states.get_mut(state).statement_nodes = body;
+            composed.push((law.realization_machine, body));
         }
         Ok(())
     }
@@ -1025,6 +1038,7 @@ impl Preparation<'_> {
             requirement_application: Default::default(),
             exact_coercion_target: Default::default(),
             static_machine_parameter: Default::default(),
+            callback_result_relation: Default::default(),
             static_requirement_dispatch: None,
             machine_arguments: Box::default(),
             runtime_call: None,
@@ -1049,6 +1063,7 @@ impl Preparation<'_> {
     ) -> ExpressionHandle {
         self.insert(ExpressionNode::Binary(TableBinaryExpression {
             policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            policy_operands: None,
             negation: false,
             left,
             operator,
@@ -1149,10 +1164,10 @@ mod tests {
         let conformance = program.roots.conformances.start();
         program.tables.conformances.get_mut(conformance).rows[0].source =
             super::ConformanceRowSource::Synthesized;
-        let error = super::prepare_in_cohort(&mut program, frontier, 0, |_| {
-            panic!("a conformance without comparison sites needs no operand owners")
-        })
-        .unwrap_err();
+        let cohort = crate::lowerer::TypingCohort::for_expressions(frontier);
+        let mut owners = crate::expressions::operand_owners::CohortOperandOwners::deferred();
+        let error = super::prepare_in_cohort(&mut program, &cohort, &mut owners).unwrap_err();
+        assert!(!owners.is_built());
         assert!(
             error
                 .message

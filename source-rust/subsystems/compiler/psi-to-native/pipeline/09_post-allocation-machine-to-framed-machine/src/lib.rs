@@ -44,35 +44,26 @@ impl FramedNativeBody {
     }
 }
 
-/// Frame planning takes the machine program issued by post-allocation lowering.
+/// Frame planning takes the machine body issued by post-allocation lowering.
 ///
 /// ```compile_fail,E0308
 /// fn bypass(bare: post_allocation_machine::PostAllocationMachineProgram) {
 ///     let _ = post_allocation_machine_to_framed_machine::plan_function_frame(bare);
 /// }
 /// ```
+///
+/// ```compile_fail,E0308
+/// fn bypass_parts(parts: machine_body::MachineBodyParts) {
+///     let _ = post_allocation_machine_to_framed_machine::plan_function_frame(parts);
+/// }
+/// ```
 pub fn plan_function_frame(
-    machine: machine::StagedOptimizedPostAllocationMachinePlan,
-) -> Result<
-    (
-        FramedNativeBody,
-        Option<machine::StagedOptimizedPostAllocationMachinePlan>,
-    ),
-    PhysicalFrameError,
-> {
-    let body = std::sync::Arc::clone(machine.body_facts());
-    if body.retains_stage_inputs() {
-        let frame = frame_instructions(machine.current().clone(), true)?;
-        Ok((FramedNativeBody { frame, facts: body }, Some(machine)))
-    } else {
-        Ok((
-            FramedNativeBody {
-                frame: frame_instructions(machine.into_current(), false)?,
-                facts: body,
-            },
-            None,
-        ))
-    }
+    machine: machine_body::MachineBody,
+) -> Result<FramedNativeBody, PhysicalFrameError> {
+    let machine_body::MachineBodyParts { body, current } = machine.into_parts();
+    let audit = body.retains_stage_inputs();
+    let frame = frame_instructions(current, audit)?;
+    Ok(FramedNativeBody { frame, facts: body })
 }
 
 /// `audit` is set when the body retains its stage inputs; only then does frame

@@ -268,7 +268,7 @@ fn selected_addresses(
             ));
         }
         let symbol = image.symbol_table.symbols.get(export.symbol);
-        if symbol.kind != object_file::SymbolKind::Function
+        if symbol.kind != native_object::SymbolKind::Function
             || symbol.section != image::FinalImageSection::Text
             || symbol.size == 0
             || symbol
@@ -452,7 +452,7 @@ mod tests {
     use image::{
         FinalImage, FinalImageMemory, FinalImageRelocation, FinalImageSection, FinalImageSymbol,
     };
-    use object_file::{RelocationKind, SymbolKind};
+    use native_object::{RelocationKind, SymbolKind};
 
     fn word(bytes: &[u8], offset: usize) -> u32 {
         u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())

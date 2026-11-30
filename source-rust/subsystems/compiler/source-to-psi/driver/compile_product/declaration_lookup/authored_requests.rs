@@ -11,7 +11,7 @@ use diagnostics::Diagnostic;
 use std::sync::Arc;
 use symbols::SymbolHandle;
 
-pub(super) fn has_operation(
+pub(crate) fn has_operation(
     declared: &[Arc<ProductDeclarationRequest>],
     executed: &[ExecutedProductSelection],
     operation: BuildOperation,

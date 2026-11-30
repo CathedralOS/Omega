@@ -426,8 +426,8 @@ impl<'t> Program<'t> {
                                 _ => None,
                             })
                             .chain(identity.float_sources())
-                            .map(|term| (parameter.symbol, term.clone()));
-                        self.retain_call_arguments(id, scalars)?;
+                            .cloned();
+                        self.retain_term_formation(id, scalars)?;
                     }
                     MathematicalPredicateBody::Proposition(_)
                         if parameter.relevance == language_core::BindingRelevance::Relevant => {}
@@ -1065,6 +1065,7 @@ mod address_context_tests {
                     operator: BinaryOperator::Add,
                     right: length,
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                 }));
         let body = typed
@@ -1074,6 +1075,7 @@ mod address_context_tests {
                 operator: BinaryOperator::LessOrEqual,
                 right: bound,
                 policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
                 negation: false,
             }));
         let base = name(&mut typed, parameters[1][0], "base");

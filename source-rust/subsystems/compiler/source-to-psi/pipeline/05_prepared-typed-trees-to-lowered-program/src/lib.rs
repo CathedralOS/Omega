@@ -108,10 +108,19 @@ fn shared_reading(typed: &TypedTrees) -> SharedReading {
         exact_toolchain_sources: Default::default(),
         calling_catalogs: Default::default(),
         declaration_references: Default::default(),
+        width_parameter_types: Default::default(),
     })
 }
 
+type WidthParameterTypes = std::collections::HashMap<
+    (semantic_vocabulary::IntegerSign, symbols::SymbolHandle),
+    crate::source_state::types::TypeReferenceHandle,
+>;
+
 pub(crate) struct SharedProgram {
+    /// Plain integer source types indexed by the declaration that supplies
+    /// the width. Each generic reading uses its own machine/value bindings.
+    width_parameter_types: std::sync::OnceLock<WidthParameterTypes>,
     incomplete_scopes: arena::HandleKeyMap<SymbolHandle, ()>,
     layout_plans: Vec<(
         crate::source_state::type_identity::NormalizedTypeIdentity,
@@ -261,6 +270,16 @@ pub use terminal_check_tables::program::{
     Branch, ConformanceWitness, Elaboration, MachineSources, PredicateSource, Selected,
     SuppliedRequirement, Unpositioned, Unreachable,
 };
+
+/// A polymorphic callback supplied to a closed specialization, deferred to its
+/// own rigid witness form so type-parameter storage stays out of closed
+/// executable closures.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct CallbackWitness {
+    pub parameter: SymbolHandle,
+    pub application: crate::source_state::static_applications::StaticMachineApplicationHandle,
+    pub lexical_owner: SymbolHandle,
+}
 
 /// What the subset does not serve, named for the refusal. Closed: a new
 /// refusal names one of these.
@@ -772,6 +791,28 @@ fn prepare_generic_forms<'source>(
             continue;
         }
         if let Some(domain) = typed.domain_definition(*template) {
+            let probe = read::Program::with_captures(typed, true, purpose, captures.clone());
+            if let Some(families) = probe.admitted_domain_carrier_families(domain) {
+                for family in families {
+                    let mut program =
+                        read::Program::with_captures(typed, true, purpose, captures.clone());
+                    program.publication = publication;
+                    let (entry, body) =
+                        program.form_domain_predicate_for_carrier(domain, family)?;
+                    let mut bodies = IdTable::default();
+                    bodies.push(body);
+                    forms.push(finish_reading(
+                        program,
+                        Some(entry),
+                        bodies,
+                        None,
+                        None,
+                        None,
+                        parallel_machines,
+                    )?);
+                }
+                continue;
+            }
             let mut program = read::Program::with_captures(typed, true, purpose, captures.clone());
             program.publication = publication;
             program.form_domain_predicate(domain)?;
@@ -871,39 +912,58 @@ pub(crate) struct CalleeSummary {
     pub envelope: publication::reach::SourceEnvelope,
     pub crash_routes: Vec<terminal_psi::CrashRouteBucket>,
     pub completes_normally: bool,
+    pub fixed_inputs_and_full_write_ceiling: bool,
+    pub fixed_root_body: Option<MachineId>,
 }
 
 #[derive(Default)]
-pub(crate) struct CalleeSummaries(arena::HandleKeyMap<SymbolHandle, Option<CalleeSummary>>);
+pub(crate) struct CalleeSummaries {
+    rows: arena::HandleKeyMap<SymbolHandle, Option<CalleeSummary>>,
+    mutable_stubs: Option<std::sync::atomic::AtomicBool>,
+}
 
 impl CalleeSummaries {
-    pub(crate) fn insert(&mut self, symbol: SymbolHandle, summary: CalleeSummary) {
-        match self.0.get_mut(&symbol) {
+    pub(crate) fn insert(&mut self, symbol: SymbolHandle, mut summary: CalleeSummary) {
+        match self.rows.get_mut(&symbol) {
             Some(slot @ Some(_)) => {
-                if slot.as_ref() != Some(&summary) {
+                // Different input precision restricts mutable stubbing only.
+                let known = slot.as_mut().expect("matched summary");
+                known.fixed_inputs_and_full_write_ceiling &=
+                    summary.fixed_inputs_and_full_write_ceiling;
+                summary.fixed_inputs_and_full_write_ceiling =
+                    known.fixed_inputs_and_full_write_ceiling;
+                if known.fixed_root_body != summary.fixed_root_body {
+                    known.fixed_root_body = None;
+                    summary.fixed_root_body = None;
+                }
+                if *known != summary {
                     *slot = None;
                 }
             }
             Some(None) => {}
             None => {
-                self.0.insert(symbol, Some(summary));
+                self.rows.insert(symbol, Some(summary));
             }
         }
     }
 
+    pub(crate) fn block(&mut self, symbol: SymbolHandle) {
+        self.rows.insert(symbol, None);
+    }
+
     pub(crate) fn merge(&mut self, other: Self) {
-        for (symbol, entry) in other.0 {
+        for (symbol, entry) in other.rows {
             match entry {
                 Some(summary) => self.insert(symbol, summary),
                 None => {
-                    self.0.insert(symbol, None);
+                    self.rows.insert(symbol, None);
                 }
             }
         }
     }
 
     pub(crate) fn get(&self, symbol: SymbolHandle) -> Option<&CalleeSummary> {
-        self.0.get(&symbol).and_then(Option::as_ref)
+        self.rows.get(&symbol).and_then(Option::as_ref)
     }
 }
 
@@ -1147,6 +1207,7 @@ fn witness_call(
             required_contract: None,
             static_reach_binding: None,
             static_reach_arguments: Vec::new(),
+            forwarded_binders: Vec::new(),
             proof_arguments: Vec::new(),
         },
         result: required.result,
@@ -1164,6 +1225,24 @@ fn witness_call(
     let witness = bodies.push(callable_refinement_body(&required, call));
     debug_assert_eq!(witness, entry);
     Ok(bodies)
+}
+
+/// Check a polymorphic callback supplied to a closed specialization in its own
+/// rigid witness form so full parametric contract refinement is verified by
+/// Stage 06 without introducing type-parameter storage into the closed closure.
+pub(crate) fn prepare_callback_witness<'source>(
+    typed: &'source TypedTrees,
+    witness: CallbackWitness,
+    purpose: source_provenance::DependencyScope,
+    captures: SharedReading,
+    publication: terminal_codec::TerminalPublication,
+) -> Checked<PreparedProgram<'source>> {
+    let first = MachineId::new(1).expect("1 is nonzero");
+    let mut program = read::Program::with_captures(typed, true, purpose, captures);
+    program.publication = publication;
+    program.polymorphic_callback_witness(witness)?;
+    let bodies = read_bodies(&mut program, first)?;
+    finish_reading(program, None, bodies, None, None, None, false)
 }
 
 /// A callable refines its requirement by making this call under the
@@ -1219,7 +1298,8 @@ fn finish_logical_witness<'source>(
     program.prepare_domain_predicates(entry)?;
     let source_selection_questions = capture_source_questions(&mut program, entry)?;
     let services = program.service_map(entry)?;
-    let components = program.prepare_call_components(&bodies)?;
+    let mut components = program.prepare_call_components(&bodies)?;
+    components.frame_types = program.prepare_folded_frame_types(&components)?;
     let mut witness = lower_program(
         Some(entry),
         &bodies,
@@ -1231,6 +1311,7 @@ fn finish_logical_witness<'source>(
             boundaries: &program.boundaries,
             declarations: &program.declarations,
             declaration_aliases: None,
+            binder_crash_relaxations: None,
         },
         &program.records,
         &program.requirements,
@@ -1388,7 +1469,7 @@ fn finish_reading_into<'source>(
         .transpose()?;
     let mut policies = read::calling::SourceCallingPolicies::default();
     let mut binder_reach = IdTable::default();
-    let components = loop {
+    let mut components = loop {
         program.prepare_calling_policies(diagnostic, calling, &mut policies)?;
         let mut predicates_prepared = false;
         loop {
@@ -1482,10 +1563,12 @@ fn finish_reading_into<'source>(
     program.require_complete_boundary_parent_contracts(diagnostic, &policies)?;
     let policies = (!policies.requests.is_empty()).then_some(policies);
     let source_selection_questions = capture_source_questions(&mut program, diagnostic)?;
+    components.frame_types = program.prepare_folded_frame_types(&components)?;
     let PreparedProgram {
         program: mut elaboration,
         outcomes,
         mut source,
+        forwarded_calls,
         ..
     } = lower_program_with_parallel(
         entry,
@@ -1498,6 +1581,7 @@ fn finish_reading_into<'source>(
             boundaries: &program.boundaries,
             declarations: &program.declarations,
             declaration_aliases: Some(&program.declaration_aliases),
+            binder_crash_relaxations: Some(&program.binder_crash_relaxations),
         },
         &program.records,
         &program.requirements,
@@ -1587,16 +1671,20 @@ fn finish_reading_into<'source>(
     elaboration
         .static_reach_applications
         .sort_unstable_by_key(|row| (row.caller, row.site));
+    publish_forwarded_callback_relations(&program, &mut elaboration);
     // Real typed bodies retain their actual declarations in check forms too.
     // A synthetic frame has no such declaration and is recorded as undeclared.
     program.publish_theorem_parameters(&mut elaboration.module)?;
+    let mut caller_entries = Vec::new();
     let prepared_applications = declare::declare(
         program.typed,
         &program,
         &binder_reach,
         &checking_envelopes,
+        &forwarded_calls,
         &mut elaboration,
         parallel_machines,
+        &mut caller_entries,
     )
     .map_err(|error| error.into_refusal(diagnostic, &program))?;
     let mut requirements = elaboration.requirements.clone();
@@ -1622,31 +1710,16 @@ fn finish_reading_into<'source>(
         )
         .map_err(declaration_error)?;
     } else {
-        if !elaboration.check_form_envelopes.is_empty() {
-            return Err(declaration_error(
-                "check-form envelopes were already retained",
-            ));
-        }
-        elaboration
-            .undeclared
-            .sort_unstable_by_key(|(machine, _)| *machine);
-        for slot in &mut elaboration.module.execution.callables.machine_envelopes {
-            if slot.as_ref().is_some_and(|row| {
-                elaboration
-                    .undeclared
-                    .binary_search_by_key(&row.machine, |(machine, _)| *machine)
-                    .is_ok()
-            }) && let Some(row) = slot.take()
-            {
-                elaboration.check_form_envelopes.push(row);
-            }
-        }
+        publication::reach::retain_check_form_envelopes(&mut elaboration, &checking_envelopes)
+            .map_err(declaration_error)?;
     }
     qualifications::publish_access_plans(diagnostic, &program, &mut elaboration.module)?;
     elaboration.nominal_types = program.nominal_type_inputs();
     elaboration.nominal_calls = program.publish_nominal_calls(
         &source.calls,
         &source.folded_calls,
+        &components.forwarded_consts,
+        &components.frame_types,
         &mut elaboration.module,
     )?;
     source.readiness = program.publish_readiness(diagnostic, &mut elaboration.module)?;
@@ -1690,6 +1763,27 @@ fn finish_reading_into<'source>(
     // A call can forward a loan. Its published result and storage contracts
     // must exist before a crossing can name the borrower's live backing.
     lower::suspension::publish_crossings(&mut elaboration.module).map_err(declaration_error)?;
+    for entry in caller_entries {
+        let demand =
+            terminal_semantics::calls::owned_activation::caller_demand(&elaboration.module, entry)
+                .map_err(declaration_error)?;
+        elaboration
+            .module
+            .execution
+            .task_activation_demands
+            .push(demand);
+    }
+    elaboration
+        .module
+        .execution
+        .task_activation_demands
+        .sort_unstable_by_key(|demand| {
+            (
+                demand.report_fingerprint,
+                demand.machine_callable_identity,
+                demand.entry,
+            )
+        });
     source.review_requirements = program.review_requirements(diagnostic, &elaboration.module);
     program.publish_machine_rows(&mut elaboration);
     elaboration.machines = program.symbols;
@@ -1726,6 +1820,8 @@ fn finish_reading_into<'source>(
         source,
         selected_calls: Vec::new(),
         prepared_applications,
+        forwarded_calls,
+        callback_witnesses: program.callback_witnesses,
         pending_publication,
     })
 }
@@ -1779,6 +1875,7 @@ pub fn lower_generic(
             theorems: &[],
             declarations: &IdTable::default(),
             declaration_aliases: None,
+            binder_crash_relaxations: None,
             machines: signatures,
             boundaries: &declare::boundaries::BoundaryNamespace::default(),
         },
@@ -1875,6 +1972,112 @@ fn lower_program<'source>(
         declarations,
         worker_budget::current_workers() > 1,
     )
+}
+
+/// For each generic forwarding call (such as `forward2<G>` calling `forward::<G>`),
+/// remap any opaque callback result-relation declarations in the callee's published
+/// `ensures` from the callee's binder identities to the caller's binder identities,
+/// scoped to that exact invocation site.
+fn publish_forwarded_callback_relations(
+    program: &read::Program<'_>,
+    elaboration: &mut Elaboration,
+) {
+    if program.callback_result_relations.is_empty()
+        || elaboration.static_reach_applications.is_empty()
+    {
+        return;
+    }
+    let relation_of = |req: MachineId| {
+        program
+            .callback_result_relations
+            .iter()
+            .find(|(id, _, _)| *id == req)
+            .map(|(_, decl, _)| *decl)
+    };
+    for application in &elaboration.static_reach_applications {
+        let mut remap = Vec::new();
+        for argument in &application.arguments {
+            if let (Some(callee_decl), Some(caller_decl)) = (
+                relation_of(argument.requirement),
+                relation_of(argument.selected),
+            ) {
+                remap.push((callee_decl, caller_decl));
+            }
+        }
+        if remap.is_empty() {
+            continue;
+        }
+        let Some(callee_machine) = elaboration.module.machine(application.callee) else {
+            continue;
+        };
+        let remapped: Vec<_> = callee_machine
+            .contract
+            .ensures
+            .iter()
+            .filter_map(|clause| {
+                let mut cloned = clause.proposition.clone();
+                remap_callback_relation_proposition(&mut cloned, &remap).then_some(cloned)
+            })
+            .collect();
+        if remapped.is_empty() {
+            continue;
+        }
+        if let Some(caller_tables) = elaboration.tables.machines.get_mut(application.caller) {
+            for statement in remapped {
+                caller_tables
+                    .applied_operations
+                    .push(terminal_check_tables::AppliedOperation {
+                        callee: application.callee,
+                        site: Some(application.site),
+                        statement,
+                    });
+            }
+        }
+    }
+}
+
+fn remap_callback_relation_proposition(
+    proposition: &mut semantic_vocabulary::Proposition,
+    remap: &[(
+        semantic_vocabulary::ClauseDeclaration,
+        semantic_vocabulary::ClauseDeclaration,
+    )],
+) -> bool {
+    use semantic_vocabulary::{ClauseOperand, Proposition};
+    match proposition {
+        Proposition::DeclarationIdentity(identity) => {
+            let mut changed = false;
+            for value in &mut identity.values {
+                if let ClauseOperand::Application { declaration, .. } = &mut value.operand
+                    && let Some(&(_, replacement)) =
+                        remap.iter().find(|&&(from, _)| from == *declaration)
+                {
+                    *declaration = replacement;
+                    changed = true;
+                }
+            }
+            changed
+        }
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            parts.iter_mut().fold(false, |acc, part| {
+                acc | remap_callback_relation_proposition(part, remap)
+            })
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            remap_callback_relation_proposition(premise, remap)
+                | remap_callback_relation_proposition(conclusion, remap)
+        }
+        Proposition::IsMere(inner)
+        | Proposition::Squash(inner)
+        | Proposition::Boxed(inner)
+        | Proposition::Universal { body: inner, .. } => {
+            remap_callback_relation_proposition(inner, remap)
+        }
+        _ => false,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2123,8 +2326,25 @@ fn lower_program_with_parallel<'source>(
         records: source_records,
         ..SourceFormCorrespondence::default()
     };
+    let mut clause_applications = Vec::new();
+    if let Some(program) = declarations {
+        for (id, signature, calls) in &program.clause_applications {
+            clause_applications.push(lower::clause_applications(
+                *id,
+                signature,
+                calls,
+                signatures,
+                &outcomes,
+                &declared.records,
+                callables,
+                boundaries,
+                &qualifications,
+            )?);
+        }
+    }
     let loop_rows = std::sync::Mutex::new(terminal_check_tables::LoopCheckingRows::default());
     let mut static_reach_applications = Vec::new();
+    let mut forwarded_calls = IdTable::default();
     let decl_contracts_len = module.execution.declaration_contracts.len();
     let lower_one = |position: usize| -> Checked<lower::Lowered> {
         let id = MachineId::new(position as u64).ok_or_else(|| {
@@ -2153,7 +2373,8 @@ fn lower_program_with_parallel<'source>(
                 bodies,
                 component,
                 components.has_separate_entry(id),
-                components.forwarded_consts(id),
+                &components.forwarded_consts,
+                &components.frame_types,
                 signatures,
                 &outcomes,
                 &declared.records,
@@ -2191,7 +2412,7 @@ fn lower_program_with_parallel<'source>(
         }
         Ok(lowered)
     };
-    let lowered_machines: Vec<Checked<lower::Lowered>> = if parallel && bodies.len() >= 2 {
+    let lowered_machines: Vec<Checked<lower::Lowered>> = if parallel && bodies.len() >= 32 {
         use rayon::prelude::*;
         (0..bodies.len())
             .into_par_iter()
@@ -2263,18 +2484,35 @@ fn lower_program_with_parallel<'source>(
                 source
                     .applied_operations
                     .iter()
-                    .filter(|(machine, _, _)| *machine == lowered_id)
-                    .filter_map(|(_, callee, statement)| {
-                        let callee = source
-                            .symbols
-                            .iter()
-                            .find_map(|(id, symbol)| (symbol == callee).then_some(id))?;
+                    .filter(|applied| applied.owner == lowered_id)
+                    .filter_map(|applied| {
+                        let callee = source.symbols.iter().find_map(|(id, symbol)| {
+                            (*symbol == applied.realization).then_some(id)
+                        })?;
                         Some(terminal_check_tables::AppliedOperation {
                             callee,
-                            statement: statement.clone(),
+                            site: None,
+                            statement: applied.statement.clone(),
                         })
                     }),
             );
+            // Each abstract static callback requirement establishes its opaque
+            // per-invocation result relation `F::ensures(args, r)` on normal return.
+            lowered
+                .tables
+                .applied_operations
+                .extend(
+                    source
+                        .callback_result_relations
+                        .iter()
+                        .map(
+                            |(callee, _, statement)| terminal_check_tables::AppliedOperation {
+                                callee: *callee,
+                                site: None,
+                                statement: statement.clone(),
+                            },
+                        ),
+                );
         }
         if let (Some(source), Some(typed)) = (declarations, typed_source)
             && let Some(own) = source.symbols.get(lowered_id)
@@ -2317,6 +2555,7 @@ fn lower_program_with_parallel<'source>(
             .extend(lowered.theorem_citations);
         source.calls.extend(lowered.source_calls);
         static_reach_applications.extend(lowered.static_reach_applications);
+        forwarded_calls.push(lowered.forwarded_calls);
         source.constructions.extend(lowered.source_constructions);
         source.folded_calls.extend(lowered.source_folded_calls);
     }
@@ -2477,6 +2716,8 @@ fn lower_program_with_parallel<'source>(
         source,
         selected_calls: Vec::new(),
         prepared_applications: Vec::new(),
+        forwarded_calls,
+        callback_witnesses: Vec::new(),
         pending_publication: None,
         program: Elaboration {
             installation_bound_refinement: None,
@@ -2490,6 +2731,7 @@ fn lower_program_with_parallel<'source>(
             private_inputs: Vec::new(),
             local_results: local_summaries.map_or_else(Vec::new, |local| local.result_contracts),
             requirements: requirements.to_vec(),
+            root_witness_callees: Vec::new(),
             requirement_ceilings,
             selections: Vec::new(),
             applications: Vec::new(),
@@ -2514,6 +2756,7 @@ fn lower_program_with_parallel<'source>(
             static_schemas,
             static_conformances,
             predicate_sources: Vec::new(),
+            clause_applications,
         },
     };
     if declarations.is_none() {
@@ -2537,10 +2780,43 @@ fn finish_storage(
     let module = &mut elaboration.module;
     let tables = &mut elaboration.tables;
     let sources = &mut elaboration.sources;
-    sum_disposal::expand_unmatched_sums(module, tables, sources)?;
-    references::ends::install(module, tables, sources, further, parallel)?;
-    references::default_obligations::install(module, tables, sources, parallel)?;
-    sum_disposal::expand_unmatched_sums(module, tables, sources)?;
+    let (carried, dirty) = sum_disposal::expand_unmatched_sums(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        None,
+        Vec::new(),
+        parallel,
+    )?;
+    let (carried, dirty) = references::ends::install(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        further,
+        carried,
+        &dirty,
+        parallel,
+    )?;
+    let carried = references::default_obligations::install(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        carried,
+        &dirty,
+        parallel,
+    )?;
+    let (carried, dirty) = sum_disposal::expand_unmatched_sums(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        carried,
+        Vec::new(),
+        parallel,
+    )?;
     let sources = &*sources;
     // Each machine's storage plan comes from its own ownership walk over the
     // module; the walks run on the invocation's workers (`plan_then_apply`).
@@ -2548,9 +2824,12 @@ fn finish_storage(
     // blocks of no machine other than those in its descriptor graph
     // (`Plan::graphed_machines`). A refused walk names no graph, so it counts
     // as reading every machine.
-    lower::machine_order::plan_then_apply_with(
+    let (carried, dirty) = lower::machine_order::plan_then_apply_with_reusable(
         module,
+        &elaboration.nominal_calls,
         parallel,
+        carried,
+        &dirty,
         |walks, machine| storage_plan(walks, machine, names, sources),
         |plan| match plan {
             Ok(Ok(plan)) => Some(plan.graphed_machines.as_slice()),
@@ -2572,8 +2851,15 @@ fn finish_storage(
         further.append(&mut unsupported);
         return Err(first);
     }
-    lower::publish_write_frames(module)?;
-    publication::claims::publish(diagnostic, module, parallel)?;
+    lower::publish_write_frames(module, tables)?;
+    publication::claims::publish(
+        diagnostic,
+        module,
+        &elaboration.nominal_calls,
+        carried,
+        &dirty,
+        parallel,
+    )?;
     // This is the emitted behavior before proving or publication. Keeping its
     // inventory here lets product consumers retain the exact judged module.
     module.execution.unoptimized_behavior = module
@@ -2611,31 +2897,25 @@ fn storage_plan(
         // A linear value lost on an edge with no written position (the
         // end of a body) is reported where the value was made: the call
         // whose result `_ =` drops, or the construction a local holds.
-        let lost_at = match error {
-            terminal_semantics::plain_affine::Error::Unconsumed { place, .. } => {
-                origin.and_then(|origin| origin.span()).or_else(|| {
-                    let (producer, _) = machine
-                        .structural_place(place)?
-                        .kind
-                        .as_operation_result()?;
-                    sources.get(machine.id)?.operations.get(producer)?.span()
-                })
-            }
-            _ => None,
-        };
+        let source_span = origin.and_then(|origin| origin.span()).or_else(|| {
+            let terminal_semantics::plain_affine::Error::Unconsumed { place, .. } = error else {
+                return None;
+            };
+            let (producer, _) = machine
+                .structural_place(place)?
+                .kind
+                .as_operation_result()?;
+            sources.get(machine.id)?.operations.get(producer)?.span()
+        });
         let detail = refusal.detail;
         terminal_check_tables::Refusal {
             reason: refusal.reason,
             site: terminal_check_tables::RefusalSite::Machine(machine.id, refusal.concerns),
-            source_span: lost_at,
+            source_span,
             detail: {
-                let detail = match (operation, origin.and_then(|origin| origin.span())) {
-                    (Some(operation), Some(span)) => format!(
-                        "while checking {operation} at source {} bytes {}..{}: {detail}",
-                        span.source_id.0, span.span.start, span.span.end,
-                    ),
-                    (Some(operation), _) => format!("while checking {operation}: {detail}"),
-                    (None, _) => detail.to_owned(),
+                let detail = match operation {
+                    Some(operation) => format!("while checking {operation}: {detail}"),
+                    None => detail.to_owned(),
                 };
                 match names.get(machine.id) {
                     Some(name) => {
@@ -2688,7 +2968,9 @@ fn storage_plan(
 }
 
 /// Install the store dispositions and cleanup `plan` reconstructed.
-/// Returns `Ok(true)` iff `machine` was mutated.
+/// Returns `Ok(true)` iff any edge cleanup roster was mutated; store
+/// dispositions (`StoreStructuralField::disposition`) are never read by
+/// descriptor replay and cannot change another machine's plan.
 fn install_storage_plan(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
@@ -2703,7 +2985,7 @@ fn install_storage_plan(
     // independently reconstructs these modes and the disposal schedule.
     let update_stores = !plan.stores.is_empty();
     let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
-    let mut changed = false;
+    let mut rosters_changed = false;
     for block in &mut machine.blocks {
         if update_stores {
             for operation in &mut block.operations {
@@ -2715,7 +2997,6 @@ fn install_storage_plan(
                     && *disposition != plan.stores[position].1
                 {
                     *disposition = plan.stores[position].1;
-                    changed = true;
                 }
             }
         }
@@ -2725,19 +3006,19 @@ fn install_storage_plan(
                     let before = actions.len();
                     actions.retain(|action| !plan.scheduled_roots.contains(action.place()));
                     if actions.len() != before {
-                        changed = true;
+                        rosters_changed = true;
                     }
                 }
                 if let Ok(position) = plan.cleanup.binary_search_by_key(&edge, |(edge, _)| *edge)
                     && !plan.cleanup[position].1.is_empty()
                 {
                     actions.extend(plan.cleanup[position].1.iter().cloned());
-                    changed = true;
+                    rosters_changed = true;
                 }
             }
         }
     }
-    Ok(changed)
+    Ok(rosters_changed)
 }
 
 #[cfg(test)]
@@ -2787,6 +3068,7 @@ mod publication_scope_tests {
                     theorems: &[],
                     declarations: &IdTable::default(),
                     declaration_aliases: None,
+                    binder_crash_relaxations: None,
                     machines: &signatures,
                     boundaries: &declare::boundaries::BoundaryNamespace::default(),
                 },

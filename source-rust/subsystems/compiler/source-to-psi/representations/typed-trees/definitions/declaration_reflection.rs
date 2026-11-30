@@ -16,8 +16,8 @@ pub mod reflection {
         };
         use crate::source_state::reflection::{
             CaseDescription, DeclarationDescription, FieldDescription, NominalReferenceDescription,
-            SchemaNode, SchemaNodeHandle, SchemaQueryAuthority, SchemaShape, SemanticSchemaGraph,
-            TypeParameterDescription,
+            ParameterReferenceDescription, SchemaNode, SchemaNodeHandle, SchemaQueryAuthority,
+            SchemaShape, SemanticSchemaGraph, TypeParameterDescription,
         };
         use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
         use symbols::{SymbolHandle, SymbolKind};
@@ -365,13 +365,15 @@ pub mod reflection {
                     "a field query has an unjoined supplying type reference",
                 ));
             }
-            selected_field_description(typed, selected.symbol, declaring_type, scope)
+            let supplier =
+                declaring_type.map(|reference| (reference, SchemaQuery::Authored(author)));
+            selected_field_description(typed, selected.symbol, supplier, scope)
         }
 
         fn selected_field_description(
             typed: &TypedTrees,
             selected: SymbolHandle,
-            declaring_type: Option<TypeReferenceHandle>,
+            supplier: Option<(TypeReferenceHandle, SchemaQuery)>,
             scope: DescriptionAuthor<'_>,
         ) -> Result<semantic_vocabulary::FieldInfoDescription, String> {
             let symbols = typed.symbols.symbols().nodes();
@@ -387,20 +389,10 @@ pub mod reflection {
             if !symbols.is_valid(owner) || typed.symbols.get(owner).kind != SymbolKind::Data {
                 return Err(String::from("a field query has no data declaration owner"));
             }
-            let data = match declaring_type {
-                Some(reference) => {
-                    if typed
-                        .closed_data_constructor_field(reference, owner, selected)
-                        .is_none()
-                    {
-                        return Err(String::from(
-                            "a field query does not belong to its closed owner application",
-                        ));
-                    }
-                    typed.closed_data_definition(reference).ok_or_else(|| {
-                        String::from("a field query lost its closed declaring data")
-                    })?
-                }
+            let data = match &supplier {
+                Some((reference, _)) => typed
+                    .data_constructor_definition(*reference, owner)
+                    .ok_or("a field query does not belong to its selected owner application")?,
                 None => typed
                     .unique_data_definition_by_symbol(owner)
                     .ok_or_else(|| String::from("a field query has no unique declaring data"))?,
@@ -414,12 +406,13 @@ pub mod reflection {
                 ));
             }
             scope.authorize(typed, selected, data.is_public)?;
-            let authority = scope.authority(typed, owner)?;
-            let graph = match declaring_type {
-                Some(reference) => {
-                    construct_semantic_schema_graph_for_type(typed, reference, authority)
+            let graph = match supplier {
+                Some((reference, query)) => {
+                    construct_semantic_schema_graph_for_type(typed, reference, query)
                 }
-                None => construct_semantic_schema_graph(typed, owner, authority),
+                None => {
+                    construct_semantic_schema_graph(typed, owner, scope.authority(typed, owner)?)
+                }
             }?;
             let member = exact_symbol_identity(typed, selected)?.0;
             let mut described = graph
@@ -474,20 +467,25 @@ pub mod reflection {
             owner: TypeReferenceHandle,
             author: SymbolHandle,
         ) -> Result<semantic_vocabulary::FieldInfoDescription, String> {
-            let data = typed.closed_data_definition(owner)
+            let data = typed
+                .closed_data_definition(owner)
                 .ok_or("function field has no closed owner declaration")?;
-            let application = (data.generic_instance.is_some()
+            let scope = DescriptionAuthor {
+                machine: author,
+                product: None,
+            };
+            let supplier = if data.generic_instance.is_some()
                 || !typed.data_type_parameters(data).is_empty()
-                || !data.lifetime_parameters.is_empty()).then_some(owner);
-            selected_field_description(
-                typed,
-                field,
-                application,
-                DescriptionAuthor {
-                    machine: author,
-                    product: None,
-                },
-            )
+                || !data.lifetime_parameters.is_empty()
+            {
+                Some((
+                    owner,
+                    SchemaQuery::Closed(scope.authority(typed, data.symbol)?),
+                ))
+            } else {
+                None
+            };
+            selected_field_description(typed, field, supplier, scope)
         }
 
         pub fn parameter_description_identity(
@@ -1272,7 +1270,117 @@ pub mod reflection {
                     typed.symbols.display_path(subject, "::")
                 )
             })?;
-            construct_data_schema_graph(typed, data, None, authority)
+            construct_data_schema_graph(typed, data, None, authority, Vec::new())
+        }
+
+        /// Source queries retain the occurrence's author. Consumers replaying a
+        /// selected policy must supply its closed subject and checked authority.
+        pub enum SchemaQuery {
+            Authored(SymbolHandle),
+            Closed(SchemaQueryAuthority),
+        }
+
+        impl From<SchemaQueryAuthority> for SchemaQuery {
+            fn from(authority: SchemaQueryAuthority) -> Self {
+                Self::Closed(authority)
+            }
+        }
+
+        fn authored_schema_authority(
+            typed: &TypedTrees,
+            author: SymbolHandle,
+            subject: SymbolHandle,
+        ) -> Result<SchemaQueryAuthority, String> {
+            let span = typed
+                .symbols
+                .symbol_provenance_source_span(author)
+                .ok_or("a schema query lost its actual source author")?;
+            let authored_subject_is_valid = typed.symbols.builtin_type_atom(subject).is_some()
+                || typed
+                    .symbols
+                    .symbol_provenance_source_span(subject)
+                    .is_some_and(|declared| typed.symbols.source_file(declared).is_some());
+            if typed.symbols.source_file(span).is_none()
+                || !authored_subject_is_valid
+                || !typed
+                    .symbols
+                    .source_reference_may_select_symbol(span, subject)
+            {
+                return Err("a schema query is outside its author's declaration scope".into());
+            }
+            schema_query_authority(typed, author, subject)
+        }
+
+        fn schema_application_parameters(
+            typed: &TypedTrees,
+            reference: TypeReferenceHandle,
+            author: SymbolHandle,
+        ) -> Result<Vec<ParameterReferenceDescription>, String> {
+            let symbols = typed.symbols.symbols().nodes();
+            let mut parameters = Vec::new();
+            let mut seen = Vec::new();
+            let inputs = crate::source_state::references::type_reference_inputs(typed, reference);
+            for input in inputs.types {
+                let TypeReferenceNode::Named { symbol, .. } =
+                    typed.type_reference_table.type_reference(input)
+                else {
+                    continue;
+                };
+                if !symbols.is_valid(*symbol)
+                    || typed.symbols.get(*symbol).kind != SymbolKind::TypeParameter
+                {
+                    continue;
+                }
+                let key = (symbol.arena_index(), symbol.generation());
+                let Err(index) = seen.binary_search(&key) else {
+                    continue;
+                };
+                seen.insert(index, key);
+                let owner = typed.symbols.get(*symbol).parent;
+                let mut scope = author;
+                while symbols.is_valid(scope) && scope != owner {
+                    scope = typed.symbols.get(scope).parent;
+                }
+                let position = symbols
+                    .is_valid(scope)
+                    .then(|| typed.declaration_type_parameters(owner))
+                    .and_then(|formals| {
+                        formals.iter().position(|parameter| {
+                            parameter.symbol == *symbol && parameter.kind == TypeParameterKind::Type
+                        })
+                    });
+                let Some(position) = position else {
+                    return Err(
+                        "a schema application parameter is outside its author's type binders"
+                            .into(),
+                    );
+                };
+                let parameter = ParameterReferenceDescription {
+                    declaring_owner: typed.normalized_hermetic_symbol_identity(owner)?,
+                    declaring_source_revision: declaration_source_revision(typed, owner)?,
+                    declaration_position: u32::try_from(position)
+                        .map_err(|_| "schema parameter position exceeds its representation")?,
+                    parameter_identity: typed.normalized_hermetic_symbol_identity(*symbol)?,
+                    name: typed.symbols.name(*symbol).to_owned(),
+                    application_identity: schema_type_identity(typed, input, author)?,
+                };
+                parameters.push(parameter);
+            }
+            let missing = inputs.symbols.into_iter().any(|symbol| {
+                !symbols.is_valid(symbol)
+                    || ((typed.data_type_parameter_by_symbol(symbol).is_some()
+                        || typed.symbols.get(symbol).kind == SymbolKind::Parameter)
+                        && seen
+                            .binary_search(&(symbol.arena_index(), symbol.generation()))
+                            .is_err())
+            });
+            if parameters.is_empty() || missing {
+                return Err(
+                    "a dependent schema requires a retained reference for every free parameter"
+                        .into(),
+                );
+            }
+            Ok(parameters)
         }
 
         /// The selected reference keeps the actual arguments; its declaration
@@ -1280,45 +1388,70 @@ pub mod reflection {
         pub fn construct_semantic_schema_graph_for_type(
             typed: &TypedTrees,
             reference: TypeReferenceHandle,
-            authority: SchemaQueryAuthority,
+            query: impl Into<SchemaQuery>,
         ) -> Result<SemanticSchemaGraph, String> {
-            if !typed
-                .type_reference_table
-                .contains_type_reference(reference)
-            {
-                return Err("a schema query lost its selected type reference".into());
-            }
-            let subject = schema_subject_symbol(typed, reference)?;
-            if let Some(atom) = typed.symbols.builtin_type_atom(subject) {
-                let identity = crate::source_state::type_identity::builtin_type_name(atom);
-                let application = schema_type_identity(typed, reference, subject)?;
-                let root = SchemaNodeHandle::from_index(1);
-                return SemanticSchemaGraph::from_nodes(
-                    vec![
-                        SchemaNode::Invalid,
-                        SchemaNode::Declaration(DeclarationDescription {
-                            owner_identity: identity,
-                            identity_is_hermetic: true,
-                            name: atom.symbol_name().into_owned(),
-                            shape: SchemaShape::Primitive(atom),
-                            supply: String::new(),
-                            multiplicity: "Copy".into(),
-                            type_parameters: Vec::new(),
-                            lifetime_parameters: Vec::new(),
-                            application_identity: Some(application),
-                            members: Vec::new(),
-                            retired_identities: Vec::new(),
-                        }),
-                    ],
-                    root,
+            let application = typed.data_application_definition(reference);
+            let dependent = application.is_some() && !typed.data_application_is_closed(reference);
+            let data = application.or_else(|| typed.closed_data_definition(reference));
+            let subject = match data {
+                Some(data) => data.symbol,
+                None => schema_subject_symbol(typed, reference)?,
+            };
+            let (authority, parameters) = match query.into() {
+                SchemaQuery::Authored(author) => {
+                    let authority = authored_schema_authority(typed, author, subject)?;
+                    let parameters = if dependent {
+                        schema_application_parameters(typed, reference, author)?
+                    } else {
+                        Vec::new()
+                    };
+                    (authority, parameters)
+                }
+                SchemaQuery::Closed(authority) => {
+                    if dependent {
+                        return Err("a closed schema requires its settled data application".into());
+                    }
+                    (authority, Vec::new())
+                }
+            };
+            if let Some(data) = data {
+                return construct_data_schema_graph(
+                    typed,
+                    data,
+                    Some(reference),
                     authority,
-                    schema_subject_revision(typed, subject)?,
+                    parameters,
                 );
             }
-            let data = typed
-                .closed_data_definition(reference)
-                .ok_or("a schema query requires its exact retained data application")?;
-            construct_data_schema_graph(typed, data, Some(reference), authority)
+            let atom = typed
+                .symbols
+                .builtin_type_atom(subject)
+                .ok_or("a schema subject has no exact data or scalar declaration")?;
+            let identity = crate::source_state::type_identity::builtin_type_name(atom);
+            let application = schema_type_identity(typed, reference, subject)?;
+            let root = SchemaNodeHandle::from_index(1);
+            SemanticSchemaGraph::from_nodes(
+                vec![
+                    SchemaNode::Invalid,
+                    SchemaNode::Declaration(DeclarationDescription {
+                        owner_identity: identity,
+                        identity_is_hermetic: true,
+                        name: atom.symbol_name().into_owned(),
+                        shape: SchemaShape::Primitive(atom),
+                        supply: String::new(),
+                        multiplicity: "Copy".into(),
+                        type_parameters: Vec::new(),
+                        lifetime_parameters: Vec::new(),
+                        application_identity: Some(application),
+                        parameter_references: Vec::new(),
+                        members: Vec::new(),
+                        retired_identities: Vec::new(),
+                    }),
+                ],
+                root,
+                authority,
+                schema_subject_revision(typed, subject)?,
+            )
         }
 
         fn construct_data_schema_graph(
@@ -1326,6 +1459,7 @@ pub mod reflection {
             data: &DataDefinition,
             reference: Option<TypeReferenceHandle>,
             authority: SchemaQueryAuthority,
+            parameters: Vec<ParameterReferenceDescription>,
         ) -> Result<SemanticSchemaGraph, String> {
             let subject = data.symbol;
             if data.quotient.is_some() {
@@ -1378,6 +1512,19 @@ pub mod reflection {
             let mut nodes = vec![SchemaNode::Invalid, SchemaNode::Invalid];
             let root = SchemaNodeHandle::from_index(1);
             let mut interned: Vec<(String, String, SchemaNodeHandle)> = Vec::new();
+            let parameter_references = parameters
+                .into_iter()
+                .map(|parameter| {
+                    let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
+                    interned.push((
+                        parameter.parameter_identity.clone(),
+                        parameter.application_identity.clone(),
+                        handle,
+                    ));
+                    nodes.push(SchemaNode::ParameterReference(parameter));
+                    handle
+                })
+                .collect();
             let mut member_handles = Vec::new();
             for (position, member) in typed.data_members(data).iter().enumerate() {
                 match member {
@@ -1460,6 +1607,7 @@ pub mod reflection {
                     .map(|name| name.as_str().to_owned())
                     .collect(),
                 application_identity,
+                parameter_references,
                 members: member_handles,
                 retired_identities: sorted(data.retired_identities.clone()),
             });
@@ -1496,34 +1644,41 @@ pub mod reflection {
             )?;
             description.nominal_references = expectations
                 .iter()
-                .map(|expectation| {
-                    if expectation.is_self_edge {
-                        return Ok(root);
-                    }
-                    if let Some((_, _, handle)) = interned.iter().find(|(owner, application, _)| {
-                        owner == &expectation.owner_identity
-                            && application == &expectation.application_identity
-                    }) {
-                        return Ok(*handle);
-                    }
-                    let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
-                    nodes.push(SchemaNode::NominalReference(NominalReferenceDescription {
-                        owner_identity: expectation.owner_identity.clone(),
-                        owner_kind: expectation.owner_kind.clone(),
-                        name: expectation.name.clone(),
-                        application_identity: expectation.application_identity.clone(),
-                    }));
-                    interned.push((
-                        expectation.owner_identity.clone(),
-                        expectation.application_identity.clone(),
-                        handle,
-                    ));
-                    Ok(handle)
-                })
-                .collect::<Result<_, String>>()?;
+                .map(|expectation| intern_reference(expectation, root, interned, nodes))
+                .collect();
             let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
             nodes.push(SchemaNode::Field(description));
             Ok(handle)
+        }
+
+        fn intern_reference(
+            expectation: &NominalExpectation,
+            root: SchemaNodeHandle,
+            interned: &mut Vec<(String, String, SchemaNodeHandle)>,
+            nodes: &mut Vec<SchemaNode>,
+        ) -> SchemaNodeHandle {
+            if expectation.is_self_edge {
+                return root;
+            }
+            if let Some((_, _, handle)) = interned.iter().find(|(owner, application, _)| {
+                owner == &expectation.owner_identity
+                    && application == &expectation.application_identity
+            }) {
+                return *handle;
+            }
+            let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
+            nodes.push(SchemaNode::NominalReference(NominalReferenceDescription {
+                owner_identity: expectation.owner_identity.clone(),
+                owner_kind: expectation.owner_kind.clone(),
+                name: expectation.name.clone(),
+                application_identity: expectation.application_identity.clone(),
+            }));
+            interned.push((
+                expectation.owner_identity.clone(),
+                expectation.application_identity.clone(),
+                handle,
+            ));
+            handle
         }
 
         pub fn sorted(mut identities: Vec<u64>) -> Vec<u64> {

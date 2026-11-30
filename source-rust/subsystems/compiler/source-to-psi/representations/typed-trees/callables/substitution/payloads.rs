@@ -358,6 +358,10 @@ impl CallableApplication {
                     .collect::<Result<Vec<_>, _>>()?
                 };
                 for lifetime in &lifetimes {
+                    if lifetime.origin == CallableLifetimeOrigin::Specialized {
+                        applied_owner = lifetime.region.declaration;
+                        continue;
+                    }
                     if lifetime.region.declaration.is_valid()
                         && crate::source_state::type_identity::lifetime_parameter_name(
                             program,
@@ -733,6 +737,7 @@ impl CallableApplication {
                     }
                     if let Some(request) = &mut call.installed_interrupt_operation {
                         request.prepared = None;
+                        request.registrar_trait = self.symbol(request.registrar_trait);
                     }
                     call.requirement_application =
                         self.type_reference(program, call.requirement_application)?;

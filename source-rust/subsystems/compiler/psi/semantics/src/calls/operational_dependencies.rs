@@ -1,7 +1,9 @@
-//! Separate an applied machine's own waits from those of the workers it invokes.
+//! Separate an applied machine's own effects from those of the workers it invokes.
+use crate::static_reach::{crash_flags, direct_machine_crashes};
+use semantic_vocabulary::{InvocationSite, MachineId, Termination};
 use terminal_psi::{
-    ClosedReachApplication, ClosedReachParameter, ContractDependency, TerminalMachine,
-    TerminalModule,
+    CallSite, ClosedForwardedCall, ClosedReachApplication, ClosedReachParameter,
+    ContractDependency, TerminalCallableTermination, TerminalMachine, TerminalModule,
 };
 
 /// A static callback's declared permissions bound the generic body. Only a
@@ -24,16 +26,143 @@ pub fn fixed_ceilings(
     bounds
 }
 
-pub fn direct(
+/// Whether a machine's authored crash routes agree with its published routes.
+/// On a closed callback specialization, an authored cause that depends on a
+/// static callback binder may be omitted when the selected callbacks do not
+/// carry that cause; `closed_reach::validate_closed_reach_applications`
+/// independently verifies the published flags against `crash_dependencies`.
+pub fn declared_crash_routes_match(
+    contract: &terminal_psi::MachineContract,
+    application: Option<&ClosedReachApplication>,
+) -> bool {
+    let Some(declared) = contract.declared_crash_routes.as_ref() else {
+        return true;
+    };
+    let Some(application) = application else {
+        return declared == &contract.crash_routes;
+    };
+    [
+        semantic_vocabulary::CrashCause::Trap,
+        semantic_vocabulary::CrashCause::Abort,
+    ]
+    .into_iter()
+    .enumerate()
+    .all(|(axis, cause)| {
+        let authored = declared.iter().find(|bucket| bucket.cause == cause);
+        let published = contract
+            .crash_routes
+            .iter()
+            .find(|bucket| bucket.cause == cause);
+        match (authored, published) {
+            (Some(_), None) => !application.crash_dependencies[axis].parameters.is_empty(),
+            (authored, published) => authored == published,
+        }
+    })
+}
+
+fn call_site(site: InvocationSite) -> CallSite {
+    match site {
+        InvocationSite::Operation(id) => CallSite::Operation(id),
+        InvocationSite::ExternalCompletion(id)
+        | InvocationSite::InvokeNoNormal(id)
+        | InvocationSite::Cleanup { edge: id, .. } => CallSite::Edge(id),
+    }
+}
+
+fn forwarded_at(
+    forwarded_calls: &[ClosedForwardedCall],
+    site: CallSite,
+    callee: MachineId,
+) -> Option<&ClosedForwardedCall> {
+    forwarded_calls
+        .binary_search_by_key(&site, |call| call.site)
+        .ok()
+        .map(|position| &forwarded_calls[position])
+        .filter(|call| call.callee == callee)
+}
+
+fn axis_term(
+    application: &ClosedReachApplication,
+    axis: usize,
+) -> &ContractDependency<bool, Vec<u32>> {
+    match axis {
+        0 => &application.suspension_dependency,
+        1 => &application.blocking_dependency,
+        2 => &application.crash_dependencies[0],
+        3 => &application.crash_dependencies[1],
+        _ => &application.termination_dependency,
+    }
+}
+
+fn substitute_forwarded(
+    callee_app: &ClosedReachApplication,
+    bindings: &[(u32, u32)],
+    axis: usize,
+    binder_bounds: &impl Fn(u32) -> Option<[bool; 5]>,
+) -> Result<ContractDependency<bool, Vec<u32>>, &'static str> {
+    let callee_term = axis_term(callee_app, axis);
+    callee_term.substitute(|callee_binder| {
+        if let Ok(position) = bindings.binary_search_by_key(&callee_binder, |(c, _)| *c) {
+            let caller_binder = bindings[position].1;
+            let bound = binder_bounds(caller_binder)
+                .ok_or("forwarded callback lost its caller machine binder")?;
+            Ok(ContractDependency::parameter(caller_binder, bound[axis]))
+        } else {
+            let Some(ClosedReachParameter::Machine(binding)) = callee_app.parameter(callee_binder)
+            else {
+                return Err("forwarded callee dependency is outside its machine telescope");
+            };
+            let selected = match axis {
+                0 => binding.selected_may_suspend,
+                1 => binding.selected_may_block,
+                2 => binding.selected_crashes[0],
+                3 => binding.selected_crashes[1],
+                _ => !binding.selected_terminates,
+            };
+            Ok(selected.into())
+        }
+    })
+}
+
+fn invocation_may_diverge(
+    module: &TerminalModule,
+    callee: MachineId,
+    required_contract: Option<semantic_vocabulary::ContractId>,
+    header: &terminal_psi::MachineContract,
+) -> bool {
+    if header.termination == Termination::Terminates {
+        return false;
+    }
+    if required_contract.is_none()
+        && module
+            .execution
+            .callables
+            .machine_envelope(callee)
+            .is_some_and(|envelope| {
+                matches!(
+                    &envelope.termination,
+                    TerminalCallableTermination::Terminates { premises } if premises.is_empty()
+                )
+            })
+    {
+        return false;
+    }
+    true
+}
+
+pub fn direct_with_forwarded(
     module: &TerminalModule,
     machine: &TerminalMachine,
-    binder_bounds: impl Fn(u32) -> Option<[bool; 2]>,
-) -> Result<[ContractDependency<bool, Vec<u32>>; 2], &'static str> {
-    let mut terms: [ContractDependency<bool, Vec<u32>>; 2] = Default::default();
-    let mut fixed = [false; 2];
-    let mut include = |suspend, block| {
-        fixed[0] |= suspend;
-        fixed[1] |= block;
+    forwarded_calls: &[ClosedForwardedCall],
+    binder_bounds: impl Fn(u32) -> Option<[bool; 5]>,
+) -> Result<[ContractDependency<bool, Vec<u32>>; 5], &'static str> {
+    let mut terms: [ContractDependency<bool, Vec<u32>>; 5] = Default::default();
+    let own_crashes = direct_machine_crashes(machine);
+    let mut fixed = [false, false, own_crashes[0], own_crashes[1], false];
+    let mut include = |flags: [bool; 5]| {
+        for (dst, src) in fixed.iter_mut().zip(flags) {
+            *dst |= src;
+        }
     };
     for call in machine.module_invocations() {
         if let Some(binder) = call.static_reach_binding {
@@ -41,25 +170,80 @@ pub fn direct(
                 binder_bounds(binder).ok_or("worker call lost its declared callable binder")?;
             for (term, may) in terms.iter_mut().zip(bound) {
                 if may {
-                    term.parameters.push(binder);
+                    term.insert_parameter(binder);
                 }
+            }
+        } else if call.inputs.required_contract.is_none()
+            && let Some(forwarded) =
+                forwarded_at(forwarded_calls, call_site(call.site), call.inputs.callee)
+        {
+            let callee = module
+                .machine(call.inputs.callee)
+                .ok_or("forwarded call names an absent specialized machine")?;
+            let callee_app = callee
+                .closed_reach_application
+                .as_ref()
+                .ok_or("forwarded call target has no closed callback application")?;
+            for (axis, term) in terms.iter_mut().enumerate() {
+                let substituted =
+                    substitute_forwarded(callee_app, &forwarded.bindings, axis, &binder_bounds)?;
+                term.join(&substituted);
             }
         } else {
             let header = module
                 .invocation_machine_contract(call.inputs.callee, call.inputs.required_contract)
                 .ok_or("fixed call has no public operational contract")?;
-            include(header.published_may_suspend, header.published_may_block);
+            let crashes = crash_flags(&header.crash_routes);
+            let may_diverge = invocation_may_diverge(
+                module,
+                call.inputs.callee,
+                call.inputs.required_contract,
+                header,
+            );
+            include([
+                header.published_may_suspend,
+                header.published_may_block,
+                crashes[0],
+                crashes[1],
+                may_diverge,
+            ]);
         }
     }
-    for callee in machine
-        .call_formations
-        .iter()
-        .filter_map(|call| call.tail_callee)
-    {
-        let header = module
-            .machine(callee)
-            .ok_or("tail call has no public operational contract")?;
-        include(header.published_may_suspend, header.published_may_block);
+    for formation in &machine.call_formations {
+        let Some(callee) = formation.tail_callee else {
+            continue;
+        };
+        if let Some(forwarded) = forwarded_at(forwarded_calls, formation.site, callee) {
+            let callee_machine = module
+                .machine(callee)
+                .ok_or("forwarded tail call names an absent specialized machine")?;
+            let callee_app = callee_machine
+                .closed_reach_application
+                .as_ref()
+                .ok_or("forwarded tail call target has no closed callback application")?;
+            for (axis, term) in terms.iter_mut().enumerate() {
+                let substituted =
+                    substitute_forwarded(callee_app, &forwarded.bindings, axis, &binder_bounds)?;
+                term.join(&substituted);
+            }
+        } else {
+            let header = module
+                .machine(callee)
+                .ok_or("tail call has no public operational contract")?;
+            let crashes = crash_flags(&header.crash_routes);
+            let may_diverge = if callee == machine.id {
+                false
+            } else {
+                invocation_may_diverge(module, callee, None, &header.contract)
+            };
+            include([
+                header.published_may_suspend,
+                header.published_may_block,
+                crashes[0],
+                crashes[1],
+                may_diverge,
+            ]);
+        }
     }
     for call in machine.boundary_invocations() {
         let header = module
@@ -67,7 +251,21 @@ pub fn direct(
             .callables
             .boundary_envelope(call.boundary)
             .ok_or("boundary call has no public operational contract")?;
-        include(header.suspends, header.blocks);
+        let boundary = module
+            .boundary_machine(call.boundary)
+            .ok_or("boundary call has no public contract")?;
+        let crashes = crash_flags(&boundary.crash_routes);
+        let may_diverge = !matches!(
+            header.termination,
+            TerminalCallableTermination::Terminates { .. }
+        );
+        include([
+            header.suspends,
+            header.blocks,
+            crashes[0],
+            crashes[1],
+            may_diverge,
+        ]);
     }
     for call in machine.callable_invocations() {
         let contract = module
@@ -75,42 +273,71 @@ pub fn direct(
             .callables
             .contract(call.inputs.contract)
             .ok_or("runtime call has no public operational contract")?;
-        include(contract.envelope.suspends, contract.envelope.blocks);
+        let crashes = crash_flags(&contract.proof.crash_routes);
+        let may_diverge = !matches!(
+            contract.envelope.termination,
+            TerminalCallableTermination::Terminates { .. }
+        );
+        include([
+            contract.envelope.suspends,
+            contract.envelope.blocks,
+            crashes[0],
+            crashes[1],
+            may_diverge,
+        ]);
     }
-    for ((term, fixed), published) in terms
-        .iter_mut()
-        .zip(fixed)
-        .zip([machine.published_may_suspend, machine.published_may_block])
-    {
-        if fixed || (term.parameters.is_empty() && published) {
-            *term = true.into();
+    let declared_crashes = machine
+        .contract
+        .declared_crash_routes
+        .as_deref()
+        .map(crash_flags);
+    let published_crashes = crash_flags(&machine.crash_routes);
+    let published = [
+        machine.published_may_suspend,
+        machine.published_may_block,
+        published_crashes[0],
+        published_crashes[1],
+        false,
+    ];
+    for axis in 0..5 {
+        if (axis == 2 || axis == 3) && declared_crashes.is_some_and(|declared| !declared[axis - 2])
+        {
+            terms[axis] = false.into();
+        } else if fixed[axis] || (axis < 4 && !terms[axis].possible() && published[axis]) {
+            terms[axis] = true.into();
         } else {
-            term.parameters.sort_unstable();
-            term.parameters.dedup();
+            terms[axis].normalize();
         }
     }
     Ok(terms)
 }
 
-/// Reconstruct a closed body's direct worker bounds even if the received
-/// summary attempts to erase every projection of a synchronous selection.
+/// Reconstruct a closed body's direct and forwarded worker bounds even if the
+/// received summary attempts to erase every projection of a synchronous selection.
 pub(super) fn validate_body(
     module: &TerminalModule,
     machine: &TerminalMachine,
     application: &ClosedReachApplication,
 ) -> Result<(), &'static str> {
-    let required = direct(module, machine, |position| {
-        let ClosedReachParameter::Machine(binding) = application.parameter(position)? else {
-            return None;
-        };
-        Some([
-            binding.upper_bound_may_suspend,
-            binding.upper_bound_may_block,
-        ])
-    })?;
+    let required =
+        direct_with_forwarded(module, machine, &application.forwarded_calls, |position| {
+            let ClosedReachParameter::Machine(binding) = application.parameter(position)? else {
+                return None;
+            };
+            Some([
+                binding.upper_bound_may_suspend,
+                binding.upper_bound_may_block,
+                binding.upper_bound_crashes[0],
+                binding.upper_bound_crashes[1],
+                !binding.upper_bound_terminates,
+            ])
+        })?;
     for (published, required) in [
         &application.suspension_dependency,
         &application.blocking_dependency,
+        &application.crash_dependencies[0],
+        &application.crash_dependencies[1],
+        &application.termination_dependency,
     ]
     .into_iter()
     .zip(required)

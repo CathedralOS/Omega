@@ -141,11 +141,7 @@ impl CanonicalScalarGoal {
                 source_type,
                 target_type,
                 operand,
-            } => exact_cast_representability_proposition(
-                *source_type,
-                *target_type,
-                operand,
-            )?,
+            } => exact_cast_representability_proposition(*source_type, *target_type, operand)?,
             Self::NonzeroDivisor {
                 integer_type,
                 divisor,
@@ -185,9 +181,7 @@ impl CanonicalScalarGoal {
                     exact_multiply_representability_proposition(*integer_type, expression)?
                 }
                 _ => {
-                    return Err(
-                        OperationSemanticError::ExactArithmeticExpressionShapeMismatch,
-                    );
+                    return Err(OperationSemanticError::ExactArithmeticExpressionShapeMismatch);
                 }
             },
         };
@@ -200,9 +194,7 @@ impl CanonicalScalarGoal {
 
 // Concrete endpoints and shifts require a known carrier; a rigid width
 // contributes no guessed range even when its binder is positive.
-fn concrete_integer(
-    integer: IntegerType,
-) -> Result<ClosedIntegerType, OperationSemanticError> {
+fn concrete_integer(integer: IntegerType) -> Result<ClosedIntegerType, OperationSemanticError> {
     integer
         .try_into()
         .map_err(|_| OperationSemanticError::UnresolvedIntegerWidth(integer))
@@ -252,10 +244,8 @@ fn exact_multiply_representability_proposition(
         return Ok(Proposition::Truth);
     }
 
-    let product = IntegerMathTerm::Multiply(
-        Box::new(mathematical_left),
-        Box::new(mathematical_right),
-    );
+    let product =
+        IntegerMathTerm::Multiply(Box::new(mathematical_left), Box::new(mathematical_right));
     let embedded_negative_one = integer_type.sign() == IntegerSign::Signed
         && (left.integer_value() == Some((integer_type, IntegerValue::Signed(-1)))
             || right.integer_value() == Some((integer_type, IntegerValue::Signed(-1))));
@@ -502,11 +492,9 @@ fn exact_shift_left_representability_proposition(
     if count_proposition == Proposition::Falsehood {
         return Ok(Proposition::Falsehood);
     }
-    if let Some(proposition) =
-        literal_pair_representability(value, count, |value, count| {
-            value_type.exact_shift_left(value, count_type, count)
-        })
-    {
+    if let Some(proposition) = literal_pair_representability(value, count, |value, count| {
+        value_type.exact_shift_left(value, count_type, count)
+    }) {
         return Ok(proposition);
     }
 
@@ -574,14 +562,10 @@ fn exact_cast_representability_proposition(
         source_type,
         value: *id,
     };
-    let source_minimum =
-        IntegerMathLiteral::from_integer_value(known_source_type.minimum_value());
-    let source_maximum =
-        IntegerMathLiteral::from_integer_value(known_source_type.maximum_value());
-    let target_minimum =
-        IntegerMathLiteral::from_integer_value(known_target_type.minimum_value());
-    let target_maximum =
-        IntegerMathLiteral::from_integer_value(known_target_type.maximum_value());
+    let source_minimum = IntegerMathLiteral::from_integer_value(known_source_type.minimum_value());
+    let source_maximum = IntegerMathLiteral::from_integer_value(known_source_type.maximum_value());
+    let target_minimum = IntegerMathLiteral::from_integer_value(known_target_type.minimum_value());
+    let target_maximum = IntegerMathLiteral::from_integer_value(known_target_type.maximum_value());
     let mut bounds = Vec::with_capacity(2);
     if compare_math_literals(target_minimum, source_minimum).is_gt() {
         bounds.push(Proposition::IntegerMathLessOrEqual(
@@ -626,12 +610,13 @@ fn exact_cast_to_parameter_width(
             actual: operand.scalar_type(),
         });
     }
-    let ScalarTerm::Value { id, .. } = operand else {
-        return Err(OperationSemanticError::ExactCastRequiresValueOrLiteralOperand);
-    };
-    let value = IntegerMathTerm::MathValue {
-        source_type,
-        value: *id,
+    let value = match operand {
+        ScalarTerm::Value { id, .. } => IntegerMathTerm::MathValue {
+            source_type,
+            value: *id,
+        },
+        ScalarTerm::Integer { value, .. } => IntegerMathTerm::literal(*value),
+        _ => return Err(OperationSemanticError::ExactCastRequiresValueOrLiteralOperand),
     };
     let mut bounds = Vec::with_capacity(2);
     // An unsigned value is at least zero, which is at least every
@@ -664,14 +649,10 @@ fn exact_shift_count_proposition(
     let known_count_type = concrete_integer(count_type)?;
     let known_value_type = concrete_integer(value_type)?;
     if value_type.carrier() != IntegerCarrier::Fixed {
-        return Err(
-            OperationSemanticError::ExactShiftCountRequiresFixedValueInteger(value_type),
-        );
+        return Err(OperationSemanticError::ExactShiftCountRequiresFixedValueInteger(value_type));
     }
     if count_type.carrier() != IntegerCarrier::Fixed {
-        return Err(
-            OperationSemanticError::ExactShiftCountRequiresFixedCountInteger(count_type),
-        );
+        return Err(OperationSemanticError::ExactShiftCountRequiresFixedCountInteger(count_type));
     }
     if count.scalar_type() != ScalarType::Integer(count_type) {
         return Err(OperationSemanticError::ExactShiftCountTypeMismatch {

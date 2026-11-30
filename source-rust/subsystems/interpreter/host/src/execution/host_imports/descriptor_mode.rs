@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 
 use calling_conventions::{CallSignature, ValueShape};
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
-use target::TargetProfile;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
     TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
@@ -38,20 +37,7 @@ impl DescriptorModeImport {
         let Some(locator) = binding.foreign_import_locator() else {
             return Ok(None);
         };
-        if locator.target() != TargetProfile::WindowsX64 {
-            return Ok(None);
-        }
-        let offered = target::normalize_foreign_locator(
-            target::ForeignLocatorCandidate::PeByName {
-                library: b"msvcrt.dll".to_vec(),
-                export: b"_setmode".to_vec(),
-            },
-            locator.target(),
-        )
-        .map_err(|_| {
-            TerminalRuntimeError::InvalidProvision("mode implementation has an invalid locator")
-        })?;
-        if offered != *locator {
+        if !runtime_abi::descriptor_mode_import(locator) {
             return Ok(None);
         }
         let invalid = super::unprovisioned(

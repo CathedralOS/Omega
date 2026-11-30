@@ -1644,7 +1644,7 @@ fn physical_child_identity_binds_every_retained_field() {
 #[test]
 fn physical_child_identity_binds_the_normalized_foreign_relocation() {
     use function_identity::MachineFunctionIdentity;
-    use object_file::{ObjectSymbolHandle, RelocationKind, RelocationOrigin};
+    use native_object::{ObjectSymbolHandle, RelocationKind, RelocationOrigin};
     use semantic_vocabulary::{IntegerValue, ValueId};
     use target_vocabulary::{
         BoundaryRealization, BoundaryScalarArgument, CompilerBuiltinExecution,

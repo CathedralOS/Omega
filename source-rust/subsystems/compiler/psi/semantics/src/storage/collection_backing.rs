@@ -46,8 +46,7 @@ pub fn collection_view_descriptor(
             Some(CollectionViewDescriptor::StoredLength)
         }
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
-            capacity,
-            ..
+            capacity, ..
         }) if extent == Some(CollectionExtent::Fixed(*capacity))
             && element.is_some_and(|declaration| {
                 declaration.scalar_restriction.is_none()

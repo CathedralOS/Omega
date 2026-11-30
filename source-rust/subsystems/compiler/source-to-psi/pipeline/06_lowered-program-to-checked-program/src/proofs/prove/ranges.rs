@@ -57,7 +57,7 @@ use semantic_vocabulary::{
     IntegerMathTerm, IntegerSign, IntegerType, Proposition, ScalarTerm, ScalarType,
 };
 
-use super::{Bound, Direction, ProofNode, Prover, Unproven, node, primitive};
+use super::{Bound, BoundFactCursor, Direction, ProofNode, Prover, Unproven, node, primitive};
 
 /// The operand an endpoint chain can root at and the one it must land, for
 /// each operation the chain replays with exactly one step. A shift's root is
@@ -139,6 +139,98 @@ impl Prover<'_> {
             }
             Err(_) => None,
         }
+    }
+
+    /// Collect the input bounds on these words. The primitive proves only the
+    /// implication; the ordinary proof nodes supply each guard at this use.
+    pub(super) fn guarded_wrapping_order(
+        &self,
+        goal: &Proposition,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+    ) -> Option<ProofNode> {
+        if ![left, right].iter().any(|term| {
+            matches!(
+                term,
+                ScalarTerm::WrappingIntegerAdd { .. } | ScalarTerm::WrappingIntegerSubtract { .. }
+            )
+        }) {
+            return None;
+        }
+        let mut inputs = Vec::new();
+        for operand in [left, right] {
+            if !operand.visit_value_ids(|id| {
+                if !inputs.contains(&id) {
+                    inputs.push(id);
+                }
+                inputs.len() <= proof_admission::MAX_GUARDED_WORD_INPUTS
+            }) {
+                return None;
+            }
+        }
+        let same_input = |term: &ScalarTerm| match term {
+            ScalarTerm::Value { id, .. } => inputs.contains(id),
+            ScalarTerm::Integer { .. } => true,
+            _ => false,
+        };
+        let mut indices = Vec::new();
+        let mut guards = Vec::new();
+        for id in &inputs {
+            let mut candidates = BoundFactCursor::default();
+            while let Some(index) = self.bound_facts.next(*id, &mut candidates) {
+                let relation = self.facts[index].proposition();
+                let (Proposition::LessThan(a, b)
+                | Proposition::LessOrEqual(a, b)
+                | Proposition::Equal(a, b)) = relation
+                else {
+                    continue;
+                };
+                if a.scalar_type() == left.scalar_type()
+                    && same_input(a)
+                    && same_input(b)
+                    && !guards.contains(&relation)
+                {
+                    if guards.len() == proof_admission::MAX_GUARDED_WORD_GUARDS {
+                        return None;
+                    }
+                    indices.push(index);
+                    guards.push(relation);
+                }
+            }
+        }
+        // Use the recorded fact order for stable conjunction and certificate types.
+        indices.sort_unstable();
+        let clauses: Vec<_> = indices
+            .iter()
+            .map(|&i| self.facts[i].proposition().clone())
+            .collect();
+        let premise = match clauses.as_slice() {
+            [] => return None,
+            [one] => one.clone(),
+            _ => Proposition::Conjunction(clauses),
+        };
+        let implication = self.closed(Proposition::Implication {
+            premise: Box::new(premise.clone()),
+            conclusion: Box::new(goal.clone()),
+        })?;
+        let mut proofs = indices
+            .into_iter()
+            .map(|i| self.facts[i].proof(&self.facts));
+        let premise = if matches!(premise, Proposition::Conjunction(_)) {
+            node(
+                premise,
+                ProofRule::ConjunctionIntroduction(proofs.collect()),
+            )
+        } else {
+            proofs.next()?
+        };
+        Some(node(
+            goal.clone(),
+            ProofRule::ImplicationElimination {
+                implication: Box::new(implication),
+                premise: Box::new(premise),
+            },
+        ))
     }
 
     /// A nonzero constant offset orders a wrapped result against its own

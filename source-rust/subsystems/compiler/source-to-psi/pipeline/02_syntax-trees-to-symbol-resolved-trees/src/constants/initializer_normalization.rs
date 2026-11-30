@@ -1313,6 +1313,9 @@ pub(crate) fn finalize_operator_obligations(
     program: &mut SymbolResolvedTrees,
     records: &[PendingInitializer],
 ) -> Result<(), Diagnostic> {
+    if records.is_empty() {
+        return Ok(());
+    }
     let occurrences = program
         .authored_declaration_selections()
         .iter()

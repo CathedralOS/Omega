@@ -73,9 +73,17 @@ fn body_calls_dynamically(body: &TerminalMachine) -> bool {
 }
 
 fn push_callees(row: &DescriptorMachine, pending: &mut Vec<MachineId>) {
-    for (_, call) in row.known_invocations() {
+    use crate::descriptor_lifetimes::ActivationAccess;
+    for (position, call) in row.known_invocations() {
+        if let Some(ActivationAccess::Step(worker)) = row.activation_access(*position, call.owner) {
+            pending.push(worker);
+            continue;
+        }
         match &call.target {
-            DescriptorInvocationTarget::Machine(callee) => pending.push(*callee),
+            DescriptorInvocationTarget::Machine(callee)
+            | DescriptorInvocationTarget::PrepareWorker { worker: callee, .. } => {
+                pending.push(*callee)
+            }
             DescriptorInvocationTarget::Public {
                 effects_machine,
                 realizations,
@@ -233,6 +241,18 @@ impl DescriptorRowFamily {
     /// The row at `slot` when it has been adapted and succeeded.
     fn adapted(&self, slot: usize) -> Option<&DescriptorMachine> {
         self.by_slot.get(slot)?.get()?.as_ref().ok()
+    }
+
+    fn invalidate_slots(&mut self, slots: &[usize]) {
+        if slots.is_empty() {
+            return;
+        }
+        self.identity = RowFamilyIdentity::next();
+        for &slot in slots {
+            if let Some(entry) = self.by_slot.get_mut(slot) {
+                *entry = OnceLock::new();
+            }
+        }
     }
 }
 
@@ -447,6 +467,7 @@ struct ReachedMachines {
 /// Everything derived from one immutable module that several checks read.
 /// See the module documentation for what may be shared.
 pub struct ModuleAnalyses<'m> {
+    pub(crate) nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
     tracks_native_addresses: bool,
     module: &'m TerminalModule,
     machine_slots: MachineSlots,
@@ -455,6 +476,7 @@ pub struct ModuleAnalyses<'m> {
     zeroed_cases: ZeroedCases<'m>,
     /// Positions of bodies that contain a dynamic call, ascending.
     dynamic_slots: OnceLock<Box<[usize]>>,
+    clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
     /// Borrowed-storage replay summaries, shared by the analyses this bundle
     /// builds over its borrowed-storage family. Built on the first such
@@ -474,6 +496,21 @@ pub struct ModuleAnalyses<'m> {
     package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
 }
 
+/// Owned, lifetime-free caches detached from a `ModuleAnalyses` so a caller
+/// editing a few machine bodies in place can rebind them to the updated module
+/// and invalidate only the edited machines' adapted descriptor rows.
+pub struct ReusableModuleAnalyses {
+    tracks_native_addresses: bool,
+    machine_slots: MachineSlots,
+    rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
+    replays: Option<crate::descriptors::replay::module_summaries::ReusableSummaries>,
+    fences: crate::plain_affine::ReusableCallFences,
+    type_permissions: crate::plain_affine::TypePermissions,
+    clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
+    callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
+    package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
+}
+
 impl<'m> ModuleAnalyses<'m> {
     /// Refuses a module that declares one machine identity twice.
     pub fn new(module: &'m TerminalModule) -> Result<Self, DescriptorGraphError> {
@@ -484,6 +521,7 @@ impl<'m> ModuleAnalyses<'m> {
             .map(|(_, slot)| &module.machines[*slot])
             .collect();
         Ok(Self {
+            nominal_calls: &[],
             tracks_native_addresses: crate::storage::native_borrows::tracks_native_addresses(
                 module,
             ),
@@ -492,12 +530,96 @@ impl<'m> ModuleAnalyses<'m> {
             roster,
             zeroed_cases: ZeroedCases::new(&module.types.structural_types),
             dynamic_slots: OnceLock::new(),
+            clause_operations: OnceLock::new(),
             rows: Default::default(),
             replays: OnceLock::new(),
             fences: crate::plain_affine::CallFences::new(module),
             type_permissions: crate::plain_affine::TypePermissions::new(),
             callable_values: OnceLock::new(),
             package_sites: OnceLock::new(),
+        })
+    }
+
+    pub fn with_nominal_calls(
+        mut self,
+        rows: &'m [terminal_psi::generic_calls::NominalCallType],
+    ) -> Self {
+        self.nominal_calls = rows;
+        self
+    }
+
+    /// Detach the lifetime-free caches before mutating specific machine bodies.
+    pub fn into_reusable(self) -> ReusableModuleAnalyses {
+        ReusableModuleAnalyses {
+            tracks_native_addresses: self.tracks_native_addresses,
+            machine_slots: self.machine_slots,
+            rows: self.rows,
+            replays: self
+                .replays
+                .into_inner()
+                .map(ModuleSummaries::into_reusable),
+            fences: self.fences.into_reusable(),
+            type_permissions: self.type_permissions,
+            clause_operations: self.clause_operations,
+            callable_values: self.callable_values,
+            package_sites: self.package_sites,
+        }
+    }
+
+    /// Rebind detached caches to `module` after editing only `mutated_slots`
+    /// (indices into `module.machines`). Unedited machines keep their adapted
+    /// descriptor rows and unaffected borrowed-storage summaries; edited slots
+    /// are cleared and given a fresh family ID.
+    pub fn from_reusable(
+        module: &'m TerminalModule,
+        mut carried: ReusableModuleAnalyses,
+        mutated_slots: &[usize],
+    ) -> Result<Self, DescriptorGraphError> {
+        if module.machines.len() != carried.machine_slots.by_id.len() {
+            return Self::new(module);
+        }
+        for family in &mut carried.rows {
+            if let Some(family) = family.get_mut() {
+                family.invalidate_slots(mutated_slots);
+            }
+        }
+        let replays = OnceLock::new();
+        if let Some(reusable_replays) = carried.replays
+            && let Some(family) =
+                carried.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get()
+        {
+            let _ = replays.set(ModuleSummaries::from_reusable(
+                module,
+                family.identity,
+                reusable_replays,
+                mutated_slots,
+            ));
+        }
+        let roster = carried
+            .machine_slots
+            .by_id
+            .iter()
+            .map(|(_, slot)| &module.machines[*slot])
+            .collect();
+        Ok(Self {
+            tracks_native_addresses: carried.tracks_native_addresses,
+            module,
+            nominal_calls: &[],
+            machine_slots: carried.machine_slots,
+            roster,
+            zeroed_cases: ZeroedCases::new(&module.types.structural_types),
+            dynamic_slots: OnceLock::new(),
+            clause_operations: carried.clause_operations,
+            rows: carried.rows,
+            replays,
+            fences: crate::plain_affine::CallFences::from_reusable(
+                module,
+                carried.fences,
+                mutated_slots,
+            ),
+            type_permissions: carried.type_permissions,
+            callable_values: carried.callable_values,
+            package_sites: carried.package_sites,
         })
     }
 
@@ -511,6 +633,15 @@ impl<'m> ModuleAnalyses<'m> {
 
     pub fn module(&self) -> &'m TerminalModule {
         self.module
+    }
+
+    pub(crate) fn clause_operations(
+        &self,
+    ) -> Result<&crate::closed_conformances::ClauseOperations, &'static str> {
+        self.clause_operations
+            .get_or_init(|| crate::closed_conformances::ClauseOperations::from_module(self.module))
+            .as_ref()
+            .map_err(|reason| *reason)
     }
 
     pub fn machine_slots(&self) -> &MachineSlots {

@@ -709,17 +709,102 @@ impl<'a> Storage<'a> {
             | OperationKind::ByteSequencePredicate { .. } => self.observed_byte_views(operation)?,
             // A fence orders observations without replacing any stored value.
             OperationKind::AtomicFence { .. } => {}
-            // A completed port output changes the external device. It takes
-            // scalar operands and writes no Omega storage place.
+            // A completed port output or register/control operation takes scalar
+            // operands and writes no Omega storage place.
             OperationKind::PortWrite { .. }
-            | OperationKind::RegisterAccess {
-                service: Some(_),
-                event: terminal_psi::RegisterAccessEvent::PortWrite { .. },
-            } if matches!(operation.result, terminal_psi::OperationResult::Unit) => {}
+                if matches!(operation.result, terminal_psi::OperationResult::Unit) => {}
+            OperationKind::RegisterAccess { service, event } => {
+                let op = event.operation();
+                let result_matches = matches!(
+                    (op.result_carrier(), &operation.result),
+                    (None, terminal_psi::OperationResult::Unit)
+                        | (Some(_), terminal_psi::OperationResult::Scalar(_))
+                );
+                if !op.is_admitted()
+                    || service.is_some() != op.requires_service_authority()
+                    || !result_matches
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "register access disagrees with its catalog service authority or result",
+                    ));
+                }
+            }
+            // `lgdt` reads a borrowed 10-byte descriptor; `sgdt` overwrites it.
+            OperationKind::GlobalDescriptorTable {
+                operation: action,
+                source,
+                ..
+            } if matches!(operation.result, terminal_psi::OperationResult::Unit) => {
+                let place = self.argument(source, concerns)?;
+                if action.writes_operand() {
+                    if !matches!(
+                        source.access,
+                        StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                    ) {
+                        return Err(self.foreign(
+                            concerns,
+                            "descriptor-table store requires a mutable or write-only byte array loan",
+                        ));
+                    }
+                    rows.push((place, Stored::Established));
+                } else if !matches!(
+                    source.access,
+                    StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                ) {
+                    return Err(self.foreign(
+                        concerns,
+                        "descriptor-table load requires a readable byte array loan",
+                    ));
+                }
+            }
+            OperationKind::ReadTaskRegister { .. } | OperationKind::ReadSegmentSelector { .. }
+                if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) => {}
+            OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. }
+                if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) =>
+            {
+                let gdt_place = self.argument(gdt, concerns)?;
+                let scratch_place = self.argument(scratch, concerns)?;
+                if gdt.access != StructuralAccess::MutableBorrow
+                    || scratch.access != StructuralAccess::MutableBorrow
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "selector reload requires mutable GDT and scratch loans",
+                    ));
+                }
+                rows.push((gdt_place, Stored::Established));
+                rows.push((scratch_place, Stored::Established));
+            }
+            OperationKind::ActivateTaskRegister {
+                gdt,
+                task_state,
+                scratch,
+                ..
+            } if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) => {
+                let gdt_place = self.argument(gdt, concerns)?;
+                let _task_state_place = self.argument(task_state, concerns)?;
+                let scratch_place = self.argument(scratch, concerns)?;
+                if gdt.access != StructuralAccess::MutableBorrow
+                    || scratch.access != StructuralAccess::MutableBorrow
+                    || !matches!(
+                        task_state.access,
+                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                    )
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "task activation requires mutable GDT, readable task state and mutable scratch loans",
+                    ));
+                }
+                rows.push((gdt_place, Stored::Established));
+                rows.push((scratch_place, Stored::Established));
+            }
             // The operations that only observe storage.
             OperationKind::PrimitiveScalarRead { .. }
             | OperationKind::StorageAddress { .. }
             | OperationKind::StorageAlignment { .. }
+            | OperationKind::FixedArrayLength { .. }
             | OperationKind::ByteSequenceLength { .. }
             | OperationKind::ElementViewLength { .. }
             | OperationKind::ByteSequenceRead { .. }

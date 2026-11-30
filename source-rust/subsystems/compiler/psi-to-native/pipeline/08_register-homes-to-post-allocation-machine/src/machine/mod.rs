@@ -29,7 +29,7 @@ deterministic steps:
       |
       |  3. ValidatedPostAllocationMachinePlan::new (:PostAllocationCustody)
       v
-    StagedOptimizedPostAllocationMachinePlan
+    PostAllocationMachineOutput { program: MachineBody, replay: Option<RetainedPostAllocationMachine> }
 
 We never inspect prior rewrite history to choose a different construction
 route, and we never synthesize machine encodings outside the target ISA's
@@ -59,16 +59,15 @@ target instruction definitions in one place.
 /*
 Provenance and custody boundaries:
 
-We consume `AllocatedProgramFacts` from native stage 07,
-including its settled preservation requirements and register environment. We
-produce `StagedOptimizedPostAllocationMachinePlan`, which pairs the sealed
-`ValidatedPostAllocationMachinePlan` (`post-allocation-machine`) with the
-`PostAllocationMachineOptimizationRun` evidence (`:PostAllocationCustody`).
-The common encoder (`native-encoding`)
-and backend machine emission read its current `PostAllocationMachineProgram`.
-That form owns physical choices and shares the exact unchanged function
-instruction/contract chunks. It retains no selected-program container or
-allocation callback.
+We consume `AllocatedBody` from native stage 07, including its settled
+preservation requirements and register environment. We publish `MachineBody`
+(`representations/post-allocation-machine/published`) for stage 09 frame
+planning, and return `RetainedPostAllocationMachine` separately only when the
+body retains stage inputs for explicit verification (`FixedFrameCorrespondence`).
+The common encoder (`native-encoding`) and backend machine emission read its
+current `PostAllocationMachineProgram`. That form owns physical choices and
+shares the exact unchanged function instruction/contract chunks. It retains no
+selected-program container or allocation callback.
 */
 
 #![forbid(unsafe_code)]
@@ -128,7 +127,7 @@ pub use plan::{PostAllocationMachineError, ValidatedPostAllocationMachinePlan};
 /// ```
 pub fn stage_optimized_post_allocation_machine_plan(
     allocated: &allocated_body::AllocatedBody,
-) -> Result<StagedOptimizedPostAllocationMachinePlan, OptimizedPostAllocationMachinePipelineError> {
+) -> Result<PostAllocationMachineOutput, OptimizedPostAllocationMachinePipelineError> {
     let allocation = allocated.facts();
     let environment = allocation.environment;
     let mut machine = compute_post_allocation_machine_plan(&PlanSources {
@@ -164,33 +163,42 @@ pub fn stage_optimized_post_allocation_machine_plan(
         identity: [0; 32],
     };
     current.identity = current.recomputed_identity();
-    Ok(StagedOptimizedPostAllocationMachinePlan {
-        body: std::sync::Arc::clone(allocated.body_facts()),
-        current,
-        machine,
-        optimization,
-    })
+    let body = Arc::clone(allocated.body_facts());
+    let replay = body
+        .retains_stage_inputs()
+        .then_some(RetainedPostAllocationMachine {
+            identity: current.identity,
+            machine,
+            optimization,
+        });
+    let program = machine_body::MachineBody::new(
+        machine_body_issuer::POST_ALLOCATION_MACHINE,
+        machine_body::MachineBodyParts { body, current },
+    );
+    Ok(PostAllocationMachineOutput { program, replay })
 }
 
+#[derive(Debug)]
+pub struct PostAllocationMachineOutput {
+    pub program: machine_body::MachineBody,
+    pub replay: Option<RetainedPostAllocationMachine>,
+}
+
+/// Optional replay evidence retained by stage 08 when the body requests
+/// independent verification (`FixedFrameCorrespondence`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StagedOptimizedPostAllocationMachinePlan {
-    body: std::sync::Arc<physical_program::NativeBodyFacts>,
-    current: post_allocation_machine::PostAllocationMachineProgram,
+pub struct RetainedPostAllocationMachine {
+    identity: [u8; 32],
     machine: ValidatedPostAllocationMachinePlan, // Sealed post-allocation physical machine plan.
     optimization: PostAllocationMachineOptimizationRun, // Post-allocation optimization phase run evidence.
 }
 
-impl StagedOptimizedPostAllocationMachinePlan {
-    pub fn body_facts(&self) -> &std::sync::Arc<physical_program::NativeBodyFacts> {
-        &self.body
-    }
-
-    pub fn into_current(self) -> post_allocation_machine::PostAllocationMachineProgram {
-        self.current
+impl RetainedPostAllocationMachine {
+    pub const fn current_identity(&self) -> [u8; 32] {
+        self.identity
     }
 
     borrowed_accessors! {
-        current: post_allocation_machine::PostAllocationMachineProgram,
         machine: ValidatedPostAllocationMachinePlan,
         optimization: PostAllocationMachineOptimizationRun,
     }

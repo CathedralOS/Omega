@@ -6,7 +6,7 @@ pub(crate) use entry_planning::native_foreign_bridge::PlannedForeignAdapter;
 pub(crate) type EncodedForeignAdapter =
     native_encoding::native_foreign_bridge::EncodedForeignAdapter;
 pub(crate) use placement::entry_layout::ResolvedForeignAdapter;
-pub(crate) type ObjectForeignAdapter = object_file::ForeignAdapterObject;
+pub(crate) type ObjectForeignAdapter = published_object::ForeignAdapterObject;
 
 pub(crate) fn plan(
     request: crate::driver::runtime::NativeForeignAdapterRequest,
@@ -37,7 +37,7 @@ pub(crate) fn place(adapter: EncodedForeignAdapter) -> Result<ResolvedForeignAda
 }
 
 pub(crate) fn construct(adapter: ResolvedForeignAdapter) -> Result<ObjectForeignAdapter, String> {
-    object_file::ForeignAdapterObject::from_layout(adapter)
+    object_file::build_foreign_adapter_object(adapter)
 }
 
 /// Exercise the runtime adapter compiler with the explicit ABI inputs supplied
@@ -47,7 +47,7 @@ pub fn compile_runtime_foreign_adapter(
     bridge: calling_conventions::NativeForeignBridgeRequest,
     locator: target::NormalizedForeignLocator,
     application: [u8; 32],
-) -> Result<object_file::ForeignAdapterObject, String> {
+) -> Result<published_object::ForeignAdapterObject, String> {
     compile(
         crate::driver::runtime::NativeForeignAdapterRequest::for_test(bridge, locator, application),
     )

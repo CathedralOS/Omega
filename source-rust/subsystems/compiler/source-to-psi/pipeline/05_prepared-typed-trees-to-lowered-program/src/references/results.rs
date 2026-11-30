@@ -12,34 +12,72 @@ use terminal_semantics::descriptor_results::{
 };
 use terminal_semantics::{DescriptorRows, ModuleAnalyses};
 
-/// The nominal calls of the reference-parent graph: none. `ModuleSummaries`
-/// checks a graph's nominal calls by address, so the table and the analyses
-/// sharing it name this one slice.
-static NO_NOMINAL_CALLS: [terminal_psi::generic_calls::NominalCallType; 0] = [];
-
 /// The callee summaries of the reference-parent analyses, which all read one
-/// graph built with the module's scoped requirement addresses. That graph's
-/// rows are not the rows a `ModuleAnalyses` bundle shares, so these analyses
-/// keep their own table. Each analysis takes a summary only where its own
-/// replay would have produced the same one, so each callee is replayed once
-/// per graph rather than once per analysis.
-fn module_summaries(module: &TerminalModule) -> ModuleSummaries<'_> {
-    ModuleSummaries::borrowed_storage(module, &NO_NOMINAL_CALLS)
+/// graph built with the module's scoped requirement addresses and nominal
+/// calls. That graph's rows are not the rows a `ModuleAnalyses` bundle shares,
+/// so these analyses keep their own table. Each analysis takes a summary only
+/// where its own replay would have produced the same one, so each callee is
+/// replayed once per graph rather than once per analysis.
+fn module_summaries<'a>(
+    module: &'a TerminalModule,
+    nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
+) -> ModuleSummaries<'a> {
+    ModuleSummaries::borrowed_storage(module, nominal_calls)
 }
 
-/// A fresh analysis over `graph`, a closure built from `module` without
-/// nominal calls, sharing `summaries` (`module_summaries` of that module).
+/// A fresh analysis over `graph`, sharing `summaries` (`module_summaries` of
+/// that module and `nominal_calls`).
 fn shared_analysis<'a>(
     analyses: &'a ModuleAnalyses<'_>,
     graph: &'a DescriptorRows<'_>,
     summaries: &'a ModuleSummaries<'a>,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
 ) -> DescriptorAnalysis<'a> {
     let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, graph);
-    analysis.share_summaries(summaries, &NO_NOMINAL_CALLS);
+    analysis.share_summaries(summaries, nominal_calls);
     analysis
 }
 
 fn graph_unavailable(module: &TerminalModule, error: DescriptorGraphError) -> Refusal {
+    use terminal_semantics::plain_affine::{self, Site, UnavailableReason};
+
+    if let Some(operation) = error.operation(module)
+        && let Some(machine) = module.machine(error.machine())
+        && let Some(moved) = plain_affine::transferred_input_at(module, machine, Some(operation))
+            .or_else(|| {
+                let at = machine.operations().find(|row| row.id == operation)?;
+                let owned = |arg: &terminal_psi::StructuralArgument| {
+                    arg.access == terminal_psi::StructuralAccess::Owned
+                };
+                let arguments = at.kind.structural_arguments();
+                if !arguments.iter().any(owned) {
+                    return None;
+                }
+                plain_affine::plan_in(module, machine.id)
+                    .ok()?
+                    .unavailable
+                    .into_iter()
+                    .find(|missing| {
+                        missing.site == Site::Operation(operation)
+                            && missing.reason == UnavailableReason::Use
+                            && arguments
+                                .iter()
+                                .any(|arg| owned(arg) && arg.place == missing.place)
+                    })
+            })
+        && let Site::Operation(operation) = moved.site
+    {
+        return Refusal {
+            reason: terminal_check_tables::RefusalReason::Violation,
+            site: terminal_check_tables::RefusalSite::Machine(
+                machine.id,
+                Construct::Operation(operation),
+            ),
+            source_span: None,
+            detail: moved.message().to_owned(),
+            obligation: None,
+        };
+    }
     let mut refusal = refuse(
         error.machine(),
         error
@@ -67,6 +105,7 @@ pub(crate) fn publish(
         let module = &elaboration.module;
         let upgraded_views = publish_retained_call_loans(
             module,
+            &elaboration.nominal_calls,
             &mut elaboration.tables,
             &mut elaboration.sources,
             parallel,
@@ -75,6 +114,7 @@ pub(crate) fn publish(
             publish_successor_loans(module, &mut elaboration.tables, &mut elaboration.sources)?;
         publish_parents(
             module,
+            &elaboration.nominal_calls,
             &mut elaboration.tables,
             &elaboration.sources,
             &elaboration.names,
@@ -171,6 +211,7 @@ struct UpgradedViewLoan {
 /// region from `reference_call_lifetimes` and claim it.
 fn publish_retained_call_loans(
     module: &TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     tables: &mut terminal_check_tables::CheckTables,
     sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
     parallel: bool,
@@ -221,7 +262,9 @@ fn publish_retained_call_loans(
     });
     // Every caller's analysis reads the bundle's rows of this closure and
     // takes the callee summaries another caller's analysis completed.
-    let analyses = ModuleAnalyses::new(module).map_err(|error| graph_unavailable(module, error))?;
+    let analyses = ModuleAnalyses::new(module)
+        .map_err(|error| graph_unavailable(module, error))?
+        .with_nominal_calls(nominal_calls);
     let graph = analyses
         .descriptor_closure(
             DescriptorSlotKind::BorrowedStorage,
@@ -633,7 +676,9 @@ fn publish_results(
             .map_err(|reason| unavailable(selection.caller, reason))?;
         }
     }
-    let analyses = ModuleAnalyses::new(module).map_err(|error| graph_unavailable(module, error))?;
+    let analyses = ModuleAnalyses::new(module)
+        .map_err(|error| graph_unavailable(module, error))?
+        .with_nominal_calls(nominal_calls);
     let graph = analyses
         .borrowed_storage_closure(
             selected.iter().copied(),
@@ -773,6 +818,7 @@ impl MachineLoanIndex {
 /// them before deciding any loan and grants no authority from this publication.
 fn publish_parents(
     module: &TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     check_tables: &mut terminal_check_tables::CheckTables,
     sources_ref: &arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
     names_ref: &arena::IdTable<MachineId, crate::MachineNames>,
@@ -1003,18 +1049,20 @@ fn publish_parents(
         return Ok(());
     }
     let roots = queries.iter().map(|(machine, _, _, _)| machine.id);
-    let analyses = ModuleAnalyses::new(module).map_err(|error| graph_unavailable(module, error))?;
+    let analyses = ModuleAnalyses::new(module)
+        .map_err(|error| graph_unavailable(module, error))?
+        .with_nominal_calls(nominal_calls);
     let graph = analyses
         .borrowed_storage_closure(
             roots,
-            &NO_NOMINAL_CALLS,
+            nominal_calls,
             &terminal_check_tables::contracts::scoped_requirement_addresses(
                 &module.machines,
                 schemas,
             ),
         )
         .map_err(|error| graph_unavailable(module, error))?;
-    let summaries = &module_summaries(module);
+    let summaries = &module_summaries(module, nominal_calls);
     let solve_machine = |query: (
         &terminal_psi::TerminalMachine,
         MachineLoanIndex,
@@ -1028,7 +1076,7 @@ fn publish_parents(
         // Calls share one immutable graph and the module's callee summaries.
         // Saved storage states are needed only while finding the parents of
         // this machine's loans.
-        let mut analysis = shared_analysis(&analyses, &graph, summaries);
+        let mut analysis = shared_analysis(&analyses, &graph, summaries, nominal_calls);
         let flow = analysis
             .flow_arc(machine.id)
             .map_err(|error| graph_unavailable(module, error))?;

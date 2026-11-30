@@ -154,3 +154,50 @@ fn rows_whose_providers_return_check() {
     let (success, text) = check("linux_x86_64", CYCLE_BUILD, &cycle_main("7"));
     assert!(success, "{text}");
 }
+
+#[test]
+fn an_unfilled_inactive_requirement_still_checks_the_providers_that_row_selects() {
+    let build = CYCLE_BUILD.replace(
+        "    Build::bind(builder, windows_x86_64",
+        "    Build::select_provider::<|app|::Other, |app|::SelectedOther>(builder, linux_x86_64);\n    Build::bind(builder, windows_x86_64",
+    );
+    let main = |body: &str| {
+        let mut main = String::from(
+            "boundary trait Other { machine value() -> u64 reaches none ensures result == 0 crashes none; }\nSelectedOther satisfies Other { machine value() -> u64 reaches none ensures result == 0 { 0 } }\n",
+        );
+        main.push_str(&cycle_main(body).replace(
+            "transition value == 7",
+            "let other: u64 = Other::value();\n    transition value == 7 && other == 0",
+        ));
+        main
+    };
+    let (success, text) = check("linux_x86_64", &build, &main("7"));
+    assert!(success, "{text}");
+    let (success, text) = check("windows_x86_64", &build, &main("7"));
+    assert!(!success, "{text}");
+    assert!(
+        text.contains(
+            "boundary requirement `Other::value` has no provider on target `windows_x86_64`"
+        ),
+        "{text}"
+    );
+    for (scale, expected_success) in [(1, true), (2, false)] {
+        let body = format!(
+            "let size: u64 = size_of::<Pair>(); let align: u64 = align_of::<Pair>(); let difference: u64 = size - (align * {scale}u64); 7"
+        );
+        let source = format!("data Pair {{ lo: u64; }}\n{}", main(&body));
+        let (success, text) = check("linux_x86_64", &build, &source);
+        assert_eq!(success, expected_success, "{text}");
+        if !success {
+            assert!(text.contains("the `windows_x86_64` Build row:"), "{text}");
+            assert!(text.contains("bounds [-8, -8] lie outside"), "{text}");
+        }
+    }
+    let (success, text) = check("linux_x86_64", &build, &main("forwarded(input)"));
+    assert!(!success, "{text}");
+    assert!(text.contains("the `windows_x86_64` Build row:"), "{text}");
+    assert!(
+        text.contains("selected providers realize a cyclic synchronous `invokes` graph"),
+        "{text}"
+    );
+}

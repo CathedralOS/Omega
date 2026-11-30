@@ -137,19 +137,132 @@ fn candidates_with(
     };
     let per_machine: Vec<Result<Candidates, Error>> =
         if worker_budget::current_workers() > 1 && active_count >= 2 {
+            use crate::descriptor_results::DescriptorInvocationTarget;
             use rayon::prelude::*;
-            module
-                .machines
-                .par_iter()
-                .zip(needs_analysis.par_iter())
-                .with_max_len(1)
-                .map(|(machine, &active)| {
-                    if !active {
-                        return Ok(Candidates::new());
+
+            // Partition active machines into callee-first waves so each wave's
+            // workers read already-published callee summaries from the shared
+            // bundle instead of redundantly replaying transitive callees.
+            let n = module.machines.len();
+            let mut slot_by_id = vec![None; n + 1];
+            for (slot, machine) in module.machines.iter().enumerate() {
+                if let Some(entry) = slot_by_id.get_mut(machine.id.get() as usize) {
+                    *entry = Some(slot);
+                }
+            }
+            let mut callees: Vec<Vec<usize>> = vec![Vec::new(); n];
+            let mut callers: Vec<Vec<usize>> = vec![Vec::new(); n];
+            for (slot, machine) in module.machines.iter().enumerate() {
+                if !needs_analysis[slot] {
+                    continue;
+                }
+                let Some(prepared) = graph.machine(machine.id) else {
+                    continue;
+                };
+                let row_callees = &mut callees[slot];
+                let mut add_callee = |target: MachineId| {
+                    if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize)
+                        && callee_slot != slot
+                        && needs_analysis[callee_slot]
+                    {
+                        row_callees.push(callee_slot);
                     }
-                    compute_machine(machine, &mut fresh_analysis())
-                })
-                .collect()
+                };
+                for (_, call) in prepared.known_invocations() {
+                    match &call.target {
+                        DescriptorInvocationTarget::Machine(id) => add_callee(*id),
+                        DescriptorInvocationTarget::Public {
+                            effects_machine,
+                            realizations,
+                            ..
+                        } => {
+                            effects_machine
+                                .iter()
+                                .chain(realizations)
+                                .copied()
+                                .for_each(&mut add_callee);
+                        }
+                        DescriptorInvocationTarget::Provider { .. }
+                        | DescriptorInvocationTarget::PrepareWorker { .. } => {}
+                    }
+                }
+                row_callees.sort_unstable();
+                row_callees.dedup();
+                for &callee_slot in row_callees.iter() {
+                    callers[callee_slot].push(slot);
+                }
+            }
+            let mut remaining_callees: Vec<usize> = callees.iter().map(Vec::len).collect();
+            let mut frontier: Vec<usize> = (0..n)
+                .filter(|&slot| needs_analysis[slot] && remaining_callees[slot] == 0)
+                .collect();
+            let mut scheduled = vec![false; n];
+            let mut waves: Vec<Vec<usize>> = Vec::new();
+            while !frontier.is_empty() {
+                let mut next = Vec::new();
+                for &slot in &frontier {
+                    scheduled[slot] = true;
+                    for &caller_slot in &callers[slot] {
+                        remaining_callees[caller_slot] -= 1;
+                        if remaining_callees[caller_slot] == 0 {
+                            next.push(caller_slot);
+                        }
+                    }
+                }
+                waves.push(frontier);
+                frontier = next;
+            }
+            let cyclic_tail: Vec<usize> = (0..n)
+                .filter(|&slot| needs_analysis[slot] && !scheduled[slot])
+                .collect();
+
+            let mut results: Vec<Result<Candidates, Error>> =
+                (0..n).map(|_| Ok(Candidates::new())).collect();
+            for wave in waves {
+                let wave_results: Vec<(usize, Result<Candidates, Error>)> = if wave.len() >= 2 {
+                    wave.into_par_iter()
+                        .with_max_len(1)
+                        .map_init(fresh_analysis, |analysis, slot| {
+                            let res = compute_machine(&module.machines[slot], analysis);
+                            analysis.release_storage_snapshots();
+                            (slot, res)
+                        })
+                        .collect()
+                } else {
+                    let mut analysis = fresh_analysis();
+                    wave.into_iter()
+                        .map(|slot| {
+                            let res = compute_machine(&module.machines[slot], &mut analysis);
+                            analysis.release_storage_snapshots();
+                            (slot, res)
+                        })
+                        .collect()
+                };
+                for (slot, res) in wave_results {
+                    results[slot] = res;
+                }
+            }
+            if cyclic_tail.len() >= 2 {
+                let tail_results: Vec<(usize, Result<Candidates, Error>)> = cyclic_tail
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map_init(fresh_analysis, |analysis, slot| {
+                        let res = compute_machine(&module.machines[slot], analysis);
+                        analysis.release_storage_snapshots();
+                        (slot, res)
+                    })
+                    .collect();
+                for (slot, res) in tail_results {
+                    results[slot] = res;
+                }
+            } else if !cyclic_tail.is_empty() {
+                let mut analysis = fresh_analysis();
+                for slot in cyclic_tail {
+                    results[slot] = compute_machine(&module.machines[slot], &mut analysis);
+                    analysis.release_storage_snapshots();
+                }
+            }
+            results
         } else {
             let mut analysis = fresh_analysis();
             module
@@ -160,7 +273,9 @@ fn candidates_with(
                     if !active {
                         Ok(Candidates::new())
                     } else {
-                        compute_machine(machine, &mut analysis)
+                        let res = compute_machine(machine, &mut analysis);
+                        analysis.release_storage_snapshots();
+                        res
                     }
                 })
                 .collect()
@@ -378,48 +493,116 @@ fn required_contents(
     Ok(contents)
 }
 
-fn is_acyclic_block_graph(
+struct BlockGraphCycles {
+    is_acyclic: bool,
+    ids: Vec<BlockId>,
+    /// True when the block can reach itself in the block graph (part of a loop).
+    in_cycle: Vec<bool>,
+    /// True when the block has an internal backward edge or an inter-block entry
+    /// at ordinal > 0, disqualifying single-block dead-tail cutoffs in it.
+    unsafe_block: Vec<bool>,
+}
+
+fn analyze_block_graph(
     machine: &terminal_psi::TerminalMachine,
     flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
-) -> bool {
+) -> BlockGraphCycles {
     let mut ids: Vec<BlockId> = machine.blocks.iter().map(|b| b.id).collect();
     ids.sort_unstable();
     let count = ids.len();
-    let mut in_degree = vec![0usize; count];
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut self_loop = vec![false; count];
+    let mut unsafe_block = vec![false; count];
+    let mut all_known = true;
     for (&(src_blk, src_ord), step) in flow {
         let Ok(u) = ids.binary_search(&src_blk) else {
-            return false;
+            all_known = false;
+            continue;
         };
         for edge in &step.successors {
             if edge.target.0 == src_blk {
                 if edge.target.1 <= src_ord {
-                    return false;
+                    self_loop[u] = true;
+                    unsafe_block[u] = true;
                 }
                 continue;
             }
             let Ok(v) = ids.binary_search(&edge.target.0) else {
-                return false;
+                all_known = false;
+                continue;
             };
+            if edge.target.1 != 0 {
+                unsafe_block[v] = true;
+            }
             adj[u].push(v);
-            in_degree[v] += 1;
         }
     }
-    let mut queue: Vec<usize> = (0..count).filter(|&i| in_degree[i] == 0).collect();
-    let mut visited = 0usize;
-    while let Some(u) = queue.pop() {
-        visited += 1;
-        for &v in &adj[u] {
-            in_degree[v] -= 1;
-            if in_degree[v] == 0 {
-                queue.push(v);
+    // Iterative Tarjan SCC to identify every block that participates in a cycle.
+    let mut index_of = vec![u32::MAX; count];
+    let mut lowlink = vec![u32::MAX; count];
+    let mut on_stack = vec![false; count];
+    let mut tarjan_stack = Vec::new();
+    let mut next_index = 0u32;
+    let mut in_cycle = self_loop;
+    let mut dfs: Vec<(usize, usize)> = Vec::new();
+    for start in 0..count {
+        if index_of[start] != u32::MAX {
+            continue;
+        }
+        index_of[start] = next_index;
+        lowlink[start] = next_index;
+        next_index += 1;
+        tarjan_stack.push(start);
+        on_stack[start] = true;
+        dfs.push((start, 0));
+        while let Some((u, edge_idx)) = dfs.last_mut() {
+            let u = *u;
+            if *edge_idx < adj[u].len() {
+                let v = adj[u][*edge_idx];
+                *edge_idx += 1;
+                if index_of[v] == u32::MAX {
+                    index_of[v] = next_index;
+                    lowlink[v] = next_index;
+                    next_index += 1;
+                    tarjan_stack.push(v);
+                    on_stack[v] = true;
+                    dfs.push((v, 0));
+                } else if on_stack[v] {
+                    lowlink[u] = lowlink[u].min(index_of[v]);
+                }
+            } else {
+                dfs.pop();
+                if let Some(&(parent, _)) = dfs.last() {
+                    lowlink[parent] = lowlink[parent].min(lowlink[u]);
+                }
+                if lowlink[u] == index_of[u] {
+                    let mut scc = Vec::new();
+                    while let Some(w) = tarjan_stack.pop() {
+                        on_stack[w] = false;
+                        scc.push(w);
+                        if w == u {
+                            break;
+                        }
+                    }
+                    if scc.len() > 1 {
+                        for w in scc {
+                            in_cycle[w] = true;
+                        }
+                    }
+                }
             }
         }
     }
-    visited == count
+    let is_acyclic = all_known && !in_cycle.iter().any(|&c| c);
+    BlockGraphCycles {
+        is_acyclic,
+        ids,
+        in_cycle,
+        unsafe_block,
+    }
 }
 
-/// Build a dead-tail cutoff for acyclic machines whose descriptor queries do
+/// Build a dead-tail cutoff for machines whose descriptor queries do
 /// not require additional content observations.
 pub fn dead_tail_cutoff(
     module: &TerminalModule,
@@ -437,15 +620,15 @@ fn build_dead_tail_cutoff(
     predecessors: &FlowPredecessors<'_>,
     contents: &[(DescriptorPosition, DescriptorLocation)],
 ) -> DeadTailCutoff {
-    if !is_acyclic_block_graph(machine, flow) {
-        return DeadTailCutoff::new(false, Vec::new());
-    }
+    let graph = analyze_block_graph(machine, flow);
     #[derive(Default, Clone)]
     struct Touch {
         ineligible: bool,
         escapes_block: bool,
         block: Option<BlockId>,
         last_ordinal: u32,
+        first_whole_def: Option<u32>,
+        first_non_def_touch: Option<u32>,
     }
     let mut touches: Vec<Touch> = Vec::new();
     fn touch_slot(touches: &mut Vec<Touch>, place: PlaceId) -> &mut Touch {
@@ -530,16 +713,36 @@ fn build_dead_tail_cutoff(
     for (&(block, ordinal), step) in flow {
         for input in step.observed_inputs() {
             record(&mut touches, input.root, block, ordinal);
+            let entry = touch_slot(&mut touches, input.root);
+            entry.first_non_def_touch = Some(
+                entry
+                    .first_non_def_touch
+                    .map_or(ordinal, |prev| prev.min(ordinal)),
+            );
             if step.may_escape {
                 mark_escapes(&mut touches, input.root);
             }
         }
         for def in &step.definitions {
             record(&mut touches, def.root, block, ordinal);
+            if def.path.is_empty() {
+                let entry = touch_slot(&mut touches, def.root);
+                entry.first_whole_def = Some(
+                    entry
+                        .first_whole_def
+                        .map_or(ordinal, |prev| prev.min(ordinal)),
+                );
+            }
         }
         for (src, dst) in step.derivations.iter().chain(&step.authority_derivations) {
             record(&mut touches, src.root, block, ordinal);
             record(&mut touches, dst.root, block, ordinal);
+            let src_entry = touch_slot(&mut touches, src.root);
+            src_entry.first_non_def_touch = Some(
+                src_entry
+                    .first_non_def_touch
+                    .map_or(ordinal, |prev| prev.min(ordinal)),
+            );
             if src.root != dst.root && !is_constant_source(src.root) {
                 derived_pairs.push((src.root, dst.root));
             }
@@ -584,9 +787,12 @@ fn build_dead_tail_cutoff(
     }
     let mut cursors = offsets[..place_count].to_vec();
     let mut sources = vec![0usize; derived_pairs.len()];
+    let mut has_derivation = vec![false; place_count];
     for (source, destination) in derived_pairs {
         let src = (source.get() - 1) as usize;
         let dst = (destination.get() - 1) as usize;
+        has_derivation[src] = true;
+        has_derivation[dst] = true;
         sources[cursors[dst]] = src;
         cursors[dst] += 1;
         if touches[src].block != touches[dst].block {
@@ -645,11 +851,28 @@ fn build_dead_tail_cutoff(
     }
     let stops: Vec<Option<DescriptorPosition>> = touches
         .iter()
-        .map(|entry| {
+        .enumerate()
+        .map(|(i, entry)| {
             if entry.ineligible {
                 return None;
             }
             let block = entry.block?;
+            let block_idx = graph.ids.binary_search(&block).ok()?;
+            if graph.unsafe_block[block_idx] {
+                return None;
+            }
+            if graph.in_cycle[block_idx] {
+                if has_derivation[i] {
+                    return None;
+                }
+                let def_ord = entry.first_whole_def?;
+                if entry
+                    .first_non_def_touch
+                    .is_some_and(|touch_ord| touch_ord <= def_ord)
+                {
+                    return None;
+                }
+            }
             let last_pos = (block, entry.last_ordinal);
             let next_pos = (block, entry.last_ordinal.checked_add(1)?);
             let step = flow.get(&last_pos)?;
@@ -664,7 +887,7 @@ fn build_dead_tail_cutoff(
             }
         })
         .collect();
-    DeadTailCutoff::new(true, stops)
+    DeadTailCutoff::new(graph.is_acyclic, stops)
 }
 
 fn machine_candidates(
@@ -722,6 +945,7 @@ fn machine_candidates(
                 Some(&cutoff),
                 (machine.entry, 0),
                 &slot,
+                false,
                 needs_contents,
             ));
         }
@@ -803,6 +1027,7 @@ fn machine_candidates(
                         &retained.lifetime,
                         &source,
                         &mut dependencies,
+                        &mut live,
                     )
                     .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
                     for parent in parents {
@@ -852,6 +1077,8 @@ fn machine_candidates(
                     }
                 }
             }
+            let include_demanded =
+                retained_loan_source(&operation.kind).is_some() || !native_lenders.is_empty();
             for slot in inventory.slots {
                 let lifetime = descriptor_location_lifetime_with_contents_indexed(
                     flow,
@@ -859,6 +1086,7 @@ fn machine_candidates(
                     Some(&cutoff),
                     birth,
                     &slot,
+                    include_demanded,
                     needs_contents,
                 );
                 for source in retained_loan_source(&operation.kind)
@@ -875,6 +1103,7 @@ fn machine_candidates(
                         &lifetime,
                         source,
                         &mut dependencies,
+                        &mut live,
                     )
                     .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
                 }
@@ -897,6 +1126,7 @@ fn machine_candidates(
                             &lifetimes[*child],
                             &parent.authorized,
                             &mut dependencies,
+                            &mut live,
                         );
                     }
                 }
@@ -1094,14 +1324,15 @@ fn add_dependencies(
         DescriptorPosition,
         BTreeSet<(DescriptorLocation, DescriptorLocation)>,
     >,
+    live: &mut BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
 ) -> Result<Vec<DescriptorLocation>, String> {
-    if lifetime.authorized.is_empty() {
+    if lifetime.authorized.is_empty() && lifetime.demanded.is_empty() {
         return Ok(Vec::new());
     }
     let same_block_max = if acyclic {
         let mut max_ord = birth.1;
         let mut all_same_block = true;
-        for &(block, ord) in lifetime.authorized.keys() {
+        for &(block, ord) in lifetime.authorized.keys().chain(lifetime.demanded.keys()) {
             if block != birth.0 {
                 all_same_block = false;
                 break;
@@ -1163,7 +1394,7 @@ fn add_dependencies(
             birth,
             parent,
         );
-        record_parent_homes(lifetime, &homes, dependencies);
+        record_parent_homes(lifetime, &homes, dependencies, live);
     }
     Ok(parents)
 }
@@ -1175,7 +1406,21 @@ fn record_parent_homes(
         DescriptorPosition,
         BTreeSet<(DescriptorLocation, DescriptorLocation)>,
     >,
+    live: &mut BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
 ) {
+    // An opaque or provider result can keep an input borrowed without granting
+    // access to it. Keep that input alive while the result still needs it.
+    for (at, demanded) in &child.demanded {
+        if !demanded.is_empty()
+            && child
+                .authorized
+                .get(at)
+                .is_none_or(|names| !demanded.is_subset(names))
+            && let Some(parents) = homes.get(at)
+        {
+            live.entry(*at).or_default().extend(parents.iter().cloned());
+        }
+    }
     for (at, children) in &child.authorized {
         // A narrowed window carries its parent's authority. Its own moved
         // or copied homes can therefore occur in both continuations.

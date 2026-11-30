@@ -7,8 +7,12 @@ use native_stack_demand::StackDemand;
 use semantic_vocabulary::MachineId;
 use std::sync::Arc;
 use terminal_psi::TerminalPsiIdentity;
-pub use verified_optimization_input::runtime_provisions::TerminalRuntimeHostProvision;
-use verified_optimization_input::runtime_provisions::{
+mod runtime_input;
+pub mod runtime_provisions;
+
+pub use runtime_input::{AdmittedRuntimeInput, AdmittedRuntimeInputParts};
+pub use runtime_provisions::TerminalRuntimeHostProvision;
+use runtime_provisions::{
     NativeRuntimePlan, TerminalCallableRuntimeProvisions, TerminalRuntimeHostProvisions,
 };
 
@@ -33,7 +37,7 @@ pub struct RuntimeComponent {
 
 impl RuntimeComponent {
     pub fn admit(
-        call: &verified_optimization_input::AdmittedNativeComponentCall<'_>,
+        call: &target_bound_proposal::AdmittedNativeComponentCall<'_>,
         runtime: TerminalCallableRuntimeProvisions<RuntimeAdapterIdentity>,
         authority: provider_admission::AdmittedNativeCallableAuthority,
         demand: &StackDemand,

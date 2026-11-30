@@ -195,6 +195,220 @@ machine main() {}"#;
 }
 
 #[test]
+fn two_input_extents_can_be_repartitioned_into_two_new_extents() {
+    let source = include_str!("../fixtures/contracts/pass/repartition_intervals/main.omg");
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "repartitioned-extents",
+        false,
+    )
+    .unwrap();
+    let artifact = scratch.path().join("redistribute.psi");
+    let (output, report) = program::invoke(
+        source,
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            "redistribute",
+            "--output",
+            artifact.to_str().unwrap(),
+        ],
+    );
+    assert!(output.status.success(), "{report}");
+    let bytes = std::fs::read(artifact).unwrap();
+    let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    assert_eq!(saved.to_bytes(), bytes);
+
+    // Remove the geometric premises in the received machine. Its ordinary
+    // return proof must identify the same law that its checked casts require.
+    let mut module = saved.semantic_module().clone();
+    let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry else {
+        panic!("redistribute has a machine entry")
+    };
+    let machine = module
+        .machines
+        .iter_mut()
+        .find(|machine| machine.id == entry)
+        .unwrap();
+    let obligation = machine
+        .ensures
+        .iter()
+        .find(|clause| {
+            matches!(
+                clause.proposition,
+                semantic_vocabulary::Proposition::ContentConservation(_)
+            )
+        })
+        .unwrap()
+        .obligation;
+    machine.contract.requires.clear();
+    let refusal = terminal_semantics::content_transformations::forwarding::checked_returns(
+        &module,
+        module.machine(entry).unwrap(),
+    )
+    .unwrap_err();
+    assert_eq!(refusal.unproved, Some(obligation));
+
+    for start in [1, 3] {
+        let changed = source.replace("base: 2, length: 6", &format!("base: {start}, length: 6"));
+        let (output, report) =
+            program::invoke(&changed, &["psi", "inspect", "--machine", "redistribute"]);
+        assert!(
+            !output.status.success()
+                && report.contains("interval pieces")
+                && report.contains("no proof found"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn empty_projections_conserve_content_while_consuming_distinct_claims() {
+    let source = include_str!("../fixtures/contracts/pass/empty_interval_projection/main.omg");
+    let inspect = ["psi", "inspect", "--machine", "redistribute"];
+    let (output, report) = program::invoke(source, &inspect);
+    assert!(output.status.success(), "{report}");
+    let duplicate = source.replace("old(@right)", "old(@left)");
+    let (output, report) = program::invoke(&duplicate, &inspect);
+    assert!(
+        !output.status.success() && report.contains("distinct content operands"),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_interval_residual_can_have_two_disjoint_pieces() {
+    let source = include_str!("../fixtures/contracts/pass/interval_residual/main.omg");
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "content-residual",
+        false,
+    )
+    .unwrap();
+    let artifact = scratch.path().join("cut.psi");
+    let inspect = ["psi", "inspect", "--machine", "cut"];
+    let (output, report) = program::invoke(
+        source,
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            "cut",
+            "--output",
+            artifact.to_str().unwrap(),
+        ],
+    );
+    assert!(output.status.success(), "{report}");
+    let bytes = std::fs::read(&artifact).unwrap();
+    let received = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    assert_eq!(received.to_bytes(), bytes);
+
+    // Symmetric, chained, and separated-kept forms reduce to the same partition.
+    let symmetric = source.replace(
+        "    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)),\n    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
+        "    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)),\n    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)))",
+    );
+    let (output, report) = program::invoke(&symmetric, &inspect);
+    assert!(output.status.success(), "{report}");
+
+    let chained = source.replace(
+        "    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)),\n    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
+        "    residual(residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)), |extent|::Granted::content(@result.high)),\n    |extent|::Granted::content(@result.low))",
+    );
+    let (output, report) = program::invoke(&chained, &inspect);
+    assert!(output.status.success(), "{report}");
+
+    let separated_kept = source.replace(
+        "    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)),\n    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
+        "    residual(|extent|::Granted::content(old(@whole)), separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high))),\n    |extent|::Granted::content(@result.middle))",
+    );
+    let (output, report) = program::invoke(&separated_kept, &inspect);
+    assert!(output.status.success(), "{report}");
+
+    // Out-of-bounds kept interval fails conservation at the authored contract line.
+    let law_line = source
+        .lines()
+        .position(|line| line.contains("|proof|::Identity"))
+        .unwrap()
+        + 1;
+    let outside = source.replace("base: 2, length: 4u64", "base: 8, length: 4u64");
+    let (output, report) = program::invoke(&outside, &inspect);
+    assert!(
+        !output.status.success()
+            && report.contains("no proof found")
+            && report.contains(&format!("main.omg:{law_line}:")),
+        "{report}"
+    );
+
+    // Residuals on both sides or nested inside `separate` are refused.
+    let both_sides = source.replace(
+        "    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
+        "    residual(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
+    );
+    let (output, report) = program::invoke(&both_sides, &inspect);
+    assert!(
+        !output.status.success() && report.contains("independent containment proof"),
+        "{report}"
+    );
+
+    let nested_in_separate = source.replace(
+        "    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)),\n    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
+        "    |extent|::Granted::content(old(@whole)),\n    separate(|extent|::Granted::content(@result.low), residual(|extent|::Granted::content(@result.middle), |extent|::Granted::content(@result.high))))",
+    );
+    let (output, report) = program::invoke(&nested_in_separate, &inspect);
+    assert!(
+        !output.status.success() && report.contains("independent containment proof"),
+        "{report}"
+    );
+
+    // `residual` is proof-only and cannot be called in executable code.
+    let in_body = source.replace(
+        "let { base as start, length as previous_length } = whole;",
+        "let _ = residual(0u64, 0u64);\n    let { base as start, length as previous_length } = whole;",
+    );
+    let (output, report) = program::invoke(&in_body, &inspect);
+    assert!(!output.status.success(), "{report}");
+}
+
+#[test]
+fn counted_quantity_residual_checks_exact_difference_and_refuses_underflow() {
+    let source = r#"use {omega}/language/core/content.omg as algebra;
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/nat.omg as nat;
+data Unit {}
+data Bundle [linear] { count: u64; }
+domain Bundle::Owned;
+machine Owned::measure(subject: @Bundle) -> |algebra|::CountedQuantity<Unit>
+satisfies |algebra|::Content<Bundle, |algebra|::CountedQuantity<Unit>>::project {
+    |algebra|::CountedQuantity { magnitude: embed(subject.count) as |nat|::Nat }
+}
+data Split { kept: Bundle in Owned; rest: Bundle in Owned; }
+machine take(whole: Bundle in Owned) -> Split
+requires whole.count == 8u64
+ensures |proof|::Identity::<|algebra|::CountedQuantity<Unit>>(
+    residual(Owned::measure(old(@whole)), Owned::measure(@result.kept)),
+    Owned::measure(@result.rest))
+{
+    let { count as previous } = whole;
+    Split { kept: Bundle { count: 3u64 } as +Owned, rest: Bundle { count: 5u64 } as +Owned }
+}
+machine main() {}"#;
+    let inspect = ["psi", "inspect", "--machine", "take"];
+    let (output, report) = program::invoke(source, &inspect);
+    assert!(output.status.success(), "{report}");
+
+    let exceeds = source
+        .replace("count: 3u64", "count: 9u64")
+        .replace("count: 5u64", "count: 0u64");
+    let (output, report) = program::invoke(&exceeds, &inspect);
+    assert!(
+        !output.status.success()
+            && report.contains("total magnitude")
+            && report.contains("no proof found"),
+        "{report}"
+    );
+}
+
+#[test]
 fn opening_a_pair_preserves_ownership_of_each_qualified_field() {
     let source = r#"use {omega}/language/core/extent.omg as ranges;
 machine forward(parts: |ranges|::VacantExtentParts) -> |ranges|::VacantExtentParts {
@@ -515,6 +729,52 @@ Keeper satisfies Move { Move::pass = keep; }
         .content_partition_compositions
         .clear();
     assert!(receive(&unproved_return).is_err());
+}
+
+#[test]
+fn counted_exchange_preserves_the_total_and_the_distinct_claims() {
+    let source = include_str!("../fixtures/contracts/pass/counted_quantity_partition/main.omg");
+    let inspect = ["psi", "inspect", "--machine", "redistribute"];
+    let (output, report) = program::invoke(source, &inspect);
+    assert!(output.status.success(), "{report}");
+
+    // The content law is written first, while the published contract holds
+    // ordinary guarantees before content laws. Refusals name the authored law.
+    let mixed = source
+        .replace("ensures |proof|", "ensures\n    |proof|")
+        .replace(
+            "Owned::measure(@result.high)))",
+            "Owned::measure(@result.high))),\n    result.low.count == 2u64",
+        );
+    let (output, report) = program::invoke(&mixed, &inspect);
+    assert!(output.status.success(), "{report}");
+    let law_line = mixed
+        .lines()
+        .position(|line| line.contains("|proof|::Identity"))
+        .unwrap()
+        + 1;
+    for magnitude in [5, 7] {
+        let wrong = mixed.replace("count: 6u64", &format!("count: {magnitude}u64"));
+        let (output, report) = program::invoke(&wrong, &inspect);
+        assert!(
+            !output.status.success()
+                && report.contains("total magnitude")
+                && report.contains("no proof found")
+                && report.contains(&format!("main.omg:{law_line}:")),
+            "{report}"
+        );
+    }
+
+    let unclaimed = source.replace("Bundle [linear]", "Bundle");
+    let (output, report) = program::invoke(&unclaimed, &inspect);
+    assert!(
+        !output.status.success() && report.contains("original content claim"),
+        "{report}"
+    );
+
+    let duplicate = source.replace("old(@right)", "old(@left)");
+    let (output, report) = program::invoke(&duplicate, &inspect);
+    assert!(!output.status.success(), "{report}");
 }
 
 /// A machine that forwards an `Extent` through a boundary call restates the

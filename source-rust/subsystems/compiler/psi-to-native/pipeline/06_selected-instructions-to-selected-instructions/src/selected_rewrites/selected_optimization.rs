@@ -231,13 +231,23 @@ use selected_instructions::SelectedProgram;
 ///     let _ = selected_instructions_to_selected_instructions::optimize_selected_instructions(bare);
 /// }
 /// ```
+///
+/// ```compile_fail,E0308
+/// fn bypass_parts(parts: selected_instruction_body::SelectedInstructionParts) {
+///     let _ = selected_instructions_to_selected_instructions::optimize_selected_instructions(parts);
+/// }
+/// ```
 pub fn optimize_selected_instructions(
-    selected: instruction_selection::StagedOptimizedSelectedInstructions,
+    selected: selected_instruction_body::SelectedInstructionBody,
 ) -> Result<SelectedInstructionOptimizationOutput, SelectedInstructionOptimizationError> {
-    let body = std::sync::Arc::clone(selected.body_facts());
-    let program = selected.selected_program();
-    let custody = selected.custody().core();
-    let (register_environment, selections, budget_per_pass) = selected.into_optimization_settings();
+    let selected_instruction_body::SelectedInstructionParts {
+        body,
+        program,
+        custody,
+        register_environment,
+        selections,
+        budget_per_pass,
+    } = selected.into_parts();
     let structural = run_structural_rewrites(&program, custody, &register_environment, &selections)
         .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
     let (program, record) = match &structural {

@@ -348,6 +348,7 @@ pub(crate) mod integer_constants_and_relations {
     pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, LoweringError> {
         Ok(match operation.kind.clone() {
             OperationKind::IntegerConstant { value } => AbstractOperation::IntegerConstant {
+                observed: None,
                 psi_operation: operation.id,
                 result: operation.result.expect_scalar().id,
                 scalar_type: operation.result.expect_scalar().scalar_type,
@@ -512,6 +513,7 @@ pub(crate) mod scalar_applications {
                 value,
             },
             TerminalScalarValue::Integer { value, .. } => AbstractOperation::IntegerConstant {
+                observed: None,
                 psi_operation: operation.id,
                 result: result.id,
                 scalar_type: result.scalar_type,

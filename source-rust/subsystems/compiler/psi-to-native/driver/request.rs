@@ -2,7 +2,7 @@ use diagnostics::Diagnostic;
 use optimization_core::OptimizationWorkBudget;
 use provider_admission::{TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy};
 use target::ExecutableImageEmissionRequest;
-use verified_optimization_input::TerminalNativeRealizationProposal;
+use target_bound_proposal::TerminalNativeRealizationProposal;
 
 /// Per-pass traversal and validation ceilings for the reference extent (2^16 units).
 pub(crate) fn native_optimization_budget() -> OptimizationWorkBudget {

@@ -7,7 +7,9 @@ references before image composition can bind them.
 */
 
 /*
-Image composition reads `ObjectPlan` and `RelocationPlan` directly.
+Image composition reads `PublishedFunctionObject`, `ObjectPlan`, and
+`RelocationPlan` directly from `representations/object-file` and
+`representations/object-file/published` without linking this stage.
 
 We use the following rules when composing plans.
 - `target_matrix` names one row for each of the six 64-bit `(architecture, object_format)`
@@ -29,75 +31,37 @@ We use the following rules when composing plans.
   therefore cannot collide.
 */
 
-/*
-`image` consumes `ObjectPlan` and `RelocationPlan` to assemble final native
-executables, while the optimization pipeline stages and validates
-`StagedOptimizedRelocationFreeObjectContainer` through `fragment_container`.
-We re-export the machine-code text-section placement types here so downstream
-consumers can inspect placed fragments and relocation requirements from one
-boundary.
-*/
-
 mod bridge_object;
 pub use bridge_object::{
-    BridgeCallRelocation, CallableEntryTransport, ForeignAdapterObject, ForeignAdapterObjectParts,
-    NativeBridgeObject, NativeEntryBridge, NativeForeignBridge, PrivateEntryObject,
+    build_callable_entry_transport, build_foreign_adapter_object, build_private_entry_object,
 };
 pub mod body_object;
-pub use body_object::{
-    FunctionObjectSections, ObjectByteLiteralAddress, ObjectByteLiteralPool, ObjectFunctionLocation,
-};
-mod foreign_calls;
-pub use foreign_calls::{
-    ForeignCallPlacementError, ObjectForeignCall, derive_normalized_foreign_call_custody,
-    fragment_instruction_span, place_foreign_call, resolve_instruction_sequence,
-};
 mod fragment_container;
-mod names;
-mod object_plan;
-mod relocation_free_object;
-mod target_matrix;
+pub mod text_section;
 
 pub use fragment_container::{
-    ObjectPublication, PublishedFunctionObject, RelocationFreeObjectContainerError,
-    StagedOptimizedRelocationFreeObjectContainer, publish_function_object,
-    validate_optimized_relocation_free_object_container,
+    publish_function_object, validate_optimized_relocation_free_object_container,
 };
-pub use machine_code::{
-    InternalMachineCallResolutionKind, InternalMachineCallResolutionState,
-    NormalizedForeignCallResolutionKind, NormalizedForeignCallResolutionState, PlacedBlockSpan,
-    PlacedFunctionFragment, PlacedInstructionSpan, PlacedInternalMachineCallResolution,
-    PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacement,
-    TextSectionPlacementPolicy, TextSectionRelocationRequirements,
-};
-pub use names::{
-    entry_symbol_name, normalized_foreign_import_symbol_name, normalized_import_symbol_name,
-    object_function_reference, object_function_symbol, object_symbol_handle_by_foreign_locator,
-    object_symbol_handle_by_import_locator, object_symbol_name, private_function_symbol_name,
-    section_name,
-};
-pub use object_plan::{
-    FunctionSymbolPlan, FunctionUnwindPlan, ImportRelocationError, NormalizedImportPlan,
-    ObjectContainerOutput, ObjectPlan, ObjectSymbolHandle, PlacedImportCall, RelocationKind,
+pub(crate) use native_object::{
+    FunctionSymbolPlan, FunctionUnwindPlan, ImportRelocationError, ObjectLocalSymbolId, ObjectPlan,
+    ObjectSymbolHandle, PlacedImportCall, RelocationFreeFunctionSymbol, RelocationFreeObjectError,
+    RelocationFreeObjectNormalizedImport, RelocationFreeObjectPlan,
+    RelocationFreeObjectRelocationRequirements, RelocationFreeObjectSymbolLinkage,
+    RelocationFreeObjectSymbolPolicy, RelocationFreeObjectSymbolRole,
+    RelocationFreeObjectTextSection, RelocationFreeObjectUnresolvedForeignCall, RelocationKind,
     RelocationOrigin, RelocationPlan, RelocationRecord, SectionKind, SectionPlan, SymbolKind,
-    SymbolPlan, SymbolSection, invocation_relocation_origin, relocation_kind_tag,
+    SymbolPlan, SymbolSection, canonical_normalized_foreign_import_symbol_name,
+    canonical_private_machine_symbol_name, entry_symbol_name, invocation_relocation_origin,
+    object_function_reference, object_symbol_handle_by_import_locator, object_target_policy,
+    private_function_symbol_name, validate_relocation_free_object,
 };
-pub use relocation_free_object::text_section;
-pub(crate) use relocation_free_object::text_section::{
+pub(crate) use published_object::{
+    ObjectByteLiteralAddress, ObjectByteLiteralPool, ObjectForeignCall, ObjectPublication,
+    derive_normalized_foreign_call_custody,
+};
+pub(crate) use text_section::{
     RelocationFreeObjectFromTextError, construct_relocation_free_object_from_text,
     validate_relocation_free_object_from_text,
 };
-pub use relocation_free_object::{
-    ObjectLocalSymbolId, RelocationFreeFunctionSymbol, RelocationFreeObjectNormalizedImport,
-    RelocationFreeObjectPlan, RelocationFreeObjectRelocationRequirements,
-    RelocationFreeObjectSymbolLinkage, RelocationFreeObjectSymbolPolicy,
-    RelocationFreeObjectSymbolRole, RelocationFreeObjectTextSection,
-    RelocationFreeObjectUnresolvedForeignCall, canonical_normalized_foreign_import_symbol_name,
-    canonical_private_machine_symbol_name,
-};
-pub(crate) use relocation_free_object::{
-    RelocationFreeObjectError, validate_relocation_free_object,
-};
-pub(crate) use target_matrix::object_target_policy;
 
 pub mod program_entry_object;

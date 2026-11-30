@@ -11,13 +11,11 @@ use encoding_admission::{
     counts_of, exit_requirements, frame_address, layout_requirements, program_context,
     validate_current_selected_form_encoding,
 };
-use machine_code::{
-    SelectedFormEncodedRowStore, SelectedFormEncoding, SelectedFormEncodingCounts,
-    SelectedFormEncodingRow, TargetFrameLayoutPlan,
-};
-use post_allocation_machine::PostAllocationMachinePlan;
+use machine_code::{SelectedFormEncodedRowStore, SelectedFormEncoding, TargetFrameLayoutPlan};
 use selected_instructions::terminator_instruction;
 use std::sync::Arc;
+
+pub use encoded_body::EncodedFunctionBody;
 
 /// Only a body with bound installation resources can reach encoding.
 /// ```compile_fail,E0308
@@ -33,9 +31,16 @@ use std::sync::Arc;
 /// ```compile_fail,E0308
 /// fn forge<F, I, A, P>(
 ///     plan: physical_recipes::frame_protocol::PlannedFunctionBody<F, I>,
-///     installations: std::sync::Arc<A>, requirements: machine_code::layout::BoundEncodingRequirements<P>,
+///     installations: std::sync::Arc<A>,
+///     requirements: machine_code::layout::BoundEncodingRequirements<P>,
 /// ) {
-///     let _ = bound_framed_machine::BoundFunctionBody::from_binding((), plan, installations, requirements);
+///     let _ = bound_framed_machine::BoundFunctionBody::from_binding(
+///         (),
+///         plan,
+///         installations,
+///         Vec::new(),
+///         requirements,
+///     );
 /// }
 /// ```
 /// An independent flag cannot change which originals this body retains.
@@ -46,12 +51,11 @@ use std::sync::Arc;
 /// }
 /// ```
 ///
-/// The encoder can carry any publication issued by binding. Its implementation
-/// cannot ask for an earlier target plan.
+/// The encoder carries any publication issued by binding without inspecting it.
 /// ```compile_fail,E0616
-/// fn target_graph<F, I, A, P>(body: bound_framed_machine::BoundFunctionBody<F, I, A, P>) {
-///     let (_, binding) = body.into_encoding_parts();
-///     let _ = binding.publication.original_for_audit();
+/// fn inspect_publication<F, I, A, P>(body: bound_framed_machine::BoundFunctionBody<F, I, A, P>) {
+///     let (_, _, binding) = body.into_encoding_parts();
+///     let _ = binding.publication;
 /// }
 /// ```
 pub fn encode_bound_function_body<FrameOrigin, ImportOrigin, Installations, Publication>(
@@ -62,10 +66,21 @@ pub fn encode_bound_function_body<FrameOrigin, ImportOrigin, Installations, Publ
         Publication,
     >,
 ) -> Result<
-    StagedOptimizedSelectedFormEncoding<machine_code::layout::EncodedBodyPublication<Publication>>,
+    EncodedFunctionBody<machine_code::layout::EncodedBodyPublication<Publication>>,
     FunctionBodyEncodingError,
 > {
-    let (program, requirements) = body.into_encoding_parts();
+    let (program, fixed_activation_plans, requirements) = body.into_encoding_parts();
+    let fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]> =
+        fixed_activation_plans
+            .iter()
+            .map(fixed_activation::encode_call)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| {
+                FunctionBodyEncodingError::FixedActivation(
+                    "could not encode the checked fixed activation routine",
+                )
+            })?
+            .into();
     let original = requirements.capture_original(&program.frame.instructions);
     let audit = original.is_some();
     let input = frame_protocol::encode_function_frame(program, audit)?;
@@ -73,7 +88,12 @@ pub fn encode_bound_function_body<FrameOrigin, ImportOrigin, Installations, Publ
     let contracts = requirements
         .finish(&current, original)
         .map_err(FunctionBodyEncodingError::BodyContracts)?;
-    Ok(StagedOptimizedSelectedFormEncoding { current, contracts })
+    Ok(EncodedFunctionBody::from_encoding(
+        encoded_body_issuer::ENCODER,
+        current,
+        contracts,
+        fixed_activations,
+    ))
 }
 
 /// Encode every row and publish the encoded program.
@@ -115,50 +135,6 @@ fn encode_program(
         protocol: input.protocol,
         encoding: program,
     })
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StagedOptimizedSelectedFormEncoding<Contracts> {
-    current: machine_code::EncodedMachineProgram,
-    contracts: machine_code::layout::EncodedBodyContracts<Contracts>,
-}
-
-impl<Contracts> StagedOptimizedSelectedFormEncoding<Contracts> {
-    pub fn into_parts(
-        self,
-    ) -> (
-        machine_code::EncodedMachineProgram,
-        machine_code::layout::EncodedBodyContracts<Contracts>,
-    ) {
-        (self.current, self.contracts)
-    }
-
-    pub fn current(&self) -> &machine_code::EncodedMachineProgram {
-        &self.current
-    }
-    pub fn program(&self) -> &SelectedFormEncoding {
-        &self.current.encoding
-    }
-
-    pub fn shared_program(&self) -> Arc<SelectedFormEncoding> {
-        Arc::clone(&self.current.encoding)
-    }
-
-    pub fn machine(&self) -> &Arc<PostAllocationMachinePlan> {
-        &self.current.encoding.machine
-    }
-
-    pub fn rows(&self) -> &[SelectedFormEncodingRow] {
-        &self.current.encoding.rows
-    }
-
-    pub fn encoded(&self) -> &SelectedFormEncodedRowStore {
-        self.current.encoding.encoded()
-    }
-
-    pub fn counts(&self) -> SelectedFormEncodingCounts {
-        self.current.encoding.counts
-    }
 }
 
 fn compute(
@@ -236,6 +212,7 @@ pub use frame_protocol::FunctionBodyEncodingError;
 
 pub mod adapters;
 pub mod callable_entry;
+pub mod fixed_activation;
 pub mod hosted_entry;
 pub mod hosted_program;
 pub mod imports;

@@ -19,7 +19,7 @@ use ArrivalCompositionError as Error;
 use calling_conventions::EntryStack;
 use installation_conditions::InstalledPhysicalStackRoot;
 use installation_conditions::{InstalledArrivalStackDemand, InstalledInterruptStackRequirement};
-use provider_admission::{AdmittedInstalledInterruptEntry, AdmittedInstalledInterruptScope};
+use provider_cohorts::{AdmittedInstalledInterruptEntry, AdmittedInstalledInterruptScope};
 
 struct Entry {
     placement: usize,

@@ -84,6 +84,7 @@ fn call(
         receiver: ExpressionHandle::invalid(),
         target_symbol: target,
         static_machine_parameter: SymbolHandle::invalid(),
+        callback_result_relation: SymbolHandle::invalid(),
         target: Identifier::generated(spelled),
         static_requirement_dispatch: None,
         machine_arguments: static_arguments.into_boxed_slice(),
@@ -667,6 +668,21 @@ fn an_implementation_with_no_machine_for_a_requirement_is_refused_on_its_holder_
         Some(DeferredRequest::StaticApplication)
     );
     assert!(program.deferred_refusal(main).is_none());
+}
+
+#[test]
+fn a_record_identity_includes_every_declared_value_field() {
+    let Source {
+        mut program,
+        step,
+        hold,
+        ..
+    } = source_with_typed_record(true);
+    assert!(program.canonical_operation_record_value(hold, &[]).is_ok());
+    program
+        .symbols
+        .append_children(step, [(SymbolKind::Field, SymbolNameRef::Static("state"))]);
+    assert!(program.canonical_operation_record_value(hold, &[]).is_err());
 }
 
 #[test]

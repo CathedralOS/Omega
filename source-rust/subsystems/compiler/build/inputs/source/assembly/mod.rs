@@ -71,9 +71,22 @@ pub struct AssembledSyntax {
         Vec<(source_text::SourceId, build_output::PackageGeneratedSource)>, // Admitted dependency-generated sources keyed by `SourceId`.
     pending_build_imports: Vec<source_compiler::PendingBuildImport>,
     pub build_scope_sources: HashSet<source_text::SourceId>, // Sources owned by the `Build` execution scope.
+    /// Sources selected before seeding unimported validation-subject modules.
+    /// `None` when the subject itself was excluded (so every selected file belongs to the handoff).
+    pub handoff_sources: Option<HashSet<source_text::SourceId>>,
 }
 
 impl AssembledSyntax {
+    /// Sources selected for a Build handoff before seeding unimported
+    /// validation-subject modules. Matches `open_pending_for_handoff`.
+    pub fn handoff_source_files(&self) -> impl Iterator<Item = &source_admission::SourceFile> {
+        self.parsed.files.selected_files().filter(|file| {
+            self.handoff_sources
+                .as_ref()
+                .is_none_or(|sources| sources.contains(&file.source_id))
+        })
+    }
+
     pub fn build_owner(&self) -> Option<semantic_vocabulary::PackageKeyIdentity> {
         self.parsed
             .files
@@ -265,8 +278,13 @@ impl ImmutableSourceParseCheckpoint {
             }
             None => Vec::new(),
         };
+        let seed_product_subject = deferred_product.is_none()
+            && package_inputs.is_some()
+            && product
+                .as_ref()
+                .is_some_and(checkpoint::ProductSourceSelection::includes_product_subject);
         if let Some(product) = product {
-            product.seed(
+            product.seed_handoff(
                 &mut source_storage,
                 &mut imports,
                 package_inputs,
@@ -283,6 +301,33 @@ impl ImmutableSourceParseCheckpoint {
                     timings,
                     catalogue,
                 )
+            };
+        }
+        macro_rules! load_selection_seeds {
+            () => {
+                if let Some(inputs) = package_inputs {
+                    loop {
+                        let seeds =
+                            inputs.product_selection_source_seeds(Some(&source_storage.sources))?;
+                        let mut added = false;
+                        for seed in seeds {
+                            let already_selected =
+                                source_storage.sources.selected_files().any(|file| {
+                                    file.dependency_scope
+                                        == source_provenance::DependencyScope::Product
+                                        && file.path == seed
+                                });
+                            if !already_selected {
+                                imports.seed(seed, source_provenance::DependencyScope::Product);
+                                added = true;
+                            }
+                        }
+                        if !added {
+                            break;
+                        }
+                        load_phase!(PackageImportPhase::FrozenView)?;
+                    }
+                }
             };
         }
         if let Some(package_inputs) = package_inputs {
@@ -315,27 +360,8 @@ impl ImmutableSourceParseCheckpoint {
             timings,
             catalogue,
         )?;
-        if deferred_product.is_none()
-            && let Some(inputs) = package_inputs
-        {
-            loop {
-                let seeds = inputs.product_selection_source_seeds(Some(&source_storage.sources))?;
-                let mut added = false;
-                for seed in seeds {
-                    let already_selected = source_storage.sources.selected_files().any(|file| {
-                        file.dependency_scope == source_provenance::DependencyScope::Product
-                            && file.path == seed
-                    });
-                    if !already_selected {
-                        imports.seed(seed, source_provenance::DependencyScope::Product);
-                        added = true;
-                    }
-                }
-                if !added {
-                    break;
-                }
-                load_phase!(PackageImportPhase::FrozenView)?;
-            }
+        if deferred_product.is_none() {
+            load_selection_seeds!();
         }
         let core_root = crate::source::source_imports::bundled_core_root()?;
         seed_core_vocabulary(&mut imports, &core_root, source_scope);
@@ -358,7 +384,30 @@ impl ImmutableSourceParseCheckpoint {
             );
         }
         load_phase!(PackageImportPhase::FrozenView)?;
+        let mut handoff_sources = seed_product_subject.then(|| {
+            source_storage
+                .sources
+                .selected_files()
+                .map(|file| file.source_id)
+                .collect::<HashSet<_>>()
+        });
+        if seed_product_subject {
+            for path in source_storage.product_subject_sources()? {
+                imports.seed(path, source_provenance::DependencyScope::Product);
+            }
+            load_phase!(PackageImportPhase::FrozenView)?;
+            load_selection_seeds!();
+            if sources_mention_floats(&source_storage, source_provenance::DependencyScope::Product)
+            {
+                imports.seed(
+                    core_root.join("float_operations.omg"),
+                    source_provenance::DependencyScope::Product,
+                );
+                load_phase!(PackageImportPhase::FrozenView)?;
+            }
+        }
         if deferred_product.is_none() && source_storage.seal_product_owner()? {
+            handoff_sources = None;
             let loaded = source_storage.reselect_current_sources(&mut catalogue.admission)?;
             if let Some(inputs) = package_inputs {
                 source_storage
@@ -419,6 +468,13 @@ impl ImmutableSourceParseCheckpoint {
                 Ok::<_, Vec<Diagnostic>>(DeferredProductSources { checkpoint })
             })
             .transpose()?;
+        let before_prelude = handoff_sources.as_ref().map(|_| {
+            source_storage
+                .sources
+                .selected_files()
+                .map(|file| file.source_id)
+                .collect::<HashSet<_>>()
+        });
         let mut source_scoped_top_level_bindings = append_build_prelude(
             &mut source_storage,
             &mut imports,
@@ -430,6 +486,13 @@ impl ImmutableSourceParseCheckpoint {
             timings,
             catalogue,
         )?;
+        if let (Some(handoff), Some(before)) = (&mut handoff_sources, before_prelude) {
+            for file in source_storage.sources.selected_files() {
+                if !before.contains(&file.source_id) {
+                    handoff.insert(file.source_id);
+                }
+            }
+        }
         source_scoped_top_level_bindings.extend(
             crate::source::source_imports::retain_import_bindings(&source_storage, None)?,
         );
@@ -467,6 +530,7 @@ impl ImmutableSourceParseCheckpoint {
             build_source: self.build_source,
             generated_source_custody,
             build_scope_sources,
+            handoff_sources,
             pending_build_imports,
         };
         Ok((source_file_count, syntax))

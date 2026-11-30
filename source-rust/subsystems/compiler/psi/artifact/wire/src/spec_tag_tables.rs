@@ -589,12 +589,72 @@ fn tag_tables() -> Vec<TagTable> {
         table("certificate-level-tags", &["MathematicalLevel"], |reader| {
             refusal(certificate::decode_level(reader))
         }),
+        table(
+            "observation-row-group-tags",
+            &["ObservationRowGroup"],
+            |reader| {
+                observation_refusal(crate::observation_profile::wire::decode_row_group(reader))
+            },
+        ),
+        table(
+            "observation-comparison-tags",
+            &["ObservationComparisonRule"],
+            |reader| {
+                observation_refusal(crate::observation_profile::wire::decode_comparison(reader))
+            },
+        ),
+        table(
+            "observation-input-kind-tags",
+            &["ObservationInputSchema"],
+            |reader| {
+                observation_refusal(crate::observation_profile::wire::decode_input_schema(
+                    reader,
+                ))
+            },
+        ),
+        table(
+            "observation-result-kind-tags",
+            &["ObservationResultSchema"],
+            |reader| observation_refusal(crate::observation_profile::wire::decode_result(reader)),
+        ),
+        table(
+            "observation-trap-denotation-tags",
+            &["ObservationTrapDenotation"],
+            |reader| {
+                observation_refusal(crate::observation_profile::wire::decode_trap_denotation(
+                    reader,
+                ))
+            },
+        ),
+        table(
+            "observation-event-kind-tags",
+            &["ObservationExternalEventKind"],
+            |reader| {
+                observation_refusal(crate::observation_profile::wire::decode_event_kind(reader))
+            },
+        ),
+        table(
+            "observation-external-completion-tags",
+            &["ObservationExternalCompletionKind"],
+            |reader| {
+                observation_refusal(
+                    crate::observation_profile::wire::decode_external_completion_kind(reader),
+                )
+            },
+        ),
     ]
 }
 
 fn debug_refusal<T>(result: Result<T, debug_map::DebugMapError>) -> Refusal {
     match result {
         Err(debug_map::DebugMapError::InvalidTag(space, tag)) => Some((space, tag)),
+        _ => None,
+    }
+}
+
+fn observation_refusal<T>(result: Result<T, crate::ObservationProfileError>) -> Refusal {
+    match result {
+        Err(crate::ObservationProfileError::InvalidTag(space, tag)) => Some((space, tag)),
         _ => None,
     }
 }

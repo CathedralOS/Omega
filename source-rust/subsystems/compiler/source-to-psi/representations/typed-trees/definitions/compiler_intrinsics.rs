@@ -1035,6 +1035,7 @@ mod tests {
                         operator: BinaryOperator::Equal,
                         right: extent,
                         policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                        policy_operands: None,
                         negation: false,
                     }));
             let facts = program
@@ -1257,6 +1258,7 @@ mod tests {
                 operator: BinaryOperator::Add,
                 right: exact.measure,
                 policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
                 negation: false,
             }));
         let equality = exact
@@ -1267,6 +1269,7 @@ mod tests {
                 operator: BinaryOperator::Equal,
                 right: exact.measure,
                 policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
                 negation: false,
             }));
         let facts = exact

@@ -516,9 +516,41 @@ fn direct_leaves(
     Ok(leaves)
 }
 
+pub(crate) enum TargetSupplyCoverage {
+    Complete(RealizedTargetSupply),
+    Incomplete {
+        rows: super::SelectedProviderRealization,
+        missing: Vec<BoundaryMachineId>,
+    },
+}
+
+impl TargetSupplyCoverage {
+    pub(crate) fn rows(&self) -> &super::SelectedProviderRealization {
+        match self {
+            Self::Complete(complete) => complete,
+            Self::Incomplete { rows, .. } => rows,
+        }
+    }
+}
+
 pub fn realize_target_supply(
     request: TargetSupplyRealizationRequest<'_>,
 ) -> Result<RealizedTargetSupply, TargetSupplyRealizationError> {
+    let target = request.logical.target().to_owned();
+    match assess_target_supply(request)? {
+        TargetSupplyCoverage::Complete(realization) => Ok(realization),
+        TargetSupplyCoverage::Incomplete { missing, .. } => {
+            Err(TargetSupplyRealizationError::MissingSupplies {
+                target,
+                boundaries: missing,
+            })
+        }
+    }
+}
+
+pub(crate) fn assess_target_supply(
+    request: TargetSupplyRealizationRequest<'_>,
+) -> Result<TargetSupplyCoverage, TargetSupplyRealizationError> {
     let module = request.module;
     let target = request.logical.target();
     let reached = request.logical.requirements();
@@ -552,7 +584,7 @@ pub fn realize_target_supply(
                 .provider_package
                 .and_then(|package| components.suppliers.get(&package))
                 .ok_or("independent provider has no separately verified supplier package")?;
-            plan.component = Some(verified_optimization_input::ComponentImport::admit(
+            plan.component = Some(target_bound_proposal::ComponentImport::admit(
                 components.receiver.view(),
                 Arc::clone(supplier),
                 &plan.declaration,
@@ -618,19 +650,19 @@ pub fn realize_target_supply(
             .declaration
             .as_ref()
             .ok_or("reached boundary has no genuine checked declaration")?;
+        // The interpreter runs checked worker operations itself. Native admission
+        // binds them to the selected worker and verifies its target stack transfer.
+        if matches!(
+            declaration.execution,
+            terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+        ) {
+            continue;
+        }
         if !super::boundary_leaf_key(&module.identities, row.kind, declaration)
             .is_some_and(|key| known.binary_search(&key).is_ok())
         {
             missing.push(*boundary);
         }
-    }
-    if !missing.is_empty() {
-        // Keep every failed coordinate until the source-owning caller can join
-        // its retained diagnostic labels. Labels never participate in supply.
-        return Err(TargetSupplyRealizationError::MissingSupplies {
-            target: target.to_owned(),
-            boundaries: missing,
-        });
     }
     let joined_primitives = primitive_leaves
         .iter()
@@ -649,7 +681,7 @@ pub fn realize_target_supply(
             .zip(joins)
             .filter_map(|(leaf, joined)| joined.then_some(leaf)),
     );
-    RealizedTargetSupply::from_checked(
+    let rows = super::SelectedProviderRealization::from_checked(
         module,
         program,
         profile,
@@ -657,5 +689,12 @@ pub fn realize_target_supply(
         direct_boundary_leaves,
         inputs,
     )
-    .map_err(TargetSupplyRealizationError::ExistingDiagnostics)
+    .map_err(TargetSupplyRealizationError::ExistingDiagnostics)?;
+    if missing.is_empty() {
+        Ok(TargetSupplyCoverage::Complete(
+            RealizedTargetSupply::from_complete_rows(rows),
+        ))
+    } else {
+        Ok(TargetSupplyCoverage::Incomplete { rows, missing })
+    }
 }

@@ -76,12 +76,12 @@ pub(crate) fn retain_callee_spans(
             lowered.sources.call_targets.push((site, span));
         }
     }
-    for &(_, edge, _, node) in &lowered.source_folded_calls {
-        if let Some(span) = callee_span(node) {
+    for call in &lowered.source_folded_calls {
+        if let Some(span) = callee_span(call.source) {
             lowered
                 .sources
                 .call_targets
-                .push((CallSite::Edge(edge), span));
+                .push((CallSite::Edge(call.site), span));
         }
     }
 }
@@ -137,9 +137,13 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
                 }
                 target(machine, arm)?;
             }
-            Statement::PortWrite { port, byte, .. } => {
-                expression(machine, port)?;
-                expression(machine, byte)?;
+            Statement::RegisterAccess { inputs, .. } => {
+                for input in inputs {
+                    expression(machine, input)?;
+                }
+            }
+            Statement::GlobalDescriptorTable { operand, .. } => {
+                expression(machine, operand)?;
             }
             Statement::AssemblyRegister { .. }
             | Statement::AssemblyAdjacent { .. }
@@ -166,6 +170,16 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
                 expression(machine, operand)?;
             }
         }
+        ExpressionKind::RegisterAccess { inputs, .. } => {
+            for input in inputs {
+                expression(machine, input)?;
+            }
+        }
+        ExpressionKind::DescriptorControl(operation) => {
+            for (input, _) in operation.inputs() {
+                expression(machine, input)?;
+            }
+        }
         ExpressionKind::Integer(_)
         | ExpressionKind::Float(_)
         | ExpressionKind::ErasedApplication(_)
@@ -184,6 +198,7 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::Establish { operand, .. }
+        | ExpressionKind::RequireValueIndices { operand, .. }
         | ExpressionKind::Field { base: operand, .. }
         | ExpressionKind::Payload { base: operand, .. }
         | ExpressionKind::CollectionView { base: operand, .. }

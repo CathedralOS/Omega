@@ -109,18 +109,14 @@ pub(crate) struct Lowered {
     pub theorem_applications: Vec<terminal_psi::TheoremApplication>,
     pub theorem_citations: Vec<terminal_psi::TheoremCitation>,
     pub static_reach_applications: Vec<terminal_psi::static_reach::StaticReachApplication>,
+    pub forwarded_calls: Vec<terminal_psi::ClosedForwardedCall>,
     pub source_constructions: Vec<(
         MachineId,
         OperationId,
         symbols::SymbolHandle,
         crate::source_state::expression::ExpressionHandle,
     )>,
-    pub source_folded_calls: Vec<(
-        MachineId,
-        EdgeId,
-        symbols::SymbolHandle,
-        crate::source_state::SourceNode,
-    )>,
+    pub source_folded_calls: Vec<crate::source_state::SourceCallCorrespondence<EdgeId>>,
     /// The block invariant of each loop head whose member has a `requires`,
     /// in head order: rows of the module's `scalar_block_invariants`.
     pub invariants: Vec<ScalarBlockInvariant>,
@@ -166,7 +162,8 @@ pub(crate) fn machine(
         bodies,
         component,
         separate_entry,
-        &[],
+        &Default::default(),
+        &Default::default(),
         signatures,
         outcomes,
         records,
@@ -187,7 +184,8 @@ pub(crate) fn machine_with_read_only_qualifications(
     bodies: &IdTable<MachineId, Body>,
     component: &[MachineId],
     separate_entry: bool,
-    forwarded_consts: &[(MachineId, usize)],
+    forwarded_consts: &crate::components::ForwardedConsts,
+    frame_types: &crate::components::FoldedFrameTypes,
     signatures: Signatures<'_>,
     outcomes: &IdTable<MachineId, Outcome>,
     records: &Records<'_>,
@@ -223,6 +221,7 @@ pub(crate) fn machine_with_read_only_qualifications(
         qualifications,
         structural_types,
     )?;
+    lowering.frame_types = Some(frame_types);
     // A requirement is its formals, its result and its contract. It has no
     // block: the entry block opened above for those identities is dropped.
     if requirement {
@@ -334,6 +333,7 @@ fn callable_header(
             machines: signatures,
             declarations: &declarations,
             declaration_aliases: None,
+            binder_crash_relaxations: None,
             boundaries,
         },
         outcomes,
@@ -370,6 +370,41 @@ fn callable_header(
         structural_parameters: proof.structural_parameters.clone(),
         result: proof.result.clone(),
         proof,
+    })
+}
+
+/// Resolve the same scalar and structural identities that the enclosing
+/// signature uses. Formation has no executable call, block or result value.
+pub(crate) fn clause_applications(
+    id: MachineId,
+    signature: &Signature,
+    calls: &[terminal_check_tables::program::ClauseCall],
+    signatures: Signatures<'_>,
+    outcomes: &IdTable<MachineId, Outcome>,
+    records: &Records<'_>,
+    callables: &crate::callables::CallableNamespace,
+    boundaries: &crate::declare::boundaries::BoundaryNamespace,
+    qualifications: &crate::qualifications::Qualifications,
+) -> Checked<terminal_check_tables::program::ClauseApplications> {
+    let mut lowering = Lowering::new(
+        id,
+        signature,
+        signatures,
+        outcomes,
+        records,
+        callables,
+        boundaries,
+        &signature.parameters,
+        qualifications,
+    );
+    let (mut formals, result) = lowering.formals()?;
+    formals.scalars.append(&mut formals.erased);
+    Ok(terminal_check_tables::program::ClauseApplications {
+        diagnostic: id,
+        inputs: formals.scalars,
+        places: formals.records,
+        result,
+        calls: calls.to_vec(),
     })
 }
 
@@ -562,6 +597,7 @@ impl<'a> Lowering<'a> {
             id,
             signature,
             signatures,
+            frame_types: None,
             outcomes,
             records,
             structural_types: &[],
@@ -577,6 +613,7 @@ impl<'a> Lowering<'a> {
             designated: Vec::new(),
             source_calls: Vec::new(),
             static_reach_applications: Vec::new(),
+            forwarded_calls: Vec::new(),
             packages: Default::default(),
             package_uses: Default::default(),
             source_constructions: Vec::new(),
@@ -591,10 +628,11 @@ impl<'a> Lowering<'a> {
             point: None,
             slots: vec![None; slot_types.len()],
             erased_applications: Vec::new(),
+            place_value_indices: std::collections::HashMap::new(),
             selected: Vec::new(),
             observed: Vec::new(),
             scalar_subjects: Vec::new(),
-            slot_types,
+            slot_types: std::borrow::Cow::Borrowed(slot_types),
             slot_homes: &[],
             join_reads: None,
             qualifications,
@@ -864,6 +902,7 @@ struct Lowering<'a> {
     id: MachineId,
     signature: &'a Signature,
     signatures: Signatures<'a>,
+    frame_types: Option<&'a crate::components::FoldedFrameTypes>,
     outcomes: &'a IdTable<MachineId, Outcome>,
     records: &'a Records<'a>,
     structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
@@ -907,18 +946,14 @@ struct Lowering<'a> {
     theorem_applications: Vec<terminal_psi::TheoremApplication>,
     theorem_citations: Vec<terminal_psi::TheoremCitation>,
     static_reach_applications: Vec<terminal_psi::static_reach::StaticReachApplication>,
+    forwarded_calls: Vec<terminal_psi::ClosedForwardedCall>,
     source_constructions: Vec<(
         MachineId,
         OperationId,
         symbols::SymbolHandle,
         crate::source_state::expression::ExpressionHandle,
     )>,
-    source_folded_calls: Vec<(
-        MachineId,
-        EdgeId,
-        symbols::SymbolHandle,
-        crate::source_state::SourceNode,
-    )>,
+    source_folded_calls: Vec<crate::source_state::SourceCallCorrespondence<EdgeId>>,
     call_formations: Vec<terminal_psi::CallFormation>,
     blocks: IdTable<BlockId, Draft>,
     /// Coordinates of emitted operations in this in-progress machine. A call
@@ -931,6 +966,12 @@ struct Lowering<'a> {
     point: Option<ProgramPoint>,
     slots: Vec<Option<Bound>>,
     erased_applications: Vec<semantic_vocabulary::ScalarTerm>,
+    /// Captured erased value-index terms per structural root, so reassigning
+    /// a mutable runtime-indexed local checks against its original index.
+    place_value_indices: std::collections::HashMap<
+        (PlaceId, semantic_vocabulary::StructuralFieldId),
+        semantic_vocabulary::ScalarTerm,
+    >,
     /// The dispatch arms the open block lies in, outermost first: for a case
     /// arm the sum it selected on, the case, and the block parameter each
     /// scalar payload field arrived as.
@@ -941,7 +982,7 @@ struct Lowering<'a> {
         ValueId,
     )>,
     /// The declared type of each slot, as the body states it.
-    slot_types: &'a [ValueType],
+    slot_types: std::borrow::Cow<'a, [ValueType]>,
     slot_homes: &'a [Option<StructuralTypeId>],
     join_reads: Option<join_reads::JoinReads>,
     /// The `PublishedGuarantee` of each `ensures` clause, by position: the
@@ -1174,7 +1215,8 @@ impl<'a> Lowering<'a> {
                 | Statement::Evaluate {
                     expression: value, ..
                 } => Some(value.source),
-                Statement::PortWrite { source, .. }
+                Statement::RegisterAccess { source, .. }
+                | Statement::GlobalDescriptorTable { source, .. }
                 | Statement::AssemblyAdjacent { source, .. }
                 | Statement::Declare { source, .. }
                 | Statement::Store { source, .. }
@@ -1234,6 +1276,17 @@ impl<'a> Lowering<'a> {
     /// because `wiki/spec/language/state_contracts.md` requires it of every
     /// arrival: "Machine `requires` applies at every invocation, including
     /// terminal and recursive calls."
+    pub(super) fn member_signature(
+        &self,
+        member: MachineId,
+    ) -> Checked<std::borrow::Cow<'a, Signature>> {
+        let signature = self.signatures.get(member.into(), self.id)?;
+        Ok(match self.frame_types {
+            Some(frame_types) => frame_types.rebind_signature(self.id, member, signature),
+            None => std::borrow::Cow::Borrowed(signature),
+        })
+    }
+
     fn component(
         &mut self,
         id: MachineId,
@@ -1241,15 +1294,15 @@ impl<'a> Lowering<'a> {
         component: &[MachineId],
         formals: &Formals,
         separate_entry: bool,
-        forwarded_consts: &[(MachineId, usize)],
+        forwarded_consts: &crate::components::ForwardedConsts,
     ) -> Checked<()> {
         let entered_bindings = self.slots.clone();
         for member in component {
-            let signature = self.signatures.get((*member).into(), id)?;
+            let signature = self.member_signature(*member)?;
             let block = self.block(SourceOrigin::Unpositioned(Unpositioned::LoopHead));
             self.sources.heads.push((block, *member));
             self.slots = vec![None; signature.parameters.len()];
-            let parameters = self.parameter_formals(signature, Some(block))?;
+            let parameters = self.parameter_formals(&signature, Some(block))?;
             let scalars: Vec<_> = parameters.scalars.iter().map(|formal| formal.id).collect();
             let roots: Vec<_> = parameters
                 .records
@@ -1290,8 +1343,12 @@ impl<'a> Lowering<'a> {
             // An unchanged const still denotes the invocation's input. Its
             // nominal storage and every ordinary call in the loop use that
             // same SSA value. The head and its arrivals retain every formal.
-            for &(_, slot) in forwarded_consts {
-                self.slots[slot] = entered_bindings[slot];
+            for (&slot, &entry_slot) in forwarded_consts
+                .slots(*member)
+                .iter()
+                .zip(forwarded_consts.slots(id))
+            {
+                self.slots[slot] = entered_bindings[entry_slot];
             }
             self.heads.push(Head {
                 member: *member,
@@ -1306,7 +1363,7 @@ impl<'a> Lowering<'a> {
             // The actual invocation keeps its incoming permissions here.
             // Cyclic arrivals still enter the complete ordinary head graph.
             let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
-            self.slot_types = &body.slots;
+            self.slot_types = std::borrow::Cow::Borrowed(&body.slots);
             self.begin_ranking(id)?;
             self.body(id, body)?;
         } else {
@@ -1331,20 +1388,28 @@ impl<'a> Lowering<'a> {
                 Vec::new(),
                 SourceOrigin::Unpositioned(Unpositioned::MachineEntry),
                 None,
+                &[],
             )?;
         }
         for position in 0..self.heads.len() {
             let (member, block) = (self.heads[position].member, self.heads[position].block);
-            let body = terminal_check_tables::row(bodies, member, id, Construct::Machine)?;
+            let raw_body = terminal_check_tables::row(bodies, member, id, Construct::Machine)?;
+            let body = match self.frame_types {
+                Some(frame_types) => frame_types.rebind_body(id, member, raw_body),
+                None => std::borrow::Cow::Borrowed(raw_body),
+            };
             // Every head binds its own arguments. Branch facts from a prior
             // invocation cannot enter the next one without an invariant.
-            self.slot_types = &body.slots;
+            self.slot_types = match &body {
+                std::borrow::Cow::Borrowed(body) => std::borrow::Cow::Borrowed(&body.slots),
+                std::borrow::Cow::Owned(body) => std::borrow::Cow::Owned(body.slots.clone()),
+            };
             self.slots = self.heads[position].bindings.clone();
             self.slots.resize(body.slots.len(), None);
             self.path.clear();
             self.enter(block);
             self.begin_ranking(member)?;
-            self.body(member, body)?;
+            self.body(member, &body)?;
         }
         Ok(())
     }
@@ -1612,6 +1677,7 @@ impl<'a> Lowering<'a> {
             theorem_applications: self.theorem_applications,
             theorem_citations: self.theorem_citations,
             static_reach_applications: self.static_reach_applications,
+            forwarded_calls: self.forwarded_calls,
             packages: self.packages,
             source_constructions: self.source_constructions,
             source_folded_calls: self.source_folded_calls,

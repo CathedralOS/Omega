@@ -18,11 +18,12 @@ use artifact_lowering::{
 use artifacts::compile_timings::StageMeta;
 use diagnostics::Diagnostic;
 use native_artifact::FinishedNativeImage;
+use provider_admission::ExecutionEngine;
 use provider_realization::native_execution::PreparedNativeExecution;
 use published_object_verification::NativeStageReplay;
-use verified_optimization_input::RetainedTerminalArtifact;
-use verified_optimization_input::{
-    TerminalNativeRealizationProposal, ValidatedNativeProgramEntrySettlement,
+use target_bound_proposal::{
+    RetainedTerminalArtifact, TerminalNativeRealizationProposal,
+    ValidatedNativeProgramEntrySettlement,
 };
 
 pub(crate) fn compile(
@@ -34,7 +35,7 @@ pub(crate) fn compile(
         StageMeta::new("Native 01 execution", "BoundProgram", "PreparedExecution"),
         || inputs::prepare(retained, request),
     )?;
-    match produce(prepared, NativeProductionStop::Image, clock)? {
+    match produce(prepared, ExecutionEngine::Native, clock)? {
         Produced::Image(image, replay) => Ok((image, replay)),
         Produced::Runtime(..) => unreachable!("image production returned runtime admission"),
     }
@@ -45,11 +46,7 @@ pub(crate) fn admit_runtime(
     request: NativeCompileRequest<'_>,
 ) -> Result<native_artifact::AdmittedRuntimeProgram, Vec<Diagnostic>> {
     let prepared = inputs::prepare(&retained, request)?;
-    match produce(
-        prepared,
-        NativeProductionStop::RuntimeAdmission,
-        &Default::default(),
-    )? {
+    match produce(prepared, ExecutionEngine::Psi, &Default::default())? {
         Produced::Runtime(plan, components) => {
             native_artifact::AdmittedRuntimeProgram::finish(retained, plan, components)
                 .map_err(|reason| vec![Diagnostic::error(reason)])
@@ -58,23 +55,17 @@ pub(crate) fn admit_runtime(
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NativeProductionStop {
-    Image,
-    RuntimeAdmission,
-}
-
 enum Produced {
     Image(FinishedNativeImage, NativeStageReplay),
     Runtime(
-        runtime::NativeRuntimePlan<object_file::ForeignAdapterObject>,
+        runtime::NativeRuntimePlan<published_object::ForeignAdapterObject>,
         Vec<std::sync::Arc<native_artifact::NativeComponentProduct>>,
     ),
 }
 
 fn produce(
     prepared: PreparedNativeCompilation<'_>,
-    stop: NativeProductionStop,
+    engine: ExecutionEngine,
     clock: &observations::NativeTimings,
 ) -> Result<Produced, Vec<Diagnostic>> {
     let PreparedNativeCompilation {
@@ -87,11 +78,16 @@ fn produce(
     let artifact = retained.shared_artifact();
     let proposal = retained.native_realization_proposal();
     let optimizations = proposal.post_terminal_optimizations().selections();
-    let exports = image::components::bind(proposal, &execution, request.suppliers)?;
+    let exports = image::components::bind(
+        proposal,
+        artifact.semantic_module(),
+        &execution,
+        request.suppliers,
+    )?;
     // A contained program runs only on the interpreter, which takes no
     // components, and component emission compiles native code.
     let contained = retained.authorization().is_contained();
-    if stop == NativeProductionStop::Image && !contained {
+    if engine == ExecutionEngine::Native && !contained {
         request
             .policy_source
             .admit_native_emission(artifact, execution.scope().reach().machines())?;
@@ -110,6 +106,7 @@ fn produce(
         scalar_receipts: request.scalar_receipts,
         retain_stage_inputs: request.retain_native_stage_inputs,
         products: Vec::new(),
+        exclusion_receipts: Vec::new(),
         originals: Vec::new(),
     };
     let calls = image::components::emit(&mut components, proposal, &exports)?;
@@ -141,13 +138,19 @@ fn produce(
             .iter()
             .map(image::components::ComponentCall::settlement),
     );
-    let admission = prepared.admission_request(
+    let verified_component_exclusions: Vec<_> = calls
+        .iter()
+        .map(image::components::ComponentCall::verified_exclusion)
+        .collect();
+    let mut admission = prepared.admission_request(
         &native_settlements,
         &request.terminal_authority_policy,
         &request.terminal_authority_permission_policy,
         request.isolated_execution_grant,
         request.installation_assumptions,
     );
+    admission.verified_component_exclusions = &verified_component_exclusions;
+    admission.providers.engine = engine;
     let realization = clock.measure(
         StageMeta::new(
             "Native 02 admission",
@@ -156,7 +159,7 @@ fn produce(
         ),
         || admit_realization(artifact, input, proposal, &execution, &admission),
     )?;
-    if stop == NativeProductionStop::RuntimeAdmission {
+    if engine == ExecutionEngine::Psi {
         let provisions = realization.runtime_provisions.ok_or_else(|| {
             vec![Diagnostic::error(
                 "runtime admission requires a checked program entry",
@@ -255,10 +258,7 @@ fn admit_realization<'execution>(
                 providers
                     .settlements
                     .iter()
-                    .map(|settlement| runtime::TerminalRuntimeHostProvision {
-                        boundary: settlement.boundary,
-                        realization: settlement.realization.clone(),
-                    })
+                    .filter_map(runtime::TerminalRuntimeHostProvision::from_settlement)
                     .collect(),
                 execution,
                 runtime::NativeBindingRuntimeInputs {

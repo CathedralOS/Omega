@@ -23,7 +23,148 @@ pub fn const_array_argument_matches(
     actual: semantic_vocabulary::StructuralTypeId,
     expected: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
-    dependent_argument_matches(module, caller, callee, arguments, actual, expected, None)
+    dependent_argument_matches(
+        module, caller, callee, arguments, actual, expected, None, None,
+    )
+}
+
+/// Whether `from` reaches `to` through validated folded nominal tail calls in
+/// `machine`. Each step checks the jump's actual scalar arguments against the
+/// callee's nominal correspondence.
+pub(crate) fn folded_nominal_types_match(
+    module: &terminal_psi::TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    from: semantic_vocabulary::StructuralTypeId,
+    to: semantic_vocabulary::StructuralTypeId,
+) -> bool {
+    use terminal_psi::{CallSite, Terminator};
+
+    if from == to {
+        return true;
+    }
+    if nominal_calls.is_empty() {
+        return false;
+    }
+    let mut folded_edges = Vec::new();
+    for formation in &machine.call_formations {
+        let (CallSite::Edge(edge), Some(callee_id)) = (formation.site, formation.tail_callee)
+        else {
+            continue;
+        };
+        let Some(callee) = module.machine(callee_id) else {
+            continue;
+        };
+        let Some(arguments) = machine
+            .blocks
+            .iter()
+            .find_map(|block| match &block.terminator {
+                Terminator::Jump {
+                    edge: jump_edge,
+                    arguments,
+                    ..
+                } if *jump_edge == edge => Some(arguments.as_slice()),
+                _ => None,
+            })
+        else {
+            continue;
+        };
+        folded_edges.push((edge, callee, arguments));
+    }
+    if folded_edges.is_empty() {
+        return false;
+    }
+    let mut visited = std::collections::BTreeSet::from([from]);
+    let mut pending = vec![from];
+    while let Some(current) = pending.pop() {
+        for row in nominal_calls {
+            if row.caller != machine.id || row.actual != current {
+                continue;
+            }
+            let CallSite::Edge(edge) = row.site else {
+                continue;
+            };
+            let Some((_, callee, arguments)) = folded_edges
+                .iter()
+                .find(|(candidate, callee, _)| *candidate == edge && callee.id == row.callee)
+            else {
+                continue;
+            };
+            if !nominal_call_type_matches(module, machine, callee, arguments, row) {
+                continue;
+            }
+            if row.expected == to {
+                return true;
+            }
+            if visited.insert(row.expected) {
+                pending.push(row.expected);
+            }
+        }
+    }
+    false
+}
+
+/// Open nominal applications at tail calls whose bodies share one frame.
+/// Closed Psi has no such correspondence.
+#[derive(Clone, Copy)]
+pub struct NominalTailCalls<'a> {
+    pub module: &'a terminal_psi::TerminalModule,
+    pub caller: &'a terminal_psi::TerminalMachine,
+    pub rows: &'a [terminal_psi::generic_calls::NominalCallType],
+}
+
+impl NominalTailCalls<'_> {
+    pub(crate) fn argument_matches(
+        self,
+        terminator: &terminal_psi::Terminator,
+        actual: semantic_vocabulary::StructuralTypeId,
+        argument: &terminal_psi::StructuralArgument,
+        formal: &terminal_psi::StructuralParameterDeclaration,
+    ) -> bool {
+        use terminal_psi::generic_calls::CallTypePosition;
+        use terminal_psi::{CallSite, Terminator};
+        let Terminator::Jump {
+            edge,
+            arguments,
+            structural_arguments,
+            ..
+        } = terminator
+        else {
+            return false;
+        };
+        let position = formal.position;
+        let site = CallSite::Edge(*edge);
+        let key = (self.caller.id, site, CallTypePosition::Parameter(position));
+        let Ok(index) = self.rows.binary_search_by_key(&key, |row| row.key()) else {
+            return false;
+        };
+        let row = &self.rows[index];
+        let Some(callee) = self.module.machine(row.callee) else {
+            return false;
+        };
+        row.actual == actual
+            && row.expected == formal.structural_type
+            && argument.access == formal.access
+            && structural_arguments.get(position as usize) == Some(argument)
+            && callee
+                .structural_parameters
+                .get(position as usize)
+                .is_some_and(|declared| {
+                    declared.structural_type == formal.structural_type
+                        && declared.access == formal.access
+                        && declared.multiplicity == formal.multiplicity
+                        && declared.qualifications == formal.qualifications
+                        && declared.projected_qualifications == formal.projected_qualifications
+                        && declared.additional_input_qualifications
+                            == formal.additional_input_qualifications
+                })
+            && self
+                .caller
+                .call_formations
+                .iter()
+                .any(|formation| formation.site == site && formation.tail_callee == Some(callee.id))
+            && nominal_call_type_matches(self.module, self.caller, callee, arguments, row)
+    }
 }
 
 /// A checked source correspondence supplies nominal equality; the lowered
@@ -104,6 +245,13 @@ pub fn nominal_call_type_matches(
             return false;
         }
     }
+    let formal_access = match row.position {
+        terminal_psi::generic_calls::CallTypePosition::Parameter(position) => callee
+            .structural_parameters
+            .get(position as usize)
+            .map(|formal| formal.access),
+        terminal_psi::generic_calls::CallTypePosition::Result => None,
+    };
     dependent_argument_matches(
         module,
         caller,
@@ -112,7 +260,94 @@ pub fn nominal_call_type_matches(
         row.actual,
         row.expected,
         Some(&row.const_arguments),
+        formal_access,
     )
+}
+
+fn folded_parameter_extent_matches(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    owner: semantic_vocabulary::MachineId,
+    owner_value: semantic_vocabulary::ValueId,
+    actual_value: semantic_vocabulary::ValueId,
+) -> bool {
+    use terminal_psi::{CallSite, Terminator};
+
+    let Some(owner_machine) = module.machine(owner) else {
+        return false;
+    };
+    let Some(position) = owner_machine
+        .parameters
+        .iter()
+        .position(|formal| formal.id == owner_value)
+    else {
+        return false;
+    };
+    let mut head_target = None;
+    for formation in &caller.call_formations {
+        if formation.tail_callee != Some(owner) {
+            continue;
+        }
+        let CallSite::Edge(edge) = formation.site else {
+            return false;
+        };
+        let mut targets = caller
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.terminator {
+                Terminator::Jump {
+                    edge: jump_edge,
+                    target,
+                    ..
+                } if *jump_edge == edge => Some(*target),
+                _ => None,
+            });
+        let Some(target) = targets.next() else {
+            return false;
+        };
+        if targets.next().is_some() {
+            return false;
+        }
+        match head_target {
+            None => head_target = Some(target),
+            Some(existing) if existing != target => return false,
+            Some(_) => {}
+        }
+    }
+    let Some(target) = head_target else {
+        return false;
+    };
+    let Some(head) = caller.blocks.iter().find(|block| block.id == target) else {
+        return false;
+    };
+    if head.parameters.len() != owner_machine.parameters.len() {
+        return false;
+    }
+    let frame_param = &head.parameters[position];
+    if frame_param.scalar_type != owner_machine.parameters[position].scalar_type {
+        return false;
+    }
+    if frame_param.id == actual_value {
+        return true;
+    }
+    // `lower.rs` forwards invariant SCC const inputs as the frame owner's
+    // entry value. Accept `actual_value` only when every incoming jump to the
+    // folded member's head passes that exact value (or forwards the head's own
+    // parameter) at `position`.
+    let mut saw_actual = false;
+    for block in &caller.blocks {
+        for arguments in block.terminator.scalar_arguments_to(target) {
+            let Some(&passed) = arguments.get(position) else {
+                return false;
+            };
+            if passed == actual_value {
+                saw_actual = true;
+            } else if passed != frame_param.id {
+                return false;
+            }
+        }
+    }
+    saw_actual
 }
 
 fn dependent_argument_matches(
@@ -123,6 +358,7 @@ fn dependent_argument_matches(
     actual: semantic_vocabulary::StructuralTypeId,
     expected: semantic_vocabulary::StructuralTypeId,
     const_arguments: Option<&[terminal_psi::generic_calls::NominalConstArgument]>,
+    formal_access: Option<terminal_psi::StructuralAccess>,
 ) -> bool {
     use terminal_psi::{ArrayExtent, StructuralTypeShape};
     if arguments.len() != callee.parameters.len() {
@@ -214,7 +450,25 @@ fn dependent_argument_matches(
                         element: right,
                         access: ra,
                     },
-                ) if la == ra => Some((*left, *right)),
+                ) if la == ra
+                    || match formal_access {
+                        Some(terminal_psi::StructuralAccess::MutableBorrow) => {
+                            *la == Some(terminal_psi::StructuralAccess::MutableBorrow)
+                                && ra.is_none()
+                        }
+                        Some(terminal_psi::StructuralAccess::SharedBorrow) => {
+                            (matches!(
+                                la,
+                                None | Some(terminal_psi::StructuralAccess::MutableBorrow)
+                            ) && *ra == Some(terminal_psi::StructuralAccess::SharedBorrow))
+                                || (la.is_none()
+                                    && *ra == Some(terminal_psi::StructuralAccess::MutableBorrow))
+                        }
+                        _ => false,
+                    } =>
+                {
+                    Some((*left, *right))
+                }
                 _ => None,
             };
             if let Some(children) = children {
@@ -305,7 +559,15 @@ fn dependent_argument_matches(
             };
             match al {
                 ArrayExtent::Parameter { owner, value } => {
-                    *owner == caller.id && value == actual_value
+                    (*owner == caller.id && value == actual_value)
+                        || (const_arguments.is_some()
+                            && folded_parameter_extent_matches(
+                                module,
+                                caller,
+                                *owner,
+                                *value,
+                                *actual_value,
+                            ))
                 }
                 ArrayExtent::Literal(length) => {
                     crate::constant_runtime_index(caller, *actual_value) == Some(*length)

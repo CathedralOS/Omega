@@ -9,6 +9,7 @@ name = "native_artifact"
 
 [dependencies]
 build-providers = { path = "../../../../build/providers" }
+native-behavior-exclusions = { path = "../../../verification/behavior-exclusions" }
 native-execution-reach = { path = "../../../representations/target-bound-program/execution-reach" }
 terminal-authority-receipts = { path = "../../../verification/provider-admission/authority" }
 native-binding-admission = { path = "../../../verification/native-bindings" }
@@ -18,6 +19,9 @@ psi-target-layouts = { path = "../../../../psi/execution-inputs/target-layouts" 
 psi-scalar-applications = { path = "../../../../psi/execution-inputs/scalar-applications" }
 psi-provider-selections = { path = "../../../../psi/execution-inputs/providers" }
 psi-entry-memory = { path = "../../../../psi/execution-inputs/entry-memory" }
+program-entry-contracts = { path = "../../../representations/program-entry-contracts" }
+target-bound-program = { path = "../../../representations/target-bound-program" }
+target-bound-proposal = { path = "../../../representations/target-bound-program/proposal" }
 target-vocabulary = { path = "../../../representations/target-operations/target-vocabulary" }
 published-runtime-input = { path = "../../../verification/runtime-publication" }
 wire = { path = "../../../../../../foundation/wire" }
@@ -37,14 +41,14 @@ image-macho = { path = "../image-macho" }
 image-emission = { path = "../image-emission" }
 installation-conditions = { path = "../../../verification/installation-admission/conditions" }
 machine-code = { path = "../../../representations/machine-code" }
-object-file = { path = "../../14_placed-functions-to-objects" }
+native-object = { path = "../../../representations/object-file" }
+published-object = { path = "../../../representations/object-file/published" }
 optimization-core = { path = "../../../representations/optimization-records" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 terminal-psi = { path = "../../../../psi" }
 terminal-semantics = { path = "../../../../psi/semantics" }
 terminal-codec = { path = "../../../../psi/artifact/codec" }
 sha2 = "0.10.9"
-verified-optimization-input = { path = "../../../representations/abstract-operations/verified-optimization-input" }
 provider-admission = { path = "../../../verification/provider-admission" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
 

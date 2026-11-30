@@ -1,0 +1,753 @@
+//! First-floor exclusive lock-order summaries, cycle detection, and polynomial
+//! branching behavior on compiled Omega programs.
+
+use super::super::build_purpose::judge_build_published;
+use super::reject_deadlock;
+use crate::RouteVerdict;
+use terminal_semantics::synchronization::{
+    LockResource, ProgressFailure, check_concurrent_lock_order, check_interrupt_preemption,
+    lock_order_summary, lock_order_summary_masked,
+};
+
+const LOCK_PAIR: &str = r#"
+data Lock { word: AtomicU32; }
+
+machine acquire(lock: @Lock) {
+    let previous: u32 = lock.word.swap(1, ReceivePublish);
+    transition previous == 1 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+
+machine release(lock: @Lock) {
+    lock.word.store(0, Publish);
+}
+
+machine ab(first: @Lock, second: @Lock) {
+    acquire(first);
+    acquire(second);
+    release(second);
+    release(first);
+}
+
+machine ba(first: @Lock, second: @Lock) {
+    acquire(second);
+    acquire(first);
+    release(first);
+    release(second);
+}
+
+machine build_entry() {
+    let mutable a: Lock;
+    let mutable b: Lock;
+    ab(@a, @b);
+    ba(@a, @b);
+}
+"#;
+
+fn find_machine(
+    module: &terminal_psi::TerminalModule,
+    name: &str,
+) -> semantic_vocabulary::MachineId {
+    let matches_name = |text: &str| {
+        text == name
+            || text.ends_with(&format!("::{name}"))
+            || text.contains(&format!("::{name}\\)"))
+            || text.contains(&format!("::{name}<"))
+            || text.contains(&format!("::{name}("))
+    };
+    module
+        .machines
+        .iter()
+        .find(|m| {
+            m.declaration
+                .as_ref()
+                .and_then(|d| module.identities.text(d.callable))
+                .is_some_and(matches_name)
+        })
+        .map(|m| m.id)
+        .unwrap_or_else(|| {
+            let names: Vec<_> = module
+                .machines
+                .iter()
+                .map(|m| {
+                    (
+                        m.id,
+                        m.declaration
+                            .as_ref()
+                            .and_then(|d| module.identities.text(d.callable)),
+                    )
+                })
+                .collect();
+            panic!("machine `{name}` not found in module; available: {names:?}")
+        })
+}
+
+#[test]
+fn lock_order_summaries_compose_across_concurrent_participants_and_aliases() {
+    let RouteVerdict::Accepted(accepted) = judge_build_published(
+        LOCK_PAIR,
+        &[],
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap() else {
+        panic!("sequential private LOCK_PAIR should be accepted");
+    };
+    let publication = accepted.publish().unwrap();
+    let module = publication.artifact.semantic_module();
+
+    let ab_id = find_machine(module, "ab");
+    let ba_id = find_machine(module, "ba");
+
+    let ab_summary = lock_order_summary(module, ab_id, |_| None).expect("ab summary");
+    let ba_summary = lock_order_summary(module, ba_id, |_| None).expect("ba summary");
+
+    assert_eq!(ab_summary.constraints.len(), 1, "{ab_summary:?}");
+    assert_eq!(ab_summary.constraints[0].before.parameter, 0);
+    assert_eq!(ab_summary.constraints[0].after.parameter, 1);
+
+    assert_eq!(ba_summary.constraints.len(), 1, "{ba_summary:?}");
+    assert_eq!(ba_summary.constraints[0].before.parameter, 1);
+    assert_eq!(ba_summary.constraints[0].after.parameter, 0);
+
+    let first = Some(LockResource::local(0, Vec::new()));
+    let second = Some(LockResource::local(1, Vec::new()));
+
+    // Same lock order (both acquire first before second): acyclic.
+    assert_eq!(
+        check_concurrent_lock_order(&[
+            (&ab_summary, &[first.clone(), second.clone()]),
+            (&ba_summary, &[second.clone(), first.clone()]),
+        ]),
+        None
+    );
+
+    // Opposite lock order (ab takes first < second, ba takes second < first): cycle.
+    let cycle = check_concurrent_lock_order(&[
+        (&ab_summary, &[first.clone(), second.clone()]),
+        (&ba_summary, &[first.clone(), second]),
+    ])
+    .expect("expected AB-BA lock-order cycle");
+    assert_eq!(cycle.cause, ProgressFailure::LockOrderCycle);
+
+    // Aliased arguments (ab takes first < first): self-reacquisition deadlock.
+    let aliased = check_concurrent_lock_order(&[(&ab_summary, &[first.clone(), first])])
+        .expect("expected alias deadlock");
+    assert_eq!(aliased.cause, ProgressFailure::Deadlock);
+}
+
+#[test]
+fn polynomial_branching_detects_held_lock_reacquisition_without_path_explosion() {
+    // 16 sequential independent branches produce 2^16 = 65,536 paths.
+    // Union-join lock-order dataflow handles this in polynomial time.
+    let mut branches = String::new();
+    for i in 0..16 {
+        branches.push_str(&format!("    branch_{i}(bit, @aux);\n"));
+    }
+    let mut helpers = String::new();
+    for i in 0..16 {
+        helpers.push_str(&format!(
+            "machine branch_{i}(bit: bool, aux: @Lock) {{
+                transition bit {{
+                    true -> take_{i}(aux),
+                    false -> skip_{i}()
+                }}
+                machine take_{i}(aux: @Lock) {{ acquire(aux); release(aux); }}
+                machine skip_{i}() {{}}
+            }}\n"
+        ));
+    }
+    let source = format!(
+        r#"
+data Lock {{ word: AtomicU32; }}
+machine acquire(lock: @Lock) {{
+    let previous: u32 = lock.word.swap(1, ReceivePublish);
+    transition previous == 1 {{
+        true -> acquire(lock),
+        _ -> done()
+    }}
+    machine done() {{}}
+}}
+machine release(lock: @Lock) {{
+    lock.word.store(0, Publish);
+}}
+{helpers}
+machine build_entry(bit: bool) {{
+    let mutable primary: Lock;
+    let mutable aux: Lock;
+    acquire(@primary);
+{branches}    acquire(@primary);
+    release(@primary);
+}}
+"#
+    );
+    reject_deadlock(&source);
+}
+
+#[test]
+fn owned_guard_cleanup_releases_exact_lock_in_lock_order_summary() {
+    let source = r#"
+data Lock { word: AtomicU32; }
+data Guard<'s> dropped by unlock { lock: @'s Lock; }
+
+machine acquire(lock: @Lock) {
+    let previous: u32 = lock.word.swap(1, ReceivePublish);
+    transition previous == 1 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+
+machine unlock<'s>(guard: Guard<'s>) {
+    let { lock } = move guard;
+    lock.word.store(0, Publish);
+}
+
+machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> {
+    acquire(lock);
+    Guard { lock: lock }
+}
+
+machine nested<'s>(first: @'s Lock, second: @'s Lock) {
+    let outer: Guard<'s> = lock_guard(first);
+    let inner: Guard<'s> = lock_guard(second);
+    let retained: Guard<'s> = move outer;
+}
+
+machine sequential<'s>(first: @'s Lock, second: @'s Lock) {
+    let outer: Guard<'s> = lock_guard(first);
+    let inner: Guard<'s> = lock_guard(second);
+}
+
+machine build_entry() {
+    let mutable a: Lock;
+    let mutable b: Lock;
+    nested(@a, @b);
+    sequential(@a, @b);
+}
+"#;
+    let verdict =
+        judge_build_published(source, &[], terminal_codec::TerminalPublication::Portable).unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("valid guard program should be accepted: {verdict:?}");
+    };
+    let publication = accepted.publish().unwrap();
+    let module = publication.artifact.semantic_module();
+
+    let nested = lock_order_summary(module, find_machine(module, "nested"), |_| None)
+        .expect("nested summary");
+    assert_eq!(nested.constraints.len(), 1, "{nested:?}");
+    assert_eq!(nested.constraints[0].before.parameter, 0);
+    assert_eq!(nested.constraints[0].after.parameter, 1);
+
+    let sequential = lock_order_summary(module, find_machine(module, "sequential"), |_| None)
+        .expect("sequential summary");
+    assert!(
+        sequential.constraints.is_empty(),
+        "released guard must not constrain later lock: {sequential:?}"
+    );
+}
+
+#[test]
+fn concurrent_prepared_activations_reject_ab_ba_and_accept_consistent_lock_order() {
+    let template = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+use {omega}/language/core/never.omg;
+
+data Lock { word: AtomicU32; }
+data Pair { first: Lock; second: Lock; }
+data PairRef<'s> { pair: @'s Pair; }
+
+machine acquire(lock: @Lock) reaches none crashes none {
+    let previous: u32 = lock.word.swap(1, ReceivePublish);
+    transition previous == 1 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() reaches none crashes none {}
+}
+
+machine release(lock: @Lock) reaches none crashes none {
+    lock.word.store(0, Publish);
+}
+
+machine worker_ab<'s>(arg: PairRef<'s>) -> u8 reaches none crashes none {
+    acquire(@arg.pair.first);
+    acquire(@arg.pair.second);
+    release(@arg.pair.second);
+    release(@arg.pair.first);
+    0u8
+}
+
+machine worker_ba<'s>(arg: PairRef<'s>) -> u8 reaches none crashes none {
+    acquire(@arg.pair.second);
+    acquire(@arg.pair.first);
+    release(@arg.pair.first);
+    release(@arg.pair.second);
+    0u8
+}
+
+machine fail() -> |never|::Never reaches none crashes Trap { crash Trap; }
+
+machine run_pair<'s>(pair: @'s Pair, stack_a: @'s mutable [u8], stack_b: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let input_a: PairRef<'s> = PairRef { pair: pair };
+    let a_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ab, |task|::ActivationStorage::Fixed>(move input_a, stack_a) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let input_b: PairRef<'s> = PairRef { pair: pair };
+    let b_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, SECOND_WORKER, |task|::ActivationStorage::Fixed>(move input_b, stack_b) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, SECOND_WORKER>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    a_res +% b_res
+}
+
+machine build_entry() blocks crashes Abort crashes Trap {
+    let mutable pair: Pair;
+    let mutable stack_a: [u8; 65536];
+    let mutable stack_b: [u8; 65536];
+    let _: u8 = block run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64]);
+}
+"#;
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("activation.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("interrupt.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("reply.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+        core!("task.omg"),
+    ];
+
+    let consistent = template.replace("SECOND_WORKER", "worker_ab");
+    let verdict = judge_build_published(
+        &consistent,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Accepted(_)),
+        "consistent lock order across prepared activations must pass: {verdict:?}"
+    );
+
+    let inverted = template.replace("SECOND_WORKER", "worker_ba");
+    let verdict = judge_build_published(
+        &inverted,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    let RouteVerdict::Rejected { unproved, .. } = verdict else {
+        panic!("inverted AB-BA lock order across prepared activations must reject: {verdict:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|item| item.detail.contains("lock acquisition order forms a cycle")),
+        "expected lock-order cycle detail, got: {unproved:?}"
+    );
+}
+
+#[test]
+fn masked_interrupt_work_tracks_unmasked_locks_against_handler_preemption() {
+    let source = r#"
+use {omega}/language/core/assembly.omg;
+
+data Context { lock: AtomicU32; }
+
+machine acquire(ctx: @Context) {
+    let previous: u32 = ctx.lock.swap(1, ReceivePublish);
+    transition previous == 1 {
+        true -> acquire(ctx),
+        _ -> done()
+    }
+    machine done() {}
+}
+
+machine release(ctx: @Context) {
+    ctx.lock.store(0, Publish);
+}
+
+machine handler(ctx: @Context) {
+    acquire(ctx);
+    release(ctx);
+}
+
+machine work_stays_masked(ctx: @Context) {
+    acquire(ctx);
+    release(ctx);
+}
+
+machine work_unmasked_lock(ctx: @Context) reaches MachineControl + |assembly|::InterruptControl {
+    asm { sti; }
+    acquire(ctx);
+    release(ctx);
+}
+
+machine enable_helper() reaches MachineControl + |assembly|::InterruptControl {
+    asm { sti; }
+}
+
+machine work_unmasked_via_helper(ctx: @Context) reaches MachineControl + |assembly|::InterruptControl {
+    enable_helper();
+    acquire(ctx);
+    release(ctx);
+}
+
+machine work_masks_around_lock(ctx: @Context) reaches MachineControl + |assembly|::InterruptControl {
+    asm { sti; }
+    asm { cli; }
+    acquire(ctx);
+    release(ctx);
+    asm { sti; }
+}
+
+machine build_entry() reaches MachineControl + |assembly|::InterruptControl {
+    let mutable ctx: Context;
+    handler(@ctx);
+    work_stays_masked(@ctx);
+    work_unmasked_lock(@ctx);
+    work_unmasked_via_helper(@ctx);
+    work_masks_around_lock(@ctx);
+}
+"#;
+    let core = [(
+        "assembly.omg",
+        "",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../source/library/core/assembly.omg"
+        )),
+    )];
+    let verdict =
+        judge_build_published(source, &core, terminal_codec::TerminalPublication::Portable)
+            .unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("interrupt-mask test program should be accepted: {verdict:?}");
+    };
+    let publication = accepted.publish().unwrap();
+    let module = publication.artifact.semantic_module();
+
+    let handler = lock_order_summary_masked(module, find_machine(module, "handler"), |_| None)
+        .expect("handler summary");
+    let stays_masked =
+        lock_order_summary_masked(module, find_machine(module, "work_stays_masked"), |_| None)
+            .expect("stays_masked summary");
+    let unmasked =
+        lock_order_summary_masked(module, find_machine(module, "work_unmasked_lock"), |_| None)
+            .expect("unmasked summary");
+    let unmasked_helper = lock_order_summary_masked(
+        module,
+        find_machine(module, "work_unmasked_via_helper"),
+        |_| None,
+    )
+    .expect("unmasked_helper summary");
+    let masks_around = lock_order_summary_masked(
+        module,
+        find_machine(module, "work_masks_around_lock"),
+        |_| None,
+    )
+    .expect("masks_around summary");
+
+    assert_eq!(check_interrupt_preemption(&stays_masked, &[&handler]), None);
+    assert_eq!(check_interrupt_preemption(&masks_around, &[&handler]), None);
+    let failure = check_interrupt_preemption(&unmasked, &[&handler])
+        .expect("unmasked shared lock must reject preemption");
+    assert_eq!(failure.cause, ProgressFailure::Deadlock);
+    let helper_failure = check_interrupt_preemption(&unmasked_helper, &[&handler])
+        .expect("helper-enabled unmasked shared lock must reject preemption");
+    assert_eq!(helper_failure.cause, ProgressFailure::Deadlock);
+}
+
+#[test]
+fn helper_mapped_compare_exchange_outcome_detects_missing_release() {
+    let source = r#"
+use {omega}/language/core/layout.omg;
+
+data WaitCell { state: AtomicU32; }
+
+machine try_claim(cell: @WaitCell) -> u32 {
+    let attempt: |layout|::AtomicCompareExchangeOutcome<u32> =
+        cell.state.compare_exchange(0, 1, ReceivePublish, Receive);
+    transition attempt {
+        |layout|::AtomicCompareExchangeOutcome::Exchanged -> claimed(),
+        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> busy(observed)
+    }
+    machine claimed() -> u32 { 0 }
+    machine busy(observed: u32) -> u32 { observed }
+}
+
+machine acquire(cell: @WaitCell) {
+    let prior: u32 = try_claim(cell);
+    transition prior == 0 {
+        true -> done(),
+        _ -> acquire(cell)
+    }
+    machine done() {}
+}
+
+machine build_entry() {
+    let mutable cell: WaitCell;
+    acquire(@cell);
+    acquire(@cell);
+}
+"#;
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("foundation.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("run.omg"),
+    ];
+    let verdict =
+        judge_build_published(source, &core, terminal_codec::TerminalPublication::Portable)
+            .unwrap();
+    assert!(
+        !matches!(verdict, RouteVerdict::Accepted(_)),
+        "missing release with helper-mapped compare_exchange must be refused: {verdict:?}"
+    );
+}
+
+#[test]
+fn unmodeled_atomic_spin_loop_fails_closed_instead_of_silently_passing() {
+    // An atomic spin loop whose retry condition uses an unmodeled arithmetic
+    // transformation (mul + add) must fail closed when progress cannot be proved.
+    let source = r#"
+data Flag { held: AtomicU32; }
+
+machine spin_opaque(flag: @Flag) {
+    let observed: u32 = flag.held.load(Receive);
+    let transformed: u32 = (observed * 3u32) + 7u32;
+    transition transformed == 10u32 {
+        true -> spin_opaque(flag),
+        _ -> done()
+    }
+    machine done() {}
+}
+
+machine build_entry() {
+    let mutable flag: Flag;
+    flag.held.store(1, Publish);
+    spin_opaque(@flag);
+}
+"#;
+    let verdict =
+        judge_build_published(source, &[], terminal_codec::TerminalPublication::Portable).unwrap();
+    assert!(
+        !matches!(verdict, RouteVerdict::Accepted(_)),
+        "unmodeled atomic spin loop must fail closed: {verdict:?}"
+    );
+}
+
+#[test]
+fn concurrent_prepared_activations_enforce_protocol_composition_for_completion_promises() {
+    let template = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Signal { ready: AtomicU32; }
+data Pair { a: Signal; b: Signal; }
+data PairRef<'s> { pair: @'s Pair; }
+
+machine await_signal(sig: @Signal) {
+    transition sig.ready.load(Receive) == 0u32 {
+        true -> await_signal(sig),
+        _ -> done()
+    }
+    machine done() {}
+}
+
+machine publish_signal(sig: @Signal) {
+    sig.ready.store(1, Publish);
+}
+
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine wait_b_then_pub_a<'s>(input: PairRef<'s>) -> u8 {
+    await_signal(@input.pair.b);
+    publish_signal(@input.pair.a);
+    1
+}
+
+machine pub_a_then_wait_b<'s>(input: PairRef<'s>) -> u8 {
+    publish_signal(@input.pair.a);
+    await_signal(@input.pair.b);
+    1
+}
+
+machine wait_a_then_pub_b<'s>(input: PairRef<'s>) -> u8 {
+    await_signal(@input.pair.a);
+    publish_signal(@input.pair.b);
+    2
+}
+
+machine run_pair<'s>(pair: @'s Pair, stack_a: @'s mutable [u8], stack_b: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let input_a: PairRef<'s> = PairRef { pair: pair };
+    let a_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, FIRST_WORKER, |task|::ActivationStorage::Fixed>(move input_a, stack_a) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, FIRST_WORKER>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let input_b: PairRef<'s> = PairRef { pair: pair };
+    let b_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, wait_a_then_pub_b, |task|::ActivationStorage::Fixed>(move input_b, stack_b) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, wait_a_then_pub_b>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    a_res +% b_res
+}
+
+machine build_entry() blocks crashes Abort crashes Trap {
+    let mutable pair: Pair;
+    pair.a.ready.store(0, Publish);
+    pair.b.ready.store(INITIAL_B, Publish);
+    let mutable stack_a: [u8; 65536];
+    let mutable stack_b: [u8; 65536];
+    let _: u8 = block run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64]);
+}
+"#;
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("activation.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("foundation.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("run.omg"),
+        core!("task.omg"),
+    ];
+
+    // 1. Mutual circular completion promises (W1 waits b then publishes a; W2 waits a then publishes b; both 0) -> REJECTED.
+    let mutual = template
+        .replace("INITIAL_B", "0")
+        .replace("FIRST_WORKER", "wait_b_then_pub_a");
+    let verdict = judge_build_published(
+        &mutual,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "mutually dependent completion promises across prepared activations must reject with unproved progress: {verdict:?}"
+    );
+
+    // 2. Cyclic request/reply (W1 publishes a then waits b; W2 waits a then publishes b; both 0) -> ACCEPTED.
+    let request_reply = template
+        .replace("INITIAL_B", "0")
+        .replace("FIRST_WORKER", "pub_a_then_wait_b");
+    let verdict = judge_build_published(
+        &request_reply,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Accepted(_)),
+        "cyclic request/reply protocol across prepared activations must pass: {verdict:?}"
+    );
+
+    // 3. Pre-initialized signal (b initialized to 1 before preparing W1 and W2) -> ACCEPTED.
+    let pre_init = template
+        .replace("INITIAL_B", "1")
+        .replace("FIRST_WORKER", "wait_b_then_pub_a");
+    let verdict = judge_build_published(
+        &pre_init,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Accepted(_)),
+        "pre-initialized signal enabling W1 must pass: {verdict:?}"
+    );
+}

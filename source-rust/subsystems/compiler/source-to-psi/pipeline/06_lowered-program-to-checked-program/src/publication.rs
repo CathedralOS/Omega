@@ -15,19 +15,21 @@ use std::sync::Arc;
 use terminal_check_tables::UnprovedCause;
 use terminal_check_tables::compilation::CompilationForPublication;
 
-/// Judge the whole lowered compilation under the default proof-work policy.
-pub fn judge_publication<Input: CompilationForPublication>(
-    input: Input,
-    selections: ::optimization::PsiOptimizationSelections,
-) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), Vec<Diagnostic>> {
-    judge_publication_with_policy(input, selections, crate::ProofWorkPolicy::default())
-}
-
-/// Judge the whole lowered compilation under the root Build's proof-work policy.
+/// Judge the whole lowered compilation under `policy`.
 /// An accepted compilation returns the source of `input` beside the checked root
 /// program, and the advisories of every accepted part for whoever reports the
 /// compilation.
-pub fn judge_publication_with_policy<Input: CompilationForPublication>(
+///
+/// Outside `test-support`, `judge_publication` is Stage 06's only checking entry:
+///
+/// ```compile_fail,E0603
+/// use lowered_program_to_checked_program::discharge;
+/// ```
+///
+/// ```compile_fail,E0432
+/// use lowered_program_to_checked_program::judge_compilation_with_policy;
+/// ```
+pub fn judge_publication<Input: CompilationForPublication>(
     input: Input,
     selections: ::optimization::PsiOptimizationSelections,
     policy: crate::ProofWorkPolicy,

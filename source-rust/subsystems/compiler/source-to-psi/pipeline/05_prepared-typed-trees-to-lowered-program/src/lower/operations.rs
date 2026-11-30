@@ -386,6 +386,7 @@ impl Lowering<'_> {
                     carrier,
                     qualification,
                     &[],
+                    &[],
                     None,
                     expression.source,
                 )?
@@ -461,6 +462,203 @@ impl Lowering<'_> {
                     .map(Reached::Value)
                 }
             },
+            ExpressionKind::RegisterAccess {
+                operation,
+                inputs,
+                service,
+                ..
+            } => {
+                use language_core::inline_assembly::AsmRegisterOperation;
+                let mut lowered = Vec::with_capacity(inputs.len());
+                for input in inputs {
+                    lowered.push(continuing!(self.scalar(input)));
+                }
+                let event = match (*operation, lowered.as_slice()) {
+                    (AsmRegisterOperation::SystemRead(register), []) => {
+                        terminal_psi::RegisterAccessEvent::Read { register }
+                    }
+                    (AsmRegisterOperation::PortRead, [port]) => {
+                        terminal_psi::RegisterAccessEvent::PortRead { port: *port }
+                    }
+                    (AsmRegisterOperation::ModelSpecificRead, [index]) => {
+                        terminal_psi::RegisterAccessEvent::ModelSpecificRead { index: *index }
+                    }
+                    _ => {
+                        return Err(self.internal(
+                            "expression register access disagrees with its catalog inputs",
+                        ));
+                    }
+                };
+                let id = self.operation_identity(source);
+                self.emit(
+                    id,
+                    result,
+                    OperationKind::RegisterAccess {
+                        service: *service,
+                        event,
+                    },
+                )
+                .map(Reached::Value)
+            }
+            ExpressionKind::DescriptorControl(operation) => {
+                use crate::body::DescriptorControlOperation;
+                match operation {
+                    DescriptorControlOperation::ReadTaskRegister { service, .. } => {
+                        let id = self.operation_identity(source);
+                        self.emit(
+                            id,
+                            result,
+                            OperationKind::ReadTaskRegister { service: *service },
+                        )
+                        .map(Reached::Value)
+                    }
+                    DescriptorControlOperation::ReadSegmentSelector {
+                        register, service, ..
+                    } => {
+                        let id = self.operation_identity(source);
+                        self.emit(
+                            id,
+                            result,
+                            OperationKind::ReadSegmentSelector {
+                                service: *service,
+                                register: *register,
+                            },
+                        )
+                        .map(Reached::Value)
+                    }
+                    DescriptorControlOperation::ReloadSegmentDescriptors {
+                        kind,
+                        entries,
+                        gdt,
+                        selector,
+                        scratch,
+                        service,
+                        ..
+                    } => {
+                        let gdt_lent = continuing!(self.lend(
+                            gdt,
+                            language_core::ReferenceAccess::Mutable,
+                            true
+                        ));
+                        let selector = continuing!(self.scalar(selector));
+                        let scratch_lent = continuing!(self.lend(
+                            scratch,
+                            language_core::ReferenceAccess::Mutable,
+                            false
+                        ));
+                        let gdt_place = gdt_lent.place;
+                        let scratch_place = scratch_lent.place;
+                        let mut temporaries = Vec::new();
+                        if let Some(temp) = gdt_lent.temporary {
+                            temporaries.push(temp);
+                        }
+                        if let Some(temp) = scratch_lent.temporary {
+                            temporaries.push(temp);
+                        }
+                        let id = self.operation_identity(source);
+                        let site = terminal_check_tables::obligations::ExecutionSite::Operation(id);
+                        let arguments = self.structural_arguments(
+                            vec![gdt_lent.argument, scratch_lent.argument],
+                            site,
+                            source,
+                        )?;
+                        let [gdt_arg, scratch_arg] = arguments.try_into().map_err(|_| {
+                            self.internal(
+                                "segment reload requires GDT and scratch structural arguments",
+                            )
+                        })?;
+                        let value = self.emit(
+                            id,
+                            result,
+                            OperationKind::ReloadSegmentDescriptors {
+                                service: *service,
+                                entries: *entries,
+                                kind: *kind,
+                                gdt: gdt_arg,
+                                selector,
+                                scratch: scratch_arg,
+                            },
+                        )?;
+                        self.unknown_contents(gdt_place, id)?;
+                        self.unknown_contents(scratch_place, id)?;
+                        if !temporaries.is_empty() {
+                            self.retire_homes(&temporaries, source)?;
+                        }
+                        Ok(Reached::Value(value))
+                    }
+                    DescriptorControlOperation::ActivateTaskRegister {
+                        entries,
+                        gdt,
+                        task_state,
+                        task_state_access,
+                        selector,
+                        scratch,
+                        service,
+                        ..
+                    } => {
+                        let gdt_lent = continuing!(self.lend(
+                            gdt,
+                            language_core::ReferenceAccess::Mutable,
+                            true
+                        ));
+                        let task_state_lent =
+                            continuing!(self.lend(task_state, *task_state_access, true));
+                        let selector = continuing!(self.scalar(selector));
+                        let scratch_lent = continuing!(self.lend(
+                            scratch,
+                            language_core::ReferenceAccess::Mutable,
+                            false
+                        ));
+                        let gdt_place = gdt_lent.place;
+                        let scratch_place = scratch_lent.place;
+                        let mut temporaries = Vec::new();
+                        if let Some(temp) = gdt_lent.temporary {
+                            temporaries.push(temp);
+                        }
+                        if let Some(temp) = task_state_lent.temporary {
+                            temporaries.push(temp);
+                        }
+                        if let Some(temp) = scratch_lent.temporary {
+                            temporaries.push(temp);
+                        }
+                        let id = self.operation_identity(source);
+                        let site = terminal_check_tables::obligations::ExecutionSite::Operation(id);
+                        let arguments = self.structural_arguments(
+                            vec![
+                                gdt_lent.argument,
+                                task_state_lent.argument,
+                                scratch_lent.argument,
+                            ],
+                            site,
+                            source,
+                        )?;
+                        let [gdt_arg, task_state_arg, scratch_arg] =
+                            arguments.try_into().map_err(|_| {
+                                self.internal(
+                                    "task activation requires GDT, task-state and scratch structural arguments",
+                                )
+                            })?;
+                        let value = self.emit(
+                            id,
+                            result,
+                            OperationKind::ActivateTaskRegister {
+                                service: *service,
+                                entries: *entries,
+                                gdt: gdt_arg,
+                                task_state: task_state_arg,
+                                selector,
+                                scratch: scratch_arg,
+                            },
+                        )?;
+                        self.unknown_contents(gdt_place, id)?;
+                        self.unknown_contents(scratch_place, id)?;
+                        if !temporaries.is_empty() {
+                            self.retire_homes(&temporaries, source)?;
+                        }
+                        Ok(Reached::Value(value))
+                    }
+                }
+            }
             ExpressionKind::Zero => {
                 let scalar = self.result_type(expression)?;
                 self.zero(scalar, source)
@@ -694,14 +892,19 @@ impl Lowering<'_> {
                         .ok_or_else(|| self.internal("a cast has no result type"))?
                         .qualification(),
                     &[],
+                    &[],
                     None,
                     source,
                 )
                 .map(|value| Reached::Value(Value::Scalar(value)))
             }
+            ExpressionKind::RequireValueIndices { .. } => {
+                Err(self.internal("a value-index check has a scalar type"))
+            }
             ExpressionKind::Establish {
                 operand,
                 clauses,
+                const_values,
                 stated,
             } => {
                 let scalar_type = self.result_type(operand)?;
@@ -714,6 +917,7 @@ impl Lowering<'_> {
                         .ok_or_else(|| self.internal("a cast has no result type"))?
                         .qualification(),
                     clauses,
+                    const_values,
                     Some(stated),
                     source,
                 )
@@ -766,6 +970,7 @@ impl Lowering<'_> {
                 required_contract,
                 static_reach_binding,
                 static_reach_arguments,
+                forwarded_binders,
                 proof_arguments,
                 arguments,
                 designated,
@@ -779,6 +984,7 @@ impl Lowering<'_> {
                     source,
                     *static_reach_binding,
                     static_reach_arguments,
+                    forwarded_binders,
                     proof_arguments,
                 ),
                 expression.call_context.unwrap_or_default(),

@@ -292,6 +292,7 @@ impl Program<'_> {
                     kind: ExpressionKind::Establish {
                         operand: Box::new(operand),
                         clauses: vec![semantic_vocabulary::Proposition::DeclarationIdentity(clause)],
+                        const_values: Vec::new(),
                         stated: terminal_check_tables::program::EstablishedCondition::ExactRepresentation(
                             format!(
                                 "the float value is exactly representable in {}",
@@ -335,6 +336,7 @@ impl Program<'_> {
                         source: source_term,
                         target: to,
                     }],
+                    const_values: Vec::new(),
                     stated:
                         terminal_check_tables::program::EstablishedCondition::ExactRepresentation(
                             format!("the float value is exactly representable in {carrier}"),
@@ -375,6 +377,7 @@ impl Program<'_> {
                         source: source_term,
                         target: to,
                     }],
+                    const_values: Vec::new(),
                     stated:
                         terminal_check_tables::program::EstablishedCondition::ExactRepresentation(
                             format!(
@@ -486,6 +489,7 @@ impl Program<'_> {
                 required_contract: None,
                 static_reach_binding: None,
                 static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
                 proof_arguments: Vec::new(),
                 arguments: vec![operand],
                 designated: None,
@@ -791,10 +795,13 @@ impl Program<'_> {
             policy: None,
             domains: added,
         };
-        let (clauses, stated) = match result {
-            _ if !predicates => (Vec::new(), String::new()),
+        let (clauses, stated, const_values) = match result {
+            _ if !predicates => (Vec::new(), String::new(), Vec::new()),
             ValueType::Scalar(carrier, _) => self.cast_predicates(id, qualification, carrier)?,
-            ValueType::Record(..) => self.record_cast_predicates(id, qualification, result)?,
+            ValueType::Record(..) => {
+                let (clauses, stated) = self.record_cast_predicates(id, qualification, result)?;
+                (clauses, stated, Vec::new())
+            }
             ValueType::Rigid(_) => {
                 return Err(refuse_at(
                     id,
@@ -810,6 +817,7 @@ impl Program<'_> {
                 kind: ExpressionKind::Establish {
                     operand: Box::new(operand),
                     clauses,
+                    const_values,
                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
                         stated,
                     ),

@@ -19,7 +19,9 @@ pub(in crate::encoding) fn public_api(
     encoder.field("conformances", |encoder| {
         encoder.sequence(&api.conformances, declarations::conformance_shape)
     })?;
-    encoder.sequence_field("domains", &api.domains, declarations::domain_shape)?;
+    encoder.sequence_field("domains", &api.domains, |encoder, domain| {
+        declarations::domain_shape(encoder, domain, baseline_schema)
+    })?;
     encoder.field("propositions", |encoder| {
         encoder.sequence(&api.propositions, encode_proposition_shape)
     })?;

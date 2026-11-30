@@ -13,15 +13,15 @@ pub(crate) fn prepare(
     cast_destinations: &[crate::source_state::types::TypeReferenceHandle],
 ) -> Result<(), diagnostics::Diagnostic> {
     let cohort = crate::lowerer::TypingCohort::for_expression_meanings(frontier, type_frontier);
-    let owners = crate::expressions::operand_owners::CohortOperandOwners::full(program);
-    prepare_in_cohort(source, program, &cohort, &owners, cast_destinations)
+    let mut owners = crate::expressions::operand_owners::CohortOperandOwners::full(program);
+    prepare_in_cohort(source, program, &cohort, &mut owners, cast_destinations)
 }
 
 pub(crate) fn prepare_in_cohort(
     source: &crate::source_resolved::SymbolResolvedTrees,
     program: &mut TypedTrees,
     cohort: &crate::lowerer::TypingCohort<'_>,
-    owners: &crate::expressions::operand_owners::CohortOperandOwners,
+    owners: &mut crate::expressions::operand_owners::CohortOperandOwners,
     cast_destinations: &[crate::source_state::types::TypeReferenceHandle],
 ) -> Result<(), diagnostics::Diagnostic> {
     enum Meaning {
@@ -41,7 +41,10 @@ pub(crate) fn prepare_in_cohort(
     let mut range_sites = Vec::new();
     let mut member_sites = Vec::new();
     for (handle, node) in program.expression_table.iter_expressions_from(frontier + 1) {
-        if crate::expressions::operator_calls::forms(program, handle)[0].is_some() {
+        if matches!(node, crate::source_state::expression::ExpressionNode::Binary(binary)
+            if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact)
+            || crate::expressions::operator_calls::forms(program, handle)[0].is_some()
+        {
             operator_sites.push(handle);
         }
         match node {
@@ -135,6 +138,7 @@ pub(crate) fn prepare_in_cohort(
     if sites.is_empty() && type_values.is_empty() && !has_memberships {
         return Ok(());
     }
+    owners.ensure(program, cohort);
     // Typing allocates operands before their consumers. A simultaneous cast
     // run is one operation, positioned at its first entry, just as before.
     // Complete a local after its initializer and before names that read it;
@@ -185,17 +189,34 @@ pub(crate) fn prepare_in_cohort(
         )?;
     }
     let mut types = crate::types::typing_queries::DeclaredExpressionTypes::default();
+    let mut range_mutated = Vec::new();
     for (handle, meaning) in sites {
         match meaning {
             Meaning::Cast(position) => {
-                casts.account(position, source, program, owners, cast_destinations)?
+                casts.account(position, source, program, owners, cast_destinations)?;
+                for cast_handle in casts.run_handles(position) {
+                    owners.propagate_expression(program, cast_handle);
+                }
+                owners.sync_applications(program);
             }
             Meaning::Member(member) => {
                 prepare_member(program, owners, &mut types, handle, &member)?;
             }
-            Meaning::Operator => crate::expressions::operator_calls::prepare_site(
-                program, owners, &mut types, handle,
-            )?,
+            Meaning::Operator => {
+                crate::expressions::operator_calls::prepare_site(
+                    program, owners, &mut types, handle,
+                )?;
+                if matches!(
+                    program.expression_table.expression(handle),
+                    crate::source_state::expression::ExpressionNode::Call(_)
+                ) || program
+                    .expression_table
+                    .constructed_value_type_reference(handle)
+                    .is_valid()
+                {
+                    owners.propagate_expression(program, handle);
+                }
+            }
             // A range a declared `[..]` selected is already its call.
             Meaning::Range
                 if !matches!(
@@ -203,9 +224,15 @@ pub(crate) fn prepare_in_cohort(
                     crate::source_state::expression::ExpressionNode::Indexed(_)
                 ) => {}
             Meaning::Range => {
+                range_mutated.clear();
                 crate::declarations::constructor_applications::retain_indexed_operand_type(
-                    program, owners, &mut types, handle,
+                    program,
+                    owners,
+                    &mut types,
+                    handle,
+                    &mut range_mutated,
                 )?;
+                owners.propagate_expressions(program, range_mutated.drain(..));
             }
             Meaning::Local(statement, owner) => {
                 // A cast or selected operator can acquire its result only here.
@@ -218,6 +245,7 @@ pub(crate) fn prepare_in_cohort(
                         unreachable!("prepared local statement retains its kind")
                     };
                     local.type_reference = reference;
+                    owners.propagate_type_under(program, owner, reference);
                 }
             }
         }
@@ -225,15 +253,22 @@ pub(crate) fn prepare_in_cohort(
     // Evaluation runs these expressions later. Give it the type selection
     // already known at this source occurrence.
     for expression in type_values {
-        let mut carriers = owners
-            .expression_owners(expression)
-            .map(|owner| types.get(program, owner, expression));
-        if let Some(Some(carrier)) = carriers.next()
-            && carriers.all(|other| other == Some(carrier))
-        {
+        let agreed = {
+            let mut carriers = owners
+                .expression_owners(expression)
+                .map(|owner| types.get(program, owner, expression));
+            match carriers.next() {
+                Some(Some(carrier)) if carriers.all(|other| other == Some(carrier)) => {
+                    Some(carrier)
+                }
+                _ => None,
+            }
+        };
+        if let Some(carrier) = agreed {
             program
                 .expression_table
                 .set_constructed_value_type_reference(expression, carrier);
+            owners.propagate_expression(program, expression);
         }
     }
     if has_memberships {

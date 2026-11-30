@@ -1,9 +1,8 @@
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::TerminalDynamicReferenceOrigin;
 use terminal_psi::{
-    BoundaryMachineResult, ReferenceOriginProjection, StructuralAccess,
-    StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape,
-    TerminalDynamicSlot,
+    BoundaryMachineResult, ReferenceOriginProjection, StructuralAccess, StructuralPathSegment,
+    StructuralTypeDeclaration, StructuralTypeShape, TerminalDynamicSlot,
 };
 
 pub fn validate_dynamic_reference_regions<'types>(
@@ -50,9 +49,8 @@ pub fn validate_dynamic_reference_regions<'types>(
                     .cloned()
                     .map(ReferenceOriginProjection::Exact)
                     .collect::<Vec<_>>();
-                let endpoint =
-                    super::reference_origin_type(types.clone(), carrier_type, &path)
-                        .ok_or("dynamic invocation origin has no typed provider storage")?;
+                let endpoint = super::reference_origin_type(types.clone(), carrier_type, &path)
+                    .ok_or("dynamic invocation origin has no typed provider storage")?;
                 if let super::BorrowedResultLeafKind::Reference(referent) = leaf.kind
                     && referent != endpoint
                 {
@@ -95,29 +93,22 @@ pub(crate) fn validate_input_region<'types>(
     }
     let mut borrowed = access != StructuralAccess::Owned;
     for (position, segment) in path.iter().enumerate() {
-        let field_view =
-            crate::runtime_structural_field(types.clone(), root, &path[..=position])
-                .and_then(|field| field.field_type.byte_sequence_carrier());
+        let field_view = crate::runtime_structural_field(types.clone(), root, &path[..=position])
+            .and_then(|field| field.field_type.byte_sequence_carrier());
         let view_access = match field_view {
             Some(
                 terminal_psi::ByteSequenceCarrier::BorrowedView { access }
                 | terminal_psi::ByteSequenceCarrier::BoundedView { access, .. },
             ) => Some(access.ok_or("stored byte view has no declared access")?),
-            _ => {
-                crate::runtime_structural_path_tip(types.clone(), root, &path[..=position])
-                    .and_then(|row| match row.shape {
-                        StructuralTypeShape::ElementView { .. } => {
-                            Some(StructuralAccess::SharedBorrow)
-                        }
-                        StructuralTypeShape::ByteSequence(
-                            terminal_psi::ByteSequenceCarrier::BorrowedView { access }
-                            | terminal_psi::ByteSequenceCarrier::BoundedView {
-                                access, ..
-                            },
-                        ) => Some(access.unwrap_or(StructuralAccess::SharedBorrow)),
-                        _ => None,
-                    })
-            }
+            _ => crate::runtime_structural_path_tip(types.clone(), root, &path[..=position])
+                .and_then(|row| match row.shape {
+                    StructuralTypeShape::ElementView { .. } => Some(StructuralAccess::SharedBorrow),
+                    StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { access }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView { access, .. },
+                    ) => Some(access.unwrap_or(StructuralAccess::SharedBorrow)),
+                    _ => None,
+                }),
         };
         if let Some(view_access) = view_access {
             if !required.admits_referent(view_access) {
@@ -130,17 +121,12 @@ pub(crate) fn validate_input_region<'types>(
             | StructuralPathSegment::Case(_)
             | StructuralPathSegment::FixedIndex(_) => {}
             StructuralPathSegment::Referent => {
-                let prefix = crate::runtime_structural_path_tip(
-                    types.clone(),
-                    root,
-                    &path[..position],
-                )
-                .ok_or("dynamic input region crossing has no typed carrier")?;
+                let prefix =
+                    crate::runtime_structural_path_tip(types.clone(), root, &path[..position])
+                        .ok_or("dynamic input region crossing has no typed carrier")?;
                 if let StructuralTypeShape::Reference { access, .. } = prefix.shape {
                     if !required.admits_referent(access) {
-                        return Err(
-                            "dynamic reference region exceeds stored reference access",
-                        );
+                        return Err("dynamic reference region exceeds stored reference access");
                     }
                     borrowed = true;
                 } else if position + 1 != path.len() {
@@ -227,7 +213,11 @@ impl ReferenceInventory {
         .filter(|input| input.access == StructuralAccess::SharedBorrow)
         .is_some_and(|input| {
             crate::descriptor_results::descriptor_contents_query(
-                types, source, input.structural_type, path, None,
+                types,
+                source,
+                input.structural_type,
+                path,
+                None,
             )
             .and_then(|query| query.inline_steps(types, input.structural_type))
             .is_some_and(|steps| steps.into_iter().all(|inline| inline))
@@ -256,7 +246,7 @@ fn collect_reference_inventory<'types>(
             continue;
         }
         let declaration = types.clone().find(|row| row.id == current)?;
-        if matches!(declaration.shape, StructuralTypeShape::TypeParameter)
+        if declaration.shape.carries_hidden_contents()
             || (shared_input
                 && matches!(declaration.shape, StructuralTypeShape::FixedArray { length, .. }
                     if length.literal().is_none()))
@@ -287,15 +277,11 @@ fn collect_reference_inventory<'types>(
             }
             terminal_psi::StructuralTypeShape::Sum { cases } => cases
                 .iter()
-                .flat_map(|case| {
-                    case.fields.iter().map(move |field| (Some(case.id), field))
-                })
+                .flat_map(|case| case.fields.iter().map(move |field| (Some(case.id), field)))
                 .collect(),
             terminal_psi::StructuralTypeShape::Mixed { fields, cases } => cases
                 .iter()
-                .flat_map(|case| {
-                    case.fields.iter().map(move |field| (Some(case.id), field))
-                })
+                .flat_map(|case| case.fields.iter().map(move |field| (Some(case.id), field)))
                 .chain(fields.iter().map(|field| (None, field)))
                 .collect(),
             terminal_psi::StructuralTypeShape::FixedArray {

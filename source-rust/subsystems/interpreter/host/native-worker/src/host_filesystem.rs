@@ -32,6 +32,10 @@ use platform_custody::directory_mappings::DirectoryMappings;
 use std::{ffi::CStr, io};
 #[cfg(target_os = "linux")]
 mod mapped;
+#[cfg(windows)]
+mod windows_mapped;
+#[cfg(windows)]
+pub use windows_mapped::WindowsFilesystem;
 
 /// The kernel's "relative to the working directory" directory operand.
 pub const LINUX_AT_FDCWD: i32 = -100;
@@ -169,57 +173,57 @@ impl LinuxFilesystem {
         operands: &mut [KernelOperand<'_>],
         result: KernelResult,
     ) -> io::Result<i64> {
-            use std::os::fd::FromRawFd;
-            let mut arguments: Vec<libc::c_long> = Vec::with_capacity(6);
-            for operand in operands.iter_mut() {
-                match operand {
-                    KernelOperand::Directory(directory) => {
-                        arguments.push(libc::c_long::from(self.directory(*directory)?));
-                    }
-                    KernelOperand::Descriptor(descriptor) => {
-                        arguments.push(libc::c_long::from(self.descriptor(*descriptor)?));
-                    }
-                    KernelOperand::Value(value) => arguments.push(*value as libc::c_long),
-                    KernelOperand::Path(path) => arguments.push(path.as_ptr() as libc::c_long),
-                    KernelOperand::Input(bytes) => arguments.push(bytes.as_ptr() as libc::c_long),
-                    KernelOperand::Output(bytes) => {
-                        arguments.push(bytes.as_mut_ptr() as libc::c_long);
-                    }
-                    KernelOperand::InputView(bytes) => {
-                        arguments.push(bytes.as_ptr() as libc::c_long);
-                        arguments.push(bytes.len() as libc::c_long);
-                    }
-                    KernelOperand::OutputView(bytes) => {
-                        arguments.push(bytes.as_mut_ptr() as libc::c_long);
-                        arguments.push(bytes.len() as libc::c_long);
-                    }
+        use std::os::fd::FromRawFd;
+        let mut arguments: Vec<libc::c_long> = Vec::with_capacity(6);
+        for operand in operands.iter_mut() {
+            match operand {
+                KernelOperand::Directory(directory) => {
+                    arguments.push(libc::c_long::from(self.directory(*directory)?));
+                }
+                KernelOperand::Descriptor(descriptor) => {
+                    arguments.push(libc::c_long::from(self.descriptor(*descriptor)?));
+                }
+                KernelOperand::Value(value) => arguments.push(*value as libc::c_long),
+                KernelOperand::Path(path) => arguments.push(path.as_ptr() as libc::c_long),
+                KernelOperand::Input(bytes) => arguments.push(bytes.as_ptr() as libc::c_long),
+                KernelOperand::Output(bytes) => {
+                    arguments.push(bytes.as_mut_ptr() as libc::c_long);
+                }
+                KernelOperand::InputView(bytes) => {
+                    arguments.push(bytes.as_ptr() as libc::c_long);
+                    arguments.push(bytes.len() as libc::c_long);
+                }
+                KernelOperand::OutputView(bytes) => {
+                    arguments.push(bytes.as_mut_ptr() as libc::c_long);
+                    arguments.push(bytes.len() as libc::c_long);
                 }
             }
-            if arguments.len() > 6 {
-                return Err(io::Error::other(
-                    "Linux system calls take at most six arguments",
-                ));
-            }
-            arguments.resize(6, 0);
-            let number = libc::c_long::try_from(number)
-                .map_err(|_| io::Error::other("system call number exceeds its carrier"))?;
-            let status = kernel_status(unsafe {
-                libc::syscall(
-                    number,
-                    arguments[0],
-                    arguments[1],
-                    arguments[2],
-                    arguments[3],
-                    arguments[4],
-                    arguments[5],
-                )
-            })?;
-            if status < 0 || result == KernelResult::Status {
-                return Ok(status);
-            }
-            let native = i32::try_from(status)
-                .map_err(|_| io::Error::other("kernel descriptor exceeds its native carrier"))?;
-            let native = unsafe { std::os::fd::OwnedFd::from_raw_fd(native) };
+        }
+        if arguments.len() > 6 {
+            return Err(io::Error::other(
+                "Linux system calls take at most six arguments",
+            ));
+        }
+        arguments.resize(6, 0);
+        let number = libc::c_long::try_from(number)
+            .map_err(|_| io::Error::other("system call number exceeds its carrier"))?;
+        let status = kernel_status(unsafe {
+            libc::syscall(
+                number,
+                arguments[0],
+                arguments[1],
+                arguments[2],
+                arguments[3],
+                arguments[4],
+                arguments[5],
+            )
+        })?;
+        if status < 0 || result == KernelResult::Status {
+            return Ok(status);
+        }
+        let native = i32::try_from(status)
+            .map_err(|_| io::Error::other("kernel descriptor exceeds its native carrier"))?;
+        let native = unsafe { std::os::fd::OwnedFd::from_raw_fd(native) };
         self.issue(native)
     }
 

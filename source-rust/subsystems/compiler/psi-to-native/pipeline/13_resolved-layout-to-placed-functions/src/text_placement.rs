@@ -18,10 +18,8 @@ retained program's.
 use crate::code_layout::requested_native_code_layouts;
 
 use crate::frame_application::{
-    FunctionFragmentFrameApplicationError, StagedFunctionFragmentFrameApplication,
-    validate_function_fragment_frame_application,
+    FunctionFragmentFrameApplicationError, validate_function_fragment_frame_application,
 };
-use machine_code::code_layout::{NativeCodeLayout, NativeCodeLayoutError};
 use machine_code::{
     FunctionFragment, FunctionFragmentControlProvenance, FunctionFragmentEmissionPlan,
     FunctionFragmentInternalMachineFixup, FunctionFragmentInternalMachineFixupKind,
@@ -34,43 +32,25 @@ use machine_code::{
     PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacement,
     TextSectionPlacementPolicy, TextSectionRelocationRequirements,
 };
-use optimization_core::OptimizationSelectionIdentity;
+use placed_body::{PlacedFunctionText, RetainedFrameApplication};
 use selected_instructions::{MachineAlternativeKey, SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::{MachineId, OperationId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use target::Architecture;
 
-/// Placement releases its working layout when it issues ordinary text. An audit
-/// request retains the frame application separately for independent replay.
-pub struct FunctionPlacement<Contracts> {
-    pub(super) text: StagedOptimizedFixedFrameTextSection<Contracts>,
-    pub(super) frame_application: Option<StagedFunctionFragmentFrameApplication>,
-}
-
-impl<Contracts> FunctionPlacement<Contracts> {
-    pub fn into_parts(
-        self,
-    ) -> (
-        StagedOptimizedFixedFrameTextSection<Contracts>,
-        Option<StagedFunctionFragmentFrameApplication>,
-    ) {
-        (self.text, self.frame_application)
-    }
-}
-
 pub fn validate_optimized_fixed_frame_text_section<Contracts>(
-    staged: &StagedOptimizedFixedFrameTextSection<Contracts>,
-    original: &StagedFunctionFragmentFrameApplication,
+    staged: &PlacedFunctionText<Contracts>,
+    original: &RetainedFrameApplication,
 ) -> Result<(), RelocationFreeTextSectionPlacementError> {
-    if staged.body.as_ref() != original.placed_body.as_ref() {
+    if staged.placed_body().as_ref() != original.placed_body().as_ref() {
         return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
     }
     validate_function_fragment_frame_application(original)
         .map_err(RelocationFreeTextSectionPlacementError::FrameSource)?;
-    check_placed_section(original.fragments(), &staged.text_section)?;
-    check_internal_calls_resolved(&staged.text_section, original.fragments())?;
-    if staged.selections
+    check_placed_section(original.fragments(), staged.text_section())?;
+    check_internal_calls_resolved(staged.text_section(), original.fragments())?;
+    if staged.selections()
         != original
             .program()
             .context
@@ -80,70 +60,12 @@ pub fn validate_optimized_fixed_frame_text_section<Contracts>(
     {
         return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
     }
-    if staged.native_layouts
-        != requested_native_code_layouts(&staged.text_section, &original.application().functions)
+    if staged.shared_native_code_layouts()
+        != requested_native_code_layouts(staged.text_section(), &original.application().functions)
     {
         return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
     }
     Ok(())
-}
-
-/// Placed text carries its code and selections. Only an audit can retain the working layout.
-/// ```compile_fail,E0599
-/// fn recover_layout<C>(text: &function_layout::StagedOptimizedFixedFrameTextSection<C>) {
-///     let _ = text.source();
-/// }
-/// ```
-#[derive(Debug)]
-#[must_use = "a staged fixed-frame text section owns its exact frame-application custody"]
-pub struct StagedOptimizedFixedFrameTextSection<Contracts> {
-    pub(super) contracts: Arc<Contracts>,
-    pub(super) encoded: machine_code::program_context::BoundEncodingSubject,
-    pub(super) body: Arc<crate::PlacedBodyEvidence>,
-    pub(super) text_section: Arc<RelocationFreeTextSectionPlacement>, // Placed dense text section with resolved internal calls.
-    pub(super) native_layouts: Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError>,
-    pub(super) selections: OptimizationSelectionIdentity, // Selections the placed code was optimized under.
-}
-
-impl<Contracts> StagedOptimizedFixedFrameTextSection<Contracts> {
-    pub fn text_section(&self) -> &RelocationFreeTextSectionPlacement {
-        self.text_section.as_ref()
-    }
-
-    /// Placement transports a body's contracts without inspecting the semantic record.
-    /// ```compile_fail,E0609
-    /// fn read_earlier_facts<C>(text: &function_layout::StagedOptimizedFixedFrameTextSection<C>) {
-    ///     let _ = &text.contracts().facts;
-    /// }
-    /// ```
-    pub fn contracts(&self) -> &Arc<Contracts> {
-        &self.contracts
-    }
-
-    /// The settled layout preserved this encoding and frame through placement.
-    pub fn encoding_subject(&self) -> machine_code::program_context::BoundEncodingSubject {
-        self.encoded.clone()
-    }
-
-    pub fn placed_body(&self) -> &Arc<crate::PlacedBodyEvidence> {
-        &self.body
-    }
-
-    pub fn shared_text_section(&self) -> Arc<RelocationFreeTextSectionPlacement> {
-        Arc::clone(&self.text_section)
-    }
-
-    /// Attributions in first-request order. A missing realization is reported when
-    /// the image requests its layout, just as it is for an individual layout query.
-    pub fn shared_native_code_layouts(
-        &self,
-    ) -> Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError> {
-        self.native_layouts.clone()
-    }
-
-    pub const fn selections(&self) -> OptimizationSelectionIdentity {
-        self.selections
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -468,7 +390,10 @@ pub(super) fn place_fixed_frame(
         bytes,
         functions,
         resolved_internal_machine_calls: resolved,
-        relocation_requirements: if !unresolved_addresses.is_empty() {
+        relocation_requirements: if !unresolved_addresses.is_empty()
+            || unresolved_foreign.iter().any(|call| {
+                call.state == NormalizedForeignCallResolutionState::UnresolvedFixedActivationFieldV1
+            }) {
             TextSectionRelocationRequirements::UnresolvedObjectSymbolFieldsV1
         } else if unresolved_foreign.is_empty() {
             TextSectionRelocationRequirements::ProvenNoneForFullyResolvedInternalControlV1
@@ -698,7 +623,9 @@ fn resolve_foreign(
     function_bytes: &[u8],
 ) -> Result<PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacementError> {
     if (invocation_site.operation().is_none() && !fixup.callbacks.is_empty())
-        || fixup.state != FunctionFragmentNormalizedForeignCallFixupState::UnresolvedImportFieldV1
+        || (fixup.state
+            == FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
+            && (architecture != Architecture::X86_64 || !fixup.callbacks.is_empty()))
         || fixup.opcode_function_offset < instruction_offset
         || fixup.addend != 0
     {
@@ -832,7 +759,7 @@ fn resolve_foreign(
 
     Ok(PlacedNormalizedForeignCallResolution {
         kind,
-        state: NormalizedForeignCallResolutionState::UnresolvedImportFieldV1,
+        state: placed_call_state(fixup.state),
         caller,
         block,
         instruction,
@@ -940,13 +867,27 @@ fn lookup_function_offset(offsets: &[(MachineId, u64)], machine: MachineId) -> O
         .find_map(|&(candidate, offset)| (candidate == machine).then_some(offset))
 }
 
+fn placed_call_state(
+    state: FunctionFragmentNormalizedForeignCallFixupState,
+) -> NormalizedForeignCallResolutionState {
+    match state {
+        FunctionFragmentNormalizedForeignCallFixupState::UnresolvedImportFieldV1 => {
+            NormalizedForeignCallResolutionState::UnresolvedImportFieldV1
+        }
+        FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1 => {
+            NormalizedForeignCallResolutionState::UnresolvedFixedActivationFieldV1
+        }
+    }
+}
+
 fn expected_requirements(
     fragments: &FunctionFragmentEmissionPlan,
 ) -> TextSectionRelocationRequirements {
     let rows = || fragments.instructions();
     let has_foreign = rows().any(|row| row.normalized_foreign_call_fixup.is_some());
     let has_literals = rows().any(|row| row.image_address_fixup.is_some());
-    if has_literals {
+    let has_fixed = rows().any(|row| row.normalized_foreign_call_fixup.as_ref().is_some_and(|fixup| fixup.state == FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1));
+    if has_literals || has_fixed {
         TextSectionRelocationRequirements::UnresolvedObjectSymbolFieldsV1
     } else if has_foreign {
         TextSectionRelocationRequirements::UnresolvedNormalizedForeignImportFieldsV1
@@ -1408,7 +1349,9 @@ fn check_foreign_call(
 ) -> Result<(), RelocationFreeTextSectionPlacementError> {
     let fixup = call.fixup;
     if (call.invocation_site.operation().is_none() && !fixup.callbacks.is_empty())
-        || fixup.state != FunctionFragmentNormalizedForeignCallFixupState::UnresolvedImportFieldV1
+        || (fixup.state
+            == FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
+            && (architecture != Architecture::X86_64 || !fixup.callbacks.is_empty()))
         || fixup.addend != 0
         || fixup.patch_byte_width != 4
     {
@@ -1463,7 +1406,7 @@ fn check_foreign_call(
     };
     let reference = checked_add(section_offset, fixup.reference_function_offset)?;
     if row.kind != kind
-        || row.state != NormalizedForeignCallResolutionState::UnresolvedImportFieldV1
+        || row.state != placed_call_state(fixup.state)
         || row.caller != call.caller
         || row.block != call.block
         || row.instruction != call.instruction

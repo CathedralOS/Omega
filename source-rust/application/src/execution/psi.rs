@@ -1,8 +1,8 @@
 //! Execute the retained Psi artifact with the provisions admitted for its target.
 use super::compilation::RunProduct;
 use terminal_runtime::{
-    TerminalDomainExitDelegation, TerminalRuntimeError, TerminalRuntimeObservation,
-    TerminalRuntimeRequest,
+    TerminalDomainExitDelegation, TerminalNativeServiceDelegation, TerminalRuntimeError,
+    TerminalRuntimeObservation, TerminalRuntimeRequest,
 };
 
 pub(super) fn execute(
@@ -18,6 +18,11 @@ pub(super) fn execute(
             "run lost its produced Psi artifact before execution",
         ))?;
     let runtime = report.runtime();
+    // Every standalone run (source, contained saved Psi, and trusted saved Psi)
+    // shares one directory-grant resolution with no fallback to the raw host
+    // filesystem or an unconfinable native sponsor. Any required provider that
+    // cannot honor these directory grants is refused before guest effects.
+    let filesystem = super::contained::standalone_filesystem(directories)?;
     if let Some(contained) = report.contained() {
         return super::contained::execute(
             contained,
@@ -26,53 +31,15 @@ pub(super) fn execute(
             runtime.map(|provisions| provisions.execution()),
             input,
             psi_work_budget,
-            directories,
+            filesystem,
         );
     }
-    use terminal_runtime::{
-        TerminalFilesystemDelegation as Filesystem, TerminalNativeServiceDelegation as Services,
-    };
-    // The working-directory view applies wherever the interpreter performs the
-    // Product's filesystem calls itself: a Linux program on its matching
-    // Linux host, with no native provider. Native code and another target's
-    // filesystem cannot be confined to that view, so those runs keep the host
-    // namespace unless the caller maps directories explicitly
-    // (implementation gap tracked in TASKS.md#psi-untrusted-interpretation).
-    let confinable = Some(report.target) == target::TargetProfile::host_if_supported()
-        && matches!(
-            report.target,
-            target::TargetProfile::LinuxX64 | target::TargetProfile::LinuxArm64
-        )
-        && runtime.is_none_or(|runtime| runtime.published_native_adapters().next().is_none());
-    let (filesystem, native_services, native_provider) = if confinable || !directories.is_empty() {
-        (
-            super::contained::standalone_filesystem(directories)?,
-            Services::Unprovided,
-            None,
-        )
-    } else {
-        (
-            Filesystem::HostNamespace,
-            Services::MatchingHost,
-            Some(native_provider_sponsor::for_adapters(
-                std::process::Command::new(std::env::current_exe().map_err(|error| {
-                    TerminalRuntimeError::MissingProvision {
-                        capability: "native-provider-sponsor",
-                        reason: error.to_string(),
-                    }
-                })?),
-                runtime
-                    .into_iter()
-                    .flat_map(|runtime| runtime.published_native_adapters()),
-            )),
-        )
-    };
     retained_image_runtime::execute(
         TerminalRuntimeRequest {
             entry: None,
             filesystem,
-            native_services,
-            native_provider,
+            native_services: TerminalNativeServiceDelegation::Unprovided,
+            native_provider: None,
             x86_flags: terminal_runtime::capture_host_x86_flags(target)?,
             memory_ordering:
                 terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),

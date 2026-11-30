@@ -141,6 +141,82 @@ pub(super) fn termination(
     }
 }
 
+/// Extract per-cause crash permissions (`[Trap, Abort]`) and termination promise
+/// from a static callback requirement signature.
+/// - `crashes none` -> `[false, false]`
+/// - explicit `crashes Cause` clause(s) -> `[has_trap, has_abort]`
+/// - omitted `crashes` (deferred) -> `[true, true]`
+pub(crate) fn static_callback_boolean_bounds(
+    typed: &TypedTrees,
+    signature: &StateSignature,
+) -> ([bool; 2], bool) {
+    let mut authored_trap = false;
+    let mut authored_abort = false;
+    let mut has_crash_clause = false;
+    for contract in typed.signature_contracts.span_or_empty(signature.contracts) {
+        if let crate::source_state::signature::SignatureContractKind::Crashes { cause, .. } =
+            &contract.kind
+        {
+            has_crash_clause = true;
+            match cause {
+                crate::source_state::signature::CrashCause::Trap => authored_trap = true,
+                crate::source_state::signature::CrashCause::Abort => authored_abort = true,
+            }
+        }
+    }
+    let crashes = if signature.declares_no_crash_route {
+        [false, false]
+    } else if has_crash_clause {
+        [authored_trap, authored_abort]
+    } else {
+        [true, true]
+    };
+    let terminates = matches!(
+        signature.termination_guarantee,
+        TerminationGuarantee::Terminates { .. }
+    );
+    (crashes, terminates)
+}
+
+/// Whether `symbol` or an enclosing machine whose nested state it is authored `terminates`.
+pub(crate) fn enclosing_authored_terminates(
+    typed: &TypedTrees,
+    mut symbol: symbols::SymbolHandle,
+) -> bool {
+    loop {
+        if typed.machine_by_symbol(symbol).is_some_and(|machine| {
+            matches!(
+                machine.termination_plan.interface,
+                TerminationInterface::Published(TerminationGuarantee::Terminates { .. })
+            )
+        }) {
+            return true;
+        }
+        let parent = typed.symbols.get(symbol).parent;
+        if !parent.is_valid() || typed.symbols.get(parent).kind != symbols::SymbolKind::Machine {
+            return false;
+        }
+        symbol = parent;
+    }
+}
+
+fn nested_in_generic_machine(typed: &TypedTrees, symbol: symbols::SymbolHandle) -> bool {
+    if typed.symbols.get(symbol).kind != symbols::SymbolKind::Machine {
+        return false;
+    }
+    let mut current = typed.symbols.get(symbol).parent;
+    while current.is_valid() && typed.symbols.get(current).kind == symbols::SymbolKind::Machine {
+        if typed
+            .machine_by_symbol(current)
+            .is_some_and(|machine| !typed.machine_type_parameters(machine).is_empty())
+        {
+            return true;
+        }
+        current = typed.symbols.get(current).parent;
+    }
+    false
+}
+
 impl Program<'_> {
     pub(super) fn signature_envelope(
         &self,
@@ -179,6 +255,134 @@ impl Program<'_> {
         })
     }
 
+    /// Compute which closed callback specializations authored `terminates`
+    /// (directly or via their enclosing generic) and which must downgrade to
+    /// no guarantee because an invoked or forwarded callback does not publish
+    /// `terminates`.
+    fn callback_termination_downgrades<'a>(
+        &self,
+        calls: &IdTable<MachineId, CallCollector<'a>>,
+    ) -> (
+        IdTable<MachineId, bool>,
+        IdTable<MachineId, bool>,
+        IdTable<MachineId, bool>,
+    ) {
+        let has_binder_instance = self.symbols.map(|_id, symbol| {
+            let Ok(Some(instance)) = self.typed.machine_instantiation(*symbol) else {
+                return false;
+            };
+            !self
+                .typed
+                .expression_table
+                .static_machine_application_bindings(instance.binding_application())
+                .is_empty()
+        });
+        let authored_terminates = self.symbols.map(|id, symbol| {
+            let direct = if let Some(machine) = self.typed.machine_by_symbol(*symbol) {
+                matches!(
+                    machine.termination_plan.interface,
+                    TerminationInterface::Published(TerminationGuarantee::Terminates { .. })
+                )
+            } else {
+                self.callables
+                    .envelopes
+                    .get(id)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|envelope| {
+                        matches!(
+                            envelope.termination,
+                            TerminalCallableTermination::Terminates { .. }
+                        )
+                    })
+            };
+            direct
+                || ((has_binder_instance.get(id) == Some(&true)
+                    || nested_in_generic_machine(self.typed, *symbol))
+                    && enclosing_authored_terminates(self.typed, *symbol))
+        });
+        let mut downgraded = self.symbols.map(|_, _| false);
+        loop {
+            let mut changed = false;
+            for (id, uses) in calls.iter() {
+                if downgraded.get(id) == Some(&true) {
+                    continue;
+                }
+                if has_binder_instance.get(id) != Some(&true) {
+                    continue;
+                }
+                let mut silent_binder = false;
+                for invocation in &uses.sites {
+                    let CallTarget::Machine(callee) = invocation.target else {
+                        continue;
+                    };
+                    if invocation.static_binding.is_some() {
+                        if authored_terminates.get(*callee) != Some(&true)
+                            || downgraded.get(*callee) == Some(&true)
+                        {
+                            silent_binder = true;
+                            break;
+                        }
+                    } else if !invocation.forwarded_binders.is_empty()
+                        && downgraded.get(*callee) == Some(&true)
+                    {
+                        silent_binder = true;
+                        break;
+                    }
+                }
+                if silent_binder {
+                    *downgraded.get_mut(id).expect("downgraded termination row") = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        (has_binder_instance, authored_terminates, downgraded)
+    }
+
+    /// Settle `Signature::termination` on closed callback specializations
+    /// before call-component cycle checks run, so a silent or divergent
+    /// callback downgrades a premised specialization to no guarantee instead
+    /// of being rejected as an unranked `terminates` cycle.
+    pub(crate) fn settle_callback_termination_signatures(
+        &mut self,
+        bodies: &IdTable<MachineId, Body>,
+    ) -> Checked<()> {
+        let mut calls = IdTable::default();
+        for (id, _) in self.symbols.iter() {
+            let signature = self
+                .signatures
+                .get(id)
+                .ok_or_else(|| unavailable(id, "callable has no retained signature"))?;
+            let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
+            calls.push(CallCollector::for_body(id, signature, body, &self.records)?);
+        }
+        let (has_binder_instance, authored_terminates, downgraded) =
+            self.callback_termination_downgrades(&calls);
+        for (id, is_downgraded) in downgraded.iter() {
+            if *is_downgraded && authored_terminates.get(id) == Some(&true) {
+                self.signatures
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "downgraded termination lost its signature"))?
+                    .termination = crate::body::Termination::Silent;
+            } else if !*is_downgraded
+                && authored_terminates.get(id) == Some(&true)
+                && (has_binder_instance.get(id) == Some(&true)
+                    || self
+                        .symbols
+                        .get(id)
+                        .is_some_and(|symbol| nested_in_generic_machine(self.typed, *symbol)))
+            {
+                self.signatures
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "nested termination lost its signature"))?
+                    .termination = crate::body::Termination::Promised;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn finish_operational_envelopes(
         &mut self,
         bodies: &IdTable<MachineId, Body>,
@@ -198,7 +402,7 @@ impl Program<'_> {
                 .get(id)
                 .ok_or_else(|| unavailable(id, "callable has no retained signature"))?;
             let operational = signature.operational;
-            let mut policy = if let Some(policy) = self
+            let policy = if let Some(policy) = self
                 .declared_envelope_policies
                 .get(id)
                 .and_then(Option::as_ref)
@@ -275,34 +479,6 @@ impl Program<'_> {
             }
             let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
             let uses = CallCollector::for_body(id, signature, body, &self.records)?;
-            if uses.sites.iter().any(|call| call.static_binding.is_some())
-                && let Some(instance) = self
-                    .typed
-                    .machine_instantiation(*symbol)
-                    .map_err(|reason| unavailable(id, reason))?
-            {
-                let bindings = self
-                    .typed
-                    .expression_table
-                    .static_machine_application_bindings(instance.binding_application());
-                for position in uses.sites.iter().filter_map(|call| call.static_binding) {
-                    let Some(bound) = bindings.get(position as usize).and_then(|binding| {
-                        self.typed
-                            .retained_static_machine_contract(binding.parameter)
-                    }) else {
-                        continue;
-                    };
-                    // A closed call pays the selected worker's public bounds. Keep
-                    // the authored ceilings above for the generic and its checker.
-                    let bound = bound.signature();
-                    if bound.suspends && policy.suspends == Some(true) {
-                        policy.suspends = None;
-                    }
-                    if bound.blocks && policy.blocks == Some(true) {
-                        policy.blocks = None;
-                    }
-                }
-            }
             known.push(if abstract_requirements.binary_search(&id).is_ok() {
                 KnownAxes::of_policy(&policy)
             } else {
@@ -311,6 +487,109 @@ impl Program<'_> {
             published.push(policy.initial());
             policies.push(policy);
             calls.push(uses);
+        }
+        // A closed specialization pays the selected worker's public bounds when
+        // its body invokes or forwards a machine binder whose requirement allows
+        // that axis (`[suspends, blocks, trap, abort]`). Keep the original
+        // authored ceiling in `declared_envelope_policies` for the generic
+        // template and its checker.
+        let binder_bounds: IdTable<MachineId, Vec<(u32, [bool; 4])>> =
+            self.symbols.map(|_id, symbol| {
+                let Ok(Some(instance)) = self.typed.machine_instantiation(*symbol) else {
+                    return Vec::new();
+                };
+                let bindings = self
+                    .typed
+                    .expression_table
+                    .static_machine_application_bindings(instance.binding_application());
+                bindings
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(position, binding)| {
+                        let bound = self
+                            .typed
+                            .retained_static_machine_contract(binding.parameter)?
+                            .signature();
+                        let (crashes, _) = static_callback_boolean_bounds(self.typed, bound);
+                        Some((
+                            u32::try_from(position).ok()?,
+                            [bound.suspends, bound.blocks, crashes[0], crashes[1]],
+                        ))
+                    })
+                    .collect()
+            });
+        let allows = |id: MachineId, position: u32, axis: usize| -> bool {
+            binder_bounds
+                .get(id)
+                .and_then(|rows| rows.iter().find(|&&(pos, _)| pos == position))
+                .is_some_and(|&(_, flags)| flags[axis])
+        };
+        let mut binder_depends: IdTable<MachineId, [Vec<u32>; 4]> =
+            self.symbols.map(|_, _| std::array::from_fn(|_| Vec::new()));
+        for (id, uses) in calls.iter() {
+            for call in &uses.sites {
+                if let Some(position) = call.static_binding {
+                    for axis in 0..4 {
+                        if allows(id, position, axis) {
+                            let row = &mut binder_depends.get_mut(id).expect("machine row")[axis];
+                            if !row.contains(&position) {
+                                row.push(position);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        loop {
+            let mut grew = false;
+            for (id, uses) in calls.iter() {
+                for call in &uses.sites {
+                    if call.forwarded_binders.is_empty() {
+                        continue;
+                    }
+                    let CallTarget::Machine(callee) = call.target else {
+                        continue;
+                    };
+                    let Some(callee_depends) = binder_depends.get(*callee).cloned() else {
+                        continue;
+                    };
+                    for &(callee_pos, caller_pos) in call.forwarded_binders {
+                        for (axis, callee_axis) in callee_depends.iter().enumerate() {
+                            if callee_axis.contains(&callee_pos) && allows(id, caller_pos, axis) {
+                                let row =
+                                    &mut binder_depends.get_mut(id).expect("machine row")[axis];
+                                if !row.contains(&caller_pos) {
+                                    row.push(caller_pos);
+                                    grew = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        self.binder_crash_relaxations =
+            binder_depends.map(|_, depends| [!depends[2].is_empty(), !depends[3].is_empty()]);
+        for (id, depends) in binder_depends.iter() {
+            if depends[0].is_empty() && depends[1].is_empty() {
+                continue;
+            }
+            let policy = policies
+                .get_mut(id)
+                .ok_or_else(|| unavailable(id, "callable has no header policy"))?;
+            if !depends[0].is_empty() && policy.suspends == Some(true) {
+                policy.suspends = None;
+            }
+            if !depends[1].is_empty() && policy.blocks == Some(true) {
+                policy.blocks = None;
+            }
+            let row = published
+                .get_mut(id)
+                .ok_or_else(|| unavailable(id, "callable has no envelope row"))?;
+            *row = policy.initial();
         }
         loop {
             let mut changed = false;
@@ -538,16 +817,88 @@ impl Program<'_> {
         // validates acknowledgements, source positions and suspension evidence
         // on the actual emitted calls.
         // A private body's progress belongs to this checked closure. Its
-        // ranked cycles still owe their comparisons; a silent exported or
-        // selected requirement cannot borrow that private evidence.
+        // ranked cycles still owe their comparisons; a silent exported,
+        // generic, or selected requirement cannot borrow that private evidence.
+        let has_own_callback_binder = |id: MachineId, symbol: symbols::SymbolHandle| -> bool {
+            let parent = self.typed.symbols.get(symbol).parent;
+            let nested_in_machine = parent.is_valid()
+                && self.typed.symbols.get(parent).kind == symbols::SymbolKind::Machine;
+            if nested_in_machine {
+                return false;
+            }
+            binder_bounds.get(id).is_some_and(|rows| !rows.is_empty())
+                || self
+                    .static_reach_parameters
+                    .iter()
+                    .any(|row| row.owner == id)
+        };
         let private = self.symbols.map(|id, symbol| {
             !self.requirements.contains(&id)
+                && !has_own_callback_binder(id, *symbol)
                 && self
                     .typed
                     .machine_by_symbol(*symbol)
                     .is_some_and(|machine| !machine.is_public && machine.body_is_present)
         });
+        // A generic check form authoring `terminates` may invoke a silent
+        // static callback requirement (recording a binder premise), or a
+        // generic helper that itself authors `terminates`.
+        let is_binder_termination_premise = |caller: MachineId, invocation: &Use<'_>| -> bool {
+            let CallTarget::Machine(callee) = invocation.target else {
+                return false;
+            };
+            if invocation.required_contract.is_some() {
+                return false;
+            }
+            self.static_reach_parameters
+                .iter()
+                .any(|row| row.owner == caller && row.requirement == *callee)
+                || (self.requirements.contains(callee)
+                    && self
+                        .static_reach_parameters
+                        .iter()
+                        .any(|row| row.requirement == *callee))
+        };
+        // A closed specialization authoring `terminates` discharges its binder
+        // premises when every invoked/forwarded callback publishes `terminates`;
+        // a silent selection keeps the specialization admissible with no
+        // guarantee (termination.md).
+        let (has_binder_instance, authored_terminates, downgraded_termination) =
+            self.callback_termination_downgrades(&calls);
+        for (id, downgraded) in downgraded_termination.iter() {
+            if *downgraded && authored_terminates.get(id) == Some(&true) {
+                published
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "downgraded termination subject has no row"))?
+                    .termination = TerminalCallableTermination::NotGuaranteed;
+                self.signatures
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "downgraded termination lost its signature"))?
+                    .termination = crate::body::Termination::Silent;
+            } else if !*downgraded
+                && authored_terminates.get(id) == Some(&true)
+                && (has_binder_instance.get(id) == Some(&true)
+                    || self
+                        .symbols
+                        .get(id)
+                        .is_some_and(|symbol| nested_in_generic_machine(self.typed, *symbol)))
+            {
+                published
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "nested termination subject has no row"))?
+                    .termination = TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                };
+                self.signatures
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "nested termination lost its signature"))?
+                    .termination = crate::body::Termination::Promised;
+            }
+        }
         let mut local_termination = policies.map(|id, policy| {
+            if downgraded_termination.get(id) == Some(&true) {
+                return false;
+            }
             matches!(
                 policy.termination,
                 TerminalCallableTermination::Terminates { .. }
@@ -563,10 +914,10 @@ impl Program<'_> {
                     .get(id)
                     .ok_or_else(|| unavailable(id, "progress subject has no invocation row"))?;
                 if local_termination.get(id) != Some(&true)
-                    || !uses
-                        .sites
-                        .iter()
-                        .all(|invocation| call_terminates(self, invocation, &local_termination))
+                    || !uses.sites.iter().all(|invocation| {
+                        call_terminates(self, invocation, &local_termination)
+                            || is_binder_termination_premise(id, invocation)
+                    })
                 {
                     complete = false;
                     break;
@@ -608,7 +959,10 @@ impl Program<'_> {
                 .ok_or_else(|| unavailable(id, "termination subject has no invocations"))?
                 .sites
                 .iter()
-                .any(|invocation| !call_terminates(self, invocation, &local_termination))
+                .any(|invocation| {
+                    !call_terminates(self, invocation, &local_termination)
+                        && !is_binder_termination_premise(id, invocation)
+                })
             {
                 return Err(unavailable(
                     id,
@@ -1136,6 +1490,7 @@ impl FormalSelection {
 }
 struct Use<'a> {
     static_binding: Option<u32>,
+    forwarded_binders: &'a [(u32, u32)],
     /// The caller's callable formals the invoked value may be.
     selected_parameters: Vec<FormalSelection>,
     parameter_arguments: Vec<(usize, FormalSelection)>,
@@ -1342,15 +1697,25 @@ impl<'a> CallCollector<'a> {
 
 fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>) {
     match statement {
-        Statement::PortWrite {
-            port,
-            byte,
+        Statement::RegisterAccess {
+            inputs,
+            source_service,
+            ..
+        } => {
+            if let Some(service) = source_service {
+                union_services(&mut calls.services, &[*service]);
+            }
+            for input in inputs {
+                collect_expression(input, calls);
+            }
+        }
+        Statement::GlobalDescriptorTable {
+            operand,
             source_service,
             ..
         } => {
             union_services(&mut calls.services, &[*source_service]);
-            collect_expression(port, calls);
-            collect_expression(byte, calls);
+            collect_expression(operand, calls);
         }
         Statement::Observe { value, .. }
         | Statement::Bind { value, .. }
@@ -1417,6 +1782,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         E::Call {
             callee,
             static_reach_binding,
+            forwarded_binders,
             required_contract,
             arguments,
             ..
@@ -1437,6 +1803,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             }
             calls.sites.push(Use {
                 static_binding: *static_reach_binding,
+                forwarded_binders: forwarded_binders.as_slice(),
                 selected_parameters,
                 parameter_arguments,
                 target: callee,
@@ -1450,6 +1817,30 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             union_services(&mut calls.services, services);
             collect_expression(operand, calls);
         }
+        E::RegisterAccess {
+            inputs,
+            source_service,
+            ..
+        } => {
+            if let Some(service) = source_service {
+                union_services(&mut calls.services, &[*service]);
+            }
+            for input in inputs {
+                collect_expression(input, calls);
+            }
+        }
+        E::DescriptorControl(operation) => {
+            union_services(&mut calls.services, &[operation.source_service()]);
+            for (input, mutates) in operation.inputs() {
+                collect_expression(input, calls);
+                if mutates
+                    && let Some(slot) = CallCollector::slot(input)
+                    && let Some(binding) = calls.parameters.get_mut(slot)
+                {
+                    binding.clear();
+                }
+            }
+        }
         E::OwnedTemporary { value: base, .. }
         | E::Field { base, .. }
         | E::CollectionView { base, .. }
@@ -1458,6 +1849,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         | E::CollectionMeasure { base, .. }
         | E::ByteSequencePredicate { base, .. }
         | E::Establish { operand: base, .. }
+        | E::RequireValueIndices { operand: base, .. }
         | E::Payload { base, .. }
         | E::IsCase { subject: base, .. }
         | E::Not(base)
@@ -1797,15 +2189,28 @@ impl<'t> Program<'t> {
         }) {
             return Ok(false);
         }
-        // A caller keeps facts about the fields a `@mutable` callee leaves
-        // untouched only through the write frame inferred from its body, and
-        // a bodyless header cannot publish one (`validate_write_frames`). A
-        // stub would make the call overwrite the whole referent, so the
-        // witness reads that body instead.
-        if signature
+        // A bodyless requirement invalidates all mutable arguments. The root
+        // must check this callee under its declared inputs. Keep any narrower
+        // write frame on the root body. A witness needing its field precision
+        // can still be judged with the concrete callee.
+        let mutable = signature
             .borrowed
             .iter()
-            .any(|borrowed| borrowed.access == language_core::ReferenceAccess::Mutable)
+            .any(|borrowed| borrowed.access == language_core::ReferenceAccess::Mutable);
+        if mutable
+            && (summaries.mutable_stubs.is_none()
+                || summary.fixed_root_body.is_none()
+                || self.rigid
+                || crate::is_generic_template(self.typed, machine)
+                || signature.borrowed.iter().any(|formal| {
+                    formal.access != language_core::ReferenceAccess::Shared
+                        && !signature
+                            .parameters
+                            .get(formal.position)
+                            .is_some_and(|value| {
+                                self.writable_referent_is_loan_free(*value, formal.referent)
+                            })
+                }))
         {
             return Ok(false);
         }
@@ -1828,6 +2233,15 @@ impl<'t> Program<'t> {
             return Ok(false);
         }
 
+        if mutable && let Some(used) = &summaries.mutable_stubs {
+            used.store(true, std::sync::atomic::Ordering::Relaxed);
+            if !summary.fixed_inputs_and_full_write_ceiling
+                && let Some(body) = summary.fixed_root_body
+            {
+                self.root_witness_callees
+                    .push((id, body, signature.clone()));
+            }
+        }
         let summary_reaches = if matches!(signature.reaches, crate::Ceiling::Inferred) {
             let mut reaches = summary
                 .envelope
@@ -1961,6 +2375,31 @@ impl<'t> Program<'t> {
         Ok(true)
     }
 
+    /// A bodyless mutable call must not hide a loan stored into its caller.
+    /// A slice loan allows writes to the elements rather than the descriptor.
+    fn writable_referent_is_loan_free(
+        &self,
+        value: ValueType,
+        referent: crate::body::BorrowedReferent,
+    ) -> bool {
+        if referent == crate::body::BorrowedReferent::Slice {
+            let ValueType::Record(record, ..) = value else {
+                return false;
+            };
+            return self
+                .records
+                .get(record)
+                .is_some_and(|row| match &row.shape {
+                    StorageShape::ByteSequence(_) => true,
+                    StorageShape::ElementView { element, .. } => {
+                        !self.record_has_borrowed_leaf(*element)
+                    }
+                    _ => false,
+                });
+        }
+        !self.value_has_borrowed_leaf(value)
+    }
+
     fn value_has_borrowed_leaf(&self, value: ValueType) -> bool {
         match value {
             ValueType::Scalar(..) => false,
@@ -1977,6 +2416,7 @@ impl<'t> Program<'t> {
             StorageShape::Opaque
             | StorageShape::TypeParameter(_)
             | StorageShape::Reference { .. }
+            | StorageShape::BorrowingOpaque { .. }
             | StorageShape::ElementView { .. } => true,
             StorageShape::ByteSequence(carrier) => matches!(
                 carrier,
@@ -2017,6 +2457,7 @@ impl<'t> Program<'t> {
             StorageShape::Opaque
             | StorageShape::TypeParameter(_)
             | StorageShape::Reference { .. }
+            | StorageShape::BorrowingOpaque { .. }
             | StorageShape::ElementView { .. } => false,
             StorageShape::ByteSequence(carrier) => matches!(
                 carrier,
@@ -2110,11 +2551,21 @@ impl<'t> Program<'t> {
         &mut self,
         owner: MachineId,
     ) -> Checked<crate::declare::BinderReach> {
+        let symbol = self.machine_symbol(owner)?;
+        self.application_binders_for(owner, symbol)
+    }
+
+    /// A callable passed to a bodyless operation needs its checked body too.
+    /// The context locates diagnostics; the selected declaration owns the binders.
+    pub(super) fn application_binders_for(
+        &mut self,
+        owner: MachineId,
+        symbol: symbols::SymbolHandle,
+    ) -> Checked<crate::declare::BinderReach> {
         use crate::source_state::static_applications::StaticMachineBindingValue;
 
         let typed = self.typed;
         let unserved = |what| refuse_at(owner, Unserved::Declaration(what));
-        let symbol = self.machine_symbol(owner)?;
         let Some(instantiation) = typed.machine_instantiation(symbol).map_err(unserved)? else {
             return Ok(Vec::new());
         };

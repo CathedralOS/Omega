@@ -26,6 +26,7 @@ pub(crate) struct CompilerIssuedPackageReview {
     pub(super) key: PackageKey,
     pub(super) resolution: ImmutableSourceResolution,
     pub(super) source_consumption_commitment: PackageSourceConsumptionCommitment,
+    pub(super) handoff_source_consumption_commitment: PackageSourceConsumptionCommitment,
     pub(super) selected_build_machine_identity: String,
     pub(super) preparations: Vec<ReviewedPreparation>,
     pub(super) unsafe_authority: project_build::ReviewedUnsafeAuthority,
@@ -59,6 +60,12 @@ impl CompilerIssuedPackageReview {
 
     pub const fn source_consumption_commitment(&self) -> PackageSourceConsumptionCommitment {
         self.source_consumption_commitment
+    }
+
+    pub const fn handoff_source_consumption_commitment(
+        &self,
+    ) -> PackageSourceConsumptionCommitment {
+        self.handoff_source_consumption_commitment
     }
 
     pub fn unsafe_authority(&self) -> &project_build::ReviewedUnsafeAuthority {

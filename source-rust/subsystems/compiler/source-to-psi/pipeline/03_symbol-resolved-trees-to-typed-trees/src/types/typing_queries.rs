@@ -328,6 +328,9 @@ pub(crate) fn declared_callable_value_type(
                 .landing()
                 .map(|format| (float_literal_atom(format), ArithmeticDomain::Exact)),
             ExpressionNode::Boolean(_) => Some((BuiltinTypeAtom::Bool, ArithmeticDomain::Exact)),
+            ExpressionNode::Call(call) if call.callback_result_relation.is_valid() => {
+                Some((BuiltinTypeAtom::Bool, ArithmeticDomain::Exact))
+            }
             _ => None,
         }
     } else {
@@ -927,6 +930,14 @@ pub(crate) fn scoped_expression_type_reference(
                 }
                 joined
             }
+            ExpressionNode::Call(call) if call.callback_result_relation.is_valid() => program
+                .symbols
+                .builtin_atom_symbol(symbols::BuiltinTypeAtom::Bool)
+                .and_then(|symbol| {
+                    program
+                        .type_reference_table
+                        .find_named_type_reference(symbol)
+                }),
             ExpressionNode::Call(call) => {
                 if let Some(state) = program.state_by_symbol(call.target_symbol) {
                     Some(state.return_type)
@@ -1204,17 +1215,14 @@ pub(crate) fn defer_unbound_calls(
     completed: &[SymbolHandle],
 ) -> Result<(), Diagnostic> {
     let cohort = crate::lowerer::TypingCohort::for_machines(frontier, completed);
-    defer_unbound_calls_in_cohort(
-        program,
-        &cohort,
-        crate::expressions::operand_owners::CohortOperandOwners::full,
-    )
+    let mut owners = crate::expressions::operand_owners::CohortOperandOwners::full(program);
+    defer_unbound_calls_in_cohort(program, &cohort, &mut owners)
 }
 
 pub(crate) fn defer_unbound_calls_in_cohort(
     program: &mut TypedTrees,
     cohort: &crate::lowerer::TypingCohort<'_>,
-    collect_owners: impl FnOnce(&TypedTrees) -> crate::expressions::operand_owners::CohortOperandOwners,
+    owners: &mut crate::expressions::operand_owners::CohortOperandOwners,
 ) -> Result<(), Diagnostic> {
     use crate::source_state::statement::TransitionTargetNode;
     let mut in_expressions = Vec::new();
@@ -1291,6 +1299,17 @@ pub(crate) fn defer_unbound_calls_in_cohort(
             // request as a layout observation. It is not a call awaiting a
             // target.
             if call.layout_query.is_some() {
+                continue;
+            }
+            if call.callback_result_relation.is_valid() {
+                if program
+                    .retained_static_machine_contract(call.callback_result_relation)
+                    .is_none()
+                {
+                    return Err(Diagnostic::error(
+                        "callback result relation `F::ensures(...)` requires a static callback binder with a complete signature",
+                    ));
+                }
                 continue;
             }
             let receiver = if !call.receiver.is_valid() {
@@ -1458,7 +1477,7 @@ pub(crate) fn defer_unbound_calls_in_cohort(
             }
         }
         if !in_expressions.is_empty() {
-            let owners = collect_owners(program);
+            owners.ensure(program, cohort);
             for (handle, request, bare, path) in in_expressions {
                 let source_span = program.expression_table.source_span(handle);
                 let mut owned = false;
@@ -1512,6 +1531,16 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                     Diagnostic::error("named operation call lost its authored selection")
                 })?;
             let span = selection.source_span();
+            // An infix call retains its operator occurrence. Operator formation
+            // has already resolved it to this exact declaration.
+            if selection.kind() == Kind::Operator
+                && selection
+                    .target()
+                    .as_resolved()
+                    .is_some_and(|selected| selected.selected_symbol() == target)
+            {
+                continue;
+            }
             if selection.kind() != Kind::Call {
                 return Err(
                     Diagnostic::error("named operation call has a non-call selection")
@@ -1719,7 +1748,7 @@ impl DeclaredExpressionTypes {
                 );
             }
             let Some(target) = crate::expressions::operator_calls::selection_for_operands(
-                program, form, &operands, span,
+                program, owner, form, &operands, span,
             )
             .ok()
             .flatten() else {
@@ -1728,11 +1757,7 @@ impl DeclaredExpressionTypes {
             if !target.arguments.is_empty() {
                 return None;
             }
-            return program
-                .machine_by_symbol(target.target)
-                .and_then(|machine| program.machine_states(machine).first())
-                .map(|state| state.return_type)
-                .filter(|reference| {
+            return target.result_type.filter(|reference| {
                     program
                         .type_reference_table
                         .contains_type_reference(*reference)
@@ -2854,6 +2879,7 @@ mod tests {
             receiver,
             target_symbol,
             static_machine_parameter: SymbolHandle::invalid(),
+            callback_result_relation: SymbolHandle::invalid(),
             target: crate::source_state::name::Identifier::generated("call"),
             static_requirement_dispatch: None,
             machine_arguments: Box::new([]),
@@ -2872,10 +2898,9 @@ mod tests {
     fn empty_call_and_transition_rosters_record_nothing() {
         let mut program = TypedTrees::default();
         let cohort = crate::lowerer::TypingCohort::for_machines(0, &[]);
-        defer_unbound_calls_in_cohort(&mut program, &cohort, |_| {
-            panic!("empty call and transition rosters need no operand owners")
-        })
-        .unwrap();
+        let mut owners = crate::expressions::operand_owners::CohortOperandOwners::deferred();
+        defer_unbound_calls_in_cohort(&mut program, &cohort, &mut owners).unwrap();
+        assert!(!owners.is_built());
         assert!(program.deferred_refusals.is_empty());
     }
 

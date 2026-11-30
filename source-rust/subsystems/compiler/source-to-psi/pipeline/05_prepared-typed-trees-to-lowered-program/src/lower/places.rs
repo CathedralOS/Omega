@@ -159,7 +159,7 @@ fn zero_eligibility(
                     "zero initialization requires a specialized storage type",
                 ));
             }
-            StorageShape::Opaque => {
+            StorageShape::Opaque | StorageShape::BorrowingOpaque { .. } => {
                 return Err(Invalid(
                     "opaque initialization requires boundary-supplied contents",
                 ));
@@ -467,6 +467,11 @@ pub(crate) fn declare<'a, 'b>(
         let shape = match &record.shape {
             crate::StorageShape::AtomicCell(cell) => StructuralTypeShape::AtomicCell(*cell),
             crate::StorageShape::Opaque => StructuralTypeShape::Opaque,
+            crate::StorageShape::BorrowingOpaque { lifetime_count } => {
+                StructuralTypeShape::BorrowingOpaque {
+                    lifetime_count: *lifetime_count,
+                }
+            }
             crate::StorageShape::TypeParameter(_) => StructuralTypeShape::TypeParameter,
             crate::StorageShape::Record(_) => {
                 // The natural layout row of a record with no authored layout:
@@ -1081,9 +1086,13 @@ fn statement_homes<'b>(
             expression_homes(destination, slots, homes);
             expression_homes(value, slots, homes);
         }
-        Statement::PortWrite { port, byte, .. } => {
-            expression_homes(port, slots, homes);
-            expression_homes(byte, slots, homes);
+        Statement::RegisterAccess { inputs, .. } => {
+            for input in inputs {
+                expression_homes(input, slots, homes);
+            }
+        }
+        Statement::GlobalDescriptorTable { operand, .. } => {
+            expression_homes(operand, slots, homes);
         }
         // A scalar local declared without an initializer is its own home.
         Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}
@@ -1141,6 +1150,16 @@ fn expression_homes<'b>(
                 expression_homes(operand, slots, homes);
             }
         }
+        ExpressionKind::RegisterAccess { inputs, .. } => {
+            for input in inputs {
+                expression_homes(input, slots, homes);
+            }
+        }
+        ExpressionKind::DescriptorControl(operation) => {
+            for (input, _) in operation.inputs() {
+                expression_homes(input, slots, homes);
+            }
+        }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
         | ExpressionKind::Float(_)
@@ -1168,6 +1187,7 @@ fn expression_homes<'b>(
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::Establish { operand, .. }
+        | ExpressionKind::RequireValueIndices { operand, .. }
         | ExpressionKind::NativeBorrow { operand, .. }
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Field { base: operand, .. }
@@ -1919,7 +1939,7 @@ impl<'a> Lowering<'a> {
                 if let StorageShape::PrimitiveScalar { scalar_type, .. } = data.shape {
                     return self.initial_content(place, scalar_type);
                 }
-                if data.shape.length_operation().is_some() {
+                if data.shape.descriptor_length_operation().is_some() {
                     let extent = self.project(place, Segment::Extent)?;
                     let scalar_type = ScalarType::Integer(
                         semantic_vocabulary::IntegerType::new(
@@ -2442,6 +2462,231 @@ impl<'a> Lowering<'a> {
         }))
     }
 
+    fn require_value_indices(
+        &mut self,
+        operand: &Expression,
+        indices: &[(
+            semantic_vocabulary::StructuralFieldId,
+            crate::body::ValueIndexExpectation,
+        )],
+        expression: &Expression,
+    ) -> Evaluation<Located> {
+        let Some(ValueType::Record(record, qualification, _)) = expression.result else {
+            return Err(self.internal("a value-index check has no record result"));
+        };
+        let (whole, projected) = self.memberships(record, qualification)?;
+        let value = continuing!(self.record(operand));
+        let mut expected_terms = Vec::with_capacity(indices.len());
+        for (field, expectation) in indices {
+            let term = match expectation {
+                crate::body::ValueIndexExpectation::Expression(expected) => {
+                    self.witness(expected)?.term(&self.erased_applications)
+                }
+                crate::body::ValueIndexExpectation::SameAsSlot(slot) => {
+                    let Some(Bound::Record(dest_root)) = *self.slot_mut(*slot)? else {
+                        return Err(
+                            self.internal("reassigned value-indexed slot has no bound record root")
+                        );
+                    };
+                    if let Some(captured) = self.place_value_indices.get(&(dest_root, *field)) {
+                        captured.clone()
+                    } else {
+                        let scalar_type = self
+                            .record_type(record)?
+                            .erased
+                            .iter()
+                            .find(|erased| erased.id == *field)
+                            .and_then(|erased| erased.value_type.scalar())
+                            .ok_or_else(|| {
+                                self.internal("reassigned value-index field has no scalar carrier")
+                            })?;
+                        let path =
+                            vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                                *field,
+                            )];
+                        match scalar_type {
+                            ScalarType::Integer(scalar_type) => {
+                                semantic_vocabulary::ScalarTerm::IntegerField {
+                                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                                    root: dest_root,
+                                    path,
+                                    scalar_type,
+                                }
+                            }
+                            ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                                root: dest_root,
+                                path,
+                            },
+                            _ => {
+                                return Err(
+                                    self.internal("value index has an unsupported scalar carrier")
+                                );
+                            }
+                        }
+                    }
+                }
+            };
+            expected_terms.push((*field, term));
+        }
+        let check = self.block(expression.source);
+        let (place, exact) = self.root(
+            StructuralPlaceKind::BlockParameter {
+                block: check,
+                position: 0,
+            },
+            record,
+        )?;
+        for (field, term) in &expected_terms {
+            self.place_value_indices
+                .insert((place, *field), term.clone());
+        }
+        // Pass every referenced scalar ValueId as a scalar block parameter of
+        // `check` so the block invariant names only in-scope parameters.
+        let mut scalar_args: Vec<(semantic_vocabulary::ValueId, ScalarType)> = Vec::new();
+        for (_, term) in &expected_terms {
+            collect_scalar_value_ids(term, &mut scalar_args);
+        }
+        let mut arg_ids = Vec::with_capacity(scalar_args.len());
+        let mut remap = Vec::with_capacity(scalar_args.len());
+        for (position, (original, scalar_type)) in scalar_args.into_iter().enumerate() {
+            let param = self.value(
+                scalar_type,
+                ValueOrigin::BlockParameter {
+                    block: check,
+                    position: position as u32,
+                },
+            );
+            self.parameter(check, param, scalar_type)?;
+            arg_ids.push(original);
+            remap.push((original, param));
+        }
+        for (_, term) in &mut expected_terms {
+            remap_scalar_value_ids(term, &remap);
+        }
+        let parameter = terminal_psi::StructuralParameterDeclaration {
+            place,
+            position: 0,
+            structural_type: record,
+            multiplicity: self.held_multiplicity(value, record)?,
+            access: StructuralAccess::Owned,
+            qualifications: whole,
+            projected_qualifications: projected,
+            additional_input_qualifications: Vec::new(),
+        };
+        let id = self.id;
+        self.blocks
+            .get_mut(check)
+            .ok_or(Refusal {
+                reason: RefusalReason::ForeignIdentity,
+                site: terminal_check_tables::RefusalSite::Machine(id, Construct::Block(check)),
+                source_span: None,
+                detail: String::from("a value-index check block is past its function"),
+                obligation: None,
+            })?
+            .structural_parameters
+            .push(parameter);
+        let subject = crate::body::self_place()
+            .ok_or_else(|| self.internal("value-index subject place identity"))?;
+        let mut predicate = Vec::with_capacity(expected_terms.len());
+        for (field, expected) in expected_terms {
+            let scalar_type = expected.scalar_type();
+            let path = vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                field,
+            )];
+            let self_field = match scalar_type {
+                ScalarType::Integer(scalar_type) => semantic_vocabulary::ScalarTerm::IntegerField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: subject,
+                    path: path.clone(),
+                    scalar_type,
+                },
+                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: subject,
+                    path: path.clone(),
+                },
+                _ => {
+                    return Err(self.internal("value index has an unsupported scalar carrier"));
+                }
+            };
+            self.name_clause_contents(
+                &semantic_vocabulary::Proposition::Equal(self_field.clone(), self_field),
+                &[(subject, exact)],
+                None,
+            )?;
+            let actual = match scalar_type {
+                ScalarType::Integer(scalar_type) => semantic_vocabulary::ScalarTerm::IntegerField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: place,
+                    path,
+                    scalar_type,
+                },
+                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: place,
+                    path,
+                },
+                _ => unreachable!("checked above"),
+            };
+            predicate.push(crate::canonical::equal(actual, expected, id)?);
+        }
+        self.invariants.push(terminal_psi::ScalarBlockInvariant {
+            machine: id,
+            header: check,
+            predicate: crate::canonical::conjunction(predicate, id)?,
+            arrivals: Vec::new(),
+        });
+        self.jump_with_structural(
+            check,
+            arg_ids,
+            vec![StructuralArgument::whole(value, StructuralAccess::Owned)],
+            expression.source,
+        )?;
+        self.enter(check);
+        Ok(Reached::Value(Located {
+            root: place,
+            place: exact,
+            path: Vec::new(),
+            record,
+            fresh: true,
+        }))
+    }
+}
+
+fn collect_scalar_value_ids(
+    term: &semantic_vocabulary::ScalarTerm,
+    out: &mut Vec<(semantic_vocabulary::ValueId, ScalarType)>,
+) {
+    let mut pending = vec![term];
+    while let Some(current) = pending.pop() {
+        if let semantic_vocabulary::ScalarTerm::Value { id, scalar_type } = *current {
+            if !out.iter().any(|(existing, _)| *existing == id) {
+                out.push((id, scalar_type));
+            }
+        } else {
+            pending.extend(current.operands());
+        }
+    }
+}
+
+fn remap_scalar_value_ids(
+    term: &mut semantic_vocabulary::ScalarTerm,
+    remap: &[(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId)],
+) {
+    let mut pending = vec![term];
+    while let Some(current) = pending.pop() {
+        if let semantic_vocabulary::ScalarTerm::Value { id, .. } = current {
+            if let Some((_, replacement)) = remap.iter().find(|(original, _)| original == id) {
+                *id = *replacement;
+            }
+        } else {
+            pending.extend(current.operands_mut());
+        }
+    }
+}
+
+impl<'a> Lowering<'a> {
     /// The multiplicity the root `value` was declared with, which a cast
     /// passes on unchanged: a freshly formed reference owns its loan and is
     /// affine although its type permits copies
@@ -2630,9 +2875,17 @@ impl<'a> Lowering<'a> {
             ExpressionKind::Atomic(crate::body::AtomicOperation::Fence(_)) => {
                 Err(self.internal("an atomic fence has no result"))
             }
-            // `record` forms a block's value before its scope ends.
-            ExpressionKind::Block { .. } => {
-                Err(self.internal("a block value is used as a storage place"))
+            ExpressionKind::RegisterAccess { .. } | ExpressionKind::DescriptorControl(_) => {
+                Err(self.internal("a scalar hardware control operation is used as storage"))
+            }
+            ExpressionKind::Block { statements, value } => {
+                for statement in statements {
+                    continuing!(self.statement(statement));
+                }
+                let value = value
+                    .as_deref()
+                    .ok_or_else(|| self.internal("a structural block has no final value"))?;
+                self.located(value)
             }
             ExpressionKind::OwnedTemporary { .. } => {
                 let (root, path, place, _) = continuing!(self.capture_place(expression));
@@ -2817,7 +3070,7 @@ impl<'a> Lowering<'a> {
                         record: backing,
                         fresh: false,
                     };
-                    Some(self.measured_view(&at, expression.source)?.2)
+                    Some(self.collection_length_at(&at, expression.source)?.2)
                 } else {
                     None
                 };
@@ -2944,7 +3197,7 @@ impl<'a> Lowering<'a> {
                     }
                 };
                 let reads_length = shape
-                    .length_operation()
+                    .descriptor_length_operation()
                     .ok_or_else(|| self.internal("a fixed-array cast has no readable view"))?;
                 let source = StructuralArgument {
                     place: captured,
@@ -3037,7 +3290,7 @@ impl<'a> Lowering<'a> {
                     // A window of a descriptor reads it as the descriptor
                     // measurement does. A mutable byte formal has no access in
                     // its carrier (its slot holds the permission), so its
-                    // window observes the bytes shared, like `measured_view`.
+                    // window observes the bytes shared, like `collection_length_at`.
                     access: match self.record_type(record)?.shape {
                         StorageShape::ByteSequence(
                             terminal_psi::ByteSequenceCarrier::BorrowedView {
@@ -3059,7 +3312,7 @@ impl<'a> Lowering<'a> {
                 self.project(exact, Segment::Extent)?;
                 let shape = &self.record_type(record)?.shape;
                 let reads_length = shape
-                    .length_operation()
+                    .descriptor_length_operation()
                     .ok_or_else(|| self.internal("a range has no readable descriptor"))?;
                 let reads_elements = matches!(shape, StorageShape::ElementView { .. });
                 let measurement = self.operation_identity(expression.source);
@@ -3214,6 +3467,7 @@ impl<'a> Lowering<'a> {
                 required_contract,
                 static_reach_binding,
                 static_reach_arguments,
+                forwarded_binders,
                 proof_arguments,
                 arguments,
                 designated,
@@ -3228,6 +3482,7 @@ impl<'a> Lowering<'a> {
                         expression.source,
                         *static_reach_binding,
                         static_reach_arguments,
+                        forwarded_binders,
                         proof_arguments,
                     ),
                     expression.call_context.unwrap_or_default(),
@@ -3298,7 +3553,11 @@ impl<'a> Lowering<'a> {
                 operand,
                 clauses,
                 stated,
+                ..
             } => self.requalify(operand, expression, clauses, Some(stated)),
+            ExpressionKind::RequireValueIndices { operand, indices } => {
+                self.require_value_indices(operand, indices, expression)
+            }
             ExpressionKind::Borrow { access, place, .. } => {
                 let StorageShape::Reference {
                     referent,
@@ -3633,7 +3892,7 @@ impl<'a> Lowering<'a> {
         // Whole records still select an element. Retain this descriptor's
         // current length immediately before the indexed copy or move.
         if let Some((descriptor, _, _)) = &view {
-            self.measured_view(descriptor, source)?;
+            self.collection_length_at(descriptor, source)?;
         }
         let operation = self.operation_identity(source);
         let path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
@@ -4257,9 +4516,11 @@ impl<'a> Lowering<'a> {
                 },
             });
         }
+        let mut captured_erased = Vec::with_capacity(erased.len());
         for (field, expression) in erased {
             let witness = self.witness(expression)?;
             let term = witness.term(&self.erased_applications);
+            captured_erased.push((*field, term.clone()));
             self.tables
                 .erased_field_terms
                 .push(terminal_check_tables::ErasedFieldTerm {
@@ -4276,6 +4537,9 @@ impl<'a> Lowering<'a> {
                 fields: initializers,
             },
         )?;
+        for (field, term) in captured_erased {
+            self.place_value_indices.insert((root, field), term);
+        }
         let at = ProgramPoint::AfterOperation(operation);
         for (field, operand) in roster {
             let leaf = self.project(exact, Segment::Field(field.id))?;
@@ -5160,7 +5424,7 @@ impl<'a> Lowering<'a> {
                 Unserved::Expression("slice element read without a static scalar projection"),
             ));
         }
-        let (_, _, length) = self.measured_view(at, source)?;
+        let (_, _, length) = self.collection_length_at(at, source)?;
         let operation = self.operation_identity(source);
         let site = ExecutionSite::Operation(operation);
         let descriptor = self.storage_path(&at.path, site, source)?;
@@ -5202,7 +5466,11 @@ impl<'a> Lowering<'a> {
             if let Step::Index {
                 owner, fixed: None, ..
             } = *step
-                && self.record_type(owner)?.shape.length_operation().is_some()
+                && self
+                    .record_type(owner)?
+                    .shape
+                    .descriptor_length_operation()
+                    .is_some()
             {
                 let prefix = &steps[..offset];
                 let mut place = self.exact_root(root)?;
@@ -5216,16 +5484,16 @@ impl<'a> Lowering<'a> {
                     record: owner,
                     fresh: false,
                 };
-                self.measured_view(&descriptor, source)?;
+                self.collection_length_at(&descriptor, source)?;
             }
         }
         Ok(())
     }
 
-    /// Measuring a view keeps the storage form chosen for its descriptor.
-    /// Stored shared-view fields use the field operation; descriptors with
-    /// their own declared type retain the complete ordinary source path.
-    fn measured_view(
+    /// Observe the selected collection without taking custody of its contents.
+    /// Stored byte views retain their field operation. An inline array takes
+    /// its count from the declaration reached by this exact projection.
+    fn collection_length_at(
         &mut self,
         at: &Located,
         source: SourceOrigin,
@@ -5238,9 +5506,8 @@ impl<'a> Lowering<'a> {
             .record_type(at.record)?
             .shape
             .length_operation()
-            .ok_or_else(|| self.internal("a length observation has no collection descriptor"))?;
+            .ok_or_else(|| self.internal("a length observation requires a readable collection"))?;
         self.name_contents(at.place, ValueType::record(at.record))?;
-        self.project(at.place, Segment::Extent)?;
         let operation = self.operation_identity(source);
         let mut path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
         let field = match at.path.last() {
@@ -5296,7 +5563,7 @@ impl<'a> Lowering<'a> {
         ) {
             return Err(self.internal("a byte observation has no byte descriptor"));
         }
-        let (source, field, length) = self.measured_view(at, source)?;
+        let (source, field, length) = self.collection_length_at(at, source)?;
         Ok(match field {
             Some(field) => ByteSequenceOperand::Field {
                 source,
@@ -5406,9 +5673,12 @@ impl<'a> Lowering<'a> {
         if measure != crate::source_state::expression::CollectionMeasure::Length {
             return Err(self.internal("a collection measure has no canonical operation"));
         }
-        // Locate a call or constructor once, then measure its actual descriptor.
         let at = continuing!(self.located(base));
-        let (_, _, length) = self.measured_view(&at, source)?;
+        self.measure_indexed_views(at.root, &at.path, source)?;
+        let (_, _, length) = self.collection_length_at(&at, source)?;
+        if at.fresh {
+            self.retire_homes(&[at.root], source)?;
+        }
         Ok(Reached::Value(Value::Scalar(length)))
     }
 
@@ -5859,7 +6129,7 @@ impl<'a> Lowering<'a> {
         let site = ExecutionSite::Block(self.current()?);
         // The length observation and the selected edge use the identical
         // descriptor prefix and evaluated selector, with no intervening effect.
-        self.measured_view(&view, source)?;
+        self.collection_length_at(&view, source)?;
         let path = self.storage_path(&steps[..=position], site, source)?;
         let memberships = self.memberships(record, qualification)?;
         let (captured, mut exact) = self.forward_borrow(
@@ -6429,6 +6699,7 @@ mod tests {
                         required_contract: None,
                         static_reach_binding: None,
                         static_reach_arguments: Vec::new(),
+                        forwarded_binders: Vec::new(),
                         proof_arguments: Vec::new(),
                     },
                     result: Some(plain),

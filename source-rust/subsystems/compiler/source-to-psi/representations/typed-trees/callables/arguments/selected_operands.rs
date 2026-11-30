@@ -222,6 +222,31 @@ impl TypedTrees {
         }
     }
 
+    /// A closed const expression still awaiting its admitted value. A literal
+    /// already supplies the canonical argument of its declared carrier.
+    pub fn unevaluated_const_argument(
+        &self,
+        reference: types::TypeReferenceHandle,
+    ) -> Option<expression::ExpressionHandle> {
+        let types = &self.type_reference_table;
+        if !types.contains_type_reference(reference) {
+            return None;
+        }
+        let types::TypeReferenceNode::ConstExpression(expression) =
+            *types.type_reference(reference)
+        else {
+            return None;
+        };
+        if matches!(
+            self.expression_table.expression(expression),
+            expression::ExpressionNode::Integer(_) | expression::ExpressionNode::Boolean(_)
+        ) || !crate::source_state::domain::index_argument_is_closed(self, reference)
+        {
+            return None;
+        }
+        Some(expression)
+    }
+
     pub fn static_const_literal_from_type_reference(
         &self,
         reference: types::TypeReferenceHandle,
@@ -284,11 +309,9 @@ impl CallableApplication {
             types::TypeReferenceNode::ConstExpression(value) => {
                 Ok(program.expression_table.insert_copy(value))
             }
-            types::TypeReferenceNode::Named { symbol, name } if !symbol.is_valid() => {
-                let value = application_identity::const_value::CanonicalConstValue::from_atom(
-                    name.as_str(),
-                )
-                .ok_or("callable expression argument has no represented canonical value")?;
+            types::TypeReferenceNode::Named { symbol, .. } if !symbol.is_valid() => {
+                let value = crate::source_state::canonical_const_argument_value(program, reference)
+                    .ok_or("callable expression argument has no represented canonical value")?;
                 let decoded = value
                     .decode_encoding()
                     .ok_or("callable canonical value is malformed")?;
@@ -436,6 +459,17 @@ impl CallableApplication {
             .cloned()
             .ok_or("applied callable lost its selected operand's diagnostic name")?;
         let node = if let Some(application) = &selected.application {
+            if let Some(sign) = program.symbols.integer_family(selected.symbol) {
+                let [width] = application.arguments.as_ref() else {
+                    return Err("an indexed integer type requires one width");
+                };
+                if !application.lifetime_arguments.is_empty() {
+                    return Err("an indexed integer type takes no lifetime arguments");
+                }
+                if let Some(reference) = program.closed_integer_family_reference(sign, width)? {
+                    return Ok(reference);
+                }
+            }
             let arguments = application
                 .arguments
                 .iter()

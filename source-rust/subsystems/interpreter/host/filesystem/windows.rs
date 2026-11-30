@@ -14,6 +14,8 @@ use super::{FilesystemContext, Formal, TerminalRuntimeError, rejection};
 
 #[path = "windows_contracts.rs"]
 mod contracts;
+#[path = "windows_mapped.rs"]
+pub(super) mod mapped;
 
 #[derive(Default)]
 pub(super) struct Handles {
@@ -66,6 +68,14 @@ enum Effect {
     OpenRelative,
     Disposition,
     SetInformation { class: u32, bytes: u32 },
+    LastError,
+    SetLastError,
+    CurrentProcess,
+    NtStatusToDosError,
+    HardLink,
+    Utf8Convert,
+    Lock,
+    Unlock,
 }
 
 pub(in super::super) struct Call {
@@ -89,7 +99,7 @@ pub(super) fn admit(
     {
         return Ok(None);
     }
-    let Some(contract) = contracts::select(program, declaration, binding, layouts)? else {
+    let Some(contract) = contracts::select(program, declaration, binding, layouts, false)? else {
         return Ok(None);
     };
     let namespace = context

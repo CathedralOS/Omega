@@ -104,6 +104,32 @@ pub(crate) struct RegionVariable {
 /// One substitution: each listed parameter stands for the region beside it.
 pub(crate) type Substitution = Vec<(LifetimeParameterIdentity, Region)>;
 
+/// Two source arguments can have the same lifetime at the first formation of
+/// a shared layout. That parameter can be rebound only if both uses agree.
+fn record_lifetime_bindings(
+    own: &[Region],
+    applied: &[Region],
+) -> Result<Substitution, &'static str> {
+    if own.len() != applied.len() {
+        return Err("record applied at another number of regions than it declares");
+    }
+    let mut bindings = Vec::new();
+    for (&parameter, &actual) in own.iter().zip(applied) {
+        let Region::Parameter(parameter) = parameter else {
+            continue;
+        };
+        if let Some((_, prior)) = bindings.iter().find(|(key, _)| *key == parameter) {
+            if *prior != actual {
+                return Err("one retained record region has distinct occurrence arguments");
+            }
+        } else {
+            bindings.push((parameter, actual));
+        }
+    }
+    bindings.retain(|(parameter, actual)| Region::Parameter(*parameter) != *actual);
+    Ok(bindings)
+}
+
 impl Program<'_> {
     /// A region nothing has decided yet.
     pub(crate) fn fresh_region(&mut self) -> Region {
@@ -237,16 +263,7 @@ impl Program<'_> {
         &self,
         owner: SymbolHandle,
     ) -> impl ExactSizeIterator<Item = LifetimeParameterIdentity> {
-        let declaration = self.typed.lifetime_declaration_owner(owner);
-        let count = crate::source_state::type_identity::declaration_lifetime_parameters(
-            self.typed,
-            declaration,
-        )
-        .map_or(0, <[_]>::len);
-        (0..count).map(move |ordinal| LifetimeParameterIdentity {
-            declaration,
-            ordinal,
-        })
+        self.typed.executable_lifetime_parameters(owner).into_iter()
     }
 
     /// The lifetime parameters `owner` declares, as regions in order.
@@ -348,20 +365,35 @@ impl Program<'_> {
     ) -> Checked<Vec<Region>> {
         let source = self.record_source(id, record)?;
         let mut own = self.own_regions(source.declaration);
+        let mut next_ordinal = own.len();
         if let Some(application) = &source.application {
-            own.extend(
-                application
-                    .substitutions
-                    .iter()
-                    .filter_map(|(_, argument)| {
-                        super::source_records::retained_argument_region(
-                            self.typed,
-                            &application.scope,
-                            *argument,
-                        )
-                        .map(Region::Parameter)
-                    }),
-            );
+            for (_, argument) in &application.substitutions {
+                let parameters = super::source_records::retained_regions(
+                    self.typed,
+                    &application.scope,
+                    *argument,
+                )
+                .ok_or_else(|| {
+                    refuse_at(
+                        id,
+                        Unserved::Typing("record application lost its argument regions"),
+                    )
+                })?;
+                for parameter in parameters {
+                    match parameter {
+                        super::source_records::RetainedRegion::Named(parameter) => {
+                            own.push(Region::Parameter(parameter));
+                        }
+                        super::source_records::RetainedRegion::Elided(_, _) => {
+                            own.push(Region::Parameter(LifetimeParameterIdentity {
+                                declaration: source.declaration,
+                                ordinal: next_ordinal,
+                            }));
+                            next_ordinal += 1;
+                        }
+                    }
+                }
+            }
         }
         Ok(own)
     }
@@ -388,10 +420,8 @@ impl Program<'_> {
                 .as_ref()
                 .is_some_and(|app| {
                     app.substitutions.iter().any(|(_, arg)| {
-                        super::source_records::retained_argument_region(
-                            self.typed, &app.scope, *arg,
-                        )
-                        .is_some()
+                        super::source_records::retained_regions(self.typed, &app.scope, *arg)
+                            .is_none_or(|parameters| !parameters.is_empty())
                     })
                 })
             {
@@ -404,22 +434,8 @@ impl Program<'_> {
         }
         let own = self.record_region_parameters(id, record)?;
         let applied = self.region_tuple(regions);
-        if own.len() != applied.len() {
-            return Err(refuse_at(
-                id,
-                Unserved::Typing("record applied at another number of regions than it declares"),
-            ));
-        }
-        Ok(own
-            .into_iter()
-            .zip(applied)
-            .filter_map(|(parameter, argument)| match parameter {
-                Region::Parameter(parameter) if Region::Parameter(parameter) != *argument => {
-                    Some((parameter, *argument))
-                }
-                _ => None,
-            })
-            .collect())
+        record_lifetime_bindings(&own, applied)
+            .map_err(|reason| refuse_at(id, Unserved::Typing(reason)))
     }
 
     /// Extends `bound` so that `formal`, with `bound` applied, is `actual`,
@@ -760,6 +776,273 @@ impl Program<'_> {
             _ => false,
         }
     }
+
+    /// Constrains an undecided region variable to live within `ceiling`
+    /// (`variable <= ceiling`) without mutating `ceiling` itself.
+    fn bound_variable_within(&mut self, variable: u32, ceiling: Region) {
+        let Region::Variable(variable) = self.resolved(Region::Variable(variable)) else {
+            return;
+        };
+        let ceiling = self.resolved(ceiling);
+        if ceiling == Region::Variable(variable) {
+            return;
+        }
+        let Region::Variable(bound) = self.loan_region(ceiling) else {
+            unreachable!("loan_region always allocates a region variable");
+        };
+        let linked = self.decide(bound, Region::Variable(variable));
+        debug_assert!(linked, "joining two variables never fails");
+    }
+
+    /// A region within both `left` and `right`, leaving both inputs untouched.
+    fn join_covariant_regions(&mut self, left: Region, right: Region) -> Region {
+        let (left, right) = (self.resolved(left), self.resolved(right));
+        if left == right {
+            return left;
+        }
+        let joined = self.fresh_region();
+        let Region::Variable(variable) = joined else {
+            unreachable!("fresh_region always allocates a region variable");
+        };
+        self.bound_variable_within(variable, left);
+        self.bound_variable_within(variable, right);
+        joined
+    }
+
+    /// Which region positions of `row` may be shortened when joining values
+    /// from different control-flow arms. Outer reference and view lifetimes
+    /// are covariant; regions reached behind `@mutable`, `@write`, or opaque
+    /// carriers remain invariant.
+    fn covariant_region_positions(
+        &self,
+        id: MachineId,
+        row: semantic_vocabulary::StructuralTypeId,
+        arity: usize,
+    ) -> Vec<bool> {
+        let mut active = Vec::new();
+        self.record_region_covariance(id, row, arity, &mut active)
+    }
+
+    fn record_region_covariance(
+        &self,
+        id: MachineId,
+        row: semantic_vocabulary::StructuralTypeId,
+        arity: usize,
+        active: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+    ) -> Vec<bool> {
+        use crate::body::StorageShape;
+        use terminal_psi::{ByteSequenceCarrier, StructuralAccess};
+
+        if arity == 0 {
+            return Vec::new();
+        }
+        if active.contains(&row) {
+            return vec![false; arity];
+        }
+        let Some(record) = self.records.get(row) else {
+            return vec![false; arity];
+        };
+        active.push(row);
+        let result = match &record.shape {
+            StorageShape::ByteSequence(
+                ByteSequenceCarrier::BorrowedView { .. } | ByteSequenceCarrier::BoundedView { .. },
+            ) => {
+                let mut out = vec![false; arity];
+                out[0] = true;
+                out
+            }
+            StorageShape::Reference { referent, access } => {
+                let mut out = vec![false; arity];
+                out[0] = true;
+                if *access == StructuralAccess::SharedBorrow && arity > 1 {
+                    let inner = self.record_region_covariance(id, *referent, arity - 1, active);
+                    out[1..].copy_from_slice(&inner);
+                }
+                out
+            }
+            StorageShape::ElementView {
+                element, access, ..
+            } => {
+                let mut out = vec![false; arity];
+                out[0] = true;
+                if *access == Some(StructuralAccess::SharedBorrow) && arity > 1 {
+                    let inner = self.record_region_covariance(id, *element, arity - 1, active);
+                    out[1..].copy_from_slice(&inner);
+                }
+                out
+            }
+            StorageShape::FixedArray { element, .. } => {
+                self.record_region_covariance(id, *element, arity, active)
+            }
+            StorageShape::Record(fields) => {
+                self.aggregate_region_covariance(id, row, arity, fields.iter(), active)
+            }
+            StorageShape::Sum(cases) => self.aggregate_region_covariance(
+                id,
+                row,
+                arity,
+                cases.iter().flat_map(|case| case.fields.iter()),
+                active,
+            ),
+            StorageShape::Opaque
+            | StorageShape::BorrowingOpaque { .. }
+            | StorageShape::TypeParameter(_)
+            | StorageShape::ByteSequence(_)
+            | StorageShape::AtomicCell(_)
+            | StorageShape::PrimitiveScalar { .. } => vec![false; arity],
+        };
+        active.pop();
+        result
+    }
+
+    fn aggregate_region_covariance<'f>(
+        &self,
+        id: MachineId,
+        row: semantic_vocabulary::StructuralTypeId,
+        arity: usize,
+        fields: impl Iterator<Item = &'f crate::body::RecordField>,
+        active: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+    ) -> Vec<bool> {
+        let Ok(own) = self.record_region_parameters(id, row) else {
+            return vec![false; arity];
+        };
+        if own.len() != arity {
+            return vec![false; arity];
+        }
+        let mut out = vec![true; arity];
+        for field in fields {
+            let ValueType::Record(field_row, _, field_regions) = field.value_type else {
+                continue;
+            };
+            let tuple = self.region_tuple(field_regions);
+            if tuple.is_empty() {
+                continue;
+            }
+            let field_cov = self.record_region_covariance(id, field_row, tuple.len(), active);
+            for (&region, &covariant) in tuple.iter().zip(&field_cov) {
+                if !covariant {
+                    for (slot, &parameter) in out.iter_mut().zip(&own) {
+                        if parameter == region {
+                            *slot = false;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The expected type handed to one arm of a `match`. Covariant region
+    /// positions that are open variables (or inferred from an earlier arm)
+    /// receive fresh arm-local variables so one arm's typing cannot pin the
+    /// match's shared region before the other arms join.
+    pub(super) fn match_arm_expected(
+        &mut self,
+        id: MachineId,
+        expected: ValueType,
+        inferred: bool,
+    ) -> ValueType {
+        let ValueType::Record(row, qualification, regions) = expected else {
+            return expected;
+        };
+        if regions == Regions::NONE {
+            return expected;
+        }
+        let tuple = self.region_tuple(regions).to_vec();
+        let covariant = self.covariant_region_positions(id, row, tuple.len());
+        let mut changed = false;
+        let mut arm_tuple = Vec::with_capacity(tuple.len());
+        for (region, is_covariant) in tuple.into_iter().zip(covariant) {
+            let resolved = self.resolved(region);
+            if is_covariant && (inferred || matches!(resolved, Region::Variable(_))) {
+                arm_tuple.push(self.fresh_region());
+                changed = true;
+            } else {
+                arm_tuple.push(resolved);
+            }
+        }
+        if !changed {
+            return expected;
+        }
+        ValueType::Record(row, qualification, self.intern_regions(arm_tuple))
+    }
+
+    /// Joins `arm` into a `match` result type `earlier`. Carriers, access, and
+    /// domains must match exactly. Invariant regions require equality;
+    /// covariant regions meet at a region variable bounded by every arm,
+    /// while explicit outer regions remain rigid.
+    pub(super) fn join_match_arm_type(
+        &mut self,
+        id: MachineId,
+        earlier: ValueType,
+        arm: ValueType,
+        inferred: bool,
+    ) -> Option<ValueType> {
+        if earlier.erased() != arm.erased() {
+            return None;
+        }
+        let ValueType::Record(row, qualification, earlier_regions) = earlier else {
+            return Some(earlier);
+        };
+        if earlier_regions == arm.regions() {
+            return Some(earlier);
+        }
+        let left = self.region_tuple(earlier_regions).to_vec();
+        let right = self.region_tuple(arm.regions()).to_vec();
+        if left.len() != right.len() {
+            return None;
+        }
+        let covariant = self.covariant_region_positions(id, row, left.len());
+        let saved = self.region_variables.clone();
+        let mut joined = Vec::with_capacity(left.len());
+        for ((left, right), is_covariant) in left.into_iter().zip(right).zip(covariant) {
+            let (left, right) = (self.resolved(left), self.resolved(right));
+            if left == right {
+                joined.push(left);
+                continue;
+            }
+            if !is_covariant {
+                let decided = match (left, right) {
+                    (Region::Variable(variable), other) | (other, Region::Variable(variable)) => {
+                        self.decide(variable, other)
+                    }
+                    _ => false,
+                };
+                if !decided {
+                    self.region_variables = saved;
+                    return None;
+                }
+                joined.push(self.resolved(left));
+                continue;
+            }
+            if inferred {
+                joined.push(self.join_covariant_regions(left, right));
+            } else {
+                match (left, right) {
+                    (Region::Variable(variable), ceiling) => {
+                        self.bound_variable_within(variable, ceiling);
+                        joined.push(Region::Variable(variable));
+                    }
+                    (required, Region::Variable(variable)) => {
+                        if !self.decide(variable, required) {
+                            self.region_variables = saved;
+                            return None;
+                        }
+                        joined.push(required);
+                    }
+                    _ => {
+                        self.region_variables = saved;
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(ValueType::Record(
+            row,
+            qualification,
+            self.intern_regions(joined),
+        ))
+    }
 }
 
 impl Program<'_> {
@@ -877,13 +1160,24 @@ impl Program<'_> {
                 } => {
                     self.named_reference_region(machine, reference, lexical_owner, tag.as_str())?
                 }
-                // Elided: a fresh lifetime of the signature, a region variable
-                // of a local, refused in a field, or the one identity it has
-                // anywhere else.
-                _ => match self.elided_region(machine)? {
-                    Some(region) => region,
-                    None => self.fixed_region(identity.to_owned()),
-                },
+                // Elided: a synthetic parameter bound to a substituted type
+                // argument while reading record members, else a fresh lifetime
+                // of the signature, a region variable of a local, refused in a
+                // field, or the one identity it has anywhere else.
+                _ => {
+                    if let Some(region) = self.elided_member_regions.iter().rev().find_map(
+                        |(bound_handle, bound_slot, region)| {
+                            (*bound_handle == reference && *bound_slot == 0).then_some(*region)
+                        },
+                    ) {
+                        region
+                    } else {
+                        match self.elided_region(machine)? {
+                            Some(region) => region,
+                            None => self.fixed_region(identity.to_owned()),
+                        }
+                    }
+                }
             },
         )
     }

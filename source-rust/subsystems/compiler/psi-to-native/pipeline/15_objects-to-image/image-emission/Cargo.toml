@@ -17,8 +17,7 @@ physical-program = { path = "../../../representations/post-allocation-machine/bo
 installation-admission = { path = "../../../verification/installation-admission" }
 wire = { path = "../../../../../../foundation/wire" }
 target-vocabulary = { path = "../../../representations/target-operations/target-vocabulary" }
-verified-optimization-input = { path = "../../../representations/abstract-operations/verified-optimization-input" }
-provider-admission = { path = "../../../verification/provider-admission" }
+provider-cohorts = { path = "../../../verification/provider-admission/cohorts" }
 register-model = { path = "../../../targets/register-model" }
 post-allocation-machine = { path = "../../../representations/post-allocation-machine" }
 runtime-abi = { path = "../../../targets/runtime-abi" }
@@ -32,7 +31,8 @@ image = { path = "../image" }
 image-elf = { path = "../image-elf" }
 image-macho = { path = "../image-macho" }
 image-pe = { path = "../image-pe" }
-object-file = { path = "../../14_placed-functions-to-objects" }
+native-object = { path = "../../../representations/object-file" }
+published-object = { path = "../../../representations/object-file/published" }
 target = { path = "../../../targets/target" }
 machine-code = { path = "../../../representations/machine-code" }
 function-identity = { path = "../../../representations/function-identity" }
@@ -49,4 +49,4 @@ iced-x86 = { version = "1.21", default-features = false, features = ["std", "dec
 entry-planning = { path = "../../09_post-allocation-machine-to-framed-machine/entry-planning" }
 frame-planning = { package = "post-allocation-machine-to-framed-machine", path = "../../09_post-allocation-machine-to-framed-machine" }
 native-encoding = { path = "../../11_bound-framed-machine-to-selected-form-encoding" }
-isa-x86_64 = { path = "../../11_bound-framed-machine-to-selected-form-encoding/isa-x86_64" }
+isa-x86_64 = { path = "../../../targets/isa-x86_64" }

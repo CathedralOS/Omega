@@ -43,8 +43,9 @@ pub(super) enum ClauseUse<'a> {
     /// A carrier value. An anonymous literal lands in the given carrier.
     Scalar(Option<ScalarType>),
     /// The carrier value of a call: what the selected declaration returns,
-    /// or what the called machine's body computes.
-    Value,
+    /// or what the called machine's body computes. A result or field
+    /// declaration supplies the expected type of its expression.
+    Value(Option<ValueType>),
     /// A mathematical integer, which no carrier bounds.
     Integer,
 }
@@ -55,6 +56,7 @@ pub(super) enum ClauseTerm {
     Proposition(Proposition),
     Scalar(ScalarTerm, ValueType),
     Place(semantic_vocabulary::StructuralCaseSubject, ValueType),
+    Constructed(ValueType, Vec<ClauseTerm>),
     Integer(IntegerMathTerm),
 }
 
@@ -286,6 +288,78 @@ impl Program<'_> {
         let unavailable = |what| refuse_at(id, Unserved::Contract(what));
         if !expression.is_valid() {
             return Err(unavailable("missing term"));
+        }
+
+        // A constructed term forms every declared field under the callee's
+        // argument bindings. The called machine checks the record invariant.
+        if let ClauseUse::Value(Some(expected)) = usage {
+            if let Some(scalar) = expected.scalar() {
+                let (value, ty) = self
+                    .clause_term(id, scope, expression, ClauseUse::Scalar(Some(scalar)))?
+                    .scalar(id)?;
+                if !self.agrees(Some(expected), Some(ty)) {
+                    return Err(unavailable(
+                        "called machine's body differs from its result type",
+                    ));
+                }
+                return Ok(ClauseTerm::Scalar(value, ty));
+            }
+            let ValueType::Record(record, Qualification::NONE, _) = expected else {
+                return Err(unavailable(
+                    "called machine in a clause returns an unsupported record type",
+                ));
+            };
+            let literal = match table.expression(expression) {
+                ExpressionNode::Call(_) | ExpressionNode::Member(_) => {
+                    let returned =
+                        self.clause_term(id, scope, expression, ClauseUse::Value(None))?;
+                    if !matches!(&returned, ClauseTerm::Constructed(actual, _) if self.agrees(Some(expected), Some(*actual)))
+                    {
+                        return Err(unavailable(
+                            "called machine's body differs from its record result",
+                        ));
+                    }
+                    return Ok(returned);
+                }
+                ExpressionNode::StructLiteral(literal) => literal,
+                _ => {
+                    return Err(unavailable(
+                        "called machine in a clause does not construct its returned record",
+                    ));
+                }
+            };
+            let (constructed, _) =
+                self.record_literal_type(id, expression, literal, Some(expected))?;
+            let exact_result = self.agrees(Some(expected), Some(constructed));
+            let data = self.data_type(id, record)?;
+            if !exact_result
+                || literal.case_symbol.is_some()
+                || !data.cases().is_empty()
+                || !data.erased.is_empty()
+            {
+                return Err(unavailable(
+                    "record in a clause differs from its returned field schema",
+                ));
+            }
+            let mut fields = (0..data.fields().len()).map(|_| None).collect::<Vec<_>>();
+            for field in table.struct_fields(literal.fields) {
+                let position = self.field_position(
+                    id,
+                    record,
+                    field.field_symbol,
+                    Unserved::Contract("record literal names a field outside its return type"),
+                )?;
+                let ty = self.data_type(id, record)?.fields()[position].value_type;
+                let term = self.clause_term(id, scope, field.value, ClauseUse::Value(Some(ty)))?;
+                if fields[position].replace(term).is_some() {
+                    return Err(unavailable("record literal repeats a returned field"));
+                }
+            }
+            let fields = fields
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| unavailable("record in a clause has an unformed field"))?;
+            return Ok(ClauseTerm::Constructed(expected, fields));
         }
 
         for test in table.executable_domain_tests(expression) {
@@ -774,15 +848,10 @@ impl Program<'_> {
                                         || matches!(
                                             scope.result,
                                             ResultTerm::Structural(..)
-                                        )))) =>
+                                        ))))
+                            && let Some((root, path, value_type)) =
+                                self.read_projection(id, scope, read, None)? =>
                     {
-                        let Some((root, path, value_type)) =
-                            self.read_projection(id, scope, read, None)?
-                        else {
-                            return Err(unavailable(
-                                "name other than the clause's subject, a field of it or a literal",
-                            ));
-                        };
                         let Some(path) = static_read_path(&path) else {
                             let ValueType::Scalar(scalar_type, _) = value_type else {
                                 return Err(unavailable(
@@ -953,7 +1022,12 @@ impl Program<'_> {
                     // Other formal projections need their own input or
                     // completion storage correspondence; a readable spelling
                     // does not supply it.
-                    ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
+                    ExpressionNode::Member(_) => {
+                        break 'read self
+                            .clause_term(id, scope, read, ClauseUse::Value(None))?
+                            .scalar(id)?;
+                    }
+                    ExpressionNode::Indexed(_) => {
                         return Err(unavailable("clause that projects a formal or result"));
                     }
                     ExpressionNode::Integer(literal)
@@ -982,8 +1056,24 @@ impl Program<'_> {
                         let value = literal
                             .value_bignum()
                             .ok_or_else(|| unavailable("invalid integer literal"))?;
-                        let term = ScalarTerm::integer_literal(integer, value)
-                            .map_err(|_| unavailable("integer literal outside its type"))?;
+                        let term = if matches!(
+                            integer.width(),
+                            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+                        ) {
+                            let formed_type =
+                                semantic_vocabulary::IntegerType::new(integer.sign(), 64)
+                                    .map_err(|_| unavailable("integer literal carrier"))?;
+                            let formed = ScalarTerm::integer_literal(formed_type, value)
+                                .map_err(|_| unavailable("integer literal outside its type"))?;
+                            ScalarTerm::IntegerExactCast {
+                                source_type: formed_type,
+                                target_type: integer,
+                                operand: Box::new(formed),
+                            }
+                        } else {
+                            ScalarTerm::integer_literal(integer, value)
+                                .map_err(|_| unavailable("integer literal outside its type"))?
+                        };
                         (term, ValueType::plain(ScalarType::Integer(integer)))
                     }
                     ExpressionNode::Binary(_)
@@ -1461,7 +1551,7 @@ impl Program<'_> {
                         )
                     }
                     ExpressionNode::Call(_) => self
-                        .clause_term(id, scope, read, ClauseUse::Value)?
+                        .clause_term(id, scope, read, ClauseUse::Value(None))?
                         .scalar(id)?,
                     _ => return Err(unavailable("expression with no carrier value term")),
                 }
@@ -1511,6 +1601,19 @@ impl Program<'_> {
                 return Ok(ClauseTerm::from_type(body.clone()));
             }
             return Err(unavailable("expected a proof-relevant mathematical type"));
+        }
+        // A static callback result-relation projection `F::ensures(a1, ..., an, r)`:
+        // - Over an abstract callback binder (`MachineParameter`), emit the
+        //   opaque per-invocation `DeclarationIdentity` proposition.
+        // - Over a selected concrete machine (after Stage 04 specialization),
+        //   substitute `(a1, ..., an, r)` into its published `ensures` clauses.
+        if matches!(usage, ClauseUse::Proposition)
+            && let ExpressionNode::Call(call) = table.expression(expression)
+            && call.callback_result_relation.is_valid()
+        {
+            return self
+                .callback_result_relation_proposition(id, scope, call)
+                .map(ClauseTerm::Proposition);
         }
         // A compiler-synthesized structural comparison is proof-transparent
         // through its checked body (contracts.md, "Equality bridges and
@@ -1595,10 +1698,10 @@ impl Program<'_> {
             )));
         }
         let mut inferred = Vec::new();
-        let reading_scalar = abstract_application && matches!(usage, ClauseUse::Value);
+        let reading_scalar = abstract_application && matches!(usage, ClauseUse::Value(_));
         let operands = match &mut usage {
             ClauseUse::Operand(expected, values) => Some((Some(*expected), &mut **values)),
-            ClauseUse::Value if reading_scalar => Some((None, &mut inferred)),
+            ClauseUse::Value(_) if reading_scalar => Some((None, &mut inferred)),
             _ => None,
         };
         if let Some((mut expected, values)) = operands {
@@ -1705,7 +1808,7 @@ impl Program<'_> {
                         }
                     } else {
                         ClauseOperand::Application {
-                            declaration: ClauseDeclaration {
+                            declaration: ClauseDeclaration::Source {
                                 member: (target.arena_index(), target.generation()),
                                 supplier: None,
                             },
@@ -1783,7 +1886,7 @@ impl Program<'_> {
                         }
                     }
                     ClauseOperand::Application {
-                        declaration: ClauseDeclaration {
+                        declaration: ClauseDeclaration::Source {
                             member: (symbol.arena_index(), symbol.generation()),
                             supplier: None,
                         },
@@ -2109,10 +2212,16 @@ impl Program<'_> {
                                 .operand(id)?,
                         );
                     }
-                    let declaration = ClauseDeclaration {
-                        member: (member.arena_index(), member.generation()),
-                        supplier: supplier
-                            .map(|symbol| (symbol.arena_index(), symbol.generation())),
+                    let declaration = if let (Some(supplier), Some(realization)) =
+                        (supplier, &realization)
+                    {
+                        self.selected_clause_declaration(id, supplier, member, realization.symbol)?
+                    } else {
+                        ClauseDeclaration::Source {
+                            member: (member.arena_index(), member.generation()),
+                            supplier: supplier
+                                .map(|symbol| (symbol.arena_index(), symbol.generation())),
+                        }
                     };
                     if let Some(realization) = &realization {
                         let carriers = arguments
@@ -2124,7 +2233,13 @@ impl Program<'_> {
                             .ok_or_else(|| unavailable("clause application lost an operand"))?;
                         self.record_applied_operation(
                             id,
-                            realization.symbol,
+                            (
+                                supplier.ok_or_else(|| {
+                                    unavailable("realized operation has no supplier")
+                                })?,
+                                member,
+                                realization.symbol,
+                            ),
                             declaration,
                             &carriers,
                             result,
@@ -2318,7 +2433,7 @@ impl Program<'_> {
                         .clause_term(id, scope, cast.value, ClauseUse::Operand(carrier, values))?
                         .operand(id)?;
                     ClauseOperand::Application {
-                        declaration: ClauseDeclaration {
+                        declaration: ClauseDeclaration::Source {
                             member: (declaration.arena_index(), declaration.generation()),
                             supplier: None,
                         },
@@ -2452,7 +2567,7 @@ impl Program<'_> {
                         )?
                         .operand(id)?;
                     ClauseOperand::Application {
-                        declaration: ClauseDeclaration {
+                        declaration: ClauseDeclaration::Source {
                             member: (field.arena_index(), field.generation()),
                             supplier: None,
                         },
@@ -2479,7 +2594,7 @@ impl Program<'_> {
                         .clause_term(id, scope, cast.value, ClauseUse::Operand(carrier, values))?
                         .operand(id)?;
                     ClauseOperand::Application {
-                        declaration: ClauseDeclaration {
+                        declaration: ClauseDeclaration::Source {
                             member: (declaration.arena_index(), declaration.generation()),
                             supplier: None,
                         },
@@ -2519,7 +2634,10 @@ impl Program<'_> {
                 declaration,
                 arguments,
             } = &operand
-                && let Some((index, generation)) = declaration.supplier
+                && let ClauseDeclaration::Source {
+                    supplier: Some((index, generation)),
+                    ..
+                } = *declaration
                 && let Some(binding) = self
                     .static_contracts
                     .record_binding_mut(symbols::SymbolHandle::from_parts(index, generation))
@@ -2546,11 +2664,120 @@ impl Program<'_> {
             }
             return Ok(ClauseTerm::Operand(position));
         }
+        if let ExpressionNode::Member(member) = table.expression(expression)
+            && matches!(usage, ClauseUse::Value(_))
+        {
+            // An admitted storage projection was read at its own place above.
+            // A formal or result reaching this path has no constructed fields to unpack.
+            if let ExpressionNode::Name(path) = table.expression(member.receiver)
+                && (path.reserved_result_of.is_valid()
+                    || path
+                        .resolved_symbol()
+                        .is_some_and(|symbol| scope.slots.iter().any(|slot| slot.symbol == symbol)))
+            {
+                if path.reserved_result_of.is_valid() {
+                    self.require_result_owner(id, scope, path.reserved_result_of)?;
+                }
+                return Err(unavailable("clause that projects a formal or result"));
+            }
+            let receiver = self.clause_term(id, scope, member.receiver, ClauseUse::Value(None))?;
+            let ClauseTerm::Constructed(ValueType::Record(record, _, _), mut fields) = receiver
+            else {
+                return Err(unavailable("projected call did not return a record"));
+            };
+            let position = self.field_position(
+                id,
+                record,
+                member.selection.field_symbol(),
+                Unserved::Contract("projection names a field outside the called result"),
+            )?;
+            let selected = fields.swap_remove(position);
+            // Selecting one field still forms its siblings, including fields
+            // of a nested record whose values the caller will never read.
+            while let Some(other) = fields.pop() {
+                match other {
+                    ClauseTerm::Constructed(_, children) => fields.extend(children),
+                    ClauseTerm::Scalar(value, _) => self.retain_term_formation(id, [value])?,
+                    _ => return Err(unavailable("record contains an unformed clause field")),
+                }
+            }
+            return Ok(selected);
+        }
         let ExpressionNode::Call(call) = table.expression(expression) else {
             return Err(unavailable("clause application lost its selected call"));
         };
         let unfolded = self.unfold(id, scope, call)?;
-        let (term, used) = self.within_unfolding(
+        let actual_places = unfolded.actual_places;
+        let remap_prop = |proposition: Proposition| -> Checked<Proposition> {
+            if actual_places.is_empty() {
+                return Ok(proposition);
+            }
+            terminal_semantics::substitution::substitute_proposition_structural_places_with(
+                &proposition,
+                &|place| actual_places.get(place.get() as usize - 1),
+            )
+            .map_err(unavailable)
+        };
+        let remap_term = |term: &ScalarTerm| -> ScalarTerm {
+            if actual_places.is_empty() {
+                return term.clone();
+            }
+            terminal_semantics::substitution::substitute_scalar_term_structural_places_with(
+                term,
+                &|place| actual_places.get(place.get() as usize - 1),
+            )
+        };
+        let remap_clause_term = |mut term: ClauseTerm| -> Checked<ClauseTerm> {
+            if actual_places.is_empty() {
+                return Ok(term);
+            }
+            let mut stack = vec![&mut term];
+            while let Some(current) = stack.pop() {
+                match current {
+                    ClauseTerm::Proposition(proposition) => {
+                        *proposition = terminal_semantics::substitution::substitute_proposition_structural_places_with(
+                            proposition,
+                            &|place| actual_places.get(place.get() as usize - 1),
+                        )
+                        .map_err(unavailable)?;
+                    }
+                    ClauseTerm::Scalar(scalar, _) => {
+                        *scalar = terminal_semantics::substitution::substitute_scalar_term_structural_places_with(
+                            scalar,
+                            &|place| actual_places.get(place.get() as usize - 1),
+                        );
+                    }
+                    ClauseTerm::Constructed(_, fields) => {
+                        stack.extend(fields.iter_mut());
+                    }
+                    _ => {}
+                }
+            }
+            Ok(term)
+        };
+        let remap_calls = |calls: &mut Option<Vec<terminal_check_tables::program::ClauseCall>>,
+                           calls_before: usize,
+                           premises_before: usize|
+         -> Checked<()> {
+            if actual_places.is_empty() {
+                return Ok(());
+            }
+            let Some(calls) = calls.as_mut() else {
+                return Ok(());
+            };
+            for emitted in &mut calls[calls_before..] {
+                emitted.requirement = remap_prop(emitted.requirement.clone())?;
+                for premise in emitted.premises.iter_mut().skip(premises_before) {
+                    *premise = remap_prop(premise.clone())?;
+                }
+            }
+            Ok(())
+        };
+        let saved_scope = self.scope.clone();
+        self.scope.extend(unfolded.type_scope.iter().copied());
+        let next_source_scope = self.extended_source_scope(unfolded.type_sources);
+        let saved_source_scope = std::mem::replace(&mut self.source_scope, next_source_scope);
+        let unfolded_read = self.within_unfolding(
             id,
             super::clause_calls::Unfolding::new(
                 unfolded.machine,
@@ -2569,8 +2796,23 @@ impl Program<'_> {
                     logical: None,
                 };
                 for &req_expr in &unfolded.requires {
-                    let req_prop = program.clause(id, &callee, req_expr)?;
-                    if !program.enclosing_requires.contains(&req_prop) {
+                    let req_calls_before =
+                        program.reading_clause_calls.as_ref().map_or(0, Vec::len);
+                    let req_premises_before = program.enclosing_requires.len();
+                    let req_prop = remap_prop(program.clause(id, &callee, req_expr)?)?;
+                    remap_calls(
+                        &mut program.reading_clause_calls,
+                        req_calls_before,
+                        req_premises_before,
+                    )?;
+                    if let Some(calls) = &mut program.reading_clause_calls {
+                        calls.push(terminal_check_tables::program::ClauseCall {
+                            premises: program.enclosing_requires.clone(),
+                            requirement: req_prop.clone(),
+                            at_completion: program.clause_at_completion,
+                            source: table.try_source_span(expression),
+                        });
+                    } else if !program.enclosing_requires.contains(&req_prop) {
                         return Err(refuse_at(
                             id,
                             Unserved::Contract(
@@ -2578,49 +2820,66 @@ impl Program<'_> {
                             ),
                         ));
                     }
+                    // Following premises and the callee body may use this
+                    // requirement only after its own question was emitted.
+                    program.enclosing_requires.push(req_prop);
                 }
-                match usage {
+                let body_calls_before = program.reading_clause_calls.as_ref().map_or(0, Vec::len);
+                let body_premises_before = program.enclosing_requires.len();
+                let result = match usage {
                     ClauseUse::Operand(..)
                     | ClauseUse::ProofRelevantType
                     | ClauseUse::Scalar(_)
                     | ClauseUse::Integer => {
                         unreachable!("every use but a proposition and a call value is read above")
                     }
-                    ClauseUse::Proposition if unfolded.result == ScalarType::Boolean => program
-                        .clause(id, &callee, unfolded.body)
-                        .map(ClauseTerm::Proposition),
+                    ClauseUse::Proposition
+                        if unfolded.result.scalar() == Some(ScalarType::Boolean) =>
+                    {
+                        program
+                            .clause(id, &callee, unfolded.body)
+                            .map(ClauseTerm::Proposition)
+                    }
                     ClauseUse::Proposition => {
                         Err(unavailable("called predicate whose result is not Boolean"))
                     }
-                    ClauseUse::Value => {
-                        let (value, ty) = program
-                            .clause_term(
-                                id,
-                                &callee,
-                                unfolded.body,
-                                ClauseUse::Scalar(Some(unfolded.result)),
-                            )?
-                            .scalar(id)?;
-                        if ty.scalar() != Some(unfolded.result) {
-                            return Err(unavailable(
-                                "called machine's body differs from its result type",
-                            ));
+                    ClauseUse::Value(_) => {
+                        let value = program.clause_term(
+                            id,
+                            &callee,
+                            unfolded.body,
+                            ClauseUse::Value(Some(unfolded.result)),
+                        )?;
+                        // The fields describe the value. The ordinary checked body
+                        // proves the record invariant at its return, including when
+                        // this private helper is called only from a predicate.
+                        if matches!(value, ClauseTerm::Constructed(..)) {
+                            program.machine(unfolded.machine)?;
                         }
-                        Ok(ClauseTerm::Scalar(value, ValueType::plain(unfolded.result)))
+                        Ok(value)
                     }
-                }
+                }?;
+                remap_calls(
+                    &mut program.reading_clause_calls,
+                    body_calls_before,
+                    body_premises_before,
+                )?;
+                remap_clause_term(result)
             },
-        )?;
+        );
+        self.source_scope = saved_source_scope;
+        self.scope = saved_scope;
+        let (term, used) = unfolded_read?;
         // A scalar term still contains each used argument. Reading a
         // predicate may discard a branch, so all its arguments must form.
-        self.retain_call_arguments(
+        self.retain_term_formation(
             id,
             unfolded
                 .bound
                 .into_iter()
                 .zip(used)
                 .filter_map(|(bound, used)| {
-                    (matches!(usage, ClauseUse::Proposition) || !used).then_some(bound)
+                    (matches!(usage, ClauseUse::Proposition) || !used).then(|| remap_term(&bound.1))
                 }),
         )?;
         Ok(term)
@@ -2908,6 +3167,47 @@ impl Program<'_> {
         Ok(Some(Proposition::DeclarationIdentity(identity)))
     }
 
+    fn selected_clause_declaration(
+        &self,
+        id: MachineId,
+        supplier: SymbolHandle,
+        requirement: SymbolHandle,
+        realization: SymbolHandle,
+    ) -> Checked<ClauseDeclaration> {
+        if let Some(known) = self.applied_operations.iter().find(|operation| {
+            operation.supplier == supplier
+                && operation.requirement == requirement
+                && operation.realization == realization
+        }) {
+            return Ok(known.declaration);
+        }
+        let unavailable = |reason| refuse_at(id, Unserved::Contract(reason));
+        let mut identities = match self.publication {
+            terminal_codec::TerminalPublication::Portable => {
+                terminal_psi::TerminalIdentityTableBuilder::default()
+            }
+            _ => terminal_psi::TerminalIdentityTableBuilder::for_invocation(),
+        };
+        let sources = self
+            .exact_toolchain_sources()
+            .map_err(|_| unavailable("a selected operation has no exact toolchain source"))?;
+        let [supplier, requirement, realization] =
+            [supplier, requirement, realization].map(|symbol| {
+                crate::declare::nominal(self.typed, sources, symbol, &mut identities)
+                    .map_err(unavailable)
+            });
+        let text = |index| {
+            identities
+                .text(index)
+                .ok_or_else(|| unavailable("a selected operation has no declaration identity"))
+        };
+        Ok(ClauseDeclaration::selected(
+            text(supplier?)?,
+            text(requirement?)?,
+            text(realization?)?,
+        ))
+    }
+
     /// Record, for the machine `id` whose clause names a selected row's
     /// operation, what a call of the row's member returns: the operation
     /// applied to the member's own formals. Use the member's entry values
@@ -2915,15 +3215,17 @@ impl Program<'_> {
     fn record_applied_operation(
         &mut self,
         id: MachineId,
-        member: SymbolHandle,
+        (supplier, requirement, member): (SymbolHandle, SymbolHandle, SymbolHandle),
         declaration: ClauseDeclaration,
         carriers: &[ClauseCarrier],
         result: ValueType,
     ) -> Checked<()> {
         let unavailable = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
-        let Some(result_type) = result.scalar() else {
-            return Ok(());
+        let result_carrier = match result {
+            ValueType::Scalar(ty, _) => ClauseCarrier::Scalar(ty),
+            ValueType::Record(record, _, _) => ClauseCarrier::Structural(record),
+            ValueType::Rigid(_) => return Ok(()),
         };
         let entry = typed
             .machine_by_symbol(member)
@@ -2943,19 +3245,27 @@ impl Program<'_> {
             if erased || parameter.is_mutable {
                 return Ok(());
             }
-            let operand = match (borrowed, value_type.scalar()) {
+            let local_place = |position| -> Checked<ClauseOperand> {
+                let place = semantic_vocabulary::PlaceId::new(position)
+                    .ok_or_else(|| unavailable("formal place identity"))?;
+                Ok(ClauseOperand::Input(
+                    semantic_vocabulary::StructuralCaseSubject::new(place, Vec::new()),
+                ))
+            };
+            let operand = match (borrowed, value_type) {
                 (Some(reference), _)
                     if reference.access == language_core::ReferenceAccess::Shared =>
                 {
                     place_count += 1;
-                    let place = semantic_vocabulary::PlaceId::new(place_count)
-                        .ok_or_else(|| unavailable("formal place identity"))?;
-                    ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
-                        place,
-                        Vec::new(),
-                    ))
+                    local_place(place_count)?
                 }
-                (None, Some(ty)) => {
+                (None, ValueType::Record(record, ..))
+                    if carrier == ClauseCarrier::Structural(record) =>
+                {
+                    place_count += 1;
+                    local_place(place_count)?
+                }
+                (None, ValueType::Scalar(ty, _)) => {
                     if carrier != ClauseCarrier::Scalar(ty) {
                         return Err(unavailable(
                             "clause application differs from its member's input type",
@@ -2973,33 +3283,219 @@ impl Program<'_> {
         let applied =
             u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
         values.push(ClauseValue {
-            carrier: ClauseCarrier::Scalar(result_type),
+            carrier: result_carrier,
             operand: ClauseOperand::Application {
                 declaration,
                 arguments: (0..applied).collect(),
             },
         });
-        // The member's result follows its scalar inputs.
-        let result_value = semantic_vocabulary::ValueId::new(scalar_count + 1)
-            .ok_or_else(|| unavailable("result identity"))?;
+        // A result follows the formals in its own value or storage namespace.
+        let returned = match result {
+            ValueType::Scalar(ty, _) => {
+                let value = semantic_vocabulary::ValueId::new(scalar_count + 1)
+                    .ok_or_else(|| unavailable("result identity"))?;
+                ClauseOperand::Scalar(ScalarTerm::value(value, ty))
+            }
+            ValueType::Record(..) => {
+                let place = semantic_vocabulary::PlaceId::new(place_count + 1)
+                    .ok_or_else(|| unavailable("result place identity"))?;
+                ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
+                    place,
+                    Vec::new(),
+                ))
+            }
+            ValueType::Rigid(_) => return Ok(()),
+        };
         values.push(ClauseValue {
-            carrier: ClauseCarrier::Scalar(result_type),
-            operand: ClauseOperand::Scalar(ScalarTerm::value(result_value, result_type)),
+            carrier: result_carrier,
+            operand: returned,
         });
         let statement = Proposition::DeclarationIdentity(semantic_vocabulary::ClauseIdentity {
             values,
             left: applied,
             right: applied + 1,
         });
-        if !self
-            .applied_operations
-            .iter()
-            .any(|(machine, callee, known)| {
-                *machine == id && *callee == member && *known == statement
-            })
-        {
-            self.applied_operations.push((id, member, statement));
+        if !self.applied_operations.iter().any(|known| {
+            known.owner == id && known.realization == member && known.statement == statement
+        }) {
+            self.applied_operations.push(super::AppliedOperation {
+                owner: id,
+                supplier,
+                requirement,
+                realization: member,
+                declaration,
+                statement,
+            });
         }
         Ok(())
+    }
+
+    fn callback_result_relation_proposition(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> Checked<Proposition> {
+        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let target = call.callback_result_relation;
+        let actuals: Vec<ExpressionHandle> = self
+            .typed
+            .expression_table
+            .expression_handles(call.arguments)
+            .to_vec();
+        if self.typed.symbols.get(target).kind == SymbolKind::MachineParameter {
+            let bound = self
+                .typed
+                .retained_static_machine_contract(target)
+                .ok_or_else(|| unavailable("callback binder has no retained callable contract"))?
+                .signature()
+                .clone();
+            let req_id = self.binder_requirement(target, &bound, &[])?;
+            let req_sig = self
+                .signatures
+                .get(req_id)
+                .ok_or_else(|| unavailable("callback binder lost its lowered signature"))?
+                .clone();
+            if !req_sig.erased.is_empty()
+                || req_sig.borrowed.iter().any(|b| b.access.is_exclusive())
+                || req_sig.parameters.iter().enumerate().any(|(position, ty)| {
+                    matches!(ty, ValueType::Scalar(..)) && req_sig.borrowed(position).is_some()
+                })
+            {
+                return Err(unavailable(
+                    "callback result relation over mutable, borrowed-scalar, or erased arguments is not supported yet",
+                ));
+            }
+            let mut expected: Vec<ValueType> = req_sig.parameters.clone();
+            if let Some(result) = req_sig.result {
+                expected.push(result);
+            }
+            if actuals.len() != expected.len() {
+                return Err(unavailable(
+                    "callback result relation arity differs from its signature",
+                ));
+            }
+            let mut values = Vec::new();
+            let mut arg_indices = Vec::with_capacity(actuals.len());
+            for (ty, actual) in expected.into_iter().zip(actuals) {
+                let operand = self
+                    .clause_term(id, scope, actual, ClauseUse::Operand(ty, &mut values))?
+                    .operand(id)?;
+                arg_indices.push(operand);
+            }
+            let left = u32::try_from(values.len())
+                .map_err(|_| unavailable("clause term table overflow"))?;
+            values.push(ClauseValue {
+                carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                operand: ClauseOperand::Application {
+                    declaration: Program::callback_result_relation_declaration(target),
+                    arguments: arg_indices,
+                },
+            });
+            let right = u32::try_from(values.len())
+                .map_err(|_| unavailable("clause term table overflow"))?;
+            values.push(ClauseValue {
+                carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+            });
+            return Ok(Proposition::DeclarationIdentity(
+                semantic_vocabulary::ClauseIdentity {
+                    values,
+                    left,
+                    right,
+                },
+            ));
+        }
+        // Closed specialization: substitute `(a1, ..., an, r)` into the selected
+        // callback's published `ensures` clauses (never its private body).
+        let target_machine = self
+            .typed
+            .unique_machine_by_entry_state_symbol(target)
+            .map_or(target, |(machine, _)| machine.symbol);
+        let selected_id = self.machine(target_machine)?;
+        let selected_sig = self
+            .signatures
+            .get(selected_id)
+            .ok_or_else(|| unavailable("selected callback lost its signature"))?
+            .clone();
+        if !selected_sig.erased.is_empty()
+            || selected_sig
+                .borrowed
+                .iter()
+                .any(|b| b.access.is_exclusive())
+            || selected_sig
+                .parameters
+                .iter()
+                .enumerate()
+                .any(|(position, ty)| {
+                    matches!(ty, ValueType::Scalar(..)) && selected_sig.borrowed(position).is_some()
+                })
+        {
+            return Err(unavailable(
+                "callback result relation over mutable, borrowed-scalar, or erased arguments is not supported yet",
+            ));
+        }
+        let mut expected: Vec<ValueType> = selected_sig.parameters.clone();
+        if let Some(result) = selected_sig.result {
+            expected.push(result);
+        }
+        if actuals.len() != expected.len() {
+            return Err(unavailable(
+                "callback result relation arity differs from its selected signature",
+            ));
+        }
+        let mut scalar_values = Vec::new();
+        let mut structural_values = Vec::new();
+        for (ty, actual) in expected.into_iter().zip(actuals) {
+            match ty {
+                ValueType::Scalar(scalar_type, _) => {
+                    let term = match self.clause_term(
+                        id,
+                        scope,
+                        actual,
+                        ClauseUse::Scalar(Some(scalar_type)),
+                    )? {
+                        ClauseTerm::Scalar(term, _) if term.scalar_type() == scalar_type => term,
+                        _ => {
+                            return Err(unavailable(
+                                "callback result relation argument differs from its scalar type",
+                            ));
+                        }
+                    };
+                    scalar_values.push(term);
+                }
+                ValueType::Record(..) => {
+                    let place =
+                        match self.clause_term(id, scope, actual, ClauseUse::Value(Some(ty)))? {
+                            ClauseTerm::Place(subject, _) => subject,
+                            _ => {
+                                return Err(unavailable(
+                                    "callback result relation structural argument has no place",
+                                ));
+                            }
+                        };
+                    structural_values.push(place);
+                }
+                ValueType::Rigid(_) => {
+                    return Err(unavailable(
+                        "callback result relation over rigid type parameter",
+                    ));
+                }
+            }
+        }
+        if selected_sig.ensures.is_empty() {
+            return Ok(Proposition::Truth);
+        }
+        let mapped = terminal_semantics::substitution::clauses::substitute_callback_ensures(
+            &selected_sig.ensures,
+            &scalar_values,
+            &structural_values,
+        )
+        .map_err(unavailable)?;
+        let mut substituted = Vec::with_capacity(mapped.len());
+        for clause in mapped {
+            substituted.push(crate::canonical::canonical_clause(clause, id)?);
+        }
+        crate::canonical::conjunction(substituted, id)
     }
 }

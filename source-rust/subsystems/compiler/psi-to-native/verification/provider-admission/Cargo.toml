@@ -5,9 +5,12 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+legalized-operations = { path = "../../representations/target-operations/legalized-operations" }
 build-providers = { path = "../../../build/providers" }
 target-bound-program = { path = "../../representations/target-bound-program" }
 terminal-authority-receipts = { path = "authority" }
+provider-cohorts = { path = "cohorts" }
+provider-cohorts-issuer = { path = "cohorts/issuer" }
 numeric-intrinsic-admission = { path = "../numeric-intrinsics" }
 native-binding-admission = { path = "../native-bindings" }
 native-intrinsics = { path = "../../targets/intrinsics" }

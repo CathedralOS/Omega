@@ -14,7 +14,9 @@ mod demanded_values;
 pub(crate) use demanded_values::EvaluatedValues;
 #[cfg(test)]
 pub(crate) use demanded_values::evaluate_demanded_values;
-pub(crate) use demanded_values::{ValueDemand, evaluate_demanded_values_with_timings};
+pub(crate) use demanded_values::{
+    ConstantProviderInputs, ValueDemand, evaluate_demanded_values_with_timings,
+};
 mod domain_access_plans;
 mod fixed_layouts;
 mod frontier;

@@ -34,6 +34,12 @@ pub enum ProgressFailure {
     UnprovedImport,
     /// A preceding opaque call left the inputs of a reachable wait unproved.
     UnprovedContinuation,
+    /// Strict lock acquisition constraints form a cycle across concurrent participants.
+    LockOrderCycle,
+    /// Cooperating participants have mutually dependent completion promises with no enabling start.
+    CircularCompletion,
+    /// Finite worker, queue, buffer, lease, or timeout capacity is exhausted by waiting participants.
+    CapacityExhausted,
 }
 
 impl ProgressFailure {
@@ -54,6 +60,15 @@ impl ProgressFailure {
             Self::UnprovedExternal => {
                 "the wait depends on supplied storage and no checked or admitted action establishes progress"
             }
+            Self::LockOrderCycle => {
+                "lock acquisition order forms a cycle across concurrent participants"
+            }
+            Self::CircularCompletion => {
+                "cooperating participants wait on mutually dependent completion obligations with no enabling action"
+            }
+            Self::CapacityExhausted => {
+                "waiting participants exhaust the finite capacity needed by any enabling or timeout action"
+            }
         }
     }
 }
@@ -72,7 +87,10 @@ impl std::fmt::Display for PrivateWaitFailure {
             ProgressFailure::Unproved
             | ProgressFailure::UnprovedExternal
             | ProgressFailure::UnprovedImport
-            | ProgressFailure::UnprovedContinuation => "cannot prove synchronization progress",
+            | ProgressFailure::UnprovedContinuation
+            | ProgressFailure::LockOrderCycle
+            | ProgressFailure::CircularCompletion
+            | ProgressFailure::CapacityExhausted => "cannot prove synchronization progress",
         };
         write!(
             f,

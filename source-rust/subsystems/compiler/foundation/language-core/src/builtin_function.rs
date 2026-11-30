@@ -204,6 +204,8 @@ pub enum BuiltinFunction {
     // The level grammar selects these only inside foundation universe sorts.
     LevelMaximum,
     LevelSuccessor,
+    /// Proof-only difference in the algebra of an exact content projection.
+    ContentResidual,
 }
 
 macro_rules! roster {
@@ -213,7 +215,7 @@ macro_rules! roster {
 }
 
 impl BuiltinFunction {
-    pub const COUNT: usize = 111;
+    pub const COUNT: usize = 112;
 
     /*
         The closed inventory in slot order: every compiler-installed builtin
@@ -352,6 +354,7 @@ impl BuiltinFunction {
         (Self::QuotientDefine, "Quotient::define"),
         (Self::LevelMaximum, "level#max"),
         (Self::LevelSuccessor, "level#succ"),
+        (Self::ContentResidual, "residual"),
     ];
 
     pub fn from_ordinal(ordinal: usize) -> Option<Self> {

@@ -824,9 +824,8 @@ fn structural_result_capture(
     };
     let home = record.call.result.structural_home()?;
     let (operation, result) = home.operation_result()?;
-    let target_vocabulary::TargetStructuralHomeLayout::Aggregate(shape) = home.layout else {
-        return None;
-    };
+    let geometry = geometry?;
+    let shape = home.layout.checked_shape(result.structural_type, geometry)?;
     let placement = record
         .call
         .binding
@@ -835,7 +834,6 @@ fn structural_result_capture(
         .result
         .as_ref()?;
     let contract = function.structural.as_ref()?;
-    let geometry = geometry?;
     let declared_codec = target_vocabulary::TargetBoundaryResult::declared_reference_codec(
         result.structural_type,
         |id| geometry.declaration(id).ok(),

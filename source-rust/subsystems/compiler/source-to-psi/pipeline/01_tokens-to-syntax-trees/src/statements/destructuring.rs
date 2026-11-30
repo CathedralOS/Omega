@@ -174,10 +174,10 @@ fn opens_proof_output_binding(input: Input<'_, '_>) -> bool {
 }
 
 /// Whether a type path followed by `{` or by type arguments comes next, as in
-/// `let Pair { first, second } = pair;`. An ordinary local's name is followed
-/// by `:`, `=` or a relevance bracket, never by either.
+/// `let Pair { first, second } = pair;` or `let |env|::Envelope<u32>::Marker { flag } = m;`.
+/// An ordinary local's name is followed by `:`, `=` or a relevance bracket, never by either.
 fn names_pattern_head(input: Input<'_, '_>) -> bool {
-    let Ok((_, mut rest)) = input.take_identifier() else {
+    let Ok((_, mut rest)) = input.take_path_head() else {
         return false;
     };
     while rest.at_path_member() {

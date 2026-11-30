@@ -1,0 +1,3 @@
+{
+  "install": "sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true; grep -qxF 'export PATH=\"$HOME/.local/share/mbx/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH\"' ~/.bashrc || echo 'export PATH=\"$HOME/.local/share/mbx/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH\"' >> ~/.bashrc; export PATH=\"$HOME/.local/share/mbx/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH\"; if ! command -v zstd >/dev/null && command -v apt-get >/dev/null; then SUDO=\"\"; if [ \"$(id -u)\" -ne 0 ] && command -v sudo >/dev/null; then SUDO=sudo; fi; $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq zstd; fi; bash tools/agent_setup.sh < /dev/null"
+}

@@ -21,14 +21,14 @@ pub(super) struct RepresentationCount {
     pub(super) source_extent: terminal_semantics::CollectionExtent,
 }
 
-fn count_type() -> ScalarType {
+pub(super) fn count_type() -> ScalarType {
     ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
             .expect("u64 is valid"),
     )
 }
 
-fn is_plain_byte_element(element: &StructuralTypeDeclaration) -> bool {
+pub(super) fn is_plain_byte_element(element: &StructuralTypeDeclaration) -> bool {
     element.requires.is_empty()
         && element.scalar_restriction.is_none()
         && matches!(element.shape, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
@@ -38,11 +38,42 @@ fn is_plain_byte_element(element: &StructuralTypeDeclaration) -> bool {
 }
 
 impl<'a> Storage<'a> {
+    /// A byte read observes the descriptor immediately before the instruction.
+    fn byte_operand_predicate(
+        &self,
+        references: &mut super::DescriptorAnalysis<'a>,
+        tables: &super::MachineTables,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        actual: &super::Lineage,
+        operation: &Operation,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let concerns = Construct::Operation(operation.id);
+        let (block, after) = self
+            .graph
+            .locate(terminal_check_tables::ProgramPoint::AfterOperation(
+                operation.id,
+            ))
+            .map_err(crate::Unbound::Refused)?;
+        let before = after.checked_sub(1).ok_or(crate::Unbound::Unsupported(
+            "a byte observation has no instruction position",
+        ))?;
+        self.byte_source_at(
+            references,
+            tables,
+            predicate,
+            actual,
+            concerns,
+            (block, before),
+        )
+    }
+
     /// Retain a predicate result only when its subject has a stable meaning:
     /// literal truth, or this activation's shared input bytes. Other current
     /// contents cannot become a permanent equation across later writes.
     pub(super) fn stable_byte_predicate_equation(
         &self,
+        references: &mut super::DescriptorAnalysis<'a>,
+        tables: &super::MachineTables,
         operation: &Operation,
     ) -> Checked<Option<Proposition>> {
         let OperationKind::ByteSequencePredicate { operand, .. } = &operation.kind else {
@@ -65,7 +96,9 @@ impl<'a> Storage<'a> {
             return Ok(None);
         };
         let actual = self.argument(&self.byte_operand_argument(operand, concerns)?, concerns)?;
-        let subject = match self.byte_source(predicate, &actual, concerns) {
+        let subject = match self
+            .byte_operand_predicate(references, tables, predicate, &actual, operation)
+        {
             Ok(subject) => subject,
             Err(crate::Unbound::Refused(refusal)) => return Err(refusal),
             Err(crate::Unbound::Unsupported(_) | crate::Unbound::Unproved(_)) => return Ok(None),
@@ -88,6 +121,8 @@ impl<'a> Storage<'a> {
     /// predicate. UTF-8 alone supplies no bound of 127 on an individual byte.
     pub(super) fn byte_read_predicate_premises(
         &self,
+        references: &mut super::DescriptorAnalysis<'a>,
+        tables: &super::MachineTables,
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
         use semantic_vocabulary::{ByteSequencePredicate, IntegerSign, IntegerType, IntegerValue};
@@ -139,7 +174,9 @@ impl<'a> Storage<'a> {
             (ByteSequencePredicate::AsciiOnly, 127u8, false),
             (ByteSequencePredicate::NoNul, 1u8, true),
         ] {
-            let condition = match self.byte_source(predicate, &actual, concerns) {
+            let condition = match self
+                .byte_operand_predicate(references, tables, predicate, &actual, operation)
+            {
                 Ok(term) => term,
                 Err(crate::Unbound::Refused(refused)) => return Err(refused),
                 Err(_) => {
@@ -1090,25 +1127,44 @@ impl<'a> Storage<'a> {
             })?;
         for origin in origins {
             let authenticated = match origin {
-                DescriptorCallOrigin::Argument { source, projection } => {
+                DescriptorCallOrigin::Argument {
+                    source: backing,
+                    projection,
+                } => {
                     if matches!(
-                        self.root_kind(source, concerns)?,
+                        self.root_kind(backing, concerns)?,
                         StructuralPlaceKind::Parameter { .. }
-                    ) && is_descriptor(&self.byte_shape(source, &projection.path, concerns)?)
-                        && self.storage_access(source, &projection.path, concerns, access)?
-                    {
-                        continue;
+                    ) {
+                        let shape = self.byte_shape(backing, &projection.path, concerns)?;
+                        let valid = is_descriptor(&shape)
+                            || match shape {
+                                StructuralTypeShape::ElementView {
+                                    element,
+                                    access: declared,
+                                } if typed => {
+                                    declared
+                                        .is_none_or(|available| access.admits_referent(available))
+                                        && self
+                                            .view_arrives_with_element(source, element, concerns)?
+                                }
+                                _ => false,
+                            };
+                        if valid
+                            && self.storage_access(backing, &projection.path, concerns, access)?
+                        {
+                            continue;
+                        }
                     }
                     let enclosing = projection.enclosing_storage().ok_or_else(|| {
                         self.unsupported(concerns, "a shared subslice has no captured backing path")
                     })?;
-                    let root = self.root_type(source, concerns)?;
-                    let backing = terminal_semantics::runtime_structural_path_tip(
+                    let root = self.root_type(backing, concerns)?;
+                    let declaration = terminal_semantics::runtime_structural_path_tip(
                         self.type_index,
                         root,
                         &enclosing.path,
                     );
-                    let matching_backing = match backing.map(|declaration| &declaration.shape) {
+                    let matching_backing = match declaration.map(|declaration| &declaration.shape) {
                         Some(StructuralTypeShape::FixedArray {
                             element: backing_element,
                             length,
@@ -1122,7 +1178,14 @@ impl<'a> Storage<'a> {
                                 ArrayExtent::Application(_) => true,
                             };
                             let matching_element = match element {
-                                Some(element) => *backing_element == element,
+                                Some(element) => {
+                                    *backing_element == element
+                                        || self.view_arrives_with_element(
+                                            source,
+                                            *backing_element,
+                                            concerns,
+                                        )?
+                                }
                                 None => is_plain_byte_element(
                                     self.declaration(*backing_element, concerns)?,
                                 ),
@@ -1135,7 +1198,7 @@ impl<'a> Storage<'a> {
                         _ => false,
                     };
                     matching_backing
-                        && self.storage_access(source, &enclosing.path, concerns, access)?
+                        && self.storage_access(backing, &enclosing.path, concerns, access)?
                 }
                 DescriptorCallOrigin::Literal { machine, place }
                     if !typed && access == StructuralAccess::SharedBorrow =>
@@ -1521,11 +1584,8 @@ impl<'a> Storage<'a> {
                                     continue;
                                 }
                                 super::Reached::Value(value) => {
-                                    let actual = tables.values.checked(
-value,
-                                        self.machine,
-                                        concerns,
-                                    )?;
+                                    let actual =
+                                        tables.values.checked(value, self.machine, concerns)?;
                                     if actual.scalar_type != scalar {
                                         return Err(self.foreign(
                                             concerns,
@@ -1538,41 +1598,22 @@ value,
                             }
                         }
                         terminal_semantics::CollectionExtent::Parameter { owner, value } => {
-                            if owner != self.machine { return Err(self.foreign(concerns, "array extent belongs to another machine")); }
-                            let source_type = tables.values.get(value).and_then(|row| row.scalar_type.as_integer()).ok_or_else(|| self.foreign(concerns, "array extent has no integer input"))?;
-                            let input = ScalarTerm::value(value, ScalarType::Integer(source_type));
-                            if source_type == integer { return Ok(Some(input)); }
-                            return ScalarTerm::integer_widen(source_type, integer, input).map(Some).map_err(|_| self.foreign(concerns, "array extent cannot widen exactly to its descriptor length"));
+                            return self
+                                .declared_extent_term(
+                                    ArrayExtent::Parameter { owner, value },
+                                    tables,
+                                    concerns,
+                                )
+                                .map(Some);
                         }
                         terminal_semantics::CollectionExtent::Application(application) => {
-                            let source_type = self
-                                .module
-                                .scalars
-                                .scalar_applications
-                                .declaration(application)
-                                .and_then(|declaration| declaration.scalar_type())
-                                .and_then(|scalar| scalar.as_integer())
-                                .ok_or_else(|| {
-                                    self.foreign(
-                                        concerns,
-                                        "array extent has no integer application",
-                                    )
-                                })?;
-                            let input = ScalarTerm::Application {
-                                application,
-                                scalar_type: ScalarType::Integer(source_type),
-                            };
-                            if source_type == integer {
-                                return Ok(Some(input));
-                            }
-                            return ScalarTerm::integer_widen(source_type, integer, input)
-                                .map(Some)
-                                .map_err(|_| {
-                                    self.foreign(
-                                        concerns,
-                                        "array extent cannot widen exactly to its descriptor length",
-                                    )
-                                });
+                            return self
+                                .declared_extent_term(
+                                    ArrayExtent::Application(application),
+                                    tables,
+                                    concerns,
+                                )
+                                .map(Some);
                         }
                         terminal_semantics::CollectionExtent::LiveLength { .. } => {
                             return Err(self

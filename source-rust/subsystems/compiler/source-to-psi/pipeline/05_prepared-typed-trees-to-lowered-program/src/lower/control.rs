@@ -5,6 +5,8 @@ A record value returns through `ReturnStructural`, naming the root that
 holds it.
 */
 
+mod conditions;
+
 use semantic_vocabulary::{
     BlockId, CrashCause, EdgeId, MachineId, ObligationId, PlaceId, Proposition, ScalarTerm,
     ScalarType, ValueId,
@@ -171,6 +173,7 @@ impl Lowering<'_> {
         cleanup_actions: Vec<terminal_psi::TerminalAffineCleanupAction>,
         source: SourceOrigin,
         acknowledgement: Option<terminal_psi::CallAcknowledgement>,
+        forwarded_binders: &[(u32, u32)],
     ) -> Checked<()> {
         let Some(head) = self.heads.iter().find(|head| head.member == member) else {
             return Err(self.internal("an arrival at a machine outside the call component"));
@@ -195,6 +198,14 @@ impl Lowering<'_> {
                 acknowledgement,
                 tail_callee: Some(member),
             });
+            if !forwarded_binders.is_empty() {
+                self.forwarded_calls
+                    .push(terminal_psi::ClosedForwardedCall {
+                        site: terminal_psi::CallSite::Edge(edge),
+                        callee: member,
+                        bindings: forwarded_binders.to_vec(),
+                    });
+            }
         }
         self.terminate(Terminator::Jump {
             edge,
@@ -205,8 +216,21 @@ impl Lowering<'_> {
             structural_arguments,
             cleanup_actions,
         })?;
-        if let Some((owner, node)) = source.node() {
-            self.source_folded_calls.push((self.id, edge, owner, node));
+        if let SourceOrigin::AuthoredNode {
+            source_member,
+            owner,
+            node,
+            ..
+        } = source
+        {
+            self.source_folded_calls
+                .push(crate::source_state::SourceCallCorrespondence {
+                    machine: self.id,
+                    source_member,
+                    site: edge,
+                    owner,
+                    source: node,
+                });
         }
         // The edge's `ArrivalInvariant` is minted with every other arrival's
         // (`Lowering::arrivals`), which also lists it on the head's
@@ -216,13 +240,19 @@ impl Lowering<'_> {
 
     /// The member and arguments of a call in terminal position whose callee
     /// lies in this machine's call component: such a call is a jump back.
-    fn loops<'e>(&self, expression: &'e Expression) -> Option<(MachineId, &'e [Expression])> {
+    fn loops<'e>(
+        &self,
+        expression: &'e Expression,
+    ) -> Option<(MachineId, &'e [Expression], &'e [(u32, u32)])> {
         match &expression.kind {
             ExpressionKind::Call {
                 callee: crate::body::CallTarget::Machine(callee),
+                forwarded_binders,
                 arguments,
                 ..
-            } if self.heads.iter().any(|head| head.member == *callee) => Some((*callee, arguments)),
+            } if self.heads.iter().any(|head| head.member == *callee) => {
+                Some((*callee, arguments, forwarded_binders))
+            }
             _ => None,
         }
     }
@@ -326,35 +356,131 @@ impl Lowering<'_> {
             );
         }
         match statement {
-            Statement::PortWrite {
-                port,
-                byte,
+            Statement::RegisterAccess {
+                operation,
+                inputs,
                 service,
                 source,
                 ..
             } => {
-                let operation = match (&port.kind, &byte.kind) {
-                    (
-                        ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(port)),
-                        ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(byte)),
-                    ) => terminal_psi::OperationKind::PortWrite {
-                        service: *service,
-                        port: u16::try_from(*port)
-                            .map_err(|_| self.internal("port exceeds its checked width"))?,
-                        value: u8::try_from(*byte)
-                            .map_err(|_| self.internal("byte exceeds its checked width"))?,
-                    },
+                use language_core::inline_assembly::AsmRegisterOperation;
+                let kind = match (*operation, inputs.as_slice()) {
+                    (AsmRegisterOperation::PortWrite, [port, byte])
+                        if matches!(
+                            (&port.kind, &byte.kind),
+                            (
+                                ExpressionKind::Integer(
+                                    semantic_vocabulary::IntegerValue::Unsigned(_)
+                                ),
+                                ExpressionKind::Integer(
+                                    semantic_vocabulary::IntegerValue::Unsigned(_)
+                                )
+                            )
+                        ) =>
+                    {
+                        let (
+                            ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(
+                                port,
+                            )),
+                            ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(
+                                byte,
+                            )),
+                        ) = (&port.kind, &byte.kind)
+                        else {
+                            unreachable!()
+                        };
+                        let service = service.ok_or_else(|| {
+                            self.internal("port write missing its PortIo service")
+                        })?;
+                        terminal_psi::OperationKind::PortWrite {
+                            service,
+                            port: u16::try_from(*port)
+                                .map_err(|_| self.internal("port exceeds its checked width"))?,
+                            value: u8::try_from(*byte)
+                                .map_err(|_| self.internal("byte exceeds its checked width"))?,
+                        }
+                    }
                     _ => {
-                        let port = continuing!(self.scalar(port));
-                        let value = continuing!(self.scalar(byte));
+                        let mut lowered = Vec::with_capacity(inputs.len());
+                        for input in inputs {
+                            lowered.push(continuing!(self.scalar(input)));
+                        }
+                        let event = match (*operation, lowered.as_slice()) {
+                            (AsmRegisterOperation::ProcessorHalt, []) => {
+                                terminal_psi::RegisterAccessEvent::ProcessorHalt
+                            }
+                            (AsmRegisterOperation::MemoryFence(kind), []) => {
+                                terminal_psi::RegisterAccessEvent::MemoryFence { kind }
+                            }
+                            (AsmRegisterOperation::InterruptControl(kind), []) => {
+                                terminal_psi::RegisterAccessEvent::InterruptControl { kind }
+                            }
+                            (AsmRegisterOperation::SystemWrite(register), [value]) => {
+                                terminal_psi::RegisterAccessEvent::Write {
+                                    register,
+                                    value: *value,
+                                }
+                            }
+                            (AsmRegisterOperation::PortWrite, [port, value]) => {
+                                terminal_psi::RegisterAccessEvent::PortWrite {
+                                    port: *port,
+                                    value: *value,
+                                }
+                            }
+                            (AsmRegisterOperation::ModelSpecificWrite, [index, value]) => {
+                                terminal_psi::RegisterAccessEvent::ModelSpecificWrite {
+                                    index: *index,
+                                    value: *value,
+                                }
+                            }
+                            _ => {
+                                return Err(self.internal(
+                                    "statement register access disagrees with its catalog inputs",
+                                ));
+                            }
+                        };
                         terminal_psi::OperationKind::RegisterAccess {
-                            service: Some(*service),
-                            event: terminal_psi::RegisterAccessEvent::PortWrite { port, value },
+                            service: *service,
+                            event,
                         }
                     }
                 };
                 let id = self.operation_identity(*source);
-                self.emit(id, None, operation)?;
+                self.emit(id, None, kind)?;
+                Ok(Reached::Value(()))
+            }
+            Statement::GlobalDescriptorTable {
+                operation,
+                operand,
+                access,
+                service,
+                source,
+                ..
+            } => {
+                let lent = continuing!(self.lend(operand, *access, false));
+                let target_place = lent.place;
+                let temporary = lent.temporary;
+                let id = self.operation_identity(*source);
+                let site = terminal_check_tables::obligations::ExecutionSite::Operation(id);
+                let arguments = self.structural_arguments(vec![lent.argument], site, *source)?;
+                let [argument] = arguments.try_into().map_err(|_| {
+                    self.internal("descriptor-table instruction requires one structural argument")
+                })?;
+                self.emit(
+                    id,
+                    None,
+                    terminal_psi::OperationKind::GlobalDescriptorTable {
+                        service: *service,
+                        operation: *operation,
+                        source: argument,
+                    },
+                )?;
+                if operation.writes_operand() {
+                    self.unknown_contents(target_place, id)?;
+                }
+                if let Some(temp) = temporary {
+                    self.retire_homes(&[temp], *source)?;
+                }
                 Ok(Reached::Value(()))
             }
             Statement::AssemblyAdjacent {
@@ -539,15 +665,13 @@ impl Lowering<'_> {
                 source,
             } => {
                 self.fallthrough = None;
-                let decided_in = continuing!(self.guarded_path(guard, *source, |lowering| {
-                    lowering.complete(target, *source)
-                }));
-                self.fallthrough = self.owns_body.then_some(crate::Branch {
-                    block: self.current()?,
-                    decided_in,
-                    arm: (*source).into(),
-                    condition: guard.source.into(),
-                });
+                let remaining = continuing!(self.branch_condition_chain(
+                    guard,
+                    true,
+                    *source,
+                    |lowering, _| { lowering.complete(target, *source) }
+                ));
+                self.fallthrough = self.owns_body.then_some(remaining.branch);
                 Ok(Reached::Value(()))
             }
             Statement::Arm {
@@ -643,7 +767,7 @@ impl Lowering<'_> {
             )?;
             return Ok(());
         }
-        if let Some((member, arguments)) = self.loops(expression) {
+        if let Some((member, arguments, forwarded_binders)) = self.loops(expression) {
             let (values, structural, mut cleanup) =
                 match self.tail_arguments(member, arguments, expression.source)? {
                     Reached::Value(arguments) => arguments,
@@ -661,6 +785,7 @@ impl Lowering<'_> {
                 cleanup,
                 expression.source,
                 Some(expression.call_context.unwrap_or_default()),
+                forwarded_binders,
             );
         }
         // An arm whose every path ends at a call that never returns is
@@ -671,77 +796,6 @@ impl Lowering<'_> {
             Reached::Value(Value::Record(root)) => self.return_record(root, expression.source),
             Reached::Value(Value::Unit) => self.return_unit(expression.source),
         }
-    }
-
-    /// Branch directly on each conjunct. A successful arm is dominated by
-    /// the actual membership tests that make its payload reads valid. Every
-    /// first-false edge continues at the next arm with the observed result.
-    fn guarded_path(
-        &mut self,
-        guard: &Expression,
-        source: SourceOrigin,
-        finish: impl FnOnce(&mut Self) -> Checked<()>,
-    ) -> Evaluation<BlockId> {
-        let mut tests = logical_operands(guard, true);
-        let mut test = tests.next().expect("a guard has at least one operand");
-        let mut condition = continuing!(self.scalar(test));
-        let decided_in = self.current()?;
-        let mut next = tests.next();
-        let destination_source = |more| {
-            if more {
-                SourceOrigin::Unpositioned(Unpositioned::ShortCircuitRight)
-            } else {
-                source
-            }
-        };
-        let mut destination = self.block(destination_source(next.is_some()));
-        let rest = self.block(SourceOrigin::Unpositioned(
-            Unpositioned::DispatchContinuation,
-        ));
-        let joined = if next.is_some() {
-            let value = self.value(
-                ScalarType::Boolean,
-                ValueOrigin::BlockParameter {
-                    block: rest,
-                    position: 0,
-                },
-            );
-            self.parameter(rest, value, ScalarType::Boolean)?;
-            Some(value)
-        } else {
-            None
-        };
-        let continuation = |condition| (rest, joined.map(|_| condition).into_iter().collect());
-        let not_taken = self.decision(joined.unwrap_or(condition), false)?;
-        let path_len = self.path.len();
-        loop {
-            self.branch(
-                condition,
-                (destination, Vec::new()),
-                continuation(condition),
-                test.source,
-            )?;
-            self.enter(destination);
-            self.path.push(self.decision(condition, true)?);
-            let Some(next_test) = next else {
-                self.authored_arm(destination, decided_in, source, guard.source);
-                let bound = self.slots.clone();
-                finish(self)?;
-                self.slots = bound;
-                break;
-            };
-            test = next_test;
-            let Reached::Value(value) = self.scalar(test)? else {
-                break;
-            };
-            condition = value;
-            next = tests.next();
-            destination = self.block(destination_source(next.is_some()));
-        }
-        self.path.truncate(path_len);
-        self.enter(rest);
-        self.path.push(not_taken);
-        Ok(Reached::Value(decided_in))
     }
 
     /// One branch decision on the path: the branch value equal to the Boolean
@@ -967,7 +1021,25 @@ impl Lowering<'_> {
             let mut temporaries = Vec::new();
             for operand in subjects {
                 if let Some(ValueType::Scalar(carrier, _)) = operand.value.result {
-                    let value = continuing!(self.scalar(&operand.value));
+                    let value = if subjects.len() == 1
+                        && let ExpressionKind::ShortCircuit { conjunction, .. } =
+                            &operand.value.kind
+                        && let Some(arms) = conditions::decision_arms(arms, default, *conjunction)
+                    {
+                        match continuing!(self.match_condition(
+                            operand,
+                            *conjunction,
+                            arms,
+                            &mut finish
+                        )) {
+                            conditions::ConditionMatch::Dispatched => {
+                                return Ok(Reached::Value(()));
+                            }
+                            conditions::ConditionMatch::RemainingSubject(value) => value,
+                        }
+                    } else {
+                        continuing!(self.scalar(&operand.value))
+                    };
                     self.scalar_subjects.push((operand.capture, value));
                     if subjects.len() == 1 {
                         tested = Some((value, carrier));
@@ -1181,11 +1253,13 @@ impl Lowering<'_> {
                         result?;
                         return Ok(Reached::Value(()));
                     }
-                    decided_in = Some(continuing!(self.guarded_path(
+                    let remaining = continuing!(self.branch_condition_chain(
                         guard,
+                        true,
                         value.source,
-                        |lowering| { finish(lowering, value) }
-                    )));
+                        |lowering, _| finish(lowering, value)
+                    ));
+                    decided_in = Some(remaining.branch.decided_in);
                     continue;
                 }
                 (Selector::Value(pattern), Some((tested, subject_type))) => {
@@ -1297,6 +1371,7 @@ impl Lowering<'_> {
             ScalarType::Boolean,
             qualification,
             &[self.decision(formal, true)?],
+            &[],
             Some(&terminal_check_tables::program::EstablishedCondition::DispatchCoverage),
             source,
         )?;
@@ -1505,6 +1580,7 @@ impl Lowering<'_> {
         scalar_type: ScalarType,
         qualification: crate::body::Qualification,
         clauses: &[Proposition],
+        const_values: &[ValueId],
         stated: Option<&terminal_check_tables::program::EstablishedCondition>,
         source: SourceOrigin,
     ) -> Checked<ValueId> {
@@ -1527,11 +1603,14 @@ impl Lowering<'_> {
         let only_removes_qualifications = original != qualification
             && qualification.domains.is_subset_of(&original.domains)
             && (qualification.policy.is_none() || qualification.policy == original.policy);
+        let mut actuals = Vec::with_capacity(1 + const_values.len());
+        actuals.push(result);
+        actuals.extend_from_slice(const_values);
         let mut predicate = Vec::with_capacity(clauses.len());
         for clause in clauses {
             predicate.push(canonical::substitute(
                 clause,
-                &[result],
+                &actuals,
                 &self.tables.values,
                 id,
             )?);

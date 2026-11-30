@@ -27,8 +27,7 @@ fn check_missing_framed_reference(
     callback: function_identity::MachineFunctionIdentity,
 ) {
     let admitted = physical_program::NativeBodyFacts::retain_selected_body_facts(
-        physical_program::BodyPublication::new(physical.stage.facts().semantic.clone(), None)
-            .unwrap(),
+        physical.stage.facts().semantic.clone(),
         vec![callback],
         physical.stage.installations().as_ref().clone(),
     );
@@ -65,11 +64,32 @@ fn emit_body<'execution>(
 }
 
 fn emit_body_inspecting_physical<'execution>(
-    mut admitted: artifact_lowering::AdmittedNativeRealization<'execution>,
+    admitted: artifact_lowering::AdmittedNativeRealization<'execution>,
     profile: target::TargetProfile,
     retain_native_stage_inputs: bool,
     selections: &optimization_core::PostTerminalOptimizationSelections,
     inspect_target: impl FnOnce(&target_lowering::NativeBodyPlan),
+    inspect_physical: impl FnOnce(&crate::driver::compile_body::PreparedPhysicalBody),
+) -> (
+    crate::driver::compile_body::BodyObject,
+    provider_admission::AdmittedNativeProviders<'execution>,
+) {
+    emit_body_with_target(
+        admitted,
+        profile,
+        retain_native_stage_inputs,
+        selections,
+        |target| inspect_target(&target.plan),
+        inspect_physical,
+    )
+}
+
+fn emit_body_with_target<'execution>(
+    mut admitted: artifact_lowering::AdmittedNativeRealization<'execution>,
+    profile: target::TargetProfile,
+    retain_native_stage_inputs: bool,
+    selections: &optimization_core::PostTerminalOptimizationSelections,
+    inspect_target: impl FnOnce(&target_lowering::TargetLoweringOutput),
     inspect_physical: impl FnOnce(&crate::driver::compile_body::PreparedPhysicalBody),
 ) -> (
     crate::driver::compile_body::BodyObject,
@@ -101,7 +121,7 @@ fn emit_body_inspecting_physical<'execution>(
     });
     inspect_target(&target);
     if !retain_native_stage_inputs {
-        target.release_original_for_audit();
+        target.release_replay();
     }
     let physical =
         crate::driver::compile_body::prepare_physical_body(target, None, Vec::new(), &observation)
@@ -294,7 +314,7 @@ fn reject_changed_entry_literal(
 /// changed value type, a width the module does not retain and a dropped
 /// proof record by stage 02's validator, and installations admitted for another program by the binding
 /// check in front of selection.
-fn check_published_plan(body: &target_lowering::NativeBodyPlan, entry: MachineId) {
+fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: MachineId) {
     use instruction_selection::OptimizedSelectionPipelineError;
     use instruction_selection::test_support::{
         BoundInstallations, InstallationBindingError, select_instructions_for_plan,
@@ -303,10 +323,8 @@ fn check_published_plan(body: &target_lowering::NativeBodyPlan, entry: MachineId
     use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
     use target_lowering::replay::TargetOperationAuditError::PublishedPlanMismatch;
 
-    let target = body
-        .original_for_audit()
-        .unwrap()
-        .target_for_correspondence();
+    let body = &output.plan;
+    let target = output.replay.as_ref().unwrap().target_for_correspondence();
     let verify = |prepared: &PreparedExecutionPlan| {
         target_lowering::replay::verify_execution_plan(
             prepared,
@@ -791,7 +809,7 @@ fn object_publication_rejects_placed_code_from_a_different_program() {
     assert!(!boundary_archive.root().unwrap().belongs_to(layout));
     assert!(matches!(
         object.verify_placement(boundary.fragment_source().source()),
-        Err(object_file::RelocationFreeObjectContainerError::PublicationMismatch)
+        Err(published_object::RelocationFreeObjectContainerError::PublicationMismatch)
     ));
 }
 
@@ -821,6 +839,12 @@ fn physical_publication_rejoins_emitted_object_and_receiver() {
             )
             .unwrap_err();
             assert!(error.to_string().contains("another object"), "{error}");
+            let error = published_object_verification::verify_retained_target_operations(
+                &emitted,
+                &second_archive,
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("another object"), "{error}");
             let mut layout = archive.root().unwrap().baseline_layout.clone();
             assert!(!layout.control_alternatives.is_empty());
             layout.control_alternatives = Arc::from([]);
@@ -828,7 +852,7 @@ fn physical_publication_rejoins_emitted_object_and_receiver() {
                 encoding_admission::layout::validate_current_resolved_layout(&layout),
                 Err(encoding_admission::layout::OptimizedResolvedSelectedFormLayoutError::RootMismatch)
             );
-            let original = first.target_source().unwrap();
+            let original = &archive.root().unwrap().target_operations;
             assert!(original.belongs_to(&first.fragment_source().emission_facts().semantic));
             assert!(!original.belongs_to(&second.fragment_source().emission_facts().semantic));
             let mut changed = first.fragment_source().emission_facts().semantic.clone();
@@ -854,10 +878,7 @@ fn check_publication(
             check_published_plan(target, entry);
             if !through_boundary {
                 reject_changed_entry_literal(
-                    target
-                        .original_for_audit()
-                        .unwrap()
-                        .target_for_correspondence(),
+                    target.replay.as_ref().unwrap().target_for_correspondence(),
                     entry,
                 );
             }
@@ -901,6 +922,7 @@ fn admit_fixture(
         entry,
         private_entry_ram: &[],
         providers: ProviderAdmissionRequest {
+            engine: provider_admission::ExecutionEngine::Native,
             native_bindings: &Default::default(),
             profile,
             bootstrap_entry,
@@ -921,6 +943,7 @@ fn admit_fixture(
         },
         boundary_application_coverage: Some(&coverage),
         behavior_exclusions: &exclusions,
+        verified_component_exclusions: &[],
         isolated_execution_grant: None,
     };
     let admitted = artifact_lowering::test_support::admit_native_realization(
@@ -935,7 +958,7 @@ fn check_canonical_publication(
     artifact: Arc<CanonicalTerminalArtifact>,
     through_boundary: bool,
     retain_native_stage_inputs: bool,
-    inspect_target: impl FnOnce(&target_lowering::NativeBodyPlan, MachineId),
+    inspect_target: impl FnOnce(&target_lowering::TargetLoweringOutput, MachineId),
     inspect_image: impl FnOnce(&native_artifact::RetainedNativeArtifact),
 ) -> (
     native_artifact::NativeArtifactIdentity,
@@ -995,10 +1018,17 @@ fn check_canonical_publication(
             "runtime capture names another native artifact or target"
         },
     );
-    let (projection, providers) = emit_body(admitted, retain_native_stage_inputs, |target| {
-        assert!(target.private_references().is_empty());
-        inspect_target(target, bootstrap_entry);
-    });
+    let (projection, providers) = emit_body_with_target(
+        admitted,
+        profile,
+        retain_native_stage_inputs,
+        &optimization_core::PostTerminalOptimizationSelections::default(),
+        |target| {
+            assert!(target.plan.private_references().is_empty());
+            inspect_target(target, bootstrap_entry);
+        },
+        |_| {},
+    );
     let crate::driver::compile_body::BodyObject {
         projection,
         originals,
@@ -1040,8 +1070,10 @@ fn check_canonical_publication(
         retain_native_stage_inputs,
         "ordinary image publication has no instruction graph lookup capability"
     );
-    let target_audit =
-        published_object_verification::verify_retained_target_operations(published.object());
+    let target_audit = published_object_verification::verify_retained_target_operations(
+        published.object(),
+        &archive,
+    );
     let audit =
         published_object_verification::verify_retained_fixed_frame(published.object(), &archive);
     if retain_native_stage_inputs {
@@ -1126,7 +1158,8 @@ fn fixed_activation_sizes_a_staged_worker_and_does_not_substitute_a_windows_stac
     use calling_conventions::{
         CallSignature, CallingPolicy, ValueShape, evaluate_ordinary_boundary_entry_plan,
     };
-    use entry_planning::fixed_activation::FixedActivationLayout;
+    use entry_planning::fixed_activation::plan_transfer;
+    use post_allocation_machine::adapters::AdapterOperation;
     use target::TargetProfile;
     let artifact = constant_artifact(false);
     for profile in [TargetProfile::LinuxX64, TargetProfile::WindowsX64] {
@@ -1154,18 +1187,34 @@ fn fixed_activation_sizes_a_staged_worker_and_does_not_substitute_a_windows_stac
                     &[],
                 )
                 .unwrap();
-                let layout = FixedActivationLayout::for_worker(frame, transport);
+                let planned = plan_transfer(frame, transport);
                 if profile == TargetProfile::WindowsX64 {
                     assert_eq!(
-                        layout.unwrap_err(),
+                        planned.unwrap_err(),
                         "fixed activation has no stack-transfer layout for this target entry"
                     );
                 } else {
-                    let layout = layout.unwrap();
-                    // This leaf needs no local frame, but its call still pushes a
-                    // return address below the aligned top on the retained stack.
+                    let (layout, transfer) = planned.unwrap();
+                    let job_frame = transfer
+                        .transfer()
+                        .job
+                        .operations
+                        .iter()
+                        .find_map(|operation| match operation {
+                            AdapterOperation::Frame {
+                                bytes, enter: true, ..
+                            } => Some(*bytes),
+                            _ => None,
+                        })
+                        .expect("the scalar result travels through the job adapter");
+                    // This leaf has no local frame. The call into the adapter and
+                    // its call into the leaf each push an eight-byte return address.
+                    let demand = u64::from(job_frame) + 2 * 8;
                     let stack = layout.stack_range();
-                    assert_eq!(stack.end - stack.start, 16);
+                    assert_eq!(
+                        stack.end - stack.start,
+                        demand.next_multiple_of(layout.alignment())
+                    );
                     assert!(layout.fits(0x1000, stack.end));
                     assert!(!layout.fits(0x1000, stack.end - 1));
                 }

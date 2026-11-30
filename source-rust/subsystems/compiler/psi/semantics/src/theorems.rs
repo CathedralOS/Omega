@@ -238,6 +238,13 @@ pub fn parameter(
 /// `requires` do; a body that runs code establishes them only once it
 /// returns, and may not return at all.
 fn returns_without_running(machine: &terminal_psi::TerminalMachine) -> bool {
+    returns_with_operations(machine, |_| false)
+}
+
+fn returns_with_operations(
+    machine: &terminal_psi::TerminalMachine,
+    allowed: impl Fn(&terminal_psi::Operation) -> bool,
+) -> bool {
     use terminal_psi::TerminalAffineCleanupAction as Cleanup;
     let passive = |actions: &[Cleanup]| {
         actions
@@ -250,7 +257,7 @@ fn returns_without_running(machine: &terminal_psi::TerminalMachine) -> bool {
         .first()
         .is_some_and(|block| block.id == machine.entry)
         && machine.blocks.iter().enumerate().all(|(at, block)| {
-            block.operations.is_empty()
+            block.operations.iter().all(&allowed)
                 && match &block.terminator {
                     Terminator::Jump {
                         target,
@@ -266,6 +273,46 @@ fn returns_without_running(machine: &terminal_psi::TerminalMachine) -> bool {
                     _ => false,
                 }
         })
+}
+
+/// A theorem may compute total scalar operands for calls to elementary
+/// resultless theorems. Such a call moves no resource and cannot observe or
+/// change an external value. The receiver still checks the complete theorem
+/// implication independently before accepting a citation.
+fn returns_after_logical_calls(
+    module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+) -> bool {
+    if returns_without_running(machine) {
+        return true;
+    }
+    if machine.attachment.is_some() {
+        return false;
+    }
+    let types = crate::MachineScalarIndex::new(machine);
+    returns_with_operations(machine, |operation| {
+        if let terminal_psi::OperationKind::CallUnit {
+            callee,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            crash_continuations,
+            ..
+        } = &operation.kind
+        {
+            return erased_arguments.is_empty()
+                && erased_proof_arguments.is_empty()
+                && structural_arguments.is_empty()
+                && claim_transfers.is_empty()
+                && crash_continuations.is_empty()
+                && module
+                    .machine(*callee)
+                    .is_some_and(|m| m.attachment.is_none() && does_no_work(m))
+                && named_contract(module, machine.id, *callee).is_ok();
+        }
+        crate::goal_free_scalar_leaf_semantics(operation, &types).is_ok_and(|row| row.is_some())
+    })
 }
 
 /// One block with no operations that returns: the body does nothing and
@@ -650,7 +697,7 @@ fn citation_goals_with(
     // A citation runs nothing, so it may use the cited guarantee only where
     // that guarantee holds without the body returning
     // (OWNER_QUESTIONS.md#bundle-evidence-field-type).
-    if !returns_without_running(supplied) {
+    if !returns_after_logical_calls(module, supplied) {
         return Err("cited theorem's body does work, so its guarantee holds only after it returns");
     }
     let supplied = &supplied.contract;

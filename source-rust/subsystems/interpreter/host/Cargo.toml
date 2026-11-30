@@ -6,6 +6,7 @@ version.workspace = true
 
 [dependencies]
 component-description = { path = "../../compiler/psi-to-native/verification/component-description" }
+native-behavior-exclusions = { path = "../../compiler/psi-to-native/verification/behavior-exclusions" }
 platform-custody = { path = "../../../foundation/filesystem" }
 psi-publication-records = { path = "../../compiler/psi/artifact/publication" }
 interpreter-numeric-imports = { path = "../numeric-imports" }

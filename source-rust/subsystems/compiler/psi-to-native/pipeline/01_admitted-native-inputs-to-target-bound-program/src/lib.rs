@@ -44,4 +44,7 @@ pub use selected_execution::{SelectedExecution, SelectedProviderResult};
 pub use target_supply::SelectedProviderRealization;
 
 mod provider_selection;
-pub use provider_selection::{PublishedSelection, select_published_providers};
+pub use provider_selection::{
+    PublishedSelection, TargetPreparationError, select_published_providers,
+};
+pub use target_supply::MissingTargetSupplies;

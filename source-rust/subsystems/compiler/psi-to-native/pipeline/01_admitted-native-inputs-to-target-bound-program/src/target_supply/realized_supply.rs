@@ -13,7 +13,7 @@ use terminal_psi::TerminalModule;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ProviderPlanRealizationInput {
-    pub component: Option<verified_optimization_input::ComponentImport>,
+    pub component: Option<target_bound_proposal::ComponentImport>,
     pub composition_mode: semantic_vocabulary::source_selections::CompositionMode,
     pub schema_declaration: terminal_psi::TerminalIdentityIndex,
     pub schema_application: terminal_psi::TerminalIdentityIndex,
@@ -23,12 +23,12 @@ pub(super) struct ProviderPlanRealizationInput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PlanRealization {
-    component: Option<verified_optimization_input::ComponentImport>,
+    component: Option<target_bound_proposal::ComponentImport>,
     composition_mode: semantic_vocabulary::source_selections::CompositionMode,
     executions: Vec<Option<CompilerIntrinsicExecutionIdentity>>,
 }
 
-/// Stage 03 owns this value while it resolves a target's complete supply.
+/// Every reached boundary has a selected provider or an exact native leaf.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RealizedTargetSupply(SelectedProviderRealization);
 
@@ -187,6 +187,9 @@ pub(super) fn validate_direct_leaves<'a>(
                 }
             }
             direct_boundary_bindings::DirectBoundaryExecution::Foreign(Err(_)) => {}
+            direct_boundary_bindings::DirectBoundaryExecution::CheckedMachine { .. } => {
+                return Err("checked float machine leaf cannot supply an external provider".into());
+            }
         }
     }
     Ok(())
@@ -258,6 +261,12 @@ impl RealizedTargetSupply {
         }))
     }
 
+    pub(super) fn from_complete_rows(rows: SelectedProviderRealization) -> Self {
+        Self(rows)
+    }
+}
+
+impl SelectedProviderRealization {
     /// `program` is the identity of `module` that `realize_target_supply`
     /// already checked against the closed logical providers.
     pub(super) fn from_checked(
@@ -409,7 +418,7 @@ impl RealizedTargetSupply {
         }
         let plans =
             build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(plans)?;
-        Ok(Self(SelectedProviderRealization {
+        Ok(Self {
             program,
             target: Some(target.to_owned()),
             plans: Arc::new(plans),
@@ -422,9 +431,11 @@ impl RealizedTargetSupply {
             terminal_authority_permissions: input.terminal_authority_permissions,
             terminal_authority_permission_identities: input
                 .terminal_authority_permission_identities,
-        }))
+        })
     }
+}
 
+impl RealizedTargetSupply {
     /// `program` is the identity of `module`, which must be the program this
     /// supply was realized for. `analyses` are the module's call analyses or
     /// the refusal that building them produced.
@@ -522,7 +533,7 @@ impl SelectedProviderRealization {
             .zip(&mut derived.realizations)
         {
             if let Some(previous) = &row.component {
-                row.component = Some(verified_optimization_input::ComponentImport::admit(
+                row.component = Some(target_bound_proposal::ComponentImport::admit(
                     artifact,
                     Arc::clone(previous.component()),
                     plan,
@@ -561,7 +572,7 @@ impl SelectedProviderRealization {
     }
     pub fn component_imports(
         &self,
-    ) -> impl Iterator<Item = (&ProviderPlan, &verified_optimization_input::ComponentImport)> {
+    ) -> impl Iterator<Item = (&ProviderPlan, &target_bound_proposal::ComponentImport)> {
         self.provider_declarations()
             .iter()
             .zip(&self.realizations)

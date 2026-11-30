@@ -9,6 +9,8 @@ physical-program = { path = "../../representations/post-allocation-machine/body-
 allocated-body = { path = "../../representations/register-homes/published" }
 optimization-core = { path = "../../representations/optimization-records" }
 post-allocation-machine = { path = "../../representations/post-allocation-machine" }
+machine-body = { path = "../../representations/post-allocation-machine/published" }
+machine-body-issuer = { path = "../../representations/post-allocation-machine/published/issuer" }
 register-homes = { path = "../../representations/register-homes" }
 register-model = { path = "../../targets/register-model" }
 selected-instructions = { path = "../../representations/selected-instructions" }

@@ -377,6 +377,11 @@ pub struct ErasedField {
     /// (`read::families`); a running machine passes it as a witness nothing
     /// reads.
     pub evidence: bool,
+    /// True when this erased field stands for an independent runtime-capable
+    /// `Value` binder of the data declaration (`data Index<Limit: u32>`),
+    /// rather than an authored `[erased]` field. Construction supplies it
+    /// from the type application's argument rather than a literal field.
+    pub value_index: bool,
     /// The case whose payload it belongs to, or `None` for a record field.
     pub case: Option<usize>,
     /// Its position among the authored members of its record or payload,
@@ -396,6 +401,9 @@ pub struct RecordCleanup {
 pub enum StorageShape {
     /// Boundary-supplied contents have nominal identity but no authored fields.
     Opaque,
+    BorrowingOpaque {
+        lifetime_count: std::num::NonZeroU32,
+    },
     /// Runtime storage of a rigid type parameter, not its logical type witness.
     /// Whole transport preserves its unknown contents; no layout follows.
     TypeParameter(terminal_check_tables::values::RigidType),
@@ -442,8 +450,19 @@ impl StorageShape {
         }
     }
 
-    /// Select the checked metadata read from the descriptor's storage type.
+    /// Select the observation whose source is the receiver's actual storage.
     pub(crate) fn length_operation(
+        &self,
+    ) -> Option<fn(terminal_psi::StructuralArgument) -> terminal_psi::OperationKind> {
+        match self {
+            Self::FixedArray { .. } => {
+                Some(|source| terminal_psi::OperationKind::FixedArrayLength { source })
+            }
+            _ => self.descriptor_length_operation(),
+        }
+    }
+
+    pub(crate) fn descriptor_length_operation(
         &self,
     ) -> Option<fn(terminal_psi::StructuralArgument) -> terminal_psi::OperationKind> {
         use terminal_psi::{ByteSequenceCarrier, OperationKind, StructuralAccess};
@@ -678,10 +697,39 @@ pub(crate) struct Signatures<'a> {
         &'a IdTable<semantic_vocabulary::ContractId, crate::read::DeclarationContract<'a>>,
     pub declaration_aliases:
         Option<&'a IdTable<semantic_vocabulary::ContractId, semantic_vocabulary::ContractId>>,
+    pub binder_crash_relaxations: Option<&'a IdTable<MachineId, [bool; 2]>>,
     pub boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
 }
 
 impl<'a> Signatures<'a> {
+    /// Filter authored crash routes on a closed callback specialization: a
+    /// cause that depends on a static callback binder is omitted when the
+    /// specialized body reaches no route for that cause.
+    pub fn relax_crash_routes(
+        self,
+        machine: MachineId,
+        routes: &[CrashRouteBucket],
+        reached_cause: impl Fn(CrashCause) -> bool,
+    ) -> Vec<CrashRouteBucket> {
+        let Some(relax) = self
+            .binder_crash_relaxations
+            .and_then(|table| table.get(machine))
+        else {
+            return routes.to_vec();
+        };
+        routes
+            .iter()
+            .filter(|bucket| {
+                let axis = match bucket.cause {
+                    CrashCause::Trap => 0,
+                    CrashCause::Abort => 1,
+                };
+                !relax[axis] || reached_cause(bucket.cause)
+            })
+            .cloned()
+            .collect()
+    }
+
     pub fn canonical_contract(
         self,
         required: Option<semantic_vocabulary::ContractId>,
@@ -1026,11 +1074,22 @@ pub struct Body {
 pub enum Statement {
     /// Reserve this region's private register slot. Its first write supplies its value.
     AssemblyRegister { slot: usize },
-    /// The catalog supplies the port service. Its source identity contributes to
-    /// the caller's reach and the same applied service owns the published write.
-    PortWrite {
-        port: Expression,
-        byte: Expression,
+    /// The catalog supplies the operation's service authority (if any). Its
+    /// source identity contributes to the caller's reach and the same applied
+    /// service owns the published register/port/control operation.
+    RegisterAccess {
+        operation: language_core::inline_assembly::AsmRegisterOperation,
+        inputs: Vec<Expression>,
+        source_service: Option<semantic_vocabulary::ServiceReachId>,
+        service: Option<semantic_vocabulary::ServiceId>,
+        source: SourceOrigin,
+    },
+    /// Load (`lgdt`) or store (`sgdt`) the 10-byte global descriptor table
+    /// register through a checked `[u8; 10]` borrow under `MachineControl`.
+    GlobalDescriptorTable {
+        operation: language_core::inline_assembly::AsmGlobalDescriptorTableOperation,
+        operand: Expression,
+        access: language_core::ReferenceAccess,
         source_service: semantic_vocabulary::ServiceReachId,
         service: semantic_vocabulary::ServiceId,
         source: SourceOrigin,
@@ -1323,9 +1382,103 @@ pub enum PackedIntegerOperation {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum ValueIndexExpectation {
+    Expression(Expression),
+    SameAsSlot(usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DescriptorControlOperation {
+    ReadTaskRegister {
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+    ReadSegmentSelector {
+        register: language_core::descriptor_tables::SegmentRegister,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+    ReloadSegmentDescriptors {
+        kind: language_core::descriptor_tables::SegmentReload,
+        entries: u16,
+        gdt: Box<Expression>,
+        selector: Box<Expression>,
+        scratch: Box<Expression>,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+    ActivateTaskRegister {
+        entries: u16,
+        gdt: Box<Expression>,
+        task_state: Box<Expression>,
+        task_state_access: language_core::ReferenceAccess,
+        selector: Box<Expression>,
+        scratch: Box<Expression>,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+}
+
+impl DescriptorControlOperation {
+    pub(crate) fn source_service(&self) -> semantic_vocabulary::ServiceReachId {
+        match self {
+            Self::ReadTaskRegister { source_service, .. }
+            | Self::ReadSegmentSelector { source_service, .. }
+            | Self::ReloadSegmentDescriptors { source_service, .. }
+            | Self::ActivateTaskRegister { source_service, .. } => *source_service,
+        }
+    }
+
+    /// Operand expressions in source evaluation order with whether each is
+    /// mutably borrowed by the operation.
+    pub(crate) fn inputs(&self) -> Vec<(&Expression, bool)> {
+        match self {
+            Self::ReadTaskRegister { .. } | Self::ReadSegmentSelector { .. } => Vec::new(),
+            Self::ReloadSegmentDescriptors {
+                gdt,
+                selector,
+                scratch,
+                ..
+            } => vec![
+                (gdt.as_ref(), true),
+                (selector.as_ref(), false),
+                (scratch.as_ref(), true),
+            ],
+            Self::ActivateTaskRegister {
+                gdt,
+                task_state,
+                task_state_access,
+                selector,
+                scratch,
+                ..
+            } => vec![
+                (gdt.as_ref(), true),
+                (
+                    task_state.as_ref(),
+                    *task_state_access != language_core::ReferenceAccess::Shared,
+                ),
+                (selector.as_ref(), false),
+                (scratch.as_ref(), true),
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum ExpressionKind {
     /// Operand indices refer to the event's source evaluation order.
     Atomic(AtomicOperation),
+    /// A cataloged value-producing inline assembly read (`in`, `read_cr*`,
+    /// `rdmsr`, `pushfq`, system-register reads).
+    RegisterAccess {
+        operation: language_core::inline_assembly::AsmRegisterOperation,
+        inputs: Vec<Expression>,
+        source_service: Option<semantic_vocabulary::ServiceReachId>,
+        service: Option<semantic_vocabulary::ServiceId>,
+    },
+    /// Sealed x86 segment-selector and task-register control operations
+    /// lowered directly to Terminal Psi descriptor operations.
+    DescriptorControl(DescriptorControlOperation),
     /// In the body of a mathematical machine generic over machines, or of
     /// one that calls such a machine: a machine parameter applied to its
     /// arguments, or a generic mathematical machine applied to the machines
@@ -1564,8 +1717,18 @@ pub enum ExpressionKind {
     Establish {
         operand: Box<Expression>,
         clauses: Vec<Proposition>,
+        /// Extra machine-formal scalar values referenced as `ValueId(2..)`
+        /// in `clauses` (such as const width binders in a generic body's cast).
+        const_values: Vec<ValueId>,
         /// The condition the cast must establish, for a diagnostic.
         stated: terminal_check_tables::program::EstablishedCondition,
+    },
+    /// Require that a runtime-indexed record operand's erased value-index
+    /// fields equal the destination application's index expressions at this
+    /// program point (`generics.md`, "Runtime index identity and storage").
+    RequireValueIndices {
+        operand: Box<Expression>,
+        indices: Vec<(StructuralFieldId, ValueIndexExpectation)>,
     },
     /// `&&` when `conjunction`, else `||`: the right operand runs only when
     /// the left does not decide the result.
@@ -1606,6 +1769,7 @@ pub enum ExpressionKind {
         required_contract: Option<semantic_vocabulary::ContractId>,
         static_reach_binding: Option<u32>,
         static_reach_arguments: Vec<terminal_psi::static_reach::StaticReachArgument>,
+        forwarded_binders: Vec<(u32, u32)>,
         proof_arguments: Vec<ProofSupply>,
         arguments: Vec<Expression>,
         designated: Option<DesignatedOperands>,

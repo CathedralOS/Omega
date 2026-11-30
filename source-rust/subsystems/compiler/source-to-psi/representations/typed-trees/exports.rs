@@ -24,7 +24,10 @@ pub(crate) use storage::{
     declaration_tables_and_index, frozen, selection_exclusions, source_review, symbol_rebinding,
 };
 pub(crate) use type_records::source_type_applications;
-pub use type_records::{boundary_values, data_applications, opaque_representations, type_identity, type_system};
+pub use type_records::{
+    boundary_values, constant_arguments, data_applications, opaque_representations, type_identity,
+    type_system,
+};
 
 pub use access_views_and_commitments::constant_recipes;
 pub(crate) use access_views_and_commitments::{access_views, commitments};

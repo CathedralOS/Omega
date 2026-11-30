@@ -91,6 +91,44 @@ fn beginning_preparation_does_not_project_dynamic_declarations() {
 }
 
 #[test]
+fn a_standalone_input_can_reuse_its_build_workspace() {
+    let temporary = TemporaryDirectory::create("repeated-standalone", false).unwrap();
+    let root = temporary.path();
+    std::fs::write(root.join("main.omg"), "machine main() {}").unwrap();
+    std::fs::create_dir_all(root.join("build/package-manager")).unwrap();
+
+    for _ in 0..2 {
+        begin(root).require_unlocked_anonymous().unwrap();
+    }
+    let pending = begin(root);
+    std::fs::write(root.join("build.omg"), "machine build() {}").unwrap();
+    assert!(matches!(
+        pending.require_unlocked_anonymous(),
+        Err(PrepareLocalProjectError::Publication(
+            PackagePublicationError::ConcurrentEdit { file: "build.omg" }
+        ))
+    ));
+}
+
+#[test]
+fn an_accepted_lock_still_requires_its_project_declaration() {
+    let temporary = TemporaryDirectory::create("standalone-with-lock", false).unwrap();
+    let root = temporary.path();
+    std::fs::write(root.join("main.omg"), "machine main() {}").unwrap();
+    std::fs::write(root.join("omega.lock"), b"unread without its Build").unwrap();
+    let result = begin_local_project_preparation_in_storage(
+        &root.join("main.omg"),
+        &[TargetProfile::host_if_supported().unwrap()],
+        true,
+        |_| panic!("an orphaned lock must be refused before source acquisition"),
+    );
+    assert!(matches!(
+        result,
+        Err(PrepareLocalProjectError::Publication(_))
+    ));
+}
+
+#[test]
 fn completion_keeps_the_declared_source_identity() {
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     let pending = begin(temporary.path());
@@ -476,4 +514,222 @@ fn named_file_capture_needs_only_the_entry_and_inspection_needs_the_package_buil
         error.contains("required compilation source") && error.contains("build.omg"),
         "{error}"
     );
+}
+
+#[test]
+fn supplied_build_library_review_retains_handoff_sources_while_checking_complete_package() {
+    use crate::declarations::DependencyPurpose;
+    use crate::review::{CandidateReview, review_resolved_packages};
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../source/library");
+    package_compilation::toolchain_library::configure(&library).unwrap();
+    let scratch = TemporaryDirectory::create("supplied-build-library-review", false).unwrap();
+    let lib_dir = scratch.path().join("lib");
+    let app_dir = scratch.path().join("app");
+    std::fs::create_dir(&lib_dir).unwrap();
+    std::fs::create_dir(&app_dir).unwrap();
+    std::fs::write(
+        lib_dir.join("build.omg"),
+        "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"lib\" };\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        lib_dir.join("used.omg"),
+        "public machine answer() -> i32 { 42 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        lib_dir.join("unused.omg"),
+        "public machine extra_unused() -> i32 { 7 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app_dir.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    let lib: DependencyDescription = |dependency|::from_source(Source::Path { location: "../lib" });
+    _ = |dependency|::add(builder, lib);
+    builder.product = BuildProduct::InterpretedBuild { entry: "product.omg" };
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app_dir.join("product.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {lib}/used.omg as lib_used;
+machine build(builder: @mutable BuildPlan) {
+    let _check: i32 = |lib_used|::answer();
+    let lib: DependencyDescription = |dependency|::from_source(Source::Path { location: "../lib" });
+    _ = |dependency|::add(builder, lib);
+    builder.product = BuildProduct::Application { name: "app" };
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app_dir.join("main.omg"),
+        "use {lib}/used.omg as lib_used;\npublic machine main() {\n    let _value: i32 = |lib_used|::answer();\n}\n",
+    )
+    .unwrap();
+
+    let profile = TargetProfile::host_if_supported().unwrap();
+    let workspace = TemporaryDirectory::create("supplied-build-library-session", false).unwrap();
+    let mut session = crate::PackageBuildSession::create(&workspace.path().join("pass")).unwrap();
+    let preparation = begin(&app_dir);
+    let root = preparation.acquire_root().unwrap();
+    let resolved = crate::project::resolve_build_sources(
+        &mut session,
+        root,
+        &mut preparation.source_acquisitions().unwrap(),
+        Default::default(),
+    )
+    .unwrap();
+    let closure = resolved.sources.into_source_closure();
+    let target = closure.for_exact_target(profile);
+    let reviews = review_resolved_packages(
+        CandidateReview {
+            target_closure: &target,
+            root_build_snapshot: None,
+        },
+        &mut session,
+        &mut crate::PackageSourceBindings::default(),
+        &resolved.builds,
+    )
+    .unwrap();
+
+    let lib_build = reviews
+        .reviews()
+        .iter()
+        .find(|row| {
+            row.key().name().as_str() == "lib"
+                && row.build_handoff().purpose() == DependencyPurpose::Build
+        })
+        .expect("lib Build review");
+    assert!(
+        lib_build
+            .policy()
+            .callables()
+            .callables()
+            .iter()
+            .any(|callable| callable.identity().path().ends_with("::extra_unused")),
+        "full-package review of the supplied Build library must still inspect unimported modules"
+    );
+    assert_ne!(
+        lib_build.source_consumption_commitment(),
+        lib_build.handoff_source_consumption_commitment(),
+        "full-package commitment covers unimported modules while Build handoff retains only Build-consumed sources"
+    );
+    assert_eq!(
+        lib_build.build_handoff().source_consumption_commitment(),
+        lib_build.handoff_source_consumption_commitment()
+    );
+
+    let lib_product = reviews
+        .reviews()
+        .iter()
+        .find(|row| {
+            row.key().name().as_str() == "lib"
+                && row.build_handoff().purpose() == DependencyPurpose::Product
+        })
+        .expect("lib Product review");
+    assert_eq!(
+        lib_product.build_handoff().source_consumption_commitment(),
+        lib_product.source_consumption_commitment(),
+        "Product handoff must retain the complete reviewed source commitment for carried types"
+    );
+
+    let app_product = reviews
+        .reviews()
+        .iter()
+        .find(|row| {
+            row.key().name().as_str() == "app"
+                && row.build_handoff().purpose() == DependencyPurpose::Product
+        })
+        .expect("app Product review");
+    assert!(
+        app_product
+            .policy()
+            .callables()
+            .callables()
+            .iter()
+            .any(|callable| callable.identity().path().ends_with("::main"))
+    );
+
+    // Negative control 1: supplying a Build handoff with a mismatched source-consumption
+    // commitment (e.g., substituting the full-package commitment) must still be refused.
+    let scope = crate::resolution::PackageCompilationScope::new(&closure, closure.graph().root());
+    let app_inputs = scope
+        .compilation_inputs_reusing(&mut None)
+        .unwrap()
+        .with_compilation_purpose(DependencyPurpose::Product)
+        .unwrap();
+    let forged_build_handoff = package_compilation::PackageBuildHandoff::from_checked(
+        lib_build.build_handoff().package(),
+        DependencyPurpose::Build,
+        lib_build.build_handoff().target(),
+        lib_build.build_handoff().build_execution_profile(),
+        lib_build.build_handoff().dependency_closure().clone(),
+        lib_build.source_consumption_commitment(),
+        lib_build.build_handoff().sources().to_vec(),
+    );
+    let tampered_inputs = app_inputs
+        .with_complete_dependency_build_handoffs(vec![
+            forged_build_handoff,
+            lib_product.build_handoff().clone(),
+        ])
+        .unwrap();
+    let error = resolved
+        .builds
+        .product(&tampered_inputs)
+        .err()
+        .expect("mismatched Build-library handoff commitment must be refused");
+    assert!(
+        error
+            .into_diagnostics()
+            .iter()
+            .any(|row| row.message.contains("handoff of a supplied Build library")),
+        "validate_handoff must still reject a tampered Build-library handoff"
+    );
+    session.close().unwrap();
+
+    // Negative control 2: an invalid declaration in an unimported module of the supplied
+    // Build library must still fail full-package review.
+    std::fs::write(
+        lib_dir.join("unused.omg"),
+        "public machine extra_unused() -> i32 { true }\n",
+    )
+    .unwrap();
+    let mut bad_session =
+        crate::PackageBuildSession::create(&workspace.path().join("fail")).unwrap();
+    let bad_preparation = begin(&app_dir);
+    let bad_root = bad_preparation.acquire_root().unwrap();
+    let bad_resolved = crate::project::resolve_build_sources(
+        &mut bad_session,
+        bad_root,
+        &mut bad_preparation.source_acquisitions().unwrap(),
+        Default::default(),
+    )
+    .unwrap();
+    let bad_closure = bad_resolved.sources.into_source_closure();
+    let bad_target = bad_closure.for_exact_target(profile);
+    let bad_review = review_resolved_packages(
+        CandidateReview {
+            target_closure: &bad_target,
+            root_build_snapshot: None,
+        },
+        &mut bad_session,
+        &mut crate::PackageSourceBindings::default(),
+        &bad_resolved.builds,
+    );
+    assert!(
+        bad_review.is_err(),
+        "full-package review must still refuse an invalid declaration in an unimported module"
+    );
+    bad_session.close().unwrap();
 }

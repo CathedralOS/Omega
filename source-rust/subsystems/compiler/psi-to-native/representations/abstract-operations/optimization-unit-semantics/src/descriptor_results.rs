@@ -1521,7 +1521,7 @@ fn adapt(
         payload_scalar_parameters: BTreeMap::new(),
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),
-        private_observation_inputs: Default::default(),
+        private_storage: Default::default(),
         unresolved_contents_writes: BTreeSet::new(),
         storage_derivations: BTreeSet::new(),
         calls: BTreeMap::new(),
@@ -1901,7 +1901,9 @@ fn adapt(
                 } => {
                     payload_writes.push(payload_query(*destination, path, *field));
                 }
-                O::ByteSequenceWrite { .. } | O::ByteSequenceStore { .. } => {
+                O::ByteSequenceWrite { destination, .. }
+                | O::ByteSequenceStore { destination, .. } => {
+                    step.byte_write = Some(*destination);
                     payload_writes.push(None);
                 }
                 O::ElementViewWrite {

@@ -11,6 +11,7 @@ use review_evidence::record::{
     PackagePolicyServiceAuthority, PackagePolicyServiceSignature, PackageReviewBoundaryApplication,
     PackageReviewCompilerIntrinsicExecution, PackageReviewNominalIdentity,
     PackageReviewNominalOwner, PackageReviewOperatorCoordinate, PackageReviewSignatureParameter,
+    PackageReviewToolchainSourceIdentity,
 };
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use source_compiler::representations::source_state::declarations::intrinsic_requirements::{
@@ -28,7 +29,8 @@ pub(super) struct Application {
     target: TargetProfile,
     coordinate: PackageReviewOperatorCoordinate,
     requirement: String,
-    execution: PackageReviewCompilerIntrinsicExecution,
+    provider_type_declaration: Option<PackageReviewNominalIdentity>,
+    realization: PackagePolicyBoundaryRealization,
 }
 
 impl Application {
@@ -40,7 +42,7 @@ impl Application {
         let end = plans.partition_point(|plan| plan.plan_name <= self.plan_name);
         let mut matching = plans[begin..end].iter().enumerate().filter(|(_, plan)| {
             plan.realizing_package.is_none()
-                && plan.provider_type_declaration.is_none()
+                && plan.provider_type_declaration == self.provider_type_declaration
                 && plan.schema_declaration == self.coordinate.identity
                 && plan.target == self.target.target_name()
         });
@@ -54,9 +56,7 @@ impl Application {
             application: PackageReviewBoundaryApplication::Empty,
             selected_plan_index: u32::try_from(index)
                 .map_err(|_| unavailable("a numeric target plan index within u32"))?,
-            realization: PackagePolicyBoundaryRealization::ExactCompilerIntrinsic {
-                execution: self.execution,
-            },
+            realization: self.realization,
         })
     }
 }
@@ -301,23 +301,82 @@ impl NumericMethod {
         leaf: &direct_boundary_bindings::DirectBoundaryLeaf,
         target: TargetProfile,
     ) -> Result<(PackagePolicyProviderPlan, Application), Vec<Diagnostic>> {
-        let direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(Some(execution)) =
-            leaf.execution
-        else {
-            return Err(unavailable(
-                "the numeric declaration's closed intrinsic execution",
-            ));
-        };
-        let execution = numeric_execution(execution)?;
         let [method] = leaf.plan.schema.declaration.methods.as_slice() else {
             return Err(unavailable("one complete numeric method schema"));
         };
         let [row] = leaf.plan.rows.as_slice() else {
             return Err(unavailable("one complete numeric realization row"));
         };
-        let build_providers::plans::ProviderBinding::CompilerIntrinsic { machine } = &row.binding
-        else {
-            return Err(unavailable("the numeric method's intrinsic binding"));
+        let (
+            provider_type_declaration,
+            row_realization,
+            binding,
+            compiler_intrinsic_execution,
+            boundary_realization,
+        ) = match &leaf.execution {
+            direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(Some(execution)) => {
+                let execution = numeric_execution(*execution)?;
+                let build_providers::plans::ProviderBinding::CompilerIntrinsic { machine } =
+                    &row.binding
+                else {
+                    return Err(unavailable("the numeric method's intrinsic binding"));
+                };
+                (
+                    None,
+                    None,
+                    PackagePolicyProviderBinding::CompilerIntrinsic {
+                        machine: machine.clone(),
+                    },
+                    Some(execution),
+                    PackagePolicyBoundaryRealization::ExactCompilerIntrinsic { execution },
+                )
+            }
+            direct_boundary_bindings::DirectBoundaryExecution::CheckedMachine {
+                provider_identity,
+                ..
+            } => {
+                let Some(target::CanonicalFloatRealization::CheckedMachine { machine, .. }) =
+                    leaf.target_realization
+                else {
+                    return Err(unavailable(
+                        "the numeric declaration's checked-machine realization entry",
+                    ));
+                };
+                let digest = machine.file.core_revision_digest().ok_or_else(|| {
+                    unavailable("the checked float machine's canonical core revision")
+                })?;
+                let build_providers::plans::ProviderBinding::CheckedAdapter {
+                    machine_identity,
+                    machine_package_identity,
+                } = &row.binding
+                else {
+                    return Err(unavailable("the numeric method's checked-adapter binding"));
+                };
+                let checked_nominal = PackageReviewNominalIdentity {
+                    owner: PackageReviewNominalOwner::ToolchainSource(
+                        PackageReviewToolchainSourceIdentity { digest: *digest },
+                    ),
+                    path: provider_identity.clone(),
+                };
+                (
+                    Some(checked_nominal.clone()),
+                    Some(checked_nominal.clone()),
+                    PackagePolicyProviderBinding::CheckedAdapter {
+                        machine_identity: leaf.plan.identity_text(*machine_identity).to_owned(),
+                        machine_package_identity: *machine_package_identity,
+                    },
+                    None,
+                    PackagePolicyBoundaryRealization::NongenericCheckedBody {
+                        declaration: checked_nominal.clone(),
+                        realization: checked_nominal,
+                    },
+                )
+            }
+            _ => {
+                return Err(unavailable(
+                    "the numeric declaration's closed target realization",
+                ));
+            }
         };
         let nominal = self.coordinate.identity.clone();
         let requirement_identity = PackageReviewNominalIdentity {
@@ -330,7 +389,7 @@ impl NumericMethod {
             schema_declaration: nominal.clone(),
             schema_application: None,
             provider_type: leaf.plan.provider_type.clone(),
-            provider_type_declaration: None,
+            provider_type_declaration: provider_type_declaration.clone(),
             target: target.target_name().to_owned(),
             methods: vec![super::providers::service_method_policy(
                 method,
@@ -348,14 +407,12 @@ impl NumericMethod {
                 method: row.method.clone(),
                 requirement: requirement_identity,
                 requirement_application: None,
-                realization: None,
+                realization: row_realization,
                 native_build: None,
                 requirement_lifetime_partition: row.requirement_lifetime_partition.clone(),
                 admitted_same_stack_bytes: row.admitted_same_stack_bytes,
-                binding: PackagePolicyProviderBinding::CompilerIntrinsic {
-                    machine: machine.clone(),
-                },
-                compiler_intrinsic_execution: Some(execution),
+                binding,
+                compiler_intrinsic_execution,
                 installation_reach: None,
             }],
             grants: Vec::new(),
@@ -365,7 +422,8 @@ impl NumericMethod {
             target,
             coordinate: self.coordinate.clone(),
             requirement: self.identity.clone(),
-            execution,
+            provider_type_declaration,
+            realization: boundary_realization,
         };
         Ok((plan, application))
     }

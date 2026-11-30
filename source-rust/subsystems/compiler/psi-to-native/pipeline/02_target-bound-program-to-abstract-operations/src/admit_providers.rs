@@ -7,11 +7,11 @@ use provider_admission::{
     ProviderAdmissionRequest, TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy,
     admit_native_providers, prepare_source_evaluated_bindings, realization_error,
 };
-use provider_realization::native_execution::PreparedNativeExecution;
 use semantic_vocabulary::BoundaryMachineId;
 use std::collections::BTreeSet;
+use target_bound_program::PreparedNativeExecution;
 use terminal_codec::CanonicalTerminalArtifact;
-use verified_optimization_input::TerminalNativeRealizationProposal;
+use target_bound_proposal::TerminalNativeRealizationProposal;
 
 pub struct RetainedNativeProviderInputs<'input> {
     pub execution: &'input PreparedNativeExecution,
@@ -46,9 +46,7 @@ impl PreparedRetainedNativeProviders<'_> {
         settlements: &'request [NativeProviderSettlement<'request>],
         terminal_authority_policy: &'request TerminalAuthorityPolicy,
         receiving_permissions: &'request Option<TerminalAuthorityPermissionPolicy>,
-        isolated_execution_grant: Option<
-            &'request provider_admission::IsolatedExecutionGrant,
-        >,
+        isolated_execution_grant: Option<&'request provider_admission::IsolatedExecutionGrant>,
         installation_assumptions: &'request [installation_conditions::InstallationEnvironmentAssumption],
     ) -> crate::NativeAdmissionRequest<'request, 'request> {
         let proposal = self.proposal;
@@ -59,8 +57,10 @@ impl PreparedRetainedNativeProviders<'_> {
             ),
             boundary_application_coverage: Some(self.execution.boundary_application_coverage()),
             behavior_exclusions: proposal.behavior_exclusions(),
+            verified_component_exclusions: &[],
             isolated_execution_grant,
             providers: ProviderAdmissionRequest {
+                engine: provider_admission::ExecutionEngine::Native,
                 profile: proposal.target_profile(),
                 bootstrap_entry: proposal.scope_source().root().semantic_entry(),
                 program_provider_context: None,
@@ -153,14 +153,16 @@ pub struct NativeAdmissionRequest<'request, 'execution> {
     pub providers: ProviderAdmissionRequest<'request, 'execution>,
     pub boundary_application_coverage: Option<&'request TerminalBoundaryApplicationCoverage>,
     pub behavior_exclusions: &'request native_behavior_exclusions::BehaviorExclusions,
-    pub isolated_execution_grant:
-        Option<&'request provider_admission::IsolatedExecutionGrant>,
+    pub verified_component_exclusions:
+        &'request [native_behavior_exclusions::VerifiedComponentBoundaryExclusion<'request>],
+    pub isolated_execution_grant: Option<&'request provider_admission::IsolatedExecutionGrant>,
 }
 
 pub struct AdmittedNativeRealization<'execution> {
     pub input: VerifiedNativeArtifactInput,
     pub providers: AdmittedNativeProviders<'execution>,
     pub boundary_application_coverage: Option<TerminalBoundaryApplicationCoverage>,
+    pub behavior_exclusion_receipt: native_behavior_exclusions::BehaviorExclusionReceipt,
 }
 
 pub fn admit_prepared_native_realization<'execution>(
@@ -188,7 +190,8 @@ pub fn admit_prepared_native_realization<'execution>(
             let mut matching = input
                 .context()
                 .module()
-                .interfaces.boundary_machines
+                .interfaces
+                .boundary_machines
                 .iter()
                 .filter(|boundary| {
                     request
@@ -212,10 +215,7 @@ pub fn admit_prepared_native_realization<'execution>(
                 || matching.any(|boundary| executed_boundaries.contains(&boundary.id))
         })
         .collect::<Vec<_>>();
-    let (native_callbacks, installed_interrupts) = if request
-        .providers
-        .native_callbacks
-        .is_empty()
+    let (native_callbacks, installed_interrupts) = if request.providers.native_callbacks.is_empty()
         && request.providers.installed_interrupts.is_empty()
     {
         (Vec::new(), Vec::new())
@@ -259,9 +259,7 @@ pub fn admit_prepared_native_realization<'execution>(
             .providers
             .native_callbacks
             .iter()
-            .filter(|callback| {
-                in_scope(callback.registrar_machine, callback.terminal_operation)
-            })
+            .filter(|callback| in_scope(callback.registrar_machine, callback.terminal_operation))
             .cloned()
             .collect::<Vec<_>>();
         let mut callback_occurrences = vec![None; request.providers.callback_occurrences.len()];
@@ -294,8 +292,7 @@ pub fn admit_prepared_native_realization<'execution>(
                                 && occurrence.terminal_operation() == entry.operation
                                 && occurrence.application_index()
                                     == entry.placement.application_index
-                                && occurrence.callback_thunk_identity()
-                                    == entry.callback_function
+                                && occurrence.callback_thunk_identity() == entry.callback_function
                         })
             })
             .cloned()
@@ -303,6 +300,7 @@ pub fn admit_prepared_native_realization<'execution>(
         (native_callbacks, installed_interrupts)
     };
     let scoped_providers = ProviderAdmissionRequest {
+        engine: request.providers.engine,
         profile: request.providers.profile,
         bootstrap_entry: request.providers.bootstrap_entry,
         program_provider_context: request.providers.program_provider_context,
@@ -325,14 +323,14 @@ pub fn admit_prepared_native_realization<'execution>(
     };
     let mut providers =
         admit_native_providers(&input.admission_source(), artifact, &scoped_providers)?;
-    input.optimization_input().validate_behavior_exclusions(
+    let behavior_exclusion_receipt = input.optimization_input().verify_behavior_exclusions(
+        artifact,
         request.behavior_exclusions,
         scoped_providers.selected_provider_plans,
+        providers.terminal_authority_closure_review(),
         scoped_providers.profile,
+        request.verified_component_exclusions,
     )?;
-    request
-        .behavior_exclusions
-        .validate_physical_authority_closure(providers.terminal_authority_closure_review())?;
     if let Some(grant) = request.isolated_execution_grant {
         providers.check_isolated_execution_grant(grant)?;
     }
@@ -349,6 +347,7 @@ pub fn admit_prepared_native_realization<'execution>(
         input,
         providers,
         boundary_application_coverage: request.boundary_application_coverage.cloned(),
+        behavior_exclusion_receipt,
     })
 }
 

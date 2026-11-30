@@ -80,12 +80,12 @@ enum SelectedMachine {
 
 /// The machine a static machine argument of a record application selects,
 /// when it has exactly the formals and result `required` declares once the
-/// application's arguments `bindings` stand for the declaration's binders.
+/// application's arguments stand for the declaration's binders in their supplying scopes.
 fn selected_sampler(
     typed: &crate::source_state::TypedTrees,
     required: &crate::source_state::signature::StateSignature,
     argument: TypeReferenceHandle,
-    bindings: &[(SymbolHandle, TypeReferenceHandle)],
+    signature_scope: &crate::source_state::SourceTypeScope,
 ) -> Result<SymbolHandle, SelectedMachine> {
     use SelectedMachine::{Rejected, Unserved};
     let selected = typed
@@ -127,12 +127,7 @@ fn selected_sampler(
         ));
     }
     let same = |selected: TypeReferenceHandle, declared: TypeReferenceHandle| {
-        let expected = typed.type_identity_with_simultaneous_substitutions(
-            crate::source_state::type_identity::TypeIdentityRequest {
-                substitutions: bindings,
-                ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(declared)
-            },
-        );
+        let expected = signature_scope.type_identity(typed, declared);
         selected.is_valid()
             && declared.is_valid()
             && typed.normalized_type_identity(selected) == expected
@@ -176,6 +171,89 @@ fn selected_sampler(
     Ok(machine.symbol)
 }
 
+/// A supplied operation record must implement the exact trait application at this use.
+fn check_record_operations(
+    typed: &crate::source_state::TypedTrees,
+    mut required: crate::source_state::trait_definition::AppliedTraitScope<'_>,
+    receiving_scope: &crate::source_state::SourceTypeScope,
+    argument: &crate::source_state::SourceTypeApplication,
+) -> crate::source_state::static_operand_binding::Served<()> {
+    use crate::source_state::static_operand_binding::{require_static_record_schema, unserved};
+    let mut outer = Some(receiving_scope);
+    while let Some(frame) = outer {
+        if let Some((binder, _)) = frame.substitutions.first() {
+            let owner = typed.symbols.get(*binder).parent;
+            required = required
+                .under_invocation(typed, owner, owner, &frame.substitutions, &[])
+                .ok_or_else(|| unserved("record operation parameter lost its applied schema"))?;
+        }
+        outer = frame.parent.as_deref();
+    }
+    let TypeReferenceNode::Named { symbol, .. } = typed
+        .type_reference_table
+        .type_reference(argument.reference)
+    else {
+        return Err(unserved(
+            "record operation argument needs its exact named value",
+        ));
+    };
+    require_static_record_schema(typed, &required, *symbol)?;
+    if typed.symbols.get(*symbol).kind == symbols::SymbolKind::TypeParameter
+        && !argument.scope.admits_argument(typed, argument.reference)
+    {
+        return Err(unserved(
+            "record operation argument has an unresolved supplying binder",
+        ));
+    }
+    Ok(())
+}
+
+/// A runtime-capable `Value` binder (`data Index<Limit: u32>`) whose value
+/// does not enter any field type or array extent shares one physical record
+/// storage (`Index<()>`), carrying the bound value in an erased scalar field.
+/// `const` binders remain static specialization keys.
+pub(super) fn is_erased_value_index(
+    typed: &crate::source_state::TypedTrees,
+    template: &DataDefinition,
+    parameter: &crate::source_state::data::TypeParameter,
+) -> bool {
+    use crate::source_state::data::{DataMember, TypeParameterKind};
+    use crate::source_state::types::PrimitiveType;
+    let TypeParameterKind::Value { type_reference } = parameter.kind else {
+        return false;
+    };
+    typed
+        .data_members(template)
+        .iter()
+        .all(|member| matches!(member, DataMember::Field(_)))
+        && typed.independent_value_index(template.symbol, parameter)
+        && matches!(
+            typed.primitive_type_reference(type_reference),
+            Some(PrimitiveType::Integer(_) | PrimitiveType::Bool)
+        )
+}
+
+fn is_runtime_value_argument(
+    typed: &crate::source_state::TypedTrees,
+    scope: &std::sync::Arc<crate::source_state::SourceTypeScope>,
+    argument: TypeReferenceHandle,
+) -> bool {
+    let Ok(supplied) = scope.supplied_type_reference(typed, argument) else {
+        return false;
+    };
+    match typed
+        .type_reference_table
+        .type_reference(supplied.reference)
+    {
+        TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => matches!(
+            typed.symbols.get(*symbol).kind,
+            symbols::SymbolKind::Parameter | symbols::SymbolKind::Local
+        ),
+        TypeReferenceNode::ConstExpression(_) => true,
+        _ => false,
+    }
+}
+
 pub(super) fn source_application(
     typed: &crate::source_state::TypedTrees,
     data: &DataDefinition,
@@ -195,11 +273,14 @@ pub(super) fn source_application_in_scope(
     let semantic = semantic_reference_with_plan(typed, reference, machine, || {
         typed.plan_laid_layout_for_type(reference)
     })?;
-    checked_source_application(typed, data, reference, semantic, machine, scope, false)
+    checked_source_application(
+        typed, data, reference, semantic, machine, scope, false, false,
+    )
 }
 
-/// The storage reader retains the region of a directly substituted type argument.
+/// The storage reader keeps the region of each substituted borrow.
 /// Other callers use the region-free entrance above for nominal equations.
+#[allow(clippy::too_many_arguments)]
 fn checked_source_application(
     typed: &crate::source_state::TypedTrees,
     data: &DataDefinition,
@@ -208,6 +289,7 @@ fn checked_source_application(
     machine: MachineId,
     scope: std::sync::Arc<crate::source_state::SourceTypeScope>,
     borrowed_storage: bool,
+    executable_storage: bool,
 ) -> Checked<SourceTypeApplication> {
     use crate::source_state::data::TypeParameterKind;
     let unavailable = |detail| refuse_at(machine, Unserved::Type(detail));
@@ -319,6 +401,15 @@ fn checked_source_application(
             ));
         }
         let mut binders = Vec::with_capacity(parameters.len());
+        let signature_scope = || crate::source_state::SourceTypeScope {
+            parent: Some(scope.clone()),
+            substitutions: parameters
+                .iter()
+                .zip(arguments)
+                .map(|(parameter, argument)| (parameter.symbol, *argument))
+                .collect(),
+            rigid_parameters: Vec::new(),
+        };
         for (parameter, argument) in parameters.iter().zip(arguments) {
             if !parameter.symbol.is_valid()
                 || typed.symbols.get(parameter.symbol).parent != template.symbol
@@ -362,6 +453,7 @@ fn checked_source_application(
                     },
                 )?;
             }
+            let mut runtime_value_argument = false;
             match &parameter.kind {
                 TypeParameterKind::Type => {}
                 // A static machine argument selects one declared machine with
@@ -372,14 +464,38 @@ fn checked_source_application(
                     contract:
                         crate::source_state::data::MachineParameterContract::Structural(required),
                 } => {
-                    let bindings = parameters
-                        .iter()
-                        .zip(arguments)
-                        .map(|(parameter, argument)| (parameter.symbol, *argument))
-                        .collect::<Vec<_>>();
-                    selected_sampler(typed, required, *argument, &bindings).map_err(|stop| {
-                        match stop {
-                            SelectedMachine::Unserved(what) => unavailable(what),
+                    if executable_storage
+                        && (template.supply_mode != language_core::DataSupplyMode::BoundaryOpaque
+                            || data.supply_mode != language_core::DataSupplyMode::BoundaryOpaque)
+                    {
+                        return Err(crate::reject(
+                            machine,
+                            crate::SourceOrigin::of(
+                                typed
+                                    .symbols
+                                    .symbol_source_span(parameter.symbol)
+                                    .unwrap_or_default(),
+                            ),
+                            "finite-layout data cannot take a static machine binder",
+                        ));
+                    }
+                    let supplied = scope
+                        .supplied_type_reference(typed, *argument)
+                        .map_err(|why| malformed(machine, why))?;
+                    selected_sampler(typed, required, supplied.reference, &signature_scope())
+                        .map_err(|stop| match stop {
+                            SelectedMachine::Unserved(what) => {
+                                let mut refusal = unavailable(what);
+                                refusal.detail.push_str(&format!(
+                                    " `{}` for parameter `{}` of `{}`",
+                                    typed.display_type_reference_with_constraints(
+                                        supplied.reference
+                                    ),
+                                    parameter.name.as_str(),
+                                    template.name.as_str(),
+                                ));
+                                refusal
+                            }
                             SelectedMachine::Rejected(rule) => crate::reject(
                                 machine,
                                 crate::SourceOrigin::of(
@@ -390,14 +506,41 @@ fn checked_source_application(
                                 ),
                                 rule,
                             ),
-                        }
-                    })?;
+                        })?;
                     binders.push(parameter.symbol);
                     substitutions.push((parameter.symbol, *argument));
                     continue;
                 }
                 &TypeParameterKind::Const { type_reference }
                 | &TypeParameterKind::Value { type_reference } => {
+                    if matches!(parameter.kind, TypeParameterKind::Const { .. })
+                        && let Some(required) =
+                            typed.static_record_schema(type_reference, template.symbol)
+                    {
+                        let supplied = scope
+                            .supplied_type_reference(typed, *argument)
+                            .map_err(|why| malformed(machine, why))?;
+                        use crate::source_state::static_operand_binding::Stop;
+                        check_record_operations(typed, required, &signature_scope(), &supplied)
+                            .map_err(|stop| match stop {
+                                Stop::Rejected(reason) => crate::reject(
+                                    machine,
+                                    crate::SourceOrigin::of(
+                                        typed
+                                            .symbols
+                                            .symbol_source_span(parameter.symbol)
+                                            .unwrap_or_default(),
+                                    ),
+                                    reason,
+                                ),
+                                Stop::Unserved(reason) => super::unavailable(machine, reason),
+                                Stop::Defect(reason) => malformed(machine, reason),
+                            })?;
+                        binders.push(parameter.symbol);
+                        substitutions.push((parameter.symbol, *argument));
+                        continue;
+                    }
+                    let erased_index = is_erased_value_index(typed, template, parameter);
                     let carrier = match typed.type_reference_table.type_reference(type_reference) {
                         TypeReferenceNode::Named { symbol, .. } => {
                             match typed.symbols.builtin_type_atom(*symbol) {
@@ -415,10 +558,16 @@ fn checked_source_application(
                                     unavailable("record const argument has no integer carrier")
                                 })?;
                         if !scope.integer_argument_matches(typed, *argument, expected) {
-                            return Err(unavailable(
-                                "record const argument does not inhabit its declared carrier",
-                            ));
+                            if erased_index && is_runtime_value_argument(typed, &scope, *argument) {
+                                runtime_value_argument = true;
+                            } else {
+                                return Err(unavailable(
+                                    "record const argument does not inhabit its declared carrier",
+                                ));
+                            }
                         }
+                    } else if erased_index && is_runtime_value_argument(typed, &scope, *argument) {
+                        runtime_value_argument = true;
                     } else {
                         if !crate::source_state::canonical_const_carrier_is_supported(
                             typed,
@@ -472,7 +621,8 @@ fn checked_source_application(
                     ));
                 }
             }
-            if !crate::source_state::domain::index_argument_is_closed(typed, *argument)
+            if !runtime_value_argument
+                && !crate::source_state::domain::index_argument_is_closed(typed, *argument)
                 && !scope.admits_argument(typed, *argument)
             {
                 let mut refusal = unavailable("record application with an unresolved argument");
@@ -484,9 +634,9 @@ fn checked_source_application(
                 ));
                 return Err(refusal);
             }
-            if scope.region_free_type_identity(typed, *argument).is_none()
-                && !(borrowed_storage
-                    && retained_argument_region(typed, &scope, *argument).is_some())
+            if !runtime_value_argument
+                && scope.region_free_type_identity(typed, *argument).is_none()
+                && !(borrowed_storage && retained_regions(typed, &scope, *argument).is_some())
             {
                 return Err(unavailable(
                     "record application whose reference regions are not retained",
@@ -538,65 +688,10 @@ fn checked_source_application(
     })
 }
 
-/// A type argument can supply one region directly, through a reference or a
-/// named data type. Its other components must be region-free so this slot
-/// accounts for every lifetime that field substitution must preserve.
-pub(super) fn retained_argument_region(
-    typed: &crate::source_state::TypedTrees,
-    scope: &std::sync::Arc<crate::source_state::SourceTypeScope>,
-    reference: TypeReferenceHandle,
-) -> Option<crate::source_state::type_identity::LifetimeParameterIdentity> {
-    use crate::source_state::type_identity::{
-        lifetime_parameter_identity, lifetime_parameter_name,
-    };
-    let table = &typed.type_reference_table;
-    let (tag, children) = match table.type_reference(reference) {
-        TypeReferenceNode::Reference {
-            referee,
-            lifetime: Some(tag),
-            ..
-        } => (tag, std::slice::from_ref(referee)),
-        TypeReferenceNode::Generic {
-            base_symbol,
-            lifetime_arguments,
-            arguments,
-            ..
-        } => {
-            let [tag] = lifetime_arguments.as_slice() else {
-                return None;
-            };
-            let declaration = typed.unique_data_definition_by_symbol(*base_symbol)?;
-            if declaration.lifetime_parameters.len() != 1
-                || typed.data_type_parameters(declaration).len() != arguments.len()
-            {
-                return None;
-            }
-            (tag, table.type_reference_handles(*arguments))
-        }
-        _ => return None,
-    };
-    for child in children {
-        let supplied = scope.supplied_type_reference(typed, *child).ok()?;
-        if !crate::source_state::domain::index_argument_is_closed(typed, supplied.reference) {
-            return None;
-        }
-        supplied
-            .scope
-            .region_free_type_identity(typed, supplied.reference)?;
-    }
-    let owner = table.operand_lifetime_owner(reference);
-    let parameter = match table.operand_lifetimes(reference) {
-        [parameter] if parameter.declaration.is_valid() => *parameter,
-        [] if owner.is_valid() => lifetime_parameter_identity(typed, owner, tag.as_str())?,
-        _ => return None,
-    };
-    if owner.is_valid()
-        && lifetime_parameter_identity(typed, owner, tag.as_str()) != Some(parameter)
-    {
-        return None;
-    }
-    (lifetime_parameter_name(typed, parameter)?.as_str() == tag.as_str()).then_some(parameter)
-}
+mod application_regions;
+pub(super) use application_regions::{
+    RetainedRegion, bind_elided_member_regions, retained_regions,
+};
 
 fn validate_applied_members(
     typed: &crate::source_state::TypedTrees,
@@ -608,39 +703,42 @@ fn validate_applied_members(
     scope: &std::sync::Arc<crate::source_state::SourceTypeScope>,
 ) -> Checked<()> {
     use crate::source_state::data::{DataField, DataMember};
-    use crate::source_state::type_identity::TypeIdentityRequest;
     // Views keep authored handles; nominal instances own fresh children.
     // Both must retain the exact source member and its selected owner.
     let has_borrow = substitutions
         .iter()
         .any(|(_, argument)| scope.region_free_type_identity(typed, *argument).is_none());
-    let applied_scope = has_borrow.then(|| crate::source_state::SourceTypeScope {
-        substitutions: substitutions.to_vec(),
-        parent: Some(scope.clone()),
-        rigid_parameters: Vec::new(),
+    let applied_scope = has_borrow.then(|| {
+        std::sync::Arc::new(crate::source_state::SourceTypeScope {
+            substitutions: substitutions.to_vec(),
+            parent: Some(scope.clone()),
+            rigid_parameters: Vec::new(),
+        })
     });
     let same_regions = |expected, actual| {
         let Some(applied_scope) = &applied_scope else {
             return true;
         };
-        if applied_scope
-            .region_free_type_identity(typed, expected)
-            .is_some()
-        {
-            return scope.region_free_type_identity(typed, actual).is_some();
-        }
-        // The selected field must carry the same region as the type argument
-        // substituted for this template parameter.
-        let TypeReferenceNode::Named { symbol, .. } =
-            typed.type_reference_table.type_reference(expected)
-        else {
+        let Some(expected) = retained_regions(typed, applied_scope, expected) else {
             return false;
         };
-        substitutions
-            .iter()
-            .find(|(binder, _)| binder == symbol)
-            .and_then(|(_, argument)| retained_argument_region(typed, scope, *argument))
-            .is_some_and(|region| retained_argument_region(typed, scope, actual) == Some(region))
+        let Some(actual) = retained_regions(typed, scope, actual) else {
+            return false;
+        };
+        expected.len() == actual.len()
+            && expected
+                .iter()
+                .zip(actual)
+                .all(|(before, after)| match (*before, after) {
+                    (RetainedRegion::Named(before), RetainedRegion::Named(after)) => {
+                        before == after
+                            || (before.declaration == template.symbol
+                                && after.declaration == selected.symbol
+                                && before.ordinal == after.ordinal)
+                    }
+                    (RetainedRegion::Elided(_, _), RetainedRegion::Elided(_, _)) => true,
+                    _ => false,
+                })
     };
     let same_field = |expected: &DataField, actual: &DataField, owner| {
         typed.data_constructor_field(reference, template.symbol, expected.symbol) == Some(actual)
@@ -658,12 +756,11 @@ fn validate_applied_members(
                 .type_reference_table
                 .contains_type_reference(actual.type_reference)
             && same_regions(expected.type_reference, actual.type_reference)
-            && typed.type_identity_with_simultaneous_substitutions(TypeIdentityRequest {
-                type_reference: expected.type_reference,
-                binders: &[],
+            && typed.same_formed_member_type(
+                expected.type_reference,
+                actual.type_reference,
                 substitutions,
-                ..TypeIdentityRequest::ordinary(expected.type_reference)
-            }) == typed.normalized_type_identity(actual.type_reference)
+            )
     };
     let expected = typed.data_members(template);
     let actual = typed.data_members(selected);
@@ -714,7 +811,7 @@ pub(super) fn same_application(
     right: &SourceTypeApplication,
 ) -> bool {
     ((left.reference == right.reference && std::sync::Arc::ptr_eq(&left.scope, &right.scope))
-        || left.type_identity(typed) == right.type_identity(typed))
+        || left.storage_type_identity(typed) == right.storage_type_identity(typed))
         && same_substitutions(typed, left, right)
 }
 
@@ -754,6 +851,14 @@ fn same_substitutions(
                                 && std::sync::Arc::ptr_eq(&left.scope, &right.scope))
                                 || left.scope.type_identity(typed, *left_argument)
                                     == right.scope.type_identity(typed, *right_argument)
+                        }
+                        // Independent runtime-capable value indices share one
+                        // storage record; their exact bound values travel as
+                        // erased fields and checked obligations.
+                        TypeParameterKind::Value { .. }
+                            if is_erased_value_index(typed, template, parameter) =>
+                        {
+                            true
                         }
                         // Both source applications already checked this binder's
                         // carrier. Compare its value as an index, so evaluating a
@@ -827,6 +932,7 @@ impl Program<'_> {
             machine,
             self.source_scope.clone(),
             true,
+            !self.mathematical,
         )
     }
 
@@ -854,6 +960,14 @@ impl Program<'_> {
                 machine,
                 "record source application changed its declaration",
             ));
+        }
+        // A previous read of this exact occurrence in the same lexical scope
+        // already checked its template, members, regions and substitutions.
+        if source.application.as_ref().is_some_and(|application| {
+            application.reference == reference
+                && std::sync::Arc::ptr_eq(&application.scope, &self.source_scope)
+        }) {
+            return Ok(());
         }
         let application = self.source_record_application(data, reference, semantic, machine)?;
         if let Some(retained) = &source.application
@@ -1026,6 +1140,7 @@ impl Program<'_> {
             machine,
             self.source_scope.clone(),
             false,
+            !self.mathematical,
         )?;
         let same = match &source.application {
             Some(retained) => {
@@ -2086,6 +2201,87 @@ mod tests {
     }
 
     #[test]
+    fn nested_record_application_keeps_the_region_owner_at_each_borrow() {
+        use crate::source_state::type_identity::LifetimeParameterIdentity;
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolKind, SymbolNameRef};
+        let mut fixture = AppliedFixture::new(Default::default());
+        let typed = &mut fixture.typed;
+        let root = typed.symbols.get(fixture.template.symbol).parent;
+        let mut owners = SymbolTableBuilder::child_handles(typed.symbols.append_children(
+            root,
+            [
+                (SymbolKind::Data, SymbolNameRef::Static("Left")),
+                (SymbolKind::Data, SymbolNameRef::Static("Right")),
+            ],
+        ));
+        let left = owners.next().unwrap();
+        let right = owners.next().unwrap();
+        let mut borrow = |owner| {
+            typed.push_data_definition(DataDefinition {
+                symbol: owner,
+                name: typed.symbols.name(owner).into(),
+                lifetime_parameters: vec!["value".into()],
+                ..Default::default()
+            });
+            let reference = typed
+                .type_reference_table
+                .insert(TypeReferenceNode::Reference {
+                    referee: fixture.u32_type,
+                    access: language_core::ReferenceAccess::Shared,
+                    lifetime: Some("value".into()),
+                });
+            typed
+                .type_reference_table
+                .retain_operand_lifetime_owner(reference, owner)
+                .unwrap();
+            reference
+        };
+        let first = borrow(left);
+        let second = borrow(right);
+        fixture
+            .typed
+            .type_reference_table
+            .retain_operand_lifetimes(first, [LifetimeParameterIdentity::default()])
+            .unwrap();
+        let nested = fixture.apply(first, first);
+        let pair = fixture.apply(nested, nested);
+        let expected = vec![RetainedRegion::Named(LifetimeParameterIdentity {
+            declaration: left,
+            ordinal: 0,
+        })];
+        assert_eq!(
+            retained_regions(&fixture.typed, &Default::default(), pair),
+            Some(expected)
+        );
+        let wrong = fixture.apply(first, second);
+        let data = fixture.typed.data_application_definition(wrong).unwrap();
+        let program = Program::new(&fixture.typed, false);
+        let semantic = program.semantic_reference(wrong, machine()).unwrap();
+        let refusal = program
+            .source_record_application(data, wrong, semantic, machine())
+            .unwrap_err();
+        assert!(
+            refusal.detail.contains("substituted member roster"),
+            "{refusal:?}"
+        );
+        // Identical names in different declarations cannot replace each
+        // other's binder, even when one is supplied as a resolved witness.
+        fixture
+            .typed
+            .type_reference_table
+            .retain_operand_lifetimes(
+                first,
+                [LifetimeParameterIdentity {
+                    declaration: right,
+                    ordinal: 0,
+                }],
+            )
+            .unwrap();
+        assert!(retained_regions(&fixture.typed, &Default::default(), first).is_none());
+    }
+
+    #[test]
     fn complete_applications_separate_arguments_and_allow_finite_nesting() {
         let mut fixture = AppliedFixture::new(Default::default());
         let first = fixture.apply(fixture.u32_type, fixture.u32_type);
@@ -2183,6 +2379,26 @@ mod tests {
             refusal.detail.contains("storage obligations"),
             "{refusal:?}"
         );
+        let unretained_named =
+            fixture
+                .typed
+                .type_reference_table
+                .insert(TypeReferenceNode::Reference {
+                    referee: fixture.u64_type,
+                    access: language_core::ReferenceAccess::Shared,
+                    lifetime: Some("missing".into()),
+                });
+        let unretained_application = fixture.apply(unretained_named, unretained_named);
+        let mut program = Program::new(&fixture.typed, false);
+        let refusal = program
+            .record_at(machine(), unretained_application)
+            .unwrap_err();
+        assert!(
+            refusal
+                .detail
+                .contains("reference regions are not retained"),
+            "{refusal:?}"
+        );
         let borrowed = fixture
             .typed
             .type_reference_table
@@ -2193,13 +2409,14 @@ mod tests {
             });
         let reference_application = fixture.apply(borrowed, borrowed);
         let mut program = Program::new(&fixture.typed, false);
+        program.elision = super::super::regions::Elision::Members;
         let refusal = program
             .record_at(machine(), reference_application)
             .unwrap_err();
         assert!(
             refusal
                 .detail
-                .contains("reference regions are not retained"),
+                .contains("data field that elides a view's lifetime"),
             "{refusal:?}"
         );
         let formal = fixture

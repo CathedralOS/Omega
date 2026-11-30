@@ -213,18 +213,87 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
         let summary = derived
             .binary_search_by_key(&id, |row| row.machine)
             .ok()
-            .map(|position| &derived[position].term)
+            .map(|position| &derived[position])
             .ok_or_else(|| fault(id, "generic declaration has no derived reach"))?;
-        if summary != &declaration.reach
+        if summary.term != declaration.reach
             || !declaration
                 .projections
                 .iter()
                 .map(|row| row.requirement)
-                .eq(summary.parameters.iter().copied())
+                .eq(summary.term.parameters.iter().copied())
         {
             return Err(fault(
                 id,
                 "generic declaration drops or changes a callback dependency",
+            ));
+        }
+        let binder_position = |requirement: MachineId| -> Checked<u32> {
+            let mut origins = elaboration
+                .static_reach_parameters
+                .iter()
+                .filter(|row| row.owner == id && row.requirement == requirement);
+            let origin = origins.next().ok_or_else(|| {
+                fault(
+                    id,
+                    "generic operational dependency escapes its originating static binder",
+                )
+            })?;
+            if origins.next().is_some() {
+                return Err(fault(
+                    id,
+                    "generic operational dependency has multiple originating static binders",
+                ));
+            }
+            Ok(origin.parameter)
+        };
+        let expected_suspension = summary.suspension.substitute(|requirement| {
+            Ok(terminal_psi::ContractDependency::parameter(
+                binder_position(requirement)?,
+                true,
+            ))
+        })?;
+        let expected_blocking = summary.blocking.substitute(|requirement| {
+            Ok(terminal_psi::ContractDependency::parameter(
+                binder_position(requirement)?,
+                true,
+            ))
+        })?;
+        let expected_crashes = [
+            summary.crashes[0].substitute(|requirement| {
+                Ok(terminal_psi::ContractDependency::parameter(
+                    binder_position(requirement)?,
+                    true,
+                ))
+            })?,
+            summary.crashes[1].substitute(|requirement| {
+                Ok(terminal_psi::ContractDependency::parameter(
+                    binder_position(requirement)?,
+                    true,
+                ))
+            })?,
+        ];
+        let expected_termination = summary.termination.substitute(|requirement| {
+            Ok(terminal_psi::ContractDependency::parameter(
+                binder_position(requirement)?,
+                true,
+            ))
+        })?;
+        if declaration.suspension != expected_suspension
+            || declaration.blocking != expected_blocking
+            || declaration.crashes != expected_crashes
+            || declaration.termination != expected_termination
+        {
+            return Err(fault(
+                id,
+                "generic declaration drops or changes an operational callback dependency",
+            ));
+        }
+        if machine.contract.termination == semantic_vocabulary::Termination::Terminates
+            && declaration.termination.concrete
+        {
+            return Err(fault(
+                id,
+                "generic termination promise depends on a non-terminating callee",
             ));
         }
         for projection in &declaration.projections {
@@ -287,9 +356,13 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
         }
         let commitment = terminal_semantics::static_reach::template_commitment(
             declaration.base_contract,
-            &summary.concrete,
+            &summary.term.concrete,
             projections,
             &checking.invocations,
+            &declaration.suspension,
+            &declaration.blocking,
+            &declaration.crashes,
+            &declaration.termination,
             |service| {
                 elaboration
                     .module

@@ -8,14 +8,13 @@ use crate::source_state::data::DataMember;
 use crate::source_state::types::{FixedArrayLength, TypeReferenceNode};
 use crate::test_support::frontend_fixture;
 use checked_program_to_psi as production;
+use prepared_source::{PreparedValue, TargetInputs, ValueInputs};
 use source_completion_accounting::{PureEvaluationRecord, PureTerminalEvaluationOutcome};
 use source_provenance::DependencyScope;
 use std::sync::Arc;
 use symbol_resolved_trees_to_typed_trees as typing;
 use syntax_trees_to_symbol_resolved_trees::resolution;
-use typed_trees_to_prepared_typed_trees::{
-    PreparedValue, TargetInputs, ValueInputs, prepare_typed_trees,
-};
+use typed_trees_to_prepared_typed_trees::prepare_typed_trees;
 
 fn typed_source(text: &str) -> TypedTrees {
     let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x52; 32]).unwrap();
@@ -72,6 +71,7 @@ fn evaluate_with_reaches(
         program,
         &ValueDemand {
             compilation,
+            constant_providers: Default::default(),
             layout_scopes: &[],
             authority: None,
             source_consent,
@@ -490,7 +490,7 @@ fn a_supplied_requirement_only_evaluates_its_provider_member() {
             assert_eq!(demanded.len(), 1);
             assert_eq!(
                 demanded[0].value,
-                typed_trees_to_prepared_typed_trees::PreparedValue::Constant(
+                PreparedValue::Constant(
                     typed
                         .const_declarations()
                         .iter()

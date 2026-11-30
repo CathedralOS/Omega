@@ -78,8 +78,7 @@ pub mod structural_reference_input {
     }
 
     pub fn scalar_shape(scalar: impl Into<ScalarType>) -> Option<ValueShape> {
-        // Independent geometry metadata uses the shared fallible classifier.
-        ValueShape::for_scalar(scalar.into())
+        calling_conventions::terminal_layout::register_storage_shape(scalar)
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -876,14 +875,15 @@ pub mod structural_reference_input {
         structural_type: StructuralTypeId,
         declarations: &NativeGeometry<'_>,
     ) -> Option<ValueShape> {
-        // Owned sequences carry inline elements through the same aggregate
-        // storage and transfer path as records and fixed arrays.
+        // Owned sequences use inline aggregate storage. A borrowing opaque
+        // owner uses this path when its checked preparation supplies a layout.
         find_structural_type(declarations, structural_type).filter(|declaration| {
             declaration.shape.is_composite_shape()
                 || declaration.shape.is_bounded_owned_byte_sequence()
                 || matches!(
                     declaration.shape,
                     StructuralTypeShape::ElementView { access: None, .. }
+                        | StructuralTypeShape::BorrowingOpaque { .. }
                 )
         })?;
         stored_value_shape(structural_type, declarations)

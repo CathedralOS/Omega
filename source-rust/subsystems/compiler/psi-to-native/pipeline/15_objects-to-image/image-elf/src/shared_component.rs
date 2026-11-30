@@ -8,7 +8,7 @@ export roster on both success and rejection.
 mod contents {
     use diagnostics::Diagnostic;
     use image::{FinalImage, FinalImageLayout, FinalImageSection, FinalImageSymbol};
-    use object_file::{RelocationKind, SymbolKind};
+    use native_object::{RelocationKind, SymbolKind};
     use target::{Architecture, NativeTarget};
 
     use super::ElfComponentExport;

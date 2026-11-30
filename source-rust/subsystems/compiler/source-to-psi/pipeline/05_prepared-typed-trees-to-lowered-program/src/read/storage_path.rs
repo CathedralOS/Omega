@@ -38,6 +38,8 @@ pub(super) fn walk<'a, E>(
                 None => return Ok(place),
             },
             ExpressionKind::Atomic(_)
+            | ExpressionKind::RegisterAccess { .. }
+            | ExpressionKind::DescriptorControl(_)
             | ExpressionKind::Slot(_)
             | ExpressionKind::OwnedTemporary { .. }
             | ExpressionKind::Borrow { .. }
@@ -69,6 +71,7 @@ pub(super) fn walk<'a, E>(
             | ExpressionKind::Cast(_)
             | ExpressionKind::Requalify(_)
             | ExpressionKind::Establish { .. }
+            | ExpressionKind::RequireValueIndices { .. }
             | ExpressionKind::ShortCircuit { .. }
             | ExpressionKind::NativeBorrow { .. }
             | ExpressionKind::Call { .. } => return Ok(place),

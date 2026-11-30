@@ -15,9 +15,7 @@ use selected_instructions::{SelectedConstraintKeys, SelectedInstructionKind};
 use semantic_vocabulary::{IntegerSign, ScalarType, ValueId};
 use terminal_psi::StructuralAccess;
 pub(crate) mod borrowed_argument {
-    use super::{
-        LegalizedScalarArgument, LegalizedScalarCall, StructuralAccess, ValueShape, scalar_shape,
-    };
+    use super::{LegalizedScalarArgument, LegalizedScalarCall, StructuralAccess, ValueShape};
     use crate::instruction_selection::selection::established_view_input::{
         accepts_at, accepts_view_loan, completed_descriptor, element_view_type, view_access,
     };
@@ -84,7 +82,7 @@ pub(crate) mod borrowed_argument {
                 .iter()
                 .zip(&source.call_plan.parameters)
                 .any(|(parameter, placement)| {
-                    scalar_shape(parameter.scalar_type) != Some(placement.shape)
+                    ValueShape::for_internal_scalar(parameter.scalar_type) != Some(placement.shape)
                         || parameter.placement != *placement
                 })
         {
@@ -956,7 +954,8 @@ pub(crate) mod normalized_foreign {
         call: &LegalizedNormalizedForeignCall,
     ) -> register_model::RegisterConstraintFamily {
         match call.binding.mechanism {
-            target_vocabulary::NormalizedForeignCallMechanism::Import { .. }
+            target_vocabulary::NormalizedForeignCallMechanism::FixedActivation(_)
+            | target_vocabulary::NormalizedForeignCallMechanism::Import { .. }
             | target_vocabulary::NormalizedForeignCallMechanism::CompilerImport { .. }
             | target_vocabulary::NormalizedForeignCallMechanism::BuildImport { .. }
             | target_vocabulary::NormalizedForeignCallMechanism::Component { .. }
@@ -1101,6 +1100,23 @@ pub(crate) mod normalized_foreign {
         }
         let plan = &call.binding.boundary_entry_plan;
         let operands = call.binding.operand_placements();
+        // The compiler's worker adapter exchanges Omega values in their native
+        // storage layout, including tagged results such as Ready or Rejected.
+        let call_value_shape = |ty, storage| {
+            if matches!(
+                &call.binding.mechanism,
+                target_vocabulary::NormalizedForeignCallMechanism::FixedActivation(_)
+            ) {
+                Ok(storage)
+            } else {
+                calling_conventions::classified_boundary_shape(
+                    ty,
+                    source.geometry(),
+                    plan.call.policy,
+                )
+                .map_err(|_| invalid!())
+            }
+        };
         if call.binding.native_target() != Some(environment.target())
             || !call.binding.has_valid_entry_mechanism()
             || !call.binding.matches_execution(call.provider_execution)
@@ -1408,12 +1424,7 @@ pub(crate) mod normalized_foreign {
                     if !admitted_root {
                         return Err(invalid!());
                     }
-                    let classified = calling_conventions::classified_boundary_shape(
-                        projected_type,
-                        source.geometry(),
-                        plan.call.policy,
-                    )
-                    .map_err(|_| invalid!())?;
+                    let classified = call_value_shape(projected_type, projected_shape)?;
                     (projected_shape, classified)
                 }
                 terminal_psi::StructuralAccess::SharedBorrow
@@ -1424,12 +1435,7 @@ pub(crate) mod normalized_foreign {
                             && declaration.shape.is_borrowed_view_byte_sequence()
                     });
                     if descriptor {
-                        let classified = calling_conventions::classified_boundary_shape(
-                            projected_type,
-                            source.geometry(),
-                            plan.call.policy,
-                        )
-                        .map_err(|_| invalid!())?;
+                        let classified = call_value_shape(projected_type, projected_shape)?;
                         (
                             ValueShape::borrowed_reference(
                                 projected_shape.byte_size,
@@ -1515,11 +1521,10 @@ pub(crate) mod normalized_foreign {
             ) => {
                 let (producer, result) = home.operation_result().ok_or_else(|| invalid!())?;
                 source.structural.as_ref().ok_or_else(|| invalid!())?;
-                let storage = crate::instruction_selection::structural_inputs::structural_reference_input::shape(
-                    result.structural_type,
-                    source.geometry(),
-                )
-                .ok_or_else(|| invalid!())?;
+                let storage = home
+                    .layout
+                    .checked_shape(result.structural_type, source.geometry())
+                    .ok_or_else(|| invalid!())?;
                 let expected_codec =
                     TargetBoundaryResult::declared_reference_codec(result.structural_type, |id| {
                         source.geometry().declaration(id).ok()
@@ -1530,12 +1535,7 @@ pub(crate) mod normalized_foreign {
                     let descriptor = runtime_abi::ScalarReferenceLayout::NATIVE;
                     ValueShape::integer(descriptor.address_byte_size, descriptor.alignment)
                 } else {
-                    calling_conventions::classified_boundary_shape(
-                        result.structural_type,
-                        source.geometry(),
-                        plan.call.policy,
-                    )
-                    .map_err(|_| invalid!())?
+                    call_value_shape(result.structural_type, storage)?
                 };
                 if Some(producer) != invocation_site.operation()
                     || call.result.scalar_reference_codec() != expected_codec
@@ -1543,8 +1543,6 @@ pub(crate) mod normalized_foreign {
                         source,
                         result.place,
                     ) != Some((producer, result))
-                    || home.layout
-                        != target_vocabulary::TargetStructuralHomeLayout::Aggregate(storage)
                     || placement.shape != shape
                 {
                     return Err(invalid!());
@@ -1753,7 +1751,8 @@ pub(crate) fn accepts_stack_parameter_entry(
                 .zip(&source.call_plan.parameters)
                 .all(|(parameter, placement)| {
                     parameter.placement == *placement
-                        && scalar_shape(parameter.scalar_type) == Some(placement.shape)
+                        && ValueShape::for_internal_scalar(parameter.scalar_type)
+                            == Some(placement.shape)
                 }))
         || source.structural.as_ref().is_some_and(|signature| {
             let parameters = parameter_views(signature);
@@ -1864,12 +1863,34 @@ pub(crate) fn no_normal_key(
     declared_result: &operation_operands::values::AbstractFunctionResult,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Option<RegisterConstraintKey> {
-    invocation_key(call, Some(declared_result), environment)
+    invocation_key(
+        call,
+        Some(matches!(
+            declared_result,
+            operation_operands::values::AbstractFunctionResult::Structural(_)
+        )),
+        environment,
+    )
+}
+
+pub(crate) fn work_no_normal_key(
+    call: &LegalizedScalarCall,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<RegisterConstraintKey> {
+    invocation_key(
+        call,
+        Some(
+            call.result_placement
+                .as_ref()
+                .is_some_and(empty_aggregate_placement),
+        ),
+        environment,
+    )
 }
 
 fn invocation_key(
     call: &LegalizedScalarCall,
-    declared_no_normal_result: Option<&operation_operands::values::AbstractFunctionResult>,
+    declared_no_normal_structural: Option<bool>,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Option<RegisterConstraintKey> {
     let order = register_argument_order(call);
@@ -1903,12 +1924,7 @@ fn invocation_key(
     }
     let keys = environment.selected_keys();
     let structural_result =
-        declared_no_normal_result.map_or(call.structural_result.is_some(), |result| {
-            matches!(
-                result,
-                operation_operands::values::AbstractFunctionResult::Structural(_)
-            )
-        });
+        declared_no_normal_structural.unwrap_or(call.structural_result.is_some());
     let empty_result = structural_result
         && call
             .result_placement
@@ -1941,7 +1957,7 @@ fn invocation_key(
         });
     let result = *matches.next()?;
     (matches.next().is_none()
-        && (declared_no_normal_result.is_none() || keys.invoke_no_normal.contains(&result)))
+        && (declared_no_normal_structural.is_none() || keys.invoke_no_normal.contains(&result)))
     .then_some(result)
 }
 
@@ -1970,15 +1986,19 @@ pub(crate) fn validate(
                 "installation call differs from its exact source operation and helper role",
             ));
         }
-        let result_shape = match role {
-            target_vocabulary::InstallationCallRole::Validate => scalar_shape(ScalarType::Boolean),
-            target_vocabulary::InstallationCallRole::Work => None,
+        let result_matches = match role {
+            target_vocabulary::InstallationCallRole::Validate => {
+                call.result_placement
+                    .as_ref()
+                    .map(|placement| placement.shape)
+                    == scalar_shape(ScalarType::Boolean)
+            }
+            target_vocabulary::InstallationCallRole::Work => call
+                .result_placement
+                .as_ref()
+                .is_none_or(empty_aggregate_placement),
         };
-        if call
-            .result_placement
-            .as_ref()
-            .map(|placement| placement.shape)
-            != result_shape
+        if !result_matches
             || call.structural_result.is_some()
             || !call.descriptor_origins.is_empty()
         {
@@ -2067,24 +2087,27 @@ pub(crate) fn validate(
         }
     }
     if no_normal {
-        let declared_result = match owner {
+        let expected = match owner {
             target_vocabulary::CallSiteOwner::Installation {
                 role: target_vocabulary::InstallationCallRole::Work,
                 ..
-            } => &operation_operands::values::AbstractFunctionResult::Unit,
-            target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => input_site::no_normal_result(
-                source,
-                semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
-                call,
-            )
-            .ok_or_else(|| {
-                SelectedInstructionError::custody_because(
-                    "no-normal call has no exact retained edge and declared result",
+            } => work_no_normal_key(call, environment),
+            target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
+                let declared_result = input_site::no_normal_result(
+                    source,
+                    semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
+                    call,
                 )
-            })?,
+                .ok_or_else(|| {
+                    SelectedInstructionError::custody_because(
+                        "no-normal call has no exact retained edge and declared result",
+                    )
+                })?;
+                no_normal_key(call, declared_result, environment)
+            }
             _ => return Err(invalid()),
-        };
-        let expected = no_normal_key(call, declared_result, environment).ok_or_else(|| {
+        }
+        .ok_or_else(|| {
             SelectedInstructionError::custody_because(
                 "no-normal declared ABI has no unique canonical constraint in its result family",
             )
@@ -2314,11 +2337,32 @@ pub(crate) fn integer_carrier_normalization(
                 (IntegerSign::Signed, 8) => SelectedInstructionKind::SignExtendI8,
                 (IntegerSign::Signed, 16) => SelectedInstructionKind::SignExtendI16,
                 (IntegerSign::Signed, 32) => SelectedInstructionKind::SignExtendI32,
-                _ => SelectedInstructionKind::CopyI64,
+                _ => selected_instructions::IntegerWordExtension::for_integer(integer).map_or(
+                    SelectedInstructionKind::CopyI64,
+                    SelectedInstructionKind::ExtendIntegerWord,
+                ),
             }
         }
         _ => SelectedInstructionKind::CopyI64,
     }
+}
+
+pub(crate) fn normalization_constraint(
+    kind: SelectedInstructionKind,
+    keys: &SelectedConstraintKeys,
+) -> RegisterConstraintKey {
+    match kind {
+        SelectedInstructionKind::ExtendIntegerWord(_) => keys.extend_integer_word,
+        _ => keys.copy_i64,
+    }
+}
+
+pub(crate) fn integer_carrier_transfer(
+    scalar_type: semantic_vocabulary::ClosedScalarType,
+    keys: &SelectedConstraintKeys,
+) -> (SelectedInstructionKind, RegisterConstraintKey) {
+    let kind = integer_carrier_normalization(scalar_type);
+    (kind, normalization_constraint(kind, keys))
 }
 
 pub(crate) fn incoming_float_transfer(
@@ -2375,7 +2419,7 @@ fn scalar_argument_shape(
 ) -> Option<ValueShape> {
     let declared = scalar_value_type(source, argument.value)?;
     (declared.as_checking() == argument.scalar_type).then_some(())?;
-    scalar_shape(declared)
+    ValueShape::for_internal_scalar(declared)
 }
 
 fn scalar_value_type(

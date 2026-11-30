@@ -1,6 +1,8 @@
 //! Cross-target provider authority on the public source and saved-Psi paths.
 #[path = "provider_publication/conformances.rs"]
 mod conformances;
+#[path = "provider_publication/domains.rs"]
+mod domains;
 #[path = "provider_publication/fixed_image.rs"]
 mod fixed_image;
 #[path = "../../../../../tests/support/fixture_repository.rs"]
@@ -44,6 +46,13 @@ fn run_project_build(
 
 /// Run the project's Build, settle it as a dependency and review its policy.
 fn reviewed_policy(path: &Path, target: TargetProfile) -> project_build::CheckedPackagePolicy {
+    try_reviewed_policy(path, target).unwrap()
+}
+
+fn try_reviewed_policy(
+    path: &Path,
+    target: TargetProfile,
+) -> Result<project_build::CheckedPackagePolicy, build_evaluation_result::CompileFailure> {
     let (returned, inputs) = run_project_build(path, &[target]);
     let settled = returned.settle_dependency(inputs.clone()).unwrap();
     let product = settled.open_product(inputs).unwrap();
@@ -51,7 +60,6 @@ fn reviewed_policy(path: &Path, target: TargetProfile) -> project_build::Checked
         .product_stage(&[target])
         .unwrap()
         .review_policy(target)
-        .unwrap()
 }
 
 /// A Build's declaration selectors, such as `|reflect|::parameter`, ask the
@@ -320,7 +328,7 @@ fn one_portable_program_carries_the_four_selected_entry_contracts() {
 
 #[test]
 fn private_entry_requires_the_target_of_its_parent() {
-    use provider_realization::native_execution::{BoundNativeCallable, prepare_program};
+    use provider_realization::native_execution::{prepare_callable, prepare_program};
     let project = platform_custody::temporary_directory::TemporaryDirectory::create(
         "native-entry-target",
         false,
@@ -413,7 +421,7 @@ machine build(builder: @mutable BuildPlan) {
         errors[0].message,
         "native proposal belongs to another canonical artifact"
     );
-    let errors = BoundNativeCallable::prepare(
+    let errors = prepare_callable(
         x64.native_realization_proposal(),
         &parent,
         republished.artifact(),
@@ -428,7 +436,7 @@ machine build(builder: @mutable BuildPlan) {
             .unwrap_err()
             .to_string()
     );
-    let errors = BoundNativeCallable::prepare(
+    let errors = prepare_callable(
         arm64.native_realization_proposal(),
         &parent,
         x64.artifact(),
@@ -695,7 +703,7 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
                 })
         })
         .expect("the native program reaches its empty done arm");
-    let callable = provider_realization::native_execution::BoundNativeCallable::prepare(
+    let callable = provider_realization::native_execution::prepare_callable(
         proposal,
         &execution,
         original.artifact(),
@@ -831,7 +839,7 @@ fn root_and_private_callable_enforce_the_selected_process_exit() {
         RetainedNativeProviderInputs, admit_prepared_native_realization, lower_native_callable,
         test_support::{lower_native_execution, prepare_native_providers},
     };
-    use provider_realization::native_execution::{BoundNativeCallable, prepare_program};
+    use provider_realization::native_execution::{prepare_callable, prepare_program};
 
     let workspace =
         platform_custody::temporary_directory::TemporaryDirectory::create("exit-scope", false)
@@ -992,8 +1000,7 @@ machine main() reaches |process_exit|::ProcessExit crashes none terminates {{ ex
             }
             let coverage;
             let input = if let Some(entry) = entry {
-                let callable =
-                    BoundNativeCallable::prepare(proposal, &execution, artifact, entry).unwrap();
+                let callable = prepare_callable(proposal, &execution, artifact, entry).unwrap();
                 let (input, callable_coverage) = lower_native_callable(callable, None).unwrap();
                 coverage = callable_coverage;
                 request.entry = entry;
@@ -1717,206 +1724,6 @@ fn public_backing_invariant_keeps_mathematical_addition_and_both_fields() {
             if **receiver == Expression::DomainSubject && member.path == field)
         );
     }
-}
-
-#[test]
-fn public_domain_review_keeps_fixed_integer_operators() {
-    use review_evidence::record::{
-        PackageReviewArithmeticDomain, PackageReviewCastForm,
-        PackageReviewContractBinaryOperator::{
-            BitwiseAnd, BitwiseOr, BitwiseXor, LessOrEqual, ShiftLeft, ShiftRight,
-        },
-        PackageReviewContractExpression as Expression, PackageReviewContractFact,
-        PackageReviewContractOperatorMeaning::Builtin,
-    };
-    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "review-bitwise-domain",
-        false,
-    )
-    .unwrap();
-    let build = directory.path().join("build.omg");
-    std::fs::write(
-        &build,
-        r#"machine build(builder: @mutable BuildPlan) {
-        builder.product = BuildProduct::Package { name: "bits" };
-    }"#,
-    )
-    .unwrap();
-    std::fs::write(
-        directory.path().join("main.omg"),
-        "public domain u32::Bits requires
-            (self & 1) <= 1; (self | 1) <= 1; (self ^ 1) <= 1;
-            (self << 0) <= 1; (self >> 0x1u32) <= 1;",
-    )
-    .unwrap();
-    let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
-    let [bits] = policy.public_api.domains.as_slice() else {
-        panic!("expected Bits");
-    };
-    let mut operators = Vec::new();
-    for fact in &bits.predicate_facts {
-        let PackageReviewContractFact::Expression(Expression::Binary {
-            meaning: Builtin,
-            operator: LessOrEqual,
-            left,
-            right,
-        }) = fact
-        else {
-            panic!("expected an upper bound");
-        };
-        assert_eq!(**right, Expression::Integer("1".into()));
-        let Expression::Binary {
-            meaning: Builtin,
-            operator,
-            left,
-            right,
-        } = left.as_ref()
-        else {
-            panic!("expected a fixed integer operation");
-        };
-        assert_eq!(**left, Expression::DomainSubject);
-        operators.push((*operator, right.as_ref().clone()));
-    }
-    operators.sort();
-    let mut expected = [
-        (BitwiseAnd, Expression::Integer("1".into())),
-        (BitwiseOr, Expression::Integer("1".into())),
-        (BitwiseXor, Expression::Integer("1".into())),
-        (ShiftLeft, Expression::Integer("0".into())),
-        (
-            ShiftRight,
-            Expression::Cast {
-                value: Box::new(Expression::Integer("1".into())),
-                target: bits.target_type.clone(),
-                arithmetic_domain: PackageReviewArithmeticDomain::Exact,
-                semantic_domain: None,
-                semantic_domain_arguments: Vec::new(),
-                form: PackageReviewCastForm::Value,
-            },
-        ),
-    ];
-    expected.sort();
-    assert_eq!(operators, expected);
-}
-
-#[test]
-fn public_domain_review_keeps_complements_in_a_predicate() {
-    use review_evidence::record::{
-        PackageReviewContractBinaryOperator::{Equal, NotEqual},
-        PackageReviewContractExpression as Expression, PackageReviewContractFact,
-        PackageReviewContractOperatorMeaning::Builtin,
-        PackageReviewContractUnaryOperator::{BitwiseNot, LogicalNot},
-    };
-    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "review-domain-complement",
-        false,
-    )
-    .unwrap();
-    let build = directory.path().join("build.omg");
-    std::fs::write(
-        &build,
-        r#"machine build(builder: @mutable BuildPlan) {
-        builder.product = BuildProduct::Package { name: "flags" };
-    }"#,
-    )
-    .unwrap();
-    std::fs::write(
-        directory.path().join("main.omg"),
-        "public domain u8::Ones requires !(~self != 0) == true;",
-    )
-    .unwrap();
-
-    let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
-    let [domain] = policy.public_api.domains.as_slice() else {
-        panic!("expected Ones");
-    };
-    let complemented = Expression::Unary {
-        operator: BitwiseNot,
-        operand: Box::new(Expression::DomainSubject),
-    };
-    let nonzero = Expression::Binary {
-        operator: NotEqual,
-        meaning: Builtin,
-        left: Box::new(complemented),
-        right: Box::new(Expression::Integer("0".into())),
-    };
-    let is_zero = Expression::Unary {
-        operator: LogicalNot,
-        operand: Box::new(nonzero),
-    };
-    assert_eq!(
-        domain.predicate_facts,
-        [PackageReviewContractFact::Expression(Expression::Binary {
-            operator: Equal,
-            meaning: Builtin,
-            left: Box::new(is_zero),
-            right: Box::new(Expression::Boolean(true)),
-        })]
-    );
-}
-
-#[test]
-fn public_domain_review_distinguishes_same_file_declarations_by_array_extent() {
-    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "review-domain-extents",
-        false,
-    )
-    .unwrap();
-    let build = directory.path().join("build.omg");
-    std::fs::write(
-        &build,
-        r#"machine build(builder: @mutable BuildPlan) {
-            builder.product = BuildProduct::Package { name: "extents" };
-        }"#,
-    )
-    .unwrap();
-    std::fs::write(
-        directory.path().join("main.omg"),
-        "public domain [u8; 8]::Ascii; public domain [u8; 16]::Ascii;",
-    )
-    .unwrap();
-    let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
-    let [first, second] = policy.public_api.domains.as_slice() else {
-        panic!("expected both Ascii declarations");
-    };
-    assert_ne!(first.identity, second.identity);
-    assert_ne!(first.target_type, second.target_type);
-}
-
-#[test]
-fn public_domain_review_keeps_the_element_and_placement_binders_in_order() {
-    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "review-domain-placement",
-        false,
-    )
-    .unwrap();
-    let root = temporary.path();
-    std::fs::write(
-        root.join("build.omg"),
-        r#"machine build(builder: @mutable BuildPlan) {
-            builder.product = BuildProduct::Package { name: "placements" };
-        }"#,
-    )
-    .unwrap();
-    std::fs::write(
-        root.join("main.omg"),
-        "public domain<Value, Policy> Value::At<Policy>;
-         public domain<Element, Location> Element::AlsoAt<Location>;",
-    )
-    .unwrap();
-
-    let policy = reviewed_policy(&root.join("build.omg"), TargetProfile::LinuxX64).policy;
-    let domains = &policy.public_api.domains;
-    assert_eq!(domains.len(), 2);
-    for domain in domains {
-        assert_eq!(domain.type_parameters.len(), 2);
-        let [placement] = domain.index_arguments.as_slice() else {
-            panic!("expected one placement index in {}", domain.identity.path);
-        };
-        assert_ne!(placement, &domain.target_type);
-    }
-    assert_eq!(domains[0].target_type, domains[1].target_type);
-    assert_eq!(domains[0].index_arguments, domains[1].index_arguments);
 }
 
 #[test]

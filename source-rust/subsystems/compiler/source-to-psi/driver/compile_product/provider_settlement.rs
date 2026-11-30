@@ -199,9 +199,11 @@ impl<'a> ModuleDemand<'a> {
             roots.dedup();
         }
         let request = TargetSupplyRequest {
+            purpose: checked_program_to_psi::provider_supply::SupplyPurpose::Product,
             source,
             module,
             declared: &self.declared,
+            boundary_symbols: Some(&elaboration.boundaries),
             roots: &roots,
             judged: &elaboration.supplied,
             build,
@@ -290,6 +292,18 @@ fn scan_provider_work(
             }) {
                 continue;
             }
+            if !roster.supplies.contains(&chosen) && !new_supplies.contains(&chosen) {
+                new_supplies.push(chosen);
+            }
+        }
+        for numeric in supply.numeric_machines() {
+            if numeric.realization.is_some() {
+                continue;
+            }
+            let chosen = production::TerminalSourceSupply {
+                slot: numeric.requirement,
+                provider: numeric.machine,
+            };
             if !roster.supplies.contains(&chosen) && !new_supplies.contains(&chosen) {
                 new_supplies.push(chosen);
             }

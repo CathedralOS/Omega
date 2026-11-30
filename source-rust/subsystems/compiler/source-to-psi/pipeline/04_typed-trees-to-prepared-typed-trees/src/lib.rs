@@ -11,7 +11,6 @@ use source_symbol_table::source_inputs;
 use source_symbol_table::source_symbols;
 use typed_trees::source_state;
 
-pub mod constant_arguments;
 mod passes;
 pub use prepared_source::{
     EntryApplication, PreparedTypedTrees, PreparedValue, TargetInputs, ValueInputs,
@@ -52,6 +51,8 @@ pub fn prepare_typed_trees(
     values: &[ValueInputs],
     selected: &[SelectedDeclaration],
 ) -> Result<PreparedTypedTrees, Vec<Diagnostic>> {
+    passes::integer_families::prepare(&mut program)
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
     // The evaluated argument now has a different application identity from
     // the expression typing saw. Calls and conformance rows share this view.
     if values
@@ -78,6 +79,8 @@ pub fn prepare_typed_trees(
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
     let first_domain_type = program.type_reference_table.type_reference_count();
     let domain_schemas = passes::domain_applications::prepare(&mut program);
+    passes::integer_families::prepare(&mut program)
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
     // Applying a domain substitutes its carrier and the types used by its predicates.
     // Retain the data members at those new occurrences while the typed trees are mutable.
     typed_trees::data_applications::prepare_from(&mut program, first_domain_type)

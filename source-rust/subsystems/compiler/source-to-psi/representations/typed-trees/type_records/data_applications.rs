@@ -4,7 +4,9 @@
 //! Each view stays associated with its original source type occurrence.
 
 use crate::source_state::TypedTrees;
-use crate::source_state::data::{DataMember, MachineParameterContract, TypeParameterKind};
+use crate::source_state::data::{
+    DataDefinition, DataField, DataMember, MachineParameterContract, TypeParameterKind,
+};
 use crate::source_state::types::{
     DomainConstraintSubject, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
 };
@@ -152,7 +154,31 @@ pub fn prepare(program: &mut TypedTrees, reference: TypeReferenceHandle) -> Resu
     ApplicationPreparation::new(program).reference(reference)
 }
 
+/// Recheck the applications whose original arguments were settled in place.
+/// Their member types already name the occurrences selected for evaluation.
+pub fn settle_views(
+    program: &mut TypedTrees,
+    applications: &[TypeReferenceHandle],
+) -> Result<(), String> {
+    if applications.is_empty() {
+        return Ok(());
+    }
+    let mut settling = vec![false; program.type_reference_table.type_reference_count() + 1];
+    for &application in applications {
+        *settling
+            .get_mut(application.arena_index() as usize)
+            .ok_or("data application refers to a missing type reference")? = true;
+    }
+    let mut preparation = ApplicationPreparation::new(program);
+    preparation.settling = settling;
+    for &application in applications {
+        preparation.reference(application)?;
+    }
+    Ok(())
+}
+
 struct ApplicationPreparation<'source> {
+    settling: Vec<bool>,
     source: &'source mut TypedTrees,
     active_references: Vec<TypeReferenceHandle>,
     active_declarations: Vec<SymbolHandle>,
@@ -162,6 +188,7 @@ impl<'source> ApplicationPreparation<'source> {
     fn new(source: &'source mut TypedTrees) -> Self {
         Self {
             source,
+            settling: Vec::new(),
             active_references: Vec::new(),
             active_declarations: Vec::new(),
         }
@@ -449,18 +476,17 @@ impl<'source> ApplicationPreparation<'source> {
         // Lifetime arguments were matched to the declaration above; they
         // stay on this occurrence while the other parameters close its fields.
         if parameters.iter().any(|parameter| {
-                !matches!(
-                    parameter.kind,
-                    TypeParameterKind::Type
-                        | TypeParameterKind::Implementation
-                        | TypeParameterKind::Const { .. }
-                        | TypeParameterKind::Value { .. }
-                        | TypeParameterKind::Machine {
-                            contract: MachineParameterContract::Structural(_)
-                        }
-                )
-            })
-        {
+            !matches!(
+                parameter.kind,
+                TypeParameterKind::Type
+                    | TypeParameterKind::Implementation
+                    | TypeParameterKind::Const { .. }
+                    | TypeParameterKind::Value { .. }
+                    | TypeParameterKind::Machine {
+                        contract: MachineParameterContract::Structural(_)
+                    }
+            )
+        }) {
             return Ok(false);
         }
         let mut substitutions = Vec::with_capacity(parameters.len());
@@ -488,18 +514,22 @@ impl<'source> ApplicationPreparation<'source> {
             }
             substitutions.push((parameter.symbol, argument));
         }
-        // Normalized source references remain immutable while this owner
-        // appends their views. Reuse that exact association, not a second
-        // whole-program scratch table for each receiving occurrence.
-        if let Some(retained) = self.source.data_application_definition(reference) {
+        let retained = self.source.data_application_definition(reference);
+        if let Some(retained) = retained {
             if retained.symbol != owner || retained.generic_instance != Some(reference) {
                 return Err("data application view belongs to another source occurrence".into());
             }
-            return Ok(self.source.data_application_is_closed(reference));
+            if !self
+                .settling
+                .get_mut(reference.arena_index() as usize)
+                .is_some_and(std::mem::take)
+            {
+                return Ok(self.source.data_application_is_closed(reference));
+            }
         }
         let parameters = parameters.to_vec();
-        let mut members = self.source.data_members(template).to_vec();
-        let mut definition = template.clone();
+        let refreshing = retained.is_some();
+        let mut definition = retained.unwrap_or(template).clone();
         let mut closed = true;
         for (parameter, (_, argument)) in parameters.iter().zip(&substitutions) {
             closed &= match parameter.kind {
@@ -532,98 +562,28 @@ impl<'source> ApplicationPreparation<'source> {
                 _ => false,
             };
         }
-        definition.type_parameters = HandleSpan::empty();
-        definition.generic_instance = Some(reference);
-        definition.predicate_subject_type = self
+        if !refreshing {
+            self.instantiate_definition(reference, &mut definition, &substitutions)?;
+        }
+        if let Some(quotient) = &definition.quotient {
+            self.reference(quotient.carrier)?;
+        }
+        let children: Vec<_> = self
             .source
-            .tables
-            .type_reference_table
-            .instantiate(
-                definition.predicate_subject_type,
-                &substitutions,
-                &self.source.tables.expression_table,
-            )
-            .map_err(str::to_owned)?;
-        // A quotient application is the quotient of its carrier at these
-        // arguments, by its relation and conformance at them.
-        if let Some(quotient) = &mut definition.quotient {
-            let table = &mut self.source.tables.type_reference_table;
-            quotient.carrier = table
-                .instantiate(
-                    quotient.carrier,
-                    &substitutions,
-                    &self.source.tables.expression_table,
-                )
-                .map_err(str::to_owned)?;
-            let mut span = |span: HandleSpan<TypeReferenceHandle>| {
-                let applied = table
-                    .type_reference_handles(span)
-                    .to_vec()
-                    .into_iter()
-                    .map(|argument| {
-                        table.instantiate(
-                            argument,
-                            &substitutions,
-                            &self.source.tables.expression_table,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(str::to_owned)?;
-                Ok::<_, String>(table.insert_type_reference_handles(applied))
-            };
-            quotient.relation_arguments = span(quotient.relation_arguments)?;
-            if let Some(selection) = &mut quotient.equivalence {
-                selection.relation_arguments = span(selection.relation_arguments)?;
-                selection.trait_arguments = span(selection.trait_arguments)?;
-                selection.conformance_arguments = span(selection.conformance_arguments)?;
-            }
-            // The carrier at these arguments is read like any other type.
-            let carrier = quotient.carrier;
-            self.reference(carrier)?;
-        }
-        let mut children = Vec::new();
-        for member in &mut members {
-            match member {
-                DataMember::Field(field) => {
-                    field.type_reference = self
-                        .source
-                        .tables
-                        .type_reference_table
-                        .instantiate(
-                            field.type_reference,
-                            &substitutions,
-                            &self.source.tables.expression_table,
-                        )
-                        .map_err(str::to_owned)?;
-                    children.push(field.type_reference);
-                }
-                DataMember::Variant(variant) => {
-                    let mut fields = self.source.data_payload_fields(variant).to_vec();
-                    for field in &mut fields {
-                        field.type_reference = self
-                            .source
-                            .tables
-                            .type_reference_table
-                            .instantiate(
-                                field.type_reference,
-                                &substitutions,
-                                &self.source.tables.expression_table,
-                            )
-                            .map_err(str::to_owned)?;
-                        children.push(field.type_reference);
-                    }
-                    variant.payload = self.source.tables.data_payload_fields.insert_many(fields);
-                }
-            }
-        }
-        definition.members = self.source.tables.data_members.insert_many(members);
+            .data_member_fields(self.source.data_members(&definition))
+            .map(|field| field.type_reference)
+            .collect();
         // Keep the authored member symbols, requirements, storage properties
         // and source origins. Only the type telescope is applied here.
         closed &= children.iter().all(|child| {
             crate::source_state::domain::index_argument_is_closed(self.source, *child)
         });
-        self.source
-            .retain_data_application_definition(reference, definition, closed);
+        if refreshing {
+            self.source.set_data_application_closed(reference, closed);
+        } else {
+            self.source
+                .retain_data_application_definition(reference, definition, closed);
+        }
         if self.active_declarations.contains(&owner) {
             // Repeated declarations through their member definitions may
             // describe recursive storage. Retain this exact shallow view;
@@ -641,6 +601,83 @@ impl<'source> ApplicationPreparation<'source> {
         })();
         self.active_declarations.pop();
         prepared
+    }
+
+    fn instantiate_definition(
+        &mut self,
+        reference: TypeReferenceHandle,
+        definition: &mut DataDefinition,
+        substitutions: &[(SymbolHandle, TypeReferenceHandle)],
+    ) -> Result<(), String> {
+        definition.type_parameters = HandleSpan::empty();
+        definition.generic_instance = Some(reference);
+        definition.predicate_subject_type = self
+            .source
+            .tables
+            .type_reference_table
+            .instantiate(
+                definition.predicate_subject_type,
+                substitutions,
+                &self.source.tables.expression_table,
+            )
+            .map_err(str::to_owned)?;
+        // A quotient application is the quotient of its carrier at these
+        // arguments, by its relation and conformance at them.
+        if let Some(quotient) = &mut definition.quotient {
+            let table = &mut self.source.tables.type_reference_table;
+            quotient.carrier = table
+                .instantiate(
+                    quotient.carrier,
+                    substitutions,
+                    &self.source.tables.expression_table,
+                )
+                .map_err(str::to_owned)?;
+            let mut span = |span: HandleSpan<TypeReferenceHandle>| {
+                let applied = table
+                    .type_reference_handles(span)
+                    .to_vec()
+                    .into_iter()
+                    .map(|argument| {
+                        table.instantiate(
+                            argument,
+                            substitutions,
+                            &self.source.tables.expression_table,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(str::to_owned)?;
+                Ok::<_, String>(table.insert_type_reference_handles(applied))
+            };
+            quotient.relation_arguments = span(quotient.relation_arguments)?;
+            if let Some(selection) = &mut quotient.equivalence {
+                selection.relation_arguments = span(selection.relation_arguments)?;
+                selection.trait_arguments = span(selection.trait_arguments)?;
+                selection.conformance_arguments = span(selection.conformance_arguments)?;
+            }
+        }
+        let mut members = self.source.data_members(definition).to_vec();
+        let apply_field = |program: &mut TypedTrees, field: &mut DataField| {
+            field.type_reference = program.substitute_type_parameters(
+                field.type_reference,
+                definition.symbol,
+                substitutions,
+            )?;
+            Ok::<_, &'static str>(())
+        };
+        for member in &mut members {
+            match member {
+                DataMember::Field(field) => apply_field(self.source, field)?,
+                DataMember::Variant(variant) => {
+                    let mut fields = self.source.data_payload_fields(variant).to_vec();
+                    for field in &mut fields {
+                        apply_field(self.source, field)?;
+                    }
+                    variant.payload = self.source.tables.data_payload_fields.insert_many(fields);
+                }
+            }
+        }
+        definition.members = self.source.tables.data_members.insert_many(members);
+        Ok(())
     }
 }
 

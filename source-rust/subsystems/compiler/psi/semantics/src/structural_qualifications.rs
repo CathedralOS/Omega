@@ -59,6 +59,10 @@ pub struct StructuralQualificationError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QualificationViolation {
     Establishment(DeniedEstablishment),
+    Conservation {
+        machine: MachineId,
+        obligation: semantic_vocabulary::ObligationId,
+    },
     Operation {
         machine: MachineId,
         operation: OperationId,
@@ -154,8 +158,12 @@ pub fn formal_domains_cover_requirements(
 
 struct Declared<'a> {
     machine: &'a TerminalMachine,
-    partition_casts:
-        std::cell::OnceCell<Result<crate::content_transformations::partition::Casts, &'static str>>,
+    partition_casts: std::cell::OnceCell<
+        Result<
+            crate::content_transformations::partition::Casts,
+            crate::content_transformations::ConservationRefusal,
+        >,
+    >,
     /// Every root place that declares memberships, by place identity.
     declared: Vec<(PlaceId, StructuralTypeId, Memberships)>,
 }
@@ -328,6 +336,7 @@ enum Changed<'path> {
         displayed_path: &'path [StructuralPathSegment],
         root: PlaceId,
         path: Vec<StructuralPathSegment>,
+        call_argument: Option<usize>,
     },
 }
 
@@ -397,6 +406,71 @@ fn push_routed(
     if !result.contains(&owner) {
         result.push(owner);
     }
+}
+
+/// Routed domains that `operation`'s callee contract proves restored on its
+/// `argument_index`-th structural parameter at normal handback.
+fn call_restored_domains(
+    module: &TerminalModule,
+    operation: &Operation,
+    argument_index: usize,
+) -> Vec<StructuralDomainId> {
+    let (parameters, ensures) = if let Some(call) = operation.declared_invocation() {
+        match call.callee {
+            terminal_psi::TargetMachineCallable::Machine(callee) => {
+                let Some(header) =
+                    module.invocation_machine_contract(callee, call.required_contract)
+                else {
+                    return Vec::new();
+                };
+                (
+                    header.structural_parameters.as_slice(),
+                    header.membership_ensures.as_slice(),
+                )
+            }
+            terminal_psi::TargetMachineCallable::Boundary(callee) => {
+                let Some(boundary) = module.boundary_machine(callee) else {
+                    return Vec::new();
+                };
+                (
+                    boundary.structural_parameters.as_slice(),
+                    boundary.membership_ensures.as_slice(),
+                )
+            }
+        }
+    } else if let Some(call) = operation.kind.callable_invocation() {
+        let Some(contract) = module.execution.callables.contract(call.contract) else {
+            return Vec::new();
+        };
+        (
+            contract.proof.structural_parameters.as_slice(),
+            contract.proof.membership_ensures.as_slice(),
+        )
+    } else {
+        return Vec::new();
+    };
+    let Some(formal) = parameters.get(argument_index) else {
+        return Vec::new();
+    };
+    if !matches!(
+        formal.access,
+        terminal_psi::StructuralAccess::MutableBorrow
+            | terminal_psi::StructuralAccess::WriteOnlyBorrow
+    ) {
+        return Vec::new();
+    }
+    ensures
+        .iter()
+        .filter_map(|row| match row {
+            terminal_psi::RuntimeDomainMembership::Structural {
+                root,
+                path,
+                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                domain,
+            } if *root == formal.place && path.is_empty() => Some(*domain),
+            _ => None,
+        })
+        .collect()
 }
 
 impl<'a> DefaultRequirements<'a> {
@@ -843,6 +917,7 @@ impl<'a> DefaultRequirements<'a> {
                     displayed_path,
                     root,
                     path,
+                    ..
                 } => {
                     // Moving a whole value into vacant storage brings its checked
                     // qualifications with it. A distinct lender or enclosing value
@@ -894,13 +969,20 @@ impl<'a> DefaultRequirements<'a> {
                     displayed_path,
                     root,
                     path,
+                    call_argument,
                 } => {
                     // A reference shows its referent's domains one step
-                    // beneath itself, so both count as displayed.
+                    // beneath itself, so both count as displayed. When an
+                    // exclusive call argument passes a weaker view, a routed
+                    // domain proved restored by the callee's checked `ensures`
+                    // contract (`membership_ensures`) is discharged at handback.
                     let mut shown = self.declared.at(displayed_root, displayed_path).whole;
                     let mut referent = displayed_path.to_vec();
                     referent.push(StructuralPathSegment::Referent);
                     shown.extend(self.declared.at(displayed_root, &referent).whole);
+                    if let Some(argument_index) = call_argument {
+                        shown.extend(call_restored_domains(module, operation, argument_index));
+                    }
                     for domain in self.declared.at(root, &path).whole {
                         if self.is_routed(domain) && !shown.contains(&domain) {
                             push_routed(&mut result, root, &path, domain);
@@ -1059,6 +1141,7 @@ impl<'a> DefaultRequirements<'a> {
                         displayed_path: &path,
                         root: owner,
                         path: selected.clone(),
+                        call_argument: None,
                     })?;
                     if selected.pop().is_none() {
                         continue;
@@ -1070,7 +1153,7 @@ impl<'a> DefaultRequirements<'a> {
                 })?;
             }
         }
-        for argument in operation.kind.structural_arguments() {
+        for (argument_index, argument) in operation.kind.structural_arguments().iter().enumerate() {
             if !matches!(
                 argument.access,
                 terminal_psi::StructuralAccess::MutableBorrow
@@ -1094,6 +1177,7 @@ impl<'a> DefaultRequirements<'a> {
                     displayed_path: &argument.path,
                     root,
                     path: path.clone(),
+                    call_argument: Some(argument_index),
                 })?;
                 if path.pop().is_some() {
                     visit(Changed::Containing { root, path })?;
@@ -1766,6 +1850,14 @@ impl crate::substitution::clauses::ClauseBindings for DefaultBindings {
     ) -> Result<ScalarTerm, Self::Error> {
         self.0.byte_predicate(predicate, root, path)
     }
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        self.0.structural_read(root, path, ty)
+    }
     fn case(
         &mut self,
         _: PlaceId,
@@ -2030,6 +2122,27 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
         ))
     }
 
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        if root != self.subject {
+            return Err("a domain predicate observes storage outside its subject");
+        }
+        let mut rerooted = Vec::with_capacity(path.len() + 1);
+        if self.referent {
+            rerooted.push(semantic_vocabulary::ScalarReadProjection::Referent);
+        }
+        rerooted.extend(path.iter().cloned());
+        Ok(ScalarTerm::StructuralRead {
+            root: self.root,
+            path: rerooted,
+            scalar_type: ty,
+        })
+    }
+
     fn case(
         &mut self,
         _: PlaceId,
@@ -2138,32 +2251,30 @@ fn validate_change(
                 "a structural qualification change adds an absent domain",
             );
         };
-        let partitioned = if declared.content_projection.is_some() {
-            let casts = places.partition_casts.get_or_init(|| {
-                crate::content_transformations::partition::checked_casts(module, places.machine)
-            });
-            let casts = casts
+        let membership = facts.structural_on_edge(module, change, *referent, *id);
+        let conserved = declared.content_projection.is_some();
+        // A cast on the same current value can reuse its membership. A different
+        // value needs the conservation law that transfers this projection.
+        let forwarded = if conserved && !*referent && membership != Some(true) {
+            places
+                .partition_casts
+                .get_or_init(|| {
+                    crate::content_transformations::partition::checked_casts(module, places.machine)
+                })
                 .as_ref()
-                .map_err(|detail| StructuralQualificationError {
+                .map_err(|failure| StructuralQualificationError {
                     machine,
-                    detail,
-                    violation: None,
-                })?;
-            if *referent || !casts.contains(&(change.edge, change.destination, *id)) {
-                return malformed(
-                    machine,
-                    "a structural cast needs a proved transfer of this exact content projection",
-                );
-            }
-            if change.establishments.iter().any(|row| row.domain == *id) {
-                return malformed(
-                    machine,
-                    "transferring conserved content cannot also introduce it",
-                );
-            }
-            true
+                    detail: failure.detail,
+                    violation: failure.unproved.map(|obligation| {
+                        QualificationViolation::Conservation {
+                            machine: places.machine.id,
+                            obligation,
+                        }
+                    }),
+                })?
+                .contains(&(change.edge, change.destination, *id))
         } else {
-            false
+            membership == Some(true)
         };
         // `value as +D` proves the predicates of `D` of the operand on the
         // edge into the block the cast continues in: that block's invariant
@@ -2204,9 +2315,13 @@ fn validate_change(
                 );
             }
         }
-        let membership = facts.structural_on_edge(module, change, *referent, *id);
-        let forwarded = membership == Some(true) || partitioned;
         let establishment = change.establishments.iter().find(|row| row.domain == *id);
+        if conserved && establishment.is_some() {
+            return malformed(
+                machine,
+                "transferring conserved content cannot also introduce it",
+            );
+        }
         match (&declared.establishment_routes, establishment) {
             (None, None) => {}
             (None, Some(_)) => {
@@ -2254,6 +2369,12 @@ fn validate_change(
                     );
                 }
             }
+        }
+        if conserved && (*referent || !forwarded) {
+            return malformed(
+                machine,
+                "a structural cast needs a proved transfer of this exact content projection",
+            );
         }
     }
     if change
@@ -2481,18 +2602,36 @@ fn validate_machine(
                 }
             }
         }
-        // A structural return in a machine with no structural result returns
-        // an uninhabited value along a no-normal path (`inhabitation`); it
-        // delivers no result, so it owes no result's domains.
+        // A structural return of an owned `ProvedEmpty` value along a no-normal
+        // path (`inhabitation`) delivers no result, whether or not the machine
+        // declares a structural result of another type, so it owes no result's
+        // domains.
         if let Terminator::ReturnStructural { source, .. } = &block.terminator
             && let Some(result) = machine.result.structural()
         {
-            require_exact(
-                &places,
-                &places.root(*source),
-                &Memberships::of(&result.qualifications, &result.projected_qualifications),
-                "a structural return does not deliver its result's exact domains",
-            )?;
+            let uninhabited_other = machine.structural_place_type(*source)
+                != Some(result.structural_type)
+                && crate::inhabitation::Inhabitation::prepare(
+                    &crate::inhabitation::TerminalContracts::new(
+                        module.types.structural_types.iter(),
+                    ),
+                )
+                .ok()
+                .zip(crate::normal_completion::ReturnSources::new(machine).ok())
+                .and_then(|(inhabitation, sources)| {
+                    sources
+                        .is_uninhabited_return(&block.terminator, &inhabitation)
+                        .ok()
+                })
+                .unwrap_or(false);
+            if !uninhabited_other {
+                require_exact(
+                    &places,
+                    &places.root(*source),
+                    &Memberships::of(&result.qualifications, &result.projected_qualifications),
+                    "a structural return does not deliver its result's exact domains",
+                )?;
+            }
         }
         if let Some((_, inputs)) = block.terminator.declared_invocation() {
             validate_arguments(module, &places, inputs, None)?;
@@ -3635,7 +3774,7 @@ fn validate_shape_for_bodies_from(
             detail: error.detail,
         }
     })?;
-    validate_shape_from_facts(rows, &facts)
+    validate_shape_from_facts(rows, &facts, &[])
 }
 
 /// `validate_shape_for_bodies` over the bodies whose memberships the scalar
@@ -3646,20 +3785,34 @@ fn validate_shape_for_bodies_from(
 pub fn validate_shape_with_memberships(
     memberships: &crate::membership_facts::BodyMemberships<'_>,
 ) -> Judged<()> {
+    validate_generic_shape_with_memberships(memberships, &[])
+}
+
+/// In a generic body, bind an abstract callback to its originating parameter
+/// before judging which of the caller's storage it could reach.
+pub fn validate_generic_shape_with_memberships(
+    memberships: &crate::membership_facts::BodyMemberships<'_>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+) -> Judged<()> {
     let module = memberships.module();
     validate_access_policies(module)?;
-    validate_shape_from_facts(&DescriptorRowSource::new(module), memberships.facts())
+    validate_shape_from_facts(
+        &DescriptorRowSource::new(module),
+        memberships.facts(),
+        static_parameters,
+    )
 }
 
 fn validate_shape_from_facts(
     rows: &DescriptorRowSource<'_, '_>,
     facts: &crate::membership_facts::MembershipFacts,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
 ) -> Judged<()> {
     let module = rows.module();
     for machine in &module.machines {
         validate_machine(rows, machine, facts, None)?;
     }
-    operation_permissions::validate(rows)?;
+    operation_permissions::validate(rows, static_parameters)?;
     validate_change_owners(module)
 }
 
@@ -3825,7 +3978,7 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
         }
     }
     validate_routed_writes(rows)?;
-    operation_permissions::validate(rows)?;
+    operation_permissions::validate(rows, &[])?;
     validate_change_owners(module)
 }
 

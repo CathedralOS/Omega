@@ -6,6 +6,7 @@ mod cases;
 mod condition;
 mod observations;
 mod orbit;
+mod returned;
 pub(super) use orbit::{Orbit, Trip};
 mod subject;
 use subject::Subjects;
@@ -261,6 +262,7 @@ struct Read {
 
 #[derive(Default)]
 struct Trace {
+    follow_scalar_observations: bool,
     cases: Facts<PlaceId, CaseValue>,
     vacant: Facts<PlaceId, ()>,
     subjects: Subjects,
@@ -322,6 +324,33 @@ impl Trace {
         })
     }
 
+    fn call_arguments(
+        &self,
+        module: &TerminalModule,
+        machine: &TerminalMachine,
+        call: &terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>,
+    ) -> Option<ForwardedWait> {
+        let borrowed = call
+            .structural_arguments
+            .iter()
+            .map(|actual| {
+                if !matches!(actual.access, terminal_psi::reading_borrow_pair_pattern!()) {
+                    return None;
+                }
+                self.subject(module, machine, actual.place, &actual.path)
+            })
+            .collect::<Option<_>>()?;
+        Some(ForwardedWait {
+            callee: call.callee,
+            borrowed,
+            scalars: call
+                .arguments
+                .iter()
+                .map(|id| self.scalar(*id).and_then(Word::operand))
+                .collect(),
+        })
+    }
+
     fn operation(
         &mut self,
         module: &TerminalModule,
@@ -330,11 +359,26 @@ impl Trace {
         outcome: Attempt,
     ) -> Option<bool> {
         if let Some(call) = operation.declared_invocation() {
-            if !matches!(operation.result, OperationResult::Unit)
-                || !call.claim_transfers.is_empty()
+            if !call.claim_transfers.is_empty()
                 || !call.completion_receipts.is_empty()
                 || !call.crash_continuations.is_empty()
             {
+                return None;
+            }
+            if let Some(result) = operation.result.scalar() {
+                if !self.follow_scalar_observations {
+                    return None;
+                }
+                let args = self.call_arguments(module, machine, &call)?;
+                let (read, tested, returned_word) = returned::observation(module, args, outcome)?;
+                self.observe(operation.id, read.cell, read.update, read.single_attempt)?;
+                if let Some(comparison) = tested {
+                    self.test(comparison)?;
+                }
+                bind(&mut self.values, result.id, returned_word)?;
+                return Some(true);
+            }
+            if !matches!(operation.result, OperationResult::Unit) {
                 return None;
             }
             if inert_unit_call(module, operation) {
@@ -343,25 +387,7 @@ impl Trace {
             if self.forwarded.is_some() {
                 return None;
             }
-            let borrowed = call
-                .structural_arguments
-                .iter()
-                .map(|actual| {
-                    if !matches!(actual.access, terminal_psi::reading_borrow_pair_pattern!()) {
-                        return None;
-                    }
-                    self.subject(module, machine, actual.place, &actual.path)
-                })
-                .collect::<Option<_>>()?;
-            self.forwarded = Some(ForwardedWait {
-                callee: call.callee,
-                borrowed,
-                scalars: call
-                    .arguments
-                    .iter()
-                    .map(|id| self.scalar(*id).and_then(Word::operand))
-                    .collect(),
-            });
+            self.forwarded = Some(self.call_arguments(module, machine, &call)?);
             return Some(false);
         }
         match &operation.kind {
@@ -584,8 +610,10 @@ fn trace(
     module: &TerminalModule,
     machine: &TerminalMachine,
     outcome: Attempt,
+    follow_scalar_observations: bool,
 ) -> Option<(Trace, Completion)> {
     let mut state = Trace {
+        follow_scalar_observations,
         subjects: Subjects::at_entry(machine),
         values: Operand::formals(machine, Word::Argument),
         ..Trace::default()
@@ -683,7 +711,7 @@ pub fn spin_wait(module: &TerminalModule, machine: &TerminalMachine) -> Option<S
 /// A local atomic retry both observes a cell and traverses a control cycle.
 /// Every cycle contains an edge to an equal or lower block ID, regardless of
 /// allocation order. A backwards edge alone does not establish a wait.
-pub(super) fn may_spin(machine: &TerminalMachine) -> bool {
+pub(super) fn may_spin(module: &TerminalModule, machine: &TerminalMachine) -> bool {
     machine.blocks.iter().any(|block| {
         block
             .terminator
@@ -693,7 +721,295 @@ pub(super) fn may_spin(machine: &TerminalMachine) -> bool {
     }) && machine.operations().any(|op| {
         matches!(op.kind, OperationKind::AtomicAccess { event, .. }
             if !matches!(event, AtomicAccessEvent::Store { .. }))
+            || (op.result.scalar().is_some()
+                && op.declared_invocation().is_some_and(|call| {
+                    !call.structural_arguments.is_empty()
+                        && returned::may_observe(module, call.callee)
+                }))
     })
+}
+
+/// Returns true when `machine` has a control cycle whose branch decision
+/// depends transitively on an atomic observation (directly or through a scalar
+/// helper) and whose back-edge passes the same structural and scalar arguments
+/// back to the loop header.
+///
+/// Used as a fail-closed guard when symbolic execution bails out of an
+/// unmodeled atomic spin loop: pure loops with incidental atomic loads and
+/// retries that advance an index, cell, or scalar argument return false.
+pub(super) fn has_atomic_dependent_same_arg_cycle(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+) -> bool {
+    // 1. Collect scalar values tainted by an atomic observation (or scalar helper
+    //    that may observe an atomic cell).
+    let mut tainted_values = Facts::<ValueId, ()>::default();
+    let mut tainted_places = Facts::<PlaceId, ()>::default();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for block in &machine.blocks {
+            for op in &block.operations {
+                let is_source = match &op.kind {
+                    OperationKind::AtomicAccess { event, .. } => {
+                        !matches!(event, AtomicAccessEvent::Store { .. })
+                    }
+                    _ => {
+                        op.result.scalar().is_some()
+                            && op.declared_invocation().is_some_and(|call| {
+                                !call.structural_arguments.is_empty()
+                                    && returned::may_observe(module, call.callee)
+                            })
+                    }
+                };
+                let mut uses_tainted_scalar = false;
+                if let Some(call) = op.declared_invocation()
+                    && op.result.scalar().is_some()
+                {
+                    // For a direct call returning a scalar, only propagate taint from
+                    // arguments whose formal parameter actually influences the return.
+                    for (index, arg) in call.arguments.iter().enumerate() {
+                        if tainted_values.get(arg).is_some()
+                            && callee_return_uses_scalar_param(module, call.callee, index, 0)
+                        {
+                            uses_tainted_scalar = true;
+                            break;
+                        }
+                    }
+                } else {
+                    op.kind.clone().map_scalar_uses(&mut |v| {
+                        if tainted_values.get(&v).is_some() {
+                            uses_tainted_scalar = true;
+                        }
+                        v
+                    });
+                }
+                let propagates = is_source
+                    || uses_tainted_scalar
+                    || match &op.kind {
+                        OperationKind::StructuralCaseMembership { source, .. }
+                        | OperationKind::StructuralLeafCopy { source, .. } => {
+                            tainted_places.get(source).is_some()
+                        }
+                        OperationKind::MoveStructuralValue { source } => {
+                            tainted_places.get(&source.place).is_some()
+                        }
+                        OperationKind::EstablishScalarCase { fields, .. } => fields
+                            .iter()
+                            .any(|f| tainted_values.get(&f.value).is_some()),
+                        OperationKind::EstablishStructuralCase { fields, .. } => {
+                            fields.iter().any(|f| match &f.value {
+                                terminal_psi::RecordFieldValue::Scalar { value, .. } => {
+                                    tainted_values.get(value).is_some()
+                                }
+                                terminal_psi::RecordFieldValue::Structural(arg) => {
+                                    tainted_places.get(&arg.place).is_some()
+                                }
+                            })
+                        }
+                        _ => false,
+                    };
+                if propagates {
+                    if let Some(res) = op.result.scalar()
+                        && tainted_values.insert(res.id, ()).is_none()
+                    {
+                        changed = true;
+                    }
+                    if let Some(res) = op.result.as_structural()
+                        && tainted_places.insert(res.place, ()).is_none()
+                    {
+                        changed = true;
+                    }
+                }
+            }
+            // Propagate taint across block arguments on outgoing edges.
+            match &block.terminator {
+                Terminator::Jump {
+                    target,
+                    arguments,
+                    structural_arguments,
+                    ..
+                } => {
+                    if let Some(dest) = machine.block(target) {
+                        for (formal, arg) in dest.parameters.iter().zip(arguments) {
+                            if tainted_values.get(arg).is_some()
+                                && tainted_values.insert(formal.id, ()).is_none()
+                            {
+                                changed = true;
+                            }
+                        }
+                        for (formal, arg) in
+                            dest.structural_parameters.iter().zip(structural_arguments)
+                        {
+                            if tainted_places.get(&arg.place).is_some()
+                                && tainted_places.insert(formal.place, ()).is_none()
+                            {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                Terminator::StructuralCase { source, cases, .. }
+                    if tainted_places.get(source).is_some() =>
+                {
+                    for edge in cases {
+                        if let Some(dest) = machine.block(&edge.target) {
+                            for formal in &dest.parameters {
+                                if tainted_values.insert(formal.id, ()).is_none() {
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // 2. Check whether any branch terminator is tainted by an atomic observation.
+    let has_tainted_branch = machine.blocks.iter().any(|block| match &block.terminator {
+        Terminator::Conditional { condition, .. } => tainted_values.get(condition).is_some(),
+        Terminator::StructuralCase { source, .. } => tainted_places.get(source).is_some(),
+        _ => false,
+    });
+    if !has_tainted_branch {
+        return false;
+    }
+
+    // 3. Check whether a back-edge repeats the loop header with identical
+    //    structural and scalar parameters (not advancing cell, index, or scalar).
+    for block in &machine.blocks {
+        let check_edge = |target: BlockId,
+                          arguments: &[ValueId],
+                          structural_arguments: &[StructuralArgument]|
+         -> bool {
+            if target > block.id {
+                return false;
+            }
+            let Some(dest) = machine.block(&target) else {
+                return false;
+            };
+            let same_scalars = dest
+                .parameters
+                .iter()
+                .zip(arguments)
+                .all(|(formal, arg)| formal.id == *arg);
+            let same_places = dest
+                .structural_parameters
+                .iter()
+                .zip(structural_arguments)
+                .all(|(formal, arg)| formal.place == arg.place && arg.path.is_empty());
+            same_scalars && same_places
+        };
+        match &block.terminator {
+            Terminator::Jump {
+                target,
+                arguments,
+                structural_arguments,
+                ..
+            } if check_edge(*target, arguments, structural_arguments) => return true,
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } if check_edge(
+                when_true.target,
+                &when_true.arguments,
+                &when_true.structural_arguments,
+            ) || check_edge(
+                when_false.target,
+                &when_false.arguments,
+                &when_false.structural_arguments,
+            ) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn callee_return_uses_scalar_param(
+    module: &TerminalModule,
+    callable: TargetMachineCallable,
+    param_index: usize,
+    depth: usize,
+) -> bool {
+    if depth >= 8 {
+        return true;
+    }
+    let TargetMachineCallable::Machine(callee_id) = callable else {
+        return true;
+    };
+    let Some(callee) = module.machine(callee_id) else {
+        return true;
+    };
+    let Some(entry) = callee.block(&callee.entry) else {
+        return true;
+    };
+    let Some(formal) = entry.parameters.get(param_index) else {
+        return false;
+    };
+    let mut tainted = Facts::<ValueId, ()>::default();
+    tainted.insert(formal.id, ());
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for block in &callee.blocks {
+            for op in &block.operations {
+                let mut uses = false;
+                if let Some(call) = op.declared_invocation()
+                    && op.result.scalar().is_some()
+                {
+                    for (idx, arg) in call.arguments.iter().enumerate() {
+                        if tainted.get(arg).is_some()
+                            && callee_return_uses_scalar_param(module, call.callee, idx, depth + 1)
+                        {
+                            uses = true;
+                            break;
+                        }
+                    }
+                } else {
+                    op.kind.clone().map_scalar_uses(&mut |v| {
+                        if tainted.get(&v).is_some() {
+                            uses = true;
+                        }
+                        v
+                    });
+                }
+                if uses
+                    && let Some(res) = op.result.scalar()
+                    && tainted.insert(res.id, ()).is_none()
+                {
+                    changed = true;
+                }
+            }
+            match &block.terminator {
+                Terminator::Jump {
+                    target, arguments, ..
+                } => {
+                    if let Some(dest) = callee.block(target) {
+                        for (formal, arg) in dest.parameters.iter().zip(arguments) {
+                            if tainted.get(arg).is_some() && tainted.insert(formal.id, ()).is_none()
+                            {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                Terminator::Conditional { condition, .. } if tainted.get(condition).is_some() => {
+                    return true;
+                }
+                Terminator::Return { value, .. } if tainted.get(value).is_some() => {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// The operation belongs to this defining body; only the resource predicate
@@ -702,7 +1018,7 @@ pub(super) fn spin_observation(
     module: &TerminalModule,
     machine: &TerminalMachine,
 ) -> Option<(OperationId, SpinWait)> {
-    if !may_spin(machine) {
+    if !may_spin(module, machine) {
         return None;
     }
     single_cell_wait(module, machine)
@@ -713,12 +1029,25 @@ pub(super) fn spin_observation(
         })
 }
 
+/// An entry may poll until a worker is free, then dispatch work on the exit.
+/// Only the read-only retry is summarized here. The checker still executes the exit.
+pub(super) fn leading_retry(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+) -> Option<(OperationId, SpinWait)> {
+    if !may_spin(module, machine) {
+        return None;
+    }
+    observations::leading_retry(module, machine)
+        .map(|(site, predicate)| (site, SpinWait(WaitRule::Observations(predicate))))
+}
+
 fn single_cell_wait(
     module: &TerminalModule,
     machine: &TerminalMachine,
 ) -> Option<(OperationId, WaitRule)> {
-    let (equal_trace, equal) = trace(module, machine, Attempt::Exchanged)?;
-    let (different_trace, different) = trace(module, machine, Attempt::Mismatched)?;
+    let (equal_trace, equal) = trace(module, machine, Attempt::Exchanged, true)?;
+    let (different_trace, different) = trace(module, machine, Attempt::Mismatched, true)?;
     if equal_trace.forwarded.is_some()
         || different_trace.forwarded.is_some()
         || equal_trace.read != different_trace.read
@@ -732,7 +1061,7 @@ fn single_cell_wait(
         // Failure to commit may retry without another participant. It cannot
         // change the private resident, and a matching cell still permits a
         // commit. Only the mismatching resident can permanently block this loop.
-        let (without_commit, completion) = trace(module, machine, Attempt::Uncommitted)?;
+        let (without_commit, completion) = trace(module, machine, Attempt::Uncommitted, true)?;
         if equal != Completion::Returns
             || completion != Completion::Retries
             || without_commit.read.as_ref() != Some(&read)
@@ -769,7 +1098,7 @@ pub(super) fn forwarded_wait(
     module: &TerminalModule,
     machine: &TerminalMachine,
 ) -> Option<ForwardedWait> {
-    let (state, completion) = trace(module, machine, Attempt::Exchanged)?;
+    let (state, completion) = trace(module, machine, Attempt::Exchanged, false)?;
     if completion != Completion::Returns || state.read.is_some() {
         return None;
     }

@@ -1,0 +1,221 @@
+//! Closed logical choices a publisher issues for one portable program.
+#![forbid(unsafe_code)]
+
+use diagnostics::Diagnostic;
+use host_provider_inputs::ProviderExecutionOrigins;
+use semantic_vocabulary::{BoundaryMachineId, MachineId};
+use source_provider_publication::SourceProviderDemand;
+use std::sync::Arc;
+use terminal_semantics::{
+    callable_values::CallableBoundaryImplementation, logical_providers::ClosedLogicalProviders,
+};
+
+pub use source_provider_publication::{
+    PublishedTargetProviders, SourcePackageReviewRequirements as PackageReviewRequirements,
+};
+
+pub enum ProviderDemandInputs {
+    Unscoped {
+        artifact: Arc<terminal_codec::CanonicalTerminalArtifact>,
+        roots: Vec<MachineId>,
+    },
+    Target {
+        profile: target::TargetProfile,
+        logical: ClosedLogicalProviders,
+        has_bound_applications: bool,
+        bodies: Vec<CallableBoundaryImplementation>,
+        labels: Vec<(BoundaryMachineId, String)>,
+        origins: ProviderExecutionOrigins,
+        review: Option<PackageReviewRequirements>,
+    },
+}
+
+/// An issuer hands over a complete request. Taking its facts consumes the
+/// request and never yields the issuer needed to authorize another set.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProviderDemandAuthority<Publisher>(Publisher);
+
+impl<Publisher> ProviderDemandAuthority<Publisher> {
+    pub fn publisher(&self) -> &Publisher {
+        &self.0
+    }
+}
+
+pub struct IssuedProviderDemand<Publisher> {
+    inputs: ProviderDemandInputs,
+    publisher: Arc<ProviderDemandAuthority<Publisher>>,
+}
+
+impl<Publisher> IssuedProviderDemand<Publisher> {
+    pub fn issue(publisher: Publisher, inputs: ProviderDemandInputs) -> Self {
+        Self {
+            inputs,
+            publisher: Arc::new(ProviderDemandAuthority(publisher)),
+        }
+    }
+
+    /// Project the publisher's checked choices onto the corresponding portable artifact.
+    pub fn from_publication(
+        publisher: Publisher,
+        artifact: Arc<terminal_codec::CanonicalTerminalArtifact>,
+        profile: Option<target::TargetProfile>,
+        demand: SourceProviderDemand,
+        package_permissions: Option<declaration_scope::ProductDeclarationScope>,
+        semantic_bindings: Arc<[host_provider_inputs::AcceptedSemanticBinding]>,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let inputs = match (profile, demand) {
+            (None, SourceProviderDemand::Unscoped { roots }) => {
+                ProviderDemandInputs::Unscoped { artifact, roots }
+            }
+            (
+                Some(profile),
+                SourceProviderDemand::Target {
+                    closed,
+                    labels,
+                    bindings,
+                    review,
+                },
+            ) => {
+                let (logical, bodies) = closed.into_parts();
+                let has_bound_applications = artifact
+                    .publication_metadata()
+                    .ok_or_else(|| {
+                        vec![Diagnostic::error(
+                            "checked source lost its publication metadata",
+                        )]
+                    })?
+                    .has_bound_applications();
+                let origins = ProviderExecutionOrigins::from_inputs(
+                    artifact,
+                    profile,
+                    host_provider_inputs::ProviderInstallationInputs {
+                        bindings,
+                        package_permissions,
+                        semantic_bindings,
+                    },
+                );
+                ProviderDemandInputs::Target {
+                    profile,
+                    logical,
+                    bodies,
+                    has_bound_applications,
+                    labels,
+                    origins,
+                    review,
+                }
+            }
+            _ => {
+                return Err(vec![Diagnostic::error(
+                    "closed provider demand has a different deployment scope",
+                )]);
+            }
+        };
+        Ok(Self::issue(publisher, inputs))
+    }
+
+    pub fn inputs(&self) -> &ProviderDemandInputs {
+        &self.inputs
+    }
+
+    pub fn into_parts(
+        self,
+    ) -> (
+        ProviderDemandInputs,
+        Arc<ProviderDemandAuthority<Publisher>>,
+    ) {
+        (self.inputs, self.publisher)
+    }
+}
+
+impl IssuedProviderDemand<()> {
+    /// Close the saved program's logical entry and explicit host boundaries on this target.
+    pub fn from_saved_program(
+        artifact: &Arc<terminal_codec::CanonicalTerminalArtifact>,
+        profile: target::TargetProfile,
+        mut requested_boundaries: Vec<BoundaryMachineId>,
+        installation: host_provider_inputs::TargetProviderInstallation,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let refuse = |reason: String| vec![Diagnostic::error(reason)];
+        let origins = installation
+            .attach(Arc::clone(artifact), profile)
+            .map_err(|reason| refuse(reason.into()))?;
+        let metadata = artifact.publication_metadata().ok_or_else(|| {
+            refuse("saved Psi lacks publication metadata; recompile it to publish entry and calling declarations".into())
+        })?;
+        let module = artifact.semantic_module();
+        let name = profile.target_name();
+        let contract = module.program_entry_contract(name).map_err(refuse)?;
+        if let Some(arrival) = profile.program_entry_slot().physical_arrival_requirement {
+            let schema = module
+                .service_schema(contract.schema_declaration, contract.schema_application)
+                .map_err(refuse)?;
+            let method = schema.surface.entry_requirement(arrival).map_err(refuse)?;
+            let requirement = schema.surface.identity_text(method.requirement_identity);
+            // The environment calls a selected physical entry before the program's
+            // semantic root. Its provider is an independent invocation root.
+            for choice in module
+                .interfaces
+                .provider_selections
+                .iter()
+                .filter(|choice| choice.target == name)
+            {
+                let chosen = &module
+                    .service_schema(choice.schema_declaration, choice.schema_application)
+                    .map_err(refuse)?
+                    .surface;
+                if chosen
+                    .methods
+                    .iter()
+                    .any(|method| chosen.identity_text(method.requirement_identity) == requirement)
+                {
+                    requested_boundaries.extend(
+                        module
+                            .interfaces
+                            .provider_candidates
+                            .iter()
+                            .filter_map(|candidate| {
+                                (candidate.provider_identity == choice.provider_identity
+                                    && candidate.provider_declaration.identity()
+                                        == choice.provider_declaration
+                                    && module
+                                        .identities
+                                        .text(candidate.source_requirement_identity)
+                                        == Some(requirement))
+                                .then_some(candidate.boundary)
+                            }),
+                    );
+                }
+            }
+        }
+        requested_boundaries.sort_unstable();
+        requested_boundaries.dedup();
+        let numeric_support = profile.numeric_source_capabilities();
+        let (logical, bodies) =
+            psi_provider_selections::logical_reach::close_providers_with_numeric_support(
+                module,
+                name,
+                Some(contract.entry),
+                &requested_boundaries,
+                Some(&numeric_support),
+            )?
+            .into_parts();
+        let labels = logical
+            .requirements()
+            .iter()
+            .filter_map(|id| {
+                let boundary = module.boundary_machine(*id)?;
+                Some((*id, module.identities.text(boundary.identity)?.to_owned()))
+            })
+            .collect();
+        let facts = ProviderDemandInputs::Target {
+            profile,
+            logical,
+            bodies,
+            has_bound_applications: metadata.has_bound_applications(),
+            labels,
+            origins,
+            review: None,
+        };
+        Ok(Self::issue((), facts))
+    }
+}

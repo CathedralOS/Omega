@@ -1,0 +1,33 @@
+use {omega}/language/core/foundation.omg as proof;
+
+trait Operation<T> {
+    machine evaluate(a: T) -> T reaches none crashes none terminates;
+    machine alternate(a: T) -> T reaches none crashes none terminates;
+    machine alternate_law(a: @T) ensures |proof|::Identity::<T>(alternate($a), alternate($a));
+    machine law(a: @T) ensures |proof|::Identity::<T>(evaluate($a), evaluate($a));
+}
+
+Same satisfies Operation<bool> {
+    machine evaluate(a: bool) -> bool reaches none crashes none terminates { a }
+    machine alternate(a: bool) -> bool reaches none crashes none terminates { !a }
+    machine alternate_law(a: @bool) {}
+    machine law(a: @bool) {}
+}
+
+Inverse satisfies Operation<bool> {
+    machine evaluate(a: bool) -> bool reaches none crashes none terminates { !a }
+    machine alternate(a: bool) -> bool reaches none crashes none terminates { a }
+    machine alternate_law(a: @bool) {}
+    machine law(a: @bool) {}
+}
+
+data Flag { open: bool; }
+
+FlagValue satisfies Operation<Flag> {
+    machine evaluate(a: Flag) -> Flag reaches none crashes none terminates { a }
+    machine alternate(a: Flag) -> Flag reaches none crashes none terminates { a }
+    machine alternate_law(a: @Flag) {}
+    machine law(a: @Flag) {}
+}
+
+machine main() {}

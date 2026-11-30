@@ -4,8 +4,8 @@ use crate::{
     RelocationOrigin, RelocationRecord, SectionKind, SymbolKind, SymbolPlan, SymbolSection,
 };
 use machine_code::PlacedImageAddress;
+pub use published_object::BYTE_LITERAL_POOL_SYMBOL_NAME as POOL_SYMBOL_NAME;
 use std::{borrow::Cow, collections::BTreeMap};
-pub const POOL_SYMBOL_NAME: &str = "omega_byte_literal_pool";
 const POOL_ALIGNMENT: usize = 16;
 
 pub(super) fn place(

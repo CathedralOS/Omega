@@ -206,7 +206,7 @@ mod symbols {
         FinalImage, FinalImageLayout, FinalImageSection, FinalImageSymbol, FinalImageSymbolHandle,
     };
     use arena::Handle;
-    use object_file::{ObjectSymbolHandle, SectionKind, SymbolSection};
+    use native_object::{ObjectSymbolHandle, SectionKind, SymbolSection};
 
     pub(crate) fn final_image_symbol_handle(symbol: ObjectSymbolHandle) -> FinalImageSymbolHandle {
         if symbol.is_valid() {
@@ -317,7 +317,7 @@ pub fn align_to_u64(value: u64, alignment: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use crate::{FinalImageImportPlan, FinalImageInput, build_final_image};
-    use object_file::{
+    use native_object::{
         NormalizedImportPlan, ObjectPlan, RelocationPlan, SymbolKind, SymbolPlan, SymbolSection,
     };
     use target::{ForeignLocatorCandidate, NativeTarget, TargetProfile, normalize_foreign_locator};
@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn object_kind_text_symbols_place_as_read_only_data_beside_code() {
         use crate::{FinalExecutableRegionOrigin, FinalImageLayout, place_executable_regions};
-        use object_file::SectionKind;
+        use native_object::SectionKind;
         let target = NativeTarget::macos_arm64();
         let mut object = ObjectPlan::with_capacity(target, 1, 2);
         for (name, offset, size, kind) in [

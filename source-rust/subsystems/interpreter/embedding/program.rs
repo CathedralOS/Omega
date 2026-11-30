@@ -880,7 +880,7 @@ pub(crate) mod instance {
             if !execution.access_view_occurrences.is_empty()
                 || execution
                     .call_stack
-                    .iter()
+                    .values()
                     .any(|frame| !frame.access_view_occurrences.is_empty())
             {
                 return Err(
@@ -1225,7 +1225,7 @@ pub(crate) mod instance {
             use terminal_psi::CallSite;
 
             self.execution.iter().flat_map(|frame| {
-                frame.call_stack.iter().rev().filter_map(|caller| {
+                frame.call_stack.callers().filter_map(|caller| {
                     let site = match caller.result {
                         SuspendedCallResult::NoNormal { edge, .. }
                         | SuspendedCallResult::ExternalCompletion { edge, .. } => {
@@ -1859,6 +1859,7 @@ pub(crate) mod program {
         /// The declaration-dependent part of every primitive store, prepared
         /// for the whole program the first time one runs.
         primitive_stores: std::sync::OnceLock<Vec<PreparedPrimitiveStore>>,
+        pub(crate) park_sites: crate::activation::ParkSites,
         /// Which declared types hold claims, prepared for this exact view the
         /// first time an owned value's claims are checked.
         claim_roster: std::sync::OnceLock<
@@ -1953,6 +1954,7 @@ pub(crate) mod program {
                 memberships: std::sync::OnceLock::new(),
                 package_sites: std::sync::OnceLock::new(),
                 primitive_stores: std::sync::OnceLock::new(),
+                park_sites: Default::default(),
                 claim_roster: std::sync::OnceLock::new(),
             }
         }
@@ -2944,9 +2946,86 @@ pub(crate) mod program {
             Option<psi_provider_selections::PrivateWaitFailure>,
             crate::TerminalInterpretError,
         > {
+            use crate::engine::execution::SuspendedCallResult;
+            use psi_provider_selections::{PausedCall, ProgressStart};
+            let mut calls = Vec::new();
+            let start = if let Some(pending) = execution
+                .awaiting_effect
+                .as_ref()
+                .filter(|p| p.park.is_some())
+            {
+                let site = &pending.site;
+                let unknown = || psi_provider_selections::PrivateWaitFailure {
+                    machine: site.machine,
+                    operation: site.operation,
+                    cause:
+                        terminal_semantics::synchronization::ProgressFailure::UnprovedContinuation,
+                };
+                if site.program != *self.execution_identity()
+                    || site.machine != execution.current_machine
+                    || site.block != execution.current
+                    || execution.boundary_supplies.get(&site.boundary)
+                        != Some(&crate::boundary::effects::AdmittedBoundarySupply::HostImport)
+                    || self
+                        .module()
+                        .machine(site.machine)
+                        .and_then(|m| m.block(&site.block))
+                        .and_then(|b| b.operations.get(execution.next_operation))
+                        .map(|op| op.id)
+                        != Some(site.operation)
+                {
+                    return Ok(Some(unknown()));
+                }
+                for caller in execution.call_stack.callers() {
+                    let call = caller.next_operation.checked_sub(1).and_then(|index| {
+                        self.module()
+                            .machine(caller.current_machine)?
+                            .block(&caller.current)?
+                            .operations
+                            .get(index)
+                    });
+                    let Some(call) = call else {
+                        return Ok(Some(unknown()));
+                    };
+                    let matches_destination = match (&caller.result, &call.result) {
+                        (SuspendedCallResult::Unit, terminal_psi::OperationResult::Unit) => true,
+                        (
+                            SuspendedCallResult::Scalar(id),
+                            terminal_psi::OperationResult::Scalar(result),
+                        ) => *id == result.id,
+                        (
+                            SuspendedCallResult::Structural { result, .. },
+                            terminal_psi::OperationResult::Structural(expected),
+                        ) => result == expected,
+                        _ => false,
+                    };
+                    if !matches_destination {
+                        return Ok(Some(unknown()));
+                    }
+                    calls.push(PausedCall {
+                        machine: caller.current_machine,
+                        block: caller.current,
+                        operation: call.id,
+                    });
+                }
+                calls.reverse();
+                let parked = PausedCall {
+                    machine: site.machine,
+                    block: site.block,
+                    operation: site.operation,
+                };
+                ProgressStart::Readiness {
+                    entry,
+                    callers: &calls,
+                    parked,
+                    boundary: site.boundary,
+                }
+            } else {
+                ProgressStart::Entry(entry)
+            };
             Ok(psi_provider_selections::invocation_progress_failure(
                 self.program.catalogs.execution_view()?,
-                entry,
+                start,
                 scope,
                 components,
                 |slot| match execution.boundary_supplies.get(&slot) {

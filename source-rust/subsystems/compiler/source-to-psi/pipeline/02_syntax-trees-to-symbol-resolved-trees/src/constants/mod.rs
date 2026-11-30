@@ -53,10 +53,10 @@ mod receiving_applications;
 
 mod carrier;
 mod declaration_values;
-mod literal_declarations;
 pub(crate) mod initializer_dependencies;
 mod initializer_leaves;
 pub(crate) mod initializer_normalization;
+mod literal_declarations;
 pub(crate) use initializer_normalization::constant_initializer_owns_selection;
 mod normalized_expressions;
 mod scalar_carriers;
@@ -143,6 +143,8 @@ pub fn requires_const_initializer_evaluation(
     handles, including retained constants; no cohort-relative ordinal is rebased.
 */
 pub(crate) fn finalize(lowerer: &mut Lowerer) -> Result<(), Vec<Diagnostic>> {
+    let first_const = lowerer.seed_roots().const_declarations;
+    let validate_const_declarations = !lowerer.is_pure_body_completion();
     let program = &mut lowerer.symbol_resolved_trees;
     receiving_applications::bind_receiving_parameters(
         program,
@@ -160,24 +162,24 @@ pub(crate) fn finalize(lowerer: &mut Lowerer) -> Result<(), Vec<Diagnostic>> {
         .copied()
         .chain(lowerer.pending_const_argument_expressions.iter().copied())
         .collect::<Vec<_>>();
-    assign_constant_expression_symbols(program, const_expression_roots.iter().copied());
-    bind_named_implementation_const_calls(program, &const_expression_roots)
-        .map_err(|message| vec![Diagnostic::error(message)])?;
+    if !const_expression_roots.is_empty() {
+        assign_constant_expression_symbols(program, const_expression_roots.iter().copied());
+        bind_named_implementation_const_calls(program, &const_expression_roots)
+            .map_err(|message| vec![Diagnostic::error(message)])?;
+    }
     if lowerer.const_resolution_mode
         == crate::resolution::lowering::lowerer::ConstResolutionMode::Complete
     {
-        declaration_values::prepare_initializer_destinations(program)
+        declaration_values::prepare_initializer_destinations(program, first_const)
             .map_err(|diagnostic| vec![diagnostic])?;
     }
-    crate::resolution::selections::authored_selections::finalize_constant_expression_selections(
-        program,
-        lowerer
-            .pending_const_values
-            .iter()
-            .copied()
-            .chain(lowerer.pending_const_argument_expressions.iter().copied()),
-    )
-    .map_err(|diagnostic| vec![diagnostic])?;
+    if !const_expression_roots.is_empty() {
+        crate::resolution::selections::authored_selections::finalize_constant_expression_selections(
+            program,
+            const_expression_roots,
+        )
+        .map_err(|diagnostic| vec![diagnostic])?;
+    }
     let initializer_custody =
         initializer_normalization::finalize(program, &lowerer.pending_const_initializers)
             .map_err(|diagnostic| vec![diagnostic])?;
@@ -186,12 +188,15 @@ pub(crate) fn finalize(lowerer: &mut Lowerer) -> Result<(), Vec<Diagnostic>> {
         &lowerer.pending_authored_expressions,
         &mut lowerer.pending_const_selections,
         lowerer.const_resolution_mode,
+        validate_const_declarations,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
     finalize_const_selections(program, &lowerer.pending_const_selections)
         .map_err(|diagnostic| vec![diagnostic])?;
-    initializer_normalization::rejoin_after_substitution(program, &initializer_custody)
-        .map_err(|diagnostic| vec![diagnostic])?;
+    if !initializer_custody.is_empty() {
+        initializer_normalization::rejoin_after_substitution(program, &initializer_custody)
+            .map_err(|diagnostic| vec![diagnostic])?;
+    }
     Ok(())
 }
 

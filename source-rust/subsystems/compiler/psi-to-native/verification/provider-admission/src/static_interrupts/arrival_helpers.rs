@@ -225,11 +225,11 @@ pub(super) fn validate(
     invocations.require_associated_calls(&reached_machines, &associations.calls)?;
     associations.helpers.sort_by_key(|row| {
         (
-            row.installation_machine,
-            row.installation,
-            row.callback_application,
-            row.machine,
-            row.operation,
+            row.installation_machine(),
+            row.installation(),
+            row.callback_application(),
+            row.machine(),
+            row.operation(),
         )
     });
     associations.helpers.dedup();
@@ -374,14 +374,17 @@ fn check_closure<'a>(
                     }
                     StaticInterruptOperation::Install => unreachable!(),
                 }
-                associations.helpers.push(AdmittedInstalledInterruptHelper {
-                    installation_machine: root.registration.machine,
-                    installation: root.registration.operation,
-                    machine: body.id,
-                    callback_application,
-                    operation: operation.id,
-                    kind,
-                });
+                associations
+                    .helpers
+                    .push(AdmittedInstalledInterruptHelper::issue(
+                        provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+                        root.registration.machine,
+                        root.registration.operation,
+                        body.id,
+                        callback_application,
+                        operation.id,
+                        kind,
+                    ));
             }
         }
         for call in invocations.get(body.id)? {

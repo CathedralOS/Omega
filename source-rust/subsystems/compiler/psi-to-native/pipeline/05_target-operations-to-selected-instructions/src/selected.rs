@@ -1,67 +1,8 @@
-//! The selected instructions, register environment and receipt forwarded to stage 06.
+//! Error type and custody core assembly for stage 05 instruction selection.
 use crate::input::BoundExecutionPlan;
-use optimization_core::{
-    OptimizationSelectionIdentity, OptimizationSelections, OptimizationUnitIdentity,
-    OptimizationWorkBudget,
-};
-use semantic_vocabulary::{MachineId, WorkScheduleIdentity};
-use terminal_psi::TerminalPsiIdentity;
-
-use crate::instruction_selection::{SelectedInstructionError, ValidatedSelectedInstructions};
+use crate::instruction_selection::SelectedInstructionError;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::StagedOptimizedCustodyCore;
-
-#[derive(Debug)]
-pub struct StagedOptimizedSelectedInstructions {
-    pub(crate) body: std::sync::Arc<physical_program::NativeBodyFacts>,
-    pub(crate) register_environment: ValidatedTargetRegisterEnvironment,
-    pub(crate) selections: OptimizationSelections,
-    pub(crate) budget_per_pass: OptimizationWorkBudget,
-    pub(crate) selected: ValidatedSelectedInstructions,
-    pub(crate) custody: StagedOptimizedSelectionCustodyReceipt,
-}
-
-impl StagedOptimizedSelectedInstructions {
-    pub fn body_facts(&self) -> &std::sync::Arc<physical_program::NativeBodyFacts> {
-        &self.body
-    }
-
-    pub fn into_optimization_settings(
-        self,
-    ) -> (
-        ValidatedTargetRegisterEnvironment,
-        OptimizationSelections,
-        OptimizationWorkBudget,
-    ) {
-        (
-            self.register_environment,
-            self.selections,
-            self.budget_per_pass,
-        )
-    }
-
-    pub fn selected_program(&self) -> selected_instructions::SelectedProgram {
-        let receipt = self.selected.receipt();
-        selected_instructions::SelectedProgram {
-            plan: self.selected.shared_plan(),
-            optimization_unit: receipt.optimization_unit(),
-            work_schedule: receipt.work_schedule(),
-        }
-    }
-
-    pub const fn custody(&self) -> StagedOptimizedSelectionCustodyReceipt {
-        self.custody
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StagedOptimizedSelectionCustodyReceipt {
-    pub(crate) core: StagedOptimizedCustodyCore,
-}
-
-impl StagedOptimizedSelectionCustodyReceipt {
-    selected_instructions::staging_custody_core_accessors!();
-}
 
 #[derive(Debug)]
 pub enum OptimizedSelectionPipelineError {
@@ -80,22 +21,20 @@ impl std::fmt::Display for OptimizedSelectionPipelineError {
 
 impl std::error::Error for OptimizedSelectionPipelineError {}
 
-pub(crate) fn selection_custody_receipt(
+pub(crate) fn selection_custody_core(
     input: &legalized_operations::PreparedInstructionSelection,
     register_environment: &ValidatedTargetRegisterEnvironment,
     bound: &BoundExecutionPlan<'_>,
-) -> StagedOptimizedSelectionCustodyReceipt {
+) -> StagedOptimizedCustodyCore {
     let plan = bound.plan();
-    StagedOptimizedSelectionCustodyReceipt {
-        core: StagedOptimizedCustodyCore {
-            psi: plan.psi,
-            target: plan.target,
-            entry: plan.entry,
-            selection: input.selections.identity(),
-            budget_per_pass: input.budget_per_pass,
-            optimization_unit: plan.optimization_unit,
-            work_schedule: plan.work_schedule,
-            register_environment: register_environment.identity(),
-        },
+    StagedOptimizedCustodyCore {
+        psi: plan.psi,
+        target: plan.target,
+        entry: plan.entry,
+        selection: input.selections.identity(),
+        budget_per_pass: input.budget_per_pass,
+        optimization_unit: plan.optimization_unit,
+        work_schedule: plan.work_schedule,
+        register_environment: register_environment.identity(),
     }
 }

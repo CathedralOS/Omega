@@ -1,9 +1,12 @@
 //! Authenticate open nominal call correspondence before using call contracts.
 
 use crate::{Elaboration, refusal};
-use semantic_vocabulary::{MachineId, TargetMachineCallable};
+use semantic_vocabulary::{
+    MachineId, StructuralDomainId, StructuralTypeId, TargetMachineCallable, ValueId,
+};
 use terminal_check_tables::{Checked, Construct, RefusalReason};
 use terminal_psi::generic_calls::CallTypePosition;
+use terminal_psi::{CallSite, TerminalMachine};
 
 pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
     if elaboration.nominal_types.is_empty() && elaboration.nominal_calls.is_empty() {
@@ -23,14 +26,6 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
         ));
     }
     let rows = &elaboration.nominal_calls;
-    let fault = |machine, operation, detail| {
-        refusal(
-            RefusalReason::ForeignIdentity,
-            machine,
-            Construct::Operation(operation),
-            detail,
-        )
-    };
     if elaboration
         .nominal_types
         .windows(2)
@@ -43,14 +38,11 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             "nominal input types are not uniquely ordered",
         ));
     }
-    if rows.windows(2).any(|pair| {
-        (pair[0].caller, pair[0].operation, pair[0].position)
-            >= (pair[1].caller, pair[1].operation, pair[1].position)
-    }) {
+    if rows.windows(2).any(|pair| pair[0].key() >= pair[1].key()) {
         let row = &rows[0];
         return Err(fault(
             row.caller,
-            row.operation,
+            row.site,
             "nominal call correspondence is duplicated or unordered",
         ));
     }
@@ -83,131 +75,197 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             ));
         }
     }
-    let valid_key = |key| {
-        module.identities.text(key).is_some_and(|text| {
-            application_identity::type_identity::validate_source_type_description(text).is_ok()
-        })
-    };
     let mut observed = 0;
     for caller in &module.machines {
         for operation in caller.operations() {
             let Some(call) = operation.declared_invocation() else {
                 continue;
             };
-            let TargetMachineCallable::Machine(callee_id) = call.callee else {
+            let TargetMachineCallable::Machine(callee) = call.callee else {
                 continue;
             };
+            let site = CallSite::Operation(operation.id);
             let callee = module
-                .machines
-                .binary_search_by_key(&callee_id, |callee| callee.id)
-                .ok()
-                .and_then(|position| module.machines.get(position))
-                .ok_or_else(|| {
-                    fault(caller.id, operation.id, "nominal call has no exact callee")
-                })?;
-            let parameters = call
-                .structural_arguments
-                .iter()
-                .zip(&callee.structural_parameters)
-                .enumerate()
-                .map(|(index, (actual, formal))| {
-                    let actual_type = caller.structural_place_type(actual.place).and_then(|root| {
-                        terminal_semantics::runtime_structural_path_tip(
-                            module.types.structural_types.iter(),
-                            root,
-                            &actual.path,
-                        )
-                    });
-                    (
-                        CallTypePosition::Parameter(index as u32),
-                        actual_type.map(|ty| ty.id),
-                        formal.structural_type,
-                        actual.access == formal.access,
-                    )
-                });
-            let result = callee.result.structural().map(|formal| {
-                let actual = operation.result.as_structural();
-                (
-                    CallTypePosition::Result,
-                    actual.map(|r| r.structural_type),
-                    formal.structural_type,
-                    actual.is_some_and(|result| {
-                        result.multiplicity == formal.multiplicity
-                            && result.qualifications == formal.qualifications
-                            && result.projected_qualifications == formal.projected_qualifications
-                    }),
-                )
+                .machine(callee)
+                .ok_or_else(|| fault(caller.id, site, "nominal call has no exact callee"))?;
+            let result = operation.result.as_structural().map(|r| ResultType {
+                storage: r.structural_type,
+                multiplicity: r.multiplicity,
+                qualifications: &r.qualifications,
+                projected: &r.projected_qualifications,
             });
-            for (position, actual_type, formal_type, presentation_matches) in
-                parameters.chain(result)
-            {
-                let key = (caller.id, operation.id, position);
-                let row = rows
-                    .binary_search_by_key(&key, |row| (row.caller, row.operation, row.position))
-                    .ok()
-                    .map(|position| &rows[position]);
-                let required = elaboration
-                    .nominal_types
-                    .binary_search(&(callee.id, formal_type))
-                    .is_ok();
-                let Some(row) = row else {
-                    if required {
-                        return Err(fault(
-                            caller.id,
-                            operation.id,
-                            "nominal call type has no complete type correspondence",
-                        ));
-                    }
-                    continue;
-                };
-                observed += 1;
-                let count = elaboration
-                    .value_parameters
-                    .get(callee.id)
-                    .copied()
-                    .unwrap_or(0);
-                let start = callee.parameters.len().checked_sub(count).ok_or_else(|| {
-                    fault(
-                        caller.id,
-                        operation.id,
-                        "nominal const input count exceeds the callee",
-                    )
-                })?;
-                if !required
-                    || row.callee != callee.id
-                    || row.expected != formal_type
-                    || actual_type != Some(row.actual)
-                    || !presentation_matches
-                    || row
-                        .const_arguments
-                        .iter()
-                        .any(|binding| (binding.parameter as usize) < start)
-                    || !valid_key(row.actual_application)
-                    || !valid_key(row.expected_application)
-                    || !terminal_semantics::calls::nominal_call_type_matches(
-                        module,
-                        caller,
-                        callee,
-                        call.arguments,
-                        row,
-                    )
-                {
-                    return Err(fault(
-                        caller.id,
-                        operation.id,
-                        "nominal call type changed its complete type or const actuals",
-                    ));
-                }
+            observed += NominalSite {
+                caller,
+                site,
+                callee,
+                arguments: call.arguments,
+                structural: call.structural_arguments,
+                result,
             }
+            .validate(elaboration)?;
+        }
+        let tails = super::call_contracts::TailCallSites::new(caller);
+        for formation in &caller.call_formations {
+            let (CallSite::Edge(edge), Some(callee)) = (formation.site, formation.tail_callee)
+            else {
+                continue;
+            };
+            let call = super::call_contracts::tail_call(
+                module,
+                &elaboration.nominal_calls,
+                &tails,
+                callee,
+                edge,
+            )?;
+            let result = caller.result.structural().map(|r| ResultType {
+                storage: r.structural_type,
+                multiplicity: r.multiplicity,
+                qualifications: &r.qualifications,
+                projected: &r.projected_qualifications,
+            });
+            observed += NominalSite {
+                caller,
+                site: formation.site,
+                callee: call.callee,
+                arguments: call.arguments,
+                structural: call.structural_arguments,
+                result,
+            }
+            .validate(elaboration)?;
         }
     }
     if observed != rows.len() {
         let row = &rows[0];
         return Err(fault(
             row.caller,
-            row.operation,
+            row.site,
             "nominal type correspondence has no emitted call position",
         ));
     }
     Ok(())
+}
+
+fn fault(machine: MachineId, site: CallSite, detail: &str) -> terminal_check_tables::Refusal {
+    refusal(RefusalReason::ForeignIdentity, machine, site.into(), detail)
+}
+
+struct ResultType<'a> {
+    storage: StructuralTypeId,
+    multiplicity: terminal_psi::StructuralMultiplicity,
+    qualifications: &'a [StructuralDomainId],
+    projected: &'a [terminal_psi::StructuralPathQualification],
+}
+
+/// The actual operands and result of one emitted invocation, including a jump
+/// to a member whose activation reuses the caller’s frame.
+struct NominalSite<'a> {
+    caller: &'a TerminalMachine,
+    site: CallSite,
+    callee: &'a TerminalMachine,
+    arguments: &'a [ValueId],
+    structural: &'a [terminal_psi::StructuralArgument],
+    result: Option<ResultType<'a>>,
+}
+
+impl NominalSite<'_> {
+    fn validate(&self, elaboration: &Elaboration) -> Checked<usize> {
+        let module = &elaboration.module;
+        let failure = |detail| fault(self.caller.id, self.site, detail);
+        let parameters =
+            self.callee
+                .structural_parameters
+                .iter()
+                .enumerate()
+                .map(|(index, formal)| {
+                    let actual = self.structural.get(index);
+                    let ty = actual.and_then(|argument| {
+                        let root = self.caller.structural_place_type(argument.place)?;
+                        terminal_semantics::runtime_structural_path_tip(
+                            module.types.structural_types.iter(),
+                            root,
+                            &argument.path,
+                        )
+                    });
+                    (
+                        CallTypePosition::Parameter(index as u32),
+                        ty.map(|ty| ty.id),
+                        formal.structural_type,
+                        actual.is_some_and(|arg| arg.access == formal.access),
+                    )
+                });
+        let result = self.callee.result.structural().map(|formal| {
+            let actual = self.result.as_ref();
+            (
+                CallTypePosition::Result,
+                actual.map(|r| r.storage),
+                formal.structural_type,
+                actual.is_some_and(|r| {
+                    r.multiplicity == formal.multiplicity
+                        && r.qualifications == formal.qualifications
+                        && r.projected == formal.projected_qualifications
+                }),
+            )
+        });
+        let valid_key = |key| {
+            module.identities.text(key).is_some_and(|text| {
+                application_identity::type_identity::validate_source_type_description(text).is_ok()
+            })
+        };
+        let mut observed = 0;
+        for (position, actual, formal, presentation_matches) in parameters.chain(result) {
+            let key = (self.caller.id, self.site, position);
+            let required = elaboration
+                .nominal_types
+                .binary_search(&(self.callee.id, formal))
+                .is_ok();
+            let Ok(index) = elaboration
+                .nominal_calls
+                .binary_search_by_key(&key, |row| row.key())
+            else {
+                if required {
+                    return Err(failure(
+                        "nominal call type has no complete type correspondence",
+                    ));
+                }
+                continue;
+            };
+            let row = &elaboration.nominal_calls[index];
+            let count = elaboration
+                .value_parameters
+                .get(self.callee.id)
+                .copied()
+                .unwrap_or(0);
+            let start = self
+                .callee
+                .parameters
+                .len()
+                .checked_sub(count)
+                .ok_or_else(|| failure("nominal const input count exceeds the callee"))?;
+            if !required
+                || row.callee != self.callee.id
+                || row.expected != formal
+                || actual != Some(row.actual)
+                || !presentation_matches
+                || row
+                    .const_arguments
+                    .iter()
+                    .any(|binding| (binding.parameter as usize) < start)
+                || !valid_key(row.actual_application)
+                || !valid_key(row.expected_application)
+                || !terminal_semantics::calls::nominal_call_type_matches(
+                    module,
+                    self.caller,
+                    self.callee,
+                    self.arguments,
+                    row,
+                )
+            {
+                return Err(failure(
+                    "nominal call type changed its complete type or const actuals",
+                ));
+            }
+            observed += 1;
+        }
+        Ok(observed)
+    }
 }

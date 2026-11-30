@@ -1,0 +1,12 @@
+[package]
+name = "resolved-layout"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+encoded-body = { path = "../encoded" }
+function-identity = { path = "../../function-identity" }
+machine-code = { path = ".." }
+physical-recipes = { path = "../../selected-instructions/physical-recipes" }
+resolved-layout-issuer = { path = "issuer" }

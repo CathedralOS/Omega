@@ -134,10 +134,11 @@ fn a_selected_implementation_uses_its_nested_machines_results() {
     );
 }
 
-fn build_targets(project: &Path, output: &Path, targets: &[&str]) -> Output {
+fn compile_targets(project: &Path, output: &Path, targets: &[&str], options: &[&str]) -> Output {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omega"));
     command
         .current_dir(project)
+        .args(options)
         .arg("--timings")
         .arg("--build-dir")
         .arg(output);
@@ -150,19 +151,45 @@ fn build_targets(project: &Path, output: &Path, targets: &[&str]) -> Output {
         .expect("build selected targets")
 }
 
-fn assert_one_source_publication(output: &Output) {
+fn assert_one_source_phase(output: &Output, stage: &str) {
     let stderr = String::from_utf8_lossy(&output.stderr);
+    let work: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains(" ms  Product (") && line.contains(stage))
+        .collect();
+    assert_eq!(work.len(), 1, "{stage}: {stderr}");
+    assert!(work[0].ends_with("[n=1]"), "{stage}: {stderr}");
+}
+
+fn assert_one_source_publication(output: &Output) {
     for stage in [
         "Psi 06: LoweredProgram -> CheckedProgram",
         "terminal-production/publication:",
     ] {
-        let work: Vec<_> = stderr
-            .lines()
-            .filter(|line| line.contains(" ms  Product (") && line.contains(stage))
-            .collect();
-        assert_eq!(work.len(), 1, "{stage}: {stderr}");
-        assert!(work[0].ends_with("[n=1]"), "{stage}: {stderr}");
+        assert_one_source_phase(output, stage);
     }
+}
+
+#[test]
+fn a_package_without_entries_shares_its_source_check_across_targets() {
+    let project = fixture(
+        "source-rust/application/tests/fixtures/build/pass/product_entry_query_product_scope_alias/helper",
+    );
+    let output = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "checked-package-without-entries",
+        false,
+    )
+    .unwrap();
+    let result = compile_targets(
+        &project,
+        output.path(),
+        &["linux_x86_64", "windows_x86_64"],
+        &["--check"],
+    );
+    let text = printed(&result);
+    assert!(result.status.success(), "{text}");
+    assert_eq!(text.matches("wrote_output=false").count(), 2, "{text}");
+    assert_one_source_phase(&result, "Psi 06: LoweredProgram -> CheckedProgram");
 }
 
 #[test]
@@ -175,7 +202,7 @@ fn a_native_batch_publishes_source_once_and_realizes_each_targets_own_provider()
     .unwrap();
     let targets = ["linux_x86_64", "windows_x86_64"];
     let batch = scratch.path().join("batch");
-    let output = build_targets(&project, &batch, &targets);
+    let output = compile_targets(&project, &batch, &targets, &[]);
     assert!(output.status.success(), "{}", printed(&output));
     assert_one_source_publication(&output);
     for (target, file) in targets
@@ -183,7 +210,7 @@ fn a_native_batch_publishes_source_once_and_realizes_each_targets_own_provider()
         .zip(["omega-program", "omega-program.exe"])
     {
         let single = scratch.path().join(target);
-        let output = build_targets(&project, &single, &[target]);
+        let output = compile_targets(&project, &single, &[target], &[]);
         assert!(output.status.success(), "{}", printed(&output));
         let single = std::fs::read(single.join(file)).unwrap();
         let batch = std::fs::read(batch.join(target).join(file)).unwrap();
@@ -204,10 +231,11 @@ fn a_shared_publication_keeps_target_specific_provider_failures_independent() {
         false,
     )
     .unwrap();
-    let output = build_targets(
+    let output = compile_targets(
         &project,
         scratch.path(),
         &["linux_x86_64", "windows_x86_64"],
+        &[],
     );
     assert_eq!(output.status.code(), Some(1), "{}", printed(&output));
     assert_one_source_publication(&output);
@@ -230,7 +258,7 @@ fn a_shared_publication_keeps_target_specific_provider_failures_independent() {
 }
 
 #[test]
-fn a_native_batch_reports_unavailable_and_unbound_entries_per_target() {
+fn a_batch_reports_unavailable_and_unbound_entries_per_target() {
     let directory = project::stage(
         "different-entry-rows",
         &[
@@ -246,16 +274,106 @@ machine build(builder: @mutable BuildPlan) {
             ),
         ],
     );
-    let out = directory.path().join("out");
-    let result = build_targets(
-        directory.path(),
-        &out,
-        &["alpha_bootstrap", "windows_x86_64", "linux_x86_64"],
+    for (mode, options) in [("native", &[][..]), ("check", &["--check"][..])] {
+        let out = directory.path().join(mode);
+        let result = compile_targets(
+            directory.path(),
+            &out,
+            &["alpha_bootstrap", "windows_x86_64", "linux_x86_64"],
+            options,
+        );
+        let text = printed(&result);
+        assert_eq!(result.status.code(), Some(1), "{text}");
+        assert_one_source_publication(&result);
+        assert!(text.contains("no source physical entry contract"), "{text}");
+        assert!(text.contains("has no bound required root slot"), "{text}");
+        assert!(!text.contains("target linux_x86_64 failed"), "{text}");
+        assert_eq!(
+            out.join("linux_x86_64/omega-program").is_file(),
+            options.is_empty(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_checked_batch_judges_source_once_and_requires_each_requested_provider_row() {
+    let targets = ["linux_x86_64", "windows_x86_64"];
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "checked-target-rows",
+        false,
+    )
+    .unwrap();
+    for (case, project, successful) in [
+        (
+            "complete",
+            "tests/fixtures/providers/run/target_selected_implementation",
+            true,
+        ),
+        (
+            "missing",
+            "source-rust/application/tests/fixtures/build/fail/target_selected_implementation_missing_row",
+            false,
+        ),
+    ] {
+        let output = compile_targets(
+            &fixture(project),
+            &directory.path().join(case),
+            &targets,
+            &["--check"],
+        );
+        let text = printed(&output);
+        assert_eq!(output.status.success(), successful, "{text}");
+        assert_one_source_publication(&output);
+        assert!(!text.contains("target linux_x86_64 failed"), "{text}");
+        assert_eq!(
+            text.matches("wrote_output=false").count(),
+            if successful { 2 } else { 1 },
+            "{text}"
+        );
+        if !successful {
+            assert!(text.contains("target windows_x86_64 failed"), "{text}");
+            assert!(text.contains("boundary requirement `TargetConstants::record` has no provider on target `windows_x86_64`"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_checked_batch_reports_shared_source_advisories_once() {
+    let directory = project::stage(
+        "checked-batch-shared-advisories",
+        &[
+            (
+                "main.omg",
+                r#"machine halt() crashes Trap { crash Trap; }
+machine main() crashes Trap {
+    halt();
+    let unused: u8 = 0u8;
+}"#,
+            ),
+            (
+                "build.omg",
+                r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "shared_advisories" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+}"#,
+            ),
+        ],
     );
-    let text = printed(&result);
-    assert_eq!(result.status.code(), Some(1), "{text}");
-    assert_one_source_publication(&result);
-    assert!(text.contains("no source physical entry contract"), "{text}");
-    assert!(text.contains("has no bound required root slot"), "{text}");
-    assert!(out.join("linux_x86_64/omega-program").is_file(), "{text}");
+    let output = compile_targets(
+        directory.path(),
+        &directory.path().join("out"),
+        &["linux_x86_64", "windows_x86_64"],
+        &["--check"],
+    );
+    let text = printed(&output);
+    assert!(output.status.success(), "{text}");
+    assert_one_source_publication(&output);
+    assert_eq!(
+        text.matches("warning: unreachable statement").count(),
+        1,
+        "{text}"
+    );
 }

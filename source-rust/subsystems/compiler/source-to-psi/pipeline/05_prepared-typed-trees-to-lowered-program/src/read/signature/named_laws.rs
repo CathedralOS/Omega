@@ -30,7 +30,7 @@ impl Converter<'_, '_> {
             scope.push(NamedBinder {
                 symbol: formal.symbol,
                 ty,
-                field_of: None,
+                binding: super::named_definitions::NamedBinding::Parameter,
             });
         }
         let level_arity = index(id, levels.len())?;
@@ -103,20 +103,8 @@ impl Converter<'_, '_> {
             .last()
             .ok_or_else(|| unserved(id, "named theorem lacks its subject domain"))?;
         let sum = self.applied_sum(id, ty)?;
-        let (_, fields) = self
-            .program
-            .generic_template_fields(sum.source)
-            .map_err(|reason| unserved(id, reason))?;
-        if fields.len() != scripts.len()
-            || fields
-                .iter()
-                .flatten()
-                .any(|field| *field == TemplateField::Recursive)
-        {
-            return Err(unserved(
-                id,
-                "finite theorem requires one arm per nonrecursive constructor",
-            ));
+        if self.generic[sum.shape].2.cases() != scripts.len() {
+            return Err(unserved(id, "theorem needs one arm per constructor"));
         }
         // The motive replaces the last (subject) binder. Its other free
         // variables cross the subject still present in the outer context.
@@ -153,12 +141,43 @@ impl Converter<'_, '_> {
             };
             let name = self.name(case.symbol);
             let payload = self.named_payload_types(id, &sum, ty, position)?;
-            let arity = index(id, payload.len())?;
-            let domains = payload
+            let payload_arity = index(id, payload.len())?;
+            let mut domains: Vec<_> = payload
                 .into_iter()
                 .enumerate()
                 .map(|(i, ty)| shift(&mut self.signature.arena, ty, 0, i as u32 + 1))
                 .collect();
+            let mut hypotheses = vec![None; domains.len()];
+            let recursive = self.generic[sum.shape]
+                .2
+                .fields(position)
+                .ok_or_else(|| unserved(id, "theorem case lacks its fields"))?
+                .iter()
+                .enumerate()
+                .filter_map(|(field, kind)| {
+                    (*kind == GenericPlainField::Recursive).then_some(field)
+                });
+            let hypothesis_count = recursive.clone().count();
+            for (i, field) in recursive.enumerate() {
+                // A minor premise binds every payload, followed by the
+                // motive applied to each recursive child in field order.
+                let depth = index(id, domains.len())?;
+                let child = self
+                    .signature
+                    .arena
+                    .insert(Term::Variable(depth - 1 - field as u32));
+                let motive = shift(&mut self.signature.arena, motive, 0, depth);
+                domains.push(self.signature.arena.insert(Term::Apply {
+                    function: motive,
+                    argument: child,
+                }));
+                hypotheses[field] = Some(
+                    self.signature
+                        .arena
+                        .insert(Term::Variable(index(id, hypothesis_count - 1 - i)?)),
+                );
+            }
+            let arity = index(id, domains.len())?;
             let constructor = sum.first + 1 + index(id, position)?;
             let head = self.signature.arena.insert(Term::Constant {
                 declaration: constructor,
@@ -169,7 +188,9 @@ impl Converter<'_, '_> {
                 .iter()
                 .map(|&arg| shift(&mut self.signature.arena, arg, 0, arity + 1))
                 .collect();
-            let fields: Vec<_> = (0..arity).rev().map(|i| self.variable(i)).collect();
+            let fields: Vec<_> = (0..payload_arity)
+                .map(|i| self.variable(arity - 1 - i))
+                .collect();
             args.extend_from_slice(&fields);
             let value = self.signature.arena.apply_arguments(head, &args);
             let landing = shift(&mut self.signature.arena, goal, 1, arity + 1);
@@ -181,6 +202,7 @@ impl Converter<'_, '_> {
                 domains,
                 goal,
                 operands,
+                hypotheses,
                 script,
             });
         }

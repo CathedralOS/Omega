@@ -65,7 +65,8 @@ fn non_callable_source(
         && typed.machine_by_symbol(symbol).is_none()
         && (typed.trait_machine_signature(symbol).is_some()
             || typed.closed_requirement_application(symbol).is_some()
-            || typed.retained_static_machine_contract(symbol).is_some())
+            || typed.retained_static_machine_contract(symbol).is_some()
+            || typed.domain_definition(symbol).is_some())
         && elaboration
             .undeclared
             .iter()
@@ -150,6 +151,32 @@ pub(crate) fn declare(
         .first()
         .map(|machine| machine.id)
         .unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
+    let candidate_associations = elaboration
+        .provider_candidate_intents
+        .iter()
+        .map(|candidate| (candidate.boundary, candidate.candidate))
+        .chain(
+            elaboration
+                .static_conformances
+                .iter()
+                .filter_map(|question| {
+                    let provider = question.provider.as_ref()?;
+                    match question.implementation {
+                        terminal_check_tables::contracts::StaticImplementation::Machine(
+                            machine,
+                        ) => Some((provider.boundary, machine)),
+                        terminal_check_tables::contracts::StaticImplementation::Parameter(_)
+                        | terminal_check_tables::contracts::StaticImplementation::Native {
+                            ..
+                        } => None,
+                    }
+                }),
+        )
+        .collect::<Vec<_>>();
+    let candidate_boundaries: std::collections::BTreeSet<_> = candidate_associations
+        .iter()
+        .map(|(boundary, _)| *boundary)
+        .collect();
     let mut boundary_declarations =
         Vec::with_capacity(elaboration.module.interfaces.boundary_machines.len());
     let mut boundary_headers =
@@ -207,10 +234,11 @@ pub(crate) fn declare(
             let header =
                 boundary_header(typed, &elaboration.module, id, boundary, callable, symbol)
                     .map_err(unavailable)?;
-            let executable = header
-                .compiler_evaluation
-                .as_ref()
-                .is_ok_and(|facts| facts.invocation_refusal.is_none());
+            let executable = header.compiler_evaluation.as_ref().is_ok_and(|facts| {
+                facts.invocation_refusal.is_none()
+                    || (callable.execution == terminal_psi::CheckedBoundaryExecution::Provider
+                        && candidate_boundaries.contains(&boundary.id))
+            });
             boundary_headers.push(header);
             executable
         } else {
@@ -231,27 +259,6 @@ pub(crate) fn declare(
             .map_err(|_| "proof call has no exact emitted boundary declaration")?;
         Ok(boundary_declarations[position].1)
     };
-    let candidate_associations = elaboration
-        .provider_candidate_intents
-        .iter()
-        .map(|candidate| (candidate.boundary, candidate.candidate))
-        .chain(
-            elaboration
-                .static_conformances
-                .iter()
-                .filter_map(|question| {
-                    let provider = question.provider.as_ref()?;
-                    match question.implementation {
-                        terminal_check_tables::contracts::StaticImplementation::Machine(
-                            machine,
-                        ) => Some((provider.boundary, machine)),
-                        terminal_check_tables::contracts::StaticImplementation::Parameter(_)
-                        | terminal_check_tables::contracts::StaticImplementation::Native {
-                            ..
-                        } => None,
-                    }
-                }),
-        );
     for (boundary, candidate) in candidate_associations {
         let requirement = boundary_declaration_for(boundary);
         let realization = declaration_for(candidate);

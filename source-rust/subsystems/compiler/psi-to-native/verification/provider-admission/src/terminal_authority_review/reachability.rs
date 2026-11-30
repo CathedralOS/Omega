@@ -10,11 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use arena::IdSet;
+use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
 use terminal_authority_receipts::{
     CheckedPhysicalTerminalMechanismIdentity, TerminalAuthorityClosureLeafOrigin,
     TerminalMechanismIdentity,
 };
-use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
 use terminal_psi::RegisterTargetApplicability;
 
 use super::{PhysicalAuthorityUse, physical_authority_use};
@@ -109,7 +109,36 @@ impl<'a> AuthorityGraph<'a> {
         let mut checked_operations = BTreeMap::new();
         while let Some(root) = pending.pop() {
             let reached = self.calls.from_root(root)?;
-            boundaries.extend(reached.boundaries);
+            for boundary in reached.boundaries {
+                if !boundaries.insert(boundary) {
+                    continue;
+                }
+                let module = self.input.module();
+                let declaration = module
+                    .boundary_machine(boundary)
+                    .ok_or("authority graph has no reached boundary")?;
+                if declaration.declaration.as_ref().is_some_and(|d| {
+                    matches!(
+                        d.execution,
+                        terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                            language_core::sealed_intrinsics::ActivationOperation::StepFixed
+                        )
+                    )
+                }) {
+                    // Preparation takes custody without running the body. Each
+                    // reached step must admit the exact worker it can start or resume.
+                    let preparation = terminal_semantics::calls::owned_activation::preparation_for(
+                        module,
+                        declaration,
+                    )?;
+                    let step = terminal_semantics::calls::owned_activation::step_shape(
+                        module,
+                        declaration,
+                        preparation,
+                    )?;
+                    pending.push(step.selected.entry_machine);
+                }
+            }
             for terminal_machine in reached.machines {
                 let machine = terminal_machine.id;
                 if !visited.insert(machine) {
@@ -120,10 +149,10 @@ impl<'a> AuthorityGraph<'a> {
                 })?;
                 for operation in function.operations() {
                     if let AbstractOperation::BoundaryCall {
-                            boundary,
-                            psi_operation,
-                            ..
-                        } = operation
+                        boundary,
+                        psi_operation,
+                        ..
+                    } = operation
                         && self
                             .input
                             .module()
@@ -160,6 +189,42 @@ impl<'a> AuthorityGraph<'a> {
                             },
                         )?;
                         pending.extend([scope.validator(), scope.work()]);
+                    }
+                    // Selected runtime callbacks and registered callback applications
+                    // reachable from the entry bring their physical authorities into
+                    // the reviewed closure while dormant bodies stay excluded.
+                    match operation {
+                        AbstractOperation::SelectMachine { descriptor, .. } => {
+                            let selected = self
+                                .input
+                                .module()
+                                .execution
+                                .callables
+                                .descriptor(*descriptor)
+                                .ok_or_else(|| {
+                                    format!(
+                                        "reachable machine {machine:?} selects absent machine descriptor {descriptor:?}"
+                                    )
+                                })?;
+                            pending.push(selected.machine);
+                        }
+                        AbstractOperation::BoundaryCall { psi_operation, .. } => {
+                            let module = self.input.module();
+                            for callback in &module.interfaces.callback_applications {
+                                if callback.registrar_machine == machine
+                                    && callback.registrar == *psi_operation
+                                {
+                                    for candidate in &module.machines {
+                                        if candidate.declaration.as_ref() == Some(&callback.body)
+                                            && self.functions.contains_key(&candidate.id)
+                                        {
+                                            pending.push(candidate.id);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                     match physical_authority_use(operation) {
                         PhysicalAuthorityUse::None => {}

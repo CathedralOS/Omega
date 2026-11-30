@@ -27,7 +27,7 @@ execution and callable lowering, provider preparation and entry admission.
 Callers obtain retained programs, proposals and entry settlements directly from
 the shared input owner.
 
-- The [shared proposal owner](../../representations/abstract-operations/verified-optimization-input/src/native_proposal.rs)
+- The [shared proposal owner](../../representations/target-bound-program/proposal/src/native_proposal.rs)
   checks the chosen target, program entry, provider rows and callback
   occurrences against the canonical artifact, then publishes an immutable native
   proposal. It compiles no source and grants no native authority. The target
@@ -37,7 +37,7 @@ the shared input owner.
   backend target owner; package permissions and behavior exclusions are
   separate. Selected exclusions map to the artifact's local service IDs
   without reopening a typed or checked program or a source resolver.
-- The [shared execution owner](../../representations/abstract-operations/verified-optimization-input/src/native_execution.rs)
+- The [shared execution owner](../../representations/target-bound-program/prepared_execution.rs)
   follows calls from the proposal's entry, implementations and callbacks. It
   validates component replacements before excluding their local implementations. The [scope walk](src/admit_providers.rs)
   also keeps cleanup, installed-interrupt and code-layout requirements, and
@@ -72,7 +72,7 @@ the shared input owner.
   validation cover the full catalog.
 - The admitted handoff to stage 04 is `VerifiedPsiOptimizationInput` in [verified-optimization-input](../../representations/abstract-operations/verified-optimization-input/src/lib.rs); stage 04 builds its optimization unit from it.
 - `provider_installation` holds the exact selected adapter and installation.
-- [shared callback settlement](../../representations/abstract-operations/verified-optimization-input/src/callback_settlement.rs)
+- [shared callback settlement](../../representations/target-bound-program/proposal/src/callback_settlement.rs)
   joins a produced callback's Terminal interface to its exact selected calling
   application. Native placement reads each reached boundary's canonical calling
   parameter list: semantic and native-only argument identities and order,
@@ -86,11 +86,11 @@ the shared input owner.
   channel's import exclusion live here, beside program-entry settlement. The
   coordinator supplies the artifact, placement and calling-plan roster, with no
   checked-compilation wrapper or new stage.
-  Its [registrar-import settlement](../../representations/abstract-operations/verified-optimization-input/src/callback_settlement.rs)
+  Its [registrar-import settlement](../../representations/target-bound-program/proposal/src/callback_settlement.rs)
   joins each ordered callback occurrence to the registrar's separate outbound
   plan and selected import row. Retained-Terminal and direct-native routes
   share it; exact operation counts and check-only import absence stay explicit.
-- [Shared boundary settlement](../../representations/abstract-operations/verified-optimization-input/src/settlement.rs)
+- [Shared boundary settlement](../../representations/target-bound-program/proposal/src/settlement.rs)
   binds calls and comparisons to implementations the build already chose. It
   selects from canonical requirements and checked body candidates using the
   target's Build rows. Provider review already establishes intrinsic

@@ -12,7 +12,7 @@ use crate::constants::IMAGE_BASE;
 use diagnostics::Diagnostic;
 use image::align_to;
 use image::{FinalImage, FinalImageImportPlan, FinalImageLayout, FinalImageSection};
-use object_file::SymbolKind;
+use native_object::SymbolKind;
 use target::{Architecture, ForeignLocatorCandidate, NativeTarget, ObjectFormat};
 
 const IMAGE_ORDINAL_FLAG64: u64 = 1 << 63;
@@ -349,7 +349,7 @@ mod tests {
         );
         let symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
             name: name.into(),
-            kind: object_file::SymbolKind::Import,
+            kind: native_object::SymbolKind::Import,
             ..FinalImageSymbol::default()
         });
         image.symbol_table.imports.insert(FinalImageImport {
@@ -596,7 +596,7 @@ mod tests {
                 "__omega_foreign_import_{:016x}",
                 locator.non_authoritative_compatibility_fingerprint()
             ),
-            kind: object_file::SymbolKind::Import,
+            kind: native_object::SymbolKind::Import,
             ..FinalImageSymbol::default()
         });
         image.symbol_table.imports.insert(FinalImageImport {

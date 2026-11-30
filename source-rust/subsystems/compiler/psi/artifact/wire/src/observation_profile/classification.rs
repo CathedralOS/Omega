@@ -1,0 +1,144 @@
+use semantic_vocabulary::{BoundaryMachineId, ServiceId, ValueId};
+use terminal_psi::{OperationKind, TrappingIntegerOperation};
+
+/// Exhaustive observation classification of every Terminal Psi operation.
+pub(super) enum OperationObservation {
+    Internal,
+    Unsupported(&'static str),
+    Boundary(BoundaryMachineId),
+    PortWrite(ServiceId),
+    TrappingInteger(TrappingIntegerOperation),
+    TrappingNonFiniteFloat(ValueId),
+}
+
+// Every new operation variant must be explicitly classified here with no wildcard fallback.
+pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
+    use OperationKind::*;
+    match kind {
+        BoundaryCall { boundary, .. } => OperationObservation::Boundary(*boundary),
+        PortWrite { service, .. } => OperationObservation::PortWrite(*service),
+        TrappingInteger { operation } => OperationObservation::TrappingInteger(*operation),
+        FloatResultPolicy {
+            policy: terminal_psi::FloatResultPolicy::Trapping { raw_result },
+        } => OperationObservation::TrappingNonFiniteFloat(*raw_result),
+        FloatResultPolicy {
+            policy: terminal_psi::FloatResultPolicy::Saturating { .. },
+        } => OperationObservation::Internal,
+        ActivateTaskRegister { .. } => OperationObservation::Unsupported("ActivateTaskRegister"),
+        AtomicAccess { .. } => OperationObservation::Unsupported("AtomicAccess"),
+        AtomicFence { .. } => OperationObservation::Unsupported("AtomicFence"),
+        EstablishAccessReference { .. } => {
+            OperationObservation::Unsupported("EstablishAccessReference")
+        }
+        GlobalDescriptorTable { .. } => OperationObservation::Unsupported("GlobalDescriptorTable"),
+        ReadSegmentSelector { .. } => OperationObservation::Unsupported("ReadSegmentSelector"),
+        ReadTaskRegister { .. } => OperationObservation::Unsupported("ReadTaskRegister"),
+        RegisterAccess { .. } => OperationObservation::Unsupported("RegisterAccess"),
+        ReloadSegmentDescriptors { .. } => {
+            OperationObservation::Unsupported("ReloadSegmentDescriptors")
+        }
+        PackedIntegerUnary { .. }
+        | PackedIntegerBinary { .. }
+        | ReadScalarApplication { .. }
+        | EstablishNativeCodeLayout { .. }
+        | BorrowAt { .. }
+        | UpgradeMutability { .. }
+        | StorageAddress { .. }
+        | StorageAlignment { .. }
+        | FixedArrayLength { .. }
+        | EstablishReference { .. }
+        | ReleaseReference { .. }
+        | EstablishScalarArray { .. }
+        | EstablishActivationClaim { .. }
+        | ReleaseActivationClaim { .. }
+        | SplitActivationClaim { .. }
+        | MergeActivationClaim { .. }
+        | EstablishStructuralArray { .. }
+        | EstablishZeroedStructural { .. }
+        | EstablishStructuralLocal { .. }
+        | EstablishPrimitiveLocal { .. }
+        | PrimitiveScalarRead { .. }
+        | StructuralByteSequenceFieldLength { .. }
+        | StructuralByteSequenceFieldByteStore { .. }
+        | WriteOnlyPrimitiveStore { .. }
+        | ByteSequenceStore { .. }
+        | StructuralByteSequenceFieldStore { .. }
+        | StructuralByteViewFieldStore { .. }
+        | StructuralByteSequenceFieldRead { .. }
+        | StructuralScalarFieldStore { .. }
+        | MoveStructuralField { .. }
+        | StoreStructuralField { .. }
+        | EstablishScalarCase { .. }
+        | EstablishStructuralCase { .. }
+        | StructuralCaseMembership { .. }
+        | MoveStructuralValue { .. }
+        | DecomposeStructuralValue { .. }
+        | TransformContent { .. }
+        | StructuralLeafCopy { .. }
+        | StructuralCaseLeafCopy { .. }
+        | EstablishByteSequenceConcatenation { .. }
+        | EstablishByteSequenceLiteral { .. }
+        | ByteSequenceLength { .. }
+        | ByteSequenceRead { .. }
+        | ByteSequenceWrite { .. }
+        | ByteSequenceSubslice { .. }
+        | ByteSequencePredicate { .. }
+        | ByteSequenceEqual { .. }
+        | EstablishElementView { .. }
+        | EstablishMutableElementView { .. }
+        | ElementViewLength { .. }
+        | ElementViewRead { .. }
+        | ElementViewSubslice { .. }
+        | ElementViewFixedArray { .. }
+        | ElementViewWrite { .. }
+        | EstablishTrivialAffineLocal { .. }
+        | EstablishRecord { .. }
+        | SelectImplementation { .. }
+        | SelectMachine { .. }
+        | CallMachine { .. }
+        | CallDynamic { .. }
+        | Call { .. }
+        | CallUnit { .. }
+        | CallStructuralScalar { .. }
+        | CallStructural { .. }
+        | CallStructuralWithScalarArguments { .. }
+        | IntegerConstant { .. }
+        | BooleanConstant { .. }
+        | IeeeFloatConstant { .. }
+        | IeeeFloatCompare { .. }
+        | ScalarRepresentationView { .. }
+        | NearestIeeeFloatFusedMultiplyAdd { .. }
+        | BooleanStructuralField { .. }
+        | ScalarStructuralField { .. }
+        | BooleanNot { .. }
+        | BooleanEqual { .. }
+        | IntegerEqual { .. }
+        | IntegerLessThan { .. }
+        | IntegerLessOrEqual { .. }
+        | IntegerBitwiseNot { .. }
+        | IntegerWiden { .. }
+        | IntegerExactCast { .. }
+        | IntegerBitwiseAnd { .. }
+        | IntegerBitwiseOr { .. }
+        | IntegerBitwiseXor { .. }
+        | WrappingIntegerShiftLeft { .. }
+        | WrappingIntegerShiftRight { .. }
+        | ExactIntegerShiftLeft { .. }
+        | ExactIntegerShiftRight { .. }
+        | ExactIntegerAdd { .. }
+        | ExactIntegerSubtract { .. }
+        | ExactIntegerMultiply { .. }
+        | ExactIntegerDivide { .. }
+        | ExactIntegerRemainder { .. }
+        | WrappingIntegerDivide { .. }
+        | WrappingIntegerRemainder { .. }
+        | SaturatingIntegerDivide { .. }
+        | SaturatingIntegerRemainder { .. }
+        | WrappingIntegerAdd { .. }
+        | SaturatingIntegerAdd { .. }
+        | WrappingIntegerSubtract { .. }
+        | SaturatingIntegerSubtract { .. }
+        | WrappingIntegerMultiply { .. }
+        | SaturatingIntegerMultiply { .. } => OperationObservation::Internal,
+    }
+}

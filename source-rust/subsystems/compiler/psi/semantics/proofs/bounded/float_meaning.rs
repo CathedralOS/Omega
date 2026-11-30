@@ -110,21 +110,25 @@ struct Normalization {
     queued: Vec<bool>,
     work: usize,
     convert: FloatSemanticContractIdentity,
+    multiply_then_add: FloatSemanticContractIdentity,
+    multiply: FloatSemanticContractIdentity,
+    add: FloatSemanticContractIdentity,
 }
 
 impl Normalization {
     fn new() -> Result<Self, FloatMeaningNormalizationError> {
         use FloatSemanticValueKind::{Format, Meaning};
-        let convert = FloatSemanticOperation::from_source_identity(
-            "FloatSemantics",
-            "convert",
-            &[Format, Meaning],
-            Meaning,
-        )
-        .ok_or(FloatMeaningNormalizationError::Malformed(
-            "float conversion has no exact semantic catalog row",
-        ))?
-        .contract_identity();
+        let lookup = |name: &str, params: &[FloatSemanticValueKind]| {
+            FloatSemanticOperation::from_source_identity("FloatSemantics", name, params, Meaning)
+                .ok_or(FloatMeaningNormalizationError::Malformed(
+                    "float semantic operation has no exact catalog row",
+                ))
+                .map(|operation| operation.contract_identity())
+        };
+        let convert = lookup("convert", &[Format, Meaning])?;
+        let multiply_then_add = lookup("multiply_then_add", &[Format, Meaning, Meaning, Meaning])?;
+        let multiply = lookup("multiply", &[Format, Meaning, Meaning])?;
+        let add = lookup("add", &[Format, Meaning, Meaning])?;
         Ok(Self {
             values: Vec::new(),
             parents: Vec::new(),
@@ -138,6 +142,9 @@ impl Normalization {
             queued: Vec::new(),
             work: 0,
             convert,
+            multiply_then_add,
+            multiply,
+            add,
         })
     }
 
@@ -364,6 +371,40 @@ impl Normalization {
             else {
                 continue;
             };
+            if contract == self.multiply_then_add {
+                let [
+                    Operand::Format(target),
+                    Operand::Meaning(left),
+                    Operand::Meaning(right),
+                    Operand::Meaning(addend),
+                ] = operands.as_slice()
+                else {
+                    return Err(FloatMeaningNormalizationError::Malformed(
+                        "multiply_then_add has a different semantic signature",
+                    ));
+                };
+                // Definitional identity from numeric_values.md:
+                // multiply_then_add(a, b, c) = round(round(a * b) + c).
+                let product = self.intern(Value::Application {
+                    contract: self.multiply,
+                    format: *target,
+                    operands: vec![
+                        Operand::Format(*target),
+                        Operand::Meaning(*left),
+                        Operand::Meaning(*right),
+                    ],
+                })?;
+                let sum = self.intern(Value::Application {
+                    contract: self.add,
+                    format: *target,
+                    operands: vec![
+                        Operand::Format(*target),
+                        Operand::Meaning(product),
+                        Operand::Meaning(*addend),
+                    ],
+                })?;
+                self.join(id, sum)?;
+            }
             if contract == self.convert {
                 let [Operand::Format(target), Operand::Meaning(source)] = operands.as_slice()
                 else {

@@ -101,6 +101,7 @@ pub struct Outcome {
 /// Source body summaries are restricted to `local_bodies`; all other rows
 /// retain a possible normal return while their actual bodies are still walked
 /// for service, crash and operational contributions.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn outcomes(
     bodies: &IdTable<MachineId, Body>,
     signatures: Signatures<'_>,
@@ -240,6 +241,7 @@ struct Walk<'b> {
 }
 
 impl<'b> Walk<'b> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         bodies: &IdTable<MachineId, Body>,
         signatures: Signatures<'b>,
@@ -413,10 +415,18 @@ impl<'b> Walk<'b> {
     ) -> Checked<Vec<CrashRouteBucket>> {
         let signature = self.signatures.get(machine.into(), machine)?;
         Ok(match &signature.crashes {
-            CrashCeiling::Authored(routes) => routes.clone(),
+            CrashCeiling::Authored(routes) => {
+                self.signatures
+                    .relax_crash_routes(machine, routes, |cause| causes.contains(&cause))
+            }
             // A requirement that defers its crash routes to the selected
-            // member publishes none in the generic form (`lower_generic`).
-            CrashCeiling::Inferred if self.requirements.contains(&machine) => Vec::new(),
+            // member admits either cause in the generic check form, so a
+            // `crashes none` (or public omitted-crashes) caller must not treat
+            // it as crash-free without declaring the corresponding ceiling.
+            CrashCeiling::Inferred if self.requirements.contains(&machine) => canonical::routes([
+                (CrashCause::Trap, CrashRouteGuard::Truth),
+                (CrashCause::Abort, CrashRouteGuard::Truth),
+            ]),
             CrashCeiling::Inferred => {
                 canonical::routes(causes.iter().map(|cause| (*cause, CrashRouteGuard::Truth)))
             }
@@ -483,12 +493,19 @@ impl<'b> Walk<'b> {
                         return Ok(normal);
                     }
                 }
-                Statement::PortWrite {
-                    port: destination,
-                    byte: value,
-                    ..
+                Statement::RegisterAccess { inputs, .. } => {
+                    for input in inputs {
+                        if !self.expression(machine, input)? {
+                            return Ok(normal);
+                        }
+                    }
                 }
-                | Statement::Store {
+                Statement::GlobalDescriptorTable { operand, .. } => {
+                    if !self.expression(machine, operand)? {
+                        return Ok(normal);
+                    }
+                }
+                Statement::Store {
                     destination, value, ..
                 } => {
                     if !self.expression(machine, destination)? {
@@ -598,6 +615,22 @@ impl<'b> Walk<'b> {
                 }
                 Ok(true)
             }
+            ExpressionKind::RegisterAccess { inputs, .. } => {
+                for input in inputs {
+                    if !self.expression(machine, input)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            ExpressionKind::DescriptorControl(operation) => {
+                for (input, _) in operation.inputs() {
+                    if !self.expression(machine, input)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
             ExpressionKind::SavedSubject(_)
             | ExpressionKind::Integer(_)
             | ExpressionKind::Float(_)
@@ -605,9 +638,12 @@ impl<'b> Walk<'b> {
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::ByteLiteral(_)
             | ExpressionKind::MachineValue { .. }
-            | ExpressionKind::Zero
             | ExpressionKind::Boolean(_)
             | ExpressionKind::Slot(_) => Ok(true),
+            ExpressionKind::Zero => Ok(!crate::body::inhabitation::excludes_result(
+                self.inhabitation,
+                expression.result,
+            )),
             ExpressionKind::OwnedTemporary { value: operand, .. }
             | ExpressionKind::Not(operand)
             | ExpressionKind::BitwiseNot(operand)
@@ -615,7 +651,10 @@ impl<'b> Walk<'b> {
             | ExpressionKind::Requalify(operand)
             | ExpressionKind::NativeBorrow { operand, .. }
             | ExpressionKind::Referent(operand)
-            | ExpressionKind::Establish { operand, .. } => self.expression(machine, operand),
+            | ExpressionKind::Establish { operand, .. }
+            | ExpressionKind::RequireValueIndices { operand, .. } => {
+                self.expression(machine, operand)
+            }
             ExpressionKind::Field { base, .. }
             | ExpressionKind::StorageLocation { place: base, .. }
             | ExpressionKind::CollectionMeasure { base, .. }
@@ -681,13 +720,23 @@ impl<'b> Walk<'b> {
             }
             // Operands in authored order; the establishment itself cannot
             // crash or fail to complete.
+            ExpressionKind::Array { elements } => {
+                for element in elements {
+                    if !self.expression(machine, element)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(!crate::body::inhabitation::excludes_result(
+                    self.inhabitation,
+                    expression.result,
+                ))
+            }
             ExpressionKind::RunPartition {
                 operands: elements, ..
             }
             | ExpressionKind::PackedInteger {
                 operands: elements, ..
-            }
-            | ExpressionKind::Array { elements } => {
+            } => {
                 for element in elements {
                     if !self.expression(machine, element)? {
                         return Ok(false);
@@ -718,7 +767,10 @@ impl<'b> Walk<'b> {
                         return Ok(false);
                     }
                 }
-                Ok(true)
+                Ok(!crate::body::inhabitation::excludes_result(
+                    self.inhabitation,
+                    expression.result,
+                ))
             }
             // A Trapping operation is its own `Trap` site (numeric_values.md,
             // "Policy operators": it "contributes that route to its
@@ -808,7 +860,12 @@ impl<'b> Walk<'b> {
                                 .services
                                 .extend(row.iter().copied());
                         }
-                        return Ok(true);
+                        return Ok(!crate::body::inhabitation::excludes_result(
+                            self.inhabitation,
+                            signature.result,
+                        ) && !terminal_semantics::inhabitation::predicates_are_false(
+                            &signature.ensures,
+                        ));
                     }
                     CallTarget::Boundary { boundary } => {
                         let signature = self.signatures.invocation(
@@ -843,9 +900,14 @@ impl<'b> Walk<'b> {
                                 .services
                                 .extend(row.iter().copied());
                         }
-                        return Ok(required_contract.is_some()
+                        return Ok(!crate::body::inhabitation::excludes_result(
+                            self.inhabitation,
+                            signature.result,
+                        ) && !terminal_semantics::inhabitation::predicates_are_false(
+                            &signature.ensures,
+                        ) && (required_contract.is_some()
                             || self.signatures.completion(*boundary, machine)?
-                                == semantic_vocabulary::BoundaryCompletion::NormalReturn);
+                                == semantic_vocabulary::BoundaryCompletion::NormalReturn));
                     }
                     CallTarget::Machine(_) => {}
                 }
@@ -897,12 +959,17 @@ impl<'b> Walk<'b> {
                     };
                     joins.push((axis, row, open));
                 }
-                // A written public ceiling governs this call even if its
-                // selected implementation promises less. Only an omitted
-                // ceiling is closed from that exact body's outcome.
-                let published = match signature.declared_crash_routes() {
-                    Some(routes) => routes.to_vec(),
-                    None => self.published(*callee, &causes)?,
+                // A routed public requirement's written ceiling governs this
+                // call even if its selected implementation promises less. Direct
+                // calls use the callee's published routes (which already apply
+                // binder crash relaxation on closed callback specializations).
+                let published = if required_contract.is_some() {
+                    match signature.declared_crash_routes() {
+                        Some(routes) => routes.to_vec(),
+                        None => self.published(*callee, &causes)?,
+                    }
+                } else {
+                    self.published(*callee, &causes)?
                 };
                 self.causes
                     .extend(published.iter().map(|bucket| bucket.cause));

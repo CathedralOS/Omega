@@ -2,9 +2,12 @@
 //! bounds the difference between its two subjects. Search these bounds first,
 //! then construct a certificate for the selected facts.
 mod certificate;
+mod counterexample;
 mod offset;
 
-use super::{BoundFactCursor, IntegerMathTerm, ProofNode, Proposition, Prover};
+pub(crate) use counterexample::{CounterexampleSubject, OrderCounterexample};
+
+use super::{BoundFactCursor, IntegerMathTerm, ProofNode, Proposition, Prover, ex_falso};
 use bignum::BigInt;
 use offset::Edge;
 use semantic_vocabulary::ValueId;
@@ -21,6 +24,12 @@ struct Step {
 struct Label {
     distance: BigInt,
     parent: Option<usize>,
+}
+
+enum Query<'a> {
+    Unshifted(&'a Edge),
+    Exact(&'a Edge),
+    Contradiction,
 }
 
 enum Search {
@@ -50,39 +59,81 @@ impl Prover<'_> {
             _ => return None,
         }
         let edge = Edge::of(goal)?;
-        let mut result = self.order_search(&edge, edge.ordinary());
+        let query = if edge.ordinary() {
+            Query::Unshifted(&edge)
+        } else {
+            Query::Exact(&edge)
+        };
+        let mut result = self.order_search(query);
         if matches!(result, Search::NeedsOffsets) {
-            result = self.order_search(&edge, false);
+            result = self.order_search(Query::Exact(&edge));
         }
         match result {
-            Search::Path(path) => self.order_certificate(goal, &path, false),
-            Search::Cycle(cycle) => self.order_certificate(goal, &cycle, true),
+            Search::Path(path) => self.order_certificate(goal, &path),
+            Search::Cycle(cycle) => self
+                .order_cycle(&cycle)
+                .map(|absurd| ex_falso(absurd, goal)),
             Search::NeedsOffsets | Search::Unreachable => None,
         }
     }
 
+    pub(super) fn inconsistent_orders(&self, goal: &Proposition) -> Option<ProofNode> {
+        let absurd = self
+            .order_contradiction
+            .get_or_init(|| {
+                let Search::Cycle(cycle) = self.order_search(Query::Contradiction) else {
+                    return None;
+                };
+                self.order_cycle(&cycle).map(Box::new)
+            })
+            .as_deref()?;
+        Some(ex_falso(absurd.clone(), goal))
+    }
+
     /// Bellman-Ford layers retain the strongest difference at each subject.
-    /// With unshifted terms only weak/strict reachability matters, so each
+    /// An unshifted endpoint query only needs weak/strict reachability, so each
     /// subject enters at most two frontiers. Encountering a shifted premise
     /// reopens the same search with exact distances.
-    fn order_search(&self, goal: &Edge, ordinary: bool) -> Search {
-        let start = goal.left.subject.id;
-        let required = goal.required();
+    fn order_search(&self, query: Query<'_>) -> Search {
+        let ordinary = matches!(query, Query::Unshifted(_));
         let one = BigInt::from_u64(1);
         let mut best = self.bounds.like(None::<BigInt>);
-        let Some(start_bound) = best.get_mut(start) else {
-            return Search::Unreachable;
+        let mut frontier = BTreeMap::new();
+        let mut start_at = |id| {
+            if let Some(distance) = best.get_mut(id)
+                && distance.is_none()
+            {
+                *distance = Some(BigInt::zero());
+                frontier.insert(
+                    id,
+                    Label {
+                        distance: BigInt::zero(),
+                        parent: None,
+                    },
+                );
+            }
         };
-        *start_bound = Some(BigInt::zero());
-        let mut reached = 1;
+        let required = match query {
+            Query::Unshifted(edge) | Query::Exact(edge) => {
+                start_at(edge.left.subject.id);
+                Some((edge.right.subject.id, edge.required()))
+            }
+            Query::Contradiction => {
+                // Every positive cycle contains a positive edge. Its source
+                // is a sufficient start in that component; the initial zero
+                // labels are search bookkeeping and never become premises.
+                for id in self
+                    .facts
+                    .iter()
+                    .filter_map(|fact| Edge::of(fact.proposition())?.positive_start())
+                {
+                    start_at(id);
+                }
+                None
+            }
+        };
+        let mut reached = frontier.len();
         let mut steps = Vec::new();
-        let mut frontier = BTreeMap::from([(
-            start,
-            Label {
-                distance: BigInt::zero(),
-                parent: None,
-            },
-        )]);
         let mut depth = 0;
         while !frontier.is_empty() {
             let mut next = BTreeMap::new();
@@ -116,7 +167,10 @@ impl Prover<'_> {
                             from: at,
                             parent: label.parent,
                         });
-                        if id == goal.right.subject.id && distance >= required {
+                        if required
+                            .as_ref()
+                            .is_some_and(|(target, minimum)| id == *target && distance >= *minimum)
+                        {
                             return Search::Path(path(&steps, index));
                         }
                         // Every node on this walk has already been reached.

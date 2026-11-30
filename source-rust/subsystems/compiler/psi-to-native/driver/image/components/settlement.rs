@@ -7,12 +7,13 @@ use provider_stack_contribution::{
     SameStackContributionAdmissionReceiptId, SameStackProviderPlanCommitment,
 };
 use std::sync::Arc;
-use verified_optimization_input::AdmittedNativeComponentCall;
+use target_bound_proposal::AdmittedNativeComponentCall;
 use wire::digest_encoder::DomainDigestEncoder;
 
 #[derive(Debug)]
 pub(crate) struct ComponentCall<'input> {
     pub product: Arc<native_artifact::NativeComponentProduct>,
+    pub exclusion_receipt: Arc<native_behavior_exclusions::BehaviorExclusionReceipt>,
     call: AdmittedNativeComponentCall<'input>,
     plan: &'input build_providers::plans::ProviderPlan,
     same_stack: provider_stack_contribution::AdmittedSameStackContribution,
@@ -22,6 +23,7 @@ pub(crate) struct ComponentCall<'input> {
 impl<'input> ComponentCall<'input> {
     pub(super) fn join(
         product: Arc<native_artifact::NativeComponentProduct>,
+        exclusion_receipt: Arc<native_behavior_exclusions::BehaviorExclusionReceipt>,
         call: AdmittedNativeComponentCall<'input>,
         plan: &'input build_providers::plans::ProviderPlan,
         identities: &terminal_psi::TerminalIdentityTable,
@@ -94,11 +96,22 @@ impl<'input> ComponentCall<'input> {
         product.validate_same_stack(&same_stack).map_err(invalid)?;
         Ok(Self {
             product,
+            exclusion_receipt,
             call,
             plan,
             same_stack,
             commitment,
         })
+    }
+
+    pub(crate) fn verified_exclusion(
+        &self,
+    ) -> native_behavior_exclusions::VerifiedComponentBoundaryExclusion<'_> {
+        native_behavior_exclusions::VerifiedComponentBoundaryExclusion {
+            boundary: self.call.selection().receiving_boundary(),
+            supplier_module: self.product.artifact().semantic_module(),
+            receipt: &self.exclusion_receipt,
+        }
     }
 
     pub(crate) fn settlement(&self) -> NativeProviderSettlement<'_> {

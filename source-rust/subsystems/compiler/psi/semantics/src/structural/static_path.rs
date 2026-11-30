@@ -225,7 +225,7 @@ pub fn visit_canonical_inline_carriers<'a>(
     Some(())
 }
 
-fn canonical_projection_type<'a>(
+pub(crate) fn canonical_projection_type<'a>(
     types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
@@ -268,13 +268,12 @@ fn canonical_projection_type_with_lookup<'a>(
                 if case_fields.is_some() {
                     return None;
                 }
-                let (StructuralTypeShape::Sum { cases }
-                | StructuralTypeShape::Mixed { cases, .. }) = shape
+                let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
+                    shape
                 else {
                     return None;
                 };
-                case_fields =
-                    Some(&exactly_one(cases.iter(), |case| case.id == *identity)?.fields);
+                case_fields = Some(&exactly_one(cases.iter(), |case| case.id == *identity)?.fields);
                 if let Some(storage) = storage.as_mut() {
                     storage.push(StructuralPathSegment::Case(*identity));
                 }

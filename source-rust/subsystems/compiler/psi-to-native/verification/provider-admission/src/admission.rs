@@ -111,7 +111,7 @@ impl AdmittedNativeProviders<'_> {
     }
 
     pub fn take_native_callbacks(&mut self) -> crate::AdmittedNativeCallbackCohort {
-        let psi = self.native_callbacks.psi;
+        let psi = self.native_callbacks.psi();
         std::mem::replace(
             &mut self.native_callbacks,
             crate::AdmittedNativeCallbackCohort::empty(psi),
@@ -185,6 +185,14 @@ pub fn admit_native_providers<'request>(
     let compiler_builtins = compiler_builtins::reached_builtins(input, artifact, request)?;
     let (native_settlements, native_mechanisms) =
         crate::native_binding_settlements::settle(input, request, &compiler_builtins)?;
+    let (fixed_settlements, fixed_mechanisms) = match request.engine {
+        crate::ExecutionEngine::Native => crate::fixed_activations::settle(
+            input,
+            request.profile,
+            request.terminal_authority_policy,
+        )?,
+        crate::ExecutionEngine::Psi => (Vec::new(), Vec::new()),
+    };
     let graph = AuthorityGraph::new(
         input,
         analyses.as_ref(),
@@ -261,8 +269,31 @@ pub fn admit_native_providers<'request>(
             ))]);
         }
     }
+    settlements.extend(fixed_settlements);
+    mechanisms.extend(fixed_mechanisms);
     settlements.extend(lifecycle_settlements);
     mechanisms.extend(lifecycle_mechanisms);
+    if request.engine == crate::ExecutionEngine::Psi {
+        use native_intrinsics::CompilerIntrinsicExecutionIdentity;
+        // The interpreter implements these declarations itself. Include the
+        // mechanism in the same authority review as the selected worker body.
+        for boundary in &input.plan().boundary_machines {
+            if let Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(operation)) =
+                boundary.declaration.as_ref().map(|row| row.execution)
+            {
+                if artifact.semantic_module().boundary_machine(boundary.id) != Some(boundary) {
+                    return Err(vec![Diagnostic::error(
+                        "interpreted worker operation differs from the canonical declaration",
+                    )]);
+                }
+                let execution = CompilerIntrinsicExecutionIdentity::FixedActivation(operation);
+                mechanisms.push(AdmittedTerminalMechanism {
+                    boundary: boundary.id,
+                    mechanism: execution.into(),
+                });
+            }
+        }
+    }
     let (run_settlements, run_mechanisms) =
         access_lifecycles::settle_empty_releases(input, request.terminal_authority_policy)?;
     settlements.extend(run_settlements);
@@ -349,12 +380,13 @@ pub fn admit_native_providers<'request>(
         native_calling,
         installed_interrupts,
         settlements,
-        native_callbacks: crate::AdmittedNativeCallbackCohort {
-            psi: input.plan().psi,
-            callbacks: callback_entries::admit_entries(input, request, &entry_custody)
+        native_callbacks: crate::AdmittedNativeCallbackCohort::issue(
+            provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+            input.plan().psi,
+            callback_entries::admit_entries(input, request, &entry_custody)
                 .map_err(|reason| realization_error("callback entry admission", reason))?
                 .into(),
-        },
+        ),
         executions,
         terminal_authority_policy_identity: terminal_authority_closure_review.physical_policy(),
         terminal_authority_permission_policy_identity: request
@@ -433,7 +465,7 @@ fn require_reached_providers(
         .filter_map(|boundary| {
             let declaration = plan.boundary_machine(*boundary)?;
             if declaration.declaration.as_ref().is_some_and(|row| {
-                row.execution == terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                matches!(row.execution, terminal_psi::CheckedBoundaryExecution::EmptyRunRelease | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_))
             }) {
                 return None;
             }

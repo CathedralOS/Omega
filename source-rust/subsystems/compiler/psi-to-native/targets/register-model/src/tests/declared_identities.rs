@@ -239,6 +239,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         materialize_i64: instruction_key(1),
         materialize_boolean: instruction_key(732),
         copy_i64: instruction_key(5),
+        extend_integer_word: instruction_key(848),
         float32_to_bits: None,
         float64_to_bits: None,
         bits_to_float32: None,
@@ -417,6 +418,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
             row.ieee_float_conversion_control = Some(instruction_key(788));
         }),
         identity_with(&|row| row.add_i64 = instruction_key(16)),
+        identity_with(&|row| row.extend_integer_word = keys.copy_i64),
         identity_with(&|row| row.add_i64_immediate = instruction_key(17)),
         identity_with(&|row| row.subtract_i64 = instruction_key(18)),
         identity_with(&|row| row.multiply_i64 = instruction_key(47)),

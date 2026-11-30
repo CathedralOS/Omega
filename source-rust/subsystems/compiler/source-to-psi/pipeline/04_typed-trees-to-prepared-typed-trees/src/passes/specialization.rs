@@ -87,6 +87,7 @@ mod propositions;
 mod provider_methods;
 mod quotients;
 mod reflected_fields;
+mod type_expressions;
 
 #[cfg(test)]
 fn prepare(program: &mut TypedTrees) -> Result<(), Vec<Diagnostic>> {
@@ -134,6 +135,9 @@ pub(crate) fn prepare_selected(
     // first, so the rows generated for it are visited in turn below.
     quotients::close(program, &mut generated_propositions);
     let mut captures = crate::source_state::NamedConformanceCaptureIndex::new(program);
+    for (holder, site) in type_expressions::call_sites(program) {
+        prepare_site(program, holder, site, &mut generated, &mut captures, true)?;
+    }
     // A generated machine is appended to the machines and read in its turn.
     let mut selected_methods = provider_methods::SelectedMethods::new(program, &selected_providers);
     let mut position = 0;
@@ -169,39 +173,14 @@ pub(crate) fn prepare_selected(
         }
         sites.extend(call_sites(program, position));
         for site in sites {
-            let served = named_conformances::serve(program, holder, site, &mut captures)
-                .and_then(|handled| {
-                    if handled {
-                        Ok(())
-                    } else {
-                        serve(program, site, &mut generated)
-                    }
-                })
-                .and_then(|()| {
-                    let Some(call) = site.call(program) else {
-                        return Ok(());
-                    };
-                    let dispatch = match call {
-                        StaticArgumentCall::Expression(_, call) => {
-                            call.static_requirement_dispatch.clone()
-                        }
-                        StaticArgumentCall::Statement(call) => {
-                            call.static_requirement_dispatch.clone()
-                        }
-                    };
-                    let Some(dispatch) = dispatch else {
-                        return Ok(());
-                    };
-                    let application = call.application();
-                    let original = call.registration_operation(program);
-                    program
-                        .prepare_selected_requirement_application(application, &dispatch, original)
-                        .map_err(unserved)
-                });
-            if let Err(stop) = served {
-                let span = site.source_span(program);
-                report_static_request(program, holder, stop, span, conditional)?;
-            }
+            prepare_site(
+                program,
+                holder,
+                site,
+                &mut generated,
+                &mut captures,
+                conditional,
+            )?;
         }
         if conditional {
             let machines = program.machines();
@@ -215,6 +194,46 @@ pub(crate) fn prepare_selected(
     data_applications::prepare_from(program, first_type)
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
     Ok(roots)
+}
+
+fn prepare_site(
+    program: &mut TypedTrees,
+    holder: SymbolHandle,
+    site: Site,
+    generated: &mut GeneratedMachines,
+    captures: &mut crate::source_state::NamedConformanceCaptureIndex,
+    conditional: bool,
+) -> Result<(), Vec<Diagnostic>> {
+    let served = named_conformances::serve(program, holder, site, captures)
+        .and_then(|handled| {
+            if handled {
+                Ok(())
+            } else {
+                serve(program, site, generated)
+            }
+        })
+        .and_then(|()| {
+            let Some(call) = site.call(program) else {
+                return Ok(());
+            };
+            let dispatch = match call {
+                StaticArgumentCall::Expression(_, call) => call.static_requirement_dispatch.clone(),
+                StaticArgumentCall::Statement(call) => call.static_requirement_dispatch.clone(),
+            };
+            let Some(dispatch) = dispatch else {
+                return Ok(());
+            };
+            let application = call.application();
+            let original = call.registration_operation(program);
+            program
+                .prepare_selected_requirement_application(application, &dispatch, original)
+                .map_err(unserved)
+        });
+    if let Err(stop) = served {
+        let span = site.source_span(program);
+        report_static_request(program, holder, stop, span, conditional)?;
+    }
+    Ok(())
 }
 
 /// A rejected reflection branch is diagnosed when lowering demands that branch.
@@ -498,7 +517,7 @@ fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
             }
         }
         // A clause names the closed application of a machine generic over
-        // types it is about, as a body does
+        // types or scalar constants, as a body does
         // (`ensures |proof|::Identity::<Nat>(count::<u64>(nil), zero)`). A
         // clause applying a machine generic over machines keeps naming the
         // template, which the mathematical signature reads as one term.
@@ -520,8 +539,8 @@ fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
     sites
 }
 
-/// The calls under `root`, a clause, that apply a machine generic over
-/// types only.
+/// Prepare computational type and scalar arguments. An abstract operation
+/// supplied by a machine or evidence binder stays in the mathematical signature.
 fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: &mut Vec<Site>) {
     program.subtree_for_each(root, SubtreeEdges::default(), |handle, node| {
         if let ExpressionNode::Call(call) = node
@@ -530,9 +549,19 @@ fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: &mut Vec<Si
         {
             let parameters = program.machine_type_parameters(machine);
             if !parameters.is_empty()
-                && parameters
-                    .iter()
-                    .all(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+                && parameters.iter().all(|parameter| match parameter.kind {
+                    TypeParameterKind::Type => true,
+                    TypeParameterKind::Const { type_reference } => matches!(
+                        program
+                            .type_reference_table
+                            .primitive_type(type_reference, &program.symbols),
+                        Some(
+                            crate::source_state::types::PrimitiveType::Bool
+                                | crate::source_state::types::PrimitiveType::Integer(_)
+                        )
+                    ),
+                    _ => false,
+                })
             {
                 sites.push(Site::Expression(handle));
             }
@@ -558,7 +587,20 @@ fn serve(program: &mut TypedTrees, site: Site, generated: &mut GeneratedMachines
     let Some(applied) = site.applied(program) else {
         return Ok(());
     };
-    if !applied.application.is_valid() || applied.selected_otherwise {
+    if applied.selected_otherwise {
+        return Ok(());
+    }
+    if !applied.application.is_valid() {
+        if let Some(contract) = program.retained_static_machine_contract(applied.target) {
+            let parameters = program.state_signature_type_parameters(contract.signature());
+            if !parameters.is_empty() {
+                return Err(Stop::Rejected(format!(
+                    "call to `{}` requires {} static argument(s) and received 0",
+                    program.symbols.name(applied.target),
+                    parameters.len(),
+                )));
+            }
+        }
         return Ok(());
     }
     if program
@@ -608,6 +650,21 @@ fn serve(program: &mut TypedTrees, site: Site, generated: &mut GeneratedMachines
     }
     if program.trait_machine_signature(applied.target).is_some() {
         return apply_requirement(program, site, &applied, &arguments);
+    }
+    if let Some(contract) = program.retained_static_machine_contract(applied.target) {
+        let declaration = contract.signature().symbol;
+        let parameters = program
+            .state_signature_type_parameters(contract.signature())
+            .to_vec();
+        if !parameters.is_empty() || !arguments.is_empty() {
+            return bind_callable_parameter(
+                program,
+                &applied,
+                declaration,
+                &parameters,
+                &arguments,
+            );
+        }
     }
     if arguments.is_empty() {
         if let Some((callee, _)) = entered_machine(program, applied.target)
@@ -673,7 +730,23 @@ fn serve(program: &mut TypedTrees, site: Site, generated: &mut GeneratedMachines
         return Ok(());
     }
     if parameters.len() != arguments.len() {
+        let old_len = arguments.len();
         arguments = remaining_arguments(program, callee, &arguments)?;
+        let dropped = old_len.saturating_sub(arguments.len());
+        if dropped > 0 {
+            let entry = program
+                .expression_table
+                .static_machine_application_mut(applied.application);
+            let shifted = entry
+                .forwarded_machine_binders
+                .iter()
+                .filter_map(|&(pos, sym)| {
+                    pos.checked_sub(u32::try_from(dropped).ok()?)
+                        .map(|new_pos| (new_pos, sym))
+                })
+                .collect::<Vec<_>>();
+            entry.forwarded_machine_binders = shifted.into_boxed_slice();
+        }
         program
             .expression_table
             .set_static_machine_application_arguments(applied.application, &arguments);
@@ -1197,6 +1270,60 @@ fn bound_arguments(
 /// is. Its arguments are bound to the requirement's parameters, so the
 /// requirement's contract can be read at them, and the call is served as an
 /// application when a generated machine points it at a realizing machine.
+/// Bind a call through a generic callable parameter (`V::<u32>(a)`) to the
+/// parameter's own signature binders so the generic check form reads the
+/// exact applied signature and rejects arity or bound mismatches up front.
+fn bind_callable_parameter(
+    program: &mut TypedTrees,
+    applied: &Applied,
+    declaration: SymbolHandle,
+    parameters: &[crate::source_state::data::TypeParameter],
+    arguments: &[StaticMachineArgument],
+) -> Served<()> {
+    if parameters.len() != arguments.len() {
+        return Err(Stop::Rejected(format!(
+            "call to `{}` requires {} static argument(s) and received {}",
+            program.symbols.name(applied.target),
+            parameters.len(),
+            arguments.len(),
+        )));
+    }
+    if parameters.is_empty() {
+        return Ok(());
+    }
+    if !parameters.iter().all(|parameter| {
+        matches!(
+            parameter.kind,
+            TypeParameterKind::Type
+                | TypeParameterKind::Const { .. }
+                | TypeParameterKind::Value { .. }
+                | TypeParameterKind::Machine { .. }
+        )
+    }) {
+        return Ok(());
+    }
+    let supplying_owner = program
+        .expression_table
+        .static_machine_application(applied.application)
+        .lexical_owner;
+    let mut operands = Vec::with_capacity(parameters.len());
+    for (parameter, argument) in parameters.iter().zip(arguments) {
+        operands.push(Operand::read_after(
+            program,
+            parameter,
+            argument,
+            supplying_owner,
+            &operands,
+        )?);
+    }
+    program
+        .expression_table
+        .static_machine_application_mut(applied.application)
+        .binding_declaration = declaration;
+    bind(program, applied.application, &operands)?;
+    Ok(())
+}
+
 /// A requirement with any other kind of parameter is left as typing wrote
 /// it.
 fn bind_requirement(
@@ -1281,10 +1408,18 @@ fn apply_requirement(
         .static_machine_application(applied.application)
         .lexical_owner;
     let environment = if reference.is_valid() {
+        let (owner, _) = program
+            .trait_machine_signature(applied.target)
+            .ok_or(unserved("applied requirement lost its declaration"))?;
+        let receiver = program
+            .applied_requirement_scope(lexical_owner, reference)
+            .ok_or(unserved("requirement call lost its applied trait scope"))?;
         Some(
-            program
-                .applied_requirement_scope(lexical_owner, reference)
-                .ok_or(unserved("requirement call lost its applied trait scope"))?
+            receiver
+                .declaring_scope(program, owner.symbol)
+                .ok_or(unserved(
+                    "requirement call has no unique declaring trait application",
+                ))?
                 .environment(),
         )
     } else if let Some(receiver) = receiver
@@ -1534,7 +1669,8 @@ fn copied_parts(
             .sealed_callable(symbol)
             .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header());
     let plain = ((machine.body_is_present
-        && machine.supply_mode == source_declarations::MachineSupplyMode::CheckedBody) || sealed_header)
+        && machine.supply_mode == source_declarations::MachineSupplyMode::CheckedBody)
+        || sealed_header)
         && machine.owned_data.is_empty()
         && machine.satisfies.is_empty()
         && program.signature_invokes.span(machine.invokes).is_some()
@@ -1548,10 +1684,12 @@ fn copied_parts(
         && plan.checked_summary == source_declarations::TerminationGuarantee::NoGuarantee
         && program.authored_service_reach_rows_for(symbol).all(|row| {
             !row.installation_bound
-                && row
-                    .targets
-                    .iter()
-                    .all(|target| target.service.symbol(program).is_some_and(|symbol| program.symbols.symbols().nodes().is_valid(symbol)))
+                && row.targets.iter().all(|target| {
+                    target
+                        .service
+                        .symbol(program)
+                        .is_some_and(|symbol| program.symbols.symbols().nodes().is_valid(symbol))
+                })
         })
         && !program
             .proof_output_calls
@@ -1620,10 +1758,7 @@ fn copied_parts(
         let statement = program.statement_table.statement(handle);
         let copied = match statement {
             StatementNode::Assembly(_) | StatementNode::AssemblyFact(_) => false,
-            StatementNode::Call(call) => {
-                call.installed_interrupt_operation.is_none()
-                    && call.reflected_field_origin.is_none()
-            }
+            StatementNode::Call(call) => call.reflected_field_origin.is_none(),
             StatementNode::LocalData(local) => local.reflected_query_origin.is_none(),
             StatementNode::Assignment(_)
             | StatementNode::Expression(_)
@@ -1659,13 +1794,13 @@ fn copied_parts(
         program.subtree_for_each(root, SubtreeEdges::default(), |_handle, node| {
             copied &= match node {
                 ExpressionNode::Call(call) => {
-                    // The shared expression copier retains a layout query's
-                    // operand and view; callable application substitutes their
-                    // types with every other copied expression.
+                    // The shared expression copier retains layout queries and
+                    // installed interrupt requests; specialization substitutes
+                    // their static operands and clears prepared registrations
+                    // so the copied machine prepares its own closed registrar.
                     call.native_code_layout.is_none()
                         && call.quotient_operation.is_none()
                         && call.private_layout_operation.is_none()
-                        && call.installed_interrupt_operation.is_none()
                 }
                 ExpressionNode::Cast(cast) => cast_indices_can_be_copied(program, cast),
                 _ => true,
@@ -1699,7 +1834,7 @@ fn cast_indices_can_be_copied(
     else {
         return false;
     };
-    let implicit = usize::from(domain::has_generic_carrier(program, definition));
+    let implicit = usize::from(domain::has_carrier_parameter(program, definition));
     let Some(carrier) = retained.get(..implicit) else {
         return false;
     };
@@ -1806,6 +1941,15 @@ fn copy_declarations(
     program: &mut TypedTrees,
     template_symbol: SymbolHandle,
     operands: &[Operand],
+) -> Served<CopiedDeclarations> {
+    copy_declarations_with_region_binders(program, template_symbol, operands, None)
+}
+
+fn copy_declarations_with_region_binders(
+    program: &mut TypedTrees,
+    template_symbol: SymbolHandle,
+    operands: &[Operand],
+    region_supplier: Option<SymbolHandle>,
 ) -> Served<CopiedDeclarations> {
     let parts = template(program, template_symbol)?;
     let mut bound_parameters = operands
@@ -1937,11 +2081,21 @@ fn copy_declarations(
     let state_symbol = copied_symbol(&renamed, parts[0].1.symbol)?;
     let symbols = renamed.rebinding();
     let mut substitutions = Vec::with_capacity(operands.len());
+    let mut lifetimes = parts[0].0.lifetime_parameters.clone();
     for operand in operands {
         let reference = match &operand.value {
-            StaticMachineBindingValue::Type(actual) | StaticMachineBindingValue::Const(actual) => {
-                *actual
-            }
+            StaticMachineBindingValue::Type(actual) => match region_supplier {
+                Some(supplier) => program
+                    .generalize_static_type_regions(
+                        *actual,
+                        supplier,
+                        machine_symbol,
+                        &mut lifetimes,
+                    )
+                    .map_err(unserved)?,
+                None => *actual,
+            },
+            StaticMachineBindingValue::Const(actual) => *actual,
             StaticMachineBindingValue::Machine(selection)
                 if selection.application.is_some() || selection.evidence_projection.is_some() =>
             {
@@ -1975,6 +2129,7 @@ fn copy_declarations(
         machine.symbol = copied_symbol(&renamed, source.symbol)?;
         if source.symbol == template_symbol {
             machine.name = Identifier::generated(root_name.clone());
+            machine.lifetime_parameters = lifetimes.clone();
         }
         machine.is_public = false;
         copy_progress(program, source, &mut machine, symbols)?;
@@ -2032,6 +2187,13 @@ fn copy_declarations(
     }
     let record_receivers =
         copied_record_receivers(program, copied.iter().map(|(_, _, body)| body), operands);
+    // Forward the complete operand while the call still names its binder. Applying
+    // a machine as a type keeps its declaration, while a call also needs the
+    // selected entry and the source occurrence that authorized it.
+    for (machine, _, body) in &copied {
+        select_requirements(program, body, &selections);
+        substitute_arguments(program, body, machine.symbol, operands, &substitutions)?;
+    }
     let entries = copied
         .iter_mut()
         .zip(&parts)
@@ -2043,9 +2205,7 @@ fn copy_declarations(
     substitute_widths(program, type_start, operands)?;
     substitute_values(program, expression_start, operands)?;
     settle_const_expressions(program, type_start, operands)?;
-    for (mut machine, state, body) in copied {
-        select_requirements(program, &body, &selections);
-        substitute_arguments(program, &body, machine.symbol, operands)?;
+    for (mut machine, state, _) in copied {
         program.push_machine_state(&mut machine, state);
         program.push_machine(machine);
     }
@@ -2109,7 +2269,12 @@ fn generate(
             None,
         )?;
     }
-    let copied = copy_declarations(program, template_symbol, operands)?;
+    let supplier = program
+        .expression_table
+        .static_machine_application(application)
+        .lexical_owner;
+    let copied =
+        copy_declarations_with_region_binders(program, template_symbol, operands, Some(supplier))?;
     // Each nested declaration is specialized by the actual enclosing
     // application's bindings, not by an invented call or runtime capture.
     for (source, state) in &copied.originals {
@@ -2262,18 +2427,9 @@ fn substitute_widths(
                     program.symbols.name(operand.parameter),
                 )));
             };
-            let atom = symbols::BuiltinTypeAtom::Integer(carrier);
-            program.symbols.install_integer_types([carrier]);
-            let symbol = program
-                .symbols
-                .builtin_atom_symbol(atom)
-                .ok_or(Stop::Defect("an installed integer carrier has no symbol"))?;
             let replacement = program
-                .type_reference_table
-                .insert(TypeReferenceNode::Named {
-                    symbol,
-                    name: Identifier::generated(carrier.to_string()),
-                });
+                .fixed_integer_reference(carrier)
+                .map_err(Stop::Defect)?;
             program
                 .type_reference_table
                 .substitute_from(occurrence, replacement)
@@ -2350,7 +2506,7 @@ fn settle_const_expressions(
         }
     }
     for (handle, value) in candidates {
-        crate::constant_arguments::settle_const_argument(
+        typed_trees::constant_arguments::settle_const_argument(
             program,
             handle,
             ExpressionNode::Integer(value),
@@ -2613,37 +2769,78 @@ fn substitute_record_receivers(
 /// and whoever reads the selection takes the value of each parameter from
 /// this machine's application (`MachineSpecialization::binding_application`,
 /// read by `crate::source_state::product_operand::capture_static_environment`).
+fn replace_static_arguments(
+    program: &mut TypedTrees,
+    arguments: &mut [StaticMachineArgument],
+    operands: &[Operand],
+    substitutions: &[(SymbolHandle, TypeReferenceHandle)],
+) -> Served<()> {
+    for argument in arguments {
+        argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
+        if let Some(operand) = operands
+            .iter()
+            .find(|operand| operand.parameter == argument.symbol)
+        {
+            *argument = operand.argument.clone();
+            if matches!(operand.value, StaticMachineBindingValue::Type(_))
+                && let Some((_, applied)) = substitutions
+                    .iter()
+                    .find(|(binder, _)| *binder == operand.parameter)
+            {
+                argument.type_reference = *applied;
+            }
+            continue;
+        }
+        if argument.type_reference.is_valid()
+            && let TypeReferenceNode::ConstExpression(expression) = *program
+                .type_reference_table
+                .type_reference(argument.type_reference)
+            && let Some(literal) = substituted_const_int(program, expression, operands)?
+        {
+            argument.type_reference = TypeReferenceHandle::invalid();
+            argument.const_literal = Some(literal);
+            argument.symbol = SymbolHandle::invalid();
+            argument.path = Box::default();
+            argument.type_reference = program
+                .static_operand_type_reference(argument)
+                .map_err(Stop::Defect)?;
+            continue;
+        }
+        if let Some(application) = &mut argument.application {
+            replace_static_arguments(program, &mut application.arguments, operands, substitutions)?;
+            if application.member.is_valid() {
+                let mut member = program
+                    .expression_table
+                    .static_member(application.member)
+                    .ok_or(Stop::Defect(
+                        "qualified static member has no owning expression record",
+                    ))?
+                    .clone();
+                replace_static_arguments(
+                    program,
+                    std::slice::from_mut(&mut member),
+                    operands,
+                    substitutions,
+                )?;
+                *program
+                    .expression_table
+                    .static_member_mut(application.member)
+                    .ok_or(Stop::Defect(
+                        "qualified static member lost its owning expression record",
+                    ))? = member;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn substitute_arguments(
     program: &mut TypedTrees,
     body: &CopiedCallableBody,
     holder: SymbolHandle,
     operands: &[Operand],
+    substitutions: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> Served<()> {
-    let replace = |program: &mut TypedTrees, arguments: &mut [StaticMachineArgument]| {
-        for argument in arguments {
-            argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
-            if let Some(operand) = operands
-                .iter()
-                .find(|operand| operand.parameter == argument.symbol)
-            {
-                *argument = operand.argument.clone();
-            } else if argument.type_reference.is_valid()
-                && let TypeReferenceNode::ConstExpression(expression) = *program
-                    .type_reference_table
-                    .type_reference(argument.type_reference)
-                && let Some(literal) = substituted_const_int(program, expression, operands)?
-            {
-                argument.type_reference = TypeReferenceHandle::invalid();
-                argument.const_literal = Some(literal);
-                argument.symbol = SymbolHandle::invalid();
-                argument.path = Box::default();
-                argument.type_reference = program
-                    .static_operand_type_reference(argument)
-                    .map_err(Stop::Defect)?;
-            }
-        }
-        Served::Ok(())
-    };
     let mut callables = operands
         .iter()
         .filter_map(|operand| match &operand.value {
@@ -2670,17 +2867,76 @@ fn substitute_arguments(
         let target = program
             .closed_requirement_application(target)
             .map_or(target, |closed| closed.template);
-        replace(program, &mut arguments)?;
+        replace_static_arguments(program, &mut arguments, operands, substitutions)?;
+        let mut interrupt = match site {
+            Site::Expression(handle) => match program.expression_table.expression(handle) {
+                ExpressionNode::Call(call) => call.installed_interrupt_operation.clone(),
+                _ => None,
+            },
+            Site::Statement(handle) => match program.statement_table.statement(handle) {
+                StatementNode::Call(call) => call.installed_interrupt_operation.clone(),
+                _ => None,
+            },
+        };
+        if let Some(request) = &mut interrupt {
+            request.prepared = None;
+            replace_static_arguments(
+                program,
+                std::slice::from_mut(&mut request.registrar),
+                operands,
+                substitutions,
+            )?;
+            replace_static_arguments(
+                program,
+                std::slice::from_mut(&mut request.timer_slot),
+                operands,
+                substitutions,
+            )?;
+        }
+        if let Site::Expression(handle) = site
+            && let ExpressionNode::Call(call) = program.expression_table.expression(handle)
+            && call.callback_result_relation.is_valid()
+        {
+            if let Some(selected) = selected_callable(call.callback_result_relation) {
+                let declaration = program
+                    .unique_machine_by_entry_state_symbol(selected)
+                    .map_or(selected, |(machine, _)| machine.symbol);
+                if let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle)
+                {
+                    call.callback_result_relation = declaration;
+                    call.target_symbol = declaration;
+                }
+            }
+            return Ok(());
+        }
         let call = site
             .static_fields_mut(program)
             .ok_or(Stop::Defect("a copied call lost its source occurrence"))?;
         *call.arguments = arguments;
         *call.target = target;
-        if let Some(selected) = selected_callable(target) {
+        let rebound = selected_callable(target);
+        if let Some(selected) = rebound {
             *call.parameter = target;
             *call.target = selected;
         }
-        applications.push(call.application);
+        applications.push((call.application, rebound.map(|selected| (target, selected))));
+        if let Some(request) = interrupt {
+            match site {
+                Site::Expression(handle) => {
+                    if let ExpressionNode::Call(call) =
+                        program.expression_table.expression_mut(handle)
+                    {
+                        call.installed_interrupt_operation = Some(request);
+                    }
+                }
+                Site::Statement(handle) => {
+                    if let StatementNode::Call(call) = program.statement_table.statement_mut(handle)
+                    {
+                        call.installed_interrupt_operation = Some(request);
+                    }
+                }
+            }
+        }
         Ok(())
     };
     let calls = program
@@ -2718,7 +2974,7 @@ fn substitute_arguments(
             _ => {}
         }
     }
-    for application in applications {
+    for (application, rebound) in applications {
         if !application.is_valid() {
             continue;
         }
@@ -2726,15 +2982,31 @@ fn substitute_arguments(
             .expression_table
             .static_machine_application_arguments_mut(application)
             .to_vec();
-        replace(program, &mut arguments)?;
+        let forwarded = arguments
+            .iter()
+            .enumerate()
+            .filter_map(|(position, argument)| {
+                let operand = operands
+                    .iter()
+                    .find(|operand| operand.parameter == argument.symbol)?;
+                matches!(operand.value, StaticMachineBindingValue::Machine(_))
+                    .then_some((u32::try_from(position).ok()?, operand.parameter))
+            })
+            .collect::<Vec<_>>();
+        replace_static_arguments(program, &mut arguments, operands, substitutions)?;
         let table = &mut program.expression_table;
         table
             .static_machine_application_arguments_mut(application)
             .swap_with_slice(&mut arguments);
         table.set_static_machine_application_bindings(application, &[]);
-        table
-            .static_machine_application_mut(application)
-            .lexical_owner = holder;
+        let entry = table.static_machine_application_mut(application);
+        if let Some((old_target, new_target)) = rebound
+            && entry.registration_operation == old_target
+        {
+            entry.registration_operation = new_target;
+        }
+        entry.lexical_owner = holder;
+        entry.forwarded_machine_binders = forwarded.into_boxed_slice();
     }
     Ok(())
 }

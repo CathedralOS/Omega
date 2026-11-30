@@ -92,6 +92,7 @@ pub enum LocalReturnBacking {
 
 pub struct DescriptorAnalysis<'a> {
     pub(super) replay: Replay<'a>,
+    nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
     /// Site replay and type information of the module that owns these rows.
     package_sites: Option<(
         &'a terminal_psi::TerminalModule,
@@ -114,6 +115,10 @@ pub struct DescriptorSourceObservation {
 }
 
 impl<'a> DescriptorAnalysis<'a> {
+    pub(crate) fn nominal_calls(&self) -> &[terminal_psi::generic_calls::NominalCallType] {
+        self.nominal_calls
+    }
+
     pub(crate) fn source_rows(&self) -> crate::module_analyses::DescriptorRowView<'a> {
         self.replay.machines
     }
@@ -229,6 +234,7 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Self {
         Self {
             replay: Replay::new(types, machines),
+            nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
@@ -256,6 +262,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 machines,
                 slot_kind,
             ),
+            nominal_calls: analyses.nominal_calls,
             package_sites,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
@@ -344,6 +351,7 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Self {
         Self {
             replay: Replay::with_slot_kind(types, machines, DescriptorSlotKind::References),
+            nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
@@ -356,10 +364,47 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Self {
         Self {
             replay: Replay::with_slot_kind(types, machines, DescriptorSlotKind::BorrowedStorage),
+            nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_borrowed_storage_slots_precomputed(
+        types: &'a [StructuralTypeDeclaration],
+        type_index: &'a crate::descriptor_lifetimes::locations::StructuralTypeIndex<'a>,
+        machines: &'a [DescriptorMachine],
+        precomputed: &'a [Option<Option<std::sync::Arc<super::engine::Summary>>>],
+    ) -> Self {
+        let mut replay = Replay::with_type_index(
+            types,
+            type_index,
+            machines.into(),
+            DescriptorSlotKind::BorrowedStorage,
+        );
+        replay.precomputed = Some(precomputed);
+        Self {
+            replay,
+            nominal_calls: &[],
+            package_sites: None,
+            storage_queries: StorageQueries::default(),
+            flows: Vec::new(),
+        }
+    }
+
+    pub(crate) fn prepare_write_frame_only(
+        &mut self,
+        identity: MachineId,
+    ) -> Result<(), &'static str> {
+        self.replay.prepare_write_frame(identity)
+    }
+
+    pub(crate) fn summary_for(
+        &self,
+        identity: MachineId,
+    ) -> Option<Option<std::sync::Arc<super::engine::Summary>>> {
+        self.replay.summaries.get(&identity).cloned()
     }
     /// Package certificates replayed on the same immutable module as these rows.
     pub fn checked_package_sites(
@@ -442,6 +487,7 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Self {
         Self {
             replay: Replay::with_slot_kind(types, machines, DescriptorSlotKind::AccessOrigins),
+            nominal_calls: &[],
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
@@ -923,6 +969,16 @@ impl<'a> DescriptorAnalysis<'a> {
             .and_then(|accesses| accesses.as_ref().as_deref()))
     }
 
+    /// The permission checker proved these abstract calls cannot reach
+    /// its governed storage. Keep that local proof out of shared caller summaries.
+    pub(crate) fn accesses_outside_isolated_calls(
+        &mut self,
+        identity: MachineId,
+        sites: &[(DescriptorPosition, terminal_psi::InvocationOwner)],
+    ) -> Result<Option<Vec<(DescriptorPosition, usize)>>, &'static str> {
+        self.replay.infer_access_frame(identity, sites)
+    }
+
     pub fn storage_access(
         &self,
         identity: MachineId,
@@ -977,19 +1033,64 @@ impl<'a> DescriptorAnalysis<'a> {
             .map(|origin| self.replay.flatten(machine, origin))
             .collect()
     }
+    /// Read the length of a view sourced from a fixed byte array. Only the
+    /// original machine can resolve live endpoint IDs in its captured window.
+    pub fn fixed_byte_view_extent(
+        &self,
+        identity: MachineId,
+        origin: &DescriptorSourceOrigin,
+    ) -> Option<u64> {
+        let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument { source, projection }) =
+            origin
+        else {
+            return None;
+        };
+        let machine = self.replay.machine(identity)?;
+        let root_type = *machine.place_types.get(source)?;
+        machine
+            .export_input_projection(projection)
+            .fixed_byte_view_extent(self.replay.types, root_type)
+    }
+
     pub fn symbolic_source_origins(
         &mut self,
         identity: MachineId,
         position: DescriptorPosition,
         location: &DescriptorLocation,
     ) -> Option<Vec<DescriptorSourceOrigin>> {
+        self.symbolic_read_at(identity, position, |replay, machine, state| {
+            replay.read(machine, state, location)
+        })
+    }
+
+    /// A byte view can be selected from a field or an indexed collection of
+    /// views. Read the selected value before the operation changes the program.
+    pub(crate) fn symbolic_contents_origins(
+        &mut self,
+        identity: MachineId,
+        position: DescriptorPosition,
+        query: &DescriptorContentsQuery,
+    ) -> Option<Vec<DescriptorSourceOrigin>> {
+        if let Some(location) = query.exact_location() {
+            return self.symbolic_source_origins(identity, position, &location);
+        }
+        self.symbolic_read_at(identity, position, |replay, machine, state| {
+            replay.read_contents(machine, state, query)
+        })
+    }
+
+    fn symbolic_read_at(
+        &mut self,
+        identity: MachineId,
+        position: DescriptorPosition,
+        read: impl FnOnce(&Replay<'_>, &DescriptorMachine, &State) -> super::engine::Value,
+    ) -> Option<Vec<DescriptorSourceOrigin>> {
         self.replay.prepare_states(identity)?;
         let machine = self.replay.machine(identity)?;
         let states = &self.replay.snapshots.get(&identity)?.ready()?.before;
         self.replay.symbolic(
             machine,
-            self.replay
-                .read(machine, states.get(&position)?, location)?,
+            read(&self.replay, machine, states.get(&position)?)?,
         )
     }
 
@@ -1309,7 +1410,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 carrier_type: *carrier_type,
                 projection: projection.clone(),
             },
-            DescriptorSourceOrigin::Provider(_) => self
+            DescriptorSourceOrigin::OwnerBacking(_) | DescriptorSourceOrigin::Provider(_) => self
                 .replay
                 .exported(callee, &Replay::source_origin(origin)?)?,
             DescriptorSourceOrigin::Backing(DescriptorCallOrigin::AccessFormation {
@@ -1569,18 +1670,17 @@ impl<'a> DescriptorAnalysis<'a> {
         applied.result.slots().cloned()
     }
 
-    pub(crate) fn call_result_contents(
+    pub(crate) fn call_summary(
         &self,
         identity: MachineId,
         at: DescriptorPosition,
         operation: semantic_vocabulary::OperationId,
-    ) -> Option<Vec<DescriptorResultSlot>> {
+    ) -> Option<std::sync::Arc<super::engine::Summary>> {
         let machine = self.replay.machine(identity)?;
         let call = crate::exactly_one::exactly_one(machine.calls_at(at).iter(), |call| {
             call.owner == DescriptorInvocationOwner::Operation(operation)
         })?;
-        let summary = self.replay.cached_invocation_summary(call)?;
-        Some(summary.result.contents().to_vec())
+        self.replay.cached_invocation_summary(call)
     }
 
     /// A helper can update referenced storage while leaving its descriptor
@@ -2433,6 +2533,12 @@ impl<'a> DescriptorAnalysis<'a> {
                     continue;
                 }
                 let source = match origin {
+                    DescriptorStoredOrigin::OwnerBacking(query) => {
+                        // The hidden owner keeps the loan alive. The actual
+                        // spatial origin comes from its checked preparation.
+                        pending.push((&query.owner, false));
+                        continue;
+                    }
                     DescriptorStoredOrigin::Invocation { .. }
                     | DescriptorStoredOrigin::Literal { .. }
                     | DescriptorStoredOrigin::Empty

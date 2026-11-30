@@ -11,7 +11,7 @@ pub type PlannedFunctionBody = physical_recipes::frame_protocol::PlannedFunction
 
 pub struct PreparedFunctionBody {
     program: PlannedFunctionBody,
-    facts: physical_program::BodyPublication<physical_program::EmissionFacts>,
+    facts: physical_program::EmissionFacts,
     installations: std::sync::Arc<installation_admission::PlannedInstallationResources>,
 }
 
@@ -20,7 +20,7 @@ impl PreparedFunctionBody {
         &self.program
     }
     pub fn facts(&self) -> &physical_program::EmissionFacts {
-        &self.facts.facts
+        &self.facts
     }
     pub fn installations(
         &self,
@@ -31,16 +31,37 @@ impl PreparedFunctionBody {
         self,
     ) -> (
         PlannedFunctionBody,
-        physical_program::BodyPublication<physical_program::EmissionFacts>,
+        physical_program::EmissionFacts,
         std::sync::Arc<installation_admission::PlannedInstallationResources>,
     ) {
         (self.program, self.facts, self.installations)
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BodyPreparationError {
+    Frame(frame_planning::PhysicalFrameError),
+    Imports(&'static str),
+}
+
+/// Plan the frame layout, private references, import recipes and emission facts
+/// for one issued machine body before cross-body handler measurement.
+///
+/// ```compile_fail,E0308
+/// fn bypass(bare: post_allocation_machine::PostAllocationMachineProgram) {
+///     let _ = entry_planning::imports::plan_function_body(bare);
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// fn bypass_parts(parts: machine_body::MachineBodyParts) {
+///     let _ = entry_planning::imports::plan_function_body(parts);
+/// }
+/// ```
 pub fn plan_function_body(
-    body: frame_planning::FramedNativeBody,
-) -> Result<PreparedFunctionBody, &'static str> {
+    machine: machine_body::MachineBody,
+) -> Result<PreparedFunctionBody, BodyPreparationError> {
+    let body = frame_planning::plan_function_frame(machine).map_err(BodyPreparationError::Frame)?;
     let (frame, facts) = body.into_frame_parts();
     use selected_instructions::{SelectedImageAddressReference, SelectedInstructionKind};
 
@@ -81,7 +102,9 @@ pub fn plan_function_body(
         .iter()
         .any(|identity| !identity.is_valid() || identity.caller() != frame.instructions.psi)
     {
-        return Err("private function reference escaped its exact physical program namespace");
+        return Err(BodyPreparationError::Imports(
+            "private function reference escaped its exact physical program namespace",
+        ));
     }
     let windows_internet = plan_windows_internet_companion(&import_locators);
     let imports = plan_import_program(
@@ -89,14 +112,14 @@ pub fn plan_function_body(
         import_locators
             .into_iter()
             .map(|locator| locator.to_owned()),
-    )?;
-    let (semantic, installations) =
-        std::sync::Arc::unwrap_or_clone(facts).into_framed_body_facts(&private_references)?;
-    let physical = frame_planning::physical_facts::for_emission(
-        &frame,
-        &installations,
-        &semantic.facts.program,
-    )?;
+    )
+    .map_err(BodyPreparationError::Imports)?;
+    let (semantic, installations) = std::sync::Arc::unwrap_or_clone(facts)
+        .into_framed_body_facts(&private_references)
+        .map_err(BodyPreparationError::Imports)?;
+    let physical =
+        frame_planning::physical_facts::for_emission(&frame, &installations, &semantic.program)
+            .map_err(BodyPreparationError::Imports)?;
     Ok(PreparedFunctionBody {
         program: PlannedFunctionBody {
             frame,
@@ -104,8 +127,7 @@ pub fn plan_function_body(
             imports,
             windows_internet,
         },
-        facts: semantic
-            .map_facts(|semantic| physical_program::EmissionFacts { semantic, physical }),
+        facts: physical_program::EmissionFacts { semantic, physical },
         installations,
     })
 }

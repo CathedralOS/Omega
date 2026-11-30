@@ -7,24 +7,24 @@ use target::NormalizedImportLocator;
 use psi_scalar_applications::AdmittedScalarApplications;
 use terminal_psi::TerminalPsiIdentity;
 
-pub use verified_optimization_input::runtime_provisions::TerminalRuntimeHostProvision;
+pub use published_runtime_input::runtime_provisions::TerminalRuntimeHostProvision;
 pub type TerminalRuntimeHostProvisions<A = Arc<image_emission::NativeForeignAdapterImage>> =
-    verified_optimization_input::runtime_provisions::TerminalRuntimeHostProvisions<A>;
+    published_runtime_input::runtime_provisions::TerminalRuntimeHostProvisions<A>;
 pub type TerminalCallableRuntimeProvisions<A = Arc<image_emission::NativeForeignAdapterImage>> =
-    verified_optimization_input::runtime_provisions::TerminalCallableRuntimeProvisions<A>;
+    published_runtime_input::runtime_provisions::TerminalCallableRuntimeProvisions<A>;
 
 /// A retained Psi program with the runtime admitted for its selected entry.
 #[derive(Debug)]
 pub struct AdmittedRuntimeProgram {
-    terminal: verified_optimization_input::RetainedTerminalArtifact,
+    terminal: target_bound_proposal::RetainedTerminalArtifact,
     runtime: TerminalRuntimeProvisions,
 }
 
 impl AdmittedRuntimeProgram {
     pub fn finish(
-        terminal: verified_optimization_input::RetainedTerminalArtifact,
-        plan: verified_optimization_input::runtime_provisions::NativeRuntimePlan<
-            object_file::ForeignAdapterObject,
+        terminal: target_bound_proposal::RetainedTerminalArtifact,
+        plan: published_runtime_input::runtime_provisions::NativeRuntimePlan<
+            published_object::ForeignAdapterObject,
         >,
         components: Vec<Arc<crate::NativeComponentProduct>>,
     ) -> Result<Self, &'static str> {
@@ -43,7 +43,7 @@ impl AdmittedRuntimeProgram {
     pub fn into_parts(
         self,
     ) -> (
-        verified_optimization_input::RetainedTerminalArtifact,
+        target_bound_proposal::RetainedTerminalArtifact,
         TerminalRuntimeProvisions,
     ) {
         (self.terminal, self.runtime)
@@ -52,7 +52,7 @@ impl AdmittedRuntimeProgram {
 
 #[derive(Debug, Clone)]
 pub struct TerminalRuntimeProvisions<A = Arc<image_emission::NativeForeignAdapterImage>> {
-    plan: verified_optimization_input::runtime_provisions::NativeRuntimePlan<A>,
+    plan: published_runtime_input::runtime_provisions::NativeRuntimePlan<A>,
     components: Vec<Arc<crate::NativeComponentProduct>>,
     execution: std::sync::OnceLock<published_runtime_input::RuntimeExecutionProvisions>,
     component_publications: Vec<crate::NativeComponentPublicationReceipt>,
@@ -127,7 +127,7 @@ impl<A> TerminalRuntimeProvisions<A> {
     }
 
     pub fn from_plan(
-        plan: verified_optimization_input::runtime_provisions::NativeRuntimePlan<A>,
+        plan: published_runtime_input::runtime_provisions::NativeRuntimePlan<A>,
     ) -> Self {
         Self {
             plan,
@@ -337,7 +337,7 @@ impl TerminalRuntimeProvisions {
 }
 
 pub fn emit_runtime_adapter(
-    adapter: object_file::ForeignAdapterObject,
+    adapter: published_object::ForeignAdapterObject,
 ) -> Result<Arc<image_emission::NativeForeignAdapterImage>, String> {
     image_emission::emit_native_foreign_adapter(adapter)
         .map(Arc::new)

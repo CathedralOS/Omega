@@ -17,6 +17,18 @@ pub(crate) fn retain_entry(
     if constant.evaluated_value.is_some() || constant.pending_target_observation {
         return Ok(());
     }
+    if let Some((_, value)) = program
+        .named_record_constant_value(&constant)
+        .map_err(|reason| {
+            Diagnostic::error(reason).with_source_span(constant.initializer_source_span)
+        })?
+    {
+        let declared = program.tables.const_declarations.get_mut(declaration);
+        declared.evaluated_value =
+            Some(numeric_literals::EvaluatedConstant::Encoded(value.encoding));
+        declared.materialized_initializer = declared.authored_initializer;
+        return Ok(());
+    }
     if !program
         .expression_table
         .expression_is_valid(constant.materialized_initializer)
@@ -83,14 +95,21 @@ pub(crate) fn infer_unannotated_types_in_cohort(
     program: &mut TypedTrees,
     cohort: &crate::lowerer::TypingCohort<'_>,
     require_complete: bool,
+    owners: Option<&mut crate::expressions::operand_owners::CohortOperandOwners>,
 ) -> Result<(), Diagnostic> {
-    let handles = program
+    let pending = program
         .roots
         .const_declarations
         .handles()
         .skip(cohort.const_declarations)
+        .filter(|handle| {
+            let constant = program.tables.const_declarations.get(*handle);
+            !program
+                .type_reference_table
+                .contains_type_reference(constant.declared_type)
+        })
         .collect::<Vec<_>>();
-    for handle in handles {
+    for &handle in &pending {
         let constant = program.tables.const_declarations.get(handle);
         if program
             .type_reference_table
@@ -109,6 +128,27 @@ pub(crate) fn infer_unannotated_types_in_cohort(
                 program.symbols.display_path(symbol, "::"),
             ))
             .with_source_span(span));
+        }
+    }
+    if let Some(owners) = owners {
+        for handle in pending {
+            let constant = program.tables.const_declarations.get(handle);
+            let inferred = constant.declared_type;
+            if !program
+                .type_reference_table
+                .contains_type_reference(inferred)
+            {
+                continue;
+            }
+            owners.propagate_type_under(program, constant.symbol, inferred);
+            if program.tables.machines.is_valid(constant.evaluation_entry) {
+                let entry_symbol = program
+                    .tables
+                    .machines
+                    .get(constant.evaluation_entry)
+                    .symbol;
+                owners.propagate_type_under(program, entry_symbol, inferred);
+            }
         }
     }
     Ok(())

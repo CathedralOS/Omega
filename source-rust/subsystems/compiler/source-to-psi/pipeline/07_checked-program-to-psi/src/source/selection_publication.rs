@@ -1092,9 +1092,9 @@ impl<'source> Questions<'source> {
                 }
             }
             let folded_calls = &correspondence.folded_calls;
-            let start = folded_calls.partition_point(|(emitted, ..)| *emitted < machine.id);
+            let start = folded_calls.partition_point(|call| call.machine < machine.id);
             let calls = &folded_calls[start..];
-            let count = calls.partition_point(|(emitted, ..)| *emitted == machine.id);
+            let count = calls.partition_point(|call| call.machine == machine.id);
             if count == 0 {
                 continue;
             }
@@ -1104,7 +1104,8 @@ impl<'source> Questions<'source> {
                 .flat_map(|block| block.terminator.successor_edges())
                 .collect::<Vec<_>>();
             successors.sort_unstable_by_key(|(edge, _)| *edge);
-            for &(_, edge, owner, node) in &calls[..count] {
+            for call in &calls[..count] {
+                let (edge, owner, node) = (call.site, call.owner, call.source);
                 let Ok(position) = successors.binary_search_by_key(&edge, |(edge, _)| *edge) else {
                     continue;
                 };
@@ -2385,6 +2386,54 @@ machine entry() -> u64 crashes none {
 }
 "#;
         accepted_source(TEXT, &[])
+    }
+
+    #[test]
+    fn an_applied_record_keeps_its_value_for_both_binder_spellings() {
+        let program = accepted_source_with_publication(
+            r#"
+trait Arithmetic<T> { machine id(x: T) -> T; }
+trait Advanced<U>: Arithmetic<U> {}
+Selected satisfies Advanced<u8> { machine id(x: u8) -> u8 { x } }
+machine via<C satisfies Advanced<u8>>(x: u8) -> u8 { C::id(x) }
+machine typed<const R: Advanced<u8>>(x: u8) -> u8 { R::id(x) }
+machine entry() -> u8 { typed::<Selected>(via::<Selected>(7u8)) }
+"#,
+            &[],
+            terminal_codec::TerminalPublication::Portable,
+        );
+        let artifact = program
+            .prepare_publication(None)
+            .unwrap()
+            .publish(&mut Default::default())
+            .unwrap()
+            .into_portable_publication()
+            .unwrap();
+        let recovered =
+            terminal_codec::CanonicalTerminalArtifact::from_bytes(&artifact.to_bytes()).unwrap();
+        let record_arguments = recovered
+            .view()
+            .module()
+            .machines
+            .iter()
+            .filter_map(|machine| {
+                let application = machine.closed_reach_application.as_ref()?;
+                let [terminal_psi::ClosedReachParameter::Const { argument }] =
+                    application.telescope.as_slice()
+                else {
+                    return None;
+                };
+                Some(argument)
+            })
+            .collect::<Vec<_>>();
+        let [legacy, typed] = record_arguments.as_slice() else {
+            panic!("expected the two closed record arguments");
+        };
+        assert_eq!(legacy, typed);
+        assert!(matches!(
+            typed.decode_encoding(),
+            Some(application_identity::const_value::DecodedCanonicalConstValue::Record { .. })
+        ));
     }
 
     fn accepted_source(text: &str, metadata_names: &[&str]) -> AcceptedTerminalSource {

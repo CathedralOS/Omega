@@ -127,7 +127,7 @@ machine build(builder: @mutable BuildPlan) {
 
     let (success, output) = build(
         product,
-        &configuration.replace("Checks<WriteFixture>", "Checks<ScanFixture>"),
+        &configuration.replace("Checks<|app|::WriteFixture>", "Checks<|app|::ScanFixture>"),
     );
     assert!(!success, "{output}");
     assert!(

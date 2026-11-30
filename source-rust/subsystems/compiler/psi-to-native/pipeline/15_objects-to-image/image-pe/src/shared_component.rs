@@ -7,7 +7,7 @@ and rejection.
 
 use diagnostics::Diagnostic;
 use image::{FinalImage, FinalImageSection, FinalImageSymbolHandle};
-use object_file::SymbolKind;
+use native_object::SymbolKind;
 
 use crate::bytes::{write_u16_at, write_u32_at};
 use crate::constants::TEXT_RVA;
@@ -223,7 +223,7 @@ mod tests {
     use super::{PeComponentExport, emit_pe_shared_component};
     use arena::Handle;
     use image::{FinalImage, FinalImageSection, FinalImageSymbol};
-    use object_file::SymbolKind;
+    use native_object::SymbolKind;
 
     #[test]
     fn emitted_component_names_its_export() {

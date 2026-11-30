@@ -1,0 +1,18 @@
+use {omega}/language/core/foundation.omg as proof;
+public data Option<T> { case None; case Some(value: T); }
+let map<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(f: A -> B, x: Option<A>): Option<B> =
+    match x {
+        Option::None -> Option::None,
+        Option::Some { value } -> Option::Some { value: f(value) }
+    };
+let identity<u: |proof|::Level, A: |proof|::Type<u>>(a: A): A = a;
+let map_id_apply_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: Option<A>): |proof|::Type<u> =
+    |proof|::Identity::<Option<A>>(map::<A, A>(identity::<A>(), x), x);
+public machine map_id_apply<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: Option<A>)
+ensures map_id_apply_statement::<A>(x)
+{
+    transition x {
+        Option::None -> {},
+        Option::Some { value } -> {}
+    }
+}

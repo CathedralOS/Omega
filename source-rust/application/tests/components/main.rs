@@ -3,6 +3,7 @@ mod components;
 #[path = "../support/project.rs"]
 mod project;
 
+mod deferred_readiness;
 mod independent_atomic_store;
 mod independent_compared_inputs;
 mod independent_component;

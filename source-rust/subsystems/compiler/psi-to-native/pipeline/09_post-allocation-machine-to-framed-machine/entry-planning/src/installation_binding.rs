@@ -132,7 +132,7 @@ impl RetainedHandlerMeasurements {
 }
 
 pub use physical_program::BoundBodyContracts;
-pub type BoundBodyPublication = physical_program::BodyPublication<Arc<BoundBodyContracts>>;
+pub type BoundBodyPublication = Arc<BoundBodyContracts>;
 
 pub type BoundFunctionBody = bound_framed_machine::BoundFunctionBody<
     frame_planning::FrameRecipeOrigin,
@@ -148,17 +148,36 @@ pub fn bind_function_body(
 ) -> Result<BoundFunctionBody, &'static str> {
     let (program, facts, resources) = body.into_parts();
     let installations = Arc::new(bind_frame(&program.frame, resources, handlers, root)?);
-    let publication = facts.map_facts(|facts| {
-        Arc::new(BoundBodyContracts {
-            facts,
-            installations: Arc::clone(&installations),
-        })
+    let mut fixed_activations: Vec<
+        bound_framed_machine::entries::BoundFixedActivationCall<crate::PhysicalRecipeOrigin>,
+    > = Vec::new();
+    for call in program
+        .frame
+        .instructions
+        .functions
+        .iter()
+        .flat_map(|function| &function.normalized_foreign_calls)
+    {
+        let binding = &call.call.binding;
+        if binding.fixed_activation().is_some()
+            && !fixed_activations
+                .iter()
+                .any(|planned| &planned.parts().call().binding == binding)
+        {
+            fixed_activations.push(crate::fixed_activation::plan_call(
+                &program.frame,
+                installations.for_entry_planning(),
+                binding,
+            )?);
+        }
+    }
+    let publication = Arc::new(BoundBodyContracts {
+        facts,
+        installations: Arc::clone(&installations),
     });
-    let subject = publication
-        .facts
-        .encoding_subject(program.frame.frame.shared_plan())?;
-    let retain_original = publication.original_for_audit().is_some();
-    let check_branches = publication.facts.needs_installed_branch_checks();
+    let subject = publication.encoding_subject(program.frame.frame.shared_plan())?;
+    let retain_original = publication.facts.semantic.retains_stage_inputs();
+    let check_branches = publication.needs_installed_branch_checks();
     let requirements = machine_code::layout::BoundEncodingRequirements::new(
         subject,
         publication,
@@ -169,6 +188,7 @@ pub fn bind_function_body(
         installation_binding_issuer::BINDER,
         program,
         installations,
+        fixed_activations,
         requirements,
     ))
 }

@@ -174,7 +174,7 @@ mod tests {
 
 pub(crate) mod relocations {
     use image::{FinalImage, FinalImageSection};
-    use object_file::RelocationKind;
+    use native_object::RelocationKind;
 
     const REL_BASED_DIR64: u16 = 10;
     const REL_BASED_ABSOLUTE: u16 = 0;
@@ -239,7 +239,7 @@ pub(crate) mod relocations {
         use super::build_base_relocations;
         use arena::Handle;
         use image::{FinalImage, FinalImageRelocation, FinalImageSection};
-        use object_file::RelocationKind;
+        use native_object::RelocationKind;
 
         #[test]
         fn data_absolute_relocation_uses_data_rva() {

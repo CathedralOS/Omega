@@ -54,7 +54,12 @@ pub(super) fn prepare_callable_physical(
         target: optimized_target,
         observation,
     } = prepared;
-    let architecture = optimized_target.execution_plan().plan().target.architecture;
+    let architecture = optimized_target
+        .plan
+        .execution_plan()
+        .plan()
+        .target
+        .architecture;
     let body = compile_body::prepare_physical_body(
         optimized_target,
         execution,

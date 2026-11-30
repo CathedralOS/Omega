@@ -121,20 +121,41 @@ pub struct DemandedRequirement {
     pub realization: Option<MachineId>,
 }
 
+/// One checked Omega machine that realizes a canonical float operation on this target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DemandedNumericMachine {
+    pub boundary: BoundaryMachineId,
+    pub requirement: symbols::SymbolHandle,
+    pub machine: symbols::SymbolHandle,
+    pub realization: Option<MachineId>,
+}
+
 /// The demand of one accepted module on one target, or with no deployment
 /// selected: a targetless check has a demand only when it reaches nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedTargetSupply {
     target: Option<String>,
     requirements: Vec<DemandedRequirement>,
+    numeric_machines: Vec<DemandedNumericMachine>,
+}
+
+/// A product must also realize explicit Build obligations and native primitives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SupplyPurpose {
+    Product,
+    CompilerInvocation,
 }
 
 pub struct TargetSupplyRequest<'a> {
+    pub purpose: SupplyPurpose,
     pub source: &'a crate::source_state::TypedTrees,
     /// The accepted module and the requirements it declares
     /// (`AcceptedTerminalSource::{module, boundary_requirements_declared}`).
     pub module: &'a TerminalModule,
     pub declared: &'a [ReachedBoundaryRequirement],
+    /// Source declarations for all boundary rows, including direct numeric
+    /// primitives realized by checked Omega machines.
+    pub boundary_symbols: Option<&'a arena::IdTable<BoundaryMachineId, symbols::SymbolHandle>>,
     /// The machines of the module the Product enters: the walk's roots.
     pub roots: &'a [MachineId],
     /// The machine the module holds for each requirement of each chosen
@@ -193,9 +214,11 @@ impl PreparedTargetSupply {
         matches_application: impl Fn(BoundaryMachineId, MachineId, &str) -> bool,
     ) -> Result<Self, Vec<Diagnostic>> {
         let TargetSupplyRequest {
+            purpose,
             source,
             module,
             declared,
+            boundary_symbols,
             roots,
             judged,
             build,
@@ -205,8 +228,10 @@ impl PreparedTargetSupply {
             numeric_support,
         } = request;
         let scope = target.unwrap_or("<unscoped>");
-        let mut refusals = unplanned_demands(module)
+        let mut refusals = (purpose == SupplyPurpose::Product)
+            .then(|| unplanned_demands(module))
             .into_iter()
+            .flatten()
             .map(|demand| refuse(scope, demand))
             .collect::<Vec<_>>();
         // Sealed direct primitives retain their own boundary declarations,
@@ -225,13 +250,17 @@ impl PreparedTargetSupply {
             ));
         }
         let defect = |reason: String| vec![refuse(scope, &format!("a call graph ({reason})"))];
-        let selected_requirements = explicit_build_requirements(declared, build, target);
+        let selected_requirements = match purpose {
+            SupplyPurpose::Product => explicit_build_requirements(declared, build, target),
+            SupplyPurpose::CompilerInvocation => Vec::new(),
+        };
         let mut roots = roots.to_vec();
         // Every boundary the walk has met, demanded or refused, so each is
         // decided once; `resolved` holds the ones the walk continues through.
         let mut met = Vec::<BoundaryMachineId>::new();
         let mut resolved = Vec::<(BoundaryMachineId, MachineId)>::new();
         let mut requirements = Vec::<DemandedRequirement>::new();
+        let mut numeric_machines = Vec::<DemandedNumericMachine>::new();
         // The module does not change while the walk runs, so its machine
         // catalog and callable values are built once in these analyses; each
         // round only applies the boundaries it resolved to the shared values.
@@ -262,12 +291,63 @@ impl PreparedTargetSupply {
                 if let Some(declaration) = module.boundary_machine(boundary)
                     && is_direct_compiler_primitive(declaration)
                 {
-                    if declaration.numeric_intrinsic.is_some()
+                    if purpose == SupplyPurpose::Product
+                        && declaration.numeric_intrinsic.is_some()
                         && let Some(target) = target
-                        && let Err(diagnostics) =
-                            require_numeric_support(module, declaration, target, numeric_support)
                     {
-                        refusals.extend(diagnostics);
+                        match require_numeric_support(module, declaration, target, numeric_support)
+                        {
+                            Ok(language_core::float_operations::NumericOperationSupport::CatalogIntrinsic) => {}
+                            Ok(language_core::float_operations::NumericOperationSupport::CheckedMachine(expected)) => {
+                                match locate_checked_float_machine(source, expected) {
+                                    Ok(machine_symbol) => {
+                                        let Some(requirement_symbol) = boundary_symbols
+                                            .and_then(|table| table.get(boundary).copied())
+                                        else {
+                                            refusals.push(refuse(
+                                                target,
+                                                "a checked float operation without its source declaration",
+                                            ));
+                                            continue;
+                                        };
+                                        let realization = judged
+                                            .iter()
+                                            .find(|row| {
+                                                row.provider == machine_symbol
+                                                    && row.requirement == requirement_symbol
+                                                    && matches_application(
+                                                        boundary,
+                                                        row.machine,
+                                                        expected.machine,
+                                                    )
+                                            })
+                                            .map(|row| row.machine);
+                                        if let Some(machine) = realization {
+                                            resolved.push((boundary, machine));
+                                        }
+                                        numeric_machines.push(DemandedNumericMachine {
+                                            boundary,
+                                            requirement: requirement_symbol,
+                                            machine: machine_symbol,
+                                            realization,
+                                        });
+                                    }
+                                    Err(reason) => {
+                                        let operation = module
+                                            .identities
+                                            .text(declaration.identity)
+                                            .unwrap_or("<unnamed>");
+                                        refusals.push(Diagnostic::error(format!(
+                                            "canonical float operation `{operation}` on target `{target}`: {reason}"
+                                        )));
+                                    }
+                                }
+                            }
+                            Ok(language_core::float_operations::NumericOperationSupport::Unsupported(_)) => {
+                                unreachable!("require_numeric_support rejects unsupported operations")
+                            }
+                            Err(diagnostics) => refusals.extend(diagnostics),
+                        }
                     }
                     continue;
                 }
@@ -370,14 +450,20 @@ impl PreparedTargetSupply {
         }
         // The module's declaration order, whatever order the walk met them in.
         requirements.sort_by_key(|requirement| requirement.reached.boundary);
+        numeric_machines.sort_by_key(|row| row.boundary);
         Ok(Self {
             target: target.map(str::to_owned),
             requirements,
+            numeric_machines,
         })
     }
 
     pub fn requirements(&self) -> &[DemandedRequirement] {
         &self.requirements
+    }
+
+    pub fn numeric_machines(&self) -> &[DemandedNumericMachine] {
+        &self.numeric_machines
     }
 }
 
@@ -561,7 +647,14 @@ fn unplanned_demands(module: &TerminalModule) -> Vec<&'static str> {
             "a callback",
         ),
         (
-            !module.execution.task_activation_demands.is_empty(),
+            module
+                .execution
+                .task_activation_demands
+                .iter()
+                .any(|demand| match demand.origin {
+                    terminal_psi::TerminalActivationOrigin::TaskRuntime(_) => true,
+                    terminal_psi::TerminalActivationOrigin::Caller(_) => false,
+                }),
             "a task activation",
         ),
     ]
@@ -618,7 +711,9 @@ fn require_numeric_support(
     boundary: &terminal_psi::BoundaryMachineDeclaration,
     target: &str,
     support: Option<&language_core::float_operations::NumericTargetCapabilities>,
-) -> Result<(), Vec<Diagnostic>> {
+) -> Result<language_core::float_operations::NumericOperationSupport, Vec<Diagnostic>> {
+    use language_core::float_operations::NumericOperationSupport;
+
     let fail = |reason: &str| vec![Diagnostic::error(reason)];
     if boundary.numeric_intrinsic.is_none() {
         return Err(fail("numeric primitive lost its semantic meaning"));
@@ -634,9 +729,42 @@ fn require_numeric_support(
     let support = support
         .support_for(requirement)
         .ok_or_else(|| fail("numeric primitive has no canonical target realization entry"))?;
-    support.map_err(|constraint| vec![Diagnostic::error(format!(
-        "canonical float operation `{requirement}` has no realization on target `{target}`: {constraint}"
-    ))])
+    match support {
+        NumericOperationSupport::Unsupported(constraint) => Err(vec![Diagnostic::error(format!(
+            "canonical float operation `{requirement}` has no realization on target `{target}`: {constraint}"
+        ))]),
+        supported => Ok(supported),
+    }
+}
+
+fn locate_checked_float_machine(
+    source: &crate::source_state::TypedTrees,
+    expected: language_core::float_operations::CheckedFloatMachine,
+) -> Result<symbols::SymbolHandle, &'static str> {
+    let expected_digest = expected
+        .file
+        .core_revision_digest()
+        .ok_or("checked float machine file has no canonical core revision digest")?;
+    let mut matches = source.machines().iter().filter(|machine| {
+        if !machine.body_is_present
+            || source.symbols.display_path(machine.symbol, "::") != expected.machine
+        {
+            return false;
+        }
+        let Some(span) = source.symbols.symbol_provenance_source_span(machine.symbol) else {
+            return false;
+        };
+        let Some(file) = source.symbols.source_file(span) else {
+            return false;
+        };
+        file.origin.is_toolchain()
+            && source_admission::source_identity::toolchain_source_identity_digest(file)
+                .is_ok_and(|digest| digest == *expected_digest)
+    });
+    match (matches.next(), matches.next()) {
+        (Some(machine), None) => Ok(machine.symbol),
+        _ => Err("checked float realization machine is missing or ambiguous in bundled core"),
+    }
 }
 
 #[cfg(test)]

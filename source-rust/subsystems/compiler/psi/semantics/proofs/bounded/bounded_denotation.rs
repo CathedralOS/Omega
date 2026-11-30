@@ -2707,6 +2707,9 @@ impl Denotation {
 
     fn positive_order(&mut self, lo: u128, hi: u128) -> Result<TermHandle, BoundedDenotationError> {
         debug_assert!(lo < hi);
+        if lo == 0 {
+            return self.zero_less_than_positive(hi);
+        }
         let (lh, hh) = (
             self.binary_term(false, lo / 2)?,
             self.binary_term(false, hi / 2)?,
@@ -2741,11 +2744,51 @@ impl Denotation {
             }
             ev
         };
-        if lo != 0 {
-            return Ok(ev);
+        Ok(ev)
+    }
+
+    /// Proves `0 < hi` for `hi > 0` by stepping directly through `hi`'s bits
+    /// without emitting `Double(0)` or `IdElim` rewrites at every bit.
+    fn zero_less_than_positive(&mut self, hi: u128) -> Result<TermHandle, BoundedDenotationError> {
+        debug_assert!(hi > 0);
+        let zero_decl = self.numeral_zero()?;
+        let zero = self.constant(zero_decl);
+        let one = self.binary_integer(false, 1)?;
+        let one_term = self.constant(one);
+        let zero_lt_one = {
+            let ev = self.law(CoreLaw::EvenBeforeOdd, &[zero])?;
+            self.rewrite_zero_prefix(NumeralCtor::Double, CoreLaw::DoubleZero, true, one_term, ev)?
+        };
+        let bits = u128::BITS - hi.leading_zeros();
+        let mut prefix = one;
+        let mut positive = zero_lt_one;
+        for shift in (0..bits - 1).rev() {
+            let bit = (hi >> shift) & 1 != 0;
+            let previous = self.constant(prefix);
+            let even = self.numeral_prefix(NumeralCtor::Double, prefix)?;
+            let doubled = self.constant(even);
+            let one_lt_even = self.law(CoreLaw::OddBeforeNextEven, &[zero, previous, positive])?;
+            positive = self.ord_trans(
+                true,
+                true,
+                zero,
+                one_term,
+                doubled,
+                zero_lt_one,
+                one_lt_even,
+            )?;
+            if bit {
+                let odd = self.numeral_prefix(NumeralCtor::Odd, prefix)?;
+                let next = self.constant(odd);
+                let even_lt_odd = self.law(CoreLaw::EvenBeforeOdd, &[previous])?;
+                positive =
+                    self.ord_trans(true, true, zero, doubled, next, positive, even_lt_odd)?;
+                prefix = odd;
+            } else {
+                prefix = even;
+            }
         }
-        let ht = self.binary_term(false, hi)?;
-        self.rewrite_zero_prefix(NumeralCtor::Double, CoreLaw::DoubleZero, true, ht, ev)
+        Ok(positive)
     }
 
     fn literal_order(
@@ -7230,12 +7273,17 @@ impl<'p> PartialNode<'p> {
         Some(c)
     }
 
-    fn finish(self, e: &mut Elaboration<'_>) -> Result<TermHandle, BoundedDenotationError> {
+    fn finish(
+        self,
+        e: &mut Elaboration<'_>,
+        subjects: &[u32],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         let mut ops = ChildEvidence {
             values: self.evidence.into_iter(),
             premises: self.premises,
         };
-        let term = e.finish_regular(self.proof, &mut ops)?;
+        let term = e.finish_regular(self.proof, &mut ops, subjects, budget)?;
         ops.finish();
         Ok(term)
     }
@@ -7377,8 +7425,17 @@ impl<'a> Elaboration<'a> {
     }
 
     fn node(&mut self, proof: &ProofNode) -> Result<TermHandle, BoundedDenotationError> {
+        self.theorem_node(proof, &[], &mut Budget::default())
+    }
+
+    fn theorem_node(
+        &mut self,
+        proof: &ProofNode,
+        subjects: &[u32],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         let root = Scope::current(self);
-        let res = self.drive(proof);
+        let res = self.drive(proof, subjects, budget);
         if res.is_ok() {
             root.assert_current(self);
         } else {
@@ -7387,7 +7444,12 @@ impl<'a> Elaboration<'a> {
         res
     }
 
-    fn drive(&mut self, proof: &ProofNode) -> Result<TermHandle, BoundedDenotationError> {
+    fn drive(
+        &mut self,
+        proof: &ProofNode,
+        subjects: &[u32],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         enum W<'p> {
             Node(&'p ProofNode),
             Case(Case<'p>),
@@ -7433,7 +7495,7 @@ impl<'a> Elaboration<'a> {
                                 cur = W::Node(c);
                                 continue 'drive;
                             }
-                            node.finish(self)?
+                            node.finish(self, subjects, budget)?
                         }
                     }
                 }
@@ -7458,7 +7520,7 @@ impl<'a> Elaboration<'a> {
                             cur = W::Node(c);
                             continue 'drive;
                         }
-                        val = node.finish(self)?;
+                        val = node.finish(self, subjects, budget)?;
                     }
                     Some(P::Imp(p, body, dom, sc)) => {
                         sc.close_hypothesis(self);
@@ -7580,10 +7642,25 @@ impl<'a> Elaboration<'a> {
         &mut self,
         proof: &ProofNode,
         ops: &mut ChildEvidence<'_>,
+        subjects: &[u32],
+        budget: &mut Budget,
     ) -> Result<TermHandle, BoundedDenotationError> {
         match &proof.rule {
             ProofRule::StructuralCaseExhaustion => {
-                let term = self.denotation.data_case_exhaustion(&proof.conclusion)?;
+                let term = if crate::proof::boolean_case_exhaustion(&proof.conclusion) {
+                    let goal = self.denotation.denote(&proof.conclusion)?;
+                    let truth = self.denotation.denote(&Proposition::Truth)?;
+                    let witness = self
+                        .denotation
+                        .refl(self.denotation.two, self.denotation.two_zero);
+                    self.denotation
+                        .oriented_evidence(truth, goal, witness)?
+                        .ok_or(cert_err!(ProofError::RuleConclusionMismatch(
+                            "Boolean case exhaustion"
+                        )))?
+                } else {
+                    self.denotation.data_case_exhaustion(&proof.conclusion)?
+                };
                 self.rules
                     .insert(AcceptedProofRule::StructuralCaseExhaustion);
                 Ok(term)
@@ -7659,6 +7736,44 @@ impl<'a> Elaboration<'a> {
                 let d = self.denotation.denote(&proof.conclusion)?;
                 if let Some(ev) = self.denotation.closed_inhabitant(d)? {
                     return Ok(ev);
+                }
+                // An open word decision holds for every admissible input. Bind
+                // the theorem's exact subjects and their carrier evidence in
+                // the decision before applying it at these subjects. A
+                // signature assumption mentioning fixed local inputs cannot
+                // be exported as a proof for arbitrary inputs.
+                let relation = match &proof.conclusion {
+                    Proposition::Implication { conclusion, .. } => conclusion.as_ref(),
+                    relation => relation,
+                };
+                if *j == crate::PrimitiveJudgment::ClosedIntegerRelation
+                    && !subjects.is_empty()
+                    && let semantic_vocabulary::scalar_comparison_operands!(left, right) = relation
+                    && left.scalar_type() == right.scalar_type()
+                    && left
+                        .scalar_type()
+                        .as_integer()
+                        .is_some_and(|integer| integer.bits().is_some() && !integer.is_address())
+                {
+                    let denotation = &mut self.denotation;
+                    let ty = mathematical_kernel::quantify_declaration_parameters(
+                        &mut denotation.arena,
+                        &denotation.declarations,
+                        subjects,
+                        d,
+                        budget,
+                    )
+                    .map_err(|_| {
+                        BoundedDenotationError::Unsupported(
+                            "cannot bind a decided word relation to its theorem subjects",
+                        )
+                    })?;
+                    let mut evidence = denotation.decision(ty)?;
+                    for &subject in subjects {
+                        let actual = denotation.constant(subject);
+                        evidence = denotation.app(evidence, actual);
+                    }
+                    return Ok(evidence);
                 }
                 self.denotation.decision(d)
             }
@@ -8121,45 +8236,49 @@ impl<'a> Elaboration<'a> {
                     .map(|&i| self.cited_axiom(i))
                     .collect::<Result<Vec<_>, _>>()?;
                 let rb = &root_bound.conclusion;
-                let derived = self
-                    .denotation
-                    .correlated_add_sub_bound_evidence(
-                        false,
-                        rb,
-                        root,
-                        witness,
-                        &proof.conclusion,
-                        &defs,
-                    )?
-                    .or(self.denotation.correlated_add_sub_bound_evidence(
-                        true,
-                        rb,
-                        root,
-                        witness,
-                        &proof.conclusion,
-                        &defs,
-                    )?)
-                    .or(self.denotation.correlated_multiply_bound_evidence(
-                        rb,
-                        root,
-                        witness,
-                        &proof.conclusion,
-                        &defs,
-                    )?)
-                    .or(self.denotation.direct_binary_bound_evidence(
-                        &BINARY_BOUND_SPECS[0],
-                        rb,
-                        root,
-                        witness,
-                        &proof.conclusion,
-                    )?)
-                    .or(self.denotation.direct_binary_bound_evidence(
+                let derived = if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
+                    false,
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                    &defs,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
+                    true,
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                    &defs,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.correlated_multiply_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                    &defs,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.direct_binary_bound_evidence(
+                    &BINARY_BOUND_SPECS[0],
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
+                } else {
+                    self.denotation.direct_binary_bound_evidence(
                         &BINARY_BOUND_SPECS[1],
                         rb,
                         root,
                         witness,
                         &proof.conclusion,
-                    )?);
+                    )?
+                };
                 if let Some(ev) = derived {
                     self.rules.insert(AcceptedProofRule::IntegerAffineBound);
                     return Ok(ev);
@@ -9091,6 +9210,34 @@ mod tests {
     // ------------------------------------------------------------------------
     // 3. Booleans: truth tables, case analysis, linear size, non-boolean skip
     // ------------------------------------------------------------------------
+
+    #[test]
+    fn boolean_case_exhaustion_uses_only_the_scrutinee() {
+        let ctx = ctx_bool(&[0, 1]);
+        for literal in [false, true] {
+            let cases = |other| {
+                Proposition::Disjunction(vec![
+                    eq(bval(0), ScalarTerm::Boolean(literal)),
+                    eq(ScalarTerm::Boolean(!literal), other),
+                ])
+            };
+            let goal = cases(bval(0));
+            let proof = node(goal.clone(), ProofRule::StructuralCaseExhaustion);
+            let checked = verify_and_forge(&ctx, &goal, &[], &[], &proof);
+            assert_eq!(
+                certificate_assumption_closure(&checked.arena, &checked.certificate),
+                BTreeSet::from([0])
+            );
+            let wrong = cases(bval(1));
+            expect_err(
+                &ctx,
+                &wrong,
+                &[],
+                &[],
+                &node(wrong.clone(), ProofRule::StructuralCaseExhaustion),
+            );
+        }
+    }
 
     #[test]
     fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {

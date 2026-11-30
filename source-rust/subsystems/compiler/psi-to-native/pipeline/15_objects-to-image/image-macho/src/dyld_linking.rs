@@ -17,7 +17,7 @@ pub(crate) mod imports {
         FinalImageImportPlan, FinalImageLayout, FinalImageSection, FinalImageSymbolHandle,
         PlacedDataRegionInventory, PlacedExecutableRegionInventory,
     };
-    use object_file::SymbolKind;
+    use native_object::SymbolKind;
     use target::{ForeignLocatorCandidate, NormalizedImportLocator};
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -428,7 +428,7 @@ pub(crate) mod imports {
             FinalExecutableRegionOrigin, FinalImage, FinalImageImport, FinalImageImportPlan,
             FinalImageLayout, FinalImageRelocation, FinalImageSymbol,
         };
-        use object_file::SymbolKind;
+        use native_object::SymbolKind;
         use target::{
             ForeignLocatorCandidate, NativeTarget, TargetProfile, normalize_foreign_locator,
         };
@@ -1332,7 +1332,7 @@ pub(crate) mod load_commands {
 
 pub(crate) mod loader_fixups {
     use diagnostics::Diagnostic;
-    use object_file::{
+    use native_object::{
         ObjectPlan, RelocationKind, RelocationPlan, SectionKind, SymbolKind, SymbolSection,
     };
 
@@ -2146,7 +2146,7 @@ pub(crate) mod rebases {
         FinalImage, FinalImageLayout, FinalImageSection, FinalImageSymbolHandle,
         final_image_symbol_address,
     };
-    use object_file::RelocationKind;
+    use native_object::RelocationKind;
 
     const REBASE_TYPE_POINTER: u8 = 1;
     const REBASE_OPCODE_DONE: u8 = 0x00;
@@ -2311,7 +2311,7 @@ pub(crate) mod rebases {
         };
 
         use crate::test_support::relocation_mut;
-        use object_file::{RelocationKind, SymbolKind};
+        use native_object::{RelocationKind, SymbolKind};
 
         fn private_function(
             image: &mut FinalImage,

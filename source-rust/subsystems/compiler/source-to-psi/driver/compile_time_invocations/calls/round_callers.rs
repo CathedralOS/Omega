@@ -87,6 +87,95 @@ impl PlannedCall {
     }
 }
 
+pub(crate) struct SharedLayoutPolicies {
+    layout: PolicyProgram,
+    callers: Vec<SharedLayoutCaller>,
+}
+
+pub(super) struct SharedLayoutCaller {
+    requester: SymbolHandle,
+    callee: PlannedCallee,
+    selected: Option<(StaticMachineArgument, SymbolHandle)>,
+    pub(super) caller: SymbolHandle,
+    pub(super) call: crate::source_state::expression::ExpressionHandle,
+    pub(super) schema_type: crate::source_state::types::TypeReferenceHandle,
+}
+
+impl SharedLayoutPolicies {
+    /// Freeze, lower, check, and publish all reflected layout-policy callers
+    /// across all rounds and targets in one compilation. Each invocation still
+    /// supplies and validates its own concrete Schema and LayoutTarget values.
+    pub(super) fn build(
+        source: &TypedTrees,
+        plans: Vec<PlannedCall>,
+        mut add: impl FnMut(&mut TypedTrees, &PlannedCall) -> Result<TypedCall, Vec<Diagnostic>>,
+        mut judge: impl FnMut(PreparedTypedTrees, &[SymbolHandle]) -> Option<PolicyProgram>,
+    ) -> Option<Self> {
+        let mut unique: Vec<PlannedCall> = Vec::new();
+        for plan in plans {
+            if !unique.iter().any(|existing| {
+                existing.requester == plan.requester
+                    && existing.callee == plan.callee
+                    && existing.selected == plan.selected
+            }) {
+                unique.push(plan);
+            }
+        }
+        while !unique.is_empty() {
+            let mut probe = source.clone();
+            let mut typed = Vec::with_capacity(unique.len());
+            let refused = unique.iter().position(|plan| match add(&mut probe, plan) {
+                Ok(caller) if caller.schema_type.is_some() => {
+                    typed.push(caller);
+                    false
+                }
+                _ => true,
+            });
+            if let Some(position) = refused {
+                unique.remove(position);
+                continue;
+            }
+            let frozen = SettledSource::materialized_call(probe).freeze().ok()?;
+            let entries: Vec<_> = typed.iter().map(|caller| caller.caller).collect();
+            let layout = judge(frozen.program, &entries)?;
+            let callers = unique
+                .into_iter()
+                .zip(typed)
+                .map(|(plan, caller)| SharedLayoutCaller {
+                    requester: plan.requester,
+                    callee: plan.callee,
+                    selected: plan.selected,
+                    caller: caller.caller,
+                    call: caller.call,
+                    schema_type: caller.schema_type.expect("checked schema_type above"),
+                })
+                .collect();
+            return Some(Self { layout, callers });
+        }
+        None
+    }
+
+    pub(super) fn covers(&self, plan: &PlannedCall) -> bool {
+        self.callers.iter().any(|caller| {
+            caller.requester == plan.requester
+                && caller.callee == plan.callee
+                && caller.selected == plan.selected
+        })
+    }
+
+    pub(super) fn lookup(
+        &self,
+        plan: &PlannedCall,
+    ) -> Option<(&SharedLayoutCaller, PolicyProgram)> {
+        let caller = self.callers.iter().find(|caller| {
+            caller.requester == plan.requester
+                && caller.callee == plan.callee
+                && caller.selected == plan.selected
+        })?;
+        Some((caller, self.layout.clone()))
+    }
+}
+
 /// The callers of one round frozen together, one copy per deployment.
 pub(super) struct RoundCallers {
     groups: Vec<CallerGroup>,

@@ -26,7 +26,8 @@ use source_compiler::representations::source_state::expression::{
     ExpressionHandle, ExpressionNode,
 };
 use source_compiler::test_support::checking::{
-    CompilationRefusal, RouteVerdict, judge_compilation,
+    AutomaticDischargeMode, CompilationRefusal, ProofWorkPolicy, RouteVerdict,
+    judge_compilation_with_policy,
 };
 use source_compiler::test_support::lowering::{self, Elaboration};
 use source_compiler::test_support::preparation::{self, PreparedTypedTrees};
@@ -285,11 +286,21 @@ impl Program {
     /// The checker judges the program first, then each generic machine's own
     /// form; the program is accepted only when every one of them is.
     pub fn judged(&self, change: impl FnOnce(&mut Elaboration)) -> Verdict {
+        self.judged_with_policy(ProofWorkPolicy::default(), change)
+    }
+
+    /// Stage 06's verdict under an explicit `ProofWorkPolicy`.
+    pub fn judged_with_policy(
+        &self,
+        policy: ProofWorkPolicy,
+        change: impl FnOnce(&mut Elaboration),
+    ) -> Verdict {
         let mut altered = self.lowered.clone();
         change(altered.closure.as_mut().unwrap());
-        let mut verdicts = judge_compilation(TerminalCompilation::Prepared(altered))
-            .into_iter()
-            .map(verdict);
+        let mut verdicts =
+            judge_compilation_with_policy(TerminalCompilation::Prepared(altered), policy)
+                .into_iter()
+                .map(verdict);
         let program = verdicts.next().expect("the program has a verdict");
         match program {
             Verdict::Accepted => verdicts
@@ -297,6 +308,15 @@ impl Program {
                 .unwrap_or(Verdict::Accepted),
             other => other,
         }
+    }
+
+    /// Stage 06's verdict in `--floor-only` mode with minimal expansion budget.
+    pub fn judged_floor_only(&self) -> Verdict {
+        self.judged_with_policy(
+            ProofWorkPolicy::with_index_expansion_terms(1)
+                .with_automatic_discharge(AutomaticDischargeMode::FloorOnly),
+            |_| {},
+        )
     }
 
     /// Stage 06's verdict after `change` to the machine at `path`.
@@ -325,6 +345,7 @@ fn verdict(verdict: Result<RouteVerdict, CompilationRefusal>) -> Verdict {
                 .iter()
                 .map(|owed| format!("{:?}", owed.kind))
                 .collect(),
+            unproved_details: unproved.iter().map(|owed| owed.detail.clone()).collect(),
             unestablished: unestablished
                 .iter()
                 .map(|used| used.detail.clone())
@@ -341,6 +362,7 @@ fn verdict(verdict: Result<RouteVerdict, CompilationRefusal>) -> Verdict {
         Ok(RouteVerdict::Incomplete(unproved)) => Verdict::Rejected(Rejection {
             violations: Vec::new(),
             unproved: unproved.iter().map(|owed| owed.statement.clone()).collect(),
+            unproved_details: unproved.iter().map(|owed| owed.detail.clone()).collect(),
             unestablished: Vec::new(),
             conflicts: Vec::new(),
             exceeded: Vec::new(),
@@ -365,6 +387,8 @@ pub struct Rejection {
     pub violations: Vec<String>,
     /// The kind of each obligation left unproved.
     pub unproved: Vec<String>,
+    /// The detail of each obligation left unproved.
+    pub unproved_details: Vec<String>,
     /// Each use of storage that holds no value on some path.
     pub unestablished: Vec<String>,
     /// Each loan that may not be formed where it is.

@@ -23,6 +23,23 @@ pub const NATIVE_PROVIDER_RUNTIME_ROOT: &str = "source-rust/subsystems/interpret
 
 const BOUND_FRAMED_MACHINE: &str = "source-rust/subsystems/compiler/psi-to-native/representations/bound-framed-machine";
 const BINDING_ISSUER: &str = "source-rust/subsystems/compiler/psi-to-native/representations/bound-framed-machine/issuer";
+const PROVIDER_ADMISSION: &str =
+    "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission";
+const PROVIDER_COHORTS: &str =
+    "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/cohorts";
+const PROVIDER_COHORTS_ISSUER: &str =
+    "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/cohorts/issuer";
+const PROGRAM_ENTRY_CONTRACTS: &str =
+    "source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts";
+const PROGRAM_ENTRY_CONTRACTS_ISSUER: &str =
+    "source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/issuer";
+const TARGET_BOUND_PROGRAM: &str =
+    "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program";
+const VERIFIED_OPTIMIZATION_INPUT: &str = "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input";
+const PUBLISHED_RUNTIME_INPUT: &str =
+    "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication";
+const PUBLISHED_RUNTIME_INPUT_ISSUER: &str =
+    "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/issuer";
 // Stage 09 binds each framed body after the driver measures every retained handler.
 const INSTALLATION_BINDING: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine/entry-planning";
 
@@ -67,8 +84,7 @@ const REVIEW_EVIDENCE: &str = "source-rust/subsystems/package-manager/review/evi
 const PSI_FACADE: &str = linear_pipeline::SOURCE_DRIVER;
 const SOURCE_PROVIDER_PUBLICATION: &str =
     "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers";
-const NATIVE_PROVIDER_DEMAND: &str =
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_psi-to-admitted-native-inputs/provider-demand";
+const NATIVE_PROVIDER_DEMAND: &str = "source-rust/subsystems/compiler/psi-to-native/representations/admitted-native-inputs/provider-demand";
 const FRONTEND_OPERATIONS: &[&str] = &[linear_pipeline::FRONTEND[0], linear_pipeline::FRONTEND[1]];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -168,6 +184,82 @@ pub fn forbidden_rules() -> Vec<Rule> {
                 "provider correspondence compares admitted declarations")
         },
     ];
+    rules.push(Rule {
+        forbidden_packages: vec![PROVIDER_COHORTS_ISSUER],
+        allowed: vec![
+            Allowance {
+                owner: PROVIDER_ADMISSION,
+                dependency: PROVIDER_COHORTS_ISSUER,
+            },
+            Allowance {
+                owner: PROVIDER_COHORTS,
+                dependency: PROVIDER_COHORTS_ISSUER,
+            },
+        ],
+        ..rule(
+            vec![""],
+            vec![],
+            "only provider admission may issue callback and installed-interrupt cohorts",
+        )
+    });
+    rules.push(Rule {
+        forbidden_packages: vec![PROGRAM_ENTRY_CONTRACTS_ISSUER],
+        allowed: vec![
+            Allowance {
+                owner: TARGET_BOUND_PROGRAM,
+                dependency: PROGRAM_ENTRY_CONTRACTS_ISSUER,
+            },
+            Allowance {
+                owner: PROGRAM_ENTRY_CONTRACTS,
+                dependency: PROGRAM_ENTRY_CONTRACTS_ISSUER,
+            },
+        ],
+        ..rule(
+            vec![""],
+            vec![],
+            "only target-bound-program may issue sealed hosted receiver and physical entry bindings",
+        )
+    });
+    rules.push(Rule {
+        forbidden_packages: vec![PUBLISHED_RUNTIME_INPUT_ISSUER],
+        allowed: vec![
+            Allowance {
+                owner: VERIFIED_OPTIMIZATION_INPUT,
+                dependency: PUBLISHED_RUNTIME_INPUT_ISSUER,
+            },
+            Allowance {
+                owner: PUBLISHED_RUNTIME_INPUT,
+                dependency: PUBLISHED_RUNTIME_INPUT_ISSUER,
+            },
+        ],
+        ..rule(
+            vec![""],
+            vec![],
+            "only verified-optimization-input may issue AdmittedRuntimeInput projections",
+        )
+    });
+    rules.push(Rule {
+        forbidden_packages: vec![VERIFIED_OPTIMIZATION_INPUT],
+        allowed: vec![
+            Allowance {
+                owner: NATIVE_STAGES[2],
+                dependency: VERIFIED_OPTIMIZATION_INPUT,
+            },
+            Allowance {
+                owner: NATIVE_STAGES[3],
+                dependency: VERIFIED_OPTIMIZATION_INPUT,
+            },
+            Allowance {
+                owner: native_stages::OBJECT_REPLAY,
+                dependency: VERIFIED_OPTIMIZATION_INPUT,
+            },
+        ],
+        ..rule(
+            vec![""],
+            vec![],
+            "verified-optimization-input is the stage 02 to stage 04 handoff; read proposals from target-bound-proposal and runtime inputs from published-runtime-input",
+        )
+    });
     rules.push(Rule {
         forbidden_packages: vec![BINDING_ISSUER],
         allowed: vec![
@@ -354,18 +446,33 @@ const STAGE_02_WORKING_FORM: &str =
 /// from the prepared plan onward. None of them is handed stage 02's working
 /// program, so none may be able to name it.
 const AFTER_PREPARATION: &[&str] = &[
+    PROVIDER_COHORTS,
+    "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission",
     "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/bound-installations",
     "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary",
     "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations",
+    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/body-plan",
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
+    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
+    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
+    "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
     "source-rust/subsystems/compiler/psi-to-native/targets/register-environment",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/07_selected-instructions-to-register-homes",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/08_register-homes-to-post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects",
 ];
 
 /// The crate that defines the sealed Terminal Psi module
@@ -378,14 +485,40 @@ const SEALED_TERMINAL_MODULE: &str =
 /// Selection and later forms carry shared contracts, not the prepared plan's
 /// instruction graph. Follow indirect production edges as well as direct ones.
 const AFTER_SELECTION: &[&str] = &[
+    PROVIDER_COHORTS,
+    "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission",
+    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary",
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
+    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
+    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
+    "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/07_selected-instructions-to-register-homes",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/08_register-homes-to-post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine",
+    INSTALLATION_BINDING,
+    PROGRAM_ENTRY_CONTRACTS,
     "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects",
+    native_stages::IMAGE_EMISSION,
+];
+
+/// Post-selection entry and image consumers that carry private entry memory
+/// records (`psi-entry-memory`) and stay isolated from all earlier native
+/// program forms and provider admission.
+const ENTRY_AND_IMAGE_CONSUMERS: &[&str] = &[
+    PROGRAM_ENTRY_CONTRACTS,
+    INSTALLATION_BINDING,
+    native_stages::IMAGE_EMISSION,
 ];
 
 const PREPARED_EXECUTION_PLAN: &str =
@@ -398,22 +531,38 @@ const PREPARED_EXECUTION_PLAN: &str =
 /// crates may reach an earlier program form. The check follows every
 /// production edge, so a new path through a helper crate is caught too.
 const SELECTION_REPRESENTATIONS: &[&str] = &[
+    PROVIDER_COHORTS,
+    "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission",
     "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/bound-installations",
     "source-rust/subsystems/compiler/psi-to-native/representations/operation-operands",
     "source-rust/subsystems/compiler/psi-to-native/representations/operation-evidence",
     "source-rust/subsystems/compiler/psi-to-native/representations/structural-storage",
     "source-rust/subsystems/compiler/psi-to-native/representations/structural-storage/queries",
     "source-rust/subsystems/compiler/psi-to-native/representations/target-operations",
+    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary",
     "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations",
+    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/body-plan",
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
+    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
+    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
+    "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
     "source-rust/subsystems/compiler/psi-to-native/targets/register-environment",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/07_selected-instructions-to-register-homes",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/08_register-homes-to-post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects",
 ];
 
 /// Every crate named by `SELECTION_REPRESENTATIONS` or `AFTER_PREPARATION`,
@@ -996,6 +1145,16 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
     ));
     errors.extend(call_violations(
         root,
+        &["issue_target_audit"],
+        &[TARGET_REPLAY_RECORD],
+        &[(
+            "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary/src/publication/admission.rs",
+            "pub fn issue_target_audit(&mut self) -> Result<(), &'static str> {",
+        )],
+        "only the target replay issuer can mint a target audit token",
+    ));
+    errors.extend(call_violations(
+        root,
         &[
             "target_for_correspondence",
             ".retained_target_operations",
@@ -1153,17 +1312,54 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 "entry reachability uses the checked program entry and selected providers",
             )?);
         }
+        violations.extend(transitive_exact_violations(
+            &metadata,
+            &[
+                linear_pipeline::NATIVE_STAGES[1],
+                TARGET_BOUND_PROGRAM,
+                "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/proposal",
+                PUBLISHED_RUNTIME_INPUT,
+                native_stages::NATIVE_ARTIFACT,
+                native_stages::PRODUCT_PUBLICATION,
+            ],
+            VERIFIED_OPTIMIZATION_INPUT,
+            "stage 01, target-bound representations, runtime publication, and image/product publication must not reach stage 02's verified-optimization-input",
+        )?);
         violations.extend(transitive_forbidden_violations(
             &metadata,
             SELECTION_REPRESENTATIONS,
             EARLIER_PROGRAM_FORMS,
             "a representation instruction selection reads or writes reaches an earlier program form; name the operand, operation evidence or storage contract from its owning representation",
         )?);
+        violations.extend(transitive_forbidden_violations(
+            &metadata,
+            ENTRY_AND_IMAGE_CONSUMERS,
+            EARLIER_PROGRAM_FORMS,
+            "entry contracts, entry planning, and image emission reach an earlier program form; name shared records from target-vocabulary or program-entry-contracts",
+        )?);
         violations.extend(transitive_exact_violations(
             &metadata,
             AFTER_PREPARATION,
             STAGE_02_WORKING_FORM,
             "a stage or form after the prepared plan reaches stage 02's working program; name the record from target-vocabulary",
+        )?);
+        violations.extend(transitive_exact_violations(
+            &metadata,
+            ENTRY_AND_IMAGE_CONSUMERS,
+            STAGE_02_WORKING_FORM,
+            "entry contracts, entry planning, and image emission reach stage 02's working program; name the record from target-vocabulary",
+        )?);
+        violations.extend(transitive_exact_violations(
+            &metadata,
+            AFTER_PREPARATION,
+            PROVIDER_ADMISSION,
+            "a stage or form after the prepared plan reaches provider admission; read sealed cohorts from provider-cohorts",
+        )?);
+        violations.extend(transitive_exact_violations(
+            &metadata,
+            ENTRY_AND_IMAGE_CONSUMERS,
+            PROVIDER_ADMISSION,
+            "entry contracts, entry planning, and image emission reach provider admission; read sealed cohorts from provider-cohorts",
         )?);
         violations.extend(transitive_exact_violations(
             &metadata,
@@ -1470,7 +1666,7 @@ mod tests {
         let stages = linear_pipeline::NATIVE_STAGES;
         for (owner, dependency, kind, permitted) in [
             (native_stages::DRIVER, stages[6], None, true),
-            (stages[12], stages[10], None, true),
+            (stages[12], stages[10], None, false),
             (stages[13], stages[10], None, false),
             (linear_pipeline::PSI_STAGES[7], SOURCE_PROVIDER_PUBLICATION, None, true),
             (NATIVE_PROVIDER_DEMAND, SOURCE_PROVIDER_PUBLICATION, None, true),
@@ -1526,13 +1722,21 @@ mod tests {
     #[test]
     fn shared_receipt_consumers_preserve_stage_boundaries() {
         for (owner, dependency, permitted) in [
-            (linear_pipeline::NATIVE_STAGES[2], linear_pipeline::NATIVE_STAGES[1], true),
+            (
+                linear_pipeline::NATIVE_STAGES[2],
+                linear_pipeline::NATIVE_STAGES[1],
+                false,
+            ),
             (
                 linear_pipeline::NATIVE_STAGES[3],
                 linear_pipeline::NATIVE_STAGES[1],
                 false,
             ),
-            (linear_pipeline::NATIVE_STAGES[3], linear_pipeline::NATIVE_STAGES[2], true),
+            (
+                linear_pipeline::NATIVE_STAGES[3],
+                linear_pipeline::NATIVE_STAGES[2],
+                false,
+            ),
             (
                 linear_pipeline::NATIVE_STAGES[4],
                 linear_pipeline::NATIVE_STAGES[1],
@@ -2276,5 +2480,134 @@ mod tests {
         assert!(!line_has_retired_string_representation_spelling(
             r#"let label = "string";"#
         ));
+    }
+
+    #[test]
+    fn only_provider_admission_may_issue_provider_cohorts() {
+        let rules = forbidden_rules();
+        for (owner, permitted) in [
+            (PROVIDER_ADMISSION, true),
+            (PROVIDER_COHORTS, true),
+            (
+                "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission",
+                false,
+            ),
+            (
+                "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary",
+                false,
+            ),
+            (native_stages::DRIVER, false),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg(
+                    "reader",
+                    owner,
+                    &[("provider-cohorts-issuer", PROVIDER_COHORTS_ISSUER, None)],
+                )],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {PROVIDER_COHORTS_ISSUER}: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_target_bound_program_may_issue_program_entry_contracts() {
+        let rules = forbidden_rules();
+        for (owner, permitted) in [
+            (TARGET_BOUND_PROGRAM, true),
+            (PROGRAM_ENTRY_CONTRACTS, true),
+            (native_stages::IMAGE_EMISSION, false),
+            (INSTALLATION_BINDING, false),
+            (native_stages::DRIVER, false),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg(
+                    "reader",
+                    owner,
+                    &[(
+                        "program-entry-contracts-issuer",
+                        PROGRAM_ENTRY_CONTRACTS_ISSUER,
+                        None,
+                    )],
+                )],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {PROGRAM_ENTRY_CONTRACTS_ISSUER}: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_verified_optimization_input_may_issue_runtime_input() {
+        let rules = forbidden_rules();
+        for (owner, permitted) in [
+            (VERIFIED_OPTIMIZATION_INPUT, true),
+            (PUBLISHED_RUNTIME_INPUT, true),
+            (native_stages::NATIVE_ARTIFACT, false),
+            (native_stages::DRIVER, false),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg(
+                    "reader",
+                    owner,
+                    &[(
+                        "published-runtime-input-issuer",
+                        PUBLISHED_RUNTIME_INPUT_ISSUER,
+                        None,
+                    )],
+                )],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {PUBLISHED_RUNTIME_INPUT_ISSUER}: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn verified_optimization_input_stays_a_stage_02_to_04_handoff() {
+        let rules = forbidden_rules();
+        for (owner, permitted) in [
+            (linear_pipeline::NATIVE_STAGES[2], true),
+            (linear_pipeline::NATIVE_STAGES[3], true),
+            (native_stages::OBJECT_REPLAY, true),
+            (linear_pipeline::NATIVE_STAGES[1], false),
+            (PUBLISHED_RUNTIME_INPUT, false),
+            (native_stages::IMAGE_EMISSION, false),
+            (native_stages::NATIVE_ARTIFACT, false),
+            (native_stages::PRODUCT_PUBLICATION, false),
+            (native_stages::DRIVER, false),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg(
+                    "reader",
+                    owner,
+                    &[(
+                        "verified-optimization-input",
+                        VERIFIED_OPTIMIZATION_INPUT,
+                        None,
+                    )],
+                )],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {VERIFIED_OPTIMIZATION_INPUT}: {violations:?}"
+            );
+        }
     }
 }

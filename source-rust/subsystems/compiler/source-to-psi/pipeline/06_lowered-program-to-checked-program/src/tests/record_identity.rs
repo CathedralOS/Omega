@@ -489,6 +489,7 @@ fn records_with_reference_view_atomic_or_erased_fields_refuse_at_the_unproved_fi
             machine_id,
             lowered,
             &elaboration.module,
+            &[],
             &prepared_machine.graph,
             tables,
             &prepared_machine.types,
@@ -774,6 +775,43 @@ First satisfies Choice<{carrier}> {{
             matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
             "{refused:?}"
         );
+    }
+}
+
+#[test]
+fn selected_operations_use_the_value_of_a_literal_argument() {
+    for (carrier, literal, other) in [("bool", "true", "false"), ("u32", "7u32", "8u32")] {
+        let source = format!(
+            "use {{omega}}/language/core/foundation.omg as proof;
+trait Choice<T> {{
+    machine pick(a: T, b: {carrier}) -> {carrier} reaches none crashes none terminates;
+    machine law(a: @T) ensures |proof|::Identity::<{carrier}>(pick($a, {literal}), {literal});
+}}
+Second satisfies Choice<{carrier}> {{
+    machine pick(a: {carrier}, b: {carrier}) -> {carrier}
+    ensures |proof|::Identity::<{carrier}>(result, b) reaches none crashes none terminates {{ b }}
+    machine law(a: @{carrier}) {{ let chosen: {carrier} = Second::pick($a, {literal}); }}
+}}"
+        );
+        let accepted = check_implementation(&source);
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "{accepted:?}"
+        );
+        let wrong = source.replace(&format!("), {literal});"), &format!("), {other});"));
+        let refused = check_implementation(&wrong);
+        let obligations = match refused {
+            RouteVerdict::Rejected { unproved, .. } | RouteVerdict::Incomplete(unproved) => {
+                unproved
+            }
+            other => panic!("expected a refusal of the false identity: {other:?}"),
+        };
+        assert!(obligations.iter().any(|obligation| {
+            obligation.statement.contains("Second::law")
+                && obligation
+                    .statement
+                    .contains(&format!(", {})", other.trim_end_matches("u32")))
+        }));
     }
 }
 

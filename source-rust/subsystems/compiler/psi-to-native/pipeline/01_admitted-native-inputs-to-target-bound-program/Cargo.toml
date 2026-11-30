@@ -11,19 +11,21 @@ build-model = { path = "../../../build/model" }
 service-surface = { path = "../../../psi/interfaces/service-surface" }
 component-description = { path = "../../verification/component-description" }
 target-bound-program = { path = "../../representations/target-bound-program" }
+target-bound-program-issuer = { path = "../../representations/target-bound-program/issuer" }
+target-bound-proposal = { path = "../../representations/target-bound-program/proposal" }
 optimization-core = { path = "../../representations/optimization-records" }
 boundary-applications = { path = "../../representations/operation-evidence/boundary-applications" }
 native-execution-scope = { path = "execution-scope" }
-verified-optimization-input = { path = "../../representations/abstract-operations/verified-optimization-input" }
 native-binding-admission = { path = "../../verification/native-bindings" }
 direct-boundary-bindings = { path = "../../verification/provider-correspondence/direct-boundaries" }
 native-intrinsics = { path = "../../targets/intrinsics" }
 target-provider-admission = { path = "../../verification/target-providers" }
 psi-provider-selections = { path = "../../../psi/execution-inputs/providers" }
 psi-target-layouts = { path = "../../../psi/execution-inputs/target-layouts" }
-provider-demand = { path = "../00_psi-to-admitted-native-inputs/provider-demand" }
-host-provider-inputs = { path = "../00_psi-to-admitted-native-inputs/host-providers" }
-native-inputs = { package = "psi-to-admitted-native-inputs", path = "../00_psi-to-admitted-native-inputs" }
+native-scalar-inputs = { path = "scalar-applications" }
+provider-demand = { path = "../../representations/admitted-native-inputs/provider-demand" }
+host-provider-inputs = { path = "../../representations/admitted-native-inputs/host-providers" }
+admitted-native-inputs = { path = "../../representations/admitted-native-inputs" }
 declaration-scope = { path = "../../../foundation/declaration-scope" }
 application-identity = { path = "../../../psi/identities/applications" }
 arena = { path = "../../../../../foundation/arena" }
@@ -48,6 +50,3 @@ terminal-psi = { path = "../../../psi" }
 terminal-semantics = { path = "../../../psi/semantics" }
 terminal-work = { path = "../../../psi/semantics/work" }
 wire = { path = "../../../../../foundation/wire" }
-
-[dev-dependencies]
-native-scalar-inputs = { path = "../00_psi-to-admitted-native-inputs/scalar-applications" }

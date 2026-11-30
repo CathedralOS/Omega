@@ -10,12 +10,12 @@ admitted `ValidatedNativeProgramEntrySettlement` before returning a
 use diagnostics::Diagnostic;
 
 use crate::native_artifact_error;
-use verified_optimization_input::ValidatedNativeProgramEntrySettlement;
+use target_bound_program::entry_settlement::ValidatedNativeProgramEntrySettlement;
 
 pub struct FragmentObjectPublicationRequest<'request> {
     pub runtime: Option<
-        verified_optimization_input::runtime_provisions::NativeRuntimePlan<
-            object_file::ForeignAdapterObject,
+        published_runtime_input::runtime_provisions::NativeRuntimePlan<
+            published_object::ForeignAdapterObject,
         >,
     >,
     pub program_entry: Option<&'request ValidatedNativeProgramEntrySettlement>,
@@ -56,8 +56,8 @@ impl FragmentObjectProjection {
 pub struct PublishedFragmentObject {
     pub(crate) object: image_emission::ObjectArtifact,
     pub(crate) runtime: Option<
-        verified_optimization_input::runtime_provisions::NativeRuntimePlan<
-            object_file::ForeignAdapterObject,
+        published_runtime_input::runtime_provisions::NativeRuntimePlan<
+            published_object::ForeignAdapterObject,
         >,
     >,
 }
@@ -93,14 +93,10 @@ pub fn publish_fragment_object(
                         || !loan.referent.qualifications.is_empty()
                 })
             || !entry.private_entry_ram().is_empty()
-                && !([
-                    target::NativeTarget::linux_x64(),
-                    target::NativeTarget::linux_arm64(),
-                    target::NativeTarget::macos_arm64(),
-                ]
-                .contains(&object.target())
-                    || object.target() == target::NativeTarget::windows_x64()
-                        && entry.source().target_slot().owner == target::TargetProfile::WindowsX64)
+                && !(program_entry_contracts::hosted_receiver::supports_hosted_receiver_profile(
+                    entry.source().target_slot().owner,
+                ) && entry.source().target_slot().owner.native_realization()
+                    == Some(object.target()))
         {
             return Err(native_artifact_error(
                 "ProgramEntry access-view custody",
@@ -164,12 +160,12 @@ pub fn publish_fragment_object(
 /// Prepare the independently issued body for image composition.
 ///
 /// ```compile_fail,E0308
-/// fn substitute_view(view: object_file::ObjectPublication) {
+/// fn substitute_view(view: published_object::ObjectPublication) {
 ///     let _ = native_artifact::emit_fragment_object(view);
 /// }
 /// ```
 pub fn emit_fragment_object(
-    issued: object_file::PublishedFunctionObject,
+    issued: published_object::PublishedFunctionObject,
 ) -> Result<FragmentObjectProjection, Vec<Diagnostic>> {
     let object = image_emission::prepare_object_for_image(issued)
         .map_err(|error| native_artifact_error("fragment object publication", error))?;

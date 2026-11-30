@@ -13,6 +13,10 @@ We group the emitted call evidence into six subordinate modules:
 6. `results` — durable scalar result homes (`ForeignCallScalarResultRecord`).
 */
 
+pub mod foreign_plans;
+pub mod internal_plans;
+pub mod origins;
+
 use crate::{UnitScalarHomeRecord, UnitScalarParameterLocationRecord};
 use calling_conventions::{ValuePlacement, ValueShape};
 use operation_operands::values::AbstractResult;
@@ -228,6 +232,7 @@ pub mod fixups {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum SelectedFormNormalizedForeignCallFixupState {
+        UnresolvedFixedActivationFieldV1,
         UnresolvedImportFieldV1,
     }
 

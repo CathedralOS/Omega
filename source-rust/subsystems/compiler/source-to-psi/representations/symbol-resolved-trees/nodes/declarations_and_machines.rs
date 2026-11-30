@@ -170,6 +170,16 @@ pub mod declarations {
                     _ => None,
                 }
             }
+
+            pub fn contract_signature_mut(
+                &mut self,
+            ) -> Option<&mut crate::source_resolved::signature::StateSignature> {
+                match self {
+                    Self::Proof { contract } => Some(contract),
+                    Self::Machine { contract } => contract.structural_mut(),
+                    _ => None,
+                }
+            }
         }
 
         #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]

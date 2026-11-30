@@ -111,6 +111,7 @@ fn byte_literals_and_defaults_do_not_establish_extra_theory_or_access_rules() {
                 multiplicity: "Unrestricted".into(),
                 type_parameters: Vec::new(),
                 lifetime_parameters: Vec::new(),
+                parameter_references: Vec::new(),
                 application_identity: Some("test::Bytes".into()),
                 members: Vec::new(),
                 retired_identities: Vec::new(),
@@ -233,11 +234,7 @@ fn stronger_field_predicate_survives_a_weaker_declared_carrier() {
     fields[0].field_type = restriction.clone();
     validate_inline_carriers(&declarations, &declarations[0]).unwrap();
     assert_eq!(
-        crate::primitive_projection_restriction(
-            declarations.iter(),
-            declarations[0].id,
-            &path
-        ),
+        crate::primitive_projection_restriction(declarations.iter(), declarations[0].id, &path),
         Some(&restriction)
     );
     declarations[1].scalar_restriction = Some(restriction);
@@ -252,8 +249,7 @@ fn stronger_field_predicate_survives_a_weaker_declared_carrier() {
 fn typed_field_presentation_keeps_the_requested_identity_or_refuses() {
     let (declarations, path) = fixture();
     let root = &declarations[0];
-    let field =
-        crate::runtime_structural_field(declarations.iter(), root.id, &path).unwrap();
+    let field = crate::runtime_structural_field(declarations.iter(), root.id, &path).unwrap();
     let expected = declarations[2].id;
     assert_eq!(
         inline_field_presentation(declarations.iter(), field, None, None),
@@ -300,24 +296,18 @@ fn atomic_field_carrier_is_storage_but_never_a_plain_scalar_read() {
     fields[0].field_type = StructuralFieldType::Atomic(ScalarType::Boolean);
     validate_inline_carriers(&declarations, &declarations[0]).unwrap();
     assert!(
-        crate::canonical_inline_region(declarations.iter(), declarations[0].id, &path)
-            .is_some()
+        crate::canonical_inline_region(declarations.iter(), declarations[0].id, &path).is_some()
     );
     assert_eq!(
         crate::atomic_cell_type(declarations.iter(), declarations[0].id, &path),
         Some(cell)
     );
     assert!(
-        crate::primitive_projection_type(declarations.iter(), declarations[0].id, &path)
-            .is_none()
+        crate::primitive_projection_type(declarations.iter(), declarations[0].id, &path).is_none()
     );
     assert!(
-        crate::canonical_primitive_read_path(
-            declarations.iter(),
-            declarations[0].id,
-            &path
-        )
-        .is_none()
+        crate::canonical_primitive_read_path(declarations.iter(), declarations[0].id, &path)
+            .is_none()
     );
     declarations[1].shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
     assert!(validate_inline_carriers(&declarations, &declarations[0]).is_err());
@@ -328,11 +318,8 @@ fn inline_carrier_rejects_wrong_scalar_atomic_and_erased_fields() {
     let (mut declarations, _) = fixture();
     for field_type in [
         StructuralFieldType::Scalar(ScalarType::Integer(
-            semantic_vocabulary::IntegerType::new(
-                semantic_vocabulary::IntegerSign::Unsigned,
-                8,
-            )
-            .unwrap(),
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .unwrap(),
         )),
         StructuralFieldType::Atomic(ScalarType::Boolean),
         StructuralFieldType::Structural(declarations[1].id),
@@ -358,11 +345,10 @@ fn byte_field_keeps_exact_carrier_access_and_extent() {
         capacity: 6,
     };
     for declaration in &mut declarations[1..] {
-        declaration.shape =
-            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
-                access: None,
-                capacity: 6,
-            });
+        declaration.shape = StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+            access: None,
+            capacity: 6,
+        });
     }
     let StructuralTypeShape::Record { fields, .. } = &mut declarations[0].shape else {
         panic!("record")
@@ -400,34 +386,27 @@ fn byte_field_keeps_exact_carrier_access_and_extent() {
         declarations[1].shape = StructuralTypeShape::ByteSequence(wrong);
         assert!(validate_inline_carriers(&declarations, &declarations[0]).is_err());
         assert!(
-            crate::runtime_structural_path_tip(
-                declarations.iter(),
-                declarations[0].id,
-                &path
-            )
-            .is_none()
+            crate::runtime_structural_path_tip(declarations.iter(), declarations[0].id, &path)
+                .is_none()
         );
     }
     let StructuralTypeShape::Record { fields, .. } = &mut declarations[0].shape else {
         panic!("record")
     };
-    fields[0].field_type =
-        StructuralFieldType::ByteSequence(ByteSequenceCarrier::BorrowedView {
-            access: Some(StructuralAccess::MutableBorrow),
-        });
-    declarations[1].shape =
-        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-            access: Some(StructuralAccess::MutableBorrow),
-        });
+    fields[0].field_type = StructuralFieldType::ByteSequence(ByteSequenceCarrier::BorrowedView {
+        access: Some(StructuralAccess::MutableBorrow),
+    });
+    declarations[1].shape = StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+        access: Some(StructuralAccess::MutableBorrow),
+    });
     validate_inline_carriers(&declarations, &declarations[0]).unwrap();
     assert!(
         crate::runtime_structural_path_tip(declarations.iter(), declarations[0].id, &path)
             .is_some()
     );
-    declarations[1].shape =
-        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-            access: Some(StructuralAccess::SharedBorrow),
-        });
+    declarations[1].shape = StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+        access: Some(StructuralAccess::SharedBorrow),
+    });
     assert!(validate_inline_carriers(&declarations, &declarations[0]).is_err());
     assert!(
         crate::runtime_structural_path_tip(declarations.iter(), declarations[0].id, &path)

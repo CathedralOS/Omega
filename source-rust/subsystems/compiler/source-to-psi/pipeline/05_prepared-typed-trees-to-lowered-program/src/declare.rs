@@ -80,8 +80,8 @@ pub(crate) type BinderReach = Vec<(SymbolHandle, Option<Vec<semantic_vocabulary:
 pub(crate) struct PreparedApplication {
     template: SymbolHandle,
     enclosing_capture: bool,
-    fixed: Option<Vec<semantic_vocabulary::ServiceId>>,
-    operational: Option<[terminal_psi::ContractDependency<bool, Vec<u32>>; 2]>,
+    authored_terminates: bool,
+    forwarded_calls: Vec<terminal_psi::ClosedForwardedCall>,
     parameter_kinds: Vec<u8>,
     telescope: Vec<PreparedParameter>,
 }
@@ -158,11 +158,49 @@ enum PreparedParameter {
     Ready(ClosedReachParameter),
     Machine {
         selected: terminal_psi::TerminalIdentityIndex,
-        upper_bound: Option<Vec<semantic_vocabulary::ServiceId>>,
-        upper_bound_may_suspend: bool,
-        upper_bound_may_block: bool,
-        upper_bound_crashes_none: bool,
+        template: Option<SymbolHandle>,
+        bounds: CallbackBounds,
     },
+}
+
+#[derive(Debug, Clone)]
+struct CallbackBounds {
+    reach: Option<Vec<semantic_vocabulary::ServiceId>>,
+    may_suspend: bool,
+    may_block: bool,
+    crashes: [bool; 2],
+    terminates: bool,
+}
+
+impl CallbackBounds {
+    fn admits(
+        &self,
+        reach: &[semantic_vocabulary::ServiceId],
+        may_suspend: bool,
+        may_block: bool,
+        crashes: [bool; 2],
+        terminates: bool,
+    ) -> Result<(), &'static str> {
+        if self.reach.as_ref().is_some_and(|upper| {
+            reach
+                .iter()
+                .any(|service| upper.binary_search(service).is_err())
+        }) {
+            return Err("a selected static callback exceeds its authored reach bound");
+        }
+        if (may_suspend && !self.may_suspend) || (may_block && !self.may_block) {
+            return Err("a selected static callback exceeds its operational bound");
+        }
+        if (crashes[0] && !self.crashes[0]) || (crashes[1] && !self.crashes[1]) {
+            return Err("a selected static callback exceeds its crash bound");
+        }
+        if !terminates && self.terminates {
+            return Err(
+                "a selected static callback omits `terminates`, and its binder promises termination",
+            );
+        }
+        Ok(())
+    }
 }
 
 fn build_identity_remap(
@@ -223,8 +261,10 @@ pub(crate) fn declare(
         MachineId,
         Option<terminal_check_tables::contracts::StaticCallableEnvelope>,
     >,
+    forwarded_calls: &IdTable<MachineId, Vec<terminal_psi::ClosedForwardedCall>>,
     elaboration: &mut Elaboration,
     parallel: bool,
+    caller_entries: &mut Vec<terminal_psi::TerminalPreparedActivationEntry>,
 ) -> Result<Vec<(MachineId, PreparedApplication)>, DeclarationError> {
     let machines = &program.symbols;
     let signatures = &program.signatures;
@@ -306,6 +346,7 @@ pub(crate) fn declare(
     let static_reach_summaries = &elaboration.static_reach_summaries;
     let static_reach_parameters = &elaboration.static_reach_parameters;
     let declare_machine = |machine: &TerminalMachine,
+                           source_signature: Option<&Signature>,
                            identities: &mut TerminalIdentityTableBuilder|
      -> Result<PreparedDeclaration, &'static str> {
         match (
@@ -329,15 +370,15 @@ pub(crate) fn declare(
                         static_reach_summaries
                             .binary_search_by_key(&machine.id, |row| row.machine)
                             .ok()
-                            .map(|position| &static_reach_summaries[position].term)
+                            .map(|position| &static_reach_summaries[position])
                             .ok_or("generic template has no retained reach dependency")?,
                     )
                 } else {
                     None
                 };
                 let reach = identities_of(
-                    generic.map_or(machine.published_service_ceiling.as_slice(), |term| {
-                        term.concrete.as_slice()
+                    generic.map_or(machine.published_service_ceiling.as_slice(), |summary| {
+                        summary.term.concrete.as_slice()
                     }),
                 )?;
                 let entries = identities_of(&machine.published_synchronous_entries)?;
@@ -353,6 +394,16 @@ pub(crate) fn declare(
                             .blocking
                             .ok_or("generic template has no blocking bound")?,
                     ],
+                    (None, None) if source_signature.is_some() => [
+                        signature
+                            .operational
+                            .suspension
+                            .ok_or("missing root suspension bound")?,
+                        signature
+                            .operational
+                            .blocking
+                            .ok_or("missing root blocking bound")?,
+                    ],
                     (None, None) => {
                         return Err("the machine has no completed operational envelope");
                     }
@@ -361,7 +412,7 @@ pub(crate) fn declare(
                     typed,
                     sources,
                     *symbol,
-                    signature,
+                    source_signature.unwrap_or(signature),
                     machine,
                     Published {
                         reach: &reach,
@@ -373,48 +424,38 @@ pub(crate) fn declare(
                         .ok_or("a machine has no prepared binder reach row")?,
                     identities,
                 )?;
-                let Some(term) = generic else {
-                    if let Some(application) = &mut application
-                        && machine
-                            .module_invocations()
-                            .any(|call| call.static_reach_binding.is_some())
-                    {
-                        application.operational =
-                            Some(terminal_semantics::calls::operational_dependencies::direct(
-                                &elaboration.module,
-                                machine,
-                                |binder| match application.telescope.get(binder as usize)? {
-                                    PreparedParameter::Machine {
-                                        upper_bound_may_suspend,
-                                        upper_bound_may_block,
-                                        ..
-                                    } => Some([*upper_bound_may_suspend, *upper_bound_may_block]),
-                                    _ => None,
-                                },
-                            )?);
-                        application.fixed = Some(
-                            terminal_semantics::static_reach::fixed_specialization_reach(
-                                &elaboration.module,
-                                machine,
-                            )?,
-                        );
+                let Some(summary) = generic else {
+                    if let Some(application) = &mut application {
+                        application.authored_terminates =
+                            crate::read::services::enclosing_authored_terminates(typed, *symbol);
+                        if let Some(calls) = forwarded_calls.get(machine.id) {
+                            application.forwarded_calls = calls.clone();
+                            application
+                                .forwarded_calls
+                                .sort_unstable_by_key(|call| call.site);
+                        }
                     }
                     return Ok(PreparedDeclaration::Runtime(declaration, application));
                 };
+                let term = &summary.term;
                 if application.is_some() {
                     return Err("an open generic application needs its retained template capture");
                 }
-                let mut projections = Vec::with_capacity(term.parameters.len());
-                for requirement in &term.parameters {
+                let binder_position = |requirement: MachineId| -> Result<u32, &'static str> {
                     let mut origins = static_reach_parameters
                         .iter()
-                        .filter(|row| row.owner == machine.id && row.requirement == *requirement);
+                        .filter(|row| row.owner == machine.id && row.requirement == requirement);
                     let origin = origins
                         .next()
                         .ok_or("generic reach escapes its originating static binder")?;
                     if origins.next().is_some() {
                         return Err("generic reach has multiple originating static binders");
                     }
+                    Ok(origin.parameter)
+                };
+                let mut projections = Vec::with_capacity(term.parameters.len());
+                for requirement in &term.parameters {
+                    let parameter = binder_position(*requirement)?;
                     if program
                         .machine_context(*requirement)
                         .map(|row| &row.value_arguments)
@@ -429,12 +470,44 @@ pub(crate) fn declare(
                         .ok_or("generic reach member lost its source declaration")?;
                     projections.push(
                         terminal_check_tables::contracts::GenericCallbackDependency {
-                            parameter: origin.parameter,
+                            parameter,
                             requirement: *requirement,
                             member: semantic_identity(typed, member, identities)?,
                         },
                     );
                 }
+                let suspension = summary.suspension.substitute(|requirement| {
+                    Ok(terminal_psi::ContractDependency::parameter(
+                        binder_position(requirement)?,
+                        true,
+                    ))
+                })?;
+                let blocking = summary.blocking.substitute(|requirement| {
+                    Ok(terminal_psi::ContractDependency::parameter(
+                        binder_position(requirement)?,
+                        true,
+                    ))
+                })?;
+                let crashes = [
+                    summary.crashes[0].substitute(|requirement| {
+                        Ok(terminal_psi::ContractDependency::parameter(
+                            binder_position(requirement)?,
+                            true,
+                        ))
+                    })?,
+                    summary.crashes[1].substitute(|requirement| {
+                        Ok(terminal_psi::ContractDependency::parameter(
+                            binder_position(requirement)?,
+                            true,
+                        ))
+                    })?,
+                ];
+                let termination = summary.termination.substitute(|requirement| {
+                    Ok(terminal_psi::ContractDependency::parameter(
+                        binder_position(requirement)?,
+                        true,
+                    ))
+                })?;
                 let checking = checking_envelopes
                     .get(machine.id)
                     .and_then(Option::as_ref)
@@ -455,6 +528,10 @@ pub(crate) fn declare(
                         })
                         .collect::<Result<Vec<_>, &'static str>>()?,
                     &checking.invocations,
+                    &suspension,
+                    &blocking,
+                    &crashes,
+                    &termination,
                     |id| {
                         services
                             .iter()
@@ -469,6 +546,10 @@ pub(crate) fn declare(
                         declaration,
                         base_contract,
                         reach: term.clone(),
+                        suspension,
+                        blocking,
+                        crashes,
+                        termination,
                         projections,
                     },
                 ))
@@ -477,6 +558,28 @@ pub(crate) fn declare(
             _ => Err("the machine has no typed-tree declaration"),
         }
     };
+    // The requirement stays bodyless. Keep its declaration commitment in
+    // the verification unit until the checker has a verdict on the root.
+    elaboration.root_witness_callees = program
+        .root_witness_callees
+        .iter()
+        .map(|(requirement, body, signature)| {
+            let (requirement, body) = (*requirement, *body);
+            let declaration = elaboration
+                .module
+                .machine(requirement)
+                .and_then(|machine| declare_machine(machine, Some(signature), &mut identities).ok())
+                .and_then(|prepared| match prepared {
+                    PreparedDeclaration::Runtime(declaration, None) => Some(declaration),
+                    _ => None,
+                });
+            terminal_check_tables::program::RootWitnessCallee {
+                requirement,
+                body,
+                declaration,
+            }
+        })
+        .collect();
     let mut outcomes_list: Vec<(MachineId, Result<PreparedDeclaration, &'static str>)> =
         Vec::with_capacity(elaboration.module.machines.len());
     if parallel && !identities.is_invocation_scoped() && elaboration.module.machines.len() >= 2 {
@@ -491,7 +594,7 @@ pub(crate) fn declare(
                     return None;
                 }
                 let mut local_identities = TerminalIdentityTableBuilder::default();
-                let stated = declare_machine(machine, &mut local_identities);
+                let stated = declare_machine(machine, None, &mut local_identities);
                 Some((machine.id, stated, local_identities))
             })
             .collect();
@@ -524,7 +627,7 @@ pub(crate) fn declare(
             if requirements_list.contains(&machine.id) {
                 continue;
             }
-            let stated = declare_machine(machine, &mut identities);
+            let stated = declare_machine(machine, None, &mut identities);
             outcomes_list.push((machine.id, stated));
         }
     }
@@ -556,6 +659,7 @@ pub(crate) fn declare(
             program,
             &mut elaboration.module,
             &mut identities,
+            caller_entries,
         )?;
         for definition in program.predicate_definitions.iter().flatten() {
             let declaration = semantic_identity(typed, definition.symbol, &mut identities)?;
@@ -601,6 +705,7 @@ pub(crate) fn declare(
             .execution
             .declaration_contracts
             .is_empty()
+            && program.applied_operations.is_empty()
         {
             return Ok(());
         }
@@ -1058,7 +1163,14 @@ fn application(
                 {
                     return Err("a specialization changed its bound or remaining binder roster");
                 }
-                (parameters, false)
+                let mut bound = parameters.to_vec();
+                bound.extend(
+                    typed
+                        .machine_callable_parameters(declared)
+                        .into_iter()
+                        .skip(source.len()),
+                );
+                (bound, false)
             }
             MachineInstantiation::Capture(selection, capture) => {
                 let owner = typed
@@ -1067,24 +1179,27 @@ fn application(
                 if capture.normalized_template_identity != callable {
                     return Err("a captured application lost its exact source template");
                 }
-                (typed.conformance_type_parameters(owner), true)
+                (typed.conformance_type_parameters(owner).to_vec(), true)
             }
         };
-    let mut prepared = (declared.conformance_bounds.is_empty()
-        && parameters.iter().all(|parameter| {
+    let mut prepared = parameters
+        .iter()
+        .all(|parameter| {
             matches!(
                 parameter.kind,
-                TypeParameterKind::Type | TypeParameterKind::Machine { .. }
+                TypeParameterKind::Type
+                    | TypeParameterKind::Implementation
+                    | TypeParameterKind::Machine { .. }
             ) || parameter.kind.is_const_or_value()
-        }))
-    .then(|| PreparedApplication {
-        template,
-        enclosing_capture,
-        fixed: None,
-        operational: None,
-        parameter_kinds: Vec::with_capacity(bindings.len()),
-        telescope: Vec::with_capacity(bindings.len()),
-    });
+        })
+        .then(|| PreparedApplication {
+            template,
+            enclosing_capture,
+            authored_terminates: false,
+            forwarded_calls: Vec::new(),
+            parameter_kinds: Vec::with_capacity(bindings.len()),
+            telescope: Vec::with_capacity(bindings.len()),
+        });
     if prepared.is_some()
         && (parameters.len() != bindings.len()
             || !parameters.iter().zip(bindings).all(|(parameter, binding)| {
@@ -1094,6 +1209,9 @@ fn application(
                             matches!(parameter.kind, TypeParameterKind::Type)
                         }
                         StaticMachineBindingValue::Const(_) => parameter.kind.is_const_or_value(),
+                        StaticMachineBindingValue::Conformance(_) => {
+                            parameter.kind == TypeParameterKind::Implementation
+                        }
                         StaticMachineBindingValue::Machine(_) => {
                             matches!(parameter.kind, TypeParameterKind::Machine { .. })
                         }
@@ -1105,6 +1223,7 @@ fn application(
     }
     let commitment = application_bindings_commitment(
         typed,
+        sources,
         &callable,
         bindings,
         binder_reach,
@@ -1138,6 +1257,7 @@ fn application(
 // Checked bodies and descriptions use the same complete argument calculation.
 fn application_bindings_commitment(
     typed: &TypedTrees,
+    sources: &[(source_text::SourceId, [u8; 32])],
     callable: &str,
     bindings: &[crate::source_state::static_applications::StaticMachineBinding],
     binder_reach: &[(SymbolHandle, Option<Vec<semantic_vocabulary::ServiceId>>)],
@@ -1162,35 +1282,10 @@ fn application_bindings_commitment(
                         }));
                 }
             }
-            // conformances.md, "Resulting-value identity": a name "creates
-            // no additional identity", so the implementation is stated by
-            // the declaration that stands for its value, whichever name the
-            // application wrote. The kind is hashed with it, so a type and
-            // an implementation never commit alike.
-            StaticMachineBindingValue::Conformance(argument) => {
-                let named = argument.symbol;
-                if !named.is_valid()
-                    || !typed.symbols.symbols().nodes().is_valid(named)
-                    || typed.symbols.get(named).kind != symbols::SymbolKind::Conformance
-                {
-                    return Err("an application's implementation argument names no implementation");
-                }
-                let identity =
-                    semantic_identity(typed, typed.implementation_value_head(named), identities)?;
-                commitment.conformance_argument(identities.text(identity).ok_or(
-                    "an application's implementation identity is absent from its table",
-                )?)?;
-            }
-            // generics.md, "Closed applications and canonical identity":
-            // a value argument is part of the application's identity. It is
-            // stated by the exact binder's type and the prepared value's
-            // canonical typed encoding, so `7` given to a `u8` and to a `u64`
-            // parameter, or a value and a type, never commit alike. A
-            // Boolean is stated the same way, by `true` or `false`: its
-            // parameter's type is `bool`, which no integer literal lands in.
-            StaticMachineBindingValue::Const(value_reference) => {
-                let argument =
-                    const_argument(typed, binding.parameter, *value_reference, bindings)?;
+            // The record supplied to an implementation binder is an ordinary
+            // static value. Both spellings publish its complete canonical value.
+            StaticMachineBindingValue::Conformance(_) | StaticMachineBindingValue::Const(_) => {
+                let argument = const_argument(typed, sources, binding, bindings)?;
                 commitment.const_argument(&argument)?;
                 if let Some(prepared) = prepared.as_mut() {
                     prepared.parameter_kinds.push(1);
@@ -1227,13 +1322,23 @@ fn application_bindings_commitment(
                         .next()
                         .filter(|(parameter, _)| *parameter == binding.parameter)
                         .ok_or("an application's callable binder lost its reach ceiling")?;
+                    let (crashes, terminates) =
+                        crate::read::services::static_callback_boolean_bounds(
+                            typed,
+                            contract.signature(),
+                        );
                     prepared.parameter_kinds.push(3);
                     prepared.telescope.push(PreparedParameter::Machine {
                         selected: identity,
-                        upper_bound: upper_bound.clone(),
-                        upper_bound_may_suspend: contract.signature().suspends,
-                        upper_bound_may_block: contract.signature().blocks,
-                        upper_bound_crashes_none: contract.signature().declares_no_crash_route,
+                        template: crate::is_generic_template(typed, machine)
+                            .then_some(machine.symbol),
+                        bounds: CallbackBounds {
+                            reach: upper_bound.clone(),
+                            may_suspend: contract.signature().suspends,
+                            may_block: contract.signature().blocks,
+                            crashes,
+                            terminates,
+                        },
                     });
                 }
             }
@@ -1380,6 +1485,7 @@ pub(crate) fn access_caller_route(
         } else {
             let commitment = application_bindings_commitment(
                 typed,
+                sources,
                 &callable,
                 &bindings,
                 &[],
@@ -1411,13 +1517,25 @@ fn type_argument(
 
 fn const_argument(
     typed: &TypedTrees,
-    binder: SymbolHandle,
-    reference: crate::source_state::types::TypeReferenceHandle,
+    sources: &[(source_text::SourceId, [u8; 32])],
+    binding: &crate::source_state::static_applications::StaticMachineBinding,
     bindings: &[crate::source_state::static_applications::StaticMachineBinding],
 ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
     use crate::source_state::data::TypeParameterKind;
+    use crate::source_state::static_applications::StaticMachineBindingValue;
     use application_identity::const_value::CanonicalConstValue;
 
+    let reference = match &binding.value {
+        StaticMachineBindingValue::Conformance(argument) => {
+            let selected = typed
+                .conformance_by_symbol(argument.symbol)
+                .ok_or("an application's implementation argument names no implementation")?;
+            return typed.canonical_operation_record_value(selected.symbol, sources);
+        }
+        StaticMachineBindingValue::Const(reference) => *reference,
+        _ => return Err("an application's value belongs to another binding kind"),
+    };
+    let binder = binding.parameter;
     let parameter = typed
         .data_type_parameter_by_symbol(binder)
         .ok_or("an application's value binder has no declaration")?;
@@ -1462,11 +1580,7 @@ fn const_argument(
         if !required.same_application(typed, &actual) {
             return Err("an application's record argument has another declared schema");
         }
-        let sources = source_admission::source_identity::toolchain_source_identities(
-            typed.symbols.source_files(),
-        )
-        .map_err(|_| "an application's record argument lost its exact source registry")?;
-        return typed.canonical_operation_record_value(operand.symbol, &sources);
+        return typed.canonical_operation_record_value(selected.symbol, sources);
     }
     if typed.primitive_type_reference(type_reference).is_none() {
         let operand = typed.static_operand_from_type_reference(reference)?;
@@ -1515,6 +1629,32 @@ pub(crate) fn close_specializations_with_bases(
     applications: Vec<(MachineId, PreparedApplication)>,
     closure: &mut Elaboration,
 ) -> Result<(), (MachineId, &'static str)> {
+    let (polymorphic, direct): (Vec<_>, Vec<_>) =
+        applications.into_iter().partition(|(_, application)| {
+            application.telescope.iter().any(|parameter| {
+                matches!(
+                    parameter,
+                    PreparedParameter::Machine {
+                        template: Some(_),
+                        ..
+                    }
+                )
+            })
+        });
+    if !direct.is_empty() {
+        close_specialization_wave(bases, direct, closure)?;
+    }
+    if !polymorphic.is_empty() {
+        close_specialization_wave(bases, polymorphic, closure)?;
+    }
+    Ok(())
+}
+
+fn close_specialization_wave(
+    bases: &TemplateCommitments,
+    applications: Vec<(MachineId, PreparedApplication)>,
+    closure: &mut Elaboration,
+) -> Result<(), (MachineId, &'static str)> {
     let mut chosen = applications
         .iter()
         .flat_map(|(_, application)| {
@@ -1522,7 +1662,11 @@ pub(crate) fn close_specializations_with_bases(
                 .telescope
                 .iter()
                 .filter_map(|parameter| match parameter {
-                    PreparedParameter::Machine { selected, .. } => Some(*selected),
+                    PreparedParameter::Machine {
+                        selected,
+                        template: None,
+                        ..
+                    } => Some(*selected),
                     _ => None,
                 })
         })
@@ -1544,31 +1688,138 @@ pub(crate) fn close_specializations_with_bases(
                 Some((
                     declaration.semantic_declaration,
                     ReachSelection {
-                        callee: machine.id,
+                        callee: Some(machine.id),
                         contract: declaration.contract,
                         reach: machine.published_service_ceiling.clone(),
                         may_suspend: declaration.published_may_suspend,
                         may_block: declaration.published_may_block,
-                        may_crash: !machine.crash_routes.is_empty(),
+                        crashes: terminal_semantics::static_reach::crash_flags(
+                            &machine.crash_routes,
+                        ),
+                        terminates: machine.contract.termination
+                            == semantic_vocabulary::Termination::Terminates,
+                        schema: None,
                     },
                 ))
             })
             .collect::<Vec<_>>()
     };
+    let mut schema_chosen = applications
+        .iter()
+        .flat_map(|(_, application)| {
+            application
+                .telescope
+                .iter()
+                .filter_map(|parameter| match parameter {
+                    PreparedParameter::Machine {
+                        selected,
+                        template: Some(template),
+                        ..
+                    } => Some((*selected, *template)),
+                    _ => None,
+                })
+        })
+        .collect::<Vec<_>>();
+    schema_chosen.sort_unstable_by_key(|(selected, _)| *selected);
+    schema_chosen.dedup_by_key(|(selected, _)| *selected);
+    for (selected, template) in schema_chosen {
+        let mut instances = closure.module.machines.iter().filter(|machine| {
+            machine
+                .closed_reach_application
+                .as_ref()
+                .is_some_and(|app| app.template_identity == selected)
+        });
+        let selection = if let Some(first) = instances.next() {
+            let first_app = first
+                .closed_reach_application
+                .as_ref()
+                .expect("filtered for closed_reach_application");
+            let template_commitment = first_app.template_commitment;
+            let mut reach = first.published_service_ceiling.clone();
+            let first_decl = first.declaration.as_ref();
+            let mut may_suspend = first_decl.is_some_and(|decl| decl.published_may_suspend);
+            let mut may_block = first_decl.is_some_and(|decl| decl.published_may_block);
+            let mut crashes = terminal_semantics::static_reach::crash_flags(&first.crash_routes);
+            let mut terminates =
+                first.contract.termination == semantic_vocabulary::Termination::Terminates;
+            for instance in instances {
+                let app = instance
+                    .closed_reach_application
+                    .as_ref()
+                    .expect("filtered for closed_reach_application");
+                if app.template_commitment != template_commitment {
+                    return Err((
+                        instance.id,
+                        "polymorphic callback instances disagree on their template commitment",
+                    ));
+                }
+                reach.extend_from_slice(&instance.published_service_ceiling);
+                if let Some(decl) = instance.declaration.as_ref() {
+                    may_suspend |= decl.published_may_suspend;
+                    may_block |= decl.published_may_block;
+                }
+                let instance_crashes =
+                    terminal_semantics::static_reach::crash_flags(&instance.crash_routes);
+                crashes[0] |= instance_crashes[0];
+                crashes[1] |= instance_crashes[1];
+                terminates &=
+                    instance.contract.termination == semantic_vocabulary::Termination::Terminates;
+            }
+            reach.sort_unstable();
+            reach.dedup();
+            ReachSelection {
+                callee: None,
+                contract: template_commitment,
+                reach,
+                may_suspend,
+                may_block,
+                crashes,
+                terminates,
+                schema: Some(terminal_psi::ClosedReachSchema {
+                    template_identity: selected,
+                    template_commitment,
+                }),
+            }
+        } else if let Some(Ok(Some(base))) = bases.get(&template).copied() {
+            ReachSelection {
+                callee: None,
+                contract: base,
+                reach: Vec::new(),
+                may_suspend: false,
+                may_block: false,
+                crashes: [false, false],
+                terminates: true,
+                schema: Some(terminal_psi::ClosedReachSchema {
+                    template_identity: selected,
+                    template_commitment: base,
+                }),
+            }
+        } else {
+            continue;
+        };
+        selections.push((selected, selection));
+    }
     selections.sort_unstable_by_key(|(identity, _)| *identity);
-    let service_identity = |id| {
-        let services = &closure.module.interfaces.services;
-        let position = services
-            .binary_search_by_key(&id, |service| service.id)
-            .ok()?;
-        closure.module.identities.text(services[position].identity)
-    };
-    let mut machines = closure.module.machines.iter_mut();
+    struct StagedApplication {
+        owner: MachineId,
+        template_base_commitment: [u8; 32],
+        enclosing_capture: bool,
+        authored_terminates: bool,
+        parameter_kinds: Vec<u8>,
+        telescope: Vec<ClosedReachParameter>,
+        calls: Vec<terminal_psi::ClosedReachCall>,
+        forwarded_calls: Vec<terminal_psi::ClosedForwardedCall>,
+        reach: terminal_psi::ContractDependency<Vec<semantic_vocabulary::ServiceId>, Vec<u32>>,
+        operational: [terminal_psi::ContractDependency<bool, Vec<u32>>; 5],
+    }
+
+    let mut staged = Vec::with_capacity(applications.len());
+    let mut identities = std::mem::take(&mut closure.module.identities).into_builder();
     for (owner, application) in applications {
-        let result = (|| {
-            // Both rosters were produced in machine order by declaration.
-            let machine = machines
-                .find(|machine| machine.id == owner)
+        let result: Result<Option<StagedApplication>, &'static str> = (|| {
+            let machine = closure
+                .module
+                .machine(owner)
                 .ok_or("a prepared application has no exact emitted owner")?;
             let Some(template_base_commitment) = bases
                 .get(&application.template)
@@ -1577,38 +1828,574 @@ pub(crate) fn close_specializations_with_bases(
             else {
                 // The template's own failed check form reports its reason and
                 // prevents the compilation from reaching publication.
-                return Ok(());
+                return Ok(None);
             };
-            let [suspension_dependency, blocking_dependency] =
-                application.operational.unwrap_or_else(|| {
-                    [
-                        machine.published_may_suspend.into(),
-                        machine.published_may_block.into(),
-                    ]
+            if application.telescope.iter().any(|parameter| {
+                matches!(
+                    parameter,
+                    PreparedParameter::Machine {
+                        template: Some(template),
+                        ..
+                    } if matches!(bases.get(template), Some(Ok(None)))
+                )
+            }) {
+                // The polymorphic callback's own failed check form reports its
+                // reason and prevents the compilation from reaching publication.
+                return Ok(None);
+            }
+            let telescope = application
+                .telescope
+                .into_iter()
+                .map(|parameter| parameter.close(&selections))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut calls = Vec::new();
+            for invocation in machine.module_invocations() {
+                let Some(binder) = invocation.static_reach_binding else {
+                    continue;
+                };
+                let Some(ClosedReachParameter::Machine(binding)) = telescope.get(binder as usize)
+                else {
+                    return Err("a static callback invocation lost its exact application binder");
+                };
+                let call_application = if let Some(schema) = &binding.schema {
+                    let callee = closure
+                        .module
+                        .machine(invocation.inputs.callee)
+                        .ok_or("a polymorphic callback invocation names an absent callee")?;
+                    let selected = callee
+                        .closed_reach_application
+                        .as_ref()
+                        .ok_or("a polymorphic callback callee has no retained application")?;
+                    if selected.template_identity != schema.template_identity
+                        || selected.template_commitment != schema.template_commitment
+                    {
+                        return Err(
+                            "a polymorphic callback invocation differs from its template schema",
+                        );
+                    }
+                    let arguments = selected
+                        .telescope
+                        .iter()
+                        .map(|parameter| match parameter {
+                            ClosedReachParameter::Type { argument } => {
+                                Ok(terminal_psi::ClosedReachArgument::Type(
+                                    identities.intern(argument),
+                                ))
+                            }
+                            ClosedReachParameter::Const { argument } => {
+                                let text = argument.index_identity().ok_or(
+                                    "a polymorphic callback const argument has no identity",
+                                )?;
+                                Ok(terminal_psi::ClosedReachArgument::Const(
+                                    identities.intern(&text),
+                                ))
+                            }
+                            ClosedReachParameter::Proposition { argument } => {
+                                Ok(terminal_psi::ClosedReachArgument::Proposition(
+                                    identities.intern(argument),
+                                ))
+                            }
+                            ClosedReachParameter::Machine(nested) => {
+                                Ok(terminal_psi::ClosedReachArgument::Machine {
+                                    identity: nested.selected_identity,
+                                    contract_commitment: nested.selected_contract_commitment,
+                                })
+                            }
+                        })
+                        .collect::<Result<Vec<_>, &'static str>>()?;
+                    Some(terminal_psi::ClosedReachCallApplication {
+                        callee: invocation.inputs.callee,
+                        specialization_commitment: selected.specialization_commitment,
+                        arguments,
+                    })
+                } else {
+                    if binding.callee != Some(invocation.inputs.callee) {
+                        return Err("a static callback invocation changed its selected machine");
+                    }
+                    None
+                };
+                calls.push(terminal_psi::ClosedReachCall {
+                    site: invocation.site,
+                    binder,
+                    application: call_application,
                 });
-            let has_static_calls = application.fixed.is_some();
-            let fixed = application
-                .fixed
-                .unwrap_or_else(|| machine.published_service_ceiling.clone());
+            }
+            calls.sort_unstable_by_key(|call| call.site);
+            let mut forwarded_calls = application.forwarded_calls;
+            forwarded_calls.sort_unstable_by_key(|call| call.site);
+            let authored_terminates = application.authored_terminates;
+            Ok(Some(StagedApplication {
+                owner,
+                template_base_commitment,
+                enclosing_capture: application.enclosing_capture,
+                authored_terminates,
+                parameter_kinds: application.parameter_kinds,
+                telescope,
+                calls,
+                forwarded_calls,
+                reach: Default::default(),
+                operational: [
+                    false.into(),
+                    false.into(),
+                    false.into(),
+                    false.into(),
+                    (!authored_terminates).into(),
+                ],
+            }))
+        })();
+        match result {
+            Ok(Some(entry)) => staged.push(entry),
+            Ok(None) => {}
+            Err(reason) => {
+                closure.module.identities = identities.build();
+                return Err((owner, reason));
+            }
+        }
+    }
+    closure.module.identities = identities.build();
+    staged.sort_unstable_by_key(|entry| entry.owner);
+    // Keep only forwarded calls targeting a closed specialized machine in this
+    // module and ensure their binder bindings match exact machine parameters.
+    let staged_owners: Vec<MachineId> = staged.iter().map(|entry| entry.owner).collect();
+    for entry in &mut staged {
+        entry
+            .forwarded_calls
+            .retain(|call| staged_owners.binary_search(&call.callee).is_ok());
+    }
+    // Derive reach, suspension, and blocking dependencies in one unified
+    // fixed point across direct callback calls and forwarded wrapper calls.
+    let mut fixed_reach_base: Vec<Vec<semantic_vocabulary::ServiceId>> =
+        Vec::with_capacity(staged.len());
+    for entry in &staged {
+        let machine = closure.module.machine(entry.owner).ok_or((
+            entry.owner,
+            "a prepared application has no exact emitted owner",
+        ))?;
+        let base = if let Some(ceiling) = &machine.declared_service_reach {
+            ceiling.clone()
+        } else {
+            let mut fixed = terminal_semantics::static_reach::fixed_specialization_reach(
+                &closure.module,
+                machine,
+            )
+            .map_err(|reason| (entry.owner, reason))?;
+            // Exclude services contributed by forwarded calls from the fixed base;
+            // the fixed point below re-adds their exact concrete/non-forwarded parts.
+            if !entry.forwarded_calls.is_empty() {
+                fixed = terminal_semantics::static_reach::direct_machine_service_reach(
+                    &closure.module,
+                    machine,
+                )
+                .map_err(|reason| (entry.owner, reason))?;
+                for call in machine
+                    .module_invocations()
+                    .filter(|call| call.static_reach_binding.is_none())
+                {
+                    let site = match call.site {
+                        semantic_vocabulary::InvocationSite::Operation(id) => {
+                            terminal_psi::CallSite::Operation(id)
+                        }
+                        semantic_vocabulary::InvocationSite::ExternalCompletion(id)
+                        | semantic_vocabulary::InvocationSite::InvokeNoNormal(id)
+                        | semantic_vocabulary::InvocationSite::Cleanup { edge: id, .. } => {
+                            terminal_psi::CallSite::Edge(id)
+                        }
+                    };
+                    if call.inputs.required_contract.is_none()
+                        && entry
+                            .forwarded_calls
+                            .binary_search_by_key(&site, |forwarded| forwarded.site)
+                            .is_ok_and(|pos| {
+                                entry.forwarded_calls[pos].callee == call.inputs.callee
+                            })
+                    {
+                        continue;
+                    }
+                    let contract = closure
+                        .module
+                        .invocation_machine_contract(
+                            call.inputs.callee,
+                            call.inputs.required_contract,
+                        )
+                        .ok_or((entry.owner, "fixed reach call has no exact public contract"))?;
+                    fixed.extend_from_slice(&contract.published_service_ceiling);
+                }
+                fixed.sort_unstable();
+                fixed.dedup();
+            }
+            fixed
+        };
+        fixed_reach_base.push(base);
+    }
+    let propagate_closed = |staged: &mut [StagedApplication],
+                            apply_conservative: bool|
+     -> Result<(), (MachineId, &'static str)> {
+        loop {
+            let mut changed = false;
+            for index in 0..staged.len() {
+                let owner = staged[index].owner;
+                let machine = closure
+                    .module
+                    .machine(owner)
+                    .ok_or((owner, "a prepared application has no exact emitted owner"))?;
+                let mut next_reach = terminal_psi::ContractDependency {
+                    concrete: fixed_reach_base[index].clone(),
+                    parameters: Vec::new(),
+                };
+                if machine.declared_service_reach.is_none() {
+                    for call in &staged[index].calls {
+                        next_reach.insert_parameter(call.binder);
+                    }
+                    for forwarded in &staged[index].forwarded_calls {
+                        let Ok(callee_idx) = staged_owners.binary_search(&forwarded.callee) else {
+                            continue;
+                        };
+                        let substituted = staged[callee_idx]
+                            .reach
+                            .substitute(|callee_binder| {
+                                if let Ok(pos) = forwarded
+                                    .bindings
+                                    .binary_search_by_key(&callee_binder, |(c, _)| *c)
+                                {
+                                    Ok(terminal_psi::ContractDependency {
+                                        concrete: Vec::new(),
+                                        parameters: vec![forwarded.bindings[pos].1],
+                                    })
+                                } else {
+                                    let Some(ClosedReachParameter::Machine(binding)) =
+                                        staged[callee_idx].telescope.get(callee_binder as usize)
+                                    else {
+                                        return Err(
+                                            "forwarded reach dependency is outside callee telescope",
+                                        );
+                                    };
+                                    Ok(terminal_psi::ContractDependency {
+                                        concrete: binding.selected_reach.clone(),
+                                        parameters: Vec::new(),
+                                    })
+                                }
+                            })
+                            .map_err(|reason| (owner, reason))?;
+                        next_reach.join(&substituted);
+                    }
+                }
+                let mut next_ops: [terminal_psi::ContractDependency<bool, Vec<u32>>; 5] =
+                    Default::default();
+                let own_crashes = terminal_semantics::static_reach::direct_machine_crashes(machine);
+                let mut fixed_ops = [false, false, own_crashes[0], own_crashes[1], false];
+                let binding_upper = |binding: &terminal_psi::ClosedReachMachineBinding,
+                                     axis: usize| match axis {
+                    0 => binding.upper_bound_may_suspend,
+                    1 => binding.upper_bound_may_block,
+                    2 => binding.upper_bound_crashes[0],
+                    3 => binding.upper_bound_crashes[1],
+                    _ => !binding.upper_bound_terminates,
+                };
+                let binding_selected =
+                    |binding: &terminal_psi::ClosedReachMachineBinding, axis: usize| match axis {
+                        0 => binding.selected_may_suspend,
+                        1 => binding.selected_may_block,
+                        2 => binding.selected_crashes[0],
+                        3 => binding.selected_crashes[1],
+                        _ => !binding.selected_terminates,
+                    };
+                let substitute_forwarded_ops =
+                    |callee_idx: usize,
+                     bindings: &[(u32, u32)],
+                     next_ops: &mut [terminal_psi::ContractDependency<bool, Vec<u32>>; 5]|
+                     -> Result<(), (MachineId, &'static str)> {
+                        for (axis, next_axis) in next_ops.iter_mut().enumerate() {
+                            let substituted = staged[callee_idx].operational[axis]
+                                .substitute(|callee_binder| {
+                                    if let Ok(bpos) =
+                                        bindings.binary_search_by_key(&callee_binder, |(c, _)| *c)
+                                    {
+                                        let caller_binder = bindings[bpos].1;
+                                        let Some(ClosedReachParameter::Machine(binding)) =
+                                            staged[index].telescope.get(caller_binder as usize)
+                                        else {
+                                            return Err(
+                                                "forwarded binder is outside caller telescope",
+                                            );
+                                        };
+                                        Ok(terminal_psi::ContractDependency::parameter(
+                                            caller_binder,
+                                            binding_upper(binding, axis),
+                                        ))
+                                    } else {
+                                        let Some(ClosedReachParameter::Machine(binding)) = staged
+                                            [callee_idx]
+                                            .telescope
+                                            .get(callee_binder as usize)
+                                        else {
+                                            return Err(
+                                                "forwarded callee binder is outside telescope",
+                                            );
+                                        };
+                                        Ok(binding_selected(binding, axis).into())
+                                    }
+                                })
+                                .map_err(|reason| (owner, reason))?;
+                            next_axis.join(&substituted);
+                        }
+                        Ok(())
+                    };
+                let invocation_may_diverge =
+                    |callee: MachineId,
+                     required_contract: Option<semantic_vocabulary::ContractId>,
+                     header: &terminal_psi::MachineContract| {
+                        if header.termination == semantic_vocabulary::Termination::Terminates {
+                            return false;
+                        }
+                        if required_contract.is_none()
+                            && closure
+                                .module
+                                .execution
+                                .callables
+                                .machine_envelope(callee)
+                                .is_some_and(|envelope| {
+                                    matches!(
+                                        &envelope.termination,
+                                        terminal_psi::TerminalCallableTermination::Terminates {
+                                            premises
+                                        } if premises.is_empty()
+                                    )
+                                })
+                        {
+                            return false;
+                        }
+                        true
+                    };
+                for call in machine.module_invocations() {
+                    if let Some(binder) = call.static_reach_binding {
+                        let Some(ClosedReachParameter::Machine(binding)) =
+                            staged[index].telescope.get(binder as usize)
+                        else {
+                            return Err((owner, "worker call lost its declared callable binder"));
+                        };
+                        for (axis, next_axis) in next_ops.iter_mut().enumerate() {
+                            if binding_upper(binding, axis) {
+                                next_axis.insert_parameter(binder);
+                            }
+                        }
+                    } else {
+                        let site = match call.site {
+                            semantic_vocabulary::InvocationSite::Operation(id) => {
+                                terminal_psi::CallSite::Operation(id)
+                            }
+                            semantic_vocabulary::InvocationSite::ExternalCompletion(id)
+                            | semantic_vocabulary::InvocationSite::InvokeNoNormal(id)
+                            | semantic_vocabulary::InvocationSite::Cleanup { edge: id, .. } => {
+                                terminal_psi::CallSite::Edge(id)
+                            }
+                        };
+                        if call.inputs.required_contract.is_none()
+                            && let Ok(pos) = staged[index]
+                                .forwarded_calls
+                                .binary_search_by_key(&site, |forwarded| forwarded.site)
+                            && staged[index].forwarded_calls[pos].callee == call.inputs.callee
+                        {
+                            let bindings = &staged[index].forwarded_calls[pos].bindings;
+                            let callee_idx = staged_owners
+                                .binary_search(&call.inputs.callee)
+                                .map_err(|_| (owner, "forwarded callee lost its closed row"))?;
+                            substitute_forwarded_ops(callee_idx, bindings, &mut next_ops)?;
+                        } else {
+                            let header = closure
+                                .module
+                                .invocation_machine_contract(
+                                    call.inputs.callee,
+                                    call.inputs.required_contract,
+                                )
+                                .ok_or((owner, "fixed call has no public operational contract"))?;
+                            let crashes =
+                                terminal_semantics::static_reach::crash_flags(&header.crash_routes);
+                            fixed_ops[0] |= header.published_may_suspend;
+                            fixed_ops[1] |= header.published_may_block;
+                            fixed_ops[2] |= crashes[0];
+                            fixed_ops[3] |= crashes[1];
+                            fixed_ops[4] |= invocation_may_diverge(
+                                call.inputs.callee,
+                                call.inputs.required_contract,
+                                header,
+                            );
+                        }
+                    }
+                }
+                for formation in &machine.call_formations {
+                    let Some(callee) = formation.tail_callee else {
+                        continue;
+                    };
+                    if let Ok(pos) = staged[index]
+                        .forwarded_calls
+                        .binary_search_by_key(&formation.site, |forwarded| forwarded.site)
+                        && staged[index].forwarded_calls[pos].callee == callee
+                    {
+                        let bindings = &staged[index].forwarded_calls[pos].bindings;
+                        let callee_idx = staged_owners
+                            .binary_search(&callee)
+                            .map_err(|_| (owner, "forwarded tail callee lost its closed row"))?;
+                        substitute_forwarded_ops(callee_idx, bindings, &mut next_ops)?;
+                    } else {
+                        let header = closure
+                            .module
+                            .machine(callee)
+                            .ok_or((owner, "tail call has no public operational contract"))?;
+                        let crashes =
+                            terminal_semantics::static_reach::crash_flags(&header.crash_routes);
+                        fixed_ops[0] |= header.published_may_suspend;
+                        fixed_ops[1] |= header.published_may_block;
+                        fixed_ops[2] |= crashes[0];
+                        fixed_ops[3] |= crashes[1];
+                        if callee != owner {
+                            fixed_ops[4] |= invocation_may_diverge(callee, None, &header.contract);
+                        }
+                    }
+                }
+                for call in machine.boundary_invocations() {
+                    let header = closure
+                        .module
+                        .execution
+                        .callables
+                        .boundary_envelope(call.boundary)
+                        .ok_or((owner, "boundary call has no public operational contract"))?;
+                    let boundary = closure
+                        .module
+                        .boundary_machine(call.boundary)
+                        .ok_or((owner, "boundary call has no public contract"))?;
+                    let crashes =
+                        terminal_semantics::static_reach::crash_flags(&boundary.crash_routes);
+                    fixed_ops[0] |= header.suspends;
+                    fixed_ops[1] |= header.blocks;
+                    fixed_ops[2] |= crashes[0];
+                    fixed_ops[3] |= crashes[1];
+                    fixed_ops[4] |= !matches!(
+                        header.termination,
+                        terminal_psi::TerminalCallableTermination::Terminates { .. }
+                    );
+                }
+                for call in machine.callable_invocations() {
+                    let contract = closure
+                        .module
+                        .execution
+                        .callables
+                        .contract(call.inputs.contract)
+                        .ok_or((owner, "runtime call has no public operational contract"))?;
+                    let crashes =
+                        terminal_semantics::static_reach::crash_flags(&contract.proof.crash_routes);
+                    fixed_ops[0] |= contract.envelope.suspends;
+                    fixed_ops[1] |= contract.envelope.blocks;
+                    fixed_ops[2] |= crashes[0];
+                    fixed_ops[3] |= crashes[1];
+                    fixed_ops[4] |= !matches!(
+                        contract.envelope.termination,
+                        terminal_psi::TerminalCallableTermination::Terminates { .. }
+                    );
+                }
+                let declared_crashes = machine
+                    .contract
+                    .declared_crash_routes
+                    .as_deref()
+                    .map(terminal_semantics::static_reach::crash_flags);
+                let published_crashes =
+                    terminal_semantics::static_reach::crash_flags(&machine.crash_routes);
+                let published = [
+                    machine.published_may_suspend,
+                    machine.published_may_block,
+                    published_crashes[0],
+                    published_crashes[1],
+                    !staged[index].authored_terminates,
+                ];
+                for axis in 0..5 {
+                    if (axis == 2 || axis == 3)
+                        && declared_crashes.is_some_and(|declared| !declared[axis - 2])
+                    {
+                        next_ops[axis] = false.into();
+                    } else if axis == 4 && !staged[index].authored_terminates {
+                        next_ops[4] = true.into();
+                    } else if fixed_ops[axis]
+                        || (axis < 4
+                            && apply_conservative
+                            && !next_ops[axis].possible()
+                            && published[axis])
+                    {
+                        next_ops[axis] = true.into();
+                    } else {
+                        next_ops[axis].normalize();
+                    }
+                }
+                if staged[index].reach != next_reach {
+                    staged[index].reach = next_reach;
+                    changed = true;
+                }
+                if staged[index].operational != next_ops {
+                    staged[index].operational = next_ops;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        Ok(())
+    };
+    propagate_closed(&mut staged, false)?;
+    propagate_closed(&mut staged, true)?;
+
+    let service_identity = |id| {
+        let services = &closure.module.interfaces.services;
+        let position = services
+            .binary_search_by_key(&id, |service| service.id)
+            .ok()?;
+        closure.module.identities.text(services[position].identity)
+    };
+    for entry in staged {
+        let owner = entry.owner;
+        let result = (|| {
+            let [
+                suspension_dependency,
+                blocking_dependency,
+                trap_dependency,
+                abort_dependency,
+                termination_dependency,
+            ] = entry.operational;
+            let crash_dependencies = [trap_dependency, abort_dependency];
+            let reach_dependency = entry.reach;
+            let mut parameter_kinds = entry.parameter_kinds;
+            let mut telescope = entry.telescope;
+            let template_commitment = terminal_psi::closed_reach_template_commitment(
+                entry.template_base_commitment,
+                &telescope,
+                &suspension_dependency,
+                &blocking_dependency,
+                &crash_dependencies,
+                &termination_dependency,
+                service_identity,
+            )?;
+            let derived = reach_dependency.evaluate(|position| {
+                let Some(ClosedReachParameter::Machine(binding)) = telescope.get(position as usize)
+                else {
+                    return Err("a static reach dependency is not a machine binder");
+                };
+                Ok(binding.selected_reach.as_slice())
+            })?;
+            let machine = closure
+                .module
+                .machines
+                .iter_mut()
+                .find(|machine| machine.id == owner)
+                .ok_or("a prepared application has no exact emitted owner")?;
+            if derived != machine.published_service_ceiling {
+                return Err(
+                    "static callback reach differs from the checked machine's published reach",
+                );
+            }
             let specialization = machine
                 .declaration
                 .as_mut()
                 .and_then(|declaration| declaration.specialization.as_mut())
                 .ok_or("a prepared application has no checked declaration")?;
-            let mut parameter_kinds = application.parameter_kinds;
-            let mut telescope = application
-                .telescope
-                .into_iter()
-                .map(|parameter| parameter.close(&selections))
-                .collect::<Result<Vec<_>, _>>()?;
-            let template_commitment = terminal_psi::closed_reach_template_commitment(
-                template_base_commitment,
-                &telescope,
-                &suspension_dependency,
-                &blocking_dependency,
-                service_identity,
-            )?;
-            let capture = application.enclosing_capture.then(|| {
+            let capture = entry.enclosing_capture.then(|| {
                 let template_identity = specialization.template_callable;
                 // The map supplied all the bindings. The owned method has
                 // no separate static arguments at this call.
@@ -1619,10 +2406,12 @@ pub(crate) fn close_specializations_with_bases(
                 });
                 ClosedReachCapture {
                     template_identity,
-                    template_base_commitment,
+                    template_base_commitment: entry.template_base_commitment,
                     template_commitment,
                     suspension_dependency: suspension_dependency.clone(),
                     blocking_dependency: blocking_dependency.clone(),
+                    crash_dependencies: crash_dependencies.clone(),
+                    termination_dependency: termination_dependency.clone(),
                     specialization_commitment: specialization.commitment,
                     parameter_kinds: std::mem::take(&mut parameter_kinds),
                     telescope: std::mem::take(&mut telescope),
@@ -1630,58 +2419,21 @@ pub(crate) fn close_specializations_with_bases(
             });
             let template_identity = specialization.template_semantic_declaration;
             let specialization_commitment = specialization.commitment;
-            let mut calls = Vec::new();
-            for invocation in machine.module_invocations() {
-                let Some(binder) = invocation.static_reach_binding else {
-                    continue;
-                };
-                let Some(ClosedReachParameter::Machine(binding)) = telescope.get(binder as usize)
-                else {
-                    return Err("a static callback invocation lost its exact application binder");
-                };
-                if binding.callee != Some(invocation.inputs.callee) {
-                    return Err("a static callback invocation changed its selected machine");
-                }
-                calls.push(terminal_psi::ClosedReachCall {
-                    site: invocation.site,
-                    binder,
-                    application: None,
-                });
-            }
-            calls.sort_unstable_by_key(|call| call.site);
-            if has_static_calls == calls.is_empty() {
-                return Err("a static callback reach dependency lost its invocation");
-            }
-            let mut dependencies = calls.iter().map(|call| call.binder).collect::<Vec<_>>();
-            dependencies.sort_unstable();
-            dependencies.dedup();
-            let mut derived = fixed.clone();
-            for position in &dependencies {
-                let ClosedReachParameter::Machine(binding) = &telescope[*position as usize] else {
-                    return Err("a static reach dependency is not a machine binder");
-                };
-                derived.extend(&binding.selected_reach);
-            }
-            derived.sort_unstable();
-            derived.dedup();
-            if derived != machine.published_service_ceiling {
-                return Err(
-                    "static callback reach differs from the checked machine's published reach",
-                );
-            }
             machine.closed_reach_application = Some(ClosedReachApplication {
                 template_identity,
-                template_base_commitment,
+                template_base_commitment: entry.template_base_commitment,
                 template_commitment,
                 suspension_dependency,
                 blocking_dependency,
+                crash_dependencies,
+                termination_dependency,
                 specialization_commitment,
                 parameter_kinds,
                 telescope,
                 capture,
-                fixed,
-                dependencies,
-                calls,
+                reach_dependency,
+                calls: entry.calls,
+                forwarded_calls: entry.forwarded_calls,
             });
             Ok(())
         })();
@@ -1691,12 +2443,14 @@ pub(crate) fn close_specializations_with_bases(
 }
 
 struct ReachSelection {
-    callee: MachineId,
+    callee: Option<MachineId>,
     contract: [u8; 32],
     reach: Vec<semantic_vocabulary::ServiceId>,
     may_suspend: bool,
     may_block: bool,
-    may_crash: bool,
+    crashes: [bool; 2],
+    terminates: bool,
+    schema: Option<terminal_psi::ClosedReachSchema>,
 }
 
 impl PreparedParameter {
@@ -1704,27 +2458,11 @@ impl PreparedParameter {
         self,
         selections: &[(terminal_psi::TerminalIdentityIndex, ReachSelection)],
     ) -> Result<ClosedReachParameter, &'static str> {
-        let (
-            selected,
-            upper_bound,
-            upper_bound_may_suspend,
-            upper_bound_may_block,
-            upper_bound_crashes_none,
-        ) = match self {
+        let (selected, bounds) = match self {
             Self::Ready(parameter) => return Ok(parameter),
             Self::Machine {
-                selected,
-                upper_bound,
-                upper_bound_may_suspend,
-                upper_bound_may_block,
-                upper_bound_crashes_none,
-            } => (
-                selected,
-                upper_bound,
-                upper_bound_may_suspend,
-                upper_bound_may_block,
-                upper_bound_crashes_none,
-            ),
+                selected, bounds, ..
+            } => (selected, bounds),
         };
         let first = selections.partition_point(|(identity, _)| *identity < selected);
         let Some((_, callee)) = selections
@@ -1739,43 +2477,32 @@ impl PreparedParameter {
         {
             return Err("a selected static callback has multiple admitted executable declarations");
         }
-        if upper_bound.as_ref().is_some_and(|upper_bound| {
-            callee
-                .reach
-                .iter()
-                .any(|service| upper_bound.binary_search(service).is_err())
-        }) {
-            return Err("a selected static callback exceeds its authored reach bound");
-        }
-        if (callee.may_suspend && !upper_bound_may_suspend)
-            || (callee.may_block && !upper_bound_may_block)
-        {
-            return Err("a selected static callback exceeds its operational bound");
-        }
-        // effects.md: `crashes none` admits only crash-free selections. A
-        // private callback's inferred routes count as much as authored ones.
-        if callee.may_crash && upper_bound_crashes_none {
-            return Err(
-                "a selected static callback may crash, and its binder declares `crashes none`",
-            );
-        }
+        bounds.admits(
+            &callee.reach,
+            callee.may_suspend,
+            callee.may_block,
+            callee.crashes,
+            callee.terminates,
+        )?;
         Ok(ClosedReachParameter::Machine(
             terminal_psi::ClosedReachMachineBinding {
                 nominal_requirement: None,
                 requirement_parameter_kinds: Vec::new(),
                 requirement_arguments: Vec::new(),
-                upper_bound,
-                upper_bound_may_suspend,
-                upper_bound_may_block,
-                upper_bound_crashes_none,
+                upper_bound: bounds.reach,
+                upper_bound_may_suspend: bounds.may_suspend,
+                upper_bound_may_block: bounds.may_block,
+                upper_bound_crashes: bounds.crashes,
+                upper_bound_terminates: bounds.terminates,
                 selected_may_suspend: callee.may_suspend,
                 selected_may_block: callee.may_block,
-                selected_may_crash: callee.may_crash,
+                selected_crashes: callee.crashes,
+                selected_terminates: callee.terminates,
                 selected_identity: selected,
                 selected_contract_commitment: callee.contract,
                 selected_reach: callee.reach.clone(),
-                callee: Some(callee.callee),
-                schema: None,
+                callee: callee.callee,
+                schema: callee.schema.clone(),
             },
         ))
     }
@@ -1844,6 +2571,7 @@ use crate::source_state::service_declarations::service_declaration_commitment;
 pub(crate) fn boundary(
     typed: &TypedTrees,
     symbol: SymbolHandle,
+    header: &BoundaryDeclarationSource,
     execution: terminal_psi::CheckedBoundaryExecution,
     signature: &Signature,
     published: Published<'_>,
@@ -1876,14 +2604,16 @@ pub(crate) fn boundary(
             ));
         }
         return top_level_boundary(
-            typed, symbol, execution, signature, published, None, identities,
+            typed, symbol, header, execution, signature, published, None, identities,
         );
     }
     if matches!(
         execution,
         terminal_psi::CheckedBoundaryExecution::HostedPrimitive { .. }
     ) {
-        return primitive_boundary(typed, symbol, execution, signature, published, identities);
+        return primitive_boundary(
+            typed, symbol, header, execution, signature, published, identities,
+        );
     }
     let (owner, requirement) = typed
         .trait_machine_signature(symbol)
@@ -1934,6 +2664,7 @@ pub(crate) fn boundary(
 fn primitive_boundary(
     typed: &TypedTrees,
     symbol: SymbolHandle,
+    header: &BoundaryDeclarationSource,
     execution: terminal_psi::CheckedBoundaryExecution,
     signature: &Signature,
     published: Published<'_>,
@@ -1993,6 +2724,7 @@ fn primitive_boundary(
     top_level_boundary(
         typed,
         symbol,
+        header,
         execution,
         signature,
         published,
@@ -2005,6 +2737,7 @@ fn primitive_boundary(
 fn top_level_boundary(
     typed: &TypedTrees,
     symbol: SymbolHandle,
+    header: &BoundaryDeclarationSource,
     execution: terminal_psi::CheckedBoundaryExecution,
     signature: &Signature,
     published: Published<'_>,
@@ -2058,17 +2791,26 @@ fn top_level_boundary(
     let owner = NominalDeclarationIdentity::new(
         nominal(typed, &sources, symbol, identities).map_err(Diagnostic::error)?,
     );
-    let type_text = |reference| {
-        typed
-            .type_identity_text(typed.package_qualified_type_identity(reference))
-            .filter(|text| !text.is_empty())
-            .ok_or_else(|| Diagnostic::error("primitive signature type has no identity"))
+    // An activation transports loans between its inputs and result. Publish
+    // their region ordinals and the exact callable selected inside an owner.
+    let (parameter_types, result_type) = if matches!(
+        execution,
+        terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+    ) {
+        (header.parameter_types.clone(), header.result_type.clone())
+    } else {
+        let type_text = |reference| {
+            typed
+                .type_identity_text(typed.package_qualified_type_identity(reference))
+                .filter(|text| !text.is_empty())
+                .ok_or_else(|| Diagnostic::error("primitive signature type has no identity"))
+        };
+        let parameters = formals
+            .iter()
+            .map(|formal| type_text(formal.type_reference))
+            .collect::<Result<Vec<_>, _>>()?;
+        (parameters, type_text(return_type)?)
     };
-    let parameter_types = formals
-        .iter()
-        .map(|formal| type_text(formal.type_reference))
-        .collect::<Result<Vec<_>, _>>()?;
-    let result_type = type_text(return_type)?;
     let contract = declaration_contract_commitment(
         typed,
         &sources,
@@ -2086,29 +2828,11 @@ fn top_level_boundary(
         published,
     )
     .map_err(Diagnostic::error)?;
-    let (specialization, method_arguments) = if let Some(row) = typed.machine_specialization(symbol)
-    {
-        let (application, prepared) =
-            application(typed, &sources, symbol, row.template, &[], identities)
-                .map_err(Diagnostic::error)?;
-        let prepared =
-            prepared.ok_or_else(|| Diagnostic::error("primitive has no closed argument record"))?;
-        let arguments = prepared
-            .telescope
-            .iter()
-            .map(|parameter| match parameter {
-                PreparedParameter::Ready(ClosedReachParameter::Type { argument }) => Ok(
-                    terminal_psi::ClosedReachArgument::Type(identities.intern(argument)),
-                ),
-                _ => Err(Diagnostic::error(
-                    "primitive has an unsupported generic argument kind",
-                )),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        (Some(application), arguments)
-    } else {
-        (None, Vec::new())
-    };
+    let specialization = header
+        .application
+        .as_ref()
+        .map(|source| source.specialization(identities));
+    let method_arguments = header.method_arguments(identities);
     let source = CheckedMachineDeclaration {
         machine: owner.clone(),
         state: NominalDeclarationIdentity::new(
@@ -2538,8 +3262,24 @@ pub(crate) struct BoundaryDeclarationSource {
 #[derive(Debug, Clone)]
 struct BoundaryApplicationSource {
     template: String,
+    entry: String,
     semantic: String,
     application: RequirementApplicationSource,
+}
+
+impl BoundaryApplicationSource {
+    fn specialization(
+        &self,
+        identities: &mut TerminalIdentityTableBuilder,
+    ) -> terminal_psi::CheckedMachineSpecialization {
+        let template = identities.intern(&self.template);
+        let semantic = identities.intern(&self.semantic);
+        let mut closed = self
+            .application
+            .publish_specialization(template, semantic, identities);
+        closed.template_entry = NominalDeclarationIdentity::new(identities.intern(&self.entry));
+        closed
+    }
 }
 
 impl BoundaryDeclarationSource {
@@ -2635,6 +3375,7 @@ pub(crate) fn boundary_source(
             .map(|closed| -> Result<_, &'static str> {
                 Ok(BoundaryApplicationSource {
                     template: nominal_text(closed.template)?,
+                    entry: nominal_text(closed.template)?,
                     semantic: typed
                         .normalized_hermetic_symbol_identity(closed.template)
                         .map_err(
@@ -2694,13 +3435,10 @@ pub(crate) fn boundary_declaration(
     commit_structural_guarantees(typed, &sources, signature, identities, &mut commitment)?;
     proof.crash_routes.hash(&mut commitment);
     signature.termination.hash(&mut commitment);
-    let specialization = source.application.as_ref().map(|source| {
-        let template = identities.intern(&source.template);
-        let semantic = identities.intern(&source.semantic);
-        source
-            .application
-            .publish_specialization(template, semantic, identities)
-    });
+    let specialization = source
+        .application
+        .as_ref()
+        .map(|source| source.specialization(identities));
     Ok(CheckedMachineDeclaration {
         machine: NominalDeclarationIdentity::new(identities.intern(&source.machine)),
         state: NominalDeclarationIdentity::new(identities.intern(&source.state)),
@@ -2786,6 +3524,7 @@ pub(crate) fn provider_declaration(
 pub(crate) fn intrinsic_boundary_source(
     typed: &TypedTrees,
     symbol: SymbolHandle,
+    binders: &[(SymbolHandle, Option<Vec<semantic_vocabulary::ServiceId>>)],
 ) -> Result<BoundaryDeclarationSource, &'static str> {
     if let Some(machine) = typed.machine_by_symbol(symbol) {
         let Some([state]) = typed.machine_states(machine).as_array() else {
@@ -2799,7 +3538,7 @@ pub(crate) fn intrinsic_boundary_source(
         if declaration != machine.symbol || signature.symbol != declaration {
             return Err("intrinsic bodyless signature has another contract declaration");
         }
-        return boundary_source(
+        let mut header = boundary_source(
             typed,
             symbol,
             symbol,
@@ -2808,7 +3547,35 @@ pub(crate) fn intrinsic_boundary_source(
             typed
                 .machine_callable_identity_text(machine)
                 .ok_or("intrinsic has no callable identity")?,
-        );
+        )?;
+        if let Some(row) = typed.machine_specialization(symbol) {
+            let sources = source_admission::source_identity::toolchain_source_identities(
+                typed.symbols.source_files(),
+            )
+            .map_err(|_| "a specialized primitive lost its source revision")?;
+            let mut ids = TerminalIdentityTableBuilder::default();
+            let (closed, arguments) =
+                application(typed, &sources, symbol, row.template, binders, &mut ids)?;
+            let text = |id| {
+                ids.text(id)
+                    .map(str::to_owned)
+                    .ok_or("a specialized primitive lost its template identity")
+            };
+            header.application = Some(BoundaryApplicationSource {
+                template: text(closed.template.identity())?,
+                entry: text(closed.template_entry.identity())?,
+                semantic: text(closed.template_semantic_declaration)?,
+                application: RequirementApplicationSource::primitive(
+                    typed,
+                    &sources,
+                    symbol,
+                    arguments.ok_or("a specialized primitive has no closed argument record")?,
+                    text(closed.template_callable)?,
+                    closed.commitment,
+                )?,
+            });
+        }
+        return Ok(header);
     }
     let intrinsic =
         crate::source_state::declarations::intrinsic_requirements::IntrinsicRequirement::by_symbol(
@@ -2855,7 +3622,7 @@ pub(crate) fn intrinsic_boundary_source(
 
 #[cfg(test)]
 mod crash_bound_tests {
-    use super::{PreparedParameter, ReachSelection};
+    use super::{CallbackBounds, PreparedParameter, ReachSelection};
     use semantic_vocabulary::MachineId;
     use terminal_psi::{ClosedReachParameter, TerminalIdentityIndex};
 
@@ -2863,24 +3630,35 @@ mod crash_bound_tests {
     /// callee's published routes include inferred ones, so a private body
     /// with no `crashes` clause that can trap is refused too. Without the
     /// bound, the binder defers to whatever the selection publishes.
-    fn close(bound: bool, may_crash: bool) -> Result<ClosedReachParameter, &'static str> {
+    fn close(
+        bounds: [bool; 2],
+        crashes: [bool; 2],
+        bound_terminates: bool,
+        selected_terminates: bool,
+    ) -> Result<ClosedReachParameter, &'static str> {
         let selected = TerminalIdentityIndex(5);
         PreparedParameter::Machine {
             selected,
-            upper_bound: None,
-            upper_bound_may_suspend: false,
-            upper_bound_may_block: false,
-            upper_bound_crashes_none: bound,
+            template: None,
+            bounds: CallbackBounds {
+                reach: None,
+                may_suspend: false,
+                may_block: false,
+                crashes: bounds,
+                terminates: bound_terminates,
+            },
         }
         .close(&[(
             selected,
             ReachSelection {
-                callee: MachineId::new(2).unwrap(),
+                callee: Some(MachineId::new(2).unwrap()),
                 contract: [1; 32],
                 reach: Vec::new(),
                 may_suspend: false,
                 may_block: false,
-                may_crash,
+                crashes,
+                terminates: selected_terminates,
+                schema: None,
             },
         )])
     }
@@ -2888,16 +3666,31 @@ mod crash_bound_tests {
     #[test]
     fn a_crashes_none_binder_refuses_a_callee_with_a_crash_route() {
         assert_eq!(
-            close(true, true).unwrap_err(),
-            "a selected static callback may crash, and its binder declares `crashes none`"
+            close([false, false], [true, false], false, false).unwrap_err(),
+            "a selected static callback exceeds its crash bound"
         );
-        let Ok(ClosedReachParameter::Machine(binding)) = close(true, false) else {
+        assert_eq!(
+            close([true, false], [false, true], false, false).unwrap_err(),
+            "a selected static callback exceeds its crash bound"
+        );
+        assert_eq!(
+            close([true, true], [false, false], true, false).unwrap_err(),
+            "a selected static callback omits `terminates`, and its binder promises termination"
+        );
+        let Ok(ClosedReachParameter::Machine(binding)) =
+            close([false, false], [false, false], false, false)
+        else {
             panic!("a crash-free callee satisfies `crashes none`");
         };
-        assert!(binding.upper_bound_crashes_none && !binding.selected_may_crash);
-        let Ok(ClosedReachParameter::Machine(binding)) = close(false, true) else {
+        assert_eq!(binding.upper_bound_crashes, [false, false]);
+        assert_eq!(binding.selected_crashes, [false, false]);
+        let Ok(ClosedReachParameter::Machine(binding)) =
+            close([true, true], [true, false], false, true)
+        else {
             panic!("an omitted crash bound defers to the selected callee");
         };
-        assert!(!binding.upper_bound_crashes_none && binding.selected_may_crash);
+        assert_eq!(binding.upper_bound_crashes, [true, true]);
+        assert_eq!(binding.selected_crashes, [true, false]);
+        assert!(!binding.upper_bound_terminates && binding.selected_terminates);
     }
 }

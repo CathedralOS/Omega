@@ -64,17 +64,95 @@ machine build_entry() { let holder: Holder; let seen: u64 = held(@holder); }",
 }
 
 #[test]
-fn the_length_of_an_array_that_must_be_evaluated_first_is_refused() {
-    // A call result is no place: the call would have to run for its length
-    // to be read, and nothing is lowered for a length.
+fn a_fixed_array_returned_by_a_call_supplies_its_declared_length() {
     assert_eq!(
         verdict(
-            "machine make() -> [u8; 4] { [0, 0, 0, 0] }
-machine build_entry() -> u64 { make().length }"
+            "machine make() -> [u8; 3] { [0, 0, 0] }\nmachine build_entry() -> u64 ensures result == 3 { make().length }"
         ),
-        "expression length of a fixed array that is not a field path while reading the body of \
-         `build_entry`"
+        "accepted"
     );
+}
+
+#[test]
+fn observing_a_fixed_extent_keeps_a_runtime_subscript_obligation() {
+    let body = "machine measure(rows: @[[u8; 2]; 3], i: u64) -> u64 requires i < 3u64 { rows[i].length }
+        machine entry() { let rows: [[u8; 2]; 3] = [[1u8, 2u8], [3u8, 4u8], [5u8, 6u8]]; let n: u64 = measure(@rows, 1u64); }";
+    let checked = judge(Ok(concrete_array_form(body))).unwrap();
+    assert!(matches!(checked, RouteVerdict::Accepted(_)), "{checked:?}");
+    let unbounded = body.replace("requires i < 3u64", "");
+    let refused = judge(Ok(concrete_array_form(&unbounded))).unwrap();
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. }))),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn measuring_an_indexed_array_borrows_no_owned_elements() {
+    let form = concrete_array_form(
+        "data Ticket [linear] { number: u32; }
+         machine entry(rows: @[[Ticket; 1]; 2], i: u64) -> u64
+         requires i < 2u64 ensures result == 1u64 { rows[i].length }",
+    );
+    let checked = judge(Ok(form)).unwrap();
+    assert!(matches!(checked, RouteVerdict::Accepted(_)), "{checked:?}");
+}
+
+#[test]
+fn measuring_a_case_payload_requires_its_case_at_the_read() {
+    let source = "data Choice { case Filled(slots: [u8; 4]); case Empty; }
+        machine entry(choice: @Choice) -> u64 { choice.slots.length }";
+    let refused = judge(Ok(concrete_array_form(source))).unwrap();
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { .. }),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_fixed_array_measurement_authenticates_its_actual_carrier_and_access() {
+    let form = concrete_array_form(
+        "data Pair { left: u32; right: u32; }
+         machine entry(values: @[u32; 2], pair: @Pair) -> u64 { values.length }",
+    );
+    let RouteVerdict::Accepted(accepted) = judge(Ok(form)).unwrap() else {
+        panic!("an array's own extent should check");
+    };
+    let module = &accepted.elaboration.module;
+    let closed = terminal_codec::ClosedTerminalModule::new(module.clone()).unwrap();
+    terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes()).unwrap();
+    use terminal_psi::StructuralAccess::{SharedBorrow, WriteOnlyBorrow};
+    for (use_record, requested, available, expected) in [
+        (true, SharedBorrow, SharedBorrow, "another storage shape"),
+        (false, WriteOnlyBorrow, SharedBorrow, "readable storage"),
+        (false, SharedBorrow, WriteOnlyBorrow, "requested read"),
+    ] {
+        let mut forged = module.clone();
+        let machine = &mut forged.machines[0];
+        let pair = machine.structural_parameters[1].place;
+        let source = machine
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.operations)
+            .find_map(|op| {
+                if let terminal_psi::OperationKind::FixedArrayLength { source } = &mut op.kind {
+                    Some(source)
+                } else {
+                    None
+                }
+            })
+            .expect("the fixed-array read retains its checked receiver");
+        source.access = requested;
+        if use_record {
+            source.place = pair;
+        }
+        machine.structural_parameters[0].access = available;
+        let bytes = terminal_codec::ClosedTerminalModule::new(forged).unwrap();
+        let error =
+            terminal_codec::ClosedTerminalModule::from_semantic_bytes(bytes.semantic_bytes())
+                .expect_err("the reader must authenticate the observed array");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 }
 
 fn rigid_array_form(text: &str) -> crate::lowering::Elaboration {
@@ -1048,6 +1126,98 @@ fn a_closed_call_checks_an_index_computed_from_its_size() {
         "Sink::take::<4>(@buffer, 0)",
     );
     assert!(!accepted(&verdicts[0]), "{verdicts:?}");
+}
+
+#[test]
+fn send_string_checks_nul_termination_and_refuses_zero_length_bounds() {
+    let check = |clauses: &str, body: &str| {
+        let source = format!(
+            "boundary trait ObjectiveC {{
+                machine send_string<const Count: u64>(recv: u64, sel: u64, text: @[u8; Count]) -> u64
+                    {clauses}
+                    reaches none crashes none;
+            }}
+            machine entry() -> u64 reaches none invokes ObjectiveC {{ {body} }}"
+        );
+        let typed = crate::preparation::prepare_typed_trees(
+            super::boundary_calls::typed(&source),
+            &[],
+            &[],
+        )
+        .unwrap();
+        super::boundary_calls::compilation_results_for_subjects(&typed, &[None])
+    };
+    let clauses = "requires Count > 0\nrequires text[Count - 1] == 0";
+
+    // Positive twin: `Count == 4` with a trailing NUL byte accepts and publishes.
+    let verdicts = check(
+        clauses,
+        "let text: [u8; 4] = [65u8, 66u8, 67u8, 0u8]; ObjectiveC::send_string::<4>(0, 0, @text)",
+    );
+    assert_eq!(verdicts.len(), 2, "{verdicts:?}");
+    let Ok(RouteVerdict::Accepted(closure)) = &verdicts[0] else {
+        panic!("valid send_string::<4> must accept: {verdicts:?}");
+    };
+    closure.publish_invocation().unwrap();
+    assert!(accepted(&verdicts[1]), "{verdicts:?}");
+
+    // Negative twin 1: `Count == 0` fails the bounds precondition cleanly at
+    // `CallRequirement` rather than a term-formation unsupported refusal.
+    let zero_length = check(
+        clauses,
+        "let empty: [u8; 0] = []; ObjectiveC::send_string::<0>(0, 0, @empty)",
+    );
+    assert_eq!(zero_length.len(), 2, "{zero_length:?}");
+    assert!(
+        matches!(
+            &zero_length[0],
+            Ok(RouteVerdict::Rejected { unproved, .. })
+                if unproved.iter().any(|row| matches!(
+                    row.kind,
+                    ObligationKind::CallRequirement { clause: 0, .. }
+                ))
+        ),
+        "zero-length send_string must be rejected at CallRequirement: {zero_length:?}"
+    );
+    assert!(accepted(&zero_length[1]), "{zero_length:?}");
+
+    // Negative twin 2: non-zero trailing byte fails `text[Count - 1] == 0`.
+    let non_nul = check(
+        clauses,
+        "let text: [u8; 4] = [65u8, 66u8, 67u8, 68u8]; ObjectiveC::send_string::<4>(0, 0, @text)",
+    );
+    assert!(
+        matches!(
+            &non_nul[0],
+            Ok(RouteVerdict::Rejected { unproved, .. })
+                if unproved.iter().any(|row| matches!(
+                    row.kind,
+                    ObligationKind::CallRequirement { .. }
+                ))
+        ),
+        "non-zero trailing byte must be rejected at CallRequirement: {non_nul:?}"
+    );
+    assert!(accepted(&non_nul[1]), "{non_nul:?}");
+
+    // Negative twin 3: omitting `Count > 0` refuses during declaration
+    // formation because `Count - 1` underflows at zero.
+    let missing_guard = check(
+        "requires text[Count - 1] == 0",
+        "let text: [u8; 4] = [65u8, 66u8, 67u8, 0u8]; ObjectiveC::send_string::<4>(0, 0, @text)",
+    );
+    assert!(
+        matches!(missing_guard[1], Ok(RouteVerdict::Rejected { .. })),
+        "unguarded template declaration must be rejected at formation: {missing_guard:?}"
+    );
+
+    // Negative twin 4: out-of-bounds `text[Count] == 0` is refused during
+    // declaration contract formation even when no closed call specializes it.
+    let out_of_bounds_decl = check("requires Count > 0\nrequires text[Count] == 0", "0u64");
+    assert_eq!(out_of_bounds_decl.len(), 2, "{out_of_bounds_decl:?}");
+    assert!(
+        matches!(out_of_bounds_decl[1], Ok(RouteVerdict::Rejected { .. })),
+        "out-of-bounds template declaration must be rejected at formation: {out_of_bounds_decl:?}"
+    );
 }
 
 #[test]

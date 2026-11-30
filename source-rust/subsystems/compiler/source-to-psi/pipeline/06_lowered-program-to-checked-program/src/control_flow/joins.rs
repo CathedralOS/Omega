@@ -63,7 +63,7 @@ use std::cell::LazyCell;
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::{Justification, ValueOrigin};
 use terminal_check_tables::{
-    Checked, Construct, KnowledgeId, MachineTables, ProgramPoint, RefusalReason,
+    Checked, Construct, KnowledgeId, MachineTables, NumericId, ProgramPoint, RefusalReason,
 };
 use terminal_psi::{ScalarBlockInvariant, SuccessorEdge, TerminalMachine, Terminator};
 
@@ -74,6 +74,10 @@ use crate::{Discharged, goal, push_knowledge, refusal};
 /// Lowering fixes the candidate headers, incoming edges and obligations.
 pub(crate) struct JoinPlan {
     checked: std::sync::Mutex<Option<CheckedJoinFacts>>,
+    /// Per-obligation kernel-verified arrival evidence that survives
+    /// `discard_checked()`. When a caller is re-checked after a callee
+    /// contract change, unchanged arrivals reuse their verified certificate.
+    verified_arrivals: std::sync::Mutex<Vec<Option<crate::VerifiedArrivalEvidence>>>,
     candidates: Vec<Candidate>,
     incoming: Vec<(EdgeId, usize)>,
     obligations: Vec<(usize, ObligationId, EdgeId, ProgramPoint)>,
@@ -86,6 +90,14 @@ struct CheckedJoinFacts {
     premises: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
     additions: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
     declared: Vec<(BlockId, Proposition)>,
+    /// Blocks whose inferred join predicates were weakened to reach the cached
+    /// fixed point, returned directly when `restore` succeeds.
+    weakened: Vec<BlockId>,
+    /// Kernel-verified `Discharged::Certificate` verdicts from the inference
+    /// pass when every arrival was discharged by a bounded certificate (none
+    /// depended on `law_instances`). Reused directly by `finish_discharge`
+    /// whenever `restore` confirms identical premises and `unreached`.
+    verdicts: Option<Vec<(usize, Discharged)>>,
 }
 
 impl CheckedJoinFacts {
@@ -185,7 +197,7 @@ impl JoinPlan {
                 snapshots[position].push((value, row.scalar_type));
             }
         }
-        let obligations = tables
+        let obligations: Vec<_> = tables
             .obligations
             .iter()
             .enumerate()
@@ -234,8 +246,11 @@ impl JoinPlan {
                 skip,
             });
         }
+        let verified_arrivals =
+            std::sync::Mutex::new((0..obligations.len()).map(|_| None).collect());
         Ok(Self {
             checked: Default::default(),
+            verified_arrivals,
             candidates,
             incoming,
             obligations,
@@ -243,6 +258,7 @@ impl JoinPlan {
     }
 
     pub(crate) fn discard_checked(&self) {
+        artifacts::compile_timings::counters::record_join_plan_discard();
         self.checked.lock().expect("join facts").take();
     }
 
@@ -442,11 +458,11 @@ fn available_place(
 }
 
 /// An arrival may name a dominating integer, the case at an established
-/// storage boundary, or a Boolean returned by an external operation. A
-/// second call can return a different Boolean, so its own identity matters.
-/// Expand computed Boolean comparisons into facts about their operands.
-/// Keeping those intermediate results too introduces redundant alternatives
-/// when the prover splits a join over a byte-view comparison.
+/// storage boundary, or a dominating Boolean whose identity is not defined by
+/// a pure scalar comparison (an external call, a byte-view comparison or
+/// predicate, or a read of a Boolean field). Pure scalar comparisons expand
+/// directly into facts about their operands so joins do not accumulate
+/// redundant intermediate Boolean alternatives.
 fn available_value(
     lowered: &TerminalMachine,
     tables: &MachineTables,
@@ -490,7 +506,15 @@ fn available_value(
                             .operations
                             .get(after.checked_sub(1)?)
                     })
-                    .is_some_and(|operation| operation.kind.external_reach().is_some())
+                    .is_some_and(|operation| {
+                        operation.kind.external_reach().is_some()
+                            || matches!(
+                                operation.kind,
+                                terminal_psi::OperationKind::ByteSequenceEqual { .. }
+                                    | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+                                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
+                            )
+                    })
         }
         Some((ValueOrigin::BlockParameter { block: owner, .. }, _)) => {
             owner == block || dominates(ProgramPoint::BlockEntry(owner))
@@ -624,6 +648,8 @@ fn infer<'a>(
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
+    let mut dom_index: Option<DominanceRowIndex> = None;
+    let mut dominating_rows = Vec::new();
     for candidate in &plan.candidates {
         let join = &lowered.blocks[candidate.position];
         let snapshots = &candidate.snapshots;
@@ -632,25 +658,43 @@ fn infer<'a>(
             continue;
         }
         let declared = predicate_row(tables, join.id);
-        // A single forward arrival binds its values even inside a larger loop.
-        let dominating_bindings =
-            (declared.is_none() || candidate.edges.len() == 1 || !candidate.cyclic)
-                .then_some(graph);
+        let declared_is_truth = declared.is_some_and(|row| {
+            tables
+                .knowledge
+                .get(row)
+                .and_then(|k| tables.propositions.get(k.proposition))
+                .as_ref()
+                == Some(&Proposition::Truth)
+        });
+        let dominating_facts = (declared.is_none() || !candidate.cyclic).then_some(graph);
+        // A qualification edge (declaring Truth) with a single forward arrival
+        // binds its supplied values even inside a larger loop, without
+        // republishing dominating facts across declared loop states.
+        let binding_scope = dominating_facts
+            .or_else(|| (declared_is_truth && candidate.edges.len() == 1).then_some(graph));
         let skip = candidate.skip;
+        let has_int_params = !skip
+            && join
+                .parameters
+                .iter()
+                .any(|parameter| matches!(parameter.scalar_type, ScalarType::Integer(_)));
+        let incoming = &plan.incoming[candidate.edges.clone()];
+        if !skip && !incoming.is_empty() && dom_index.is_none() {
+            dom_index = Some(DominanceRowIndex::new(graph, tables)?);
+        }
+        let mut knowledge = if has_int_params && !incoming.is_empty() {
+            Some(crate::KnowledgeIndex::new(graph, tables)?)
+        } else {
+            None
+        };
         let mut disjuncts = Vec::new();
-        for &(edge, source) in &plan.incoming[candidate.edges.clone()] {
+        for &(edge, source) in incoming {
             let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
                 .expect("the prepared arrival belongs to this body");
             let at_edge = ProgramPoint::Edge(edge);
             // A later backedge or dispatch arm discards the whole predicate.
-            // Keep validating the preceding arrivals even in that case.
-            let bounds = if skip {
-                Vec::new()
-            } else {
-                argument_bounds(
-                    id, tables, graph, context, join, at_edge, arguments, activity,
-                )
-            };
+            // Keep validating the preceding snapshot arrivals even in that case,
+            // without spending work building a disjunct that will be discarded.
             let mut snapshot_bindings = Vec::new();
             if !snapshots.is_empty() {
                 let concerns = Construct::Edge(edge);
@@ -689,15 +733,30 @@ fn infer<'a>(
                     }
                 }
             }
+            if skip {
+                continue;
+            }
+            let bounds = if let Some(knowledge) = &mut knowledge {
+                argument_bounds(
+                    id, tables, graph, knowledge, context, join, edge, at_edge, arguments, activity,
+                )
+            } else {
+                Vec::new()
+            };
             disjuncts.push(describe(
                 lowered,
                 id,
                 tables,
                 graph,
+                dom_index
+                    .as_mut()
+                    .expect("dominance index built for non-skipped incoming edges"),
+                &mut dominating_rows,
                 context,
                 join,
                 at_edge,
-                dominating_bindings,
+                dominating_facts,
+                binding_scope,
                 arguments,
                 snapshot_bindings,
                 bounds,
@@ -750,6 +809,11 @@ fn infer<'a>(
                     ProgramPoint::BlockEntry(join.id),
                     Justification::BlockInvariant { block: join.id },
                 );
+                if let Some(index) = &mut dom_index
+                    && let Some(row_id) = KnowledgeId::new(tables.knowledge.len() as u64)
+                {
+                    index.push_block_entry(join.id, row_id);
+                }
             }
         }
     }
@@ -841,24 +905,29 @@ fn argument_bounds(
     id: MachineId,
     tables: &MachineTables,
     graph: &Graph,
+    knowledge: &mut crate::KnowledgeIndex<'_>,
     context: &PropositionContext,
     join: &terminal_psi::Block,
+    edge: EdgeId,
     at_edge: ProgramPoint,
     arguments: &[ValueId],
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<Proposition> {
     let mut bounds = Vec::new();
-    if !join
+    let int_args: Vec<ValueId> = join
         .parameters
         .iter()
-        .any(|parameter| matches!(parameter.scalar_type, ScalarType::Integer(_)))
-    {
+        .zip(arguments)
+        .filter_map(|(parameter, &argument)| {
+            matches!(parameter.scalar_type, ScalarType::Integer(_)).then_some(argument)
+        })
+        .collect();
+    if int_args.is_empty() {
         return bounds;
     }
-    let Some(identity) = ObligationId::new(1) else {
-        return bounds;
-    };
-    let Ok(known) = crate::hypotheses(graph, tables, id, identity, at_edge) else {
+    let Ok(known) =
+        knowledge.narrowed_for_values(graph, tables, id, Construct::Edge(edge), at_edge, &int_args)
+    else {
         return bounds;
     };
     let mut prover = crate::prove::Prover::new(
@@ -888,6 +957,161 @@ fn argument_bounds(
     bounds
 }
 
+/// Lightweight dominator-tree index of knowledge rows for `joins::describe`.
+/// Built once per `joins::infer` call and updated in O(1) when a new
+/// `BlockInvariant` row is appended at a block entry.
+struct DominanceRowIndex {
+    row_ids: Vec<KnowledgeId>,
+    row_points: Vec<ProgramPoint>,
+    row_block: Vec<Option<(BlockId, usize)>>,
+    edge_target: Vec<Option<BlockId>>,
+    block_rows: Vec<Vec<(usize, u32)>>,
+    edge_target_rows: Vec<Vec<u32>>,
+    exact_edge_rows: Vec<(EdgeId, u32)>,
+    cleanup_rows: Vec<u32>,
+    kept: Vec<u32>,
+}
+
+impl DominanceRowIndex {
+    fn new(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
+        let block_count = graph.block_count();
+        let row_count = tables.knowledge.len();
+        let mut row_ids = Vec::with_capacity(row_count);
+        let mut row_points = Vec::with_capacity(row_count);
+        let mut row_block = Vec::with_capacity(row_count);
+        let mut edge_target = Vec::with_capacity(row_count);
+        let mut block_rows = vec![Vec::new(); block_count];
+        let mut edge_target_rows = vec![Vec::new(); block_count];
+        let mut exact_edge_rows = Vec::new();
+        let mut cleanup_rows = Vec::new();
+        for (row_pos, (row_id, row)) in tables.knowledge.iter().enumerate() {
+            let row_idx = u32::try_from(row_pos).unwrap_or(u32::MAX);
+            row_ids.push(row_id);
+            row_points.push(row.available_from);
+            match row.available_from {
+                ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
+                    let (block, pos, _) = graph.locate_with_dominance_info(row.available_from)?;
+                    block_rows[usize::try_from(block.get() - 1).unwrap_or(usize::MAX)]
+                        .push((pos, row_idx));
+                    row_block.push(Some((block, pos)));
+                    edge_target.push(None);
+                }
+                ProgramPoint::Edge(edge) => {
+                    exact_edge_rows.push((edge, row_idx));
+                    row_block.push(None);
+                    if let Some(target) = graph.edge_dominator(edge)? {
+                        edge_target_rows[usize::try_from(target.get() - 1).unwrap_or(usize::MAX)]
+                            .push(row_idx);
+                        edge_target.push(Some(target));
+                    } else {
+                        edge_target.push(None);
+                    }
+                }
+                ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. } => {
+                    cleanup_rows.push(row_idx);
+                    row_block.push(None);
+                    edge_target.push(None);
+                }
+            }
+        }
+        for rows in &mut block_rows {
+            rows.sort_unstable();
+        }
+        exact_edge_rows.sort_unstable();
+        Ok(Self {
+            row_ids,
+            row_points,
+            row_block,
+            edge_target,
+            block_rows,
+            edge_target_rows,
+            exact_edge_rows,
+            cleanup_rows,
+            kept: Vec::new(),
+        })
+    }
+
+    fn push_block_entry(&mut self, block: BlockId, row_id: KnowledgeId) {
+        let row_idx = u32::try_from(self.row_ids.len()).unwrap_or(u32::MAX);
+        self.row_ids.push(row_id);
+        self.row_points.push(ProgramPoint::BlockEntry(block));
+        self.row_block.push(Some((block, 0)));
+        self.edge_target.push(None);
+        let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+        let rows = &mut self.block_rows[slot];
+        let insert_at = rows.partition_point(|&(pos, _)| pos == 0);
+        rows.insert(insert_at, (0, row_idx));
+    }
+
+    fn dominating_rows(
+        &mut self,
+        graph: &Graph,
+        at_edge: ProgramPoint,
+        entry: ProgramPoint,
+        out: &mut Vec<(KnowledgeId, bool)>,
+    ) -> Checked<()> {
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(at_edge)?;
+        self.kept.clear();
+        let mut cur = Some(used_block);
+        while let Some(block) = cur {
+            let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+            let rows = &self.block_rows[slot];
+            let limit = if block == used_block {
+                rows.partition_point(|&(pos, _)| pos <= used_pos)
+            } else {
+                rows.len()
+            };
+            for &(_, row_idx) in &rows[..limit] {
+                self.kept.push(row_idx);
+            }
+            self.kept.extend_from_slice(&self.edge_target_rows[slot]);
+            cur = graph.immediate_dominator(block)?;
+        }
+        if let ProgramPoint::Edge(used_edge) = at_edge {
+            let start = self
+                .exact_edge_rows
+                .partition_point(|&(edge, _)| edge < used_edge);
+            for &(edge, row_idx) in &self.exact_edge_rows[start..] {
+                if edge != used_edge {
+                    break;
+                }
+                let already_counted = self.edge_target[row_idx as usize].is_some_and(|target| {
+                    graph
+                        .dominance_of(target)
+                        .is_ok_and(|dom| dom.dominates(used_dom))
+                });
+                if !already_counted {
+                    self.kept.push(row_idx);
+                }
+            }
+        }
+        for &row_idx in &self.cleanup_rows {
+            if graph.dominates(self.row_points[row_idx as usize], at_edge)? {
+                self.kept.push(row_idx);
+            }
+        }
+        self.kept.sort_unstable();
+        let (entry_block, entry_pos, entry_dom) = graph.locate_with_dominance_info(entry)?;
+        out.clear();
+        out.reserve(self.kept.len());
+        for &row_idx in &self.kept {
+            let idx = row_idx as usize;
+            let dominates_entry = match self.row_block[idx] {
+                Some((block, pos)) => {
+                    if block == entry_block {
+                        pos <= entry_pos
+                    } else {
+                        graph.dominance_of(block)?.dominates(entry_dom)
+                    }
+                }
+                None => graph.dominates(self.row_points[idx], entry)?,
+            };
+            out.push((self.row_ids[idx], !dominates_entry));
+        }
+        Ok(())
+    }
+}
+
 /// What one arrival knows that the join does not, in the join's scope.
 #[allow(clippy::too_many_arguments)]
 fn describe(
@@ -895,23 +1119,29 @@ fn describe(
     id: MachineId,
     tables: &MachineTables,
     graph: &Graph,
+    dom_index: &mut DominanceRowIndex,
+    dominating_rows: &mut Vec<(KnowledgeId, bool)>,
     context: &PropositionContext,
     join: &terminal_psi::Block,
     at_edge: ProgramPoint,
     dominating_bindings: Option<&Graph>,
+    binding_scope: Option<&Graph>,
     arguments: &[ValueId],
     snapshot_bindings: Vec<Proposition>,
     bounds: Vec<Proposition>,
 ) -> Checked<Proposition> {
     let entry = ProgramPoint::BlockEntry(join.id);
+    let in_binding_scope =
+        |proposition: &Proposition| in_scope(lowered, tables, binding_scope, join.id, proposition);
     let in_scope = |proposition: &Proposition| {
         in_scope(lowered, tables, dominating_bindings, join.id, proposition)
     };
-    let mut available = Vec::new();
-    for (_, row) in tables.knowledge.iter() {
-        if !graph.dominates(row.available_from, at_edge)? {
+    dom_index.dominating_rows(graph, at_edge, entry, dominating_rows)?;
+    let mut available = Vec::with_capacity(dominating_rows.len());
+    for &(row_id, path) in dominating_rows.iter() {
+        let Some(row) = tables.knowledge.get(row_id) else {
             continue;
-        }
+        };
         let proposition = tables.propositions.get(row.proposition).ok_or_else(|| {
             refusal(
                 RefusalReason::ForeignIdentity,
@@ -920,7 +1150,6 @@ fn describe(
                 "a knowledge row has no proposition",
             )
         })?;
-        let path = !graph.dominates(row.available_from, entry)?;
         available.push((row.justification, proposition, path));
     }
     // Operation equations name immutable scalar results, including computed
@@ -1042,6 +1271,7 @@ fn describe(
         named
     };
     let mut parts = bounds;
+    parts.retain(|part| *part != Proposition::Falsehood && in_scope(part));
     let renaming: Vec<_> = arguments
         .iter()
         .copied()
@@ -1067,7 +1297,9 @@ fn describe(
             && let Ok(defined) = definitions.substitute(&binding)
             && defined != binding
         {
-            parts.push(defined);
+            if in_binding_scope(&defined) {
+                parts.push(defined);
+            }
             // A cyclic parameter is rebound. Its expanded arrival describes
             // that iteration; the incoming identity must not shadow it when
             // checking arithmetic on the next visit to a ranked head.
@@ -1075,7 +1307,9 @@ fn describe(
                 continue;
             }
         }
-        parts.push(binding);
+        if in_binding_scope(&binding) {
+            parts.push(binding);
+        }
     }
     for (justification, proposition, path) in &available {
         // A dominating fact about an argument is not yet a fact about the
@@ -1083,10 +1317,19 @@ fn describe(
         // the original fact dominates this join (including read premises
         // supplied by operation semantics). Every arrival still proves the
         // inferred predicate; no storage observation is re-read here.
-        let stated = rename(proposition, &renaming);
-        if stated != *proposition && in_scope(&stated) {
-            parts.push(stated);
-        }
+        let mut renamed_pushed = false;
+        let stated = if renaming.is_empty() {
+            None
+        } else {
+            let stated = rename(proposition, &renaming);
+            if stated != *proposition && in_scope(&stated) {
+                parts.push(stated);
+                renamed_pushed = true;
+                None
+            } else {
+                Some(stated)
+            }
+        };
         if matches!(justification, Justification::OperationSemantics(_)) {
             continue;
         }
@@ -1109,9 +1352,16 @@ fn describe(
         // Keep a predicate that already crosses under the exact argument
         // substitution. Expanding its Boolean equalities into cases would
         // discard the reusable form the preceding join established.
-        let stated = rename(proposition, &renaming);
-        if in_scope(&stated) {
-            parts.push(stated);
+        if renamed_pushed {
+            continue;
+        }
+        if let Some(stated) = stated {
+            if in_scope(&stated) {
+                parts.push(stated);
+                continue;
+            }
+        } else if in_scope(proposition) {
+            parts.push(proposition.clone());
             continue;
         }
         let denotation = definitions
@@ -1129,7 +1379,7 @@ fn describe(
     // A part outside the scope, or one this route does not state (a
     // contradiction, which would make the disjunct unprovable here), is left
     // out: that weakens the disjunct, never strengthens it.
-    parts.retain(|part| *part != Proposition::Falsehood && in_scope(part));
+    parts.retain(|part| *part != Proposition::Falsehood);
     Ok(connective(parts, true))
 }
 
@@ -1302,33 +1552,50 @@ pub(crate) fn check<'a>(
     machine: &Machine<'_, 'a>,
     tables: &mut MachineTables,
     mut decided: Option<&mut [Option<Checked<Discharged>>]>,
+    mut counterexamples: Option<&mut Vec<(ObligationId, crate::prove::OrderCounterexample)>>,
     activity: &mut crate::ProofSearchActivity,
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
 ) -> Checked<Vec<BlockId>> {
     // Keep the producer's original predicates separate from inferred facts.
     // An inference can be discarded; a failed declared claim still rejects.
     let prior_len = tables.knowledge.contract_and_join_rows().map(<[_]>::len);
-    let reuse = machine.formed_body_facts
-        && prior_len.is_some()
-        && machine.plan.has_work()
-        && activity.has_full_search_allowance();
+    let reuse = machine.formed_body_facts && prior_len.is_some() && machine.plan.has_work();
     let restored = if reuse {
         let checked = machine.plan.checked.lock().expect("join facts");
         checked.as_ref().and_then(|facts| {
-            facts
-                .restore(tables, machine.unreached)
-                .then(|| facts.declared.clone())
+            facts.restore(tables, machine.unreached).then(|| {
+                (
+                    facts.declared.clone(),
+                    facts.weakened.clone(),
+                    decided.is_some().then(|| facts.verdicts.clone()).flatten(),
+                )
+            })
         })
     } else {
         None
     };
-    let declared = if let Some(declared) = restored {
+    let declared = if let Some((declared, cached_weakened, cached_verdicts)) = restored {
         if decided.is_none() {
-            return Ok(Vec::new());
+            return Ok(cached_weakened);
         }
-        // Final discharge must issue each arrival's verdict in its final law scope.
+        if let (Some(verdicts), Some(cached)) = (decided.as_deref_mut(), cached_verdicts) {
+            for (index, discharged) in cached {
+                let slot = verdicts.get_mut(index).ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine.id,
+                        Construct::Machine,
+                        "cached join verdict is past the end of the verdicts",
+                    )
+                })?;
+                *slot = Some(Ok(discharged));
+            }
+            return Ok(cached_weakened);
+        }
+        // Final discharge must issue identity verdicts in the final law scope.
         declared
     } else {
+        artifacts::compile_timings::counters::record_join_prepare();
         prepare(
             machine.plan,
             machine.lowered,
@@ -1342,46 +1609,278 @@ pub(crate) fn check<'a>(
             activity,
         )?
     };
-    let mut all_proved = true;
+    let mut slot_proved = vec![false; machine.plan.obligations.len()];
     let mut weakened = Vec::new();
     let mut changed_since = 0;
+    let save_verdicts = reuse && decided.is_none();
+    let mut saved_verdicts: Option<Vec<Option<(usize, Discharged)>>> =
+        save_verdicts.then(|| vec![None; machine.plan.obligations.len()]);
     loop {
         // An arrival wave reads one set of predicates. A failed arrival can change
         // a predicate only after all arrivals in this wave have been decided.
         let mut knowledge = None;
         let changes = &weakened[changed_since..];
         let mut failed = Vec::new();
-        for &(index, obligation, edge, point) in &machine.plan.obligations {
-            if !changes.is_empty() {
+        let mut will_weaken: Vec<BlockId> = Vec::new();
+        let try_parallel = worker_budget::current_workers() > 1
+            && activity.has_constant_search_budget()
+            && machine.plan.obligations.len() >= 16;
+        let mut parallel_groups: Vec<(
+            BlockId,
+            bool,
+            Vec<(
+                usize,
+                usize,
+                ObligationId,
+                EdgeId,
+                ProgramPoint,
+                Proposition,
+            )>,
+        )> = Vec::new();
+        let mut parallel_count = 0usize;
+        let mut sequential_slots = Vec::new();
+        if try_parallel {
+            for (slot, &(index, obligation, edge, point)) in
+                machine.plan.obligations.iter().enumerate()
+            {
                 let (target, _, _) = machine
                     .storage
                     .arrival(edge, Construct::Obligation(obligation))?;
-                let mut affected = changes.contains(&target);
-                for &block in changes {
-                    if affected {
-                        break;
+                if !changes.is_empty() {
+                    let mut affected = changes.contains(&target);
+                    for &block in changes {
+                        if affected {
+                            break;
+                        }
+                        affected = machine
+                            .graph
+                            .dominates(ProgramPoint::BlockEntry(block), point)?;
                     }
-                    affected = machine
-                        .graph
-                        .dominates(ProgramPoint::BlockEntry(block), point)?;
+                    if !affected {
+                        continue;
+                    }
                 }
-                if !affected {
+                let kind = ObligationKind::ArrivalInvariant { edge };
+                let formed = goal(
+                    machine.module,
+                    machine.lowered,
+                    (machine.storage, references),
+                    machine.id,
+                    obligation,
+                    &kind,
+                    tables,
+                    machine.types,
+                    machine.ranking_bindings,
+                );
+                match formed {
+                    Ok(prop) if !matches!(prop, Proposition::DeclarationIdentity(ref clause) if !clause.is_float_meaning()) =>
+                    {
+                        parallel_count += 1;
+                        if let Some(group) =
+                            parallel_groups.iter_mut().find(|(t, _, _)| *t == target)
+                        {
+                            group.2.push((slot, index, obligation, edge, point, prop));
+                        } else {
+                            let can_weaken = predicate_row(tables, target).is_some_and(|row| {
+                                let required = declared
+                                    .iter()
+                                    .find(|(block, _)| *block == target)
+                                    .map_or(&Proposition::Truth, |(_, predicate)| predicate);
+                                tables
+                                    .knowledge
+                                    .get(row)
+                                    .and_then(|entry| tables.propositions.get(entry.proposition))
+                                    .is_some_and(|current| current != *required)
+                            });
+                            parallel_groups.push((
+                                target,
+                                can_weaken,
+                                vec![(slot, index, obligation, edge, point, prop)],
+                            ));
+                        }
+                    }
+                    other => {
+                        sequential_slots.push((slot, index, obligation, edge, point, Some(other)));
+                    }
+                }
+            }
+            if parallel_count < 16 || parallel_groups.len() < 2 {
+                // Below parallel threshold: hand all collected items to sequential path.
+                for (_, _, items) in parallel_groups.drain(..) {
+                    for (slot, index, obligation, edge, point, prop) in items {
+                        sequential_slots.push((
+                            slot,
+                            index,
+                            obligation,
+                            edge,
+                            point,
+                            Some(Ok(prop)),
+                        ));
+                    }
+                }
+                sequential_slots.sort_unstable_by_key(|(slot, ..)| *slot);
+            }
+        } else {
+            for (slot, &(index, obligation, edge, point)) in
+                machine.plan.obligations.iter().enumerate()
+            {
+                sequential_slots.push((slot, index, obligation, edge, point, None));
+            }
+        }
+        if !parallel_groups.is_empty() {
+            use rayon::prelude::*;
+            let record_counterexamples = counterexamples.is_some();
+            let context = machine.context;
+            let graph = machine.graph;
+            let id = machine.id;
+            let unreached = machine.unreached;
+            let verified_arrivals = &machine.plan.verified_arrivals;
+            let tables_ref: &MachineTables = tables;
+            let mut group_results: Vec<_> = parallel_groups
+                .into_par_iter()
+                .with_max_len(1)
+                .map_init(
+                    || crate::KnowledgeIndex::new(graph, tables_ref),
+                    |knowledge, (target, can_weaken, items)| {
+                        let mut local_activity = activity.continuation();
+                        let mut local_ce = Vec::new();
+                        let mut verdicts = Vec::with_capacity(items.len());
+                        for (slot, index, obligation, edge, point, prop) in items {
+                            let verdict = match knowledge {
+                                Ok(knowledge) => crate::decide_indexed_cached(
+                                    context,
+                                    graph,
+                                    tables_ref,
+                                    knowledge,
+                                    id,
+                                    obligation,
+                                    point,
+                                    prop,
+                                    unreached,
+                                    verified_arrivals,
+                                    slot,
+                                    &mut local_activity,
+                                    record_counterexamples.then_some(&mut local_ce),
+                                )
+                                .map(Discharged::Certificate),
+                                Err(refused) => Err(refused.clone()),
+                            };
+                            let err = verdict.is_err();
+                            verdicts.push((slot, index, obligation, edge, verdict));
+                            if err && can_weaken {
+                                break;
+                            }
+                        }
+                        (target, verdicts, local_activity, local_ce)
+                    },
+                )
+                .collect();
+            for (_, _, local_activity, _) in &mut group_results {
+                activity.record_continuation_work(local_activity);
+            }
+            for (target, verdicts, local_activity, local_ce) in group_results {
+                activity.finish_continuation(local_activity);
+                if let Some(ce_out) = counterexamples.as_deref_mut() {
+                    ce_out.extend(local_ce);
+                }
+                for (slot, index, obligation, _edge, verdict) in verdicts {
+                    let refuse = |detail: &str| {
+                        refusal(
+                            RefusalReason::ForeignIdentity,
+                            machine.id,
+                            Construct::Obligation(obligation),
+                            detail,
+                        )
+                    };
+                    slot_proved[slot] = verdict.is_ok();
+                    if verdict.is_err()
+                        && let Some(row) = predicate_row(tables, target)
+                        && !failed.contains(&(target, row))
+                    {
+                        let required = declared
+                            .iter()
+                            .find(|(block, _)| *block == target)
+                            .map_or(&Proposition::Truth, |(_, predicate)| predicate);
+                        if tables
+                            .knowledge
+                            .get(row)
+                            .and_then(|entry| tables.propositions.get(entry.proposition))
+                            .is_some_and(|current| current != *required)
+                        {
+                            will_weaken.push(target);
+                        }
+                        failed.push((target, row));
+                    }
+                    if let Some(verdicts_out) = decided.as_deref_mut() {
+                        *verdicts_out.get_mut(index).ok_or_else(|| {
+                            refuse("the obligation is past the end of the verdicts")
+                        })? = Some(verdict);
+                    } else if let Some(saved) = &mut saved_verdicts {
+                        match verdict {
+                            Ok(discharged @ Discharged::Certificate(_)) => {
+                                saved[slot] = Some((index, discharged));
+                            }
+                            Err(_) => {
+                                saved[slot] = None;
+                            }
+                            Ok(_) => {
+                                saved_verdicts = None;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (slot, index, obligation, edge, point, precomputed_goal) in sequential_slots {
+            if precomputed_goal.is_none() && (!changes.is_empty() || !will_weaken.is_empty()) {
+                let (target, _, _) = machine
+                    .storage
+                    .arrival(edge, Construct::Obligation(obligation))?;
+                // Another arrival to `target` already failed and will weaken
+                // `target`'s predicate before the next wave re-checks all of
+                // its arrivals, so proving more arrivals to `target` now is
+                // discarded work.
+                if will_weaken.contains(&target) {
+                    continue;
+                }
+                if !changes.is_empty() {
+                    let mut affected = changes.contains(&target);
+                    for &block in changes {
+                        if affected {
+                            break;
+                        }
+                        affected = machine
+                            .graph
+                            .dominates(ProgramPoint::BlockEntry(block), point)?;
+                    }
+                    if !affected {
+                        continue;
+                    }
+                }
+            } else if precomputed_goal.is_some() && !will_weaken.is_empty() {
+                let (target, _, _) = machine
+                    .storage
+                    .arrival(edge, Construct::Obligation(obligation))?;
+                if will_weaken.contains(&target) {
                     continue;
                 }
             }
             let kind = ObligationKind::ArrivalInvariant { edge };
-            let verdict = goal(
-                machine.module,
-                machine.lowered,
-                (machine.storage, references),
-                machine.id,
-                obligation,
-                &kind,
-                tables,
-                machine.types,
-                machine.ranking_bindings,
-            )
-            .and_then(|goal| {
+            let formed = match precomputed_goal {
+                Some(formed) => formed,
+                None => goal(
+                    machine.module,
+                    machine.lowered,
+                    (machine.storage, references),
+                    machine.id,
+                    obligation,
+                    &kind,
+                    tables,
+                    machine.types,
+                    machine.ranking_bindings,
+                ),
+            };
+            let verdict = formed.and_then(|goal| {
                 let mut certify = |goal| {
                     let knowledge = match &mut knowledge {
                         Some(index) => index,
@@ -1389,7 +1888,7 @@ pub(crate) fn check<'a>(
                             knowledge.insert(crate::KnowledgeIndex::new(machine.graph, tables)?)
                         }
                     };
-                    crate::decide_indexed(
+                    crate::decide_indexed_with_arrivals(
                         machine.context,
                         machine.graph,
                         tables,
@@ -1399,7 +1898,10 @@ pub(crate) fn check<'a>(
                         point,
                         goal,
                         machine.unreached,
+                        &machine.plan.verified_arrivals,
+                        slot,
                         activity,
+                        counterexamples.as_deref_mut(),
                     )
                     .map(Discharged::Certificate)
                 };
@@ -1433,14 +1935,26 @@ pub(crate) fn check<'a>(
                     detail,
                 )
             };
+            slot_proved[slot] = verdict.is_ok();
             if verdict.is_err() {
-                all_proved = false;
                 let (target, _, _) = machine
                     .storage
                     .arrival(edge, Construct::Obligation(obligation))?;
                 if let Some(row) = predicate_row(tables, target)
                     && !failed.contains(&(target, row))
                 {
+                    let required = declared
+                        .iter()
+                        .find(|(block, _)| *block == target)
+                        .map_or(&Proposition::Truth, |(_, predicate)| predicate);
+                    if tables
+                        .knowledge
+                        .get(row)
+                        .and_then(|entry| tables.propositions.get(entry.proposition))
+                        .is_some_and(|current| current != *required)
+                    {
+                        will_weaken.push(target);
+                    }
                     failed.push((target, row));
                 }
             }
@@ -1449,6 +1963,18 @@ pub(crate) fn check<'a>(
                     .get_mut(index)
                     .ok_or_else(|| refuse("the obligation is past the end of the verdicts"))? =
                     Some(verdict);
+            } else if let Some(saved) = &mut saved_verdicts {
+                match verdict {
+                    Ok(discharged @ Discharged::Certificate(_)) => {
+                        saved[slot] = Some((index, discharged));
+                    }
+                    Err(_) => {
+                        saved[slot] = None;
+                    }
+                    Ok(_) => {
+                        saved_verdicts = None;
+                    }
+                }
             }
         }
         changed_since = weakened.len();
@@ -1482,9 +2008,7 @@ pub(crate) fn check<'a>(
         if weakened.len() == changed_since {
             if reuse
                 && decided.is_none()
-                && all_proved
-                && weakened.is_empty()
-                && activity.has_full_search_allowance()
+                && slot_proved.iter().all(|&ok| ok)
                 && let Some(rows) = tables.knowledge.contract_and_join_rows()
             {
                 let (prior, added) = rows.split_at(prior_len.expect("shared body"));
@@ -1500,11 +2024,15 @@ pub(crate) fn check<'a>(
                     .any(|row| matches!(row.justification, Justification::BlockInvariant { .. }))
                     && let (Some(premises), Some(additions)) = (retain(prior), retain(added))
                 {
+                    let verdicts = saved_verdicts
+                        .and_then(|slots| slots.into_iter().collect::<Option<Vec<_>>>());
                     *machine.plan.checked.lock().expect("join facts") = Some(CheckedJoinFacts {
                         unreached: machine.unreached.to_vec(),
                         premises,
                         additions,
                         declared,
+                        weakened: weakened.clone(),
+                        verdicts,
                     });
                 }
             }

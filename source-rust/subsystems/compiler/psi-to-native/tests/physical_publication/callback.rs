@@ -470,8 +470,10 @@ fn check_callback_publication(retain_body_source: bool) {
         private_entry_ram: &[],
         boundary_application_coverage: Some(&coverage),
         behavior_exclusions: &exclusions,
+        verified_component_exclusions: &[],
         isolated_execution_grant: None,
         providers: ProviderAdmissionRequest {
+            engine: provider_admission::ExecutionEngine::Native,
             native_bindings: &Default::default(),
             profile: target::TargetProfile::WindowsX64,
             bootstrap_entry: MachineId::new(1).unwrap(),
@@ -633,11 +635,11 @@ fn check_callback_publication(retain_body_source: bool) {
         let sections = issued.sections();
         let callback = fixture.occurrences[0].callback_thunk_identity();
         let (symbol, declaration) =
-            object_file::object_function_reference(&sections.object, callback)
+            native_object::object_function_reference(&sections.object, callback)
                 .expect("the body object already declares the callback before composition");
-        assert_eq!(declaration.section, object_file::SymbolSection::None);
+        assert_eq!(declaration.section, native_object::SymbolSection::None);
         let source = retained.publication();
-        let inspect = |relocations: &object_file::RelocationPlan| {
+        let inspect = |relocations: &native_object::RelocationPlan| {
             object_file::body_object::imports::readback(
                 &source,
                 &sections.object,
@@ -705,6 +707,7 @@ fn check_callback_publication(retain_body_source: bool) {
     let body_request = NativeAdmissionRequest {
         entry: TargetMachineCallable::Machine(MachineId::new(2).unwrap()),
         providers: ProviderAdmissionRequest {
+            engine: provider_admission::ExecutionEngine::Native,
             native_bindings: &Default::default(),
             program_provider_context: Some(&program_context),
             ..request.providers
@@ -784,7 +787,7 @@ fn check_callback_publication(retain_body_source: bool) {
         ),
     )
     .expect("encode the closed callback entry plan");
-    let entry = object_file::PrivateEntryObject::from_layout(
+    let entry = object_file::build_private_entry_object(
         placement::entry_layout::resolve_private_entry(entry).unwrap(),
     );
     let private = image_emission::bind_private_function_entry(entry, Arc::new(body.into_object()))

@@ -178,7 +178,10 @@ pub struct FinishedNativeImage {
 impl FinishedNativeImage {
     pub fn parts(
         &self,
-    ) -> (&RequestedNativeArtifact, Option<&crate::TerminalRuntimeProvisions>) {
+    ) -> (
+        &RequestedNativeArtifact,
+        Option<&crate::TerminalRuntimeProvisions>,
+    ) {
         (&self.artifact, self.runtime.as_ref())
     }
 
@@ -265,6 +268,7 @@ pub struct NativeImageProviders {
     terminal_authority_permission_policy_identity:
         Option<TerminalAuthorityPermissionPolicyIdentity>,
     terminal_authority_closure_review: TerminalAuthorityClosureReviewReceipt,
+    behavior_exclusion_receipt: Option<native_behavior_exclusions::BehaviorExclusionReceipt>,
 }
 
 impl NativeImageProviders {
@@ -303,7 +307,16 @@ impl NativeImageProviders {
             terminal_authority_permission_policy_identity: providers
                 .terminal_authority_permission_policy_identity,
             terminal_authority_closure_review,
+            behavior_exclusion_receipt: None,
         })
+    }
+
+    pub fn with_behavior_exclusion_receipt(
+        mut self,
+        receipt: native_behavior_exclusions::BehaviorExclusionReceipt,
+    ) -> Self {
+        self.behavior_exclusion_receipt = Some(receipt);
+        self
     }
 }
 
@@ -367,6 +380,7 @@ impl RequestedNativeArtifact {
             terminal_authority_permission_policy_identity: providers
                 .terminal_authority_permission_policy_identity,
             terminal_authority_closure_review: providers.terminal_authority_closure_review,
+            behavior_exclusion_receipt: providers.behavior_exclusion_receipt,
             boundary_application_coverage,
             physical_evidence_scope,
             physical_originals,
@@ -426,6 +440,7 @@ pub struct NativeArtifactParts<Image = image_emission::ExecutableImage> {
     pub terminal_authority_permission_policy_identity:
         Option<TerminalAuthorityPermissionPolicyIdentity>,
     pub terminal_authority_closure_review: TerminalAuthorityClosureReviewReceipt,
+    pub behavior_exclusion_receipt: Option<native_behavior_exclusions::BehaviorExclusionReceipt>,
     pub boundary_application_coverage: Option<TerminalBoundaryApplicationCoverage>,
     pub physical_evidence_scope: NativePhysicalEvidenceScope,
     pub physical_originals: crate::NativePhysicalOriginals,
@@ -449,6 +464,7 @@ impl<Image> NativeArtifactParts<Image> {
             terminal_authority_permission_policy_identity: self
                 .terminal_authority_permission_policy_identity,
             terminal_authority_closure_review: self.terminal_authority_closure_review,
+            behavior_exclusion_receipt: self.behavior_exclusion_receipt,
             boundary_application_coverage: self.boundary_application_coverage,
             physical_evidence_scope: self.physical_evidence_scope,
             physical_originals: self.physical_originals,
@@ -612,6 +628,14 @@ impl NativeArtifact {
             identity: NativeArtifactIdentity([0; 32]),
         };
         artifact.identity = artifact.recomputed_identity();
+        if let Some(receipt) = artifact.parts.behavior_exclusion_receipt.take() {
+            let bound = if receipt.realization_identity().is_none() {
+                receipt.with_realization_identity(*artifact.identity.as_bytes())
+            } else {
+                receipt
+            };
+            artifact.parts.behavior_exclusion_receipt = Some(bound);
+        }
         Self(artifact)
     }
 
@@ -639,6 +663,19 @@ impl RetainedNativeArtifact {
         }
         if !self.parts.terminal_authority_closure_matches() {
             return Err("native artifact terminal-authority closure receipt drifted from its exact realization inputs".into());
+        }
+        if let Some(receipt) = self.parts.behavior_exclusion_receipt.as_ref()
+            && (receipt.verify_integrity().is_err()
+                || receipt.artifact_identity()
+                    != self.parts.psi_artifact.manifest().identity().as_bytes()
+                || receipt.terminal_psi() != self.parts.psi_artifact.manifest().semantic()
+                || receipt.selected_provider_closure()
+                    != self.parts.selected_provider_closure_digest.as_bytes()
+                || receipt.terminal_authority_closure_review()
+                    != &self.parts.terminal_authority_closure_review.identity()
+                || receipt.realization_identity() != Some(self.identity.as_bytes()))
+        {
+            return Err("native artifact behavior exclusion receipt drifted from its exact realization inputs".into());
         }
         image_emission::validate_direct_executable_image(&self.parts.object, &self.parts.image)
             .map_err(NativeArtifactValidationError::ImageReplay)?;
@@ -741,6 +778,12 @@ impl RetainedNativeArtifact {
         &self,
     ) -> &TerminalAuthorityClosureReviewReceipt {
         &self.parts.terminal_authority_closure_review
+    }
+
+    pub const fn behavior_exclusion_receipt(
+        &self,
+    ) -> Option<&native_behavior_exclusions::BehaviorExclusionReceipt> {
+        self.parts.behavior_exclusion_receipt.as_ref()
     }
 
     pub const fn boundary_application_coverage(

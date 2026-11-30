@@ -18,7 +18,7 @@ dynamically linked ELF bytes or unverified emission parts from impersonating
 self-contained installable native artifacts.
 */
 /*
-`publish_fragment_object` takes a `PublishedFunctionObject` from `object_file`
+`publish_fragment_object` takes a `PublishedFunctionObject` from `published_object`
 and prepares it for image composition through `image_emission`.
 `RequestedNativeArtifact::emit` assembles the final image from admitted
 objects and runtime provisions before the driver installs the executable.

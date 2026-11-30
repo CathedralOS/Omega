@@ -1,19 +1,90 @@
-//! Collect a registered native test's output and reap its process container.
-use super::result::EngineError;
+//! Execute a registered native test executable and collect its bounded observations.
+use super::observation::{
+    EngineError, EngineRun, FileObservation, NativeTermination, TestObservation, TestTermination,
+};
+use super::{TEST_FILE_CAPTURE_BYTES, standard_input};
 use crate::NativeEntryLimits;
 use bounded_process::{
     BoundedCaptureBudget, BoundedProcessInput, BoundedProcessOutput, BoundedProcessPrepared,
     BoundedProcessRunError, run_bounded_process,
 };
+use product_publication::CompletedProduct;
+use source_compiler::registered_tests::{TestExpectations, TestInvocationInputs};
 use std::process::Command;
+use target::TargetProfile;
 
 #[derive(Debug)]
-pub(super) struct NativeCapture {
-    pub output: BoundedProcessOutput,
-    pub files: Vec<Option<Vec<u8>>>,
+struct NativeCapture {
+    output: BoundedProcessOutput,
+    files: Vec<Option<Vec<u8>>>,
 }
 
-pub(super) fn capture(
+pub(super) fn execute(
+    report: CompletedProduct,
+    inputs: &TestInvocationInputs,
+    expected: &TestExpectations,
+    target: TargetProfile,
+) -> EngineRun {
+    let program = report.retained_native_program().ok_or_else(|| {
+        EngineError::Failed("the scheduled native test lost its retained Psi program".into())
+    })?;
+    let can_exit = program
+        .psi_artifact()
+        .semantic_module()
+        .can_end_the_process();
+    let directory =
+        platform_custody::temporary_directory::TemporaryDirectory::create("test", false).map_err(
+            |error| EngineError::Unavailable(format!("cannot create a test directory: {error}")),
+        )?;
+    let published = report
+        .publish(directory.path(), directory.path())
+        .map_err(|reason| EngineError::Failed(format!("cannot be published: {reason}")))?;
+    let executable = published.checked_native_executable_path().ok_or_else(|| {
+        EngineError::Failed("test publication has no checked native executable".into())
+    })?;
+    published
+        .validate_component_process_inputs(executable)
+        .map_err(EngineError::Failed)?;
+    let working = directory.path().join("fixture");
+    std::fs::create_dir(&working).map_err(|error| {
+        EngineError::Unavailable(format!(
+            "cannot create the test's private working directory: {error}"
+        ))
+    })?;
+    let mut command = Command::new(executable);
+    command.env_clear().current_dir(&working);
+    let NativeCapture { output, files } = capture(
+        command,
+        NativeEntryLimits::INSTALLED,
+        inputs.private_filesystem.then(|| {
+            (
+                working.as_path(),
+                bounded_process::PrivateFilesystemFiles {
+                    initial: inputs.files.clone(),
+                    outputs: expected.files.keys().cloned().collect(),
+                },
+            )
+        }),
+        standard_input(inputs, target),
+    )?;
+    let files = expected
+        .files
+        .keys()
+        .cloned()
+        .zip(files.into_iter().map(FileObservation::from_option))
+        .collect();
+    Ok(TestObservation {
+        termination: TestTermination::Native(NativeTermination {
+            status: output.status.into(),
+            can_exit,
+        }),
+        stdout: output.stdout,
+        stderr: output.stderr,
+        files,
+    })
+}
+
+fn capture(
     command: Command,
     limits: NativeEntryLimits,
     private_root: Option<(&std::path::Path, bounded_process::PrivateFilesystemFiles)>,
@@ -72,7 +143,7 @@ pub(super) fn capture(
         )));
     }
     let files = declared
-        .map(|capture| capture.collect(super::TEST_FILE_CAPTURE_BYTES))
+        .map(|capture| capture.collect(TEST_FILE_CAPTURE_BYTES))
         .transpose()
         .map_err(|reason| {
             EngineError::Incomplete(format!("cannot observe declared files: {reason}"))
@@ -112,7 +183,8 @@ mod tests {
             "{overflow:?}"
         );
         limits.combined_output_bytes = 5;
-        let overflow = capture(shell("printf out; printf err >&2"), limits, None, None).unwrap_err();
+        let overflow =
+            capture(shell("printf out; printf err >&2"), limits, None, None).unwrap_err();
         assert!(
             matches!(&overflow, EngineError::Incomplete(reason) if reason.contains("combined 5-byte capture allowance")),
             "{overflow:?}"
@@ -121,7 +193,13 @@ mod tests {
 
     #[test]
     fn a_signal_with_no_resource_report_keeps_its_native_status() {
-        let output = capture(shell("kill -TERM $$"), NativeEntryLimits::INSTALLED, None, None).unwrap();
+        let output = capture(
+            shell("kill -TERM $$"),
+            NativeEntryLimits::INSTALLED,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(output.output.status.unix_signal(), Some(15));
         assert!(output.output.limits_reached.is_empty());
     }
@@ -135,7 +213,8 @@ mod tests {
             matches!(&timeout, EngineError::Incomplete(reason) if reason.contains("deadline")),
             "{timeout:?}"
         );
-        let absent = capture(Command::new("/nonexistent/omega-test"), limits, None, None).unwrap_err();
+        let absent =
+            capture(Command::new("/nonexistent/omega-test"), limits, None, None).unwrap_err();
         assert!(matches!(absent, EngineError::Unavailable(_)), "{absent:?}");
     }
 }

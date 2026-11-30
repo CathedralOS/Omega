@@ -55,6 +55,31 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 314 extends each closed reach application and capture operational
+contract payload with per-cause crash dependencies (`Trap`, `Abort`) and a
+termination divergence dependency, each encoded as a boolean dependency term,
+and replaces each machine binding's single crash flags with per-cause
+upper-bound and selected crash flags (`[Trap, Abort]`) plus upper-bound and
+selected termination flags. Earlier markers reject before reading the payload.
+
+Marker 313 appends a counted list of forwarded callback calls to each closed
+reach application, after its direct call rows. Each forwarded call encodes its
+call site (`0` operation id, `1` edge id), the specialized callee machine id,
+and a counted list of `(u32 callee_binder, u32 caller_binder)` pairs strictly
+ordered by callee binder position. Earlier markers reject before reading the
+payload.
+
+Marker 312 starts each section 54 row with its execution owner. Tag 1 carries
+the TaskRuntime start operation, requirement identity, owner path, optional
+package, scope flag and authored requirement identity. Tag 2 carries the
+module-local prepare boundary ID, selected machine ID and storage plan
+(1 Fixed, 2 Split). The report fingerprint and common frame, signature and
+suspension information follow. A machine ID must identify the body selected
+by the closed prepare application; it is not a new source of call authority.
+The owned-activation classification carries Park (0), Prepare (2), StepFixed
+(3), or Resume (4). Tag 1 is not assigned: a saved program cannot issue a
+reply permit without the checked source issuer and caller-funded slot.
+
 Marker 311 records routed memberships on exact formal arguments in machine and
 boundary preconditions. A service method identifies each roster entry as
 normal result or input (with its ordered runtime formal ordinal), followed by the
@@ -208,6 +233,13 @@ introduced by marker 263. It retains the runtime callable contracts,
 descriptors and synchronous-entry rows
 of marker 257 and the flat term tables. Every earlier module marker rejects at
 the header; decoding cannot supply its missing records.
+
+The counted structural identity in a callable contract can include a suffixed
+integer operation. Its canonical text puts `domain`, the left `type` and the
+right `type` before the operand expressions, for example
+`add(domain(Wrapping),type(i8),type(i8),integer(127),integer(1))`.
+Older readers reject these new expressions. Existing bare expressions keep
+their encoding and the enclosing wire fields retain their lengths and tags.
 
 Content terms do not nest: a separation's members are projections, so a
 separated member that is itself a separation rejects, and content terms keep
@@ -969,16 +1001,13 @@ Tags 12, 18 and 19 are retired; a decoder rejects them.
 Tag 23 is `Identity` at a type: two values of one carrier are the same
 value. Its layout is a counted list of values, then the `u32` positions of the
 left and right value. Each value is a carrier followed by an operand. A module
-publishes only an Identity whose every value is an input, or a field of one,
-at its data type (carrier 2, operand 0), a scalar term at its scalar type
-(carrier 1, operand 1), or a float meaning (carrier 3, operand 4). The input's canonical structural field must end at a
-record, sum, mixed or fixed-array declaration equal to the carrier, and module
-validation checks each scalar term as it checks any other. The other carriers
-and operands name what only the source checker's signature defines: a type
-parameter, a schema formal or an applied declaration. The encoder refuses them
-in a module and a decoder rejects their tags; the source checker writes them
-only into the byte key it uses to put a machine's clauses in canonical order,
-which never leaves the compiler.
+can publish an input or field at its data carrier, a typed scalar term, a
+float meaning, or a selected operation applied to earlier values. An input's
+canonical field path must end at its exact record, sum, mixed or fixed-array
+type. Module admission checks each scalar term and resolves each selected
+operation through its closed conformance. Type parameters, schema formals
+and frontend declaration handles belong to the producer's checking form.
+The decoder rejects their tags.
 
 | Carrier tag | Form | Fields |
 | --- | --- | --- |
@@ -994,8 +1023,19 @@ which never leaves the compiler.
 | 2 | Formal | `u32` formal position |
 | 3 | Application | Boolean supplier flag, then when set the supplier's `u32` slot and `u32` generation; the applied declaration's `u32` slot and `u32` generation; counted `u32` positions of earlier values |
 | 4 | FloatMeaning | one clause row, below |
+| 5 | SelectedApplication | 32-byte selection commitment and counted `u32` positions of earlier arguments |
 
-An application names a declaration and its arguments in order. The declaration
+A selected application's commitment is SHA-256 over the domain
+`omega.psi.selected-clause-operation.v1\0` followed by the canonical nominal
+identities of the supplying conformance, original public requirement and
+selected realization in that order. Each identity has its UTF-8 byte length
+as a little-endian `u64` before its bytes. The receiver resolves the selection
+under the contract's owning machine. It checks the argument and result carriers
+against the selected machine and requires an unconditional, pure, terminating
+operation. Previous Identity encodings keep their original tags and layouts.
+A reader predating tag 5 rejects an artifact that uses it.
+
+A source application names a declaration and its arguments in order. The declaration
 is a trait operation with its supplying record, a machine with a result, or a
 case of a data declaration applied to its fields.
 
@@ -1195,6 +1235,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 144 | ElementViewFixedArray | source structural argument naming a shared element or byte view + length value id + `u64` extent + obligation id; affine shared reference to `[T; extent]` result, immediately after the view's length measurement |
 | 145 | BorrowAt | address value id; affine shared or mutable reference result specifies referent type and access |
 | 146 | UpgradeMutability | structural argument selecting the input shared reference or typed view; the affine mutable result preserves its referent or exact view geometry, extent and lifetime |
+| 147 | FixedArrayLength | shared structural argument naming the fixed array |
 
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),
@@ -1871,7 +1912,7 @@ authority: settlement retains the exact target-table realization and its ISA
 and floating-control obligations, and receiving checks these against the
 authenticated boundary and canonical method schema.
 Tag 12 names the issued layout target snapshot. Tag 13 carries an owned
-activation operation byte (0: park; all other values reject). Publication
+activation operation byte (0 for park, 2 for prepare, 3 for step_fixed and 4 for resume). Other values reject. Publication
 and reply handles are created by checked source, not by a wire operation. A park is a
 checked specialization of core's `activation.omg` park, not an installable host
 import. Its owned request and result share the same closed reply type.
@@ -2213,7 +2254,8 @@ A closed reach application is a `bool` presence flag; when present it carries
 the template identity index, the 32-byte template commitment, its operational
 contract payload (below), the 32-byte specialization commitment, a counted declaration-kind roster, a counted
 invocation telescope, the fixed service ceiling, a
-counted `u32` dependency binder list, and counted call rows. After the invocation
+counted `u32` dependency binder list, counted call rows, and counted forwarded
+call rows. After the invocation
 telescope, a `bool` marks a distinct capture receipt: template identity, 32-byte
 template commitment, operational contract payload, 32-byte capture commitment, a counted declaration-kind
 roster, and its counted telescope.
@@ -2227,8 +2269,9 @@ when present, by the call application.
 
 | Closed reach row | Fields |
 | --- | --- |
-| machine binding | `bool` nominal-requirement presence + requirement string when present + counted requirement declaration kinds + counted argument identity indices + upper-bound service ceiling + `bool` upper-bound suspension + `bool` upper-bound blocking + `bool` selected suspension + `bool` selected blocking + selected identity index + 32-byte selected contract commitment + selected-reach service ceiling + optional callee machine identity + `bool` schema presence + schema template identity index and 32-byte schema template commitment when present |
+| machine binding | `bool` nominal-requirement presence + requirement string when present + counted requirement declaration kinds + counted argument identity indices + upper-bound service ceiling + `bool` upper-bound suspension + `bool` upper-bound blocking + `bool` upper-bound trap + `bool` upper-bound abort + `bool` upper-bound terminates + `bool` selected suspension + `bool` selected blocking + `bool` selected trap + `bool` selected abort + `bool` selected terminates + selected identity index + 32-byte selected contract commitment + selected-reach service ceiling + optional callee machine identity + `bool` schema presence + schema template identity index and 32-byte schema template commitment when present |
 | call application | callee machine id + 32-byte specialization commitment + counted reach arguments |
+| forwarded call | call site (`0` operation id, `1` edge id) + specialized callee machine id + counted `(u32 callee_binder, u32 caller_binder)` pairs |
 
 <!-- reach-parameter-tags -->
 | Tag | Telescope parameter | Fields after the tag |
@@ -2271,7 +2314,8 @@ an absent dependency from a previously published interface.
 ### Generic operational contracts
 
 Invocation and capture receipts encode a 32-byte base template commitment,
-then a suspension dependency and a blocking dependency. Each dependency
+then a suspension dependency, a blocking dependency, two per-cause crash
+dependencies (`Trap`, `Abort`), and a termination divergence dependency. Each dependency
 encodes its fixed Boolean and a counted list of strictly increasing `u32`
 machine-binder positions. A true fixed contribution requires an empty list.
 The `omega.machine-template.v5` commitment binds the base template identity,
@@ -2395,6 +2439,7 @@ bound strictly ordered.
 | 17 | Record with requires | record storage tag (1, 10, 13, 14 or 15) + that tag's fields + nonempty counted propositions |
 | 18 | Sum with requires | tag 3's fields + nonempty counted propositions |
 | 19 | Opaque | — |
+| 21 | BorrowingOpaque | Nonzero `u32` count of declared lifetime parameters. An owned occurrence retains the loans it receives from its producer; it exposes neither a reference field nor a concrete address. |
 
 Tags 9 and 11 are retired: a decoder rejects them rather than reinterpreting
 them. Checking rejects a boundary trait in every runtime value position, so no
@@ -3446,7 +3491,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 311 | yes |
+| semantic module | `PSITERM\0` | 314 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |
@@ -3538,30 +3583,83 @@ specialization retains a closed-reach application, even with no call markers.
 
 ## Static observation profile
 
-The inspection codec writes the profile as a separate file bound to the saved
-module. Its header contains the literal bytes of
+The wire codec encodes and decodes the static observation profile bound to one
+validated Psi module. Its header contains the literal bytes of
 `omega.terminal.observation-profile.v2`, a little-endian `u16` schema version
-(2), the module's `u16` vocabulary marker, and its 32-byte semantic fingerprint.
-Six consecutive groups each start with a `u32` row count. The tags below are
-one byte at the start of each row. Site coordinates are three `u64` IDs in
-machine, block, and operation or edge order.
+(2), the module's `u16` vocabulary marker, and its nonzero 32-byte semantic
+fingerprint. Six consecutive groups follow in wire order, each starting with a
+`u32` row count (always `1` for entry; explicit `0` when a later group is
+empty). Every row starts with its group's fixed one-byte tag. Site coordinates
+are three nonzero `u64` IDs in machine, block, and operation or edge order.
 
 | Group in wire order | Tag | Payload after the tag |
 | --- | --- | --- |
 | Entry (one row) | 1 | Entry machine, scalar and structural input schemas, result schema |
 | Crash edge | 2 | Edge coordinates, cause (1 Trap, 2 Abort) |
 | Boundary crash | 4 | Operation coordinates, boundary ID and identity text, canonical crash-route bucket |
-| Trapping operation | 5 | Operation coordinates, cause, failure denotation |
-| Ordinary event | 3 | Operation coordinates, event kind (1 boundary call, 2 port write), boundary or service ID and identity text, argument schemas, result schema |
-| External termination | 6 | Edge coordinates, public requirement ID and identity text, completion kind (1 process exit), argument schemas |
+| Trapping operation | 5 | Operation coordinates, Trap cause (1), failure denotation |
+| Ordinary event | 3 | Operation coordinates, event kind, boundary or service ID and identity text, argument schemas, result schema |
+| External termination | 6 | Edge coordinates, public requirement ID and identity text, completion kind, argument schemas |
 
-Public identity text uses the declaration wire's length-prefixed UTF-8 encoding.
-Argument schemas use one counted list in declaration parameter order. Each input
-has a one-byte kind tag (1 scalar, 2 structural) followed by its value schema.
-Each value schema starts with comparison tag 1. A scalar then carries its
-declaration type. A structural value carries its type ID, multiplicity, access,
-counted root qualification IDs and a zero projected-qualification count.
-Result tags are 1 for unit, 2 for a scalar schema and 3 for a structural schema.
-The receiver derives each row from the module and compares the complete
-encoding, including empty group counts and the end of input.
+<!-- observation-row-group-tags -->
+| Tag | Observation row group | Expected in group |
+| --- | --- | --- |
+| 1 | Entry | Entry (count must be 1) |
+| 2 | CrashEdge | Crash edge |
+| 3 | OrdinaryEvent | Ordinary event |
+| 4 | BoundaryCrash | Boundary crash |
+| 5 | TrappingOperation | Trapping operation |
+| 6 | ExternalTermination | External termination |
+
+<!-- observation-comparison-tags -->
+| Tag | Observation comparison rule | Fields after the tag |
+| --- | --- | --- |
+| 1 | Exact | scalar or structural carrier schema |
+
+<!-- observation-input-kind-tags -->
+| Tag | Observation input schema | Fields after the tag |
+| --- | --- | --- |
+| 1 | Scalar | comparison tag + closed fixed scalar type |
+| 2 | Structural | comparison tag + structural type ID + multiplicity + access + counted root domain IDs + zero projected count |
+
+<!-- observation-result-kind-tags -->
+| Tag | Observation result schema | Fields after the tag |
+| --- | --- | --- |
+| 1 | Unit | none |
+| 2 | Scalar | comparison tag + closed fixed scalar type |
+| 3 | Structural | comparison tag + structural type ID + multiplicity + access + counted root domain IDs + zero projected count |
+
+<!-- observation-trap-denotation-tags -->
+| Tag | Observation trap denotation | Fields after the tag |
+| --- | --- | --- |
+| 1 | Add | fixed result integer type + fixed operand integer type |
+| 2 | Subtract | fixed result integer type + fixed operand integer type |
+| 3 | Multiply | fixed result integer type + fixed operand integer type |
+| 4 | Divide | fixed result integer type + fixed operand integer type |
+| 5 | Remainder | fixed result integer type + fixed operand integer type |
+| 6 | ShiftLeft | fixed result integer type + fixed count integer type |
+| 7 | ShiftRight | fixed result integer type + fixed count integer type |
+| 8 | Convert | fixed result integer type + fixed source integer type |
+| 9 | NonFiniteFloat | IEEE float format |
+
+<!-- observation-event-kind-tags -->
+| Tag | Observation ordinary event kind | Fields after the tag |
+| --- | --- | --- |
+| 1 | BoundaryCall | boundary ID + non-empty identity text |
+| 2 | PortWrite | service ID + non-empty identity text |
+
+<!-- observation-external-completion-tags -->
+| Tag | Observation external completion kind | Fields after the tag |
+| --- | --- | --- |
+| 1 | ProcessExit | counted argument schemas (`i32` status) |
+
+Public identity text uses the declaration wire's length-prefixed UTF-8 encoding
+and must be non-empty. Argument schemas use one counted list in declaration
+parameter order. Group 5 rows require `CrashCause::Trap` (tag `1`); `Abort`
+rejects. Each group's rows must appear in strictly increasing coordinate order
+(with cause tie-breaker for boundary crashes) with no duplicates. The receiver
+decodes the supplied bytes into typed rows, independently reconstructs the
+profile from the validated module, and compares every group and the complete
+canonical encoding, rejecting unknown tags, zero commitments, malformed
+schemas, changed associations, and trailing bytes.
 [Failure denotations and comparison rules](../../../../../../wiki/spec/terminal-psi/observations.md)

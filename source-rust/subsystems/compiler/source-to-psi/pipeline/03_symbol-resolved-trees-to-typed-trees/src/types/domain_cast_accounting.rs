@@ -263,6 +263,13 @@ impl PreparedCasts {
             .map(|(position, run)| (run[0].0, position))
     }
 
+    pub(crate) fn run_handles(
+        &self,
+        position: usize,
+    ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+        self.runs[position].iter().map(|(handle, _, _)| *handle)
+    }
+
     pub(crate) fn account(
         &self,
         position: usize,
@@ -612,7 +619,7 @@ fn operand_type(
             &name,
             authored_span(program, *handle),
             SymbolHandle::invalid(),
-            |domain| !crate::source_state::domain::has_generic_carrier(program, domain),
+            |domain| !crate::source_state::domain::has_carrier_parameter(program, domain),
         );
         if let [domain] = candidates.as_slice() {
             return Ok(domain.target_type);

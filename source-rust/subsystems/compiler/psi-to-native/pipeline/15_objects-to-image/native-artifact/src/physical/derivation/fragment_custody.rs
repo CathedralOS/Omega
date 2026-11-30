@@ -14,13 +14,13 @@ use crate::physical::derivation::foreign_calls::floating_control;
 use crate::physical::fragment_publication::FragmentPublicationBinding;
 use calling_conventions::NativePlace;
 use calling_conventions::ValueLocation;
-use object_file::canonical_normalized_foreign_import_symbol_name;
+use native_object::canonical_normalized_foreign_import_symbol_name;
 
 #[derive(Clone, Copy)]
 pub(super) struct FragmentForeignCallRejoin<'a> {
     pub(super) import: Option<(
-        &'a object_file::RelocationFreeObjectUnresolvedForeignCall,
-        &'a object_file::RelocationFreeObjectNormalizedImport,
+        &'a native_object::RelocationFreeObjectUnresolvedForeignCall,
+        &'a native_object::RelocationFreeObjectNormalizedImport,
     )>,
     pub(super) record: &'a selected_instructions::SelectedNormalizedForeignCall,
     pub(super) call_span: &'a machine_code::PlacedInstructionSpan,
@@ -123,6 +123,27 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
                 return Err("normalized foreign D41 import symbol drifted from its canonical name");
             }
             Some((field, import))
+        }
+        (None, None, None) if foreign.binding.fixed_activation().is_some() => {
+            let mut local = plan
+                .unresolved_fixed_activation_calls
+                .iter()
+                .filter(|field| {
+                    field.caller == occurrence.machine() && field.invocation_site == invocation_site
+                });
+            let (Some(field), None) = (local.next(), local.next()) else {
+                return Err("fixed activation has no unique section-local call");
+            };
+            if field.instruction != record.instruction
+                || field.block != transport.block
+                || field.boundary != occurrence.boundary()
+                || usize::try_from(field.ordinal) != Ok(ordinal)
+                || field.call_section_offset != call_span.section_offset
+                || usize::try_from(field.field_section_offset) != Ok(foreign.text_offset)
+            {
+                return Err("fixed activation field moved away from its selected instruction");
+            }
+            None
         }
         (None, None, None) => {
             let section = publication.text_section();

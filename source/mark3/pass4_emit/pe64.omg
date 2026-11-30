@@ -1,0 +1,630 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-28)
+
+This file is the anchor for MARK III's Windows x86-64 PE32+ executable emitter
+(`pass4_emit/pe64.omg`). It wraps a verified, fixup-patched `OutputBuffer`
+from `pass4_emit/emit.omg` into a standalone 1,536-byte (3-sector) Windows
+console executable with zero external assembler and zero external linker.
+
+Exact 3-sector PE32+ layout (FileAlignment = 0x200, SectionAlignment = 0x1000):
+  - Sector 0 (0x000..0x200): DOS header ("MZ", e_lfanew = 0x80), PE\0\0,
+    COFF header (AMD64, 2 sections), PE32+ Optional Header (ImageBase
+    0x140000000, EntryPoint 0x1000, Console subsystem), `.text` and `.idata`
+    section headers.
+  - Sector 1 (0x200..0x400, RVA 0x1000): 18-byte `_start` entry stub that
+    reserves Win64 shadow space (`sub rsp, 40`), calls `main`, moves `eax`
+    into `ecx`, and calls `KERNEL32.dll!ExitProcess` via the IAT at RVA 0x2038,
+    followed verbatim by `OutputBuffer.bytes[0..len]`. Because all intra- and
+    inter-machine jumps/calls in `OutputBuffer` are PC-relative `rel32`,
+    shifting the code blob by +18 bytes requires zero relocations.
+  - Sector 2 (0x400..0x600, RVA 0x2000): `.idata` section containing one
+    Import Directory entry for `KERNEL32.dll`, ILT at 0x2028, IAT at 0x2038,
+    DLL name at 0x2048, and Hint/Name `ExitProcess` at 0x2058.
+*/
+
+/*
+Scope Boundary
+
+Emits a single-code-sector (<= 494 bytes of machine code) Windows x86-64 PE32+
+console executable whose exit code is the return value of `main()`. Multi-sector
+`.text` and additional imports (`WriteFile`, `ReadFile`, `CreateFileA`) will
+expand Sector 1/2 capacities when the self-hosting CLI driver needs file I/O.
+*/
+
+/*
+Provenance
+
+Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
+Tested in `source/mark3/pass4_emit/pe64_test.omg` and executed natively on
+Windows x86-64.
+*/
+
+use lex/lexer.omg as lex;
+use arena/program.omg as arena;
+use arena/flat_ir.omg as fir;
+use pass1_index/index.omg as index;
+use pass1_5_mono/mono.omg as mono;
+use pass2_lower/lower.omg as lower;
+use pass3_check/check.omg as chk;
+use pass4_emit/emit.omg as emit;
+
+public const PE64_IMAGE_SIZE: u64 = 66560;
+
+public data Pe64Image {
+    bytes: [u8; 66560]; // Fixed 130-sector PE32+ image: 512B hdr + 65536B .text + 512B .idata (+ 64 KiB .bss).
+    len: u64;           // Always 66560 when ok == true, 0 when ok == false.
+    dirty_code_end: u64; // High-water mark of written `.text` bytes (0 = pristine ZII image).
+    ok: bool;
+}
+
+public machine reset_pe64(img: @mutable Pe64Image) {
+    let end_c: u64 = img.dirty_code_end;
+    img.len = 0;
+    img.ok = false;
+    img.dirty_code_end = 0;
+    transition end_c > 0 {
+        true -> zero_dirty(img, end_c),
+        _ -> {}
+    }
+    machine zero_dirty(img: @mutable Pe64Image, end_c: u64) {
+        let cap: u64 = match end_c <= 66048 { true -> end_c, _ -> 66048 };
+        zero_range(img, 0, cap);
+        zero_range(img, 66048, 66560);
+    }
+    machine zero_range(img: @mutable Pe64Image, i: u64, end_i: u64) {
+        transition i < end_i && i <= 66496 {
+            true -> step64(img, i, end_i),
+            _ -> {}
+        }
+    }
+    machine step64(img: @mutable Pe64Image, i: u64, end_i: u64)
+    requires i <= 66496 {
+        img.bytes[i] = 0; img.bytes[i + 1] = 0; img.bytes[i + 2] = 0; img.bytes[i + 3] = 0;
+        img.bytes[i + 4] = 0; img.bytes[i + 5] = 0; img.bytes[i + 6] = 0; img.bytes[i + 7] = 0;
+        img.bytes[i + 8] = 0; img.bytes[i + 9] = 0; img.bytes[i + 10] = 0; img.bytes[i + 11] = 0;
+        img.bytes[i + 12] = 0; img.bytes[i + 13] = 0; img.bytes[i + 14] = 0; img.bytes[i + 15] = 0;
+        img.bytes[i + 16] = 0; img.bytes[i + 17] = 0; img.bytes[i + 18] = 0; img.bytes[i + 19] = 0;
+        img.bytes[i + 20] = 0; img.bytes[i + 21] = 0; img.bytes[i + 22] = 0; img.bytes[i + 23] = 0;
+        img.bytes[i + 24] = 0; img.bytes[i + 25] = 0; img.bytes[i + 26] = 0; img.bytes[i + 27] = 0;
+        img.bytes[i + 28] = 0; img.bytes[i + 29] = 0; img.bytes[i + 30] = 0; img.bytes[i + 31] = 0;
+        img.bytes[i + 32] = 0; img.bytes[i + 33] = 0; img.bytes[i + 34] = 0; img.bytes[i + 35] = 0;
+        img.bytes[i + 36] = 0; img.bytes[i + 37] = 0; img.bytes[i + 38] = 0; img.bytes[i + 39] = 0;
+        img.bytes[i + 40] = 0; img.bytes[i + 41] = 0; img.bytes[i + 42] = 0; img.bytes[i + 43] = 0;
+        img.bytes[i + 44] = 0; img.bytes[i + 45] = 0; img.bytes[i + 46] = 0; img.bytes[i + 47] = 0;
+        img.bytes[i + 48] = 0; img.bytes[i + 49] = 0; img.bytes[i + 50] = 0; img.bytes[i + 51] = 0;
+        img.bytes[i + 52] = 0; img.bytes[i + 53] = 0; img.bytes[i + 54] = 0; img.bytes[i + 55] = 0;
+        img.bytes[i + 56] = 0; img.bytes[i + 57] = 0; img.bytes[i + 58] = 0; img.bytes[i + 59] = 0;
+        img.bytes[i + 60] = 0; img.bytes[i + 61] = 0; img.bytes[i + 62] = 0; img.bytes[i + 63] = 0;
+        transition { _ -> zero_range(img, i + 64, end_i) }
+    }
+}
+
+machine put_u8(img: @mutable Pe64Image, pos: u64, v: u8)
+requires pos < 66560 {
+    img.bytes[pos] = v;
+}
+
+machine put_u16(img: @mutable Pe64Image, pos: u64, v: u16)
+requires pos < 66559 {
+    img.bytes[pos]     = (v & 255) as u8;
+    img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
+}
+
+machine put_u32(img: @mutable Pe64Image, pos: u64, v: u32)
+requires pos < 66557 {
+    img.bytes[pos]     = (v & 255) as u8;
+    img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
+    img.bytes[pos + 2] = ((v >> 16) & 255) as u8;
+    img.bytes[pos + 3] = ((v >> 24) & 255) as u8;
+}
+
+machine put_u64(img: @mutable Pe64Image, pos: u64, v: u64)
+requires pos < 66553 {
+    put_u32(img, pos, (v & 4294967295) as u32);
+    put_u32(img, pos + 4, ((v >> 32) & 4294967295) as u32);
+}
+
+machine copy_slice(img: @mutable Pe64Image, dst_pos: u64, src: @[u8]) {
+    walk(img, dst_pos, src, 0);
+    machine walk(img: @mutable Pe64Image, dst_pos: u64, src: @[u8], i: u64) {
+        transition i < src.length && dst_pos < 66560 && i < 66560 - dst_pos {
+            true -> step(img, dst_pos, src, i),
+            _ -> {}
+        }
+    }
+    machine step(img: @mutable Pe64Image, dst_pos: u64, src: @[u8], i: u64)
+    requires i < src.length, dst_pos < 66560, i < 66560 - dst_pos {
+        img.bytes[dst_pos + i] = src[i];
+        transition { _ -> walk(img, dst_pos, src, i + 1) }
+    }
+}
+
+machine write_headers(img: @mutable Pe64Image) {
+    put_u8(img, 0, 77); put_u8(img, 1, 90); put_u32(img, 60, 128);
+    put_u8(img, 128, 80); put_u8(img, 129, 69);
+    put_u16(img, 132, 34404); put_u16(img, 134, 3); put_u16(img, 148, 240); put_u16(img, 150, 34);
+    put_u16(img, 152, 523);
+    put_u32(img, 156, 65536);        // SizeOfCode = 64 KiB (128 sectors)
+    put_u32(img, 160, 512);          // SizeOfInitializedData
+    put_u32(img, 164, 65536);        // SizeOfUninitializedData (.bss = 64 KiB)
+    put_u32(img, 168, 4096);         // AddressOfEntryPoint = 0x1000
+    put_u32(img, 172, 4096);         // BaseOfCode = 0x1000
+    put_u64(img, 176, 5368709120);   // ImageBase = 0x140000000
+    put_u32(img, 184, 4096);         // SectionAlignment = 0x1000
+    put_u32(img, 188, 512);          // FileAlignment = 0x200
+    put_u16(img, 192, 6); put_u16(img, 200, 6);
+    put_u32(img, 208, 139264);       // SizeOfImage = 0x22000 (hdr 0x1000 + .text 0x10000 + .idata 0x1000 + .bss 0x10000)
+    put_u32(img, 212, 512);
+    put_u16(img, 220, 3); put_u16(img, 222, 33120);
+    put_u64(img, 224, 1048576); put_u64(img, 232, 65536);
+    put_u64(img, 240, 1048576); put_u64(img, 248, 4096);
+    put_u32(img, 260, 16);
+
+    // DataDirectory[1] (Import Table) RVA 0x11000 (69632), DataDirectory[12] (IAT) RVA 0x11058 (69720)
+    put_u32(img, 272, 69632); put_u32(img, 276, 40);
+    put_u32(img, 360, 69720); put_u32(img, 364, 48);
+
+    // Section 1: ".text" — 64 KiB (0x10000) at RVA 0x1000, file 0x200
+    let s_text: [u8; 5] = ".text"; copy_slice(img, 392, @s_text[..]);
+    put_u32(img, 400, 65536); put_u32(img, 404, 4096); put_u32(img, 408, 65536); put_u32(img, 412, 512); put_u32(img, 428, 1610612768);
+
+    // Section 2: ".idata" — 512B at RVA 0x11000 (69632), file 0x10200 (66048)
+    let s_idata: [u8; 6] = ".idata"; copy_slice(img, 432, @s_idata[..]);
+    put_u32(img, 440, 512); put_u32(img, 444, 69632); put_u32(img, 448, 512); put_u32(img, 452, 66048); put_u32(img, 468, 3221225536);
+
+    // Section 3: ".bss" — 64 KiB at RVA 0x12000 (73728): in_buf 0x12000 (32 KiB), out_buf 0x1A000 (32 KiB)
+    let s_bss: [u8; 4] = ".bss"; copy_slice(img, 472, @s_bss[..]);
+    put_u32(img, 480, 65536); put_u32(img, 484, 73728); put_u32(img, 488, 0); put_u32(img, 492, 0); put_u32(img, 508, 3221225600);
+}
+
+machine write_idata(img: @mutable Pe64Image) {
+    // Sector 129 starts at file offset 0x10200 (66048), RVA 0x11000 (69632).
+    put_u32(img, 66048, 69672);      // ILT = 0x11028
+    put_u32(img, 66060, 69768);      // Name = 0x11088
+    put_u32(img, 66064, 69720);      // IAT = 0x11058
+
+    put_u64(img, 66088, 69784); put_u64(img, 66136, 69784); // [0] ExitProcess  (0x11058)
+    put_u64(img, 66096, 69800); put_u64(img, 66144, 69800); // [1] CreateFileA  (0x11060)
+    put_u64(img, 66104, 69816); put_u64(img, 66152, 69816); // [2] ReadFile     (0x11068)
+    put_u64(img, 66112, 69832); put_u64(img, 66160, 69832); // [3] WriteFile    (0x11070)
+    put_u64(img, 66120, 69848); put_u64(img, 66168, 69848); // [4] CloseHandle  (0x11078)
+
+    let dll_name: [u8; 12] = "KERNEL32.dll"; copy_slice(img, 66184, @dll_name[..]);
+    let fn0: [u8; 11] = "ExitProcess"; copy_slice(img, 66202, @fn0[..]);
+    let fn1: [u8; 11] = "CreateFileA"; copy_slice(img, 66218, @fn1[..]);
+    let fn2: [u8; 8]  = "ReadFile";    copy_slice(img, 66234, @fn2[..]);
+    let fn3: [u8; 9]  = "WriteFile";   copy_slice(img, 66250, @fn3[..]);
+    let fn4: [u8; 11] = "CloseHandle"; copy_slice(img, 66266, @fn4[..]);
+
+    let p_in: [u8; 6]  = "in.omg";  copy_slice(img, 66304, @p_in[..]);
+    let p_out: [u8; 7] = "out.exe"; copy_slice(img, 66320, @p_out[..]);
+}
+
+machine put_lea_rip(img: @mutable Pe64Image, pos: u64, modrm: u8, tgt_rva: u64)
+requires pos >= 512, pos <= 1024, tgt_rva >= 69632, tgt_rva <= 131072 {
+    put_u8(img, pos, 72); put_u8(img, pos + 1, 141); put_u8(img, pos + 2, modrm);
+    put_u32(img, pos + 3, (tgt_rva - (pos + 3591)) as u32);
+}
+
+machine put_call_iat(img: @mutable Pe64Image, pos: u64, iat_rva: u64)
+requires pos >= 512, pos <= 1024, iat_rva >= 69632, iat_rva <= 73728 {
+    put_u8(img, pos, 255); put_u8(img, pos + 1, 21);
+    put_u32(img, pos + 2, (iat_rva - (pos + 3590)) as u32);
+}
+
+machine put_mov_rsp_imm(img: @mutable Pe64Image, pos: u64, off: u8, imm: u32)
+requires pos <= 1024 {
+    put_u8(img, pos, 72); put_u8(img, pos + 1, 199); put_u8(img, pos + 2, 68);
+    put_u8(img, pos + 3, 36); put_u8(img, pos + 4, off); put_u32(img, pos + 5, imm);
+}
+
+machine write_rt_stubs(img: @mutable Pe64Image) {
+    // 1. __rt_read_in at RVA 0x1020 (file 544): reads "in.omg" into in_buf (0x12000, max 32768B) -> rax=nread.
+    put_u8(img, 544, 83);
+    put_u8(img, 545, 72); put_u8(img, 546, 131); put_u8(img, 547, 236); put_u8(img, 548, 64);
+    put_lea_rip(img, 549, 13, 69888);                                       // "in.omg" @ 0x11100
+    put_u8(img, 556, 186); put_u32(img, 557, 2147483648);
+    put_u8(img, 561, 65); put_u8(img, 562, 184); put_u32(img, 563, 1);
+    put_u8(img, 567, 69); put_u8(img, 568, 49); put_u8(img, 569, 201);
+    put_mov_rsp_imm(img, 570, 32, 3); put_mov_rsp_imm(img, 579, 40, 128); put_mov_rsp_imm(img, 588, 48, 0);
+    put_call_iat(img, 597, 69728);                                          // IAT[CreateFileA=0x11060]
+    put_u8(img, 603, 72); put_u8(img, 604, 137); put_u8(img, 605, 195);
+    put_mov_rsp_imm(img, 606, 56, 0);
+    put_u8(img, 615, 72); put_u8(img, 616, 137); put_u8(img, 617, 217);
+    put_lea_rip(img, 618, 21, 73728);                                       // in_buf @ 0x12000
+    put_u8(img, 625, 65); put_u8(img, 626, 184); put_u32(img, 627, 32768);  // max 32768B
+    put_u8(img, 631, 76); put_u8(img, 632, 141); put_u8(img, 633, 76); put_u8(img, 634, 36); put_u8(img, 635, 56);
+    put_mov_rsp_imm(img, 636, 32, 0);
+    put_call_iat(img, 645, 69736);                                          // IAT[ReadFile=0x11068]
+    put_u8(img, 651, 72); put_u8(img, 652, 137); put_u8(img, 653, 217);
+    put_call_iat(img, 654, 69752);                                          // IAT[CloseHandle=0x11078]
+    put_u8(img, 660, 139); put_u8(img, 661, 68); put_u8(img, 662, 36); put_u8(img, 663, 56);
+    put_u8(img, 664, 72); put_u8(img, 665, 131); put_u8(img, 666, 196); put_u8(img, 667, 64);
+    put_u8(img, 668, 91); put_u8(img, 669, 195);
+
+    // 2. __rt_write_out at RVA 0x10A0 (file 672): Win64 arg0 = rcx (byte count) of out_buf (0x1A000) -> "out.exe".
+    put_u8(img, 672, 83); put_u8(img, 673, 86);
+    put_u8(img, 674, 72); put_u8(img, 675, 131); put_u8(img, 676, 236); put_u8(img, 677, 72);
+    put_u8(img, 678, 72); put_u8(img, 679, 137); put_u8(img, 680, 206);     // 48 89 CE: mov rsi, rcx (Win64 arg0!)
+    put_lea_rip(img, 681, 13, 69904);                                       // "out.exe" @ 0x11110
+    put_u8(img, 688, 186); put_u32(img, 689, 1073741824);
+    put_u8(img, 693, 69); put_u8(img, 694, 49); put_u8(img, 695, 192);
+    put_u8(img, 696, 69); put_u8(img, 697, 49); put_u8(img, 698, 201);
+    put_mov_rsp_imm(img, 699, 32, 2); put_mov_rsp_imm(img, 708, 40, 128); put_mov_rsp_imm(img, 717, 48, 0);
+    put_call_iat(img, 726, 69728);                                          // IAT[CreateFileA=0x11060]
+    put_u8(img, 732, 72); put_u8(img, 733, 137); put_u8(img, 734, 195);
+    put_mov_rsp_imm(img, 735, 56, 0);
+    put_u8(img, 744, 72); put_u8(img, 745, 137); put_u8(img, 746, 217);
+    put_lea_rip(img, 747, 21, 106496);                                      // out_buf @ 0x1A000
+    put_u8(img, 754, 65); put_u8(img, 755, 137); put_u8(img, 756, 240);
+    put_u8(img, 757, 76); put_u8(img, 758, 141); put_u8(img, 759, 76); put_u8(img, 760, 36); put_u8(img, 761, 56);
+    put_mov_rsp_imm(img, 762, 32, 0);
+    put_call_iat(img, 771, 69744);                                          // IAT[WriteFile=0x11070]
+    put_u8(img, 777, 72); put_u8(img, 778, 137); put_u8(img, 779, 217);
+    put_call_iat(img, 780, 69752);                                          // IAT[CloseHandle=0x11078]
+    put_u8(img, 786, 139); put_u8(img, 787, 68); put_u8(img, 788, 36); put_u8(img, 789, 56);
+    put_u8(img, 790, 72); put_u8(img, 791, 131); put_u8(img, 792, 196); put_u8(img, 793, 72);
+    put_u8(img, 794, 94); put_u8(img, 795, 91); put_u8(img, 796, 195);
+
+    // 3. Win64 stubs: __rt_in_get (800, rcx=idx), __rt_out_set (816, rcx=idx, dl=val), __rt_out_get (832, rcx=idx).
+    put_lea_rip(img, 800, 5, 73728);                                        // lea rax, [rip + in_buf@0x12000]
+    put_u8(img, 807, 72); put_u8(img, 808, 15); put_u8(img, 809, 182); put_u8(img, 810, 4); put_u8(img, 811, 8); put_u8(img, 812, 195); // movzx rax, byte [rax+rcx]; ret
+    put_lea_rip(img, 816, 5, 106496);                                       // lea rax, [rip + out_buf@0x1A000]
+    put_u8(img, 823, 136); put_u8(img, 824, 20); put_u8(img, 825, 8); put_u8(img, 826, 195); // mov byte [rax+rcx], dl; ret
+    put_lea_rip(img, 832, 5, 106496);                                       // lea rax, [rip + out_buf@0x1A000]
+    put_u8(img, 839, 72); put_u8(img, 840, 15); put_u8(img, 841, 182); put_u8(img, 842, 4); put_u8(img, 843, 8); put_u8(img, 844, 195); // movzx rax, byte [rax+rcx]; ret
+}
+
+machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64, write_stubs: bool) -> bool {
+    transition out.ok && out.len <= 65200 && main_off < out.len {
+        true -> do_write(img, out, main_off, write_stubs),
+        _ -> false
+    }
+    machine do_write(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64, write_stubs: bool) -> bool
+    requires out.len <= 65200, main_off < out.len {
+        put_u8(img, 512, 72); put_u8(img, 513, 131); put_u8(img, 514, 236); put_u8(img, 515, 40);
+        put_u8(img, 516, 232);
+        put_u32(img, 517, (327 + main_off) as u32);
+        put_u8(img, 521, 137); put_u8(img, 522, 193);
+        put_call_iat(img, 523, 69720); // IAT[ExitProcess] = 0x11058
+        put_u8(img, 529, 204);
+        match write_stubs {
+            true -> { write_rt_stubs(img); },
+            _ -> {}
+        };
+        copy_code(img, out, 0);
+        match out.has_iat_fixup != 0 {
+            true -> patch_iat_fixups(img, out, 0),
+            _ -> {}
+        };
+        true
+    }
+    machine patch_iat_fixups(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64) {
+        transition i < out.fixup_count && i < 2048 {
+            true -> step_iat(img, out, i),
+            _ -> {}
+        }
+    }
+    machine step_iat(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires i < 2048 {
+        let f: |emit|::Fixup = out.fixups[i];
+        let p: u64 = f.patch_pos as u64;
+        maybe_patch_iat(img, f.kind, p);
+        transition { _ -> patch_iat_fixups(img, out, i + 1) }
+    }
+    machine maybe_patch_iat(img: @mutable Pe64Image, kind: u8, p: u64) {
+        transition kind == |emit|::FIXUP_IAT_EXIT_PROCESS && p <= 65192 {
+            true -> do_patch_iat(img, p),
+            _ -> {}
+        }
+    }
+    machine do_patch_iat(img: @mutable Pe64Image, p: u64)
+    requires p <= 65192 {
+        put_u32(img, 848 + p, (65284 - p) as u32);
+    }
+    machine copy_code(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 65200 {
+        transition {
+            i <= 65168 && i + 32 <= out.len -> step32(img, out, i),
+            i < out.len && i < 65200 -> step(img, out, i),
+            _ -> {}
+        }
+    }
+    machine step32(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 65200, i <= 65168 {
+        img.bytes[848 + i] = out.bytes[i]; img.bytes[848 + i + 1] = out.bytes[i + 1];
+        img.bytes[848 + i + 2] = out.bytes[i + 2]; img.bytes[848 + i + 3] = out.bytes[i + 3];
+        img.bytes[848 + i + 4] = out.bytes[i + 4]; img.bytes[848 + i + 5] = out.bytes[i + 5];
+        img.bytes[848 + i + 6] = out.bytes[i + 6]; img.bytes[848 + i + 7] = out.bytes[i + 7];
+        img.bytes[848 + i + 8] = out.bytes[i + 8]; img.bytes[848 + i + 9] = out.bytes[i + 9];
+        img.bytes[848 + i + 10] = out.bytes[i + 10]; img.bytes[848 + i + 11] = out.bytes[i + 11];
+        img.bytes[848 + i + 12] = out.bytes[i + 12]; img.bytes[848 + i + 13] = out.bytes[i + 13];
+        img.bytes[848 + i + 14] = out.bytes[i + 14]; img.bytes[848 + i + 15] = out.bytes[i + 15];
+        img.bytes[848 + i + 16] = out.bytes[i + 16]; img.bytes[848 + i + 17] = out.bytes[i + 17];
+        img.bytes[848 + i + 18] = out.bytes[i + 18]; img.bytes[848 + i + 19] = out.bytes[i + 19];
+        img.bytes[848 + i + 20] = out.bytes[i + 20]; img.bytes[848 + i + 21] = out.bytes[i + 21];
+        img.bytes[848 + i + 22] = out.bytes[i + 22]; img.bytes[848 + i + 23] = out.bytes[i + 23];
+        img.bytes[848 + i + 24] = out.bytes[i + 24]; img.bytes[848 + i + 25] = out.bytes[i + 25];
+        img.bytes[848 + i + 26] = out.bytes[i + 26]; img.bytes[848 + i + 27] = out.bytes[i + 27];
+        img.bytes[848 + i + 28] = out.bytes[i + 28]; img.bytes[848 + i + 29] = out.bytes[i + 29];
+        img.bytes[848 + i + 30] = out.bytes[i + 30]; img.bytes[848 + i + 31] = out.bytes[i + 31];
+        transition { _ -> copy_code(img, out, i + 32) }
+    }
+    machine step(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 65200, i < 65200 {
+        img.bytes[848 + i] = out.bytes[i];
+        transition { _ -> copy_code(img, out, i + 1) }
+    }
+}
+
+machine zero_pe64_code(img: @mutable Pe64Image, start_i: u64, end_i: u64) {
+    walk(img, start_i, end_i);
+    machine walk(img: @mutable Pe64Image, i: u64, end_i: u64) {
+        transition i < end_i && i <= 65984 {
+            true -> step64(img, i, end_i),
+            _ -> {}
+        }
+    }
+    machine step64(img: @mutable Pe64Image, i: u64, end_i: u64)
+    requires i <= 65984 {
+        img.bytes[i] = 0; img.bytes[i + 1] = 0; img.bytes[i + 2] = 0; img.bytes[i + 3] = 0;
+        img.bytes[i + 4] = 0; img.bytes[i + 5] = 0; img.bytes[i + 6] = 0; img.bytes[i + 7] = 0;
+        img.bytes[i + 8] = 0; img.bytes[i + 9] = 0; img.bytes[i + 10] = 0; img.bytes[i + 11] = 0;
+        img.bytes[i + 12] = 0; img.bytes[i + 13] = 0; img.bytes[i + 14] = 0; img.bytes[i + 15] = 0;
+        img.bytes[i + 16] = 0; img.bytes[i + 17] = 0; img.bytes[i + 18] = 0; img.bytes[i + 19] = 0;
+        img.bytes[i + 20] = 0; img.bytes[i + 21] = 0; img.bytes[i + 22] = 0; img.bytes[i + 23] = 0;
+        img.bytes[i + 24] = 0; img.bytes[i + 25] = 0; img.bytes[i + 26] = 0; img.bytes[i + 27] = 0;
+        img.bytes[i + 28] = 0; img.bytes[i + 29] = 0; img.bytes[i + 30] = 0; img.bytes[i + 31] = 0;
+        img.bytes[i + 32] = 0; img.bytes[i + 33] = 0; img.bytes[i + 34] = 0; img.bytes[i + 35] = 0;
+        img.bytes[i + 36] = 0; img.bytes[i + 37] = 0; img.bytes[i + 38] = 0; img.bytes[i + 39] = 0;
+        img.bytes[i + 40] = 0; img.bytes[i + 41] = 0; img.bytes[i + 42] = 0; img.bytes[i + 43] = 0;
+        img.bytes[i + 44] = 0; img.bytes[i + 45] = 0; img.bytes[i + 46] = 0; img.bytes[i + 47] = 0;
+        img.bytes[i + 48] = 0; img.bytes[i + 49] = 0; img.bytes[i + 50] = 0; img.bytes[i + 51] = 0;
+        img.bytes[i + 52] = 0; img.bytes[i + 53] = 0; img.bytes[i + 54] = 0; img.bytes[i + 55] = 0;
+        img.bytes[i + 56] = 0; img.bytes[i + 57] = 0; img.bytes[i + 58] = 0; img.bytes[i + 59] = 0;
+        img.bytes[i + 60] = 0; img.bytes[i + 61] = 0; img.bytes[i + 62] = 0; img.bytes[i + 63] = 0;
+        transition { _ -> walk(img, i + 64, end_i) }
+    }
+}
+
+public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Pe64Image) -> bool {
+    let prev_end: u64 = img.dirty_code_end;
+    img.len = 0;
+    img.ok = false;
+    transition out.ok && main_decl_id > 0 && main_decl_id < 512 {
+        true -> check_main(out, main_decl_id, prev_end, img),
+        _ -> false
+    }
+    machine check_main(out: @|emit|::OutputBuffer, did: u64, prev_end: u64, img: @mutable Pe64Image) -> bool
+    requires did < 512 {
+        transition out.decl_emitted[did] == 1 {
+            true -> build_img(out, out.decl_offsets[did], prev_end, img),
+            _ -> false
+        }
+    }
+    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, prev_end: u64, img: @mutable Pe64Image) -> bool {
+        let pristine: bool = prev_end == 0;
+        let cap: u64 = match prev_end <= 66048 { true -> prev_end, _ -> 66048 };
+        let d_end: u64 = match out.len <= 65200 { true -> 848 + out.len, _ -> 66048 };
+        match pristine {
+            true -> { write_headers(img); write_idata(img); },
+            _ -> { zero_pe64_code(img, d_end, cap); }
+        };
+        img.dirty_code_end = d_end;
+        transition write_text(img, out, main_off, pristine) {
+            true -> mark_ok(img),
+            _ -> false
+        }
+    }
+    machine mark_ok(img: @mutable Pe64Image) -> bool {
+        img.len = 66560;
+        img.ok = true;
+        true
+    }
+}
+
+// --- Full multi-machine program driver: source -> PE32+ executable ---
+
+machine is_main_name(src: @[u8], s: u64, l: u64) -> bool {
+    let want: [u8; 4] = "main";
+    transition l == 4 && s <= 1000000000 && s <= src.length && 4 <= src.length - s {
+        true -> cmp(src, @want[..], s, 0),
+        _ -> false
+    }
+    machine cmp(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
+    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4 {
+        transition i < 4 {
+            true -> step(src, want, s, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
+    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4, i < 4 {
+        transition src[s + i] == want[i] {
+            true -> cmp(src, want, s, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine parent_is_template(prog: @|arena|::ProgramArena, parent_did: u64) -> bool {
+    transition parent_did > 0 && parent_did <= prog.decl_count && parent_did < 512 {
+        true -> check_p(prog, parent_did),
+        _ -> false
+    }
+    machine check_p(prog: @|arena|::ProgramArena, parent_did: u64) -> bool
+    requires parent_did < 512 {
+        let pd: |arena|::Decl = prog.decls[parent_did];
+        (pd.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0
+            || pd.kind == |arena|::DECL_TRAIT
+            || pd.kind == |arena|::DECL_BOUNDARY
+    }
+}
+
+public machine compile_indexed_to_pe64_prov(
+    src: @[u8],
+    prov: @|arena|::ProviderTable,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable Pe64Image
+) -> bool {
+    |emit|::reset_output(out);
+    |mono|::reset_mono(mono);
+    img.len = 0;
+    img.ok = false;
+    let init_decls: u64 = prog.decl_count;
+    let start_main: u64 = prov.entry_decl;
+    transition prog.ok {
+        true -> emit_all(src, prov, ts, prog, mono, 1, init_decls, start_main, ir, cs, out, img),
+        _ -> false
+    }
+
+    machine emit_all(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+        transition did <= init_decls && did < 512 {
+            true -> step_decl(src, prov, ts, prog, mono, did, init_decls, main_id, ir, cs, out, img),
+            _ -> drain_mono(src, prov, ts, prog, mono, main_id, ir, cs, out, img)
+        }
+    }
+
+    machine step_decl(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool
+    requires did < 512 {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_concrete_m: bool = d.kind == |arena|::DECL_MACHINE
+            && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0
+            && (d.flags & |arena|::FLAG_HAS_BODY) != 0
+            && d.mono_origin_decl == 0
+            && !parent_is_template(prog, d.parent_decl);
+        transition is_concrete_m {
+            true -> compile_one(src, prov, ts, prog, mono, did, d, init_decls, main_id, ir, cs, out, img),
+            _ -> emit_all(src, prov, ts, prog, mono, did + 1, init_decls, main_id, ir, cs, out, img)
+        }
+    }
+
+    machine compile_one(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, d: |arena|::Decl, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool
+    requires did < 512 {
+        let next_main: u64 = match main_id == 0 && d.parent_decl == 0 && is_main_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
+        let empty_s: |mono|::TypeSubst = |mono|::empty_subst();
+        let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mono, prov, did, @empty_s, 0, ts, ir)
+            && |chk|::check_machine(prog, ir, cs)
+            && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
+        transition ok {
+            true -> emit_all(src, prov, ts, prog, mono, did + 1, init_decls, next_main, ir, cs, out, img),
+            _ -> false
+        }
+    }
+
+    // 2-state monomorphization worklist draining `mono.work_head ..= mono.mono_count`.
+    machine drain_mono(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+        let mid: u64 = mono.work_head;
+        transition mid > 0 && mid <= mono.mono_count && mid < 128 {
+            true -> step_mono(src, prov, ts, prog, mono, mid, main_id, ir, cs, out, img),
+            _ -> finish(prog, cs, main_id, out, img)
+        }
+    }
+
+    machine step_mono(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool
+    requires mid < 128 {
+        mono.work_head = mid + 1;
+        let st: u8 = mono.state[mid];
+        let cdid: u64 = mono.concrete_decl[mid];
+        let dep: u64 = mono.depth[mid] as u64;
+        let sub: |mono|::TypeSubst = |mono|::load_subst(mono, mid);
+        let ok: bool = match st == |mono|::MONO_PENDING {
+            true -> (|lower|::lower_machine_mono_prov(src, prog, mono, prov, cdid, @sub, dep, ts, ir)
+                && |chk|::check_machine(prog, ir, cs)
+                && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)),
+            _ -> true
+        };
+        mono.state[mid] = |mono|::MONO_DONE;
+        transition ok {
+            true -> drain_mono(src, prov, ts, prog, mono, main_id, ir, cs, out, img),
+            _ -> false
+        }
+    }
+
+    machine finish(prog: @mutable |arena|::ProgramArena, cs: @mutable |chk|::CheckState, main_id: u64, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+        transition main_id > 0 && |chk|::verify_program_termination(prog, cs) && |emit|::patch_call_fixups(out) {
+            true -> emit_pe64(out, main_id, img),
+            _ -> false
+        }
+    }
+}
+
+public machine compile_indexed_to_pe64_mono(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable Pe64Image
+) -> bool {
+    let mutable prov: |arena|::ProviderTable;
+    |arena|::reset_providers(@mutable prov, |emit|::ABI_WIN64);
+    compile_indexed_to_pe64_prov(src, @prov, ts, prog, mono, ir, cs, out, img)
+}
+
+public machine compile_indexed_to_pe64(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable Pe64Image
+) -> bool {
+    let mutable mono: |mono|::MonoTable;
+    compile_indexed_to_pe64_mono(src, ts, prog, @mutable mono, ir, cs, out, img)
+}
+
+public machine compile_program_to_pe64_mono(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable Pe64Image
+) -> bool {
+    transition |index|::scan_file(src, ts, prog) {
+        true -> compile_indexed_to_pe64_mono(src, ts, prog, mono, ir, cs, out, img),
+        _ -> fail_clean(out, img)
+    }
+    machine fail_clean(out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+        |emit|::reset_output(out);
+        img.len = 0;
+        img.ok = false;
+        false
+    }
+}
+
+public machine compile_program_to_pe64(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable Pe64Image
+) -> bool {
+    let mutable mono: |mono|::MonoTable;
+    compile_program_to_pe64_mono(src, ts, prog, @mutable mono, ir, cs, out, img)
+}
+
+public machine lifecycle_example() -> bool {
+    let mutable ts: |lex|::TokenStream;
+    let mutable prog: |arena|::ProgramArena;
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
+    let mutable out: |emit|::OutputBuffer;
+    let mutable img: Pe64Image;
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    compile_program_to_pe64(@src[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out, @mutable img)
+        && img.ok && img.len == 66560 && img.bytes[0] == 77 && img.bytes[1] == 90
+}

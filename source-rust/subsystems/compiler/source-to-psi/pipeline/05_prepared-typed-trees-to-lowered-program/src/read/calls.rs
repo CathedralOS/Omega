@@ -58,6 +58,7 @@ enum CallBinding<'a> {
     Generic(Expression),
     Closed {
         reach: Option<StaticMachineTarget>,
+        forwarded: Vec<(u32, u32)>,
         named: Option<NamedCallTarget<'a>>,
     },
 }
@@ -70,6 +71,12 @@ enum NamedCallBody<'a> {
 struct NamedCallTarget<'a> {
     body: NamedCallBody<'a>,
     member: ConformanceCallMember<'a>,
+}
+
+struct CallableParameterArguments {
+    types: Vec<(SymbolHandle, ValueType)>,
+    type_sources: Vec<(SymbolHandle, TypeReferenceHandle)>,
+    values: Vec<semantic_vocabulary::ScalarTerm>,
 }
 
 /// The binder receipt authenticates the target; the retained occurrence
@@ -802,10 +809,14 @@ impl<'t> Program<'t> {
         if call.installed_interrupt_operation.is_some() || call.reflected_field_origin.is_some() {
             return unserved("interrupt, requirement dispatch or reflected call");
         }
-        let (static_reach_binding, named) =
+        let (static_reach_binding, forwarded_binders, named) =
             match self.call_binding(id, slots, StaticArgumentCall::Statement(call), source)? {
                 CallBinding::Generic(call) => return Ok(call),
-                CallBinding::Closed { reach, named } => (reach, named),
+                CallBinding::Closed {
+                    reach,
+                    forwarded,
+                    named,
+                } => (reach, forwarded, named),
             };
         // A boundary qualifier names a requirement without supplying a
         // receiver. An actual value outside the argument list is refused.
@@ -845,7 +856,8 @@ impl<'t> Program<'t> {
                 static_reach_binding,
             )
         }?;
-        self.retain_static_reach(id, read, static_reach_binding)
+        let read = self.retain_static_reach(id, read, static_reach_binding)?;
+        self.retain_forwarded_binders(id, read, forwarded_binders)
     }
 
     pub(super) fn call_expression(
@@ -905,6 +917,15 @@ impl<'t> Program<'t> {
                 terminal_psi::StorageLocationQuery::Address,
             );
         }
+        if let Some(assembly) = self.assembly_call_expression(id, slots, call, source)? {
+            return Ok(assembly);
+        }
+        if !self.checking_generic_entry(id)
+            && let Some(descriptor) =
+                self.descriptor_control_call_expression(id, slots, call, source)?
+        {
+            return Ok(descriptor);
+        }
         let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
         if let Some(read) = self.read_call_mode(
             id,
@@ -941,14 +962,18 @@ impl<'t> Program<'t> {
                 source,
             );
         }
-        let (static_reach_binding, named) = match self.call_binding(
+        let (static_reach_binding, forwarded_binders, named) = match self.call_binding(
             id,
             slots,
             StaticArgumentCall::Expression(handle, call),
             source,
         )? {
             CallBinding::Generic(call) => return Ok(call),
-            CallBinding::Closed { reach, named } => (reach, named),
+            CallBinding::Closed {
+                reach,
+                forwarded,
+                named,
+            } => (reach, forwarded, named),
         };
         if let Some(operation) = &call.private_layout_operation {
             let symbols = &self.typed.symbols;
@@ -1078,7 +1103,8 @@ impl<'t> Program<'t> {
         if call.build_selection.is_valid() {
             self.designate(id, call.build_selection, &mut read)?;
         }
-        self.retain_static_reach(id, read, static_reach_binding)
+        let read = self.retain_static_reach(id, read, static_reach_binding)?;
+        self.retain_forwarded_binders(id, read, forwarded_binders)
     }
 
     /// A borrowed slice's location query selects its first live element.
@@ -1244,9 +1270,10 @@ impl<'t> Program<'t> {
         {
             return unserved("layout query without exactly one type operand");
         }
-        let subject = match self.value_type(id, operand.type_reference)? {
+        let value = self.value_type(id, operand.type_reference)?;
+        let subject = match value {
             ValueType::Record(subject, _, _) => subject,
-            ValueType::Scalar(scalar, _) => self.plain_scalar_storage(id, scalar)?,
+            ValueType::Scalar(..) => self.storage_type(id, operand.type_reference, value)?,
             ValueType::Rigid(_) => {
                 return unserved("layout query with an unresolved storage carrier");
             }
@@ -2307,6 +2334,54 @@ impl<'t> Program<'t> {
         }
         self.direct_selection(id, call.target, call.selection, call.binding)?;
         let caller = self.machine_symbol(id)?;
+        if target == caller
+            && self.mathematical
+            && self
+                .typed
+                .machine_by_symbol(target)
+                .is_some_and(|machine| self.named_law_clause(machine).is_some())
+        {
+            // A recursive citation at the same universe and carrier tuple
+            // uses the open theorem. These binders have no scalar operands.
+            let prepared = self.application_bindings(
+                id,
+                caller,
+                target,
+                call.application,
+                call.authored_arguments,
+            )?;
+            let typed = self.typed;
+            let exact = |reference| {
+                typed
+                    .static_operand_from_type_reference(reference)
+                    .ok()
+                    .filter(|value| value.is_bare_declaration())
+                    .map(|value| value.symbol)
+            };
+            use crate::source_state::static_applications::StaticMachineBindingValue as Binding;
+            if !prepared.parameters.iter().all(|parameter| {
+                prepared
+                    .bindings
+                    .get(&parameter.symbol)
+                    .is_some_and(|binding| match binding.value {
+                        Binding::Type(reference) | Binding::Const(reference) => {
+                            exact(reference) == Some(parameter.symbol)
+                        }
+                        Binding::RuntimeValue { subject, .. } => subject == parameter.symbol,
+                        _ => false,
+                    })
+            }) {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Call(
+                        "recursive theorem citation changes its universe or carrier arguments",
+                    ),
+                ));
+            }
+            return self
+                .call_of(id, slots, (id.into(), None), call.arguments, source, None)
+                .map(Some);
+        }
         let arguments = self.application_arguments(
             id,
             caller,
@@ -2335,7 +2410,15 @@ impl<'t> Program<'t> {
             .typed
             .sealed_callable(target)
             .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+            || matches!(
+                self.typed.core_vocabulary(target),
+                Some(
+                    language_core::core_vocabulary::CoreVocabulary::TaskRegister(_)
+                        | language_core::core_vocabulary::CoreVocabulary::SegmentSelector(_)
+                )
+            )
         {
+            self.visible_to(id, target)?;
             // The generic caller proves the primitive's declared contract at
             // its own type arguments. The closed call names the checked boundary.
             let (_, header) = self
@@ -2641,8 +2724,14 @@ impl<'t> Program<'t> {
         let named = member
             .map(|selected| self.named_call_target(id, call, selected))
             .transpose()?;
+        let forwarded = if binding.is_some() {
+            Vec::new()
+        } else {
+            self.forwarded_machine_binders(id, invocation.target, invocation.application)?
+        };
         Ok(CallBinding::Closed {
             reach: binding,
+            forwarded,
             named,
         })
     }
@@ -3122,15 +3211,43 @@ impl<'t> Program<'t> {
             ));
         }
         self.direct_selection(id, target, selection, binding)?;
-        let binders = self.requirement_binders(id, requirement)?;
-        let value_arguments = self.static_value_arguments(
-            id,
-            &binders,
-            requirement.symbol,
-            application,
-            authored_arguments,
-            false,
-        )?;
+        let own_parameters = self.typed.state_signature_type_parameters(requirement);
+        let has_unbound_type_parameters = own_parameters.iter().any(|parameter| {
+            parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                && !self
+                    .scope
+                    .iter()
+                    .any(|(binder, _)| *binder == parameter.symbol)
+        });
+        let CallableParameterArguments {
+            types: supplied_types,
+            type_sources: supplied_type_sources,
+            values: value_arguments,
+        } = if has_unbound_type_parameters {
+            self.callable_parameter_arguments(
+                id,
+                target,
+                requirement,
+                application,
+                authored_arguments,
+                source,
+            )?
+        } else {
+            let binders = self.requirement_binders(id, requirement)?;
+            let value_arguments = self.static_value_arguments(
+                id,
+                &binders,
+                requirement.symbol,
+                application,
+                authored_arguments,
+                false,
+            )?;
+            CallableParameterArguments {
+                types: Vec::new(),
+                type_sources: Vec::new(),
+                values: value_arguments,
+            }
+        };
         let callee = if let Some((receiver, position, _)) = record.as_ref() {
             self.record_requirement(*receiver, *position, requirement, &value_arguments)?
         } else if let Some((supplier, required)) = evidence {
@@ -3157,7 +3274,18 @@ impl<'t> Program<'t> {
             .retained_static_machine_contract(target)
             .is_some()
         {
-            self.binder_requirement(target, requirement, &value_arguments)?
+            if supplied_types.is_empty() {
+                self.binder_requirement(target, requirement, &value_arguments)?
+            } else {
+                let next_source = self.extended_source_scope(supplied_type_sources);
+                let outer_source = std::mem::replace(&mut self.source_scope, next_source);
+                let enclosing = self.scope.len();
+                self.scope.extend(supplied_types);
+                let callee = self.binder_requirement(target, requirement, &value_arguments);
+                self.scope.truncate(enclosing);
+                self.source_scope = outer_source;
+                callee?
+            }
         } else {
             self.requirement(requirement, &value_arguments)?
         };
@@ -3181,6 +3309,107 @@ impl<'t> Program<'t> {
             *static_reach_binding = Some(position);
         }
         Ok(Some(call))
+    }
+
+    /// Read the explicit type and scalar arguments supplied to a call through a
+    /// generic callable parameter (`V::<u32>(a)`), keeping the callable's own
+    /// binders distinct from any enclosing declaration binders.
+    fn callable_parameter_arguments(
+        &mut self,
+        id: MachineId,
+        target: SymbolHandle,
+        requirement: &crate::source_state::signature::StateSignature,
+        application_handle: StaticMachineApplicationHandle,
+        authored_arguments: &[StaticMachineArgument],
+        source: SourceOrigin,
+    ) -> Checked<CallableParameterArguments> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::static_applications::StaticMachineBindingValue;
+        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        let parameters = self.typed.state_signature_type_parameters(requirement);
+        let table = &self.typed.expression_table;
+        if !application_handle.is_valid() {
+            return Err(crate::reject(
+                id,
+                source,
+                format!(
+                    "call to generic callable `{}` requires {} static argument(s)",
+                    self.typed.symbols.name(target),
+                    parameters.len(),
+                ),
+            ));
+        }
+        if !table.static_machine_application_is_valid(application_handle) {
+            return unserved("generic callable call with a stale application");
+        }
+        let application = table.static_machine_application(application_handle);
+        if !application.selected_machine_arguments.is_empty()
+            || !application.input_selections.is_empty()
+            || !application.lifetime_bindings.is_empty()
+            || application.conformance_selection.is_some()
+            || application.callable_contract_source.is_valid()
+        {
+            return unserved("generic callable call with a static application feature");
+        }
+        let arguments = table.static_machine_application_arguments(application_handle);
+        let bindings = table.static_machine_application_bindings(application_handle);
+        if !authored_arguments.is_empty() && authored_arguments != arguments {
+            return unserved(
+                "generic callable call whose static arguments differ from its application",
+            );
+        }
+        if arguments.len() != parameters.len() {
+            return Err(crate::reject(
+                id,
+                source,
+                format!(
+                    "call to generic callable `{}` requires {} static argument(s) and received {}",
+                    self.typed.symbols.name(target),
+                    parameters.len(),
+                    arguments.len(),
+                ),
+            ));
+        }
+        if bindings.len() != parameters.len()
+            || application.binding_declaration != requirement.symbol
+        {
+            return unserved("generic callable call lost its prepared static bindings");
+        }
+        let mut supplied_types = Vec::new();
+        let mut supplied_type_sources = Vec::new();
+        let mut value_arguments = Vec::new();
+        for parameter in parameters {
+            let mut matching = bindings
+                .iter()
+                .filter(|binding| binding.parameter == parameter.symbol);
+            let (Some(binding), None) = (matching.next(), matching.next()) else {
+                return unserved("generic callable call lost a declared binder");
+            };
+            match (&parameter.kind, &binding.value) {
+                (TypeParameterKind::Type, StaticMachineBindingValue::Type(reference)) => {
+                    let value_type = self.value_type(id, *reference)?;
+                    supplied_types.push((parameter.symbol, value_type));
+                    supplied_type_sources.push((parameter.symbol, *reference));
+                }
+                (
+                    TypeParameterKind::Const { type_reference }
+                    | TypeParameterKind::Value { type_reference },
+                    StaticMachineBindingValue::Const(reference),
+                ) => {
+                    let scalar_type = self.scalar_type(id, *type_reference)?;
+                    let value = self.bound_scalar_value(id, scalar_type, *reference, true)?;
+                    value_arguments.push(value);
+                }
+                _ => {
+                    return unserved("generic callable call with unsupported static parameter");
+                }
+            }
+        }
+        Ok(CallableParameterArguments {
+            types: supplied_types,
+            type_sources: supplied_type_sources,
+            values: value_arguments,
+        })
     }
 
     pub(super) fn call(
@@ -3863,6 +4092,52 @@ impl<'t> Program<'t> {
         )
     }
 
+    /// The type in a static argument can itself contain named lifetimes.
+    /// A specialized signature binds those names at the authored occurrence
+    /// before checking the runtime arguments and result.
+    fn declared_call_regions(
+        &self,
+        id: MachineId,
+        target: SymbolHandle,
+        source: SourceOrigin,
+    ) -> Checked<(
+        Vec<crate::source_state::type_identity::LifetimeParameterIdentity>,
+        super::regions::Substitution,
+    )> {
+        use crate::source_state::{SourceNode, statement::StatementNode};
+        let application = match source.node().map(|(_, node)| node) {
+            Some(SourceNode::Expression(expression))
+                if self.typed.expression_table.expression_is_valid(expression) =>
+            {
+                match self.typed.expression_table.expression(expression) {
+                    ExpressionNode::Call(call) => call.authored_machine_application,
+                    _ => StaticMachineApplicationHandle::invalid(),
+                }
+            }
+            Some(SourceNode::Statement(statement))
+                if self.typed.statement_table.statement_is_valid(statement) =>
+            {
+                match self.typed.statement_table.statement(statement) {
+                    StatementNode::Call(call) => call.authored_machine_application,
+                    _ => StaticMachineApplicationHandle::invalid(),
+                }
+            }
+            _ => StaticMachineApplicationHandle::invalid(),
+        };
+        let mut free = self.machine_lifetimes(target);
+        let bound: super::regions::Substitution = self
+            .typed
+            .specialization_type_argument_regions(target, application)
+            .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?
+            .into_iter()
+            .map(|(formal, actual)| (formal, super::regions::Region::Parameter(actual)))
+            .collect();
+        // A static type argument has already fixed these formals. Runtime
+        // operands must have that region, just as for a named parameter.
+        free.retain(|parameter| !bound.iter().any(|(fixed, _)| fixed == parameter));
+        Ok((free, bound))
+    }
+
     fn call_with_signature_values(
         &mut self,
         id: MachineId,
@@ -3875,7 +4150,7 @@ impl<'t> Program<'t> {
         const_values: &[Expression],
         const_sources: &[(SymbolHandle, TypeReferenceHandle)],
     ) -> Checked<Expression> {
-        let free = if let Some(required) = required_contract {
+        let (free, mut bound) = if let Some(required) = required_contract {
             let signature = self
                 .declarations
                 .get(required)
@@ -3886,7 +4161,7 @@ impl<'t> Program<'t> {
                         Unserved::Declaration("selected call lost its public requirement"),
                     )
                 })?;
-            self.machine_lifetimes(signature.symbol)
+            self.declared_call_regions(id, signature.symbol, source)?
         } else {
             match &callee {
                 CallTarget::Machine(machine) => {
@@ -3895,7 +4170,7 @@ impl<'t> Program<'t> {
                         .get(*machine)
                         .copied()
                         .unwrap_or_else(SymbolHandle::invalid);
-                    self.machine_lifetimes(symbol)
+                    self.declared_call_regions(id, symbol, source)?
                 }
                 CallTarget::Boundary { boundary } => {
                     let declaration = self
@@ -3905,20 +4180,16 @@ impl<'t> Program<'t> {
                             refuse_at(id, Unserved::Call("boundary lifetime owner is absent"))
                         })?
                         .source;
-                    self.machine_lifetimes(declaration)
+                    self.declared_call_regions(id, declaration, source)?
                 }
-                CallTarget::Selected { contract, .. } => self
-                    .callables
-                    .contracts
-                    .get(*contract)
-                    .ok_or_else(|| {
+                CallTarget::Selected { contract, .. } => {
+                    let contract = self.callables.contracts.get(*contract).ok_or_else(|| {
                         refuse_at(id, Unserved::Call("callable lifetime contract is absent"))
-                    })?
-                    .lifetimes
-                    .clone(),
+                    })?;
+                    (contract.lifetimes.clone(), Vec::new())
+                }
             }
         };
-        let mut bound = super::regions::Substitution::new();
         let formals: Vec<_> = signature
             .parameters
             .iter()
@@ -3963,6 +4234,7 @@ impl<'t> Program<'t> {
             }
         }
         let mut read = Vec::with_capacity(arguments.len());
+        let mut emitted_results = Vec::with_capacity(arguments.len());
         let mut lenders = Vec::new();
         for (argument, (declared, erased, borrowed)) in arguments.iter().zip(&formals) {
             let formal = self.substitute(*declared, &bound);
@@ -3973,10 +4245,34 @@ impl<'t> Program<'t> {
             // The argument for an erased formal is a term, not a
             // computation; the argument for a borrowed formal is a loan of
             // a place.
-            read.push(if *erased {
-                self.erased_term(id, slots, *argument, formal.scalar())?
+            // A proof-only theorem's record subjects already name mathematical
+            // values. Resolve a constructor field through its typed receiver.
+            let proof_subject = *erased
+                && self.mathematical
+                && formal.scalar().is_none()
+                && self
+                    .typed
+                    .machine_by_symbol(self.machine_symbol(id)?)
+                    .is_some_and(|machine| self.in_named_law(machine))
+                && match self.node(id, *argument)? {
+                    ExpressionNode::Name(_) => true,
+                    ExpressionNode::Member(member) => {
+                        member.case_variant.is_some()
+                            && member.selection.field_symbol().is_valid()
+                            && matches!(
+                                self.node(id, member.receiver)?,
+                                ExpressionNode::Name(_) | ExpressionNode::SavedSubject(_)
+                            )
+                    }
+                    _ => false,
+                };
+            let (expr, emitted_result) = if *erased && !proof_subject {
+                let expr = self.erased_term(id, slots, *argument, formal.scalar())?;
+                let result = expr.result;
+                (expr, result)
             } else if let Some(borrowed) = borrowed {
                 let (mut lent, lender) = self.lent(id, slots, *argument, borrowed, *formal)?;
+                let emitted_result = lent.result;
                 lent.result = self.borrowed_argument_type(id, slots, &lent, *formal, borrowed)?;
                 // Its position among the runtime actuals, as the invocation
                 // row counts them: erased arguments are not actuals.
@@ -3985,10 +4281,14 @@ impl<'t> Program<'t> {
                     .filter(|(_, erased, _)| !erased)
                     .count();
                 lenders.push((actual, lender));
-                lent
+                (lent, emitted_result)
             } else {
-                self.expression(id, slots, *argument, Some(*formal))?
-            });
+                let expr = self.expression(id, slots, *argument, Some(*formal))?;
+                let result = expr.result;
+                (expr, result)
+            };
+            read.push(expr);
+            emitted_results.push(emitted_result);
             if !free.is_empty()
                 && let Some(borrowed) = borrowed
                 && let Some(Expression {
@@ -4006,6 +4306,7 @@ impl<'t> Program<'t> {
             }
         }
         read.extend_from_slice(const_values);
+        emitted_results.extend(const_values.iter().map(|value| value.result));
         self.check_lent_actuals(id, slots, &read)?;
         if let Some(span) = source.span()
             && let Some(names) = self.machine_names_mut(id)
@@ -4019,7 +4320,9 @@ impl<'t> Program<'t> {
         }
         let mut nominal_types = Vec::new();
         let mut structural_ordinal = 0;
-        for ((declared, erased, borrowed), actual) in formals.iter().zip(&read) {
+        for (((declared, erased, borrowed), actual), emitted_result) in
+            formals.iter().zip(&read).zip(&emitted_results)
+        {
             let formal = self.substitute(*declared, &bound);
             let mut nominal_agrees = false;
             if !erased && (borrowed.is_some() || matches!(formal, ValueType::Record(..))) {
@@ -4027,7 +4330,7 @@ impl<'t> Program<'t> {
                     id,
                     &callee,
                     terminal_psi::generic_calls::CallTypePosition::Parameter(structural_ordinal),
-                    actual.result,
+                    *emitted_result,
                     formal,
                     const_values,
                     const_sources,
@@ -4057,21 +4360,16 @@ impl<'t> Program<'t> {
                 if borrowed.as_ref().is_some_and(|borrowed| {
                     borrowed.referent == crate::body::BorrowedReferent::Slice
                 }) && let ExpressionKind::Borrow { access, place, .. } = &actual.kind
-                    && self.byte_array_element(place.result).is_some()
-                    && self.is_borrowed_view(formal)
-                {
-                    let borrow = if *access == ReferenceAccess::Mutable {
-                        "@mutable array[..]"
-                    } else {
-                        "@array[..]"
-                    };
-                    return Err(crate::reject(
+                    && let Some(place_type) = place.result
+                    && let Some(rejection) = self.fixed_array_slice_rejection(
                         id,
                         place.source,
-                        format!(
-                            "a reference to a fixed array is not a byte view; use `{borrow}` to borrow an explicit view of the array"
-                        ),
-                    ));
+                        formal,
+                        place_type,
+                        Some(*access),
+                    )
+                {
+                    return Err(rejection);
                 }
                 return Err(self.mistyped(
                     id,
@@ -4162,6 +4460,7 @@ impl<'t> Program<'t> {
                 required_contract,
                 static_reach_binding: None,
                 static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
                 proof_arguments: Vec::new(),
                 arguments: read,
                 designated: None,
@@ -4357,7 +4656,9 @@ impl<'t> Program<'t> {
                 (self.expression(id, slots, operand, Some(expected))?, None)
             }
             ExpressionNode::Cast(cast) if cast.form.is_recast() => {
-                if access != ReferenceAccess::Shared || cast.form.recast_access() != Some(access) {
+                if !matches!(access, ReferenceAccess::Shared | ReferenceAccess::Mutable)
+                    || cast.form.recast_access() != Some(access)
+                {
                     return unserved(
                         "exclusive storage view without establishment and handback evidence",
                     );
@@ -4512,12 +4813,16 @@ impl<'t> Program<'t> {
                     || actual.policy != shown.policy
                     || !shown.domains.is_subset_of(&actual.domains)
                 {
-                    return unserved(
-                        "shared storage view requires an established domain on the same carrier",
-                    );
+                    return unserved(if access == ReferenceAccess::Shared {
+                        "shared storage view requires an established domain on the same carrier"
+                    } else {
+                        "exclusive storage view without establishment and handback evidence"
+                    });
                 }
-                // A shared loan can forget displayed facts. Retain every access
-                // or custody obligation of the original place across the call.
+                // A weaker loan can forget displayed domains on the same
+                // carrier. Retain every access or custody obligation of the
+                // original place across the call; exclusive handback of the
+                // dropped domains is checked against the callee's contract.
                 for domain in actual
                     .domains
                     .members()
@@ -4525,6 +4830,10 @@ impl<'t> Program<'t> {
                 {
                     self.domain_removal(id, domain, backing, source)?;
                 }
+            } else if access != ReferenceAccess::Shared {
+                return unserved(
+                    "exclusive storage view without establishment and handback evidence",
+                );
             } else {
                 self.representation_read_authorized(id, &place)?;
             }
@@ -4544,6 +4853,18 @@ impl<'t> Program<'t> {
                         && formal.referent == crate::body::BorrowedReferent::Value
                         && self.same_type(place.result, expected))
                 {
+                    if formal.referent == crate::body::BorrowedReferent::Slice
+                        && let Some(actual) = place.result
+                        && let Some(rejection) = self.fixed_array_slice_rejection(
+                            id,
+                            place.source,
+                            expected,
+                            actual,
+                            Some(formal.access),
+                        )
+                    {
+                        return Err(rejection);
+                    }
                     return unserved("argument for a borrowed formal that is not a borrow");
                 }
                 if access.is_exclusive() && lender.borrowed.is_none() && !lender.assignable {
@@ -4625,13 +4946,14 @@ impl<'t> Program<'t> {
             };
             let backing_qualification = backing.qualification();
             let formed = if weaker_view.is_some() {
-                if reference_access != StructuralAccess::SharedBorrow
+                let expected_access = crate::lower::places::borrowed_access(access);
+                if reference_access != expected_access
                     || !self.same_type(referent.qualified(backing_qualification), backing)
                 {
-                    return unserved("shared view changes its captured referent type or access");
+                    return unserved("storage view changes its captured referent type or access");
                 }
                 formed.qualified(backing_qualification).ok_or_else(|| {
-                    refuse_at(id, Unserved::Call("shared view without its backing type"))
+                    refuse_at(id, Unserved::Call("storage view without its backing type"))
                 })?
             } else {
                 if reference_access != StructuralAccess::MutableBorrow
@@ -5008,6 +5330,22 @@ impl Touches<'_> {
                 }
                 Ok(false)
             }
+            ExpressionKind::RegisterAccess { inputs, .. } => {
+                for input in inputs {
+                    if self.expression(input, false, captures)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            ExpressionKind::DescriptorControl(operation) => {
+                for (input, mutates) in operation.inputs() {
+                    if self.expression(input, mutates, captures)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
             ExpressionKind::Slot(_)
             | ExpressionKind::SavedSubject(_)
             | ExpressionKind::Field { .. }
@@ -5030,6 +5368,7 @@ impl Touches<'_> {
             | ExpressionKind::Cast(operand)
             | ExpressionKind::Requalify(operand)
             | ExpressionKind::Establish { operand, .. }
+            | ExpressionKind::RequireValueIndices { operand, .. }
             | ExpressionKind::CollectionView { base: operand, .. }
             | ExpressionKind::CollectionFixedArray { base: operand, .. }
             | ExpressionKind::StorageLocation { place: operand, .. }
@@ -5573,6 +5912,7 @@ mod tests {
                 required_contract: None,
                 static_reach_binding: None,
                 static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
                 proof_arguments: Vec::new(),
                 arguments: vec![borrow(access, root())],
                 designated: None,

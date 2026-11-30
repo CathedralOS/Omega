@@ -654,7 +654,24 @@ impl<'a> Storage<'a> {
                 exact: false,
             });
         }
-        let mut captured = None;
+        if origins
+            .iter()
+            .all(|source| matches!(source, DescriptorSourceOrigin::Provider(_)))
+        {
+            return self
+                .provider_permission(
+                    references,
+                    at,
+                    &location,
+                    StructuralAccess::SharedBorrow,
+                    concerns,
+                )
+                .map(|region| PayloadCapture {
+                    region,
+                    exact: false,
+                });
+        }
+        let mut parts = Vec::with_capacity(origins.len());
         let mut exact = true;
         for origin in origins {
             let next = match &origin {
@@ -685,29 +702,16 @@ impl<'a> Storage<'a> {
                         concerns,
                     )?
                 }
-                DescriptorSourceOrigin::IncomingSlot(_)
+                DescriptorSourceOrigin::OwnerBacking(_)
+                | DescriptorSourceOrigin::IncomingSlot(_)
                 | DescriptorSourceOrigin::IncomingContents { .. } => {
+                    if matches!(origin, DescriptorSourceOrigin::OwnerBacking(_)) {
+                        exact = false;
+                    }
                     if let DescriptorSourceOrigin::IncomingContents { projection, .. } = &origin {
                         exact &= projection.captured_storage_path().is_some();
                     }
-                    // This payload came from a caller borrow. Keep its input
-                    // field as the loan identity, rather than flattening the
-                    // payload into an address of this activation's storage.
-                    let original = terminal_semantics::incoming_view_occurrence(
-                        self.module,
-                        self.lowered,
-                        std::slice::from_ref(&origin),
-                    )
-                    .map_err(|detail| self.unsupported(concerns, detail))?;
-                    let path = terminal_semantics::descriptor_lifetimes::descriptor_path(
-                        self.types,
-                        self.root_type(original.root, concerns)?,
-                        &original.path,
-                    )
-                    .ok_or_else(|| {
-                        self.foreign(concerns, "incoming view lost its exact input field")
-                    })?;
-                    Backing::direct(self.stored_at(original.root, &path, concerns)?)
+                    Backing::direct(self.incoming_view_backing(&origin, concerns)?)
                 }
                 DescriptorSourceOrigin::Backing(
                     DescriptorCallOrigin::Literal { .. } | DescriptorCallOrigin::Empty,
@@ -716,18 +720,10 @@ impl<'a> Storage<'a> {
                     Backing::direct(raw.clone())
                 }
                 DescriptorSourceOrigin::Provider(_) => {
-                    return self
-                        .provider_permission(
-                            references,
-                            at,
-                            &location,
-                            StructuralAccess::SharedBorrow,
-                            concerns,
-                        )
-                        .map(|region| PayloadCapture {
-                            region,
-                            exact: false,
-                        });
+                    return Err(self.unsupported(
+                        concerns,
+                        "view loan mixes provider permission with storage backing",
+                    ));
                 }
                 _ => {
                     return Err(self.unsupported(
@@ -736,23 +732,15 @@ impl<'a> Storage<'a> {
                     ));
                 }
             };
-            if next.single_place().is_none()
-                || captured
-                    .as_ref()
-                    .is_some_and(|previous: &Backing| !previous.same_single_region(&next))
-            {
-                return Err(
-                    self.unsupported(concerns, "view loan has multiple possible backing regions")
-                );
-            }
-            captured = Some(next);
+            parts.push(next);
         }
-        captured
-            .map(|backing| PayloadCapture {
-                region: LoanRegion::Storage(backing),
-                exact,
-            })
-            .ok_or_else(|| self.foreign(concerns, "view loan has no captured payload"))
+        let backing =
+            Backing::union(raw, parts).map_err(|detail| self.foreign(concerns, detail))?;
+        exact &= backing.single_place().is_some();
+        Ok(PayloadCapture {
+            region: LoanRegion::Storage(backing),
+            exact,
+        })
     }
 
     fn storage_loan_region(
@@ -1611,6 +1599,13 @@ impl<'a> Storage<'a> {
                         &effects.cleaned,
                     )
                     .is_some()
+                        && !self.returned_borrow_leaves_private_carrier(
+                            loan,
+                            &block.terminator,
+                            (edge, ordinal),
+                            effects,
+                            cleanup_cohorts,
+                        )
                     {
                         return Ok(Some((concerns, LoanConflict::ChangeWhileBorrowed)));
                     }
@@ -1706,6 +1701,62 @@ impl<'a> Storage<'a> {
             exclusive_descendant,
         )?)
         .then_some(conflict))
+    }
+
+    // Returning a value transfers its retained borrow before private cleanup. A
+    // descriptor in an owned input can be disposed there while the result keeps
+    // the original referent. Writes to that referent still conflict.
+    fn returned_borrow_leaves_private_carrier(
+        &self,
+        loan: &Formed,
+        terminator: &terminal_psi::Terminator,
+        action: (EdgeId, u32),
+        effects: &PreparedCleanupEffects,
+        cohorts: &CleanupCohorts,
+    ) -> bool {
+        let terminal_psi::Terminator::ReturnStructural { source, .. } = terminator else {
+            return false;
+        };
+        let (Some(carrier), LoanRegion::Storage(lent), LoanRegion::Storage(cleaned)) =
+            (&loan.from, &loan.lineage, &effects.cleaned)
+        else {
+            return false;
+        };
+        let (Some(lent), Some(cleaned)) = (lent.single_place(), cleaned.single_place()) else {
+            return false;
+        };
+        if effects.accesses.is_some()
+            || loan.lender != Lender::Incoming
+            || !self.lowered.structural_parameters.iter().any(|parameter| {
+                parameter.place == carrier.root && parameter.access == StructuralAccess::Owned
+            })
+            || carrier.path.contains(&DescriptorPathSegment::Referent)
+            || cleaned.root != carrier.root
+            || !carrier.path.starts_with(&cleaned.segments)
+            || lent.root != carrier.root
+            || !lent
+                .segments
+                .strip_prefix(carrier.path.as_slice())
+                .is_some_and(|suffix| suffix.first() == Some(&DescriptorPathSegment::Referent))
+        {
+            return false;
+        }
+        cohorts
+            .by_action
+            .get(&action)
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| entry.obligation == loan.obligation)
+            })
+            .is_some_and(|entry| {
+                !entry.cohort.surviving.is_empty()
+                    && entry
+                        .cohort
+                        .surviving
+                        .iter()
+                        .all(|name| name.root == *source)
+            })
     }
 
     fn cleanup_cohorts(
@@ -3164,6 +3215,27 @@ impl<'a> Storage<'a> {
                             "returned reference has no actual result descriptor",
                         )
                     })?;
+                    // The published mapping covers the whole result. At this
+                    // return only an inhabited alternative can carry a loan.
+                    let inactive = descriptor.path.iter().enumerate().any(|(index, segment)| {
+                        let DescriptorPathSegment::Case(case) = segment else {
+                            return false;
+                        };
+                        let subject = DescriptorLocation {
+                            root: descriptor.root,
+                            path: descriptor.path[..index].to_vec(),
+                        };
+                        references.case_feasibility(
+                            self.lowered.id, at,
+                            &terminal_semantics::descriptor_results::DescriptorCasePredicate {
+                                subject: subject.into(),
+                                case: *case,
+                            },
+                        ) == terminal_semantics::descriptor_results::FlowFeasibility::ProvedImpossible
+                    });
+                    if inactive {
+                        continue;
+                    }
                     let sources = terminal_semantics::borrowed_loan_sources(
                         module,
                         self.lowered,

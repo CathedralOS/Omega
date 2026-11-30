@@ -201,17 +201,40 @@ pub fn canonical_float_operation_name(requirement: &str) -> Option<&'static str>
         .max_by_key(|canonical| canonical.len())
 }
 
+/// A bundled core checked Omega machine that realizes one canonical float
+/// operation while proving its exact `FloatSemantics` contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CheckedFloatMachine {
+    /// Bundled core library file declaring the checked machine.
+    pub file: crate::bundled_files::BundledFile,
+    /// Exact declaration path of the checked machine inside `file`.
+    pub machine: &'static str,
+}
+
+/// What a target's realization table declares for one canonical float
+/// operation, observed by source closure without ABI or ISA details.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NumericOperationSupport {
+    /// Realized directly by the compiler's native catalog intrinsic.
+    CatalogIntrinsic,
+    /// Realized by a checked Omega machine satisfying the operation's contract.
+    CheckedMachine(CheckedFloatMachine),
+    /// Unsupported on this target, naming the target constraint.
+    Unsupported(&'static str),
+}
+
 /// A target owner's declared support for numeric language operations.
-/// Source settlement observes support; native planning separately chooses ISA
-/// realizations and proves their calling and control-state obligations.
+/// Source settlement observes support and checked-machine realizations; native
+/// planning separately chooses ISA realizations and proves their calling and
+/// control-state obligations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NumericTargetCapabilities {
     pub target: &'static str,
-    pub operations: Vec<(&'static str, Result<(), &'static str>)>,
+    pub operations: Vec<(&'static str, NumericOperationSupport)>,
 }
 
 impl NumericTargetCapabilities {
-    pub fn support_for(&self, requirement: &str) -> Option<Result<(), &'static str>> {
+    pub fn support_for(&self, requirement: &str) -> Option<NumericOperationSupport> {
         let name = canonical_float_operation_name(requirement)?;
         self.operations
             .iter()

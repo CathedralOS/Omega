@@ -19,14 +19,15 @@ pub use driver::inputs::published_application::{
 pub use host_provider_inputs::{InstalledPackageProviders, TargetProviderInstallation};
 pub use native_artifact::AdmittedRuntimeProgram;
 pub use provider_realization::{
-    SelectedProviderResult, published_application::NativeApplicationSettings,
+    MissingTargetSupplies, SelectedProviderResult, TargetPreparationError,
+    published_application::NativeApplicationSettings,
 };
 
 use diagnostics::Diagnostic;
 use driver::request::NativeCompileRequest;
 use provider_admission::current_terminal_authority_policy;
 use psi_entry_memory::PrivateEntryRamInitialization;
-use verified_optimization_input::RetainedTerminalArtifact;
+use target_bound_proposal::RetainedTerminalArtifact;
 
 /// Observe compiler stages and exercise foreign ABI adapter emission in integration tests.
 #[cfg(feature = "test-support")]
@@ -62,7 +63,7 @@ impl NativeProgram {
     /// The settled permissions and binding selections used by both execution paths.
     pub fn native_realization_proposal(
         &self,
-    ) -> &verified_optimization_input::TerminalNativeRealizationProposal {
+    ) -> &target_bound_proposal::TerminalNativeRealizationProposal {
         self.terminal.native_realization_proposal()
     }
 

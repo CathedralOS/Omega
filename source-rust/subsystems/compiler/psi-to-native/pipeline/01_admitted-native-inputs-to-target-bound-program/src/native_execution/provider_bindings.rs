@@ -5,7 +5,7 @@ use provider_correspondence::CompilerIntrinsicPlanProvenance;
 use std::collections::BTreeSet;
 use target_bound_program::{NativeExecutionScope, ScopedProviderSelection};
 use target_bound_program::{ScopedProviderBindings, builtins::SelectedCompilerBuiltin};
-use verified_optimization_input::TerminalNativeRealizationProposal;
+use target_bound_proposal::TerminalNativeRealizationProposal;
 
 fn selected_intrinsic_provenance<'a>(
     proposal: &'a TerminalNativeRealizationProposal,
@@ -55,9 +55,10 @@ fn selected_intrinsic_provenance<'a>(
                     direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(identity) => {
                         std::slice::from_ref(identity)
                     }
-                    direct_boundary_bindings::DirectBoundaryExecution::Foreign(_) => {
-                        &NON_INTRINSIC_EXECUTION
-                    }
+                    direct_boundary_bindings::DirectBoundaryExecution::Foreign(_)
+                    | direct_boundary_bindings::DirectBoundaryExecution::CheckedMachine {
+                        ..
+                    } => &NON_INTRINSIC_EXECUTION,
                 };
             Ok(CompilerIntrinsicPlanProvenance {
                 plan,
@@ -86,7 +87,7 @@ pub(super) fn bind(
     let module = artifact.semantic_module();
     provider_admission::validate_task_activations(
         artifact.view(),
-        scope.reach(),
+        &scope,
         &proposal.providers().selection,
         proposal.scope_source().root().target(),
     )?;
@@ -241,7 +242,8 @@ pub(super) fn bind(
         }
         eprint!("{}", &text[..end]);
     }
-    PreparedNativeExecution::from_scoped_providers(
+    PreparedNativeExecution::from_binding(
+        target_bound_program_issuer::BINDER,
         checked,
         ScopedProviderBindings {
             external_bindings,

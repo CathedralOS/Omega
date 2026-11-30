@@ -304,14 +304,14 @@ fn a_call_freezes_the_value_of_the_machine_in_its_own_file() {
 }
 
 #[test]
-fn a_computed_extent_rebuilds_dependent_payloads_at_their_original_handles() {
+fn a_computed_extent_settles_dependent_payloads_at_their_original_handles() {
     use typed_trees::{
         data::DataMember,
         data_applications::prepare,
         types::{FixedArrayLength, TypeReferenceNode},
     };
 
-    use typed_trees_to_prepared_typed_trees::constant_arguments::settle_const_argument;
+    use typed_trees::constant_arguments::settle_const_argument;
 
     let text = r#"
 data Buffer<T, const N: u64> { slots: [T; N]; }
@@ -357,6 +357,14 @@ machine capacity() -> u64 { 4 }
         )
     };
     let original_extent = extent(&program, buffer);
+    let sizes = |program: &TypedTrees| {
+        (
+            program.type_reference_table.type_reference_count(),
+            program.data_members.len(),
+            program.data_payload_fields.len(),
+        )
+    };
+    let before = sizes(&program);
     assert!(
         matches!(program.type_reference_table.type_reference(original_extent),
         TypeReferenceNode::FixedArray { element_type, length: FixedArrayLength::Expression(arg) }
@@ -374,6 +382,8 @@ machine capacity() -> u64 { 4 }
     assert_eq!(extent(&program, buffer), original_extent);
 
     settle_const_argument(&mut program, count, integer(4)).unwrap();
+    assert_eq!(extent(&program, buffer), original_extent);
+    assert_eq!(sizes(&program), before);
     assert_eq!(
         program
             .static_const_literal_from_type_reference(count)
@@ -404,14 +414,6 @@ machine capacity() -> u64 { 4 }
             if *element_type == byte)
         );
     }
-    let sizes = |program: &TypedTrees| {
-        (
-            program.type_reference_table.type_reference_count(),
-            program.data_members.len(),
-            program.data_payload_fields.len(),
-        )
-    };
-    let before = sizes(&program);
     program.discard_open_data_application(buffer);
     assert!(program.data_application_is_closed(buffer));
     assert_eq!(prepare(&mut program, buffer), Ok(true));

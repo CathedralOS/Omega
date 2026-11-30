@@ -62,6 +62,7 @@ machine build(b: @mutable BuildPlan) {
         false,
         &out,
         Default::default(),
+        &|_| Ok(()),
     )
     .unwrap();
     // Both the provider's own subject and the consumer's authored request must keep
@@ -252,6 +253,7 @@ fn open_recheck_case(
             true,
             directory,
             Default::default(),
+            &|_| Ok(()),
         )
         .unwrap();
         let product = subjects
@@ -772,9 +774,12 @@ machine build(builder: @mutable BuildPlan) {{
         } else {
             let errors = result.expect_err("Product admitted the wrong reach on its library edge");
             assert!(
-                errors.iter().any(|row| row.message.contains("library")
-                    && row.message.contains("Sensor")
-                    && row.message.contains("charged")),
+                errors
+                    .iter()
+                    .any(|row| row.message.contains("library") && row.message.contains("Sensor"))
+                    && errors.iter().any(|row| {
+                        row.message.contains("call path:") && row.message.contains("charged")
+                    }),
                 "{errors:#?}"
             );
         }

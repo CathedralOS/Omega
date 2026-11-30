@@ -11,6 +11,8 @@ pub fn closed_reach_template_commitment<'parameter, 'identity>(
     parameters: impl IntoIterator<Item = &'parameter ClosedReachParameter>,
     suspension: &ContractDependency<bool, Vec<u32>>,
     blocking: &ContractDependency<bool, Vec<u32>>,
+    crashes: &[ContractDependency<bool, Vec<u32>>; 2],
+    termination: &ContractDependency<bool, Vec<u32>>,
     service_identity: impl Fn(ServiceId) -> Option<&'identity str>,
 ) -> Result<[u8; 32], &'static str> {
     let mut bounds = None;
@@ -22,15 +24,16 @@ pub fn closed_reach_template_commitment<'parameter, 'identity>(
             continue;
         };
         let digest = bounds.get_or_insert_with(|| {
-            let mut digest =
-                DomainDigestEncoder::new(b"omega.machine-template-binder-bounds.v1\0");
+            let mut digest = DomainDigestEncoder::new(b"omega.machine-template-binder-bounds.v2\0");
             digest.raw(&base);
             digest
         });
         digest.len(position);
         digest.byte(u8::from(binding.upper_bound_may_suspend));
         digest.byte(u8::from(binding.upper_bound_may_block));
-        digest.byte(u8::from(binding.upper_bound_crashes_none));
+        digest.byte(u8::from(binding.upper_bound_crashes[0]));
+        digest.byte(u8::from(binding.upper_bound_crashes[1]));
+        digest.byte(u8::from(binding.upper_bound_terminates));
         digest.byte(u8::from(binding.upper_bound.is_some()));
         if let Some(services) = &binding.upper_bound {
             let mut identities = services
@@ -53,6 +56,8 @@ pub fn closed_reach_template_commitment<'parameter, 'identity>(
         parameter_count,
         suspension,
         blocking,
+        crashes,
+        termination,
     )
 }
 
@@ -63,13 +68,28 @@ pub struct ClosedReachApplication {
     pub template_commitment: [u8; 32],
     pub suspension_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
     pub blocking_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
+    /// Per-cause crash dependency terms indexed by `[Trap, Abort]`.
+    pub crash_dependencies: [psi_effect_contracts::ContractDependency<bool, Vec<u32>>; 2],
+    /// Divergence dependency term (`concrete == true` means `NotGuaranteed`;
+    /// `concrete == false` means `Terminates` conditioned on `parameters`).
+    pub termination_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
     pub specialization_commitment: [u8; 32],
     pub parameter_kinds: Vec<u8>,
     pub telescope: Vec<ClosedReachParameter>,
     pub capture: Option<ClosedReachCapture>,
-    pub fixed: Vec<ServiceId>,
-    pub dependencies: Vec<u32>,
+    pub reach_dependency: psi_effect_contracts::ContractDependency<Vec<ServiceId>, Vec<u32>>,
     pub calls: Vec<ClosedReachCall>,
+    pub forwarded_calls: Vec<ClosedForwardedCall>,
+}
+
+/// A call to another specialized generic machine that forwards one or more of
+/// this machine's static machine binders into the callee's telescope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosedForwardedCall {
+    pub site: crate::CallSite,
+    pub callee: MachineId,
+    /// Strictly increasing by callee binder position: `(callee_binder, caller_binder)`.
+    pub bindings: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +99,8 @@ pub struct ClosedReachCapture {
     pub template_commitment: [u8; 32],
     pub suspension_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
     pub blocking_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
+    pub crash_dependencies: [psi_effect_contracts::ContractDependency<bool, Vec<u32>>; 2],
+    pub termination_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
     pub specialization_commitment: [u8; 32],
     pub parameter_kinds: Vec<u8>,
     pub telescope: Vec<ClosedReachParameter>,
@@ -120,14 +142,18 @@ pub struct ClosedReachMachineBinding {
     pub upper_bound: Option<Vec<ServiceId>>,
     pub upper_bound_may_suspend: bool,
     pub upper_bound_may_block: bool,
-    /// The binder wrote `crashes none`, which admits only crash-free
-    /// selections. Without it the binder defers to the selected callable.
-    pub upper_bound_crashes_none: bool,
+    /// Per-cause crash permission upper bounds indexed by `[Trap, Abort]`.
+    /// `crashes none` is `[false, false]`; omitted `crashes` (deferred) is
+    /// `[true, true]`.
+    pub upper_bound_crashes: [bool; 2],
+    /// Whether the requirement unconditionally promises `terminates`.
+    pub upper_bound_terminates: bool,
     pub selected_may_suspend: bool,
     pub selected_may_block: bool,
-    /// The selected callee publishes at least one crash route, authored
-    /// or inferred.
-    pub selected_may_crash: bool,
+    /// Per-cause crash publication of the selected callee (`[Trap, Abort]`).
+    pub selected_crashes: [bool; 2],
+    /// Whether the selected callee publishes `terminates`.
+    pub selected_terminates: bool,
     pub selected_identity: TerminalIdentityIndex,
     pub selected_contract_commitment: [u8; 32],
     pub selected_reach: Vec<ServiceId>,
@@ -167,6 +193,27 @@ pub enum ClosedReachArgument {
 }
 
 impl ClosedReachArgument {
+    /// Resolve an already selected body in this module. The caller supplies
+    /// its local code ID; never search for another implementation that fits.
+    pub fn checked_body<'a>(
+        &self,
+        module: &'a crate::TerminalModule,
+        selected: MachineId,
+    ) -> Option<&'a crate::TerminalMachine> {
+        let Self::Machine {
+            identity,
+            contract_commitment,
+        } = self
+        else {
+            return None;
+        };
+        let body = module.machine(selected)?;
+        body.declaration
+            .as_ref()?
+            .matches_selection(*identity, contract_commitment)
+            .then_some(body)
+    }
+
     pub fn same_identity_as(
         &self,
         identities: &crate::TerminalIdentityTable,

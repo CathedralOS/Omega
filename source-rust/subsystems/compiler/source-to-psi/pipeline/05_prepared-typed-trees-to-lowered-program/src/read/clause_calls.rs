@@ -29,15 +29,18 @@ unfolding the body. Recursion through unfolding is refused.
 */
 
 use crate::source_state::expression::TableCallExpression;
-use semantic_vocabulary::{MachineId, ScalarTerm, ScalarType, ValueId};
+use semantic_vocabulary::{
+    CanonicalStructuralPathSegment, MachineId, PlaceId, ScalarTerm, ValueId,
+};
 use symbols::{SymbolHandle, SymbolKind};
 use terminal_check_tables::Checked;
 
 use super::Program;
+use super::authority::Access;
 use super::clause_terms::ClauseUse;
 use super::contracts::{ClauseScope, ResultTerm};
-use crate::Unserved;
 use crate::body::{Qualification, ValueType};
+use crate::{StorageShape, Unserved};
 
 /// A called machine prepared for unfolding: its parameter bindings, its body
 /// expression and its declared result.
@@ -48,18 +51,36 @@ pub(super) struct Unfolded<R> {
     pub(super) result: R,
 }
 
+/// Static arguments bound for a clause call: const scalar values and type
+/// arguments applied to the callee's generic binders.
+struct StaticClauseBindings {
+    bound: Vec<(SymbolHandle, ScalarTerm)>,
+    type_scope: Vec<(SymbolHandle, ValueType)>,
+    type_sources: Vec<(
+        SymbolHandle,
+        crate::source_state::types::TypeReferenceHandle,
+    )>,
+    count: usize,
+}
+
 /// A called machine prepared for clause unfolding, including optional record
-/// formal slots and preconditions that must be established by the enclosing
-/// machine's `requires`.
+/// or borrowed formal slots, their caller storage places, static type bindings,
+/// and preconditions that must be established by the enclosing clause scope.
 pub(super) struct UnfoldedCall {
     pub(super) qualifications: Vec<(usize, Qualification)>,
     pub(super) machine: SymbolHandle,
     pub(super) bound: Vec<(SymbolHandle, ScalarTerm)>,
+    pub(super) type_scope: Vec<(SymbolHandle, ValueType)>,
+    pub(super) type_sources: Vec<(
+        SymbolHandle,
+        crate::source_state::types::TypeReferenceHandle,
+    )>,
     pub(super) callee_slots: Vec<super::Slot>,
+    pub(super) actual_places: Vec<(PlaceId, Vec<CanonicalStructuralPathSegment>)>,
     pub(super) formal_fields: bool,
     pub(super) requires: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(super) body: crate::source_state::expression::ExpressionHandle,
-    pub(super) result: ScalarType,
+    pub(super) result: ValueType,
 }
 
 /// A scalar term forms all its operands. Track substitutions during its
@@ -97,7 +118,9 @@ impl Program<'_> {
         body: impl FnOnce(&mut Self) -> Checked<T>,
     ) -> Checked<(T, Vec<bool>)> {
         self.unfolding_calls.push(frame);
+        let outer_premises = self.enclosing_requires.len();
         let read = body(self);
+        self.enclosing_requires.truncate(outer_premises);
         let unfolding = self.unfolding_calls.pop().ok_or_else(|| {
             refuse_at(
                 id,
@@ -146,7 +169,13 @@ impl Program<'_> {
         call: &TableCallExpression,
     ) -> Checked<UnfoldedCall> {
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
-        let machine = self.clause_call_machine(id, call)?;
+        let machine = self.selected_clause_machine(id, call)?;
+        let StaticClauseBindings {
+            mut bound,
+            type_scope,
+            type_sources,
+            count: static_count,
+        } = self.bind_static_arguments(id, scope, machine, call)?;
         let typed = self.typed;
         let (declaration, state) = self.declaration(id, machine)?;
         self.served(id, machine)?;
@@ -157,20 +186,23 @@ impl Program<'_> {
         {
             return unserved("recursive call in a clause");
         }
+        let has_service_reach = crate::publication::reach::authored_source_ceiling(
+            typed,
+            id,
+            declaration.symbol,
+            declaration.service_reach_row,
+        )?
+        .is_some_and(|services| !services.is_empty());
         if !declaration.body_is_present
             || declaration.suspends
             || declaration.blocks
-            || !declaration.type_parameters.is_empty()
+            || has_service_reach
+            || static_count != declaration.type_parameters.len()
         {
-            return unserved("called machine in a clause is not a closed, contract-free body");
+            return unserved(
+                "called machine in a clause has an unbound input or operational effect",
+            );
         }
-        let Some(result) = self
-            .result_type(id, state.return_type)?
-            .filter(|result| result.qualification() == Qualification::NONE)
-            .and_then(|result| result.scalar())
-        else {
-            return unserved("called machine in a clause has no plain scalar result");
-        };
         let Some(body) = state.returned_expression(typed) else {
             return unserved("called machine in a clause is not one value expression");
         };
@@ -179,23 +211,46 @@ impl Program<'_> {
         if arguments.len() != parameters.len() {
             return unserved("call in a clause with the wrong number of arguments");
         }
-        let mut bound = Vec::new();
+        // Read the callee's formal and result types in the callee's own
+        // type-substitution and lifetime-elision scope, then restore the
+        // caller's scope before reading actual arguments.
+        let saved_scope = self.scope.clone();
+        self.scope.extend(type_scope.iter().copied());
+        let next_source_scope = self.extended_source_scope(type_sources.clone());
+        let saved_source_scope = std::mem::replace(&mut self.source_scope, next_source_scope);
+        let saved_elision =
+            std::mem::replace(&mut self.elision, super::regions::Elision::Inputs(machine));
+        let saved_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, machine);
+        let signature_types = (|| {
+            let mut formals = Vec::with_capacity(parameters.len());
+            for parameter in parameters.iter() {
+                formals.push(self.formal(id, parameter)?);
+            }
+            self.elision = super::regions::Elision::Result(machine);
+            let result = self.result_type(id, state.return_type)?;
+            Ok((formals, result))
+        })();
+        self.lifetime_owner = saved_lifetime_owner;
+        self.elision = saved_elision;
+        self.source_scope = saved_source_scope;
+        self.scope = saved_scope;
+        let (formals, result) = signature_types?;
+        let Some(result) = result.filter(|result| result.qualification() == Qualification::NONE)
+        else {
+            return unserved("called machine in a clause has no unqualified result");
+        };
         let mut qualifications: Vec<(usize, Qualification)> = Vec::new();
-        let mut callee_slots: Vec<super::Slot> = scope
-            .slots
-            .iter()
-            .map(|slot| super::Slot {
-                symbol: SymbolHandle::invalid(),
-                ..slot.clone()
-            })
-            .collect();
-        let mut has_record_param = false;
-        for (parameter, &argument) in parameters.iter().zip(arguments) {
-            let (value_type, erased, borrowed) = self.formal(id, parameter)?;
-            // A shared borrowed formal is read through `$formal` or its
-            // fields. The caller must lend one of its own borrowed formals,
-            // so each callee read is the caller's read of the same place at
-            // the same point (borrowed_proof_inputs.md).
+        let mut callee_slots: Vec<super::Slot> = Vec::new();
+        let mut actual_places: Vec<(PlaceId, Vec<CanonicalStructuralPathSegment>)> = Vec::new();
+        for ((parameter, (value_type, erased, borrowed)), &argument) in
+            parameters.iter().zip(formals).zip(arguments)
+        {
+            // A shared borrowed formal is read through `$formal`, its fields,
+            // its length, its elements or byte observations. The caller lends
+            // one of its own readable places (a formal, a domain subject `self`,
+            // or a whole shared borrow `@x` / `@x[..]`), so each callee read is
+            // the caller's read of the same storage at the same point
+            // (borrowed_proof_inputs.md).
             if let Some(borrowed) = &borrowed
                 && !erased
                 && !parameter.is_mutable
@@ -206,40 +261,11 @@ impl Program<'_> {
                         | ValueType::Record(_, Qualification::NONE, _)
                 )
             {
-                let crate::source_state::expression::ExpressionNode::Name(path) =
-                    typed.expression_table.expression(argument)
-                else {
-                    return unserved(
-                        "borrowed argument in a clause call must name a borrowed formal",
-                    );
-                };
-                let Some(slot_index) = scope
-                    .slots
-                    .iter()
-                    .position(|slot| slot.symbol == path.symbol)
-                else {
-                    return unserved(
-                        "borrowed argument in a clause call is not a formal slot in scope",
-                    );
-                };
-                let slot = &scope.slots[slot_index];
-                // The callee's loan regions are its own names for the
-                // caller's loan: one clause reads at one point, so only the
-                // type applied at them must agree.
-                let same_type = match (slot.value_type, value_type) {
-                    (
-                        ValueType::Record(lent, lent_qualification, _),
-                        ValueType::Record(formal, formal_qualification, _),
-                    ) => lent == formal && lent_qualification == formal_qualification,
-                    (lent, formal) => lent == formal,
-                };
-                if slot.borrowed.is_none() || slot.erased || !same_type {
-                    return unserved(
-                        "borrowed argument in a clause call differs from its parameter type",
-                    );
-                }
-                callee_slots[slot_index].symbol = parameter.symbol;
-                has_record_param = true;
+                let (slot, actual_place) = self.bind_shared_borrowed_clause_argument(
+                    id, scope, parameter, value_type, argument,
+                )?;
+                callee_slots.push(slot);
+                actual_places.push(actual_place);
                 continue;
             }
             if erased || borrowed.is_some() || parameter.is_mutable {
@@ -269,29 +295,28 @@ impl Program<'_> {
                     if qualification == Qualification::NONE
                         && regions == crate::body::Regions::NONE =>
                 {
-                    let crate::source_state::expression::ExpressionNode::Name(path) =
-                        typed.expression_table.expression(argument)
+                    let Some((actual_root, actual_path, actual_type)) =
+                        self.projected(id, scope, argument)?
                     else {
                         return unserved(
-                            "record argument in a clause call must name a formal slot",
+                            "record argument in a clause call must name a formal or domain subject",
                         );
                     };
-                    let Some(slot_index) = scope
-                        .slots
-                        .iter()
-                        .position(|slot| slot.symbol == path.symbol)
-                    else {
-                        return unserved(
-                            "record argument in a clause call is not a formal slot in scope",
-                        );
-                    };
-                    if scope.slots[slot_index].value_type != value_type {
+                    if actual_type != value_type {
                         return unserved(
                             "record argument in a clause call differs from its parameter type",
                         );
                     }
-                    callee_slots[slot_index].symbol = parameter.symbol;
-                    has_record_param = true;
+                    callee_slots.push(super::Slot {
+                        symbol: parameter.symbol,
+                        value_type: actual_type,
+                        assignable: false,
+                        homed: false,
+                        erased: false,
+                        borrowed: None,
+                        borrowed_regions: crate::body::Regions::NONE,
+                    });
+                    actual_places.push((actual_root, actual_path));
                 }
                 _ => {
                     return unserved("called machine in a clause takes a non-scalar parameter");
@@ -340,20 +365,274 @@ impl Program<'_> {
                 requires.push(expr);
             }
         }
+        let has_place_param = !callee_slots.is_empty();
         Ok(UnfoldedCall {
             machine,
             bound,
+            type_scope,
+            type_sources,
             qualifications,
-            callee_slots: if has_record_param {
-                callee_slots
-            } else {
-                Vec::new()
-            },
-            formal_fields: has_record_param && scope.formal_fields,
+            callee_slots,
+            actual_places,
+            formal_fields: has_place_param,
             requires,
             body,
             result,
         })
+    }
+
+    fn bind_shared_borrowed_clause_argument(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        parameter: &crate::source_state::signature::StateParameter,
+        formal_type: ValueType,
+        argument: crate::source_state::expression::ExpressionHandle,
+    ) -> Checked<(super::Slot, (PlaceId, Vec<CanonicalStructuralPathSegment>))> {
+        use crate::source_state::expression::ExpressionNode;
+        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let typed = self.typed;
+        let formal_shape = match formal_type {
+            ValueType::Record(row, _, _) => Some(self.data_type(id, row)?.shape.clone()),
+            _ => None,
+        };
+        let is_shared_byte_view = matches!(
+            formal_shape,
+            Some(StorageShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView {
+                    access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                }
+            ))
+        );
+        let shared_element_view = match formal_shape {
+            Some(StorageShape::ElementView {
+                element,
+                qualification,
+                access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+            }) => Some((element, qualification)),
+            _ => None,
+        };
+        // Fast path for a borrowed formal forwarded directly by name (including
+        // borrowed scalars `@i32`, borrowed records `@R`, and borrowed views).
+        if let ExpressionNode::Name(path) = typed.expression_table.expression(argument)
+            && let Some(slot_index) = scope
+                .slots
+                .iter()
+                .position(|slot| slot.symbol == path.symbol)
+        {
+            let slot = &scope.slots[slot_index];
+            let same_type = match (slot.value_type, formal_type) {
+                (
+                    ValueType::Record(lent, lent_qualification, _),
+                    ValueType::Record(formal, formal_qualification, _),
+                ) => {
+                    lent_qualification == formal_qualification
+                        && (lent == formal
+                            || (is_shared_byte_view
+                                && self.is_fixed_u8_array_slot(id, slot.value_type)?)
+                            || shared_element_view.is_some_and(|(elem, qual)| {
+                                self.is_fixed_array_of_element(id, lent, elem, qual)
+                                    .unwrap_or(false)
+                            }))
+                }
+                (lent, formal) => lent == formal,
+            };
+            if slot.borrowed.is_none() || slot.erased || !same_type {
+                return Err(unserved(
+                    "borrowed argument in a clause call differs from its parameter type",
+                ));
+            }
+            let place = super::contracts::formal_place(id, scope.slots, slot_index)?;
+            return Ok((
+                super::Slot {
+                    symbol: parameter.symbol,
+                    ..slot.clone()
+                },
+                (place, Vec::new()),
+            ));
+        }
+        // Shared byte view `@[u8]` or shared element slice `@[T]` argument:
+        // accepts a whole shared slice loan (`@self[..]`, `@arr[..]`, `@view[..]`)
+        // or an already-borrowed view (`self`, `view`).
+        if is_shared_byte_view || shared_element_view.is_some() {
+            let subject = crate::source_state::byte_predicates::whole_byte_observation_subject(
+                typed, argument,
+            )
+            .ok_or_else(|| {
+                unserved("borrowed slice argument in a clause call requires a whole shared view")
+            })?;
+            let Some((actual_root, actual_path, actual_type)) =
+                self.projected(id, scope, subject)?
+            else {
+                return Err(unserved(
+                    "borrowed argument in a clause call must name a formal or domain subject",
+                ));
+            };
+            if actual_type.qualification() != formal_type.qualification() {
+                return Err(unserved(
+                    "borrowed argument in a clause call differs from its parameter type",
+                ));
+            }
+            let ValueType::Record(actual_row, _, _) = actual_type else {
+                return Err(unserved(
+                    "borrowed argument in a clause call differs from its parameter type",
+                ));
+            };
+            let explicit_loan = matches!(
+                typed.expression_table.expression(argument),
+                ExpressionNode::Borrow(_)
+            );
+            let explicit_whole_slice = matches!(
+                typed.expression_table.expression(argument),
+                ExpressionNode::Borrow(borrow)
+                    if matches!(
+                        typed.expression_table.expression(borrow.target),
+                        ExpressionNode::Indexed(_)
+                    )
+            );
+            let valid = if is_shared_byte_view {
+                match self.data_type(id, actual_row)?.shape {
+                    StorageShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView {
+                            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                        },
+                    ) => true,
+                    StorageShape::ByteSequence(_) if explicit_loan => true,
+                    StorageShape::FixedArray { .. } if explicit_whole_slice => {
+                        self.is_fixed_u8_array_slot(id, actual_type)?
+                    }
+                    _ => false,
+                }
+            } else if let Some((expected_element, expected_qual)) = shared_element_view {
+                match self.data_type(id, actual_row)?.shape {
+                    StorageShape::ElementView {
+                        element,
+                        qualification,
+                        access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                    } => element == expected_element && qualification == expected_qual,
+                    StorageShape::ElementView {
+                        element,
+                        qualification,
+                        ..
+                    } if explicit_loan => {
+                        element == expected_element && qualification == expected_qual
+                    }
+                    StorageShape::FixedArray { .. } if explicit_whole_slice => self
+                        .is_fixed_array_of_element(
+                            id,
+                            actual_row,
+                            expected_element,
+                            expected_qual,
+                        )?,
+                    _ => false,
+                }
+            } else {
+                false
+            };
+            if !valid {
+                return Err(unserved(
+                    "borrowed argument in a clause call differs from its parameter type",
+                ));
+            }
+            if explicit_whole_slice {
+                self.complete_clause_slice_range(id, scope, argument, actual_type)?;
+            }
+            return Ok((
+                super::Slot {
+                    symbol: parameter.symbol,
+                    value_type: actual_type,
+                    assignable: false,
+                    homed: false,
+                    erased: false,
+                    borrowed: Some(language_core::ReferenceAccess::Shared),
+                    borrowed_regions: crate::body::Regions::NONE,
+                },
+                (actual_root, actual_path),
+            ));
+        }
+        // Explicit shared borrow `@target` of a structural subject (`@self`,
+        // `@formal`, `@self.field`) matching a shared borrowed parameter.
+        let ExpressionNode::Borrow(borrow) = typed.expression_table.expression(argument) else {
+            return Err(unserved(
+                "borrowed argument in a clause call must name a borrowed formal",
+            ));
+        };
+        if borrow.access != language_core::ReferenceAccess::Shared {
+            return Err(unserved(
+                "borrowed argument in a clause call requires a shared borrow",
+            ));
+        }
+        let Some((actual_root, actual_path, actual_type)) =
+            self.projected(id, scope, borrow.target)?
+        else {
+            return Err(unserved(
+                "borrowed argument in a clause call must name a formal or domain subject",
+            ));
+        };
+        let same_type = match (actual_type, formal_type) {
+            (
+                ValueType::Record(lent, lent_qualification, _),
+                ValueType::Record(formal, formal_qualification, _),
+            ) => lent == formal && lent_qualification == formal_qualification,
+            (lent, formal) => lent == formal,
+        };
+        if !same_type {
+            return Err(unserved(
+                "borrowed argument in a clause call differs from its parameter type",
+            ));
+        }
+        Ok((
+            super::Slot {
+                symbol: parameter.symbol,
+                value_type: actual_type,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: Some(language_core::ReferenceAccess::Shared),
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+            (actual_root, actual_path),
+        ))
+    }
+
+    fn is_fixed_u8_array_slot(&mut self, id: MachineId, value_type: ValueType) -> Checked<bool> {
+        let ValueType::Record(row, _, _) = value_type else {
+            return Ok(false);
+        };
+        if !matches!(
+            self.data_type(id, row)?.shape,
+            StorageShape::FixedArray { .. }
+        ) {
+            return Ok(false);
+        }
+        let Some(array) = self.opened(id, Some(value_type), Access::Read)? else {
+            return Ok(false);
+        };
+        let (element, qualification, _) = self.array_element(id, array)?;
+        Ok(matches!(
+            self.storage_value_type(id, element, qualification)?,
+            ValueType::Scalar(semantic_vocabulary::ScalarType::Integer(integer), _)
+                if integer.bits() == Some(8)
+                    && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                    && !integer.is_address()
+        ))
+    }
+
+    fn is_fixed_array_of_element(
+        &self,
+        id: MachineId,
+        row: semantic_vocabulary::StructuralTypeId,
+        expected_element: semantic_vocabulary::StructuralTypeId,
+        expected_qual: Qualification,
+    ) -> Checked<bool> {
+        Ok(matches!(
+            self.data_type(id, row)?.shape,
+            StorageShape::FixedArray {
+                element,
+                qualification,
+                ..
+            } if element == expected_element && qualification == expected_qual
+        ))
     }
 
     /// Read a call of a synthesized structural comparison as its body. Each
@@ -461,7 +740,150 @@ impl Program<'_> {
         .map_err(unserved)
     }
 
+    /// Bind a generic helper's static type and const arguments in the same
+    /// scope that forms its enclosing clause.
+    fn bind_static_arguments(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        machine: SymbolHandle,
+        call: &TableCallExpression,
+    ) -> Checked<StaticClauseBindings> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::static_applications::StaticMachineBindingValue;
+
+        let unavailable = |reason| refuse_at(id, Unserved::Contract(reason));
+        let mut bound = Vec::new();
+        let mut type_scope = Vec::new();
+        let mut type_sources = Vec::new();
+        if call.machine_arguments.is_empty() {
+            self.applies_nothing(
+                id,
+                call.target_symbol,
+                call.authored_machine_application,
+                &[],
+            )?;
+            return Ok(StaticClauseBindings {
+                bound,
+                type_scope,
+                type_sources,
+                count: 0,
+            });
+        }
+        let typed = self.typed;
+        let caller = typed
+            .machine_by_own_or_state_symbol(scope.owner)
+            .map_or(scope.owner, |machine| machine.symbol);
+        let applied = self.application_bindings(
+            id,
+            caller,
+            machine,
+            call.authored_machine_application,
+            &call.machine_arguments,
+        )?;
+        let count = applied.parameters.len();
+        for parameter in applied.parameters.iter() {
+            if parameter.kind == TypeParameterKind::Type {
+                if applied.inherited {
+                    let value = self
+                        .scope
+                        .iter()
+                        .find_map(|(binder, value)| (*binder == parameter.symbol).then_some(*value))
+                        .ok_or_else(|| {
+                            unavailable("a clause helper lost an inherited type binding")
+                        })?;
+                    type_scope.push((parameter.symbol, value));
+                } else {
+                    let binding = applied
+                        .bindings
+                        .get(&parameter.symbol)
+                        .ok_or_else(|| unavailable("a clause helper lost a static type binding"))?;
+                    let StaticMachineBindingValue::Type(reference) = binding.value else {
+                        return Err(unavailable(
+                            "a clause helper expected a static type argument",
+                        ));
+                    };
+                    let value = self.value_type(id, reference)?;
+                    type_scope.push((parameter.symbol, value));
+                    type_sources.push((parameter.symbol, reference));
+                }
+                continue;
+            }
+            let TypeParameterKind::Const { type_reference } = parameter.kind else {
+                return Err(unavailable(
+                    "a clause helper requires a type or scalar static parameter",
+                ));
+            };
+            let binding = applied
+                .bindings
+                .get(&parameter.symbol)
+                .ok_or_else(|| unavailable("a clause helper lost a static binding"))?;
+            let StaticMachineBindingValue::Const(reference) = binding.value else {
+                return Err(unavailable(
+                    "a clause helper expected a static scalar argument",
+                ));
+            };
+            let scalar = self.scalar_type(id, type_reference)?;
+            let operand = typed
+                .static_operand_from_type_reference(reference)
+                .map_err(unavailable)?;
+            let static_formal = operand.is_bare_declaration()
+                && typed
+                    .declaration_type_parameters(caller)
+                    .iter()
+                    .any(|formal| {
+                        formal.symbol == operand.symbol
+                            && matches!(formal.kind, TypeParameterKind::Const { .. })
+                    });
+            let supplied = if static_formal
+                && let Some((position, (_, value))) = scope
+                    .bound
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (symbol, _))| *symbol == operand.symbol)
+            {
+                let qualification = self.use_unfolded_argument(id, scope.owner, position)?;
+                let actual = ValueType::Scalar(value.scalar_type(), qualification);
+                if actual != ValueType::plain(scalar) {
+                    return Err(self.mistyped(
+                        id,
+                        self.declared_at(operand.symbol),
+                        super::rejections::Destination::Parameter,
+                        Some(ValueType::plain(scalar)),
+                        Some(actual),
+                        "static argument in a clause call differs from its parameter type",
+                    ));
+                }
+                value.clone()
+            } else {
+                self.bound_scalar_value(id, scalar, &operand, static_formal)?
+            };
+            bound.push((parameter.symbol, supplied));
+        }
+        Ok(StaticClauseBindings {
+            bound,
+            type_scope,
+            type_sources,
+            count,
+        })
+    }
+
     pub(super) fn clause_call_machine(
+        &mut self,
+        id: MachineId,
+        call: &TableCallExpression,
+    ) -> Checked<SymbolHandle> {
+        let machine = self.selected_clause_machine(id, call)?;
+        self.applies_nothing(
+            id,
+            call.target_symbol,
+            call.authored_machine_application,
+            &call.machine_arguments,
+        )?;
+        Ok(machine)
+    }
+
+    fn selected_clause_machine(
         &mut self,
         id: MachineId,
         call: &TableCallExpression,
@@ -498,12 +920,6 @@ impl Program<'_> {
             target,
             call.authored_call_selection,
             call.authored_call_binding,
-        )?;
-        self.applies_nothing(
-            id,
-            target,
-            call.authored_machine_application,
-            &call.machine_arguments,
         )?;
         Ok(machine)
     }

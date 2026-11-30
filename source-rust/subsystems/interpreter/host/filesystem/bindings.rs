@@ -28,6 +28,7 @@ use crate::execution::TerminalFilesystemDelegation;
 pub(super) mod linux;
 mod windows;
 pub(super) use linux::LinuxFilesystemWrite;
+pub(super) use windows::mapped::WindowsFilesystemImport;
 
 #[derive(Clone)]
 pub(super) struct FilesystemContext {
@@ -41,6 +42,8 @@ pub(super) struct FilesystemContext {
     /// working directory, which the host context starts in the same root.
     rooted: bool,
     windows: Rc<RefCell<windows::Handles>>,
+    #[cfg(windows)]
+    windows_mapped: Option<Rc<RefCell<native_provider_runtime::WindowsFilesystem>>>,
     linux: Rc<RefCell<native_provider_runtime::LinuxFilesystem>>,
     /// The runner's private namespace; when present it answers every Linux
     /// kernel filesystem call instead of `linux`.
@@ -196,6 +199,8 @@ impl FilesystemContext {
         );
         let mapped = matches!(delegation, TerminalFilesystemDelegation::Mapped(_));
         let mut private = None;
+        #[cfg(windows)]
+        let mut windows_mapped = None;
         let (supplied, rooted, linux) = match delegation {
             TerminalFilesystemDelegation::Unprovided
             | TerminalFilesystemDelegation::StandardStreamsOnly => {
@@ -217,16 +222,33 @@ impl FilesystemContext {
                 }));
                 (true, false, Default::default())
             }
-            TerminalFilesystemDelegation::Mapped(mappings) => (
-                true,
-                false,
-                native_provider_runtime::LinuxFilesystem::mapped(mappings).map_err(|error| {
-                    TerminalRuntimeError::MissingProvision {
-                        capability: "live filesystem directory mappings",
-                        reason: error.to_string(),
-                    }
-                })?,
-            ),
+            TerminalFilesystemDelegation::Mapped(mappings) => {
+                #[cfg(target_os = "linux")]
+                {
+                    (
+                        true,
+                        false,
+                        native_provider_runtime::LinuxFilesystem::mapped(mappings).map_err(
+                            |error| TerminalRuntimeError::MissingProvision {
+                                capability: "live filesystem directory mappings",
+                                reason: error.to_string(),
+                            },
+                        )?,
+                    )
+                }
+                #[cfg(windows)]
+                {
+                    windows_mapped = Some(Rc::new(RefCell::new(
+                        native_provider_runtime::WindowsFilesystem::mapped(mappings),
+                    )));
+                    (true, false, Default::default())
+                }
+                #[cfg(not(any(target_os = "linux", windows)))]
+                {
+                    let _ = mappings;
+                    (true, false, Default::default())
+                }
+            }
             TerminalFilesystemDelegation::HostNamespace => (true, false, Default::default()),
             TerminalFilesystemDelegation::HostDirectory(root) => {
                 match native_provider_runtime::LinuxFilesystem::rooted(&root) {
@@ -241,6 +263,8 @@ impl FilesystemContext {
             mapped,
             rooted,
             windows: Rc::new(RefCell::new(windows::Handles::default())),
+            #[cfg(windows)]
+            windows_mapped,
             descriptors: Rc::new(RefCell::new(BTreeMap::new())),
             linux: Rc::new(RefCell::new(linux)),
             private,
@@ -254,6 +278,10 @@ impl FilesystemContext {
     /// without following symbolic links.
     pub(super) fn confined(&self) -> bool {
         self.standard_streams_only || self.private.is_some() || self.mapped
+    }
+
+    pub(super) fn is_mapped(&self) -> bool {
+        self.mapped
     }
 
     pub(super) fn private(

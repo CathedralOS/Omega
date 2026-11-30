@@ -1,6 +1,6 @@
 /*
 Canonical `PSITERM\0` semantic-module entry points (`encode_module`, `decode_module`,
-`semantic_fingerprint`, `terminal_psi_identity`), format marker (`FORMAT_MARKER = 311`), canonical
+`semantic_fingerprint`, `terminal_psi_identity`), format marker (`FORMAT_MARKER = 314`), canonical
 ordering validators (`canonical_order`), dynamic descriptor-result admission, and machine/provider
 wire sections.
 */
@@ -142,11 +142,9 @@ pub(crate) mod canonical_order {
         );
         let demands = &module.execution.task_activation_demands;
         check_order!(
-            demands.iter().map(|d| (
-                d.report_fingerprint,
-                d.machine_callable_identity,
-                d.entry
-            )),
+            demands
+                .iter()
+                .map(|d| (d.report_fingerprint, d.machine_callable_identity, d.entry)),
             "task activation demands by report fingerprint, machine, and entry"
         );
         for demand in demands {
@@ -2320,8 +2318,11 @@ mod reference_transport_tests {
     #[test]
     fn task_values_use_the_modules_storage_declaration() {
         use super::module_wire::encode_raw;
-        use terminal_psi::{TerminalTaskActivationDemand, TerminalTaskFrame, TerminalTaskFrameState,
-            TerminalTaskResidentValue, TerminalTaskSignatureValue, TerminalTaskStartOperation, TerminalTaskValueType};
+        use terminal_psi::{
+            TerminalTaskActivationDemand, TerminalTaskFrame, TerminalTaskFrameState,
+            TerminalTaskResidentValue, TerminalTaskSignatureValue, TerminalTaskStartOperation,
+            TerminalTaskValueType,
+        };
         let mut module = reference_module(false);
         let callable = TerminalIdentityIndex(3);
         let entry = TerminalIdentityIndex(4);
@@ -2331,61 +2332,98 @@ mod reference_transport_tests {
         frame.string_terminated(module.identities.text(entry).unwrap());
         let frame = frame.finish_or(1);
         let reference = TerminalTaskValueType::Structural(StructuralTypeId::new(2).unwrap());
-        module.execution.task_activation_demands.push(TerminalTaskActivationDemand {
-            operation: TerminalTaskStartOperation::Start,
-            report_fingerprint: 1,
-            requirement_callable_identity: callable,
-            requirement_owner_path: callable,
-            requirement_owner_package: None,
-            requirement_in_scope: true,
-            authored_requirement_identity: callable,
-            machine_callable_identity: callable,
-            entry,
-            entry_report_fingerprint: 2,
-            contract_report_fingerprint: 3,
-            specialization_commitment: [4; 32],
-            specialization_report_fingerprint: 4,
-            may_suspend: false,
-            may_block: false,
-            cancellation_required: false,
-            signature_arguments: Vec::new(),
-            signature_outcome: TerminalTaskSignatureValue {
-                value_type: reference,
-                normalized_identity: TerminalIdentityIndex(2),
-                is_mutable: false,
-            },
-            root_frame: frame,
-            frames: vec![TerminalTaskFrame {
-                identity: frame,
+        module
+            .execution
+            .task_activation_demands
+            .push(TerminalTaskActivationDemand {
+                origin: terminal_psi::TerminalActivationOrigin::TaskRuntime(
+                    terminal_psi::TerminalTaskRuntimeSelection {
+                        operation: TerminalTaskStartOperation::Start,
+                        requirement_callable_identity: callable,
+                        requirement_owner_path: callable,
+                        requirement_owner_package: None,
+                        requirement_in_scope: true,
+                        authored_requirement_identity: callable,
+                    },
+                ),
+                report_fingerprint: 1,
                 machine_callable_identity: callable,
                 entry,
-                states: vec![TerminalTaskFrameState {
-                    state: entry,
-                    resident: Vec::new(),
-                    crossing_arguments: Vec::new(),
+                entry_report_fingerprint: 2,
+                contract_report_fingerprint: 3,
+                specialization_commitment: [4; 32],
+                specialization_report_fingerprint: 4,
+                may_suspend: false,
+                may_block: false,
+                cancellation_required: false,
+                signature_arguments: Vec::new(),
+                signature_outcome: TerminalTaskSignatureValue {
+                    value_type: reference,
+                    normalized_identity: TerminalIdentityIndex(2),
+                    is_mutable: false,
+                },
+                root_frame: frame,
+                frames: vec![TerminalTaskFrame {
+                    identity: frame,
+                    machine_callable_identity: callable,
+                    entry,
+                    states: vec![TerminalTaskFrameState {
+                        state: entry,
+                        resident: Vec::new(),
+                        crossing_arguments: Vec::new(),
+                    }],
+                    calls: Vec::new(),
+                    unresolved_calls: Vec::new(),
                 }],
-                calls: Vec::new(),
-                unresolved_calls: Vec::new(),
-            }],
-            crossings: Vec::new(),
-        });
+                crossings: Vec::new(),
+            });
         let bytes = encode_module(&module).unwrap();
         assert_eq!(decode_module(&bytes).unwrap(), module);
+
+        // A different owner tag cannot turn a scheduled task into a
+        // caller-controlled invocation of a body chosen by its local ID.
+        let mut unbound = module.clone();
+        unbound.execution.task_activation_demands[0].origin =
+            terminal_psi::TerminalActivationOrigin::Caller(
+                terminal_psi::TerminalPreparedActivationEntry {
+                    preparation: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                    entry_machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                    storage: terminal_psi::TerminalActivationStorage::Fixed,
+                },
+            );
+        assert!(matches!(
+            decode_module(&encode_raw(&unbound).unwrap()),
+            Err(CodecError::MalformedStructuralFoundation(
+                "prepare selected a different worker or storage plan"
+            ))
+        ));
 
         // ID 1 describes only what a reference points at. Its own storage
         // cannot be used as an activation result or a resident frame value.
         let referent = TerminalTaskValueType::Structural(StructuralTypeId::new(1).unwrap());
-        module.execution.task_activation_demands[0].signature_outcome.value_type = referent;
-        assert!(matches!(decode_module(&encode_raw(&module).unwrap()),
-            Err(CodecError::MalformedStructuralFoundation("task activation value has no storage declaration"))));
+        module.execution.task_activation_demands[0]
+            .signature_outcome
+            .value_type = referent;
+        assert!(matches!(
+            decode_module(&encode_raw(&module).unwrap()),
+            Err(CodecError::MalformedStructuralFoundation(
+                "task activation value has no storage declaration"
+            ))
+        ));
         let demand = &mut module.execution.task_activation_demands[0];
         demand.signature_outcome.value_type = reference;
-        demand.frames[0].states[0].resident.push(TerminalTaskResidentValue {
-            value_type: referent,
-            normalized_identity: TerminalIdentityIndex(1),
-        });
-        assert!(matches!(decode_module(&encode_raw(&module).unwrap()),
-            Err(CodecError::MalformedStructuralFoundation("task activation value has no storage declaration"))));
+        demand.frames[0].states[0]
+            .resident
+            .push(TerminalTaskResidentValue {
+                value_type: referent,
+                normalized_identity: TerminalIdentityIndex(1),
+            });
+        assert!(matches!(
+            decode_module(&encode_raw(&module).unwrap()),
+            Err(CodecError::MalformedStructuralFoundation(
+                "task activation value has no storage declaration"
+            ))
+        ));
     }
 
     #[test]
@@ -3533,21 +3571,25 @@ mod routed_scalar_tests {
             template_commitment: [0; 32],
             suspension_dependency: false.into(),
             blocking_dependency: false.into(),
+            crash_dependencies: [false.into(), false.into()],
+            termination_dependency: true.into(),
             specialization_commitment: commitment,
             parameter_kinds: vec![1],
             telescope: vec![ClosedReachParameter::Const {
                 argument: argument.clone(),
             }],
             capture: None,
-            fixed: Vec::new(),
-            dependencies: Vec::new(),
+            reach_dependency: Default::default(),
             calls: Vec::new(),
+            forwarded_calls: Vec::new(),
         };
         application.template_commitment = terminal_psi::closed_reach_template_commitment(
             application.template_base_commitment,
             application.parameters(),
             &application.suspension_dependency,
             &application.blocking_dependency,
+            &application.crash_dependencies,
+            &application.termination_dependency,
             |_| None,
         )
         .unwrap();
@@ -3672,18 +3714,22 @@ mod routed_scalar_tests {
                 [],
                 &false.into(),
                 &false.into(),
+                &[false.into(), false.into()],
+                &true.into(),
                 |_| None,
             )
             .unwrap(),
             suspension_dependency: false.into(),
             blocking_dependency: false.into(),
+            crash_dependencies: [false.into(), false.into()],
+            termination_dependency: true.into(),
             specialization_commitment: commitment,
             parameter_kinds: Vec::new(),
             telescope: Vec::new(),
             capture: None,
-            fixed: Vec::new(),
-            dependencies: Vec::new(),
+            reach_dependency: Default::default(),
             calls: Vec::new(),
+            forwarded_calls: Vec::new(),
         });
         assert_eq!(
             decode_module(&encode_module(&module).unwrap()).unwrap(),
@@ -3755,10 +3801,12 @@ mod routed_scalar_tests {
                     upper_bound: Some(Vec::new()),
                     upper_bound_may_suspend: true,
                     upper_bound_may_block: false,
-                    upper_bound_crashes_none: false,
+                    upper_bound_crashes: [true, true],
+                    upper_bound_terminates: false,
                     selected_may_suspend: false,
                     selected_may_block: false,
-                    selected_may_crash: false,
+                    selected_crashes: [false, false],
+                    selected_terminates: false,
                     selected_identity: TerminalIdentityIndex(2),
                     selected_contract_commitment: [3; 32],
                     selected_reach: Vec::new(),
@@ -3775,6 +3823,8 @@ mod routed_scalar_tests {
                 application.parameters(),
                 &application.suspension_dependency,
                 &application.blocking_dependency,
+                &application.crash_dependencies,
+                &application.termination_dependency,
                 |_| None,
             )
             .unwrap();
@@ -3783,12 +3833,11 @@ mod routed_scalar_tests {
             decode_module(&encode_module(&module).unwrap()).unwrap(),
             module
         );
-        // effects.md: a binder's `crashes none` admits only crash-free
-        // selections, so a selected callee that publishes a crash route,
-        // authored or inferred, is refused. The bound is committed, so a
-        // record cannot drop it without changing its template commitment.
+        // effects.md: a binder's crash bounds admit only selections within
+        // each allowed cause (`[false, false]` is `crashes none`), and the
+        // bounds are committed so dropping one changes the template commitment.
         {
-            let crash_bound = |bound: bool, crashes: bool, recommit: bool| {
+            let crash_bound = |bounds: [bool; 2], crashes: [bool; 2], recommit: bool| {
                 let mut changed = module.clone();
                 let application = changed.machines[0]
                     .closed_reach_application
@@ -3799,8 +3848,8 @@ mod routed_scalar_tests {
                 else {
                     panic!("the telescope holds one machine binder");
                 };
-                binding.upper_bound_crashes_none = bound;
-                binding.selected_may_crash = crashes;
+                binding.upper_bound_crashes = bounds;
+                binding.selected_crashes = crashes;
                 if recommit {
                     application.template_commitment =
                         terminal_psi::closed_reach_template_commitment(
@@ -3808,25 +3857,39 @@ mod routed_scalar_tests {
                             application.parameters(),
                             &application.suspension_dependency,
                             &application.blocking_dependency,
+                            &application.crash_dependencies,
+                            &application.termination_dependency,
                             |_| None,
                         )
                         .unwrap();
                 }
                 changed
             };
-            let crash_free = crash_bound(true, false, true);
+            let crash_free = crash_bound([false, false], [false, false], true);
             assert_eq!(
                 decode_module(&encode_module(&crash_free).unwrap()).unwrap(),
                 crash_free
             );
             assert_eq!(
-                decode_module(&encode_raw(&crash_bound(true, true, true)).unwrap()),
+                decode_module(
+                    &encode_raw(&crash_bound([false, false], [true, false], true)).unwrap()
+                ),
                 Err(crate::CodecError::MalformedStructuralFoundation(
-                    "selected callback may crash, and its requirement declares `crashes none`",
+                    "selected callback crash routes exceed its requirement bound",
                 ))
             );
             assert_eq!(
-                decode_module(&encode_raw(&crash_bound(true, false, false)).unwrap()),
+                decode_module(
+                    &encode_raw(&crash_bound([true, false], [false, true], true)).unwrap()
+                ),
+                Err(crate::CodecError::MalformedStructuralFoundation(
+                    "selected callback crash routes exceed its requirement bound",
+                ))
+            );
+            assert_eq!(
+                decode_module(
+                    &encode_raw(&crash_bound([false, false], [false, false], false)).unwrap()
+                ),
                 Err(crate::CodecError::MalformedStructuralFoundation(
                     "closed callback contract differs from its committed bounds or dependencies",
                 ))
@@ -3848,6 +3911,8 @@ mod routed_scalar_tests {
                 capture_telescope.iter().chain(&application.telescope),
                 &application.suspension_dependency,
                 &application.blocking_dependency,
+                &application.crash_dependencies,
+                &application.termination_dependency,
                 |_| None,
             )
             .unwrap();
@@ -3857,6 +3922,8 @@ mod routed_scalar_tests {
                 template_commitment: capture_commitment,
                 suspension_dependency: application.suspension_dependency.clone(),
                 blocking_dependency: application.blocking_dependency.clone(),
+                crash_dependencies: application.crash_dependencies.clone(),
+                termination_dependency: application.termination_dependency.clone(),
                 specialization_commitment: [6; 32],
                 parameter_kinds: vec![0],
                 telescope: capture_telescope,
@@ -3866,6 +3933,8 @@ mod routed_scalar_tests {
                 application.parameters(),
                 &application.suspension_dependency,
                 &application.blocking_dependency,
+                &application.crash_dependencies,
+                &application.termination_dependency,
                 |_| None,
             )
             .unwrap();
@@ -4094,6 +4163,7 @@ pub(crate) use wire::{Reader, Writer, decode_canonical};
 
 pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 
+// Marker 312 separates the owner of an activation from its shared frame description.
 // Marker 311 distinguishes nominal preconditions on exact formals from normal results.
 // Marker 310 records the exact route of a nominal callable contract.
 // Marker 309 retains per-value package schemas, openings and checked construction, projection, call and store sites.
@@ -4114,7 +4184,7 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // at the FloatMeaning carrier and retires proposition tag 19.
 // Marker 295 retires byte-sequence equality proposition tag 12, which only
 // an uncalled producer wrote.
-pub(crate) const FORMAT_MARKER: u16 = 311;
+pub(crate) const FORMAT_MARKER: u16 = 314;
 
 pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"psi-terminal-semantic-fingerprint\0";
 

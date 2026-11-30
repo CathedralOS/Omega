@@ -94,1191 +94,7 @@ pub fn signature_type_inputs(
     inputs
 }
 
-pub(crate) mod source_occurrences {
-    use super::{
-        DeclarationSelection, HashSet, StaticArgumentCall, TypeOccurrence, TypeOccurrences,
-        TypedReferences, visit_alias, visit_const, visit_data, visit_declarations, visit_machine,
-        visit_program, visit_trait,
-    };
-    use crate::source_state::{
-        TypedTrees, expression::ExpressionHandle, types::TypeReferenceHandle,
-    };
-    use symbols::{SymbolHandle, SymbolKind};
-
-    pub(crate) mod call_applications {
-        use crate::source_state::{
-            TypedTrees, expression::ExpressionNode, expression::StaticMachineArgument,
-        };
-        use symbols::SymbolHandle;
-
-        impl TypedTrees {
-            pub fn retain_static_argument_contexts(&mut self) -> Result<(), &'static str> {
-                use crate::source_state::expression::ExpressionHandle;
-                use crate::source_state::references::{TypedReferences, visit_program};
-                use crate::source_state::statement::StatementNode;
-
-                struct SourceCalls<'a> {
-                    program: &'a TypedTrees,
-                    owner: SymbolHandle,
-                    outer: Vec<SymbolHandle>,
-                    visited: std::collections::HashSet<(SymbolHandle, ExpressionHandle)>,
-                    expressions: Vec<(ExpressionHandle, SymbolHandle)>,
-                }
-                impl Extend<SymbolHandle> for SourceCalls<'_> {
-                    fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, _: T) {}
-                }
-                impl TypedReferences for SourceCalls<'_> {
-                    fn collects_symbols(&self) -> bool {
-                        false
-                    }
-                    fn derived_declaration_references(&self) -> bool {
-                        false
-                    }
-                    fn declaration(&mut self, owner: SymbolHandle) -> bool {
-                        self.owner = owner;
-                        self.outer.clear();
-                        true
-                    }
-                    fn enter_lexical_scope(&mut self, owner: SymbolHandle) {
-                        self.outer.push(self.owner);
-                        if owner.is_valid() {
-                            self.owner = owner;
-                        }
-                    }
-                    fn leave_lexical_scope(&mut self) {
-                        if let Some(owner) = self.outer.pop() {
-                            self.owner = owner;
-                        }
-                    }
-                    fn expression(&mut self, expression: ExpressionHandle) -> bool {
-                        if !self.visited.insert((self.owner, expression)) {
-                            return false;
-                        }
-                        if self
-                            .program
-                            .expression_table
-                            .call_node(expression)
-                            .is_some()
-                        {
-                            self.expressions.push((expression, self.owner));
-                        }
-                        true
-                    }
-                }
-                let mut roots = SourceCalls {
-                    program: self,
-                    owner: SymbolHandle::invalid(),
-                    outer: Vec::new(),
-                    visited: Default::default(),
-                    expressions: Vec::new(),
-                };
-                visit_program(self, &mut roots);
-                let mut previous_owner = None;
-                for (expression, owner) in roots.expressions {
-                    if previous_owner != Some(owner) {
-                        self.begin_declaration_output();
-                        previous_owner = Some(owner);
-                    }
-                    self.retain_call_static_argument_context_in_owner(expression, owner)?;
-                }
-                let statement_calls = self
-                    .machines()
-                    .iter()
-                    .flat_map(|machine| {
-                        self.machine_states(machine).iter().flat_map(|state| {
-                            self.body_statement_handles(state.statement_nodes)
-                                .filter_map(|handle| {
-                                    let call = self.statement_table.statement(handle).as_call()?;
-                                    (call.authored_machine_application.is_valid()
-                                        || !call.machine_arguments.is_empty()
-                                        || has_region_telescope(self, call.target_symbol)
-                                        || implementation_namespace(self, call.receiver_symbol)
-                                        || (call.runtime_call.is_none()
-                                            && call.installed_interrupt_operation.is_none()
-                                            && call.static_requirement_dispatch.is_none()
-                                            && self
-                                                .trait_machine_signature(call.target_symbol)
-                                                .is_some())
-                                        || (!call.static_machine_parameter.is_valid()
-                                            && call.static_requirement_dispatch.is_none()
-                                            && direct_declaration(self, call.target_symbol)
-                                                .is_some()))
-                                    .then(|| (handle, machine.symbol, call.clone()))
-                                })
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let mut previous_owner = None;
-                for (handle, owner, mut call) in statement_calls {
-                    if previous_owner != Some(owner) {
-                        self.begin_declaration_output();
-                        previous_owner = Some(owner);
-                    }
-                    if let Some((_, query)) =
-                        crate::source_state::reflection::construction::selected_declaration_query(
-                            self,
-                            call.target_symbol,
-                        )
-                    {
-                        let arguments = self
-                            .statement_table
-                            .expression_handles(call.arguments)
-                            .to_vec();
-                        self.retain_description_operand_sources(&arguments, owner, query)?;
-                    }
-                    let original_arguments = call.machine_arguments.clone();
-                    self.retain_static_operand_sources(&mut call.machine_arguments, owner)?;
-                    let declaration = (!call.static_machine_parameter.is_valid()
-                        && call.static_requirement_dispatch.is_none())
-                    .then(|| direct_declaration(self, call.target_symbol))
-                    .flatten();
-                    let application = if call.authored_machine_application.is_valid() {
-                        call.authored_machine_application
-                    } else {
-                        self.expression_table.retain_static_machine_application(
-                            call.target_symbol,
-                            call.target.clone(),
-                            &call.machine_arguments,
-                        )
-                    };
-                    self.retain_application_source_context(application, owner, declaration);
-                    self.retain_application_operand_sources(
-                        application,
-                        &original_arguments,
-                        &call.machine_arguments,
-                    )?;
-                    let arguments = call.machine_arguments;
-                    let destination = self
-                        .statement_table
-                        .statement(handle)
-                        .as_call()
-                        .expect("retaining a source application does not replace its call");
-                    if destination.authored_machine_application == application
-                        && destination.machine_arguments == arguments
-                    {
-                        continue;
-                    }
-                    let StatementNode::Call(call) = self.statement_table.statement_mut(handle)
-                    else {
-                        unreachable!("retaining a source application does not replace its call");
-                    };
-                    call.authored_machine_application = application;
-                    call.machine_arguments = arguments;
-                }
-                Ok(())
-            }
-
-            /// Gives the call at `expression` the source application an
-            /// authored call has: its target, its static arguments and the
-            /// declaration `owner` whose names those arguments use.
-            ///
-            /// The program-wide pass also revisits retained calls during a
-            /// continuation. It rechecks their sources without rewriting rows
-            /// whose prepared context is unchanged. Later call producers use
-            /// the same operation for calls they introduce.
-            pub fn retain_call_static_argument_context(
-                &mut self,
-                expression: crate::source_state::expression::ExpressionHandle,
-                owner: SymbolHandle,
-            ) -> Result<(), &'static str> {
-                self.begin_declaration_output();
-                self.retain_call_static_argument_context_in_owner(expression, owner)
-            }
-
-            fn retain_call_static_argument_context_in_owner(
-                &mut self,
-                expression: crate::source_state::expression::ExpressionHandle,
-                owner: SymbolHandle,
-            ) -> Result<(), &'static str> {
-                let Some(mut call) = self.expression_table.call_node(expression).cloned() else {
-                    return Ok(());
-                };
-                if let Some((_, query)) =
-                    crate::source_state::reflection::construction::selected_declaration_query(
-                        self,
-                        call.target_symbol,
-                    )
-                {
-                    let arguments = self
-                        .expression_table
-                        .expression_handles(call.arguments)
-                        .to_vec();
-                    self.retain_description_operand_sources(&arguments, owner, query)?;
-                }
-                let original_arguments = call.machine_arguments.clone();
-                self.retain_static_operand_sources(&mut call.machine_arguments, owner)?;
-                // An ordinary call still has a source application when its
-                // static tuple is empty. Result evidence and selected requirement
-                // members need that exact declaration and lexical owner too.
-                let declaration = (!call.static_machine_parameter.is_valid()
-                    && !call.requirement_application.is_valid()
-                    && call.static_requirement_dispatch.is_none())
-                .then(|| direct_declaration(self, call.target_symbol))
-                .flatten();
-                if call.authored_machine_application.is_valid() {
-                    let application = call.authored_machine_application;
-                    self.retain_application_source_context(application, owner, declaration);
-                    self.retain_application_operand_sources(
-                        application,
-                        &original_arguments,
-                        &call.machine_arguments,
-                    )?;
-                    if self
-                        .expression_table
-                        .call_node(expression)
-                        .expect("retaining operand sources does not replace its call")
-                        .machine_arguments
-                        != call.machine_arguments
-                    {
-                        let ExpressionNode::Call(destination) =
-                            self.expression_table.expression_mut(expression)
-                        else {
-                            unreachable!("retaining operand sources does not replace its call");
-                        };
-                        destination.machine_arguments = call.machine_arguments;
-                    }
-                    return Ok(());
-                }
-                let namespace = self
-                    .expression_table
-                    .name_path_node(call.receiver)
-                    .map_or_else(SymbolHandle::invalid, |path| path.symbol);
-                if call.machine_arguments.is_empty()
-                    && !has_region_telescope(self, call.target_symbol)
-                    && !implementation_namespace(self, namespace)
-                    && !(call.selects_only_nominal_route()
-                        && self.trait_machine_signature(call.target_symbol).is_some())
-                    && declaration.is_none()
-                {
-                    return Ok(());
-                }
-                let application = self.expression_table.retain_static_machine_application(
-                    call.target_symbol,
-                    call.target,
-                    &call.machine_arguments,
-                );
-                self.retain_application_source_context(application, owner, declaration);
-                self.retain_application_operand_sources(
-                    application,
-                    &original_arguments,
-                    &call.machine_arguments,
-                )?;
-                let arguments = call.machine_arguments;
-                let ExpressionNode::Call(call) = self.expression_table.expression_mut(expression)
-                else {
-                    unreachable!("retaining a source application does not replace its call");
-                };
-                call.authored_machine_application = application;
-                call.machine_arguments = arguments;
-                Ok(())
-            }
-
-            fn retain_application_source_context(
-                &mut self,
-                application: crate::source_state::static_applications::StaticMachineApplicationHandle,
-                owner: SymbolHandle,
-                declaration: Option<SymbolHandle>,
-            ) {
-                let retained = self
-                    .expression_table
-                    .static_machine_application(application);
-                let set_owner = !retained.lexical_owner.is_valid() && owner.is_valid();
-                let set_declaration =
-                    !retained.binding_declaration.is_valid() && declaration.is_some();
-                if set_owner || set_declaration {
-                    let retained = self
-                        .expression_table
-                        .static_machine_application_mut(application);
-                    if set_owner {
-                        retained.lexical_owner = owner;
-                    }
-                    if set_declaration {
-                        retained.binding_declaration =
-                            declaration.expect("missing declaration was prepared");
-                    }
-                }
-            }
-
-            // A selected member keeps its supplying type as well as its member
-            // path. Capture that type here, before the ordinary data-application
-            // owner prepares substituted fields; a later reader cannot infer
-            // Cell<u32> from the shared declaration symbol Cell::value.
-            fn retain_description_operand_sources(
-                &mut self,
-                arguments: &[crate::source_state::expression::ExpressionHandle],
-                owner: SymbolHandle,
-                query: language_core::core_vocabulary::ReflectionDeclaration,
-            ) -> Result<(), &'static str> {
-                for expression in arguments {
-                    // Preserve a type used as a declaration operand in the same
-                    // type-reference arena as a written type application. Generic
-                    // substitution can then close the operand before lowering.
-                    if query == language_core::core_vocabulary::ReflectionDeclaration::Fields
-                        && let Ok(mut selected) =
-                            self.declaration_operand_from_expression(*expression)
-                        && self.symbols.symbols().nodes().is_valid(selected.symbol)
-                        && (self.symbols.builtin_type_atom(selected.symbol).is_some()
-                            || matches!(
-                                self.symbols.get(selected.symbol).kind,
-                                symbols::SymbolKind::Data
-                                    | symbols::SymbolKind::TypeAlias
-                                    | symbols::SymbolKind::TypeParameter
-                            ))
-                        && selected
-                            .application
-                            .as_ref()
-                            .is_none_or(|application| !application.member.is_valid())
-                    {
-                        if selected.path.is_empty() {
-                            selected.path =
-                                Box::from([crate::source_state::name::Identifier::generated(
-                                    self.symbols.name(selected.symbol),
-                                )]);
-                        }
-                        let reference =
-                            self.static_operand_type_reference_in_scope(&selected, owner)?;
-                        *self.expression_table.expression_mut(*expression) =
-                            ExpressionNode::TypeExpression(reference);
-                        continue;
-                    }
-                    if let Ok(mut selected) = self.declaration_operand_from_expression(*expression)
-                        && self.symbols.symbols().nodes().is_valid(selected.symbol)
-                        && matches!(
-                            self.symbols.get(selected.symbol).kind,
-                            symbols::SymbolKind::Machine | symbols::SymbolKind::State
-                        )
-                        && self.trait_machine_signature(selected.symbol).is_none()
-                    {
-                        if selected.path.is_empty() {
-                            selected.path =
-                                Box::from([crate::source_state::name::Identifier::generated(
-                                    self.symbols.name(selected.symbol),
-                                )]);
-                        }
-                        selected.type_reference = self
-                            .prepare_callable_operand_application(&selected, owner)
-                            .map(|(reference, _)| reference)
-                            .unwrap_or_else(|_| {
-                                crate::source_state::types::TypeReferenceHandle::invalid()
-                            });
-                        if selected.type_reference.is_valid()
-                            && matches!(
-                                self.expression_table.expression(*expression),
-                                ExpressionNode::TypeExpression(_)
-                            )
-                        {
-                            let replacement =
-                                ExpressionNode::TypeExpression(selected.type_reference);
-                            if self.expression_table.expression(*expression) != &replacement {
-                                *self.expression_table.expression_mut(*expression) = replacement;
-                            }
-                        } else {
-                            let symbol = selected.symbol;
-                            let previous =
-                                self.expression_table.name_path_node(*expression).copied();
-                            let selection = previous
-                                .filter(|path| {
-                                    self.expression_table.static_member(path.static_application)
-                                        == Some(&selected)
-                                })
-                                .map(|path| path.static_application)
-                                .unwrap_or_else(|| {
-                                    self.expression_table.insert_static_member(selected)
-                                });
-                            let mut path = previous.unwrap_or_default();
-                            path.symbol = symbol;
-                            path.head_symbol = symbol;
-                            path.static_application = selection;
-                            let replacement = ExpressionNode::Name(path);
-                            if self.expression_table.expression(*expression) != &replacement {
-                                *self.expression_table.expression_mut(*expression) = replacement;
-                            }
-                        }
-                        continue;
-                    }
-                    let Some(path) = self.expression_table.name_path_node(*expression) else {
-                        continue;
-                    };
-                    if !path.static_application.is_valid() {
-                        continue;
-                    }
-                    let mut next = path.static_application;
-                    let mut visited = Vec::new();
-                    while next.is_valid() {
-                        if visited.contains(&next) {
-                            return Err("declaration operand has a cyclic member path");
-                        }
-                        visited.push(next);
-                        let mut selected = self
-                            .expression_table
-                            .static_member(next)
-                            .cloned()
-                            .ok_or("declaration operand lost its retained member path")?;
-                        let member = selected
-                            .application
-                            .as_ref()
-                            .map_or_else(arena::Handle::invalid, |application| application.member);
-                        if member.is_valid()
-                            && self.symbols.symbols().nodes().is_valid(selected.symbol)
-                            && matches!(
-                                self.symbols.get(selected.symbol).kind,
-                                symbols::SymbolKind::Data | symbols::SymbolKind::TypeAlias
-                            )
-                        {
-                            let application = selected
-                                .application
-                                .as_mut()
-                                .expect("member has an application");
-                            application.member = arena::Handle::invalid();
-                            self.retain_static_operand_sources(&mut application.arguments, owner)?;
-                            if !selected.type_reference.is_valid() {
-                                selected.type_reference =
-                                    self.static_operand_type_reference_in_scope(&selected, owner)?;
-                            } else {
-                                if !self
-                                    .type_reference_table
-                                    .contains_type_reference(selected.type_reference)
-                                {
-                                    return Err("declaration operand has a stale supplying type");
-                                }
-                                if !self
-                                    .type_reference_table
-                                    .operand_lifetime_owner(selected.type_reference)
-                                    .is_valid()
-                                {
-                                    self.type_reference_table.retain_operand_lifetime_owner(
-                                        selected.type_reference,
-                                        owner,
-                                    )?;
-                                }
-                            }
-                            selected
-                                .application
-                                .as_mut()
-                                .expect("source application remains retained")
-                                .member = member;
-                            if self.expression_table.static_member(next) != Some(&selected) {
-                                *self
-                                    .expression_table
-                                    .static_member_mut(next)
-                                    .ok_or("declaration operand lost its prepared member path")? =
-                                    selected;
-                            }
-                        }
-                        next = member;
-                    }
-                }
-                Ok(())
-            }
-
-            fn retain_static_operand_sources(
-                &mut self,
-                arguments: &mut [StaticMachineArgument],
-                owner: SymbolHandle,
-            ) -> Result<bool, &'static str> {
-                // An unresolved child defers its enclosing application until
-                // this same context pass runs after ordinary resolution.
-                let mut complete = true;
-                for argument in arguments {
-                    if argument.type_reference.is_valid() {
-                        // A supplied Type already has its representation, but still
-                        // needs its original scope before a call is copied.
-                        self.type_reference_table
-                            .retain_operand_lifetime_owner(argument.type_reference, owner)?;
-                        continue;
-                    }
-                    if argument.evidence_projection.is_some()
-                        || argument
-                            .application
-                            .as_ref()
-                            .is_some_and(|application| application.member.is_valid())
-                    {
-                        complete = false;
-                        continue;
-                    }
-                    if let Some(application) = &mut argument.application
-                        && !self.retain_static_operand_sources(&mut application.arguments, owner)?
-                    {
-                        complete = false;
-                        continue;
-                    }
-                    let names_type = self.symbols.symbols().nodes().is_valid(argument.symbol)
-                        && (matches!(
-                            self.symbols.get(argument.symbol).kind,
-                            symbols::SymbolKind::BuiltinType
-                                | symbols::SymbolKind::Data
-                                | symbols::SymbolKind::TypeAlias
-                        ) || self
-                            .data_type_parameter_by_symbol(argument.symbol)
-                            .is_some_and(|parameter| {
-                                parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                            }));
-                    if names_type || argument.names_implementation(&self.symbols) {
-                        if self.symbols.get(argument.symbol).kind
-                            == symbols::SymbolKind::Conformance
-                        {
-                            let Some(declaration) = self.conformance_by_symbol(argument.symbol)
-                            else {
-                                complete = false;
-                                continue;
-                            };
-                            let application = argument.application.as_deref();
-                            if self.conformance_type_parameters(declaration).len()
-                                != application.map_or(0, |application| application.arguments.len())
-                                || declaration.lifetime_parameters.len()
-                                    != application.map_or(0, |application| {
-                                        application.lifetime_arguments.len()
-                                    })
-                            {
-                                complete = false;
-                                continue;
-                            }
-                        }
-                        // Named types need the same retained source application as
-                        // implementations. A later query cannot reconstruct one
-                        // from its spelling after the call has been copied.
-                        argument.type_reference =
-                            self.static_operand_type_reference_in_scope(argument, owner)?;
-                    } else if !argument.symbol.is_valid()
-                        && argument.const_literal.is_none()
-                        && crate::source_state::static_const_argument_spelling(self, argument)
-                            .is_none()
-                    {
-                        complete = false;
-                    }
-                }
-                Ok(complete)
-            }
-
-            fn retain_application_operand_sources(
-                &mut self,
-                application: crate::source_state::static_applications::StaticMachineApplicationHandle,
-                original: &[StaticMachineArgument],
-                supplied: &[StaticMachineArgument],
-            ) -> Result<(), &'static str> {
-                use crate::source_state::static_applications::StaticMachineBindingValue;
-
-                let owner = self.static_machine_application(application).lexical_owner;
-                let mut arguments = self
-                    .static_machine_application_arguments(application)
-                    .to_vec();
-                if arguments == original {
-                    arguments.clone_from_slice(supplied);
-                } else {
-                    self.retain_static_operand_sources(&mut arguments, owner)?;
-                }
-                if self.static_machine_application_arguments(application) != arguments {
-                    self.expression_table
-                        .static_machine_application_arguments_mut(application)
-                        .clone_from_slice(&arguments);
-                }
-                let declaration = self
-                    .static_machine_application(application)
-                    .binding_declaration;
-                if !arguments.is_empty() && self.machine_by_symbol(declaration).is_some() {
-                    let selected = StaticMachineArgument {
-                        symbol: declaration,
-                        path: Box::from([self
-                            .static_machine_application(application)
-                            .target
-                            .clone()]),
-                        application: Some(Box::new(
-                            crate::source_state::expression::StaticSymbolApplication {
-                                member: arena::Handle::invalid(),
-                                lifetime_arguments: self
-                                    .static_machine_application_lifetimes(application)
-                                    .iter()
-                                    .map(|binding| binding.argument.clone())
-                                    .collect(),
-                                arguments: arguments.clone().into_boxed_slice(),
-                            },
-                        )),
-                        ..StaticMachineArgument::default()
-                    };
-                    // Formation is shared with declaration operands. Unsupported
-                    // applications remain requests of their ordinary consumer.
-                    if let Ok((_, bindings)) =
-                        self.prepare_callable_operand_application(&selected, owner)
-                    {
-                        self.expression_table
-                            .set_static_machine_application_bindings(application, &bindings);
-                    }
-                }
-                let original = self.static_machine_application_bindings(application);
-                let mut bindings = original.to_vec();
-                for binding in &mut bindings {
-                    match &mut binding.value {
-                        StaticMachineBindingValue::Type(reference)
-                        | StaticMachineBindingValue::Const(reference) => {
-                            if reference.is_valid() {
-                                self.type_reference_table
-                                    .retain_operand_lifetime_owner(*reference, owner)?;
-                            }
-                        }
-                        StaticMachineBindingValue::Machine(argument)
-                        | StaticMachineBindingValue::Proof(argument)
-                        | StaticMachineBindingValue::Conformance(argument) => {
-                            self.retain_static_operand_sources(
-                                std::slice::from_mut(argument),
-                                owner,
-                            )?;
-                        }
-                        _ => {}
-                    }
-                }
-                if bindings != self.static_machine_application_bindings(application) {
-                    self.expression_table
-                        .set_static_machine_application_bindings(application, &bindings);
-                }
-                Ok(())
-            }
-        }
-
-        fn direct_declaration(program: &TypedTrees, target: SymbolHandle) -> Option<SymbolHandle> {
-            program
-                .machine_by_symbol(target)
-                .or_else(|| program.machine_holding_state(target))
-                .map(|machine| machine.symbol)
-        }
-
-        fn implementation_namespace(program: &TypedTrees, symbol: SymbolHandle) -> bool {
-            symbol.is_valid()
-                && (program.conformance_by_symbol(symbol).is_some()
-                    || program.symbols.get(symbol).kind
-                        == symbols::SymbolKind::ConformanceParameter)
-        }
-
-        fn has_region_telescope(program: &TypedTrees, target: SymbolHandle) -> bool {
-            program
-                .machine_by_symbol(target)
-                .or_else(|| program.machine_holding_state(target))
-                .is_some_and(|machine| !machine.lifetime_parameters.is_empty())
-        }
-    }
-
-    #[cfg(test)]
-    use super::{ExpressionNode, TypeReferenceNode, conformance_occurrence_tests};
-
-    pub fn collect_authored_program_type_occurrences(program: &TypedTrees) -> Vec<TypeOccurrence> {
-        let mut source = AuthoredTypeOccurrences(TypeOccurrences::default());
-        visit_program(program, &mut source);
-        source.0.types
-    }
-
-    pub fn authored_type_occurrences(
-        program: &TypedTrees,
-        owners: &[SymbolHandle],
-    ) -> Vec<TypeOccurrence> {
-        let mut requested = HashSet::default();
-        let mut ancestors = HashSet::default();
-        let mut descriptions = Vec::new();
-        let mut description_owners = HashSet::default();
-        for &owner in owners {
-            if !owner.is_valid() || requested.contains(&owner) {
-                continue;
-            }
-            let mut scope = Vec::new();
-            let mut current = owner;
-            while current.is_valid() && !scope.contains(&current) {
-                scope.push(current);
-                current = program.symbols.get(current).parent;
-            }
-            let mut selected = None;
-            let mut ambiguous = false;
-            for &ancestor in &scope {
-                match lexical_description(program, ancestor) {
-                    Ok(Some(description)) => {
-                        selected = Some((ancestor, description));
-                        break;
-                    }
-                    Ok(None) => {}
-                    Err(()) => {
-                        ambiguous = true;
-                        break;
-                    }
-                }
-            }
-            if ambiguous {
-                continue;
-            }
-            requested.insert(owner);
-            ancestors.extend(scope);
-            if let Some((symbol, description)) = selected
-                && description_owners.insert(symbol)
-            {
-                descriptions.push(description);
-            }
-        }
-        let mut source = AuthoredTypeOccurrences(TypeOccurrences {
-            selection: DeclarationSelection::from_symbols(ancestors),
-            ..TypeOccurrences::default()
-        });
-        visit_declarations(program, &mut source);
-        for description in descriptions {
-            match description {
-                SourceDescription::Machine(machine) => visit_machine(program, &mut source, machine),
-                SourceDescription::Data(definition)
-                    if program
-                        .data_definition_by_symbol(definition.symbol)
-                        .is_none()
-                        && source.declaration(definition.symbol) =>
-                {
-                    visit_data(program, &mut source, definition, None);
-                }
-                SourceDescription::Trait(definition)
-                    if program
-                        .trait_definition_by_symbol(definition.symbol)
-                        .is_none()
-                        && source.declaration(definition.symbol) =>
-                {
-                    visit_trait(program, &mut source, definition, None);
-                }
-                SourceDescription::Const(definition)
-                    if program
-                        .const_declaration_by_symbol(definition.symbol)
-                        .is_none()
-                        && source.declaration(definition.symbol) =>
-                {
-                    visit_const(program, &mut source, definition, None);
-                }
-                SourceDescription::Alias(definition)
-                    if program
-                        .type_aliases()
-                        .iter()
-                        .all(|alias| alias.symbol != definition.symbol)
-                        && source.declaration(definition.symbol) =>
-                {
-                    visit_alias(program, &mut source, definition);
-                }
-                _ => {}
-            }
-        }
-        source
-            .0
-            .types
-            .into_iter()
-            .filter(|occurrence| requested.contains(&occurrence.lexical_owner))
-            .collect()
-    }
-
-    enum SourceDescription<'program> {
-        Machine(&'program crate::source_state::machine::Machine),
-        Data(&'program crate::source_state::data::DataDefinition),
-        Trait(&'program crate::source_state::trait_definition::TraitDefinition),
-        Const(&'program crate::source_state::constant::ConstDeclaration),
-        Alias(&'program crate::source_state::type_aliases::TypeAliasDefinition),
-    }
-
-    fn lexical_description(
-        program: &TypedTrees,
-        symbol: SymbolHandle,
-    ) -> Result<Option<SourceDescription<'_>>, ()> {
-        macro_rules! header {
-            ($current:expr, $table:ident, $variant:ident) => {
-                consistent_header(
-                    $current,
-                    program
-                        .tables
-                        .$table
-                        .iter()
-                        .map(|(_, declaration)| declaration)
-                        .filter(|declaration| declaration.symbol == symbol),
-                    PartialEq::eq,
-                )
-                .map(|description| description.map(SourceDescription::$variant))
-            };
-        }
-        match program.symbols.get(symbol).kind {
-            SymbolKind::Machine => header!(
-                program.machine_declaration_for_lexical_scope(symbol),
-                machines,
-                Machine
-            ),
-            SymbolKind::Data => header!(
-                program.data_definition_by_symbol(symbol),
-                data_definitions,
-                Data
-            ),
-            SymbolKind::Trait => header!(program.trait_definition_by_symbol(symbol), traits, Trait),
-            SymbolKind::TypeAlias => header!(
-                program
-                    .type_aliases()
-                    .iter()
-                    .find(|alias| alias.symbol == symbol),
-                type_aliases,
-                Alias
-            ),
-            SymbolKind::Const => consistent_header(
-                program.const_declaration_by_symbol(symbol),
-                program
-                    .tables
-                    .const_declarations
-                    .iter()
-                    .map(|(_, declaration)| declaration)
-                    .filter(|declaration| declaration.symbol == symbol),
-                |left, right| {
-                    left.symbol == right.symbol
-                        && left.is_public == right.is_public
-                        && left.declared_type == right.declared_type
-                        && left.initializer_source_span == right.initializer_source_span
-                        && left.authored_initializer == right.authored_initializer
-                },
-            )
-            .map(|description| description.map(SourceDescription::Const)),
-            _ => Ok(None),
-        }
-    }
-
-    fn consistent_header<'program, Declaration: 'program>(
-        current: Option<&'program Declaration>,
-        mut copies: impl Iterator<Item = &'program Declaration>,
-        agrees: impl Fn(&Declaration, &Declaration) -> bool,
-    ) -> Result<Option<&'program Declaration>, ()> {
-        if current.is_some() {
-            return Ok(current);
-        }
-        let Some(description) = copies.next() else {
-            return Ok(None);
-        };
-        if copies.all(|copy| agrees(copy, description)) {
-            Ok(Some(description))
-        } else {
-            Err(())
-        }
-    }
-
-    struct AuthoredTypeOccurrences(TypeOccurrences);
-
-    impl Extend<SymbolHandle> for AuthoredTypeOccurrences {
-        fn extend<Symbols: IntoIterator<Item = SymbolHandle>>(&mut self, _: Symbols) {}
-    }
-
-    impl TypedReferences for AuthoredTypeOccurrences {
-        fn derived_declaration_references(&self) -> bool {
-            false
-        }
-        fn declaration(&mut self, symbol: SymbolHandle) -> bool {
-            self.0.declaration(symbol)
-        }
-        fn enter_lexical_scope(&mut self, owner: SymbolHandle) {
-            self.0.enter_lexical_scope(owner);
-        }
-        fn leave_lexical_scope(&mut self) {
-            self.0.leave_lexical_scope();
-        }
-        fn call_arguments(&mut self, program: &TypedTrees, call: StaticArgumentCall<'_>) -> bool {
-            self.0.call_arguments(program, call)
-        }
-        fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
-            self.0.type_reference(reference)
-        }
-        fn expression(&mut self, expression: ExpressionHandle) -> bool {
-            self.0.expression(expression)
-        }
-        fn mathematical_type(
-            &mut self,
-            reference: crate::source_state::mathematical::MathematicalTypeHandle,
-        ) -> bool {
-            self.0.mathematical_type(reference)
-        }
-    }
-
-    #[cfg(test)]
-    mod authored_type_occurrence_tests {
-        use super::*;
-
-        fn contains(
-            program: &TypedTrees,
-            owner: SymbolHandle,
-            reference: TypeReferenceHandle,
-        ) -> bool {
-            authored_type_occurrences(program, &[owner]).contains(&TypeOccurrence {
-                lexical_owner: owner,
-                reference,
-            })
-        }
-
-        #[test]
-        fn authored_call_actuals_and_cast_targets_exclude_computed_expression_types() {
-            use crate::source_state::expression::{
-                BinaryOperator, StaticMachineArgument, TableBinaryExpression, TableCastExpression,
-            };
-            let mut symbols = crate::source_symbols::SymbolTableBuilder::default();
-            let owner = symbols.insert_root(
-                symbols::SymbolKind::Machine,
-                symbols::SymbolNameRef::Static("owner"),
-            );
-            let mut program = TypedTrees {
-                symbols: symbols.finish(),
-                ..Default::default()
-            };
-            let mut ty = |name: &str| {
-                program
-                    .type_reference_table
-                    .insert(TypeReferenceNode::Named {
-                        symbol: SymbolHandle::invalid(),
-                        name: crate::source_state::name::Identifier::from(name),
-                    })
-            };
-            let authored_call = ty("AuthoredCallArgument");
-            let authored_cast = ty("AuthoredCastTarget");
-            let computed = ty("ComputedTypeOnly");
-            let (call, _) =
-                super::conformance_occurrence_tests::occurrence_call(&mut program, owner);
-            let application = program.expression_table.retain_static_machine_application(
-                SymbolHandle::invalid(),
-                Default::default(),
-                &[StaticMachineArgument {
-                    type_reference: authored_call,
-                    ..Default::default()
-                }],
-            );
-            program
-                .expression_table
-                .static_machine_application_mut(application)
-                .lexical_owner = owner;
-            if let ExpressionNode::Call(call) = program.expression_table.expression_mut(call) {
-                call.machine_arguments = Box::new([]);
-                call.authored_machine_application = application;
-            }
-            let leaf = program
-                .expression_table
-                .insert(ExpressionNode::Boolean(true));
-            let binary =
-                program
-                    .expression_table
-                    .insert(ExpressionNode::Binary(TableBinaryExpression {
-                        policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                        negation: false,
-                        left: leaf,
-                        right: leaf,
-                        operator: BinaryOperator::Add,
-                    }));
-            let cast = program
-                .expression_table
-                .insert(ExpressionNode::Cast(TableCastExpression {
-                    value: leaf,
-                    target_type: authored_cast,
-                    operand_type: Default::default(),
-                    recast_storage_type: Default::default(),
-                    result_type: computed,
-                    target_label: Default::default(),
-                    domain: numerics::arithmetic::ArithmeticDomain::Exact,
-                    semantic_domain: Default::default(),
-                    semantic_domain_arguments: Default::default(),
-                    semantic_domain_symbol: SymbolHandle::invalid(),
-                    semantic_domain_id: semantic_vocabulary::SemanticDomainId::NULL,
-                    form: language_core::cast_form::CastForm::Value,
-                }));
-            let elements = program
-                .expression_table
-                .insert_expression_handles([call, binary, cast]);
-            let expression = program
-                .expression_table
-                .insert(ExpressionNode::ArrayLiteral(elements));
-            let mut machine = crate::source_state::machine::Machine {
-                symbol: owner,
-                ..Default::default()
-            };
-            program.push_machine_owned_data(
-                &mut machine,
-                crate::source_state::machine::OwnedData {
-                    initial_value: expression,
-                    ..Default::default()
-                },
-            );
-            program.push_machine(machine);
-            for projected in [false, true] {
-                if projected {
-                    program.roots.machines = Default::default();
-                }
-                assert!(contains(&program, owner, authored_call));
-                assert!(contains(&program, owner, authored_cast));
-                assert!(!contains(&program, owner, computed));
-                let current = collect_authored_program_type_occurrences(&program);
-                assert_eq!(
-                    current.contains(&TypeOccurrence {
-                        lexical_owner: owner,
-                        reference: authored_call
-                    }),
-                    !projected,
-                );
-                assert_eq!(
-                    current.contains(&TypeOccurrence {
-                        lexical_owner: owner,
-                        reference: authored_cast
-                    }),
-                    !projected,
-                );
-                assert!(
-                    !current
-                        .iter()
-                        .any(|occurrence| occurrence.reference == computed)
-                );
-            }
-        }
-
-        #[test]
-        fn source_occurrences_survive_projection_without_derived_self_attestation() {
-            let mut symbols = crate::source_symbols::SymbolTableBuilder::default();
-            let owner = symbols.insert_root(
-                symbols::SymbolKind::Machine,
-                symbols::SymbolNameRef::Static("source"),
-            );
-            let signature = symbols
-                .insert_children(
-                    owner,
-                    [(
-                        symbols::SymbolKind::Machine,
-                        symbols::SymbolNameRef::Static("callback"),
-                    )],
-                )
-                .handle_at(0);
-            let constant = symbols.insert_root(
-                symbols::SymbolKind::Const,
-                symbols::SymbolNameRef::Static("constant"),
-            );
-            let missing = symbols.insert_root(
-                symbols::SymbolKind::Machine,
-                symbols::SymbolNameRef::Static("missing"),
-            );
-            let mut program = TypedTrees {
-                symbols: symbols.finish(),
-                ..Default::default()
-            };
-            let reference = program.type_reference_table.insert(TypeReferenceNode::Unit);
-            let forged = program
-                .type_reference_table
-                .insert(TypeReferenceNode::Named {
-                    symbol: SymbolHandle::invalid(),
-                    name: crate::source_state::name::Identifier::from("sidecar_only"),
-                });
-            let mut machine = crate::source_state::machine::Machine {
-                symbol: owner,
-                ..Default::default()
-            };
-            program.push_machine_owned_data(
-                &mut machine,
-                crate::source_state::machine::OwnedData {
-                    type_reference: reference,
-                    ..Default::default()
-                },
-            );
-            machine.type_parameters = program.data_type_parameters.insert_many([
-                crate::source_state::data::TypeParameter {
-                    kind: crate::source_state::data::TypeParameterKind::Machine {
-                        contract: crate::source_state::data::MachineParameterContract::Structural(
-                            crate::source_state::signature::StateSignature {
-                                symbol: signature,
-                                return_type: reference,
-                                ..Default::default()
-                            },
-                        ),
-                    },
-                    ..Default::default()
-                },
-            ]);
-            program.push_machine(machine.clone());
-            program.push_const_declaration(crate::source_state::constant::ConstDeclaration {
-                symbol: constant,
-                declared_type: reference,
-                ..Default::default()
-            });
-            program.data_implementation_applications.insert(
-                crate::source_state::DataImplementationApplication {
-                    lexical_owner: owner,
-                    source_application: forged,
-                    ..Default::default()
-                },
-            );
-            assert!(contains(&program, owner, reference));
-            assert!(contains(&program, signature, reference));
-            assert!(contains(&program, constant, reference));
-            let batch = authored_type_occurrences(&program, &[owner, signature, owner]);
-            assert_eq!(batch.len(), 2);
-            assert!(batch.contains(&TypeOccurrence {
-                lexical_owner: owner,
-                reference
-            }));
-            assert!(batch.contains(&TypeOccurrence {
-                lexical_owner: signature,
-                reference
-            }));
-            assert!(!contains(&program, owner, forged));
-            let current = collect_authored_program_type_occurrences(&program);
-            for lexical_owner in [owner, signature, constant] {
-                assert!(current.contains(&TypeOccurrence {
-                    lexical_owner,
-                    reference
-                }));
-            }
-            assert!(
-                !current
-                    .iter()
-                    .any(|occurrence| occurrence.reference == forged)
-            );
-            assert!(!contains(&program, missing, reference));
-            assert!(!contains(
-                &program,
-                owner,
-                TypeReferenceHandle::from_parts(
-                    reference.arena_index(),
-                    reference.generation() + 1
-                ),
-            ));
-
-            program.roots.machines = Default::default();
-            assert!(program.machine_by_symbol(owner).is_none());
-            assert!(
-                collect_authored_program_type_occurrences(&program)
-                    == vec![TypeOccurrence {
-                        lexical_owner: constant,
-                        reference,
-                    }]
-            );
-            assert!(contains(&program, owner, reference));
-            assert!(contains(&program, signature, reference));
-            assert!(!contains(&program, owner, forged));
-            assert!(program.machine_by_symbol(owner).is_none());
-            let duplicate = program.tables.machines.insert(machine);
-            assert!(contains(&program, owner, reference));
-            program
-                .tables
-                .machines
-                .get_mut(duplicate)
-                .lifetime_parameters
-                .push(crate::source_state::name::Identifier::from("conflicting"));
-            assert!(!contains(&program, owner, reference));
-            assert!(!contains(&program, signature, reference));
-            assert!(
-                authored_type_occurrences(&program, &[owner, signature, constant])
-                    == vec![TypeOccurrence {
-                        lexical_owner: constant,
-                        reference
-                    }]
-            );
-            let declaration = program
-                .const_declaration_by_symbol(constant)
-                .unwrap()
-                .clone();
-            program.roots.const_declarations = Default::default();
-            assert!(contains(&program, constant, reference));
-            let mut copy = declaration;
-            copy.materialized_initializer = program
-                .expression_table
-                .insert(ExpressionNode::Boolean(true));
-            let duplicate = program.tables.const_declarations.insert(copy);
-            assert!(contains(&program, constant, reference));
-            program
-                .tables
-                .const_declarations
-                .get_mut(duplicate)
-                .declared_type = forged;
-            assert!(!contains(&program, constant, reference));
-            assert!(!contains(&program, constant, forged));
-        }
-    }
-}
+pub(crate) mod source_occurrences;
 pub use source_occurrences::{
     authored_type_occurrences, collect_authored_program_type_occurrences,
 };
@@ -1373,6 +189,8 @@ pub trait TypedReferences: Extend<SymbolHandle> {
     fn expands_nominal_callback_binders(&self) -> bool {
         true
     }
+    /// Inspect the concrete member operands required by an application occurrence.
+    fn applied_data_members(&mut self, _: &TypedTrees, _: TypeReferenceHandle) {}
     /// Whether to visit this exact source view, before reporting or walking it.
     fn callable_signature_contents(
         &mut self,
@@ -1911,6 +729,228 @@ impl ProgramOperandOwners {
     ) -> impl Iterator<Item = SymbolHandle> + '_ {
         self.expressions.owners(expression)
     }
+
+    /// Re-walk the outgoing edges of `expression` under every owner that
+    /// already reaches it, recording newly attached types and subexpressions.
+    pub fn propagate_expression(&mut self, program: &TypedTrees, expression: ExpressionHandle) {
+        self.propagate_expressions(program, [expression]);
+    }
+
+    /// Re-walk the outgoing edges of each expression in `expressions` under
+    /// every owner that already reaches it, reusing one scratch buffer.
+    pub fn propagate_expressions(
+        &mut self,
+        program: &TypedTrees,
+        expressions: impl IntoIterator<Item = ExpressionHandle>,
+    ) {
+        let mut owners = Vec::new();
+        let mut propagator = OperandOwnerPropagator::new(self);
+        for expression in expressions {
+            if !expression.is_valid() || !program.expression_table.expression_is_valid(expression) {
+                continue;
+            }
+            owners.clear();
+            owners.extend(propagator.owners.expressions.owners(expression));
+            for &owner in &owners {
+                propagator.reset(owner);
+                visit_expression_children(program, &mut propagator, expression);
+            }
+        }
+    }
+
+    /// Re-walk the outgoing edges of `reference` (including any newly retained
+    /// applied data view) under every owner that already reaches it.
+    pub fn propagate_type_reference(
+        &mut self,
+        program: &TypedTrees,
+        reference: TypeReferenceHandle,
+    ) {
+        if !reference.is_valid()
+            || !program
+                .type_reference_table
+                .contains_type_reference(reference)
+        {
+            return;
+        }
+        let owners = self.types.owners(reference).collect::<Vec<_>>();
+        if owners.is_empty() {
+            return;
+        }
+        let mut propagator = OperandOwnerPropagator::new(self);
+        for owner in owners {
+            propagator.reset(owner);
+            visit_type_reference_children(program, &mut propagator, reference, None);
+        }
+    }
+
+    /// Visit a newly attached type reference under `owner`.
+    pub fn propagate_type_under(
+        &mut self,
+        program: &TypedTrees,
+        owner: SymbolHandle,
+        reference: TypeReferenceHandle,
+    ) {
+        if !owner.is_valid() || !reference.is_valid() {
+            return;
+        }
+        let mut propagator = OperandOwnerPropagator::new(self);
+        propagator.reset(owner);
+        visit_type_reference(program, &mut propagator, reference);
+    }
+
+    /// Visit a newly created or updated statement under `owner`.
+    pub fn propagate_statement_under(
+        &mut self,
+        program: &TypedTrees,
+        owner: SymbolHandle,
+        statement: &StatementNode,
+    ) {
+        if !owner.is_valid() {
+            return;
+        }
+        let mut propagator = OperandOwnerPropagator::new(self);
+        propagator.reset(owner);
+        visit_statement(program, &mut propagator, statement);
+    }
+
+    /// Visit an updated proof fact under each declaration that owns it.
+    pub fn propagate_proof_fact_under(
+        &mut self,
+        program: &TypedTrees,
+        owners: impl IntoIterator<Item = SymbolHandle>,
+        fact: &ProofFact,
+    ) {
+        let mut propagator = OperandOwnerPropagator::new(self);
+        for owner in owners {
+            if !owner.is_valid() {
+                continue;
+            }
+            propagator.reset(owner);
+            visit_proof_fact(program, &mut propagator, fact);
+        }
+    }
+
+    /// Propagate applied data views and applied domain applications appended
+    /// since `first_data_definition` and `first_domain_application`.
+    pub fn propagate_new_applications(
+        &mut self,
+        program: &TypedTrees,
+        selection: &DeclarationSelection,
+        first_data_definition: usize,
+        first_domain_application: usize,
+    ) {
+        let mut owners = Vec::new();
+        let mut propagator = OperandOwnerPropagator::new(self);
+        for (_, definition) in program
+            .tables
+            .data_definitions
+            .iter_from(first_data_definition)
+        {
+            let Some(reference) = definition.generic_instance else {
+                continue;
+            };
+            if !reference.is_valid()
+                || !program
+                    .type_reference_table
+                    .contains_type_reference(reference)
+            {
+                continue;
+            }
+            owners.clear();
+            owners.extend(propagator.owners.types.owners(reference));
+            for &owner in &owners {
+                propagator.reset(owner);
+                visit_type_reference_children(program, &mut propagator, reference, None);
+            }
+        }
+        let mut position = first_domain_application;
+        while let Some(application) = program.applied_domain_applications.get(position) {
+            position += 1;
+            if selection.contains(application.declaration) {
+                propagator.reset(application.declaration);
+                visit_applied_domain_application(program, &mut propagator, application);
+            }
+        }
+    }
+}
+
+/*
+    Incremental counterpart to `TypeOccurrences { operand_owners_only: true }`.
+    Both walks share the same `TypedReferences` traversal and applied-data hook,
+    writing directly into one `ProgramOperandOwners` table.
+*/
+struct OperandOwnerPropagator<'owners> {
+    owners: &'owners mut ProgramOperandOwners,
+    owner: SymbolHandle,
+    outer_owners: Vec<SymbolHandle>,
+    seen_mathematical_types: ScopedOccurrences<crate::source_state::mathematical::MathematicalType>,
+}
+
+impl<'owners> OperandOwnerPropagator<'owners> {
+    fn new(owners: &'owners mut ProgramOperandOwners) -> Self {
+        Self {
+            owners,
+            owner: SymbolHandle::invalid(),
+            outer_owners: Vec::new(),
+            seen_mathematical_types: ScopedOccurrences::default(),
+        }
+    }
+
+    fn reset(&mut self, owner: SymbolHandle) {
+        self.owner = owner;
+        self.outer_owners.clear();
+    }
+}
+
+impl Extend<SymbolHandle> for OperandOwnerPropagator<'_> {
+    fn extend<Symbols: IntoIterator<Item = SymbolHandle>>(&mut self, _: Symbols) {}
+}
+
+impl TypedReferences for OperandOwnerPropagator<'_> {
+    fn applied_data_members(&mut self, program: &TypedTrees, reference: TypeReferenceHandle) {
+        visit_applied_data_members(program, self, reference);
+    }
+
+    fn collects_symbols(&self) -> bool {
+        false
+    }
+
+    fn enter_lexical_scope(&mut self, owner: SymbolHandle) {
+        self.outer_owners.push(self.owner);
+        if owner.is_valid() {
+            self.owner = owner;
+        }
+    }
+
+    fn leave_lexical_scope(&mut self) {
+        if let Some(owner) = self.outer_owners.pop() {
+            self.owner = owner;
+        }
+    }
+
+    fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
+        self.owners.types.insert(self.owner, reference)
+    }
+
+    fn expression(&mut self, expression: ExpressionHandle) -> bool {
+        self.owners.expressions.insert(self.owner, expression)
+    }
+
+    fn mathematical_type(&mut self, reference: MathematicalTypeHandle) -> bool {
+        self.seen_mathematical_types.insert(self.owner, reference)
+    }
+}
+
+fn visit_applied_data_members(
+    program: &TypedTrees,
+    retained: &mut impl TypedReferences,
+    reference: TypeReferenceHandle,
+) {
+    if let Some(data) = program.data_application_definition(reference) {
+        for field in program.data_member_fields(program.data_members(data)) {
+            visit_type_reference(program, retained, field.type_reference);
+        }
+    }
 }
 
 /// Each lexical owner that visited an exact arena handle, in first-visit order.
@@ -2029,35 +1069,7 @@ impl<Element> ScopedOccurrences<Element> {
 }
 
 #[cfg(test)]
-mod scoped_occurrence_tests {
-    use super::{ScopedOccurrences, SymbolHandle, TypeReferenceHandle, TypeReferenceNode};
-
-    #[test]
-    fn owners_keep_first_visit_order_refuse_repeats_and_match_the_exact_handle() {
-        let first = SymbolHandle::from_parts(1, 1);
-        let second = SymbolHandle::from_parts(2, 1);
-        let third = SymbolHandle::from_parts(3, 1);
-        let shared = TypeReferenceHandle::from_parts(4, 1);
-        let reused_slot = TypeReferenceHandle::from_parts(4, 2);
-        let other = TypeReferenceHandle::from_parts(9, 1);
-        let mut seen = ScopedOccurrences::<TypeReferenceNode>::default();
-        assert!(seen.insert(second, shared));
-        assert!(seen.insert(first, shared));
-        assert!(seen.insert(third, reused_slot));
-        assert!(seen.insert(first, other));
-        assert!(!seen.insert(second, shared));
-        assert!(!seen.insert(first, other));
-        assert!(seen.insert(third, shared));
-        assert_eq!(
-            seen.owners(shared).collect::<Vec<_>>(),
-            [second, first, third]
-        );
-        assert_eq!(seen.owners(reused_slot).collect::<Vec<_>>(), [third]);
-        assert_eq!(seen.owners(other).collect::<Vec<_>>(), [first]);
-        let unseen = TypeReferenceHandle::from_parts(40, 1);
-        assert_eq!(seen.owners(unseen).count(), 0);
-    }
-}
+mod scoped_occurrence_tests;
 
 pub fn collect_program_operand_owners(program: &TypedTrees) -> ProgramOperandOwners {
     collect_operand_owners(program, TypeOccurrences::default())
@@ -2276,6 +1288,12 @@ impl Extend<SymbolHandle> for TypeOccurrences {
 }
 
 impl TypedReferences for TypeOccurrences {
+    fn applied_data_members(&mut self, program: &TypedTrees, reference: TypeReferenceHandle) {
+        if self.operand_owners_only {
+            visit_applied_data_members(program, self, reference);
+        }
+    }
+
     // Occurrences and owners are types, expressions and applications;
     // `extend` drops every symbol.
     fn collects_symbols(&self) -> bool {
@@ -3626,19 +2644,7 @@ fn visit_declarations_with_sidecars(
         if !retained.inferred_type_references() || !retained.declaration(application.declaration) {
             continue;
         }
-        for argument in &application.arguments {
-            visit_type_reference(program, retained, *argument);
-        }
-        let Some(Ok(theory)) = &application.theory else {
-            continue;
-        };
-        visit_type_reference(program, retained, theory.target_type);
-        visit_proof_facts(program, retained, theory.facts);
-        visit_domain_establishment_routes(retained, &theory.establishment_routes);
-        retained.extend(theory.content_projections.iter().copied());
-        if let Some(selection) = &theory.cleanup_selection {
-            visit_cleanup_selection(program, retained, selection);
-        }
+        visit_applied_domain_application(program, retained, application);
     }
 
     for application in &program.applied_data_cleanup_selections {
@@ -3658,6 +2664,26 @@ fn visit_declarations_with_sidecars(
                 visit_type_reference(program, retained, field.type_reference);
             }
         }
+    }
+}
+
+fn visit_applied_domain_application(
+    program: &TypedTrees,
+    retained: &mut impl TypedReferences,
+    application: &crate::source_state::domain::AppliedDomainApplication,
+) {
+    for argument in &application.arguments {
+        visit_type_reference(program, retained, *argument);
+    }
+    let Some(Ok(theory)) = &application.theory else {
+        return;
+    };
+    visit_type_reference(program, retained, theory.target_type);
+    visit_proof_facts(program, retained, theory.facts);
+    visit_domain_establishment_routes(retained, &theory.establishment_routes);
+    retained.extend(theory.content_projections.iter().copied());
+    if let Some(selection) = &theory.cleanup_selection {
+        visit_cleanup_selection(program, retained, selection);
     }
 }
 
@@ -4030,6 +3056,20 @@ fn visit_type_reference_with_described_head<R: TypedReferences>(
     type_reference: TypeReferenceHandle,
     described: Option<SymbolHandle>,
 ) {
+    if !type_reference.is_valid()
+        || (described.is_none() && !retained.type_reference(type_reference))
+    {
+        return;
+    }
+    visit_type_reference_children(program, retained, type_reference, described);
+}
+
+fn visit_type_reference_children<R: TypedReferences>(
+    program: &TypedTrees,
+    retained: &mut R,
+    type_reference: TypeReferenceHandle,
+    described: Option<SymbolHandle>,
+) {
     let name = |retained: &mut R, symbol| {
         if described == Some(symbol) {
             retained.declaration_description_dependency(symbol);
@@ -4037,11 +3077,7 @@ fn visit_type_reference_with_described_head<R: TypedReferences>(
             visit_type_name(program, retained, type_reference, symbol);
         }
     };
-    if !type_reference.is_valid()
-        || (described.is_none() && !retained.type_reference(type_reference))
-    {
-        return;
-    }
+    retained.applied_data_members(program, type_reference);
     let extent_argument = program
         .type_reference_table
         .array_extent_argument(type_reference);
@@ -4180,6 +3216,14 @@ pub fn visit_expression(
     if !expression.is_valid() || !retained.expression(expression) {
         return;
     }
+    visit_expression_children(program, retained, expression);
+}
+
+fn visit_expression_children(
+    program: &TypedTrees,
+    retained: &mut impl TypedReferences,
+    expression: ExpressionHandle,
+) {
     if retained.derived_declaration_references() {
         visit_type_reference(
             program,
@@ -5064,9 +4108,14 @@ fn visit_mathematical_type(
             visit_type_reference(program, retained, *reference)
         }
         MathematicalType::Arrow {
-            domain, codomain, ..
+            binder,
+            domain,
+            codomain,
         } => {
             visit_mathematical_type(program, retained, *domain);
+            if let Some(symbol) = binder {
+                visit_symbol(retained, *symbol);
+            }
             visit_mathematical_type(program, retained, *codomain);
         }
         MathematicalType::Application { callee, arguments } => {
@@ -5153,1093 +4202,19 @@ impl<Include: FnMut(SymbolHandle) -> bool> TypedReferences for ConstantUses<Incl
 }
 
 #[cfg(test)]
-mod conformance_occurrence_tests {
-    use super::*;
-    use crate::source_state::static_applications::StaticConformanceSelection;
-    #[derive(Default)]
-    struct Sink(Vec<SymbolHandle>);
-    impl Extend<SymbolHandle> for Sink {
-        fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, iter: T) {
-            self.0.extend(iter);
-        }
-    }
-    impl TypedReferences for Sink {}
-
-    pub(crate) fn occurrence_call(
-        program: &mut TypedTrees,
-        owner: SymbolHandle,
-    ) -> (ExpressionHandle, StaticMachineApplicationHandle) {
-        let application = program.expression_table.retain_static_machine_application(
-            Default::default(),
-            Default::default(),
-            &[],
-        );
-        let source = program
-            .expression_table
-            .static_machine_application_mut(application);
-        source.lexical_owner = owner;
-        source.conformance_selection = Some(Box::new(StaticConformanceSelection::default()));
-        let expression =
-            program
-                .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
-                    runtime_call: None,
-                    authored_call_selection: None,
-                    authored_call_binding: None,
-                    authored_machine_application: application,
-                    requirement_application: Default::default(),
-                    exact_coercion_target: Default::default(),
-                    receiver: Default::default(),
-                    target_symbol: Default::default(),
-                    static_machine_parameter: Default::default(),
-                    target: Default::default(),
-                    static_requirement_dispatch: None,
-                    machine_arguments: Box::new([]),
-                    quotient_operation: None,
-                    private_layout_operation: None,
-                    installed_interrupt_operation: None,
-                    layout_query: None,
-                    native_code_layout: None,
-                    build_selection: Default::default(),
-                    arguments: Default::default(),
-                    evidence_arguments: Box::new([]),
-                    operational_acknowledgement: Default::default(),
-                }));
-        (expression, application)
-    }
-
-    #[test]
-    fn product_inputs_follow_supplying_owners_in_arena_order() {
-        use crate::declaration_selection::{
-            BuildOperation, ProductDeclarationOperand, ProductDeclarationRequest,
-            ProductOperandRole,
-        };
-        use crate::source_state::expression::BuildSelectionCall;
-        use crate::source_state::product_operand::ProductOperandApplication;
-        use symbols::{SymbolKind, SymbolNameRef};
-
-        let mut symbols = crate::source_symbols::SymbolTableBuilder::default();
-        let first = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("first"));
-        let second = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("second"));
-        let markers = ["retained", "from_first", "from_second", "wrong_role"]
-            .map(|name| symbols.insert_root(SymbolKind::Data, SymbolNameRef::Static(name)));
-        let mut program = TypedTrees {
-            symbols: symbols.finish(),
-            ..Default::default()
-        };
-        let instance =
-            program
-                .symbols
-                .insert_generated_root_from(first, SymbolKind::Machine, "instance");
-        let operand = ProductDeclarationOperand {
-            path: "subject".into(),
-            ..Default::default()
-        };
-        let request = ProductDeclarationRequest {
-            source_span: Default::default(),
-            operation: BuildOperation::ServiceAudit,
-            operands: Box::new([operand.clone()]),
-        };
-        let selection = program
-            .expression_table
-            .insert_build_selection_call(BuildSelectionCall {
-                request: BuildSelectionRequest::Declaration(std::sync::Arc::new(request)),
-                operation: language_core::build_protocol::SelectionProtocolOperation::Prepare,
-            });
-        let expression =
-            program
-                .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
-                    build_selection: selection,
-                    ..Default::default()
-                }));
-        let statements = program
-            .statement_table
-            .insert_statements([StatementNode::Expression(expression)]);
-        let states =
-            program
-                .tables
-                .machine_states
-                .insert_many([crate::source_state::state::State {
-                    statement_nodes: statements,
-                    ..Default::default()
-                }]);
-        program.push_machine(Machine {
-            symbol: first,
-            states,
-            ..Default::default()
-        });
-        program.push_machine(Machine {
-            symbol: second,
-            ..Default::default()
-        });
-
-        // The first row survives solely through retention. The two live rows
-        // share the first machine's authored request but have different suppliers.
-        for (ordinal, supplier, author, role) in [
-            (0, first, second, ProductOperandRole::Provider),
-            (2, second, instance, ProductOperandRole::BoundarySubject),
-            (1, first, instance, ProductOperandRole::BoundarySubject),
-            (3, second, instance, ProductOperandRole::Provider),
-        ] {
-            let supplying_application = program.expression_table.retain_static_machine_application(
-                Default::default(),
-                Default::default(),
-                &[],
-            );
-            program
-                .expression_table
-                .static_machine_application_mut(supplying_application)
-                .lexical_owner = supplier;
-            let handle = program
-                .product_operand_applications
-                .insert(ProductOperandApplication {
-                    owner: author,
-                    role: Some(role),
-                    operand: operand.clone(),
-                    declaration: markers[ordinal],
-                    supplying_application,
-                    ..Default::default()
-                });
-            if ordinal == 0 {
-                program.retain_dependency_product_application(handle);
-            }
-        }
-        struct Visits {
-            owner: SymbolHandle,
-            markers: [SymbolHandle; 4],
-            rows: Vec<(SymbolHandle, SymbolHandle)>,
-        }
-        impl Extend<SymbolHandle> for Visits {
-            fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, _: T) {}
-        }
-        impl TypedReferences for Visits {
-            fn declaration(&mut self, owner: SymbolHandle) -> bool {
-                self.owner = owner;
-                true
-            }
-            fn declaration_description_dependency(&mut self, symbol: SymbolHandle) {
-                if self.markers.contains(&symbol) {
-                    self.rows.push((self.owner, symbol));
-                }
-            }
-        }
-        let mut visits = Visits {
-            owner: SymbolHandle::invalid(),
-            markers,
-            rows: Vec::new(),
-        };
-        visit_program(&program, &mut visits);
-        assert_eq!(
-            visits.rows,
-            [
-                (first, markers[0]),
-                (first, markers[1]),
-                (second, markers[2])
-            ]
-        );
-    }
-
-    #[test]
-    fn repeated_source_context_preparation_keeps_retained_body_rows_shared() {
-        let mut symbols = crate::source_symbols::SymbolTableBuilder::default();
-        let owner = symbols.insert_root(
-            symbols::SymbolKind::Machine,
-            symbols::SymbolNameRef::Static("owner"),
-        );
-        let mut program = TypedTrees {
-            symbols: symbols.finish(),
-            ..Default::default()
-        };
-        let (expression, application) = occurrence_call(&mut program, owner);
-        let statements = program.statement_table.insert_statements([
-            StatementNode::Call(crate::source_state::statement::TableCall {
-                authored_machine_application: application,
-                ..Default::default()
-            }),
-            StatementNode::Expression(expression),
-        ]);
-        let states =
-            program
-                .tables
-                .machine_states
-                .insert_many([crate::source_state::state::State {
-                    statement_nodes: statements,
-                    ..Default::default()
-                }]);
-        program.push_machine(Machine {
-            symbol: owner,
-            states,
-            ..Default::default()
-        });
-        program.retain_static_argument_contexts().unwrap();
-        let retained = program.clone();
-        program.retain_static_argument_contexts().unwrap();
-        assert_eq!(program, retained);
-        assert!(std::ptr::eq(
-            program.expression_table.expression(expression),
-            retained.expression_table.expression(expression)
-        ));
-        assert!(std::ptr::eq(
-            program.statement_table.statement(statements.start()),
-            retained.statement_table.statement(statements.start())
-        ));
-        assert!(std::ptr::eq(
-            program
-                .expression_table
-                .static_machine_application(application),
-            retained
-                .expression_table
-                .static_machine_application(application)
-        ));
-    }
-
-    #[test]
-    fn named_type_operands_retain_their_application_and_original_scope() {
-        let mut symbols = crate::source_symbols::SymbolTableBuilder::default();
-        let root = symbols.insert_root(
-            symbols::SymbolKind::Root,
-            symbols::SymbolNameRef::Static("root"),
-        );
-        let children = symbols.insert_children(
-            root,
-            [
-                (
-                    symbols::SymbolKind::Machine,
-                    symbols::SymbolNameRef::Static("owner"),
-                ),
-                (
-                    symbols::SymbolKind::Data,
-                    symbols::SymbolNameRef::Static("Ticket"),
-                ),
-                (
-                    symbols::SymbolKind::Local,
-                    symbols::SymbolNameRef::Static("value"),
-                ),
-            ],
-        );
-        let owner = children.handle_at(0);
-        let ticket = children.handle_at(1);
-        let value = children.handle_at(2);
-        let mut program = TypedTrees {
-            symbols: symbols.finish(),
-            ..Default::default()
-        };
-        let (expression, _) = occurrence_call(&mut program, owner);
-        let arguments = [ticket, value].map(|symbol| StaticMachineArgument {
-            symbol,
-            path: Box::new([crate::source_state::name::Identifier::generated(
-                program.symbols.name(symbol),
-            )]),
-            ..Default::default()
-        });
-        let ExpressionNode::Call(call) = program.expression_table.expression_mut(expression) else {
-            unreachable!();
-        };
-        call.machine_arguments = Box::new(arguments.clone());
-        // The original occurrence has not been prepared; retain exactly its
-        // authored tuple before asking the shared source-context owner.
-        let application = program.expression_table.retain_static_machine_application(
-            Default::default(),
-            Default::default(),
-            &arguments,
-        );
-        let ExpressionNode::Call(call) = program.expression_table.expression_mut(expression) else {
-            unreachable!();
-        };
-        call.authored_machine_application = application;
-        program
-            .retain_call_static_argument_context(expression, owner)
-            .unwrap();
-        let call = program.expression_table.call_node(expression).unwrap();
-        let retained = StaticArgumentCall::Expression(expression, call);
-        let [selected, local] = retained.arguments(&program) else {
-            unreachable!();
-        };
-        assert!(
-            program
-                .type_reference_table
-                .contains_type_reference(selected.type_reference)
-        );
-        assert_eq!(
-            program.type_reference_symbol(selected.type_reference),
-            ticket
-        );
-        assert_eq!(
-            program
-                .type_reference_table
-                .operand_lifetime_owner(selected.type_reference),
-            owner
-        );
-        assert!(
-            !local.type_reference.is_valid(),
-            "a runtime value is not a type operand"
-        );
-        assert_eq!(
-            call.machine_arguments.as_ref(),
-            retained.arguments(&program)
-        );
-        let prepared = program.clone();
-        program
-            .retain_call_static_argument_context(expression, owner)
-            .unwrap();
-        assert_eq!(
-            program, prepared,
-            "revisiting the same call must reuse its prepared operands"
-        );
-    }
-
-    #[test]
-    fn conformance_census_excludes_removed_same_owner_expression() {
-        let mut program = TypedTrees::default();
-        let owner = SymbolHandle::from_parts(1, 1);
-        let (removed, application) = occurrence_call(&mut program, owner);
-        let mut machine = Machine {
-            symbol: owner,
-            ..Default::default()
-        };
-        program.push_machine_owned_data(
-            &mut machine,
-            crate::source_state::machine::OwnedData {
-                initial_value: removed,
-                ..Default::default()
-            },
-        );
-        machine.owned_data = Default::default();
-        program.push_machine(machine);
-        assert!(
-            program
-                .expression_table
-                .iter_expressions()
-                .any(|(h, _)| h == removed)
-        );
-        assert!(
-            !program
-                .live_conformance_occurrence_applications()
-                .contains(&application)
-        );
-    }
-
-    #[test]
-    fn conformance_census_keeps_uncalled_retained_body() {
-        let mut program = TypedTrees::default();
-        let owner = SymbolHandle::from_parts(1, 1);
-        let (expression, application) = occurrence_call(&mut program, owner);
-        let mut machine = Machine {
-            symbol: owner,
-            ..Default::default()
-        };
-        program.push_machine_owned_data(
-            &mut machine,
-            crate::source_state::machine::OwnedData {
-                initial_value: expression,
-                ..Default::default()
-            },
-        );
-        program.push_machine(machine);
-        assert_eq!(
-            program.live_conformance_occurrence_applications(),
-            vec![application]
-        );
-    }
-
-    #[test]
-    fn conformance_census_keeps_non_machine_declaration_expression() {
-        let mut program = TypedTrees::default();
-        let owner = SymbolHandle::from_parts(1, 1);
-        let (expression, application) = occurrence_call(&mut program, owner);
-        program.push_const_declaration(crate::source_state::constant::ConstDeclaration {
-            symbol: owner,
-            authored_initializer: expression,
-            ..Default::default()
-        });
-        assert_eq!(
-            program.live_conformance_occurrence_applications(),
-            vec![application]
-        );
-    }
-
-    #[test]
-    fn cyclic_derived_occurrence_views_do_not_recurse_or_admit() {
-        let mut program = TypedTrees::default();
-        let a = program.expression_table.retain_static_machine_application(
-            SymbolHandle::invalid(),
-            Default::default(),
-            &[],
-        );
-        let b = program.expression_table.retain_static_machine_application(
-            SymbolHandle::invalid(),
-            Default::default(),
-            &[],
-        );
-        for (handle, next) in [(a, b), (b, a)] {
-            program
-                .expression_table
-                .static_machine_application_mut(handle)
-                .conformance_selection = Some(Box::new(StaticConformanceSelection {
-                operand_ordinal: 0,
-                application: Some(Box::new(
-                    crate::source_state::ClosedConformanceApplication {
-                        callable_application: next,
-                        ..Default::default()
-                    },
-                )),
-            }));
-        }
-        let mut sink = Sink::default();
-        visit_static_machine_bindings(&program, &mut sink, a);
-        assert!(sink.0.is_empty());
-        assert_eq!(
-            program
-                .expression_table
-                .static_machine_applications()
-                .count(),
-            2
-        );
-    }
-}
+mod conformance_occurrence_tests;
 
 #[cfg(test)]
-mod declaration_description_tests {
-    use super::*;
-    use crate::source_state::expression::StaticSymbolApplication;
-    use crate::source_state::name::Identifier;
-    use crate::source_state::types::TypeReferenceNode;
-    use crate::source_symbols::SymbolTableBuilder;
-    use symbols::{SymbolKind, SymbolNameRef};
-
-    #[derive(Default)]
-    struct ReferenceEvents {
-        declarations: Vec<SymbolHandle>,
-        descriptions: Vec<SymbolHandle>,
-        types: Vec<TypeReferenceHandle>,
-    }
-
-    impl Extend<SymbolHandle> for ReferenceEvents {
-        fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
-            self.declarations.extend(symbols);
-        }
-    }
-
-    impl TypedReferences for ReferenceEvents {
-        fn declaration_description_dependency(&mut self, symbol: SymbolHandle) {
-            self.descriptions.push(symbol);
-        }
-
-        fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
-            self.types.push(reference);
-            true
-        }
-    }
-
-    #[test]
-    fn checked_integer_type_arguments_keep_origins_without_inventing_declarations() {
-        let mut symbols = SymbolTableBuilder::default();
-        let origin = symbols.insert_root(SymbolKind::Const, SymbolNameRef::Static("LIMIT"));
-        let mut program = TypedTrees {
-            symbols: symbols.finish(),
-            ..Default::default()
-        };
-        for spelling in ["0", "-7", "0xff"] {
-            let reference = program
-                .type_reference_table
-                .insert(TypeReferenceNode::Named {
-                    symbol: SymbolHandle::invalid(),
-                    name: Identifier::generated(spelling),
-                });
-            program
-                .type_reference_table
-                .attach_constant_origins(
-                    reference,
-                    [crate::source_state::types::TypeConstantOrigin {
-                        declaration: origin,
-                        reference: Default::default(),
-                    }],
-                )
-                .unwrap();
-            let mut events = ReferenceEvents::default();
-            visit_type_reference(&program, &mut events, reference);
-            assert_eq!(events.declarations, [origin], "{spelling}");
-            assert_eq!(events.types, [reference]);
-        }
-        let malformed = SymbolHandle::from_parts(0, 1);
-        let stale = SymbolHandle::from_parts(origin.arena_index(), origin.generation() + 1);
-        for (symbol, spelling) in [
-            (SymbolHandle::invalid(), "MissingType"),
-            (malformed, "7"),
-            (stale, "7"),
-            (origin, "7"),
-        ] {
-            let reference = program
-                .type_reference_table
-                .insert(TypeReferenceNode::Named {
-                    symbol,
-                    name: Identifier::generated(spelling),
-                });
-            let mut events = ReferenceEvents::default();
-            visit_type_reference(&program, &mut events, reference);
-            assert_eq!(events.declarations, [symbol]);
-        }
-    }
-
-    #[test]
-    fn a_file_alias_selects_a_declaration_and_keeps_each_required_member() {
-        let head = SymbolHandle::from_parts(1, 1);
-        let member = SymbolHandle::from_parts(2, 1);
-        let absent = SymbolHandle::invalid();
-        let observe = |slots: [SymbolHandle; 3]| {
-            let mut program = TypedTrees::default();
-            let mut names = Default::default();
-            let mut symbols = Default::default();
-            for (name, symbol) in ["|provider|", "Reading", "total"].into_iter().zip(slots) {
-                program
-                    .expression_table
-                    .push_name_path_member(&mut names, Identifier::generated(name));
-                program
-                    .expression_table
-                    .push_name_path_member_symbol(&mut symbols, symbol);
-            }
-            let path = TableNamePath::new(names, symbols, head, member);
-            let mut events = ReferenceEvents::default();
-            visit_name_path(&program, &mut events, &path);
-            events.declarations
-        };
-        assert_eq!(
-            observe([absent, head, member]),
-            [head, member, head, member]
-        );
-        assert!(observe([absent, head, absent]).contains(&absent));
-        assert!(observe([absent, absent, member]).contains(&absent));
-        let stale = SymbolHandle::from_parts(1, 2);
-        assert!(observe([stale, head, member]).contains(&stale));
-    }
-
-    #[test]
-    fn reserved_results_retain_the_owner_without_inventing_a_name_binding() {
-        let mut symbols = SymbolTableBuilder::default();
-        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
-        let declarations = symbols.insert_children(
-            root,
-            [
-                (SymbolKind::State, SymbolNameRef::Static("contract")),
-                (SymbolKind::Local, SymbolNameRef::Static("result")),
-                (SymbolKind::Field, SymbolNameRef::Static("field")),
-            ],
-        );
-        let owner = declarations.handle_at(0);
-        let local = declarations.handle_at(1);
-        let field = declarations.handle_at(2);
-        let symbols = symbols.finish();
-        let collect = |result_owner, head_symbol, symbol, member_symbols: &[SymbolHandle]| {
-            let mut program = TypedTrees {
-                symbols: symbols.clone(),
-                ..Default::default()
-            };
-            let mut members = Default::default();
-            program
-                .expression_table
-                .push_name_path_member(&mut members, Identifier::generated("result"));
-            let mut member_span = Default::default();
-            for (index, member) in member_symbols.iter().enumerate() {
-                if index != 0 {
-                    program
-                        .expression_table
-                        .push_name_path_member(&mut members, Identifier::generated("field"));
-                }
-                program
-                    .expression_table
-                    .push_name_path_member_symbol(&mut member_span, *member);
-            }
-            let expression = program
-                .expression_table
-                .insert(ExpressionNode::Name(TableNamePath {
-                    reserved_result_of: result_owner,
-                    ..TableNamePath::new(members, member_span, head_symbol, symbol)
-                }));
-            let copy = program.expression_table.insert_copy(expression);
-            let mut retained = ReferenceCollector::default();
-            visit_expression(&program, &mut retained, copy);
-            finish_references(retained).symbols
-        };
-        let absent = SymbolHandle::invalid();
-        let reserved = collect(owner, absent, absent, &[absent]);
-        assert!(reserved.contains(&owner));
-        assert!(!reserved.contains(&absent));
-        let mut authored = TypedTrees {
-            symbols: symbols.clone(),
-            ..Default::default()
-        };
-        let expression = authored.expression_table.insert_name_path(
-            &crate::source_state::expression::NamePath::unresolved(vec![Identifier::generated(
-                "result",
-            )])
-            .denoting_reserved_result_of(owner),
-        );
-        let copy = authored.expression_table.insert_copy(expression);
-        let mut retained = ReferenceCollector::default();
-        visit_expression(&authored, &mut retained, copy);
-        assert_eq!(finish_references(retained).symbols, reserved);
-        let plain = collect(absent, local, local, &[local]);
-        assert!(plain.contains(&local));
-        assert!(!plain.contains(&owner));
-        assert!(collect(absent, absent, local, &[local]).contains(&absent));
-        assert!(collect(absent, local, absent, &[local]).contains(&absent));
-        assert!(collect(absent, local, local, &[absent]).contains(&absent));
-        let stale = SymbolHandle::from_parts(owner.arena_index(), owner.generation() + 1);
-        assert!(!symbols.symbols().nodes().is_valid(stale));
-        assert!(collect(stale, absent, absent, &[absent]).contains(&stale));
-        let malformed = SymbolHandle::from_parts(0, 1);
-        assert_ne!(malformed, absent);
-        assert!(collect(malformed, absent, absent, &[absent]).contains(&malformed));
-        for present in [local, stale, malformed] {
-            assert!(collect(owner, present, absent, &[absent]).contains(&present));
-            assert!(collect(owner, absent, present, &[absent]).contains(&present));
-            assert!(collect(owner, absent, absent, &[present]).contains(&present));
-        }
-        assert!(collect(owner, absent, absent, &[absent, field]).contains(&field));
-        assert!(collect(owner, absent, absent, &[absent, absent]).contains(&absent));
-    }
-
-    #[test]
-    fn named_transitions_keep_required_and_present_receiver_coordinates() {
-        use crate::source_state::statement::{
-            TableNamePath, TableTransition, TransitionTargetNode,
-        };
-
-        let mut symbols = SymbolTableBuilder::default();
-        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
-        let declarations = symbols.insert_children(
-            root,
-            [
-                (SymbolKind::Machine, SymbolNameRef::Static("invoke")),
-                (SymbolKind::Data, SymbolNameRef::Static("Service")),
-                (SymbolKind::Parameter, SymbolNameRef::Static("receiver")),
-            ],
-        );
-        let callee = declarations.handle_at(0);
-        let head = declarations.handle_at(1);
-        let receiver = declarations.handle_at(2);
-        let symbols = symbols.finish();
-        let stale = SymbolHandle::from_parts(receiver.arena_index(), receiver.generation() + 1);
-        assert!(stale.is_valid());
-        assert!(!symbols.symbols().nodes().is_valid(stale));
-        let collect = |callee, head, receiver| {
-            let mut program = TypedTrees {
-                symbols: symbols.clone(),
-                ..Default::default()
-            };
-            let target =
-                program
-                    .statement_table
-                    .insert_transition_target(TransitionTargetNode::Named {
-                        path: TableNamePath {
-                            symbol: callee,
-                            head_symbol: head,
-                            receiver_symbol: receiver,
-                            ..Default::default()
-                        },
-                        static_machine_parameter: Default::default(),
-                        arguments: Default::default(),
-                        evidence_arguments: Box::default(),
-                        source_span: Default::default(),
-                        authored_call_selection: None,
-                        operational_acknowledgement: Default::default(),
-                    });
-            let mut retained = ReferenceCollector::default();
-            visit_statement(
-                &program,
-                &mut retained,
-                &StatementNode::Transition(TableTransition {
-                    target,
-                    ..Default::default()
-                }),
-            );
-            finish_references(retained).symbols
-        };
-        let absent = SymbolHandle::invalid();
-        let without_receiver = collect(callee, head, absent);
-        assert!(without_receiver.contains(&callee) && without_receiver.contains(&head));
-        assert!(!without_receiver.contains(&absent));
-        assert!(collect(callee, head, receiver).contains(&receiver));
-        assert!(collect(callee, head, stale).contains(&stale));
-        let malformed = SymbolHandle::from_parts(0, 1);
-        assert_ne!(malformed, absent);
-        assert!(collect(callee, head, malformed).contains(&malformed));
-        assert!(collect(absent, head, absent).contains(&absent));
-        assert!(collect(callee, absent, absent).contains(&absent));
-    }
-
-    #[test]
-    fn applied_description_retains_real_dependencies_without_executable_or_invalid_roots() {
-        let mut symbols = SymbolTableBuilder::default();
-        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
-        let children = symbols.insert_children(
-            root,
-            [
-                (SymbolKind::Machine, SymbolNameRef::Static("select")),
-                (SymbolKind::Data, SymbolNameRef::Static("Word")),
-            ],
-        );
-        let declaration = children.handle_at(0);
-        let word = children.handle_at(1);
-        let mut program = TypedTrees {
-            symbols: symbols.finish(),
-            ..Default::default()
-        };
-        let word_type = program
-            .type_reference_table
-            .insert(TypeReferenceNode::Named {
-                symbol: word,
-                name: Identifier::generated("Word"),
-            });
-        let selection = program
-            .expression_table
-            .insert_static_member(StaticMachineArgument {
-                symbol: declaration,
-                application: Some(Box::new(StaticSymbolApplication {
-                    member: Default::default(),
-                    lifetime_arguments: Box::default(),
-                    arguments: Box::new([
-                        StaticMachineArgument {
-                            const_literal: Some(numeric_literals::IntegerLiteral::from_value(7)),
-                            ..Default::default()
-                        },
-                        StaticMachineArgument {
-                            type_reference: word_type,
-                            ..Default::default()
-                        },
-                    ]),
-                })),
-                ..Default::default()
-            });
-        let expression = program
-            .expression_table
-            .insert(ExpressionNode::Name(TableNamePath {
-                static_application: selection,
-                ..TableNamePath::new(
-                    Default::default(),
-                    Default::default(),
-                    declaration,
-                    declaration,
-                )
-            }));
-        let mut events = ReferenceEvents::default();
-        visit_expression(&program, &mut events, expression);
-        assert_eq!(events.descriptions, [declaration]);
-        assert!(events.declarations.contains(&word));
-        assert!(!events.declarations.contains(&SymbolHandle::invalid()));
-        assert!(events.types.contains(&word_type));
-        let malformed = SymbolHandle::from_parts(0, 1);
-        let mut malformed_events = ReferenceEvents::default();
-        visit_described_argument(
-            &program,
-            &mut malformed_events,
-            &StaticMachineArgument {
-                symbol: malformed,
-                type_reference: word_type,
-                ..Default::default()
-            },
-        );
-        assert_eq!(malformed_events.descriptions, [malformed]);
-        assert_eq!(malformed_events.declarations, [word]);
-
-        let mut collector = ReferenceCollector::default();
-        visit_expression(&program, &mut collector, expression);
-        let references = finish_references(collector);
-        assert!(references.descriptor_symbols.contains(&declaration));
-        assert!(references.symbols.contains(&word));
-        assert!(references.type_references.contains(&word_type));
-        assert!(
-            references.callable_uses.is_empty(),
-            "describing a declaration does not invoke it"
-        );
-        assert!(
-            !references
-                .descriptor_symbols
-                .contains(&SymbolHandle::invalid())
-        );
-        assert!(!references.symbols.contains(&SymbolHandle::invalid()));
-    }
-}
+mod declaration_description_tests;
 
 #[cfg(test)]
-mod designated_type_argument_tests {
-    use super::*;
-
-    #[test]
-    fn designated_types_keep_their_owner_and_nested_evaluation_reference() {
-        let mut program = TypedTrees::default();
-        let owner = SymbolHandle::from_parts(11, 1);
-        let other = SymbolHandle::from_parts(12, 1);
-        let computed = program
-            .type_reference_table
-            .insert(TypeReferenceNode::ConstExpression(Default::default()));
-        let borrowed = program
-            .type_reference_table
-            .insert(TypeReferenceNode::Reference {
-                referee: computed,
-                access: language_core::ReferenceAccess::Shared,
-                lifetime: None,
-            });
-        program.retain_designated_static_type_argument(owner, borrowed, Default::default());
-        let selected = DeclarationSelection::from_symbols([owner]);
-        let references = collect_selected_program_references(&program, &selected);
-        assert!(references.type_references.contains(&borrowed));
-        assert!(references.type_references.contains(&computed));
-        let occurrences = collect_selected_program_type_occurrences(&program, &selected);
-        assert!(occurrences.contains(&TypeOccurrence {
-            lexical_owner: owner,
-            reference: computed
-        }));
-        let excluded = DeclarationSelection::from_symbols([other]);
-        assert!(
-            collect_selected_program_references(&program, &excluded)
-                .type_references
-                .is_empty()
-        );
-        assert!(collect_selected_program_type_occurrences(&program, &excluded).is_empty());
-    }
-}
+mod designated_type_argument_tests;
 
 #[cfg(test)]
-mod cast_dependency_tests {
-    use super::*;
-
-    #[derive(Default)]
-    struct Symbols(Vec<SymbolHandle>);
-    impl Extend<SymbolHandle> for Symbols {
-        fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
-            self.0.extend(symbols);
-        }
-    }
-    impl TypedReferences for Symbols {
-        fn type_reference(&mut self, _: TypeReferenceHandle) -> bool {
-            // This control isolates the cast's nominal entry. The carrier
-            // has its separate, unchanged type-dependency traversal.
-            false
-        }
-    }
-
-    #[test]
-    fn absent_cast_domains_are_not_dependencies_but_malformed_nominal_inputs_remain_owed() {
-        use crate::source_state::expression::TableCastExpression;
-        let mut builder = crate::source_symbols::SymbolTableBuilder::default();
-        let root = builder.insert_root(
-            symbols::SymbolKind::Root,
-            symbols::SymbolNameRef::Static("root"),
-        );
-        let roots = builder.insert_children(
-            root,
-            crate::source_symbols::builtin_type_symbols()
-                .into_iter()
-                .chain([(
-                    symbols::SymbolKind::Domain,
-                    symbols::SymbolNameRef::Static("Tagged"),
-                )]),
-        );
-        let scalar = roots.handle_at(symbols::BuiltinTypeAtom::U64.ordinal() as u32);
-        let nominal = roots.handle_at(symbols::BuiltinTypeAtom::ALL.len() as u32);
-        let mut program = TypedTrees {
-            symbols: builder.finish(),
-            ..Default::default()
-        };
-        let value = program.expression_table.insert(ExpressionNode::Integer(
-            numeric_literals::IntegerLiteral::from_value(1),
-        ));
-        let carrier = program
-            .type_reference_table
-            .insert(TypeReferenceNode::Named {
-                symbol: scalar,
-                name: crate::source_state::name::Identifier::generated("u64"),
-            });
-        let mut cast = TableCastExpression {
-            value,
-            target_type: carrier,
-            operand_type: Default::default(),
-            recast_storage_type: Default::default(),
-            result_type: carrier,
-            target_label: Default::default(),
-            domain: numerics::arithmetic::ArithmeticDomain::Wrapping,
-            semantic_domain: Default::default(),
-            semantic_domain_arguments: Default::default(),
-            semantic_domain_symbol: SymbolHandle::invalid(),
-            semantic_domain_id: semantic_vocabulary::SemanticDomainId::NULL,
-            form: language_core::cast_form::CastForm::Value,
-        };
-        let expression = program.expression_table.insert(ExpressionNode::Cast(cast));
-        let observed = |program: &TypedTrees| {
-            let mut symbols = Symbols::default();
-            visit_expression(program, &mut symbols, expression);
-            symbols.0
-        };
-        assert!(observed(&program).is_empty());
-        cast.domain = numerics::arithmetic::ArithmeticDomain::Exact;
-        *program.expression_table.expression_mut(expression) = ExpressionNode::Cast(cast);
-        assert!(observed(&program).is_empty());
-        for symbol in [nominal, SymbolHandle::from_parts(0, 1)] {
-            cast.semantic_domain_symbol = symbol;
-            *program.expression_table.expression_mut(expression) = ExpressionNode::Cast(cast);
-            assert_eq!(observed(&program), vec![symbol]);
-        }
-        cast.semantic_domain_symbol = SymbolHandle::invalid();
-        cast.semantic_domain_arguments = program
-            .type_reference_table
-            .insert_type_reference_handles([carrier]);
-        *program.expression_table.expression_mut(expression) = ExpressionNode::Cast(cast);
-        assert_eq!(observed(&program), vec![SymbolHandle::invalid()]);
-    }
-}
+mod cast_dependency_tests;
 
 #[cfg(test)]
-mod formation_owner_tests {
-    use super::*;
-    use crate::source_state::data::{TypeParameter, TypeParameterKind};
-    use crate::source_state::name::Identifier;
-    use crate::source_state::trait_definition::{
-        AppliedTraitScope, TraitApplicationArguments, TraitDefinition,
-    };
-    use crate::source_symbols::SymbolTableBuilder;
-    use symbols::{BuiltinTypeAtom, SymbolKind, SymbolNameRef};
-
-    #[test]
-    fn a_trait_scope_retains_its_supplier_without_selecting_its_code() {
-        let mut builder = SymbolTableBuilder::new();
-        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
-        let declarations = builder.insert_children(
-            root,
-            crate::source_symbols::builtin_type_symbols()
-                .into_iter()
-                .chain([
-                    (SymbolKind::Trait, SymbolNameRef::Static("Service")),
-                    (SymbolKind::Machine, SymbolNameRef::Static("build")),
-                ]),
-        );
-        let service = declarations.handle_at(u32::try_from(symbols::BUILTIN_TYPE_COUNT).unwrap());
-        let supplier =
-            declarations.handle_at(u32::try_from(symbols::BUILTIN_TYPE_COUNT + 1).unwrap());
-        let parameter = builder
-            .insert_children(
-                service,
-                [(SymbolKind::TypeParameter, SymbolNameRef::Static("T"))],
-            )
-            .handle_at(0);
-        let mut program = TypedTrees {
-            symbols: builder.finish(),
-            ..Default::default()
-        };
-        let parameters = program.data_type_parameters.insert_many([TypeParameter {
-            symbol: parameter,
-            name: Identifier::generated("T"),
-            kind: TypeParameterKind::Type,
-            ..Default::default()
-        }]);
-        program.push_trait_definition(TraitDefinition {
-            symbol: service,
-            name: Identifier::generated("Service"),
-            type_parameters: parameters,
-            ..Default::default()
-        });
-        let actual = program
-            .symbols
-            .builtin_atom_symbol(BuiltinTypeAtom::U64)
-            .unwrap();
-        let argument = program
-            .type_reference_table
-            .insert(TypeReferenceNode::Named {
-                symbol: actual,
-                name: Identifier::generated("u64"),
-            });
-        let environment = AppliedTraitScope::new(
-            &program,
-            program.trait_definition_by_symbol(service).unwrap(),
-            TraitApplicationArguments {
-                lexical_owner: supplier,
-                enclosing_data_applications: &[],
-                arguments: &[argument],
-                lifetimes: &[],
-            },
-        )
-        .unwrap()
-        .environment();
-        let scope = environment.retain(&mut program).unwrap();
-        #[derive(Default)]
-        struct Seen {
-            origins: Vec<SymbolHandle>,
-            dependencies: Vec<SymbolHandle>,
-        }
-        impl Extend<SymbolHandle> for Seen {
-            fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
-                self.dependencies.extend(symbols);
-            }
-        }
-        impl TypedReferences for Seen {
-            fn formation_owner(&mut self, owner: SymbolHandle) {
-                self.origins.push(owner);
-            }
-            fn declaration_description_dependency(&mut self, symbol: SymbolHandle) {
-                self.dependencies.push(symbol);
-            }
-        }
-        let mut seen = Seen::default();
-        scope.visit_references(&program, &mut seen);
-        assert_eq!(seen.origins, vec![supplier]);
-        assert!(!seen.dependencies.contains(&supplier));
-        for required in [service, parameter, actual] {
-            assert!(
-                seen.dependencies.contains(&required),
-                "missing {required:?}"
-            );
-        }
-    }
-}
+mod formation_owner_tests;
 
 #[cfg(test)]
-mod content_projection_dependencies {
-    use super::*;
-
-    #[test]
-    fn a_retained_domain_reaches_its_publisher_after_a_checked_extension() {
-        use crate::source_state::domain::DomainDefinition;
-        use symbols::{SymbolKind, SymbolNameRef};
-
-        let mut builder = crate::source_symbols::SymbolTableBuilder::default();
-        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
-        let names = builder.insert_children(
-            root,
-            [
-                (SymbolKind::Domain, SymbolNameRef::Static("Owned")),
-                (SymbolKind::Machine, SymbolNameRef::Static("measure")),
-                (SymbolKind::Machine, SymbolNameRef::Static("other")),
-            ],
-        );
-        let (domain, projection, other) =
-            (names.handle_at(0), names.handle_at(1), names.handle_at(2));
-        let mut program = TypedTrees {
-            symbols: builder.finish(),
-            ..Default::default()
-        };
-        program.push_domain_definition(DomainDefinition {
-            symbol: domain,
-            ..Default::default()
-        });
-        program
-            .extend_retained_domain_projections(domain, &[projection])
-            .unwrap();
-        program
-            .extend_retained_domain_projections(domain, &[projection])
-            .unwrap();
-        assert!(
-            program
-                .extend_retained_domain_projections(domain, &[other])
-                .is_err()
-        );
-        let reads = |selected| {
-            collect_selected_program_references(
-                &program,
-                &DeclarationSelection::from_symbols([selected]),
-            )
-        };
-        assert!(reads(domain).symbols.contains(&projection));
-        assert!(!reads(other).symbols.contains(&projection));
-    }
-}
+mod content_projection_dependencies;

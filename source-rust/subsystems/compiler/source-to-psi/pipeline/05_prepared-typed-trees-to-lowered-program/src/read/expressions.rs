@@ -399,6 +399,15 @@ impl<'t> Program<'t> {
                 }
                 true
             }
+            ExpressionNode::Match(_)
+                if inferred.is_valid()
+                    && matches!(
+                        self.typed.type_reference_table.type_reference(inferred),
+                        crate::source_state::types::TypeReferenceNode::Reference { .. }
+                    ) =>
+            {
+                true
+            }
             ExpressionNode::Integer(_)
             | ExpressionNode::Float(_)
             | ExpressionNode::String(_)
@@ -1890,6 +1899,8 @@ fn same_under_captures(
             }
             (
                 ExpressionKind::Atomic(_)
+                | ExpressionKind::RegisterAccess { .. }
+                | ExpressionKind::DescriptorControl(_)
                 | ExpressionKind::TestMembership { .. }
                 | ExpressionKind::SavedSubject(_)
                 | ExpressionKind::Integer(_)
@@ -1924,6 +1935,7 @@ fn same_under_captures(
                 | ExpressionKind::Cast(_)
                 | ExpressionKind::Requalify(_)
                 | ExpressionKind::Establish { .. }
+                | ExpressionKind::RequireValueIndices { .. }
                 | ExpressionKind::ShortCircuit { .. }
                 | ExpressionKind::Call { .. }
                 // Each evaluation forms its own loan and temporary home.

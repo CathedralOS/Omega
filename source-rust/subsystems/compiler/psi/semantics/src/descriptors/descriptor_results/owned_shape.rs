@@ -80,6 +80,7 @@ fn owned_shape<'a>(
             // Moving opaque contents exposes no nested references.
             // Their claim and boundary contracts remain separate.
             StructuralTypeShape::Opaque => true,
+            StructuralTypeShape::BorrowingOpaque { .. } => false,
             StructuralTypeShape::PrimitiveScalar(_) => true,
             StructuralTypeShape::AtomicCell(_) => true,
             StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => true,

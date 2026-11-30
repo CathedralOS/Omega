@@ -217,6 +217,7 @@ impl ExpressionTable {
                     authored_call_binding: call.authored_call_binding,
                     receiver,
                     target_symbol: call.target_symbol,
+                    callback_result_relation: call.callback_result_relation,
                     target: call.target,
                     requirement_application: call.requirement_application,
                     machine_arguments,

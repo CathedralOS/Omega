@@ -43,7 +43,7 @@ pub(super) fn prepare(
     ordered_entries.sort_unstable_by_key(|entry| (entry.machine, entry.operation));
     let mut helper_roots = helpers
         .iter()
-        .map(|helper| (helper.installation_machine, helper.installation()))
+        .map(|helper| (helper.installation_machine(), helper.installation()))
         .collect::<Vec<_>>();
     helper_roots.sort_unstable();
     helper_roots.dedup();
@@ -137,7 +137,8 @@ pub(super) fn prepare(
             )));
         }
         if !module
-            .interfaces.services
+            .interfaces
+            .services
             .iter()
             .any(|service| service.id == registration.service)
         {
@@ -213,11 +214,26 @@ pub(super) fn prepare(
         for entry in &ordered_entries[first..last] {
             require_table_destination(module, entry, table_type)?;
         }
-        require_helper_input(module, validator, table_type, true)?;
-        require_helper_input(module, work, context_type, false)?;
+        require_helper_input(module, validator, table_type, HelperResult::Boolean)?;
+        require_helper_input(module, work, context_type, HelperResult::UnitOrEmpty)?;
         require_retained_work(module, work)?;
         let mut configuration = ConfigurationLease::new(registration.service);
-        configuration.require(module, &calls.from_root(work)?)?;
+        let work_closure = calls.from_root(work)?;
+        configuration.require(module, &work_closure)?;
+        // Reject early interrupt enablement before table publication (in Validate
+        // or on any pre-publication path in the installer, including helpers).
+        configuration.require_masked(&calls.from_root(validator)?)?;
+        require_masked_before_install(
+            module,
+            registration.machine,
+            operation.id,
+            &calls,
+            &mut configuration,
+        )?;
+        // When Work (or a helper it calls) enables interrupts after publication,
+        // require InterruptControl authority on both Work and the installer scope.
+        // Work that stays masked requires no InterruptControl reach.
+        require_authorized_post_publication_enablement(module, work, declaration, &work_closure)?;
         let mut fatal_entries = Vec::new();
         let mut anchor = None;
         let mut gates = Vec::with_capacity(last - first);
@@ -239,7 +255,7 @@ pub(super) fn prepare(
                 }
                 continue;
             }
-            require_helper_input(module, body, context_type, false)?;
+            require_helper_input(module, body, context_type, HelperResult::UnitOrEmpty)?;
             if terminal_semantics::control_graph::normal_completion_possible(module, body)
                 .map_err(|error| format!("fatal handler has invalid control flow: {error:?}"))?
             {
@@ -320,8 +336,9 @@ pub(super) fn prepare(
                 return Err("fatal installation requires an explicit interrupt delivery assumption for its installed lifetime".into());
             }
         }
-        scopes.push(AdmittedInstalledInterruptScope {
-            facts: std::sync::Arc::new(bound_installations::BoundInterruptInstallation {
+        scopes.push(AdmittedInstalledInterruptScope::issue(
+            provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+            std::sync::Arc::new(bound_installations::BoundInterruptInstallation {
                 machine: registration.machine,
                 service: registration.service,
                 operation: operation.id,
@@ -337,7 +354,7 @@ pub(super) fn prepare(
                 context_anchor: anchor,
                 installation_assumptions,
             }),
-        });
+        ));
     }
     Ok(scopes)
 }
@@ -347,10 +364,14 @@ pub(super) fn prepare(
 // checked installation. Two owners with the same local number are ambiguous.
 fn assumed_installation_sites(
     module: &TerminalModule,
-    assumed_entries: &[(MachineId, terminal_semantics::synchronous_calls::SynchronousCallClosure<'_>)],
+    assumed_entries: &[(
+        MachineId,
+        terminal_semantics::synchronous_calls::SynchronousCallClosure<'_>,
+    )],
 ) -> std::collections::BTreeMap<(MachineId, OperationId), Option<super::OperationSite>> {
     let registration_sites: std::collections::BTreeMap<_, _> = module
-        .interfaces.installed_interrupt_registrations
+        .interfaces
+        .installed_interrupt_registrations
         .iter()
         .map(|registration| {
             (
@@ -389,11 +410,17 @@ fn assumed_installation_sites(
     assumed_installations
 }
 
+#[derive(Clone, Copy)]
+enum HelperResult {
+    Boolean,
+    UnitOrEmpty,
+}
+
 fn require_helper_input(
     module: &terminal_psi::TerminalModule,
     helper: semantic_vocabulary::MachineId,
     referent: semantic_vocabulary::StructuralTypeId,
-    returns_boolean: bool,
+    expected_result: HelperResult,
 ) -> Result<(), String> {
     let body = module
         .machine(helper)
@@ -407,11 +434,26 @@ fn require_helper_input(
     {
         return Err("installation helper changed its retained table/context input".into());
     }
-    let valid_result = if returns_boolean {
-        matches!(body.result, terminal_psi::TerminalMachineResult::Scalar(result)
-            if result.scalar_type == semantic_vocabulary::ScalarType::Boolean)
-    } else {
-        body.result == terminal_psi::TerminalMachineResult::Unit
+    let valid_result = match expected_result {
+        HelperResult::Boolean => {
+            matches!(body.result, terminal_psi::TerminalMachineResult::Scalar(result)
+                if result.scalar_type == semantic_vocabulary::ScalarType::Boolean)
+        }
+        HelperResult::UnitOrEmpty => match &body.result {
+            terminal_psi::TerminalMachineResult::Unit => true,
+            terminal_psi::TerminalMachineResult::Structural(result) => {
+                let contracts = terminal_semantics::inhabitation::TerminalContracts::new(
+                    &module.types.structural_types,
+                );
+                let inhabitation = terminal_semantics::inhabitation::Inhabitation::prepare(
+                    &contracts,
+                )
+                .map_err(|error| format!("installation helper type contracts: {error:?}"))?;
+                inhabitation.status(result.structural_type)
+                    == terminal_semantics::inhabitation::Status::ProvedEmpty
+            }
+            terminal_psi::TerminalMachineResult::Scalar(_) => false,
+        },
     };
     if !valid_result {
         return Err("installation helper changed its checked result".into());
@@ -602,11 +644,7 @@ impl ConfigurationLease {
                 continue;
             }
             for operation in body.blocks.iter().flat_map(|block| &block.operations) {
-                if matches!(&operation.kind,
-                    OperationKind::RegisterAccess { event, .. }
-                    if event.operation() == RegisterOperation::InterruptControl(
-                        language_core::inline_assembly::AsmInterruptControlKind::Enable))
-                {
+                if is_interrupt_enable(&operation.kind) {
                     return Err(format!(
                         "masked installed handler machine {:?} operation {:?} enables nested maskable arrivals",
                         body.id, operation.id,
@@ -616,6 +654,153 @@ impl ConfigurationLease {
         }
         Ok(())
     }
+}
+
+fn is_interrupt_enable(kind: &OperationKind) -> bool {
+    matches!(
+        kind,
+        OperationKind::RegisterAccess { event, .. }
+            if event.operation()
+                == RegisterOperation::InterruptControl(
+                    language_core::inline_assembly::AsmInterruptControlKind::Enable
+                )
+    )
+}
+
+/// Reject early interrupt enablement on operations that can execute before
+/// `X86StaticInterruptScope::run` publishes the interrupt table, including
+/// through helper calls and across arbitrary CFG block orderings.
+fn require_masked_before_install(
+    module: &TerminalModule,
+    installer: MachineId,
+    install_operation: OperationId,
+    calls: &terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>,
+    configuration: &mut ConfigurationLease,
+) -> Result<(), String> {
+    let body = module.machine(installer).ok_or_else(|| {
+        format!("missing installer machine {installer:?} before table publication")
+    })?;
+    let Some(install_block_idx) = body
+        .blocks
+        .iter()
+        .position(|block| block.operations.iter().any(|op| op.id == install_operation))
+    else {
+        return Err(format!(
+            "missing install operation {install_operation:?} in machine {installer:?}"
+        ));
+    };
+
+    // Backward reachability from `install_block_idx` finds every block that can
+    // execute on a path reaching table publication, regardless of block layout.
+    let mut can_reach_install = vec![false; body.blocks.len()];
+    can_reach_install[install_block_idx] = true;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (idx, block) in body.blocks.iter().enumerate() {
+            if can_reach_install[idx] {
+                continue;
+            }
+            let reaches = block
+                .terminator
+                .successor_targets()
+                .into_iter()
+                .any(|target| {
+                    body.blocks
+                        .iter()
+                        .position(|b| b.id == target)
+                        .is_some_and(|t_idx| can_reach_install[t_idx])
+                });
+            if reaches {
+                can_reach_install[idx] = true;
+                changed = true;
+            }
+        }
+    }
+
+    for (idx, block) in body.blocks.iter().enumerate() {
+        if !can_reach_install[idx] {
+            continue;
+        }
+        for operation in &block.operations {
+            if idx == install_block_idx && operation.id == install_operation {
+                break;
+            }
+            if is_interrupt_enable(&operation.kind) {
+                return Err(format!(
+                    "early interrupt enablement in machine {:?} operation {:?} precedes table publication",
+                    installer, operation.id,
+                ));
+            }
+            if let Some(callee) = operation.kind.direct_callee() {
+                let closure = calls.from_root(callee)?;
+                configuration.require_masked(&closure).map_err(|_| {
+                    format!(
+                        "early interrupt enablement through helper {:?} called from machine {:?} operation {:?} precedes table publication",
+                        callee, installer, operation.id,
+                    )
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Require `InterruptControl` authority on both `Work` and the installer
+/// boundary whenever `Work` (or any helper it calls) enables maskable
+/// interrupts after table publication. Work that stays masked adds no
+/// `InterruptControl` requirement.
+fn require_authorized_post_publication_enablement(
+    module: &TerminalModule,
+    work: MachineId,
+    installer_boundary: &terminal_psi::BoundaryMachineDeclaration,
+    work_closure: &terminal_semantics::synchronous_calls::SynchronousCallClosure<'_>,
+) -> Result<(), String> {
+    let enabling_site = work_closure.machines.iter().find_map(|body| {
+        body.blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .find(|op| is_interrupt_enable(&op.kind))
+            .map(|op| (body.id, op.id))
+    });
+    let Some((enabling_machine, enabling_operation)) = enabling_site else {
+        return Ok(());
+    };
+    let interrupt_control = module
+        .interfaces
+        .services
+        .iter()
+        .find(|svc| {
+            module
+                .identities
+                .text(svc.identity)
+                .is_some_and(|name| name.ends_with("::InterruptControl"))
+        })
+        .map(|svc| svc.id)
+        .ok_or_else(|| {
+            format!(
+                "post-publication interrupt enablement in machine {:?} operation {:?} lacks InterruptControl authority",
+                enabling_machine, enabling_operation,
+            )
+        })?;
+    let work_machine = module
+        .machine(work)
+        .ok_or("installed work machine body is missing")?;
+    if work_machine
+        .published_service_ceiling
+        .binary_search(&interrupt_control)
+        .is_err()
+        || installer_boundary
+            .published_service_ceiling
+            .binary_search(&interrupt_control)
+            .is_err()
+    {
+        return Err(format!(
+            "post-publication interrupt enablement in machine {:?} operation {:?} lacks propagated InterruptControl authority on Work/installer",
+            enabling_machine, enabling_operation,
+        ));
+    }
+    Ok(())
 }
 
 fn changes_configuration(operation: RegisterOperation) -> bool {
@@ -635,12 +820,12 @@ mod assumption_owner_tests {
     use semantic_vocabulary::{
         BlockId, BoundaryMachineId, ContractId, EdgeId, MachineId, OperationId, ServiceId,
     };
-    use terminal_semantics::synchronous_calls::SynchronousCallClosure;
     use terminal_psi::{
         Block, MachineContract, NominalDeclarationIdentity, Operation, OperationKind,
         OperationResult, RegisterTargetApplicability, TerminalIdentityIndex,
         TerminalInstalledInterruptRegistration, TerminalMachine, TerminalModule, Terminator,
     };
+    use terminal_semantics::synchronous_calls::SynchronousCallClosure;
 
     fn machine(identity: u64, boundary: BoundaryMachineId) -> TerminalMachine {
         let block_id = BlockId::new(1).unwrap();
@@ -778,6 +963,360 @@ mod assumption_owner_tests {
                 Some((checked.id, OperationId::new(1).unwrap())),
             )]),
             "an unrelated same-numbered call neither supplies an installation nor makes a checked site ambiguous",
+        );
+    }
+
+    #[test]
+    fn work_helper_accepts_proved_empty_result_and_rejects_inhabited_empty_record() {
+        use super::{HelperResult, require_helper_input};
+        use semantic_vocabulary::{PlaceId, Proposition, StructuralPlaceKind, StructuralTypeId};
+        use terminal_psi::{
+            BoundaryParameterKind, StructuralAccess, StructuralMultiplicity,
+            StructuralParameterDeclaration, StructuralPlaceDeclaration, StructuralRecordStorage,
+            StructuralResultDeclaration, StructuralTypeDeclaration, StructuralTypeShape,
+            TerminalMachineResult,
+        };
+        let context_type = StructuralTypeId::new(1).unwrap();
+        let never_type = StructuralTypeId::new(2).unwrap();
+        let ordinary_type = StructuralTypeId::new(3).unwrap();
+        let mut module = TerminalModule::declarations();
+        for (id, requires) in [
+            (context_type, Vec::new()),
+            (never_type, vec![Proposition::Falsehood]),
+            (ordinary_type, Vec::new()),
+        ] {
+            module
+                .types
+                .structural_types
+                .push(StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    id,
+                    identity: TerminalIdentityIndex::ABSENT,
+                    quotient_carrier: None,
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: true,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::Record {
+                        fields: Vec::new(),
+                        storage: StructuralRecordStorage::Packed,
+                    },
+                    scalar_restriction: None,
+                    requires,
+                });
+        }
+        let work_machine = |id: u64, result: TerminalMachineResult| {
+            let mut body = machine(id, BoundaryMachineId::new(1).unwrap());
+            let place = PlaceId::new(1).unwrap();
+            body.structural_places.push(StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            });
+            body.structural_parameters
+                .push(StructuralParameterDeclaration {
+                    place,
+                    position: 0,
+                    structural_type: context_type,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    access: StructuralAccess::SharedBorrow,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                });
+            body.parameter_order.push(BoundaryParameterKind::Structural);
+            body.result = result;
+            body
+        };
+        let never_work = work_machine(
+            10,
+            TerminalMachineResult::Structural(StructuralResultDeclaration {
+                place: PlaceId::new(2).unwrap(),
+                structural_type: never_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                reference_sources: Vec::new(),
+            }),
+        );
+        let ordinary_work = work_machine(
+            11,
+            TerminalMachineResult::Structural(StructuralResultDeclaration {
+                place: PlaceId::new(2).unwrap(),
+                structural_type: ordinary_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                reference_sources: Vec::new(),
+            }),
+        );
+        let never_id = never_work.id;
+        let ordinary_id = ordinary_work.id;
+        module.machines.push(never_work);
+        module.machines.push(ordinary_work);
+        assert!(
+            require_helper_input(&module, never_id, context_type, HelperResult::UnitOrEmpty)
+                .is_ok(),
+            "work returning Never (requires false) must be admitted"
+        );
+        assert!(
+            require_helper_input(
+                &module,
+                ordinary_id,
+                context_type,
+                HelperResult::UnitOrEmpty
+            )
+            .is_err(),
+            "work returning an inhabited empty record must be rejected"
+        );
+    }
+
+    #[test]
+    fn post_publication_enablement_requires_interrupt_control_authority_while_masked_work_does_not()
+    {
+        use super::require_authorized_post_publication_enablement;
+        use language_core::inline_assembly::AsmInterruptControlKind;
+        use terminal_psi::{
+            BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+            RegisterAccessEvent, ServiceDeclaration,
+        };
+
+        let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+        let interrupt_control_name = identities.intern("omega::assembly::InterruptControl");
+        let installer_name = identities.intern("X86StaticInterruptScope::run");
+        let interrupt_control = ServiceId::new(1).unwrap();
+        let installer_boundary_id = BoundaryMachineId::new(1).unwrap();
+
+        let make_work = |id: u64, enables: bool, has_authority: bool| {
+            let mut body = machine(id, installer_boundary_id);
+            body.blocks[0].operations.clear();
+            if enables {
+                body.blocks[0].operations.push(Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Unit,
+                    OperationKind::RegisterAccess {
+                        event: RegisterAccessEvent::InterruptControl {
+                            kind: AsmInterruptControlKind::Enable,
+                        },
+                        service: Some(interrupt_control),
+                    },
+                ));
+            }
+            if has_authority {
+                body.published_service_ceiling.push(interrupt_control);
+            }
+            body
+        };
+
+        let masked_work = make_work(1, false, false);
+        let authorized_work = make_work(2, true, true);
+        let unauthorized_work = make_work(3, true, false);
+        let masked_id = masked_work.id;
+        let auth_id = authorized_work.id;
+        let unauth_id = unauthorized_work.id;
+
+        let mut module = TerminalModule::declarations();
+        module.identities = identities.build();
+        module.interfaces.services.push(ServiceDeclaration {
+            id: interrupt_control,
+            identity: interrupt_control_name,
+            parents: Vec::new(),
+        });
+        module.machines.push(masked_work);
+        module.machines.push(authorized_work);
+        module.machines.push(unauthorized_work);
+
+        let installer_without_ic = BoundaryMachineDeclaration {
+            id: installer_boundary_id,
+            identity: installer_name,
+            owner: NominalDeclarationIdentity::new(installer_name),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+            completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+            unconditional_termination: false,
+            attachment: None,
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            service_reach_is_installation_bound: false,
+            fixed_service_reach: Vec::new(),
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        };
+        let mut installer_with_ic = installer_without_ic.clone();
+        installer_with_ic
+            .published_service_ceiling
+            .push(interrupt_control);
+
+        let closure_of = |id: MachineId| SynchronousCallClosure {
+            machines: vec![module.machine(id).unwrap()],
+            boundaries: Default::default(),
+        };
+
+        // Masked work needs no InterruptControl authority on Work or installer.
+        assert!(
+            require_authorized_post_publication_enablement(
+                &module,
+                masked_id,
+                &installer_without_ic,
+                &closure_of(masked_id),
+            )
+            .is_ok()
+        );
+        // Post-publication enablement passes when both Work and installer carry InterruptControl.
+        assert!(
+            require_authorized_post_publication_enablement(
+                &module,
+                auth_id,
+                &installer_with_ic,
+                &closure_of(auth_id),
+            )
+            .is_ok()
+        );
+        // Missing authority on Work rejects.
+        assert!(
+            require_authorized_post_publication_enablement(
+                &module,
+                unauth_id,
+                &installer_with_ic,
+                &closure_of(unauth_id),
+            )
+            .is_err()
+        );
+        // Missing propagated authority on the installer boundary rejects.
+        assert!(
+            require_authorized_post_publication_enablement(
+                &module,
+                auth_id,
+                &installer_without_ic,
+                &closure_of(auth_id),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
+        use super::{ConfigurationLease, require_masked_before_install};
+        use language_core::inline_assembly::AsmInterruptControlKind;
+        use semantic_vocabulary::{BlockId, EdgeId};
+        use terminal_psi::{Block, RegisterAccessEvent, Terminator};
+
+        let installer_boundary = BoundaryMachineId::new(1).unwrap();
+        let service = ServiceId::new(1).unwrap();
+        let install_op = OperationId::new(1).unwrap();
+        let early_sti_op = OperationId::new(2).unwrap();
+        let edge = EdgeId::new(1).unwrap();
+
+        // Block 1 (entry) jumps to Block 3 (higher ID, performs `sti`), which jumps to Block 2 (Install).
+        let mut body = machine(1, installer_boundary);
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let b3 = BlockId::new(3).unwrap();
+        body.entry = b1;
+        body.blocks = vec![
+            Block {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                assembly_exit: None,
+                operations: Vec::new(),
+                terminator: Terminator::Jump {
+                    target: b3,
+                    arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    edge,
+                    cleanup_actions: Vec::new(),
+                },
+            },
+            Block {
+                id: b2,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                assembly_exit: None,
+                operations: vec![Operation::unsuspended(
+                    install_op,
+                    OperationResult::Unit,
+                    OperationKind::BoundaryCall {
+                        boundary: installer_boundary,
+                        arguments: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        completion_receipts: Vec::new(),
+                        requirement_obligations: Vec::new(),
+                    },
+                )],
+                terminator: Terminator::ReturnUnit {
+                    edge,
+                    cleanup_actions: Vec::new(),
+                },
+            },
+            Block {
+                id: b3,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                assembly_exit: None,
+                operations: vec![Operation::unsuspended(
+                    early_sti_op,
+                    OperationResult::Unit,
+                    OperationKind::RegisterAccess {
+                        event: RegisterAccessEvent::InterruptControl {
+                            kind: AsmInterruptControlKind::Enable,
+                        },
+                        service: Some(service),
+                    },
+                )],
+                terminator: Terminator::Jump {
+                    target: b2,
+                    arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    edge,
+                    cleanup_actions: Vec::new(),
+                },
+            },
+        ];
+        let body_id = body.id;
+        let mut module = TerminalModule::declarations();
+        module.machines.push(body);
+        let calls = terminal_semantics::synchronous_calls::SynchronousCallGraph::new(&module, None)
+            .unwrap();
+        let mut lease = ConfigurationLease::new(service);
+        assert!(
+            require_masked_before_install(&module, body_id, install_op, &calls, &mut lease)
+                .is_err(),
+            "early sti in a higher-numbered predecessor block before Install must reject"
+        );
+        let missing_id = MachineId::new(99).unwrap();
+        assert!(
+            require_masked_before_install(&module, missing_id, install_op, &calls, &mut lease)
+                .is_err(),
+            "missing installer machine must fail closed"
         );
     }
 }

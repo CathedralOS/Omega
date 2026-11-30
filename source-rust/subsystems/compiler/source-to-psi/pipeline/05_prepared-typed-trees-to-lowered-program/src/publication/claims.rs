@@ -395,6 +395,9 @@ fn preparation_error(
 pub(crate) fn publish(
     diagnostic: MachineId,
     module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
+    dirty: &[usize],
     parallel: bool,
 ) -> Checked<()> {
     // Complete every public header before deriving call rows. The body and a
@@ -450,9 +453,12 @@ pub(crate) fn publish(
             terminal_semantics::plain_affine::Error,
         >,
     }
-    crate::lower::machine_order::plan_then_apply_with(
+    crate::lower::machine_order::plan_then_apply_with_reusable(
         module,
+        nominal_calls,
         parallel,
+        carried,
+        dirty,
         |walks, machine| {
             let reads = machine_ordinals
                 .as_deref()

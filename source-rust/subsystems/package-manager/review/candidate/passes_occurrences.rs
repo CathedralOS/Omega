@@ -52,6 +52,7 @@ impl RetainedPackageReviews {
 #[derive(Debug, Clone)]
 pub(super) struct OccurrenceFacts {
     consumed_units: Vec<ConsumedSourceUnit>,
+    handoff_consumed_units: Option<Vec<ConsumedSourceUnit>>,
     component_description: Option<IndependentComponentDescription>,
 }
 
@@ -356,8 +357,12 @@ impl<'pass> PackageReviewRound<'pass> {
                 let bundle = review.build_handoff();
                 if review.resolution() != custody.resolution()
                     || bundle.package() != dependency.identity()
+                    || bundle.purpose() != dependency_purpose
                     || bundle.source_consumption_commitment()
-                        != review.source_consumption_commitment()
+                        != review.handoff_source_consumption_commitment()
+                    || (dependency_purpose.is_product()
+                        && bundle.source_consumption_commitment()
+                            != review.source_consumption_commitment())
                 {
                     return Err(refused(vec![
                         PackageCompilationInputError::BuildHandoffCustodyMismatch {
@@ -476,13 +481,24 @@ impl<'pass> PackageReviewRound<'pass> {
             facts: compile,
             policy_bytes: policy_canonical_bytes,
         } = completed;
-        derive_source_consumption_commitment(&compile.consumed_units, unanswered_inputs).and_then(|commitment| {
-            if commitment == review.source_consumption_commitment() {
+        derive_source_consumption_commitment(&compile.consumed_units, unanswered_inputs)
+            .and_then(|commitment| {
+                if commitment != review.source_consumption_commitment() {
+                    return Err(vec![Diagnostic::error(
+                        "retained review source consumption differs from the current package inputs",
+                    )]);
+                }
+                if let Some(handoff_units) = &compile.handoff_consumed_units {
+                    let handoff_commitment =
+                        derive_source_consumption_commitment(handoff_units, unanswered_inputs)?;
+                    if handoff_commitment != review.handoff_source_consumption_commitment() {
+                        return Err(vec![Diagnostic::error(
+                            "retained review Build handoff source consumption differs from the current package inputs",
+                        )]);
+                    }
+                }
                 Ok(())
-            } else {
-                Err(vec![Diagnostic::error("retained review source consumption differs from the current package inputs")])
-            }
-        })
+            })
             .map_err(|diagnostics| {
                 CompileResolvedPackageReviewsError::new(
                     crate::review::CompileResolvedPackageReviewCause::SourceConsumptionDrift {

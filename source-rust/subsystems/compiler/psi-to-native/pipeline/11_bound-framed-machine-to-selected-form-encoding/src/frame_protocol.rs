@@ -90,6 +90,7 @@ pub enum FunctionBodyEncodingError {
     BodyContracts(&'static str),
     FrameProtocol(TargetFrameProtocolEncodingError),
     WindowsInternet(&'static str),
+    FixedActivation(&'static str),
 }
 
 pub(super) fn encode_function_frame<FrameOrigin, ImportOrigin>(

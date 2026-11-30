@@ -799,6 +799,7 @@ machine entry<'a>(holder: @mutable Holder<'a>, replacement: @'a [u8]) -> u64 {{
             lowered.id,
             &lowered,
             &elaboration.module,
+            &[],
             &graph,
             &tables,
             &types,

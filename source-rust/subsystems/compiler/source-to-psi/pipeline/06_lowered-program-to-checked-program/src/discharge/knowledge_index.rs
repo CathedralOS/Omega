@@ -1,0 +1,1085 @@
+//! Dominating knowledge indexing, connectedness filtering and certificate search.
+
+use super::goals::concrete;
+use super::refusal;
+use super::substitution::knowledge_proposition;
+use super::verification::Hypotheses;
+use crate::ProofSearchActivity;
+use crate::control_flow::graph::Graph;
+use crate::proofs::{known, prove};
+use proof_admission::{CertificateEnvelope, ProofSystemMarker};
+use semantic_vocabulary::{
+    BlockId, EvidenceIdentity, MachineId, ObligationId, Proposition, PropositionContext,
+    ScalarTerm, ValueId,
+};
+use terminal_check_tables::values::Justification;
+use terminal_check_tables::{
+    Checked, Construct, KnowledgeId, MachineTables, ProgramPoint, Refusal, RefusalReason,
+    UnprovedCause,
+};
+
+pub(crate) enum NarrowedKnowledge {
+    Narrowed(Hypotheses),
+    All(Hypotheses),
+}
+
+#[derive(Clone, Copy)]
+struct BlockKnowledgeRow {
+    pos: usize,
+    row_idx: u32,
+}
+
+#[derive(Clone, Copy)]
+enum RowLocation {
+    Block {
+        block: semantic_vocabulary::BlockId,
+        pos: usize,
+    },
+    EdgeDominated {
+        target: semantic_vocabulary::BlockId,
+    },
+    ExactEdge,
+    Cleanup,
+}
+
+#[derive(Clone, Copy)]
+struct ValueRowRef {
+    traversal_start: usize,
+    pos: usize,
+    row_idx: u32,
+}
+
+pub(crate) struct KnowledgeIndex<'a> {
+    row_ids: Vec<KnowledgeId>,
+    row_points: Vec<ProgramPoint>,
+    row_is_axiom: Vec<bool>,
+    propositions: &'a terminal_check_tables::MachinePropositions,
+    row_props: Vec<Option<terminal_check_tables::FactId>>,
+    row_locations: Vec<RowLocation>,
+    bad_rows: Vec<(KnowledgeId, ProgramPoint)>,
+    block_rows: Vec<Vec<BlockKnowledgeRow>>,
+    edge_target_rows: Vec<Vec<u32>>,
+    exact_edge_rows: Vec<(semantic_vocabulary::EdgeId, u32)>,
+    cleanup_rows: Vec<u32>,
+    strict_dom_block_count: Vec<usize>,
+    strict_dom_edge_count: Vec<usize>,
+    has_edge_or_cleanup_rows: bool,
+    distinct_values: Vec<ValueId>,
+    val_dense: Vec<u32>,
+    val_row_ranges: Vec<(u32, u32)>,
+    val_rows: Vec<ValueRowRef>,
+    row_val_ranges: Vec<(u32, u32)>,
+    row_vals: Vec<u32>,
+    always_kept: Vec<u32>,
+    visited_val: Vec<u32>,
+    visited_row: Vec<u32>,
+    stamp: u32,
+    queue: Vec<u32>,
+    kept_rows: Vec<u32>,
+    goal_vals: Vec<ValueId>,
+}
+
+impl<'a> KnowledgeIndex<'a> {
+    pub(crate) fn new(graph: &Graph, tables: &'a MachineTables) -> Checked<Self> {
+        let block_count = graph.block_count();
+        let row_count = tables.knowledge.len();
+        let mut row_ids = Vec::with_capacity(row_count);
+        let mut row_points = Vec::with_capacity(row_count);
+        let mut row_is_axiom = Vec::with_capacity(row_count);
+        let mut row_props = Vec::with_capacity(row_count);
+        let mut row_locations = Vec::with_capacity(row_count);
+        let mut bad_rows = Vec::new();
+        let mut block_rows = vec![Vec::new(); block_count];
+        let mut edge_target_rows = vec![Vec::new(); block_count];
+        let mut exact_edge_rows = Vec::new();
+        let mut cleanup_rows = Vec::new();
+        let mut always_kept = Vec::new();
+        let mut raw_row_vals: Vec<(ValueId, usize, usize, u32)> = Vec::new();
+        let mut distinct_values = Vec::new();
+        let mut row_complete = Vec::with_capacity(row_count);
+        let mut row_val_slices = Vec::with_capacity(row_count);
+        let mut flat_raw_vals = Vec::new();
+
+        for (row_pos, (row, knowledge_row)) in tables.knowledge.iter().enumerate() {
+            let row_idx = u32::try_from(row_pos).unwrap_or(u32::MAX);
+            row_ids.push(row);
+            row_points.push(knowledge_row.available_from);
+            row_is_axiom.push(matches!(
+                knowledge_row.justification,
+                Justification::OperationSemantics(_)
+            ));
+            let inputs = tables
+                .propositions
+                .value_inputs(knowledge_row.proposition)
+                .filter(|(values, _)| {
+                    !values.iter().any(|value| {
+                        tables
+                            .values
+                            .get(*value)
+                            .is_some_and(|row| row.rigid.is_some())
+                    })
+                });
+            if inputs.is_none() {
+                bad_rows.push((row, knowledge_row.available_from));
+            }
+            row_props.push(inputs.map(|_| knowledge_row.proposition));
+            let (location, sort_start, sort_pos) = match knowledge_row.available_from {
+                ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
+                    let (block, pos, dom) =
+                        graph.locate_with_dominance_info(knowledge_row.available_from)?;
+                    block_rows[usize::try_from(block.get() - 1).unwrap_or(usize::MAX)]
+                        .push(BlockKnowledgeRow { pos, row_idx });
+                    (
+                        RowLocation::Block { block, pos },
+                        dom.traversal_start(),
+                        pos,
+                    )
+                }
+                ProgramPoint::Edge(edge) => {
+                    exact_edge_rows.push((edge, row_idx));
+                    if let Some(target) = graph.edge_dominator(edge)? {
+                        edge_target_rows[usize::try_from(target.get() - 1).unwrap_or(usize::MAX)]
+                            .push(row_idx);
+                        (RowLocation::EdgeDominated { target }, 0, 0)
+                    } else {
+                        (RowLocation::ExactEdge, 0, 0)
+                    }
+                }
+                ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. } => {
+                    cleanup_rows.push(row_idx);
+                    (RowLocation::Cleanup, 0, 0)
+                }
+            };
+            row_locations.push(location);
+            let start = flat_raw_vals.len() as u32;
+            if let Some((values, complete)) = inputs {
+                if !complete || values.is_empty() {
+                    always_kept.push(row_idx);
+                    row_complete.push(false);
+                } else {
+                    for &val in values {
+                        distinct_values.push(val);
+                        flat_raw_vals.push(val);
+                        raw_row_vals.push((val, sort_start, sort_pos, row_idx));
+                    }
+                    row_complete.push(true);
+                }
+            } else {
+                row_complete.push(false);
+            }
+            row_val_slices.push((start, flat_raw_vals.len() as u32));
+        }
+
+        for rows in &mut block_rows {
+            rows.sort_unstable_by_key(|row| (row.pos, row.row_idx));
+        }
+        exact_edge_rows.sort_unstable();
+
+        let mut by_preorder = (0..block_count).collect::<Vec<_>>();
+        by_preorder.sort_unstable_by_key(|&slot| {
+            let block = BlockId::new(slot as u64 + 1).expect("dense block identity");
+            graph
+                .dominance_of(block)
+                .map_or(0, |dom| dom.traversal_start())
+        });
+        let mut strict_dom_block_count = vec![0usize; block_count];
+        let mut strict_dom_edge_count = vec![0usize; block_count];
+        for slot in by_preorder {
+            let block = BlockId::new(slot as u64 + 1).expect("dense block identity");
+            if let Some(parent) = graph.immediate_dominator(block)? {
+                let p_slot = usize::try_from(parent.get() - 1).unwrap_or(usize::MAX);
+                strict_dom_block_count[slot] =
+                    strict_dom_block_count[p_slot] + block_rows[p_slot].len();
+                strict_dom_edge_count[slot] =
+                    strict_dom_edge_count[p_slot] + edge_target_rows[p_slot].len();
+            }
+        }
+        let has_edge_or_cleanup_rows = !cleanup_rows.is_empty()
+            || !exact_edge_rows.is_empty()
+            || edge_target_rows.iter().any(|rows| !rows.is_empty());
+
+        distinct_values.sort_unstable();
+        distinct_values.dedup();
+        let max_val_slot = distinct_values
+            .last()
+            .and_then(|val| usize::try_from(val.get() - 1).ok())
+            .unwrap_or(0);
+        let mut val_dense =
+            if !distinct_values.is_empty() && max_val_slot <= distinct_values.len() * 4 + 64 {
+                let mut map = vec![u32::MAX; max_val_slot + 1];
+                for (dense, &val) in distinct_values.iter().enumerate() {
+                    map[usize::try_from(val.get() - 1).expect("bounded value id")] = dense as u32;
+                }
+                map
+            } else {
+                Vec::new()
+            };
+        let lookup_val = |val: ValueId| -> Option<u32> {
+            if !val_dense.is_empty() {
+                let slot = usize::try_from(val.get() - 1).ok()?;
+                let mapped = *val_dense.get(slot)?;
+                (mapped != u32::MAX).then_some(mapped)
+            } else {
+                distinct_values
+                    .binary_search(&val)
+                    .ok()
+                    .map(|idx| idx as u32)
+            }
+        };
+
+        let mut val_row_ranges = vec![(0u32, 0u32); distinct_values.len()];
+        let mut counts = vec![0u32; distinct_values.len()];
+        for &(val, _, _, _) in &raw_row_vals {
+            if let Some(dense) = lookup_val(val) {
+                counts[dense as usize] += 1;
+            }
+        }
+        let mut offset = 0u32;
+        for (dense, &count) in counts.iter().enumerate() {
+            val_row_ranges[dense] = (offset, offset + count);
+            offset += count;
+        }
+        let mut write_pos = val_row_ranges
+            .iter()
+            .map(|(start, _)| *start)
+            .collect::<Vec<_>>();
+        let mut val_rows = vec![
+            ValueRowRef {
+                traversal_start: 0,
+                pos: 0,
+                row_idx: 0,
+            };
+            offset as usize
+        ];
+        for (val, traversal_start, pos, row_idx) in raw_row_vals {
+            if let Some(dense) = lookup_val(val) {
+                let slot = write_pos[dense as usize] as usize;
+                write_pos[dense as usize] += 1;
+                val_rows[slot] = ValueRowRef {
+                    traversal_start,
+                    pos,
+                    row_idx,
+                };
+            }
+        }
+        for &(start, end) in &val_row_ranges {
+            val_rows[start as usize..end as usize]
+                .sort_unstable_by_key(|entry| (entry.traversal_start, entry.pos, entry.row_idx));
+        }
+
+        let mut row_val_ranges = Vec::with_capacity(row_count);
+        let mut row_vals = Vec::with_capacity(flat_raw_vals.len());
+        for row_idx in 0..row_count {
+            let (raw_start, raw_end) = row_val_slices[row_idx];
+            let out_start = row_vals.len() as u32;
+            if row_complete[row_idx] {
+                for &val in &flat_raw_vals[raw_start as usize..raw_end as usize] {
+                    if let Some(dense) = lookup_val(val) {
+                        row_vals.push(dense);
+                    }
+                }
+            }
+            row_val_ranges.push((out_start, row_vals.len() as u32));
+        }
+        let _ = &mut val_dense;
+        let distinct_count = distinct_values.len();
+
+        Ok(Self {
+            row_ids,
+            row_points,
+            row_is_axiom,
+            propositions: &tables.propositions,
+            row_props,
+            row_locations,
+            bad_rows,
+            block_rows,
+            edge_target_rows,
+            exact_edge_rows,
+            cleanup_rows,
+            strict_dom_block_count,
+            strict_dom_edge_count,
+            has_edge_or_cleanup_rows,
+            distinct_values,
+            val_dense,
+            val_row_ranges,
+            val_rows,
+            row_val_ranges,
+            row_vals,
+            always_kept,
+            visited_val: vec![0u32; distinct_count],
+            visited_row: vec![0u32; row_count],
+            stamp: 0,
+            queue: Vec::new(),
+            kept_rows: Vec::new(),
+            goal_vals: Vec::new(),
+        })
+    }
+
+    fn lookup_val(&self, val: ValueId) -> Option<u32> {
+        if !self.val_dense.is_empty() {
+            let slot = usize::try_from(val.get() - 1).ok()?;
+            let mapped = *self.val_dense.get(slot)?;
+            (mapped != u32::MAX).then_some(mapped)
+        } else {
+            self.distinct_values
+                .binary_search(&val)
+                .ok()
+                .map(|idx| idx as u32)
+        }
+    }
+
+    fn check_bad_rows(
+        &self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+    ) -> Checked<()> {
+        if self.bad_rows.is_empty() {
+            return Ok(());
+        }
+        for &(row, available_from) in &self.bad_rows {
+            if !graph.dominates(available_from, point)? {
+                continue;
+            }
+            let proposition = knowledge_proposition(tables, row).ok_or_else(|| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    concerns,
+                    "knowledge row has no proposition",
+                )
+            })?;
+            concrete(tables, id, concerns, &proposition)?;
+        }
+        Ok(())
+    }
+
+    fn dominates_row(
+        &self,
+        graph: &Graph,
+        row_idx: usize,
+        point: ProgramPoint,
+        used_block: semantic_vocabulary::BlockId,
+        used_pos: usize,
+        used_dom: &terminal_semantics::control_graph::DominanceInterval,
+    ) -> Checked<bool> {
+        match self.row_locations[row_idx] {
+            RowLocation::Block { block, pos } => {
+                if block == used_block {
+                    Ok(pos <= used_pos)
+                } else {
+                    Ok(graph.dominance_of(block)?.dominates(used_dom))
+                }
+            }
+            RowLocation::EdgeDominated { .. } | RowLocation::ExactEdge | RowLocation::Cleanup => {
+                graph.dominates(self.row_points[row_idx], point)
+            }
+        }
+    }
+
+    fn count_dominating(
+        &self,
+        graph: &Graph,
+        point: ProgramPoint,
+        used_block: semantic_vocabulary::BlockId,
+        used_pos: usize,
+        used_dom: &terminal_semantics::control_graph::DominanceInterval,
+    ) -> Checked<usize> {
+        let used_slot = usize::try_from(used_block.get() - 1).unwrap_or(usize::MAX);
+        let mut total = self.strict_dom_block_count[used_slot]
+            + self.block_rows[used_slot].partition_point(|row| row.pos <= used_pos);
+        if !self.has_edge_or_cleanup_rows {
+            return Ok(total);
+        }
+        let is_cleanup_or_edge = matches!(
+            point,
+            ProgramPoint::BeforeCleanup { .. }
+                | ProgramPoint::AfterCleanup { .. }
+                | ProgramPoint::Edge(_)
+        );
+        if !is_cleanup_or_edge {
+            total += self.strict_dom_edge_count[used_slot] + self.edge_target_rows[used_slot].len();
+        } else {
+            let mut cur = Some(used_block);
+            while let Some(block) = cur {
+                let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+                for &row_idx in &self.edge_target_rows[slot] {
+                    if graph.dominates(self.row_points[row_idx as usize], point)? {
+                        total += 1;
+                    }
+                }
+                cur = graph.immediate_dominator(block)?;
+            }
+            if let ProgramPoint::Edge(used_edge) = point {
+                let start = self
+                    .exact_edge_rows
+                    .partition_point(|&(edge, _)| edge < used_edge);
+                for &(edge, row_idx) in &self.exact_edge_rows[start..] {
+                    if edge != used_edge {
+                        break;
+                    }
+                    let already_counted = match self.row_locations[row_idx as usize] {
+                        RowLocation::EdgeDominated { target } => {
+                            graph.dominance_of(target)?.dominates(used_dom)
+                        }
+                        _ => false,
+                    };
+                    if !already_counted {
+                        total += 1;
+                    }
+                }
+            }
+        }
+        for &row_idx in &self.cleanup_rows {
+            if graph.dominates(self.row_points[row_idx as usize], point)? {
+                total += 1;
+            }
+        }
+        Ok(total)
+    }
+
+    fn materialize(&self, rows: &[u32]) -> Hypotheses {
+        let mut assumption_rows = Vec::new();
+        let mut axiom_rows = Vec::new();
+        let mut assumptions = Vec::new();
+        let mut axioms = Vec::new();
+        for &row_idx in rows {
+            let idx = row_idx as usize;
+            let row = self.row_ids[idx];
+            let proposition = self
+                .propositions
+                .get(self.row_props[idx].expect("validated row"))
+                .expect("validated proposition");
+            if self.row_is_axiom[idx] {
+                axiom_rows.push(row);
+                axioms.push(proposition);
+            } else {
+                assumption_rows.push(row);
+                assumptions.push(proposition);
+            }
+        }
+        Hypotheses {
+            assumption_rows,
+            axiom_rows,
+            assumptions,
+            axioms,
+        }
+    }
+
+    pub(crate) fn full(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+    ) -> Checked<Hypotheses> {
+        self.check_bad_rows(graph, tables, id, concerns, point)?;
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+        self.kept_rows.clear();
+        let is_cleanup = matches!(
+            point,
+            ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. }
+        );
+        let mut cur = Some(used_block);
+        while let Some(block) = cur {
+            let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+            let rows = &self.block_rows[slot];
+            let limit = if block == used_block {
+                rows.partition_point(|row| row.pos <= used_pos)
+            } else {
+                rows.len()
+            };
+            for row in &rows[..limit] {
+                self.kept_rows.push(row.row_idx);
+            }
+            for &row_idx in &self.edge_target_rows[slot] {
+                if !is_cleanup || graph.dominates(self.row_points[row_idx as usize], point)? {
+                    self.kept_rows.push(row_idx);
+                }
+            }
+            cur = graph.immediate_dominator(block)?;
+        }
+        if let ProgramPoint::Edge(used_edge) = point {
+            let start = self
+                .exact_edge_rows
+                .partition_point(|&(edge, _)| edge < used_edge);
+            for &(edge, row_idx) in &self.exact_edge_rows[start..] {
+                if edge != used_edge {
+                    break;
+                }
+                let already_counted = match self.row_locations[row_idx as usize] {
+                    RowLocation::EdgeDominated { target } => {
+                        graph.dominance_of(target)?.dominates(used_dom)
+                    }
+                    _ => false,
+                };
+                if !already_counted {
+                    self.kept_rows.push(row_idx);
+                }
+            }
+        }
+        for &row_idx in &self.cleanup_rows {
+            if graph.dominates(self.row_points[row_idx as usize], point)? {
+                self.kept_rows.push(row_idx);
+            }
+        }
+        self.kept_rows.sort_unstable();
+        Ok(self.materialize(&self.kept_rows))
+    }
+
+    pub(crate) fn narrowed_or_full(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+        goal: &Proposition,
+    ) -> Checked<NarrowedKnowledge> {
+        self.check_bad_rows(graph, tables, id, concerns, point)?;
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+        let used_start = used_dom.traversal_start();
+        self.goal_vals.clear();
+        if !goal.visit_value_ids(|value| self.goal_vals.push(value)) {
+            return Ok(NarrowedKnowledge::All(
+                self.full(graph, tables, id, concerns, point)?,
+            ));
+        }
+        if self.stamp == u32::MAX {
+            self.visited_val.fill(0);
+            self.visited_row.fill(0);
+            self.stamp = 1;
+        } else {
+            self.stamp += 1;
+        }
+        let stamp = self.stamp;
+        self.queue.clear();
+        self.kept_rows.clear();
+        for &val in &self.goal_vals {
+            if let Some(dense) = self.lookup_val(val)
+                && self.visited_val[dense as usize] != stamp
+            {
+                self.visited_val[dense as usize] = stamp;
+                self.queue.push(dense);
+            }
+        }
+        while let Some(dense) = self.queue.pop() {
+            let (start, end) = self.val_row_ranges[dense as usize];
+            let entries = &self.val_rows[start as usize..end as usize];
+            let limit = entries.partition_point(|entry| {
+                (entry.traversal_start, entry.pos) <= (used_start, used_pos)
+            });
+            for entry in &entries[..limit] {
+                let row_idx = entry.row_idx as usize;
+                if self.visited_row[row_idx] == stamp {
+                    continue;
+                }
+                self.visited_row[row_idx] = stamp;
+                if !self.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
+                    continue;
+                }
+                self.kept_rows.push(entry.row_idx);
+                let (val_start, val_end) = self.row_val_ranges[row_idx];
+                for &other_val in &self.row_vals[val_start as usize..val_end as usize] {
+                    if self.visited_val[other_val as usize] != stamp {
+                        self.visited_val[other_val as usize] = stamp;
+                        self.queue.push(other_val);
+                    }
+                }
+            }
+        }
+        for &row_idx in &self.always_kept {
+            let idx = row_idx as usize;
+            if self.visited_row[idx] != stamp
+                && self.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+            {
+                self.visited_row[idx] = stamp;
+                self.kept_rows.push(row_idx);
+            }
+        }
+        self.kept_rows.sort_unstable();
+        let total = self.count_dominating(graph, point, used_block, used_pos, used_dom)?;
+        let hypotheses = self.materialize(&self.kept_rows);
+        if self.kept_rows.len() < total {
+            Ok(NarrowedKnowledge::Narrowed(hypotheses))
+        } else {
+            Ok(NarrowedKnowledge::All(hypotheses))
+        }
+    }
+
+    fn collect_narrowed_for_values(
+        &mut self,
+        graph: &Graph,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<()> {
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+        let used_start = used_dom.traversal_start();
+        if self.stamp == u32::MAX {
+            self.visited_val.fill(0);
+            self.visited_row.fill(0);
+            self.stamp = 1;
+        } else {
+            self.stamp += 1;
+        }
+        let stamp = self.stamp;
+        self.queue.clear();
+        self.kept_rows.clear();
+        for &val in values {
+            if let Some(dense) = self.lookup_val(val)
+                && self.visited_val[dense as usize] != stamp
+            {
+                self.visited_val[dense as usize] = stamp;
+                self.queue.push(dense);
+            }
+        }
+        while let Some(dense) = self.queue.pop() {
+            let (start, end) = self.val_row_ranges[dense as usize];
+            let entries = &self.val_rows[start as usize..end as usize];
+            let limit = entries.partition_point(|entry| {
+                (entry.traversal_start, entry.pos) <= (used_start, used_pos)
+            });
+            for entry in &entries[..limit] {
+                let row_idx = entry.row_idx as usize;
+                if self.visited_row[row_idx] == stamp {
+                    continue;
+                }
+                self.visited_row[row_idx] = stamp;
+                if !self.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
+                    continue;
+                }
+                self.kept_rows.push(entry.row_idx);
+                let (val_start, val_end) = self.row_val_ranges[row_idx];
+                for &other_val in &self.row_vals[val_start as usize..val_end as usize] {
+                    if self.visited_val[other_val as usize] != stamp {
+                        self.visited_val[other_val as usize] = stamp;
+                        self.queue.push(other_val);
+                    }
+                }
+            }
+        }
+        for &row_idx in &self.always_kept {
+            let idx = row_idx as usize;
+            if self.visited_row[idx] != stamp
+                && self.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+            {
+                self.visited_row[idx] = stamp;
+                self.kept_rows.push(row_idx);
+            }
+        }
+        self.kept_rows.sort_unstable();
+        Ok(())
+    }
+
+    /// The dominating hypotheses connected to `values` (plus value-free facts).
+    /// Used by `joins::argument_bounds` and `result_summaries` so large
+    /// machines do not build a `Prover` over hundreds of unrelated facts.
+    pub(crate) fn narrowed_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<Hypotheses> {
+        self.check_bad_rows(graph, tables, id, concerns, point)?;
+        self.collect_narrowed_for_values(graph, point, values)?;
+        Ok(self.materialize(&self.kept_rows))
+    }
+
+    /// Dominating `(assumptions, axioms)` connected to `values` without
+    /// rejecting rigid-value rows, used by `entry_inputs::derived`.
+    pub(crate) fn narrowed_raw_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
+        self.collect_narrowed_for_values(graph, point, values)?;
+        let mut assumptions = Vec::new();
+        let mut axioms = Vec::new();
+        for &row_idx in &self.kept_rows {
+            let idx = row_idx as usize;
+            let row = tables
+                .knowledge
+                .get(self.row_ids[idx])
+                .expect("indexed knowledge row");
+            let proposition =
+                tables
+                    .propositions
+                    .checked(row.proposition, id, Construct::Machine)?;
+            if self.row_is_axiom[idx] {
+                axioms.push(proposition);
+            } else {
+                assumptions.push(proposition);
+            }
+        }
+        for &(row_id, available_from) in &self.bad_rows {
+            if !graph.dominates(available_from, point)? {
+                continue;
+            }
+            let row = tables.knowledge.get(row_id).expect("indexed bad row");
+            let proposition =
+                tables
+                    .propositions
+                    .checked(row.proposition, id, Construct::Machine)?;
+            if matches!(row.justification, Justification::OperationSemantics(_)) {
+                axioms.push(proposition);
+            } else {
+                assumptions.push(proposition);
+            }
+        }
+        Ok((assumptions, axioms))
+    }
+
+    /// Dominating leaf conjuncts `(assumptions, axioms)` connected to `values`
+    /// for `entry_inputs::known_at_indexed`.
+    pub(crate) fn narrowed_leaves_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
+        self.collect_narrowed_for_values(graph, point, values)?;
+        let mut assumptions = Vec::new();
+        let mut axioms = Vec::new();
+        for &row_idx in &self.kept_rows {
+            let idx = row_idx as usize;
+            let row = tables
+                .knowledge
+                .get(self.row_ids[idx])
+                .expect("indexed knowledge row");
+            let premises = if self.row_is_axiom[idx] {
+                &mut axioms
+            } else {
+                &mut assumptions
+            };
+            if !tables.propositions.conjuncts(row.proposition, premises) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    "identity is past the end of this machine's table",
+                ));
+            }
+        }
+        for &(row_id, available_from) in &self.bad_rows {
+            if !graph.dominates(available_from, point)? {
+                continue;
+            }
+            let row = tables.knowledge.get(row_id).expect("indexed bad row");
+            let premises = if matches!(row.justification, Justification::OperationSemantics(_)) {
+                &mut axioms
+            } else {
+                &mut assumptions
+            };
+            if !tables.propositions.conjuncts(row.proposition, premises) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    "identity is past the end of this machine's table",
+                ));
+            }
+        }
+        Ok((assumptions, axioms))
+    }
+}
+
+/// The hypotheses that share a value with `goal`, directly or through a
+/// chain of other hypotheses, plus every hypothesis that names no value.
+/// `None` when that is all of them.
+///
+/// A long machine accumulates thousands of available facts (a layout plan
+/// that fills a 64-entry record array has over 5,000), and the kernel
+/// re-checks every certificate in the context of every premise it is given,
+/// so passing all of them made each obligation cost time linear in the
+/// machine's size. A fact whose values are disjoint from the goal's
+/// component can only matter by contradicting the others; the caller keeps
+/// that case by retrying with the full set. Dropping premises cannot make
+/// the kernel accept more, and the evidence records exactly the rows used.
+pub(crate) fn connected(goal: &Proposition, hypotheses: &Hypotheses) -> Option<Hypotheses> {
+    let premises = || hypotheses.assumptions.iter().chain(&hypotheses.axioms);
+    // Dense indices for every value named anywhere, then one union-find
+    // pass joining each premise's values.
+    let mut values = Vec::new();
+    let mut complete = Vec::with_capacity(hypotheses.assumptions.len() + hypotheses.axioms.len());
+    for premise in premises() {
+        complete.push(premise.visit_value_ids(|value| values.push(value)));
+    }
+    if !goal.visit_value_ids(|value| values.push(value)) {
+        return None;
+    }
+    values.sort_unstable();
+    values.dedup();
+    let index = |value: ValueId| values.binary_search(&value).ok();
+    let mut parent = (0..values.len()).collect::<Vec<_>>();
+    fn root(parent: &mut [usize], mut node: usize) -> usize {
+        while parent[node] != node {
+            parent[node] = parent[parent[node]];
+            node = parent[node];
+        }
+        node
+    }
+    for premise in premises() {
+        let mut first = None;
+        premise.visit_value_ids(|value| {
+            let Some(node) = index(value) else { return };
+            let node = root(&mut parent, node);
+            match first {
+                None => first = Some(node),
+                Some(other) => parent[node] = root(&mut parent, other),
+            }
+        });
+    }
+    let mut goal_roots = Vec::new();
+    goal.visit_value_ids(|value| {
+        if let Some(node) = index(value) {
+            goal_roots.push(root(&mut parent, node));
+        }
+    });
+    goal_roots.sort_unstable();
+    goal_roots.dedup();
+    // A premise is kept when it names no value, could not be enumerated, or
+    // names a value of the goal's component.
+    let mut keep = |premise: &Proposition, complete: bool| {
+        let mut named = false;
+        let mut joined = false;
+        premise.visit_value_ids(|value| {
+            named = true;
+            if let Some(node) = index(value) {
+                joined |= goal_roots.binary_search(&root(&mut parent, node)).is_ok();
+            }
+        });
+        !complete || !named || joined
+    };
+    let mut narrowed = Hypotheses {
+        assumption_rows: Vec::new(),
+        axiom_rows: Vec::new(),
+        assumptions: Vec::new(),
+        axioms: Vec::new(),
+    };
+    let (assumption_complete, axiom_complete) = complete.split_at(hypotheses.assumptions.len());
+    for ((premise, row), complete) in hypotheses
+        .assumptions
+        .iter()
+        .zip(&hypotheses.assumption_rows)
+        .zip(assumption_complete)
+    {
+        if keep(premise, *complete) {
+            narrowed.assumptions.push(premise.clone());
+            narrowed.assumption_rows.push(*row);
+        }
+    }
+    for ((premise, row), complete) in hypotheses
+        .axioms
+        .iter()
+        .zip(&hypotheses.axiom_rows)
+        .zip(axiom_complete)
+    {
+        if keep(premise, *complete) {
+            narrowed.axioms.push(premise.clone());
+            narrowed.axiom_rows.push(*row);
+        }
+    }
+    (narrowed.assumptions.len() + narrowed.axioms.len()
+        < hypotheses.assumptions.len() + hypotheses.axioms.len())
+    .then_some(narrowed)
+}
+
+pub(crate) fn record_counterexample(
+    counterexamples: &mut Vec<(ObligationId, prove::OrderCounterexample)>,
+    obligation: ObligationId,
+    counterexample: prove::OrderCounterexample,
+) {
+    if let Some((_, existing)) = counterexamples
+        .iter_mut()
+        .find(|(existing_id, _)| *existing_id == obligation)
+    {
+        *existing = counterexample;
+    } else {
+        counterexamples.push((obligation, counterexample));
+    }
+}
+
+fn format_raw_counterexample(counterexample: &prove::OrderCounterexample) -> String {
+    counterexample
+        .assignments
+        .iter()
+        .map(|(subject, value)| match subject {
+            prove::CounterexampleSubject::Value(id) => format!("v{} = {value}", id.get()),
+            prove::CounterexampleSubject::Read(term) => format!("{term:?} = {value}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Declaration formation and executable obligations search the same proof
+/// rules. Their callers provide the exact typed inputs and independent facts;
+/// the resulting certificate still needs the kernel's acceptance.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_certificate(
+    context: &PropositionContext,
+    values: &dyn known::ProofValues,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+    unreached: &[ValueId],
+    activity: &mut ProofSearchActivity,
+    counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
+    diagnose: bool,
+) -> Checked<CertificateEnvelope> {
+    let mut prover = prove::Prover::new(context, assumptions, axioms, values, activity);
+    let proof = prover.prove(goal).map_err(|reason| {
+        if !diagnose {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                reason.to_owned(),
+            );
+        }
+        // Classified by the goal's form, not by which search path failed
+        // last, so the outcome does not depend on search order: the form as
+        // written, and the form of the operations that define the values it
+        // names (`prove::reach`).
+        if prover.steps_exhausted() {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::GoalStepsExhausted {
+                    limit: prover.step_limit(),
+                },
+                reason.to_owned(),
+            );
+        }
+        if prover.establishes_opposite_boolean(goal) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "the established Boolean value is the opposite of the required value".to_owned(),
+            );
+        }
+        if prover.proves_modular_offset(goal) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "the two sides differ by a proved nonzero offset at the declared integer width"
+                    .to_owned(),
+            );
+        }
+        if diagnose {
+            if let Some(counterexample) = prover.order_counterexample(goal) {
+                let detail = match counterexamples {
+                    Some(out) => {
+                        record_counterexample(out, obligation, counterexample);
+                        "does not follow from the premises in scope".to_owned()
+                    }
+                    None => format!(
+                        "does not follow from the premises in scope (counterexample: {})",
+                        format_raw_counterexample(&counterexample)
+                    ),
+                };
+                return unproved(id, obligation, UnprovedCause::NoDerivation, detail);
+            }
+            if prover.floor_only() {
+                let mut probe_activity = ProofSearchActivity::default();
+                let mut probe_prover =
+                    prove::Prover::new(context, assumptions, axioms, values, &mut probe_activity);
+                if let Ok(default_proof) = probe_prover.prove(goal)
+                    && proof_admission::accept_certificate(
+                        context,
+                        goal,
+                        assumptions,
+                        axioms,
+                        &default_proof,
+                    )
+                    .is_ok()
+                {
+                    return unproved(
+                        id,
+                        obligation,
+                        UnprovedCause::NoDerivation,
+                        "requires automation beyond the required automatic discharge floor; \
+                         cite a lemma, branch, or strengthen premises"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+        let cause = if prover.has_rules_for(goal) && !prover.beyond_rules(goal, unreached) {
+            UnprovedCause::NoDerivation
+        } else if prover.has_input_counterexample(goal, unreached) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "an input allowed by the stated premises violates this obligation".to_owned(),
+            );
+        } else {
+            UnprovedCause::NoRuleForGoalForm
+        };
+        unproved(id, obligation, cause, reason.to_owned())
+    })?;
+    let identity = EvidenceIdentity::new(obligation.get()).ok_or_else(|| {
+        refusal(
+            RefusalReason::ForeignIdentity,
+            id,
+            Construct::Obligation(obligation),
+            "obligation identity is not an evidence identity",
+        )
+    })?;
+    Ok(CertificateEnvelope {
+        identity,
+        proof_system_marker: ProofSystemMarker::CURRENT,
+        proof,
+    })
+}
+
+pub(crate) fn unproved(
+    id: MachineId,
+    obligation: ObligationId,
+    cause: UnprovedCause,
+    detail: String,
+) -> Refusal {
+    Refusal {
+        reason: RefusalReason::Unproved(cause),
+        site: terminal_check_tables::RefusalSite::Machine(id, Construct::Obligation(obligation)),
+        source_span: None,
+        detail,
+        obligation: None,
+    }
+}
+
+/// Kernel axioms for an already formed obligation. Its observations retain
+/// their own bounds regardless of what the enclosing comparison asks for.
+/// Observation facts follow the graph facts in first occurrence order so
+/// explicit proof replay can reconstruct the same positions.
+pub(crate) fn formed_observation_axioms<'a>(
+    goal: &Proposition,
+    graph_axioms: impl Into<std::borrow::Cow<'a, [Proposition]>>,
+) -> std::borrow::Cow<'a, [Proposition]> {
+    let mut axioms = graph_axioms.into();
+    let graph_count = axioms.len();
+    goal.visit_scalar_terms(|subject| {
+        if let ScalarTerm::StructuralRead { path, .. } = subject
+            && let Some(bound) = terminal_semantics::structural_observation_bound(path, subject)
+            && !axioms[graph_count..].contains(&bound)
+        {
+            axioms.to_mut().push(bound);
+        }
+    });
+    axioms
+}

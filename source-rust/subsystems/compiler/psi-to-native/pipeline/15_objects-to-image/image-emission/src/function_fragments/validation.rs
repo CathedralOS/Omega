@@ -296,7 +296,6 @@ mod stack {
 
 use super::{Error, attribution, host, source};
 use crate::ObjectArtifact;
-use object_file::{SectionKind, SymbolKind, SymbolSection, entry_symbol_name};
 
 pub(crate) fn validate_available(artifact: &ObjectArtifact) -> Result<(), Error> {
     if let Some(replay) = &artifact.fragment_replay {
@@ -333,7 +332,7 @@ fn validate_current(artifact: &ObjectArtifact) -> Result<(), Error> {
         }
         return Ok(());
     }
-    if !crate::object::object_artifact::stack_demand::validate_carried_stack_facts(artifact) {
+    if !crate::object_artifact::stack_demand::validate_carried_stack_facts(artifact) {
         return Err(Error::Mismatch(
             "carried physical stack facts differ from the emitted call graph",
         ));
@@ -346,10 +345,11 @@ fn validate_original(
     artifact: &ObjectArtifact,
 ) -> Result<(), Error> {
     let source = replay.fragment_source();
-    object_file::validate_optimized_relocation_free_object_container(source)
-        .map_err(Error::Source)?;
     if artifact.emission_input.as_ref()
-        != &crate::object_input::ObjectEmissionInput::from_publication(source.publication())
+        != &crate::object_input::ObjectEmissionInput::from_issued(
+            source.publication(),
+            source.shared_sections(),
+        )
     {
         return Err(Error::Mismatch(
             "body readback records differ from retained original",
@@ -377,8 +377,9 @@ fn validate_original(
             "current object publication differs from retained original",
         ));
     }
-    // The fixed-frame audit reconstructs these projections from retained instructions.
-    // An object readback checks its current, immutable publication against the carried facts.
+    // The fixed-frame audit reconstructs these projections from retained instructions
+    // and replays stage 14's object construction. An object readback checks its
+    // current, immutable publication against the carried facts.
     if artifact.call_origins() != &source.emission_facts().physical.calls {
         return Err(Error::Mismatch(
             "object call origins differ from retained publication",
@@ -418,49 +419,31 @@ fn validate(
             "object differs from its current publication input",
         ));
     }
+    let sections = source.sections();
+    if !artifact.private_functions.is_empty()
+        || artifact.object != sections.object
+        || artifact.relocations != sections.relocations
+        || artifact.text_bytes != sections.text_bytes
+        || artifact.data_bytes != sections.data_bytes
+        || artifact.foreign_calls != sections.foreign_calls
+        || artifact.retained_entry_storage != sections.retained_entry_storage
+        || artifact.byte_literal_pool != sections.byte_literal_pool
+        || artifact.code_descriptor_pool != sections.code_descriptor_pool
+        || artifact.native_code_layout_pool != sections.native_code_layout_pool
+    {
+        return Err(Error::Mismatch(
+            "shared object sections differ from stage 14 publication",
+        ));
+    }
     let text = source.text_section();
-    let layout = &artifact.object.layout;
-    let code_text_len =
-        artifact
-            .private_functions
-            .iter()
-            .try_fold(text.bytes.len(), |total, carrier| {
-                total
-                    .checked_add(carrier.function.byte_count)
-                    .ok_or(Error::Overflow)
-            })?;
-    super::byte_literals::validate(source, artifact, code_text_len)?;
     let image_data = super::image_data::ObjectImageData::prepare(source)?;
     if image_data != artifact.image_data {
         return Err(Error::Mismatch(
             "object image data differs from its retained physical source",
         ));
     }
-    super::code_descriptors::validate(artifact, image_data.selections.as_ref())?;
-    super::native_code_layouts::validate(artifact, image_data.selections.as_ref())?;
-    super::image_residence::validate(source, artifact)?;
-    let private_identities = super::private_addresses::identities(
-        &artifact.foreign_calls,
-        &text.unresolved_image_addresses,
-        text.psi,
-    )?;
-    let private_address_records = super::private_addresses::validate(
-        &private_identities,
-        &text.unresolved_image_addresses,
-        artifact,
-    )?;
-    let code_descriptor_count = artifact
-        .code_descriptor_pool
-        .as_ref()
-        .map_or(0, |pool| pool.descriptors.len());
-    let native_count = artifact
-        .native_code_layout_pool
-        .as_ref()
-        .map_or(0, |pool| pool.layouts.len());
-    let pool = artifact.byte_literal_pool.as_ref();
-    let expected_text_len = code_text_len
-        .checked_add(pool.map_or(0, |pool| pool.byte_count))
-        .ok_or(Error::Overflow)?;
+    super::code_descriptors::validate_selections(artifact, image_data.selections.as_ref())?;
+    super::native_code_layouts::validate_selections(artifact, image_data.selections.as_ref())?;
     let requires_graph_storage_replay =
         text.functions
             .iter()
@@ -475,57 +458,33 @@ fn validate(
         || artifact.target != text.target
         || artifact.entry != text.semantic_entry
         || artifact.object.target != text.target
-        || artifact.text_bytes.len() != expected_text_len
-        || !artifact.text_bytes.starts_with(&text.bytes)
         || artifact.relocations.target != text.target
         || artifact.port_effects != super::port_effects::produce(source)?
-        || layout.function_symbols.len() != private_identities.len()
-        || layout.sections.len() != 1 + usize::from(code_descriptor_count + native_count != 0)
-        || layout.symbols.len()
-            != text.functions.len()
-                + private_identities.len()
-                + usize::from(pool.is_some())
-                + code_descriptor_count
-                + native_count
-                + usize::from(artifact.retained_entry_storage.is_valid())
-                + layout.normalized_imports.len()
         || artifact.functions.len() != text.functions.len()
+        || artifact.functions.len() != sections.functions.len()
     {
         return Err(Error::Mismatch(
             "shared object root or unsupported effect roster changed",
         ));
     }
-    let (_, section) = layout
-        .sections
-        .iter()
-        .find(|(_, section)| section.kind == SectionKind::Text)
-        .ok_or(Error::Mismatch("object has no text section"))?;
-    if section.kind != SectionKind::Text
-        || section.size != artifact.text_bytes.len()
-        || section.alignment != host(text.section_alignment)?
-    {
-        return Err(Error::Mismatch("shared object text geometry changed"));
-    }
     let fragments = source::fragments(source);
     let temporary_stack_bytes = if text.functions.is_empty() {
         Vec::new()
     } else {
-        {
-            let replayed = source::decoded_temporary_stack_bytes_by_function(source)?;
-            if replayed != source::temporary_stack_bytes_by_function(source)? {
-                return Err(Error::Mismatch(
-                    "temporary stack plan differs from independently decoded instruction effects",
-                ));
-            }
-            replayed
+        let replayed = source::decoded_temporary_stack_bytes_by_function(source)?;
+        if replayed != source::temporary_stack_bytes_by_function(source)? {
+            return Err(Error::Mismatch(
+                "temporary stack plan differs from independently decoded instruction effects",
+            ));
         }
+        replayed
     };
     let mut attribution_cursor = 0usize;
-    for ((placed, function), (symbol_handle, symbol)) in text
+    for ((placed, function), expected_location) in text
         .functions
         .iter()
         .zip(&artifact.functions)
-        .zip(layout.symbols.iter())
+        .zip(&sections.functions)
     {
         let abstracted = source::function_facts(source, placed.machine)?;
         let abi = source::function_abi(source, placed.machine)?;
@@ -533,14 +492,8 @@ fn validate(
             .function(placed.machine)
             .ok_or(Error::Mismatch("missing current fragment"))?;
         let (attachment, provenance) = source::fragment_metadata(source, placed.machine)?;
-        let offset = host(placed.section_offset)?;
-        let length = host(placed.byte_count)?;
-        let entry = placed.machine == text.semantic_entry;
-        let expected_name = if entry {
-            entry_symbol_name(text.target)
-        } else {
-            format!("omega_terminal_machine_{}", placed.machine.get())
-        };
+        let offset = expected_location.text_offset;
+        let length = expected_location.byte_count;
         let parameter_abi_matches = |published: Option<(
             &calling_conventions::CallPlan,
             &[target_vocabulary::ScalarAbiValue],
@@ -552,21 +505,13 @@ fn validate(
             }
             _ => false,
         };
-        if function.machine != placed.machine
+        if function.location != *expected_location
+            || function.machine != placed.machine
             || function.attachment != attachment
             || function.provenance != *provenance
             || function.scalar_abi != abi.scalar
             || function.mixed_structural_scalar_abi != abi.mixed_structural_scalar
             || !parameter_abi_matches(abi.parameter_abi())
-            || function.text_offset != offset
-            || function.byte_count != length
-            || function.symbol != symbol_handle
-            || symbol.name != expected_name
-            || symbol.offset != offset
-            || symbol.size != length
-            || symbol.kind != SymbolKind::Function
-            || symbol.section != SymbolSection::Section(SectionKind::Text)
-            || (entry && layout.entry_symbol != symbol_handle)
         {
             return Err(Error::Mismatch(
                 "shared object function or symbol differs from current data",
@@ -637,39 +582,7 @@ fn validate(
             "shared object retains a foreign semantic attribution",
         ));
     }
-    let mut private_symbols = layout.symbols.iter().skip(text.functions.len());
-    let mut private_offset = text.bytes.len();
-    for (carrier, (_, function_symbol)) in artifact
-        .private_functions
-        .iter()
-        .zip(layout.function_symbols.iter())
-    {
-        let length = carrier.function.byte_count;
-        let Some((symbol_handle, symbol)) = private_symbols.next() else {
-            return Err(Error::Mismatch("object lacks a private function symbol"));
-        };
-        if carrier.function.symbol != symbol_handle
-            || carrier.function.text_offset != private_offset
-            || function_symbol.identity != carrier.identity
-            || function_symbol.symbol != symbol_handle
-            || symbol.section != SymbolSection::Section(SectionKind::Text)
-            || symbol.offset != private_offset
-            || symbol.size != length
-            || symbol.kind != SymbolKind::Function
-            || symbol.name.is_empty()
-            || artifact
-                .text_bytes
-                .get(private_offset..private_offset + length)
-                .is_none()
-        {
-            return Err(Error::Mismatch(
-                "private function carrier is inconsistent with the emitted object",
-            ));
-        }
-        private_offset = private_offset.checked_add(length).ok_or(Error::Overflow)?;
-    }
     super::structural::validate_settlements(source, &artifact.boundary_settlements)?;
-    super::imports::validate(source, artifact, private_address_records)?;
     if let Some(binding) = artifact.hosted_receiver_binding() {
         crate::entries::hosted_receiver::validate_binding(artifact, binding)
             .map_err(|_| Error::Mismatch("hosted receiver binding differs from replayed object"))?;

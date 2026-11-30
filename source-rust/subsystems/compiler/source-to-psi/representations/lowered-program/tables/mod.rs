@@ -121,6 +121,15 @@ pub enum Construct {
     Invocation(InvocationId),
 }
 
+impl From<terminal_psi::CallSite> for Construct {
+    fn from(site: terminal_psi::CallSite) -> Self {
+        match site {
+            terminal_psi::CallSite::Operation(id) => Self::Operation(id),
+            terminal_psi::CallSite::Edge(id) => Self::Edge(id),
+        }
+    }
+}
+
 /// Why a requested borrow conflicts with existing access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoanConflict {
@@ -391,6 +400,10 @@ pub struct QuotientSoundness {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedOperation {
     pub callee: semantic_vocabulary::MachineId,
+    /// When `Some(site)`, the statement applies only to that exact invocation
+    /// site (for example, a forwarded generic call whose callback binders
+    /// differ across sites calling the same template).
+    pub site: Option<semantic_vocabulary::InvocationSite>,
     pub statement: semantic_vocabulary::Proposition,
 }
 

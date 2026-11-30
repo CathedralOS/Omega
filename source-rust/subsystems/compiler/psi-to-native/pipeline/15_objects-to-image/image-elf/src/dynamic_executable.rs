@@ -364,7 +364,7 @@ mod tests {
         FinalImage, FinalImageImportPlan, FinalImageMemory, FinalImageRelocation,
         FinalImageSection, FinalImageSymbol,
     };
-    use object_file::{RelocationKind, SymbolKind};
+    use native_object::{RelocationKind, SymbolKind};
     use target::{TargetProfile, normalize_elf_interpreter_plan};
 
     const PRIVATE_CALLBACK_OFFSET: usize = 40;

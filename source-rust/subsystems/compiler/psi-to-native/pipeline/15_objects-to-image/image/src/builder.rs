@@ -12,7 +12,7 @@ mod copies {
     };
     use crate::symbols::{final_image_section, final_image_symbol_handle};
     use arena::Handle;
-    use object_file::{ObjectPlan, RelocationPlan, SectionKind, SymbolKind, SymbolSection};
+    use native_object::{ObjectPlan, RelocationPlan, SectionKind, SymbolKind, SymbolSection};
 
     pub(super) fn copy_object_symbols(image: &mut FinalImage, object: &ObjectPlan) {
         image
@@ -117,7 +117,7 @@ mod copies {
             .insert_many(relocations.records().map(|(_, relocation)| {
                 let symbol_handle = final_image_symbol_handle(relocation.symbol_handle);
                 FinalImageRelocation {
-                    section: final_image_section(object_file::SymbolSection::Section(
+                    section: final_image_section(native_object::SymbolSection::Section(
                         relocation.section,
                     )),
                     offset: relocation.offset,
@@ -135,7 +135,7 @@ mod copies {
 }
 
 mod sections {
-    use object_file::{ObjectPlan, SectionKind};
+    use native_object::{ObjectPlan, SectionKind};
 
     pub(super) fn section_size(object: &ObjectPlan, kind: SectionKind) -> usize {
         object
@@ -160,7 +160,7 @@ mod sections {
 
 use crate::final_image::{FinalImage, FinalImageMemory};
 use crate::symbols::final_image_symbol_handle;
-use object_file::{ObjectPlan, RelocationPlan, SectionKind, SymbolKind};
+use native_object::{ObjectPlan, RelocationPlan, SectionKind, SymbolKind};
 use target::NativeTarget;
 
 pub struct FinalImageInput<'a, Imports = &'a machine_code::import_code::EncodedImportProgram> {

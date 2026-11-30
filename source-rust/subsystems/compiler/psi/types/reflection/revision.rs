@@ -85,6 +85,10 @@ pub(super) fn graph_revision(
                 optional_text(&mut hash, &declaration.application_identity);
                 handles(&mut hash, &declaration.members);
                 identities(&mut hash, &declaration.retired_identities);
+                if !declaration.parameter_references.is_empty() {
+                    hash.string_framed("schema application parameters");
+                    handles(&mut hash, &declaration.parameter_references);
+                }
             }
             SchemaNode::Field(field) => {
                 hash.byte(2);
@@ -110,6 +114,15 @@ pub(super) fn graph_revision(
                 hash.byte(4);
                 hash.string_framed(&reference.owner_identity);
                 hash.string_framed(&reference.owner_kind);
+                hash.string_framed(&reference.name);
+                hash.string_framed(&reference.application_identity);
+            }
+            SchemaNode::ParameterReference(reference) => {
+                hash.byte(5);
+                hash.string_framed(&reference.declaring_owner);
+                hash.bytes_framed(&reference.declaring_source_revision);
+                hash.u64(u64::from(reference.declaration_position));
+                hash.string_framed(&reference.parameter_identity);
                 hash.string_framed(&reference.name);
                 hash.string_framed(&reference.application_identity);
             }

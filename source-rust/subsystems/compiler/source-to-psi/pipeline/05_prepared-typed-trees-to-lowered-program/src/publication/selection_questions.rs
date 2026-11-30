@@ -466,6 +466,11 @@ fn formed_product_inputs(
                 .heads
                 .insert((selected.supplying_application, selected.owner, head));
         }
+        if let Some(scope_head) = selected.selected_scope_head(typed) {
+            inputs
+                .heads
+                .insert((selected.supplying_application, selected.owner, scope_head));
+        }
         let Some(application) = &selected.argument.application else {
             continue;
         };
@@ -650,9 +655,22 @@ impl Capture<'_> {
         if !self.valid_symbol(target, "referenced declaration") {
             return;
         }
-        // An applied header reads substituted types in the supplying scope.
-        // Its own formals and binders still belong to the authored signature.
-        let owner = if self.typed.symbols.get(target).parent == self.owner {
+        // The supplier owns substituted arguments. Formals still in the
+        // admitted signature belong to the member or its declaring schema.
+        let parent = self.typed.symbols.get(target).parent;
+        let declared_by_schema = self.active_signature_view.is_some_and(|view| {
+            self.typed
+                .trait_machine_signature(view.symbol)
+                .is_some_and(|(declaration, _)| {
+                    parent == declaration.symbol
+                        && self
+                            .typed
+                            .trait_type_parameters(declaration)
+                            .iter()
+                            .any(|parameter| parameter.symbol == target)
+                })
+        });
+        let owner = if parent == self.owner || declared_by_schema {
             self.owner
         } else {
             self.dependency_owner.unwrap_or(self.owner)
@@ -1035,14 +1053,19 @@ impl TypedReferences for Capture<'_> {
             // also exposes the template, whose clauses are a separate read.
             // So are a template requirement's, which its own check form reads.
             None => {
-                // Walking a trait can encounter closed requirements formed for a
-                // different check form. Their operators belong to the exact
-                // signature view admitted when that form reads the requirement.
-                if !self.admitted.contains(signature.symbol)
-                    && self
-                        .typed
-                        .closed_requirement_application(signature.symbol)
-                        .is_some()
+                // Walking a trait also visits signatures formed for its other
+                // applications. Only an admitted view reads those substituted
+                // parameters. The declaration reads its original signature.
+                let substituted = self
+                    .typed
+                    .trait_machine_signature(signature.symbol)
+                    .is_some_and(|(_, declared)| declared != signature);
+                if substituted
+                    || (!self.admitted.contains(signature.symbol)
+                        && self
+                            .typed
+                            .closed_requirement_application(signature.symbol)
+                            .is_some())
                 {
                     return false;
                 }
@@ -2533,6 +2556,7 @@ mod tests {
             operator: BinaryOperator::Equal,
             right: value,
             policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            policy_operands: None,
             negation: false,
         });
         let expression = typed.expression_table.insert(node.clone());

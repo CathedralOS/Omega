@@ -82,8 +82,7 @@ impl Program<'_> {
         root.try_visit(typed, &mut |scope: &AppliedTraitScope<'_>| -> Result<(), &'static str> {
             // This representation owns callable requirement fields. An ordinary or erased
             // value/evidence field needs its own complete retained account, never omission.
-            if typed.symbols.child_handles(scope.declaration.symbol).into_iter().flatten()
-                .any(|field| typed.symbols.get(field).kind == symbols::SymbolKind::Field) {
+            if scope.declaration.has_value_fields(typed) {
                 return Err("static record schema has a field without its complete value or evidence account");
             }
             let application = identity(scope)?;
@@ -241,6 +240,7 @@ impl Program<'_> {
                     scope: Vec::new(),
                     source_scope: program.source_scope.clone(),
                     const_scope: Vec::new(),
+                    ..Default::default()
                 },
             })
         })?;
@@ -642,6 +642,7 @@ mod tests {
             receiver: Default::default(),
             target_symbol: target,
             static_machine_parameter: Default::default(),
+            callback_result_relation: Default::default(),
             target: Identifier::generated("apply"),
             static_requirement_dispatch: None,
             machine_arguments: Box::new([]),
@@ -978,6 +979,7 @@ mod tests {
                         required_contract: None,
                         static_reach_binding: None,
                         static_reach_arguments: Vec::new(),
+                        forwarded_binders: Vec::new(),
                         proof_arguments: Vec::new(),
                     },
                     result: None,

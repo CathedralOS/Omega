@@ -8,7 +8,7 @@ use native_artifact::{DynamicElfNativeArtifactIdentity, NativeArtifactIdentity};
 use std::path::Path;
 use target::NativeApplicationMetadata;
 use terminal_codec::CanonicalTerminalArtifact;
-use verified_optimization_input::RetainedTerminalArtifact;
+use target_bound_proposal::RetainedTerminalArtifact;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedNativeProgramIdentity {

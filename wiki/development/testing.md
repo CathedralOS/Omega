@@ -348,7 +348,10 @@ Package review of a sample using std takes minutes with an unoptimized binary:
 31 projects took 66 s with the optimized CLI and 436 s unoptimized, with the
 same results. The dev profile is opt-level 1, so compatible gate builds and a
 plain `mbx build -p omega` reuse existing build outputs. The gate runs the
-authenticated Cargo executable directly. Source identity must stay unchanged
+authenticated Cargo executable directly. Both `sample-gate` and `qualify` set
+`OMEGA_LIBRARY_ROOT` to the verified checkout’s `source/library` for each compiler
+invocation. A cached development binary can otherwise read the library from the
+worktree where Cargo first built it. Source identity must stay unchanged
 during producer preparation, and the gate rechecks recorded binary digests
 after the samples finish.
 
@@ -392,7 +395,10 @@ no-oracle/freestanding reporting and positive package-review behavior are unchan
 
 `mbx xtask sample-gate --programs-only` omits probe and control trees.
 `mbx xtask sample-gate --facts` limits the run to `samples/cli/facts`.
-`--filter` selects path fragments.
+`--filter` selects path fragments. Add `--exact` to select projects by their full
+repository-relative paths. For example, `--exact --filter samples/cli/facts/float_comparison_route`
+selects that project alone. List several paths with commas or repeat `--filter`.
+The gate reports missing exact paths before it builds the compiler.
 The unfiltered gate still checks every discovered project.
 By default the gate runs one sample per CPU available to its process, up to the
 CPU budget inherited from mbx. Use `--jobs <n>` to choose a worker count.

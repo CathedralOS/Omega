@@ -88,9 +88,16 @@ impl Terminator {
         self.storage_uses_with_arguments(|_| true)
     }
 
-    /// Branch and tail-call arguments may transport a pointer without
-    /// materializing its referent. Cleanup and inspected values still count.
-    pub fn storage_uses_with_arguments(
+    /// Storage read or forwarded by the terminator itself, excluding scheduled
+    /// edge cleanup so liveness analyses cannot keep a dying root alive through
+    /// its own disposal actions.
+    pub fn execution_storage_uses(&self) -> Vec<crate::OperationProjection<'_>> {
+        self.execution_storage_uses_with_arguments(|_| true)
+    }
+
+    /// Storage read or forwarded by the terminator itself, filtering branch and
+    /// call arguments through `include` and excluding scheduled edge cleanup.
+    pub fn execution_storage_uses_with_arguments(
         &self,
         include: impl Fn(&StructuralArgument) -> bool,
     ) -> Vec<crate::OperationProjection<'_>> {
@@ -144,6 +151,16 @@ impl Terminator {
                     .map(argument),
             );
         }
+        projections
+    }
+
+    /// Branch and tail-call arguments may transport a pointer without
+    /// materializing its referent. Cleanup and inspected values still count.
+    pub fn storage_uses_with_arguments(
+        &self,
+        include: impl Fn(&StructuralArgument) -> bool,
+    ) -> Vec<crate::OperationProjection<'_>> {
+        let mut projections = self.execution_storage_uses_with_arguments(include);
         for (_, actions) in self.cleanup_rosters() {
             for action in actions {
                 projections.push(crate::OperationProjection {
@@ -493,4 +510,58 @@ macro_rules! return_or_return_structural_pattern {
         $crate::Terminator::Return { $($fields)* }
             | $crate::Terminator::ReturnStructural { $($fields)* }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::StructuralAccess;
+
+    #[test]
+    fn execution_storage_uses_includes_case_arm_arguments_and_excludes_cleanup() {
+        let place = |raw| PlaceId::new(raw).unwrap();
+        let edge = |raw| EdgeId::new(raw).unwrap();
+        let block = |raw| BlockId::new(raw).unwrap();
+        let case = |raw| StructuralCaseId::new(raw).unwrap();
+
+        let terminator = Terminator::StructuralCase {
+            source: place(1),
+            path: Vec::new(),
+            cases: vec![
+                StructuralCaseSuccessorEdge {
+                    edge: edge(1),
+                    target: block(2),
+                    case: case(1),
+                    payload_fields: Vec::new(),
+                    structural_arguments: vec![StructuralArgument::whole(
+                        place(2),
+                        StructuralAccess::Owned,
+                    )],
+                    cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place(3))],
+                },
+                StructuralCaseSuccessorEdge {
+                    edge: edge(2),
+                    target: block(3),
+                    case: case(2),
+                    payload_fields: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    cleanup_actions: vec![TerminalAffineCleanupAction::RetireHome(place(4))],
+                },
+            ],
+        };
+
+        let execution_roots: Vec<PlaceId> = terminator
+            .execution_storage_uses()
+            .into_iter()
+            .map(|projection| projection.root)
+            .collect();
+        assert_eq!(execution_roots, vec![place(1), place(2)]);
+
+        let all_roots: Vec<PlaceId> = terminator
+            .storage_uses()
+            .into_iter()
+            .map(|projection| projection.root)
+            .collect();
+        assert_eq!(all_roots, vec![place(1), place(2), place(3), place(4)]);
+    }
 }

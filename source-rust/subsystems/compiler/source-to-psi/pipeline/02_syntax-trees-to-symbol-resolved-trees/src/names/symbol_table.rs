@@ -217,6 +217,12 @@ mod children {
                     .span_or_empty(binders),
                 _ => &[],
             };
+            let declarations = resolved_declarations(program);
+            let local_arrows = crate::resolution::names::mathematical::local_arrow_binders(
+                definition,
+                &declarations.mathematical_parameters,
+                &declarations.mathematical_types,
+            );
             builder.insert_children(
                 definition_symbol,
                 type_parameter_seeds(
@@ -235,7 +241,17 @@ mod children {
                         .map(|parameter| {
                             symbol_seed(SymbolKind::Parameter, &parameter.name, has_sources)
                         }),
-                ),
+                )
+                .chain(local_arrows.iter().map(|handle| {
+                    let crate::source_resolved::mathematical::MathematicalType::Arrow {
+                        binder: Some((name, _)),
+                        ..
+                    } = declarations.mathematical_types.get(*handle)
+                    else {
+                        unreachable!()
+                    };
+                    symbol_seed(SymbolKind::Local, name, has_sources)
+                })),
             );
         }
     }
@@ -1216,12 +1232,13 @@ pub(super) fn insert_selected_machine_children(
 
 pub(super) fn append_runtime_callable_symbols(
     program: &mut SymbolResolvedTrees,
+    start: usize,
 ) -> Vec<crate::source_resolved::callable_values::RuntimeCallableContractHandle> {
     let pending = program
         .tables
         .declarations
         .runtime_callable_contracts
-        .iter()
+        .iter_from(start)
         .filter(|(_, contract)| !contract.signature.symbol.is_valid())
         .map(|(handle, contract)| (handle, contract.signature.clone()))
         .collect::<Vec<_>>();
@@ -1272,11 +1289,12 @@ pub(super) fn append_runtime_callable_symbols(
     Append implementation-owned children after the whole declaration cohort
     has identities. A later completion uses this same operation with a selected
     cohort: existing state/parameter/local handles are never assigned again.
+    Returns whether any state received a fresh symbol.
 */
 pub(super) fn append_body_symbols(
     program: &mut SymbolResolvedTrees,
     selected_machines: &[symbols::SymbolHandle],
-) -> Result<(), Vec<diagnostics::Diagnostic>> {
+) -> Result<bool, Vec<diagnostics::Diagnostic>> {
     if selected_machines.iter().any(|selected| {
         !selected.is_valid()
             || !program
@@ -1288,11 +1306,12 @@ pub(super) fn append_body_symbols(
             "body symbol completion requires an existing machine declaration",
         )]);
     }
+    let selected = crate::resolution::SelectedMachines::new(selected_machines);
     let has_sources = program.symbols.source_files().next().is_some();
     let mut new_states = Vec::new();
     let declarations = &mut program.tables.declarations;
     for machine in program.roots.machines.iter() {
-        if !selected_machines.contains(&machine.symbol) {
+        if !selected.contains(machine.symbol) {
             continue;
         }
         for state_handle in declarations
@@ -1373,6 +1392,7 @@ pub(super) fn append_body_symbols(
             }
         }
     }
+    let added_states = !new_states.is_empty();
     for (type_parameters, state_handle) in new_states {
         let state = declarations.machine_states.get_mut(state_handle);
         let type_parameters = declarations
@@ -1400,16 +1420,19 @@ pub(super) fn append_body_symbols(
             );
         }
     }
-    Ok(())
+    Ok(added_states)
 }
 
 pub(super) fn bind_package_openings(
     program: &mut SymbolResolvedTrees,
+    first_parameter: usize,
+    first_statement: usize,
+    first_opening: usize,
 ) -> Result<(), diagnostics::Diagnostic> {
     use crate::source_resolved::statement::Statement;
     use diagnostics::Diagnostic;
     let types = &mut program.tables.declarations.child_type_references;
-    if types.package_openings.is_empty() {
+    if types.package_openings.storage_slice().len() <= first_opening {
         return Ok(());
     }
     let has_sources = program.symbols.source_files().next().is_some();
@@ -1417,14 +1440,14 @@ pub(super) fn bind_package_openings(
         .tables
         .declarations
         .state_parameters
-        .iter()
+        .iter_from(first_parameter)
         .map(|(_, parameter)| (parameter.symbol, &parameter.type_reference))
         .chain(
             program
                 .tables
                 .declarations
                 .state_statements
-                .iter()
+                .iter_from(first_statement)
                 .filter_map(|(_, statement)| {
                     if let Statement::LocalData(local) = statement {
                         Some((local.symbol, &local.type_reference))

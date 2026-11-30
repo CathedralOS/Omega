@@ -97,10 +97,7 @@ pub fn declaration_path(meaning: NumericIntrinsic) -> Result<String, &'static st
                 domain,
                 ArithmeticDomain::Saturating | ArithmeticDomain::Trapping
             ) && source.is_float()
-                && matches!(
-                    target,
-                    numerics::intrinsics::NumericType::Integer(_)
-                )) =>
+                && matches!(target, numerics::intrinsics::NumericType::Integer(_))) =>
         {
             Ok(format!(
                 "{}::from_{}",
@@ -115,6 +112,60 @@ pub fn declaration_path(meaning: NumericIntrinsic) -> Result<String, &'static st
         return Err("numeric primitive is outside the authored Core operation roster");
     }
     Ok(declaration)
+}
+
+/// Authenticate the unique proved checked Omega machine candidate that realizes
+/// a canonical float boundary on a target declaring `CheckedMachine`.
+pub fn checked_float_machine_candidate(
+    module: &terminal_psi::TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+    expected: language_core::float_operations::CheckedFloatMachine,
+) -> Result<(usize, &terminal_psi::ProviderCandidateConformance), &'static str> {
+    use application_identity::type_identity::encoding::{atom, byte_atom, compound};
+    use application_identity::type_identity::vocabulary::{Label, NameForm, OwnerForm};
+
+    let digest = expected
+        .file
+        .core_revision_digest()
+        .ok_or("checked float machine file has no canonical core revision digest")?;
+    let expected_declaration = compound(
+        NameForm::Nominal,
+        [
+            byte_atom(OwnerForm::ToolchainSource, digest),
+            atom(Label::Path, expected.machine),
+        ],
+    );
+    let mut matching = module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| {
+            candidate.boundary == boundary
+                && module.identities.text(candidate.provider_identity) == Some(expected.machine)
+                && module
+                    .identities
+                    .text(candidate.provider_declaration.identity())
+                    == Some(expected_declaration.as_str())
+        });
+    let (Some((position, candidate)), None) = (matching.next(), matching.next()) else {
+        return Err("canonical float operation has no unique proved checked-machine conformance");
+    };
+    let body = module
+        .machine(candidate.candidate)
+        .filter(|body| !body.blocks.is_empty())
+        .ok_or("checked float machine candidate has no executable body")?;
+    let declared = body
+        .declaration
+        .as_ref()
+        .ok_or("checked float machine candidate lost its checked declaration")?;
+    if declared.callable != candidate.candidate_identity
+        || module.identities.text(declared.machine.identity())
+            != Some(expected_declaration.as_str())
+    {
+        return Err("checked float machine candidate disagrees with its declared machine identity");
+    }
+    Ok((position, candidate))
 }
 
 /// Core retains float-result requirements as machines and integer-result
@@ -170,11 +221,11 @@ pub fn ensures(meaning: NumericIntrinsic) -> Result<Vec<Proposition>, &'static s
             relation,
         ))]);
     }
-    use numerics::intrinsics::NumericType;
     use numerics::float_semantics::{
         FloatSemanticOperation,
         FloatSemanticValueKind::{Format, Integer, Meaning},
     };
+    use numerics::intrinsics::NumericType;
     let semantic = match meaning {
         NumericIntrinsic::Conversion {
             source,
@@ -276,8 +327,8 @@ fn integer_conversion(
     numerics::integer_carrier::FixedInteger,
     numerics::arithmetic::ArithmeticDomain,
 )> {
-    use numerics::intrinsics::NumericType;
     use numerics::arithmetic::ArithmeticDomain;
+    use numerics::intrinsics::NumericType;
     match meaning {
         NumericIntrinsic::Conversion {
             source: NumericType::F32 | NumericType::F64,
@@ -385,8 +436,9 @@ pub fn result_scalar_type(meaning: NumericIntrinsic) -> Result<ScalarType, &'sta
         .ok_or("numeric primitive has no scalar signature")?;
     match signature.result {
         NumericResult::Boolean => Ok(ScalarType::Boolean),
-        NumericResult::Primitive(carrier) => ScalarType::from_numeric_type(carrier)
-            .ok_or("numeric primitive has no scalar result"),
+        NumericResult::Primitive(carrier) => {
+            ScalarType::from_numeric_type(carrier).ok_or("numeric primitive has no scalar result")
+        }
         NumericResult::FloatClass => Err("numeric primitive has a structural result"),
     }
 }
@@ -771,5 +823,55 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn checked_float_machine_candidate_rejects_missing_and_non_core_declarations() {
+        use language_core::bundled_files::BundledFile;
+        use language_core::float_operations::CheckedFloatMachine;
+
+        let expected = CheckedFloatMachine {
+            file: BundledFile::CoreFloatOperations,
+            machine: "FloatSoftware::multiply_then_add_f32",
+        };
+        let boundary = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
+        let mut module = terminal_psi::TerminalModule::declarations();
+        assert!(checked_float_machine_candidate(&module, boundary, expected).is_err());
+
+        // A user-declared machine with the same display path must never pass
+        // authentication because its nominal owner digest does not match core.
+        let mut ids = std::mem::take(&mut module.identities).into_builder();
+        let fake_decl = terminal_psi::NominalDeclarationIdentity::new(ids.intern(
+            "nominal(package-owner(0000000000000000000000000000000000000000000000000000000000000000),path(FloatSoftware::multiply_then_add_f32))",
+        ));
+        let provider_id = ids.intern(expected.machine);
+        let callable_id = ids.intern("fake-callable");
+        module.identities = ids.build();
+        module
+            .interfaces
+            .provider_candidates
+            .push(terminal_psi::ProviderCandidateConformance {
+                boundary,
+                requirement_identity: callable_id,
+                source_requirement_identity: callable_id,
+                declaration_application: terminal_psi::TerminalIdentityIndex::ABSENT,
+                receiving_application: terminal_psi::TerminalIdentityIndex::ABSENT,
+                receiving_region_arguments: Vec::new(),
+                provider_identity: provider_id,
+                provider_declaration: fake_decl,
+                candidate_identity: callable_id,
+                source_candidate_identity: callable_id,
+                source_candidate_package_identity: None,
+                candidate: semantic_vocabulary::MachineId::new(1).unwrap(),
+                signature: terminal_psi::ProviderSignature {
+                    parameters: Vec::new(),
+                },
+                refinement: terminal_psi::ProviderRefinement {
+                    positional_parameters: Vec::new(),
+                    required_domains: Vec::new(),
+                    realized_service_ceiling: Vec::new(),
+                },
+            });
+        assert!(checked_float_machine_candidate(&module, boundary, expected).is_err());
     }
 }

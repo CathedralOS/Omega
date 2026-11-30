@@ -25,11 +25,11 @@ provider-correspondence = { path = "verification/provider-correspondence" }
 psi-scalar-applications = { path = "../psi/execution-inputs/scalar-applications" }
 psi-provider-selections = { path = "../psi/execution-inputs/providers" }
 psi-entry-memory = { path = "../psi/execution-inputs/entry-memory" }
-provider-demand = { path = "pipeline/00_psi-to-admitted-native-inputs/provider-demand" }
-host-provider-inputs = { path = "pipeline/00_psi-to-admitted-native-inputs/host-providers" }
+provider-demand = { path = "representations/admitted-native-inputs/provider-demand" }
+host-provider-inputs = { path = "representations/admitted-native-inputs/host-providers" }
 native-inputs = { package = "psi-to-admitted-native-inputs", path = "pipeline/00_psi-to-admitted-native-inputs" }
 declaration-scope = { path = "../foundation/declaration-scope" }
-native-scalar-inputs = { path = "pipeline/00_psi-to-admitted-native-inputs/scalar-applications" }
+native-scalar-inputs = { path = "pipeline/01_admitted-native-inputs-to-target-bound-program/scalar-applications" }
 published-object-verification = { path = "verification/published-objects" }
 artifact-lowering = { package = "target-bound-program-to-abstract-operations", path = "pipeline/02_target-bound-program-to-abstract-operations" }
 entry-planning = { path = "pipeline/09_post-allocation-machine-to-framed-machine/entry-planning" }
@@ -50,9 +50,10 @@ selected-instructions = { path = "representations/selected-instructions" }
 abstract-operations = { path = "representations/abstract-operations" }
 bound-installations = { path = "verification/installation-admission/bound-installations" }
 installation-conditions = { path = "verification/installation-admission/conditions" }
-selected-instruction-analyses = { path = "pipeline/06_selected-instructions-to-selected-instructions/analyses" }
+selected-instruction-analyses = { path = "representations/selected-instructions/analyses" }
 native-encoding = { path = "pipeline/11_bound-framed-machine-to-selected-form-encoding" }
 object-file = { path = "pipeline/14_placed-functions-to-objects" }
+published-object = { path = "representations/object-file/published" }
 placement = { package = "selected-form-encoding-to-resolved-layout", path = "pipeline/12_selected-form-encoding-to-resolved-layout" }
 calling-conventions = { path = "targets/calling-conventions" }
 boundary-applications = { path = "representations/operation-evidence/boundary-applications" }
@@ -67,22 +68,26 @@ optimization-core = { path = "representations/optimization-records" }
 register-environment = { path = "targets/register-environment" }
 runtime-abi = { path = "targets/runtime-abi" }
 target = { path = "targets/target" }
+target-bound-proposal = { path = "representations/target-bound-program/proposal" }
 terminal-codec = { path = "../psi/artifact/codec" }
 terminal-psi = { path = "../psi" }
 terminal-semantics = { path = "../psi/semantics" }
 psi-authorization = { path = "../psi/artifact/authorization" }
-verified-optimization-input = { path = "representations/abstract-operations/verified-optimization-input" }
+published-runtime-input = { path = "verification/runtime-publication" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 
 [dev-dependencies]
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
-isa-aarch64 = { path = "pipeline/11_bound-framed-machine-to-selected-form-encoding/isa-aarch64" }
-isa-x86_64 = { path = "pipeline/11_bound-framed-machine-to-selected-form-encoding/isa-x86_64" }
+isa-aarch64 = { path = "targets/isa-aarch64" }
+isa-x86_64 = { path = "targets/isa-x86_64" }
 encoding-admission = { path = "representations/machine-code/encoding-admission" }
 instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/05_target-operations-to-selected-instructions", features = ["test-support"] }
 native-compiler = { path = ".", features = ["test-support"] }
+native-object = { path = "representations/object-file" }
 optimization-unit = { path = "representations/abstract-operations/optimization-unit" }
+verified-optimization-input = { path = "representations/abstract-operations/verified-optimization-input" }
 legalized-operations = { path = "representations/target-operations/legalized-operations" }
+program-entry-contracts = { path = "representations/program-entry-contracts" }
 target-operations = { path = "representations/target-operations" }
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dev-dependencies]

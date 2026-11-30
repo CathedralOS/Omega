@@ -32,16 +32,12 @@ pub(crate) fn element_view_leaf(
             .iter()
             .find(|row| row.id == identity)
             .and_then(|row| match row.shape {
-                StructuralTypeShape::PrimitiveScalar(scalar) => match &row
-                    .scalar_restriction
-                {
+                StructuralTypeShape::PrimitiveScalar(scalar) => match &row.scalar_restriction {
                     None => Some(plain(scalar)),
-                    Some(StructuralFieldType::BoundedInteger(bounds)) => {
-                        Some(ElementViewLeaf {
-                            scalar_type: scalar,
-                            restriction: Some(StructuralFieldType::BoundedInteger(*bounds)),
-                        })
-                    }
+                    Some(StructuralFieldType::BoundedInteger(bounds)) => Some(ElementViewLeaf {
+                        scalar_type: scalar,
+                        restriction: Some(StructuralFieldType::BoundedInteger(*bounds)),
+                    }),
                     Some(restriction @ StructuralFieldType::RefinedScalar(_))
                         if restriction.scalar_type() == Some(scalar) =>
                     {
@@ -60,10 +56,7 @@ pub(crate) fn element_view_leaf(
     };
     let parent = crate::runtime_structural_path_tip(types.iter(), element, prefix)?;
     match (last, &parent.shape) {
-        (
-            StructuralPathSegment::Field(identity),
-            StructuralTypeShape::Record { fields, .. },
-        ) => {
+        (StructuralPathSegment::Field(identity), StructuralTypeShape::Record { fields, .. }) => {
             let field = terminal_psi::live_field_by_identity(fields, *identity)?;
             match field.field_type {
                 StructuralFieldType::Structural(child) => primitive(child),
@@ -71,14 +64,10 @@ pub(crate) fn element_view_leaf(
                     scalar_type: ScalarType::Integer(bounds.integer_type()),
                     restriction: Some(StructuralFieldType::BoundedInteger(bounds)),
                 }),
-                StructuralFieldType::RefinedScalar(ref restriction) => {
-                    Some(ElementViewLeaf {
-                        scalar_type: restriction.carrier(),
-                        restriction: Some(StructuralFieldType::RefinedScalar(
-                            restriction.clone(),
-                        )),
-                    })
-                }
+                StructuralFieldType::RefinedScalar(ref restriction) => Some(ElementViewLeaf {
+                    scalar_type: restriction.carrier(),
+                    restriction: Some(StructuralFieldType::RefinedScalar(restriction.clone())),
+                }),
                 StructuralFieldType::Scalar(scalar) => Some(plain(scalar)),
                 StructuralFieldType::IeeeFloat(format) => {
                     Some(plain(ScalarType::IeeeFloat(format)))

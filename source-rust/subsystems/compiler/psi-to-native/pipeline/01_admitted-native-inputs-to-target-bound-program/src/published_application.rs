@@ -1,7 +1,7 @@
 //! Prepare native execution from the host-admitted publication and its selected providers.
 use provider_admission::terminal_authority_permissions::admit_package_terminal_authority_permissions;
-use verified_optimization_input::settlement::boundary_application_settlement::BoundaryApplicationSettlement;
-use verified_optimization_input::{
+use target_bound_proposal::settlement::boundary_application_settlement::BoundaryApplicationSettlement;
+use target_bound_proposal::{
     NativeProgramEntrySettlement, RetainedTerminalArtifact, TerminalNativeProposalRequest,
 };
 mod program_entry;
@@ -118,7 +118,7 @@ fn prepare_published_application<Publisher>(
     let plans = entry
         .calling_plans()
         .ok_or_else(|| refuse("executable entry lost its paired arrival plans".into()))?;
-    let root = verified_optimization_input::NativeRootNomination::Program {
+    let root = target_bound_proposal::NativeRootNomination::Program {
         receipt: &receipt,
         bind_physical_adapter: entry.physical_adapter().is_some(),
         entry: NativeProgramEntrySettlement::new(
@@ -191,7 +191,7 @@ pub fn bind_component_export<Publisher>(
     project_root(
         execution,
         artifact,
-        verified_optimization_input::NativeRootNomination::Component(selected),
+        target_bound_proposal::NativeRootNomination::Component(selected),
         vec![root],
         settings,
         exclusions,
@@ -201,7 +201,7 @@ pub fn bind_component_export<Publisher>(
 fn project_root<Publisher>(
     execution: &PublishedSelection<Publisher, SelectedExecution>,
     artifact: &Arc<terminal_codec::CanonicalTerminalArtifact>,
-    root: verified_optimization_input::NativeRootNomination<'_>,
+    root: target_bound_proposal::NativeRootNomination<'_>,
     roots: Vec<terminal_psi::ProofDeclarationId>,
     settings: NativeApplicationSettings<'_>,
     exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
@@ -220,7 +220,7 @@ fn project_root<Publisher>(
         .map(|(_, import)| import.clone())
         .collect();
     let mut calling = realization.calling_applications().to_vec();
-    if let verified_optimization_input::NativeRootNomination::Component(export) = &root {
+    if let target_bound_proposal::NativeRootNomination::Component(export) = &root {
         add_component_calling(artifact, profile, export.provider_boundary(), &mut calling)?;
     }
     for import in &imports {
@@ -340,23 +340,39 @@ pub struct NativeApplicationSettings<'a> {
 }
 
 /// Settle one admitted program's entry, permissions and provider plans for its target.
+///
+/// Only stage 00 imports the admission issuer:
+/// ```compile_fail,E0432
+/// use admitted_native_inputs_issuer::ADMITTER;
+/// ```
 pub fn bind_published_application<Publisher>(
-    admitted: native_inputs::AdmittedProviderDemand<Publisher>,
+    admitted: admitted_native_inputs::AdmittedProviderDemand<Publisher>,
     settings: NativeApplicationSettings<'_>,
     components: std::collections::BTreeMap<
         semantic_vocabulary::PackageKeyIdentity,
         Arc<component_description::VerifiedComponent>,
     >,
     behavior_exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
-) -> Result<(RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy), Vec<Diagnostic>> {
-    let refuse = |reason: String| vec![Diagnostic::error(reason)];
+) -> Result<
+    (RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy),
+    crate::TargetPreparationError,
+> {
+    let refuse =
+        |reason: String| crate::TargetPreparationError::from(vec![Diagnostic::error(reason)]);
     let provider_demand::ProviderDemandInputs::Target { origins, .. } = admitted.inputs() else {
         return Err(refuse(
             "native application preparation requires a target-scoped provider demand".into(),
         ));
     };
     let package_permissions = origins.inputs().package_permissions.clone();
-    let mut execution = select_published_providers(admitted, components)?;
+    let mut execution = match select_published_providers(admitted, components) {
+        Ok(execution) => execution,
+        Err(crate::TargetPreparationError::IncompleteSupply(row)) => {
+            row.validate_declared_row(&settings)?;
+            return Err(crate::TargetPreparationError::IncompleteSupply(row));
+        }
+        Err(error) => return Err(error),
+    };
     let artifact = Arc::clone(execution.published_authorization().shared_artifact());
     execution
         .bind_folded_entry(&artifact, artifact.published_evidence().map(Arc::as_ref))
@@ -369,4 +385,5 @@ pub fn bind_published_application<Publisher>(
         behavior_exclusions,
         x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
     })
+    .map_err(Into::into)
 }

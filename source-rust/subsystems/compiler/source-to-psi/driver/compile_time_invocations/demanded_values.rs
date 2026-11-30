@@ -21,9 +21,9 @@ use std::sync::Arc;
 use checked_program_to_psi as production;
 use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
+use prepared_source::ValueInputs;
 use source_text::SourceSpan;
 use symbols::SymbolHandle;
-use typed_trees_to_prepared_typed_trees::ValueInputs;
 
 use super::demand_order::{DemandOrder, Round};
 use super::{
@@ -33,11 +33,22 @@ use super::{
 use crate::source_state::TypedTrees;
 use crate::source_state::references::ComputationDependencyRows;
 
+/// The evaluated Product rows available to a source constant. A row becomes
+/// an execution input only if the initializer's checked call graph selects it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ConstantProviderInputs<'a> {
+    pub targets: &'a [&'a str],
+    pub build: &'a [production::provider_choice_inputs::ProviderSelection],
+    pub defaults: &'a [production::provider_choice_inputs::TargetProviderDefaults],
+    pub native_bindings: &'a [production::provider_choice_inputs::NativeBuildSupply],
+}
+
 /// The request whose compile-time values are evaluated, with the custody
 /// every evaluation runs under.
 pub(crate) struct ValueDemand<'request> {
     pub compilation: production::TerminalSourceCompilation<'request>,
     pub layout_scopes: &'request [FixedLayoutTargetScope],
+    pub constant_providers: ConstantProviderInputs<'request>,
     pub authority: Option<Arc<PackageDeclarationScope>>,
     pub source_consent: Option<Arc<dyn InvocationSourceConsent>>,
 }
@@ -266,13 +277,21 @@ pub(crate) fn evaluate_demanded_values_with_timings(
         &dependencies,
     )?;
     let mut plans = super::domain_access_plans::AccessPlans::demanded(program, &demanded);
-    let mut arguments = super::constants::Arguments::demanded(program, &demanded);
+    let mut arguments =
+        super::constants::Arguments::demanded(program, &demanded, demand.constant_providers);
     let mut initializers = super::constants::Initializers::demanded(
         program,
         &demanded,
         demand.layout_scopes,
+        demand.constant_providers,
         &dependencies,
     )?;
+    let mut non_layout_holders = Vec::new();
+    for kind in [&plans as &dyn DemandedValues, &arguments, &initializers] {
+        for value in 0..kind.len() {
+            non_layout_holders.extend_from_slice(kind.holders(value));
+        }
+    }
     if let Some(start) = start {
         timings.add_completed(
             StageMeta::new(
@@ -283,11 +302,39 @@ pub(crate) fn evaluate_demanded_values_with_timings(
             start.elapsed().as_micros(),
         );
     }
+    let first_program = timings.record_result(
+        StageMeta::new(
+            "preparation / check layout policies",
+            "PolicyCalls",
+            "CheckedPolicies",
+        ),
+        || {
+            Ok::<_, Vec<Diagnostic>>(if layouts.len() == 0 {
+                None
+            } else {
+                let mut bootstrap = PreparedBuildMachineProgram::prepare_for(
+                    program,
+                    demand.authority.clone(),
+                    demand.compilation.purpose,
+                    demand.source_consent.clone(),
+                )?;
+                let precompiled = layouts.precompile_plans(
+                    program,
+                    &bootstrap,
+                    &non_layout_holders,
+                    &dependencies,
+                );
+                bootstrap.precompile_layout_policies(precompiled);
+                Some(bootstrap)
+            })
+        },
+    )?;
     settle_in_demand_order(
         program,
         demand,
         &mut [&mut layouts, &mut plans, &mut arguments, &mut initializers],
         dependencies,
+        first_program,
         accounting,
         timings,
     )?;
@@ -367,6 +414,7 @@ fn settle_in_demand_order(
     demand: &ValueDemand<'_>,
     kinds: &mut [&mut dyn DemandedValues],
     dependencies: ComputationDependencyRows,
+    mut first_program: Option<PreparedBuildMachineProgram>,
     accounting: &mut SourceCompletionAccounting,
     timings: &mut crate::CompileTimings,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -402,6 +450,9 @@ fn settle_in_demand_order(
     // Every round holds at least one value and settles each value it holds,
     // and a round with no value refuses the request. So the loop takes at
     // most `places.len()` rounds, and no value is evaluated twice.
+    let shared_layouts = first_program
+        .as_ref()
+        .and_then(PreparedBuildMachineProgram::shared_layouts);
     for number in 0.. {
         let round = match order.next_round() {
             Round::Finished => break,
@@ -410,12 +461,17 @@ fn settle_in_demand_order(
             }
             Round::Evaluate(round) => round,
         };
-        let calls = PreparedBuildMachineProgram::prepare_for(
-            program,
-            demand.authority.clone(),
-            demand.compilation.purpose,
-            demand.source_consent.clone(),
-        )?;
+        // The bootstrap and the first round read the same typed declarations.
+        let calls = match first_program.take() {
+            Some(calls) => calls,
+            None => PreparedBuildMachineProgram::prepare_for(
+                program,
+                demand.authority.clone(),
+                demand.compilation.purpose,
+                demand.source_consent.clone(),
+            )?
+            .with_shared_layouts(shared_layouts.clone()),
+        };
         let mut judged = RoundProgram::from_calls(calls, number);
         // Each kind names the calls its values in this round will make
         // before any of them is evaluated.

@@ -3,7 +3,8 @@ use crate::runtime_structural_path_tip;
 use semantic_vocabulary::IntegerSign;
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
 use terminal_psi::types::representation_views::{
-    reference_storage_byte_width, reference_storage_view_is_compatible, scalar_reference_view_is_total,
+    reference_storage_byte_width, reference_storage_view_is_compatible,
+    scalar_reference_view_is_total,
 };
 
 pub fn shared_descriptor_copy_matches<'types>(
@@ -34,8 +35,7 @@ pub fn descriptor_value_transfer_matches<'types>(
     destination: StructuralTypeId,
     multiplicity: terminal_psi::StructuralMultiplicity,
 ) -> bool {
-    let Some(source_access) = descriptor_value_access(types.clone(), source, multiplicity)
-    else {
+    let Some(source_access) = descriptor_value_access(types.clone(), source, multiplicity) else {
         return false;
     };
     descriptor_value_access(types.clone(), destination, multiplicity) == Some(source_access)
@@ -47,6 +47,10 @@ pub fn descriptor_value_transfer_matches<'types>(
 /// A borrow of descriptor storage still requires its exact carrier.
 pub fn successor_argument_carrier_matches(
     types: &[StructuralTypeDeclaration],
+    tail: Option<(
+        crate::calls::NominalTailCalls<'_>,
+        &terminal_psi::Terminator,
+    )>,
     source: StructuralTypeId,
     argument: &terminal_psi::StructuralArgument,
     parameter: &terminal_psi::StructuralParameterDeclaration,
@@ -57,16 +61,18 @@ pub fn successor_argument_carrier_matches(
         &argument.path,
         Some(parameter.structural_type),
     )
-        .is_some_and(|actual| {
-            actual == parameter.structural_type
-                || crate::structural_declaration(types.iter(), parameter.structural_type)
-                    .is_some_and(|row| row.shape.is_canonical_view_descriptor())
-                    && structural_actual_matches(
-                        types,
-                        (actual, argument.access),
-                        (parameter.structural_type, parameter.access),
-                    )
-        })
+    .is_some_and(|actual| {
+        actual == parameter.structural_type
+            || tail
+                .is_some_and(|(calls, at)| calls.argument_matches(at, actual, argument, parameter))
+            || crate::structural_declaration(types.iter(), parameter.structural_type)
+                .is_some_and(|row| row.shape.is_canonical_view_descriptor())
+                && structural_actual_matches(
+                    types,
+                    (actual, argument.access),
+                    (parameter.structural_type, parameter.access),
+                )
+    })
 }
 
 pub(crate) fn structural_actual_matches(
@@ -376,9 +382,8 @@ pub fn reference_source_projection_compatible<'types>(
     else {
         return false;
     };
-    crate::structural_declaration(types.clone(), *referent).is_some_and(|row| {
-        row.shape == terminal_psi::StructuralTypeShape::ByteSequence(carrier)
-    })
+    crate::structural_declaration(types.clone(), *referent)
+        .is_some_and(|row| row.shape == terminal_psi::StructuralTypeShape::ByteSequence(carrier))
 }
 
 pub fn reference_source_projection_accessible<'types>(
@@ -421,8 +426,7 @@ pub fn reference_source_projection_accessible<'types>(
                 authority = *access;
                 region_start = position + 1;
             }
-            StructuralPathSegment::FixedIndex(_)
-            | StructuralPathSegment::RuntimeIndex { .. } => {
+            StructuralPathSegment::FixedIndex(_) | StructuralPathSegment::RuntimeIndex { .. } => {
                 let declaration = runtime_structural_path_tip(types.clone(), root, prefix);
                 if let Some(StructuralTypeShape::ElementView { access, .. }) =
                     declaration.map(|row| &row.shape)
@@ -496,9 +500,7 @@ pub fn descriptor_source_projection_accessible<'types>(
     {
         match access {
             Some(access) if !requested.admits_referent(*access) => return false,
-            None if path.len() != region_start
-                && requested != StructuralAccess::SharedBorrow =>
-            {
+            None if path.len() != region_start && requested != StructuralAccess::SharedBorrow => {
                 return false;
             }
             _ => {}
@@ -507,11 +509,9 @@ pub fn descriptor_source_projection_accessible<'types>(
     let carrier = crate::runtime_structural_field(types.clone(), root, path)
         .and_then(|field| field.field_type.byte_sequence_carrier())
         .or_else(|| {
-            runtime_structural_path_tip(types.clone(), root, path).and_then(|row| {
-                match row.shape {
-                    StructuralTypeShape::ByteSequence(carrier) => Some(carrier),
-                    _ => None,
-                }
+            runtime_structural_path_tip(types.clone(), root, path).and_then(|row| match row.shape {
+                StructuralTypeShape::ByteSequence(carrier) => Some(carrier),
+                _ => None,
             })
         });
     if let Some(
@@ -521,9 +521,7 @@ pub fn descriptor_source_projection_accessible<'types>(
     {
         match access {
             Some(access) if !requested.admits_referent(access) => return false,
-            None if path.len() != region_start
-                && requested != StructuralAccess::SharedBorrow =>
-            {
+            None if path.len() != region_start && requested != StructuralAccess::SharedBorrow => {
                 return false;
             }
             _ => {}
@@ -572,8 +570,7 @@ pub fn reference_byte_field_compatible<'types, 'domains>(
     };
     let predicates = field.field_type.byte_predicates();
     predicates.implies(required)
-        && (*access == terminal_psi::StructuralAccess::SharedBorrow
-            || required.implies(predicates))
+        && (*access == terminal_psi::StructuralAccess::SharedBorrow || required.implies(predicates))
 }
 pub fn reference_storage_export_byte_width(
     logical: ScalarType,
@@ -812,9 +809,7 @@ pub fn reference_referent_compatible<'types>(
     }
     if matches!(
         source_shape,
-        StructuralTypeShape::ByteSequence(
-            terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
-        )
+        StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedOwned { .. })
     ) && crate::structural_declaration(types.clone(), referent)
         .is_some_and(|row| row.shape == *source_shape)
     {

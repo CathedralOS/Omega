@@ -48,6 +48,33 @@ fn stored_sum_rows_select_the_same_instructions_as_main() {
     assert_eq!(dump, expected, "selected opcodes, offsets, tags, and sizes");
 }
 
+#[test]
+fn a_returned_sum_keeps_its_tag_and_payload_locations() {
+    let mut names = TerminalIdentityTableBuilder::default();
+    let field = names.intern("value");
+    let types = [sum_type(
+        1,
+        names.intern("Outcome"),
+        &mut names,
+        &[scalar_field(1, field, u32_type())],
+    )];
+    let geometry = calling_conventions::terminal_layout::NativeGeometry::new(&types).unwrap();
+    let layout = geometry.sum_layout(ty(1)).unwrap();
+    let shape = layout.shape;
+    let accepts = |home: TargetStructuralHomeLayout| home.checked_shape(ty(1), &geometry);
+    assert_eq!(
+        accepts(TargetStructuralHomeLayout::Sum(layout.clone())),
+        Some(shape)
+    );
+    assert_eq!(accepts(TargetStructuralHomeLayout::Aggregate(shape)), None);
+    let mut moved_tag = layout.clone();
+    moved_tag.tag_byte_offset += 1;
+    assert_eq!(accepts(TargetStructuralHomeLayout::Sum(moved_tag)), None);
+    let mut moved_field = layout;
+    moved_field.cases[0].fields[0].byte_offset += 1;
+    assert_eq!(accepts(TargetStructuralHomeLayout::Sum(moved_field)), None);
+}
+
 fn tag_only() -> String {
     let mut names = TerminalIdentityTableBuilder::default();
     let sum = sum_type(1, names.intern("TagOnly"), &mut names, &[]);
@@ -241,6 +268,7 @@ fn activation_claim() -> String {
                 1,
                 vec![
                     AbstractOperation::IntegerConstant {
+                        observed: None,
                         psi_operation: op(1),
                         result: val(1),
                         scalar_type: ScalarType::Integer(integer),
@@ -414,7 +442,7 @@ fn select(name: &str, plan: &AbstractOperationPlan, target: TargetOperationPlan)
     let unit = reconstruct_psi_optimization_unit_seed(plan, WorkScheduleIdentity::new(1).unwrap())
         .unwrap_or_else(|error| panic!("{name}: unit {error:?}"));
     let module = TerminalModule::for_entry(plan.entry);
-    let interrupts = provider_admission::AdmittedInstalledInterruptCohort::empty(plan.psi);
+    let interrupts = provider_cohorts::AdmittedInstalledInterruptCohort::empty(plan.psi);
     let callable_program =
         optimization_unit_semantics::callable_values::optimized_callable_values(&unit)
             .unwrap_or_else(|reason| panic!("{name}: callable projection {reason}"));

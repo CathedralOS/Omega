@@ -1,0 +1,30 @@
+data Item {
+    left: u8;
+    value: i13;
+    right: u8;
+}
+
+machine read(values: @[i17; 3], index: u64) -> i17 requires index < 3u64 {
+    values[index]
+}
+
+machine write(values: @mutable [i17; 3], index: u64, value: i17) requires index < 3u64 {
+    values[index] = value;
+}
+
+machine update(item: @mutable Item, value: i13) {
+    item.value = value;
+}
+
+machine main() crashes Trap {
+    let mutable values: [i17; 3] = [-65536i17, 0i17, 65535i17];
+    let mutable item: Item = Item { left: 37u8, value: 9i13, right: 222u8 };
+    write(@mutable values, 1u64, -17i17);
+    update(@mutable item, -4096i13);
+    match read(@values, 0u64) == -65536i17 && read(@values, 1u64) == -17i17
+        && read(@values, 2u64) == 65535i17 && item.left == 37u8
+        && item.value == -4096i13 && item.right == 222u8 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}

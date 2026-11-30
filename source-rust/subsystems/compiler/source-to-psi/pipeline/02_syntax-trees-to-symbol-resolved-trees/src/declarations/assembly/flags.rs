@@ -42,7 +42,17 @@ impl HardwareFlags {
         body_requires: Vec<ExpressionHandle>,
         primitives: &mut Vec<ExpressionHandle>,
     ) {
-        if self.snapshots.is_empty() || self.restores {
+        let needs_flags = !self.arithmetic_updates.is_empty()
+            || !body_requires.is_empty()
+            || blocks.iter().any(|block| {
+                !block.requires.is_empty()
+                    || !block.ensures.is_empty()
+                    || matches!(
+                        block.exit,
+                        syntax_trees::statement::AssemblyExit::ZeroFlag(..)
+                    )
+            });
+        if self.snapshots.is_empty() || self.restores || !needs_flags {
             return;
         }
         let Self {

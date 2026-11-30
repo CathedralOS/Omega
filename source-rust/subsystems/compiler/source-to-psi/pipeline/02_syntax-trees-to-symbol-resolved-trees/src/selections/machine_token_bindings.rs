@@ -50,6 +50,7 @@
 
 use crate::resolution::tables::body_expressions;
 
+use crate::resolution::names::domain_attachments::domain_named;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::TypeParameter;
 use crate::source_resolved::machine::Machine;
@@ -60,7 +61,6 @@ use crate::source_resolved::types::TypeReference;
 use crate::source_symbols::JoinedPath;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
-use crate::resolution::names::domain_attachments::domain_named;
 use source_text::SourceSpan;
 use source_text::Span;
 use symbols::{SymbolHandle, SymbolKind};
@@ -795,7 +795,6 @@ fn declared_operand_symbols(
     symbols
 }
 
-
 /*
     Two unsourced `Quantity` rows are different symbols. A shared display
     path does not choose one of them.
@@ -972,7 +971,6 @@ fn attached_domain<'program>(
     }
     program.domain_definition_by_symbol(machine.attached_domain_symbol)
 }
-
 
 /*
     Renders the complete operand telescope by resolved identity: symbols

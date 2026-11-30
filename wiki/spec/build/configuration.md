@@ -288,12 +288,6 @@ named implementations use Build-owned selection. Callers must
 use the requirement's public contract, never a selected implementation's private
 guarantees or a synthesized intersection of alternate bodies.
 
-The compiler executes Build and completes source typing once within one
-`CompileRequest`; checking and Terminal production remain inside the per-target
-route, with provider settlement before checking. Completing the single Psi
-artifact and source-free per-target settlement remains work on the same board.
-No documentation change here establishes those implementation results.
-
 ## Directional wire compatibility
 
 The authoritative Build may request

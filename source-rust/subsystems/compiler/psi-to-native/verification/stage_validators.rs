@@ -60,7 +60,7 @@ impl StageValidator {
         };
         let mut applicable = match self {
             Self::TargetOperationCorrespondence => {
-                verify::verify_retained_target_operations(object).map(|()| true)?
+                verify::verify_retained_target_operations(object, replay).map(|()| true)?
             }
             Self::FixedFrameCorrespondence => {
                 verify::verify_retained_fixed_frame(object, replay).map(|()| true)?
@@ -85,7 +85,8 @@ impl StageValidator {
             };
             applicable |= match self {
                 Self::TargetOperationCorrespondence => {
-                    verify::verify_retained_target_operations(component.body()).map(|()| true)?
+                    verify::verify_body_target_operations(component.body(), originals()?)
+                        .map(|()| true)?
                 }
                 Self::FixedFrameCorrespondence => {
                     verify::verify_body_fixed_frame(component.body(), originals()?)

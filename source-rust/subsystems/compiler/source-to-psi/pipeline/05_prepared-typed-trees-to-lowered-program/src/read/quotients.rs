@@ -579,6 +579,7 @@ impl<'t> Program<'t> {
                         }
                     }
                     StorageShape::Opaque
+                    | StorageShape::BorrowingOpaque { .. }
                     | StorageShape::TypeParameter(_)
                     | StorageShape::ByteSequence(_)
                     | StorageShape::Reference { .. }
@@ -935,6 +936,7 @@ impl<'t> Program<'t> {
                 required_contract: None,
                 static_reach_binding: None,
                 static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
                 proof_arguments: Vec::new(),
                 arguments: lowered_arguments,
                 designated: None,

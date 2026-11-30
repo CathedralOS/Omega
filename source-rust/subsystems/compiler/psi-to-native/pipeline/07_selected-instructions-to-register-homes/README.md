@@ -14,4 +14,7 @@ product. The native driver retains replay evidence only for requested validators
 Machine lowering reads the product without linking this transformation crate.
 
 Start at [`src/allocation/register_allocation.rs`](src/allocation/register_allocation.rs).
-The algorithms and their private evidence remain under `src/allocation/`.
+Shared liveness, live-range and legality routines live in
+[`selected-instructions/analyses`](../../representations/selected-instructions/analyses),
+so register allocation does not link stage 06. The allocation algorithms and
+their private evidence remain under `src/allocation/`.

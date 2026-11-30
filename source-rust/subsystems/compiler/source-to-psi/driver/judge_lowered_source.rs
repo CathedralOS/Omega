@@ -8,7 +8,6 @@ use checked_program_to_psi::{AcceptedTerminalSource, TerminalSourceCompilation};
 use diagnostics::{Diagnostic, DiagnosticStage};
 use lowered_program_to_checked_program::{
     AcceptedAdvisories, CheckedPublication, ProofWorkPolicy, judge_publication,
-    judge_publication_with_policy,
 };
 use optimization::PsiOptimizationSelections;
 use prepared_typed_trees_to_lowered_program::source_roster::{
@@ -97,10 +96,7 @@ impl FrozenSource {
             } else {
                 Some(crate::compile_product::provider_choices::prepare_in_scope(
                     &frozen,
-                    &[
-                        semantic_vocabulary::source_selections::ProductTarget::Interpreter
-                            .canonical_name(),
-                    ],
+                    providers.targets,
                     providers.overrides,
                     providers.defaults,
                     &[],
@@ -162,7 +158,9 @@ fn judge_selected_source(
         })
         .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
     timings
-        .record_result(stages::CHECK, || judge_publication(lowered, optimizations))
+        .record_result(stages::CHECK, || {
+            judge_publication(lowered, optimizations, ProofWorkPolicy::default())
+        })
         .map_err(|rows| DiagnosticStage::Checking.attribute(rows))
 }
 
@@ -226,7 +224,7 @@ impl SourcePublication {
     ) -> LoweredSourcePublication {
         timings
             .record_result(stages::LOWER, || {
-                Ok::<_, std::convert::Infallible>(closure.complete())
+                Ok::<_, std::convert::Infallible>(closure.complete_with_mutable_stubs())
             })
             .unwrap_or_else(|never| match never {})
     }
@@ -245,11 +243,25 @@ impl SourcePublication {
         policy: ProofWorkPolicy,
         timings: &mut CompileTimings,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let (judgment, advisories) = timings
-            .record_result(stages::CHECK, || {
-                judge_publication_with_policy(lowered, optimizations, policy)
-            })
-            .map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
+        let source = lowered.source();
+        let retry = source
+            .roster
+            .as_ref()
+            .filter(|_| source.correspondence.used_mutable_stubs)
+            .map(|roster| (source.owner.clone(), roster.clone(), optimizations.clone()));
+        let mut result = timings.record_result(stages::CHECK, || {
+            judge_publication(lowered, optimizations, policy)
+        });
+        if result.is_err()
+            && let Some((source, roster, selections)) = retry
+        {
+            let precise = Self::lower_product(source, roster, timings)?;
+            result = timings.record_result(stages::CHECK, || {
+                judge_publication(precise, selections, policy)
+            });
+        }
+        let (judgment, advisories) =
+            result.map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
         let publication = timings.record_result(stages::ACCEPT, || {
             checked_program_to_psi::SourcePublication::from_judgment(judgment)
         })?;
@@ -289,9 +301,11 @@ impl SourcePublication {
 }
 
 #[cfg(test)]
-fn judge_authored_ieee(
+fn judge_authored_product_with_roster(
     source: &str,
     entry: &str,
+    include_subject: bool,
+    select_as_entry: bool,
 ) -> Result<AcceptedTerminalSource, Vec<Diagnostic>> {
     let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x46; 32]).unwrap();
     let library = crate::test_support::fixture_repository::root().join("source/library");
@@ -312,14 +326,22 @@ fn judge_authored_ieee(
         .expect("the authored package entry")
         .symbol;
     let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let subjects_with_package = [Some(package)];
+    let subjects: &[Option<semantic_vocabulary::PackageKeyIdentity>] = if include_subject {
+        &subjects_with_package
+    } else {
+        &[]
+    };
+    let entries = if select_as_entry { &[entry][..] } else { &[] };
+    let selected = if select_as_entry { &[] } else { &[entry][..] };
     judge_terminal_source(
         prepared,
         TerminalSourceCompilation {
-            entries: &[entry],
-            subjects: &[Some(package)],
+            entries,
+            subjects,
             purpose: source_provenance::DependencyScope::Product,
             declaration_metadata: &[],
-            selected: &[],
+            selected,
             bindings: &[],
             calling: None,
             providers: None,
@@ -329,6 +351,95 @@ fn judge_authored_ieee(
     )
 }
 
+#[cfg(test)]
+fn judge_authored_product(
+    source: &str,
+    entry: &str,
+) -> Result<AcceptedTerminalSource, Vec<Diagnostic>> {
+    judge_authored_product_with_roster(source, entry, true, true)
+}
+
+#[test]
+fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime_layout() {
+    let declarations = r"
+        use {omega}/language/core/activation.omg;
+        use {omega}/language/core/task.omg;
+        data Worker = machine(x: u8) -> u8 reaches none crashes none;
+        machine identity(x: u8) -> u8 reaches none crashes none { x }
+    ";
+    let owner = "|activation|::ReadyActivation<'storage, u8, u8, identity, |task|::ActivationStorage::Fixed>";
+    let opaque =
+        format!("{declarations} machine preserve<'storage>(x: {owner}) -> {owner} {{ move x }}");
+    judge_authored_product(&opaque, "preserve")
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+    judge_authored_product_with_roster(&opaque, "preserve", false, false)
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+
+    let record = format!(
+        "{declarations} data Owner<const F: Worker> {{ value: u8; }}
+         machine observe(x: Owner<identity>) -> u8 {{ x.value }}"
+    );
+    let Err(refused) = judge_authored_product(&record, "observe") else {
+        panic!("a finite field record cannot declare a machine binder");
+    };
+    assert!(
+        diagnostics::join_messages(&refused).contains("mathematical declaration of `observe`"),
+        "{refused:?}"
+    );
+
+    // Even with an empty subject roster, selecting `observe` must refuse
+    // executable storage for a finite record indexed by a machine binder.
+    for select_as_entry in [false, true] {
+        let Err(refused) =
+            judge_authored_product_with_roster(&record, "observe", false, select_as_entry)
+        else {
+            panic!(
+                "empty-roster selection (select_as_entry={select_as_entry}) must refuse machine-indexed finite record"
+            );
+        };
+        assert!(
+            diagnostics::join_messages(&refused)
+                .contains("finite-layout data cannot take a static machine binder"),
+            "{refused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_returned_worker_slice_keeps_the_length_its_caller_supplied() {
+    let source = include_str!("../tests/fixtures/access/run/returned_worker_extent/main.omg");
+    judge_authored_product(source, "main")
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+
+    let shorter = source.replace("stack[1u64..65537u64]", "stack[2u64..65537u64]");
+    let Err(rows) = judge_authored_product(&shorter, "main") else {
+        panic!("the helper indexed beyond the supplied worker slice");
+    };
+    let reason = diagnostics::join_messages(&rows);
+    assert!(
+        reason.contains("cannot prove operation safety in machine `write_back`"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn a_trait_requirement_keeps_the_record_that_supplied_its_type_arguments() {
+    let source = r"
+        data Optional<Item> { case None; case Some(value: Item); }
+        trait Transport<Endpoint, Item> {
+            machine take(endpoint: @Endpoint) -> Optional<Item> reaches none crashes none;
+        }
+        data Emitter<Endpoint, Item, const Ops: Transport<Endpoint, Item>> { tag: u8; }
+        machine main() reaches none crashes none { }
+    ";
+    let judged = judge_authored_product(source, "main")
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+    let published = judged
+        .produce(Default::default(), &mut CompileTimings::default())
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+    assert!(published.source_selections().is_some());
+}
+
 #[test]
 fn a_cast_of_an_integer_field_publishes_its_exact_core_conversion() {
     let source = r"
@@ -336,7 +447,7 @@ use {omega}/language/core/float_operations.omg;
 data Reading { samples: [i32; 2]; }
 machine main(reading: @Reading) -> f64 { reading.samples[1] as f64 }
 ";
-    let judged = judge_authored_ieee(source, "main")
+    let judged = judge_authored_product(source, "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
     let published = judged
         .produce(Default::default(), &mut CompileTimings::default())
@@ -344,7 +455,7 @@ machine main(reading: @Reading) -> f64 { reading.samples[1] as f64 }
 
     assert!(published.source_selections().is_some());
 
-    let Err(refused) = judge_authored_ieee(&source.replace("i32", "i64"), "main") else {
+    let Err(refused) = judge_authored_product(&source.replace("i32", "i64"), "main") else {
         panic!("an arbitrary 64-bit integer need not be exactly representable in f64");
     };
     assert!(
@@ -372,7 +483,7 @@ use {omega}/language/core/foundation.omg as proof;
         "
         .replace("WRAPPER_BODY", body)
         .replace("OTHER_VALUE", other);
-        judge_authored_ieee(&source, entry)
+        judge_authored_product(&source, entry)
     };
     judge("value", "other", "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
@@ -409,9 +520,10 @@ use {omega}/language/core/foundation.omg as proof;
             |float_operations|::FloatSemantics::square_root(|float_format|::FloatFormat::PRECISION, |float_operations|::F64::meaning(value)))
         { |float_operations|::F64::square_root(value) }
     ";
-    judge_authored_ieee(&source.replace("PRECISION", "BINARY64"), "main")
+    judge_authored_product(&source.replace("PRECISION", "BINARY64"), "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
-    let Err(wrong) = judge_authored_ieee(&source.replace("PRECISION", "BINARY32"), "main") else {
+    let Err(wrong) = judge_authored_product(&source.replace("PRECISION", "BINARY32"), "main")
+    else {
         panic!("a binary32 rounding contract for a binary64 operation");
     };
     assert!(
@@ -419,4 +531,129 @@ use {omega}/language/core/foundation.omg as proof;
             .contains("float meaning equality mixes permanent formats"),
         "{wrong:?}"
     );
+}
+
+#[test]
+fn an_open_schema_retains_the_subjects_type_parameters_even_when_a_field_does_not_use_them() {
+    use typed_trees::reflection::{SchemaNode, SemanticSchemaGraph, construction};
+    use typed_trees::{expression::ExpressionNode, references::StaticArgumentCall};
+
+    let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x47; 32]).unwrap();
+    let library = crate::test_support::fixture_repository::root().join("source/library");
+    let typed = crate::test_support::schema_customer_source::source_with_core(&library, r"
+use {omega}/language/core/reflect/reflect.omg;
+data Ledger<T, Tag> { balance: T; previous: T; }
+machine describe<Marker, Balance>() -> |reflect|::TypeSchema { |reflect|::schema::<Ledger<Balance, Marker>>() }
+machine other<Balance, Marker>() {}
+", package, &[]).unwrap();
+    let describe = typed
+        .machines()
+        .iter()
+        .find(|machine| {
+            machine.name.as_str() == "describe"
+                && typed.symbols.symbol_package_identity(machine.symbol) == Some(package)
+        })
+        .unwrap();
+    let call = typed
+        .expression_table
+        .iter_expressions()
+        .find_map(|(handle, node)| {
+            let ExpressionNode::Call(call) = node else {
+                return None;
+            };
+            let query = StaticArgumentCall::Expression(handle, call);
+            (typed
+                .machine_by_own_or_state_symbol(query.lexical_owner(&typed))
+                .is_some_and(|owner| owner.symbol == describe.symbol)
+                && construction::selected_declaration_query(&typed, call.target_symbol)
+                    .is_some_and(|(_, query)| {
+                        query == language_core::core_vocabulary::ReflectionDeclaration::Schema
+                    }))
+            .then_some(query)
+        })
+        .unwrap();
+    let [argument] = call.arguments(&typed) else {
+        panic!("one selected schema subject")
+    };
+    let graph = construction::construct_semantic_schema_graph_for_type(
+        &typed,
+        argument.type_reference,
+        construction::SchemaQuery::Authored(call.lexical_owner(&typed)),
+    )
+    .unwrap();
+    let graph = SemanticSchemaGraph::from_runtime_image(&graph.runtime_image()).unwrap();
+    let parameters = &graph.declaration().parameter_references;
+    assert_eq!(parameters.len(), 2);
+    for (&handle, position) in parameters.iter().zip([1, 0]) {
+        let formal = typed
+            .machine_type_parameters(describe)
+            .get(position)
+            .unwrap();
+        let owner = typed.symbols.get(formal.symbol).parent;
+        assert_eq!(
+            typed.machine_by_own_or_state_symbol(owner).unwrap().symbol,
+            describe.symbol
+        );
+        let SchemaNode::ParameterReference(reference) = graph.node(handle) else {
+            panic!("a retained type parameter")
+        };
+        assert_eq!(reference.name, formal.name.as_str());
+        assert_eq!(
+            reference.parameter_identity,
+            typed
+                .normalized_hermetic_symbol_identity(formal.symbol)
+                .unwrap()
+        );
+        assert_eq!(
+            reference.declaring_owner,
+            typed.normalized_hermetic_symbol_identity(owner).unwrap()
+        );
+        assert_eq!(
+            reference.declaring_source_revision,
+            construction::declaration_source_revision(&typed, owner).unwrap()
+        );
+        assert_eq!(
+            typed.machine_type_parameters(describe)[reference.declaration_position as usize].symbol,
+            formal.symbol
+        );
+    }
+    let fields = graph.governed_fields().unwrap();
+    assert_eq!(fields.len(), 2);
+    for (_, field) in fields {
+        assert_eq!(field.nominal_references, [parameters[0]]);
+    }
+    let other = typed
+        .machines()
+        .iter()
+        .find(|machine| {
+            machine.name.as_str() == "other"
+                && typed.symbols.symbol_package_identity(machine.symbol) == Some(package)
+        })
+        .unwrap();
+    let error = construction::construct_semantic_schema_graph_for_type(
+        &typed,
+        argument.type_reference,
+        construction::SchemaQuery::Authored(other.symbol),
+    )
+    .expect_err("another owner has no bindings for this occurrence");
+    assert!(
+        error.contains("outside its author's type binders"),
+        "{error}"
+    );
+    let error = construction::construct_semantic_schema_graph_for_type(
+        &typed,
+        argument.type_reference,
+        graph.authority().clone(),
+    )
+    .expect_err("a closed policy cannot replay a dependent subject");
+    assert!(error.contains("closed schema"), "{error}");
+}
+
+#[test]
+fn an_open_schema_is_checked_in_its_helper_and_at_two_applications() {
+    let project = crate::test_support::fixture_repository::root()
+        .join("source-rust/application/tests/fixtures/reflection/run/field_enumeration/main.omg");
+    let source = std::fs::read_to_string(project).unwrap();
+    judge_authored_product(&source, "main")
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
 }

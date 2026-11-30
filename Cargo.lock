@@ -70,9 +70,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "admitted-native-inputs"
+version = "0.1.0"
+dependencies = [
+ "admitted-native-inputs-issuer",
+ "provider-demand",
+ "psi-authorization",
+]
+
+[[package]]
+name = "admitted-native-inputs-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "admitted-native-inputs-to-target-bound-program"
 version = "0.1.0"
 dependencies = [
+ "admitted-native-inputs",
  "application-identity",
  "arena",
  "boundary-applications",
@@ -103,19 +117,19 @@ dependencies = [
  "psi-provider-selections",
  "psi-scalar-applications",
  "psi-target-layouts",
- "psi-to-admitted-native-inputs",
  "runtime-abi",
  "semantic-vocabulary",
  "service-surface",
  "target",
  "target-bound-program",
+ "target-bound-program-issuer",
+ "target-bound-proposal",
  "target-provider-admission",
  "terminal-codec",
  "terminal-interpreter",
  "terminal-psi",
  "terminal-semantics",
  "terminal-work",
- "verified-optimization-input",
  "wire",
 ]
 
@@ -719,6 +733,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "encoded-body"
+version = "0.1.0"
+dependencies = [
+ "encoded-body-issuer",
+ "function-identity",
+ "machine-code",
+ "physical-recipes",
+]
+
+[[package]]
+name = "encoded-body-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "encoded-scalar-plan"
 version = "0.1.0"
 dependencies = [
@@ -759,6 +787,7 @@ dependencies = [
  "installation-admission",
  "installation-binding-issuer",
  "installation-conditions",
+ "machine-body",
  "machine-code",
  "operation-operands",
  "physical-program",
@@ -860,11 +889,13 @@ dependencies = [
  "layout-plans",
  "machine-code",
  "optimization-core",
+ "placed-body",
+ "placed-body-issuer",
  "post-allocation-machine",
  "register-environment",
  "register-homes",
  "register-model",
- "selected-form-encoding-to-resolved-layout",
+ "resolved-layout",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
@@ -919,7 +950,7 @@ dependencies = [
  "function-identity",
  "image",
  "machine-code",
- "object-file",
+ "native-object",
  "target",
  "target-aarch64",
  "target-x86_64",
@@ -934,7 +965,7 @@ dependencies = [
  "diagnostics",
  "image",
  "machine-code",
- "object-file",
+ "native-object",
  "target",
 ]
 
@@ -959,16 +990,17 @@ dependencies = [
  "machine-code",
  "native-encoding",
  "native-execution-reach",
- "object-file",
+ "native-object",
  "operation-operands",
  "physical-program",
  "physical-recipes",
  "post-allocation-machine",
  "post-allocation-machine-to-framed-machine",
  "program-entry-contracts",
- "provider-admission",
+ "provider-cohorts",
  "psi-entry-memory",
  "psi-publication-records",
+ "published-object",
  "register-model",
  "runtime-abi",
  "selected-instructions",
@@ -980,7 +1012,6 @@ dependencies = [
  "target-x86_64",
  "terminal-psi",
  "terminal-semantics",
- "verified-optimization-input",
  "wire",
 ]
 
@@ -992,7 +1023,7 @@ dependencies = [
  "calling-conventions",
  "diagnostics",
  "image",
- "object-file",
+ "native-object",
  "sha2",
  "target",
  "target-aarch64",
@@ -1011,7 +1042,7 @@ dependencies = [
  "image",
  "machine-code",
  "native-encoding",
- "object-file",
+ "native-object",
  "runtime-abi",
  "target",
 ]
@@ -1028,7 +1059,7 @@ dependencies = [
  "language-core",
  "machine-code",
  "post-allocation-machine",
- "provider-admission",
+ "provider-cohorts",
  "register-model",
  "runtime-abi",
  "selected-instructions",
@@ -1234,6 +1265,7 @@ version = "0.1.0"
 dependencies = [
  "application-identity",
  "arena",
+ "artifacts",
  "bignum",
  "build-model",
  "bundled-declarations",
@@ -1297,6 +1329,19 @@ dependencies = [
 
 [[package]]
 name = "lowered-source-publication-issuer"
+version = "0.1.0"
+
+[[package]]
+name = "machine-body"
+version = "0.1.0"
+dependencies = [
+ "machine-body-issuer",
+ "physical-program",
+ "post-allocation-machine",
+]
+
+[[package]]
+name = "machine-body-issuer"
 version = "0.1.0"
 
 [[package]]
@@ -1368,19 +1413,22 @@ dependencies = [
  "installation-conditions",
  "language-core",
  "machine-code",
+ "native-behavior-exclusions",
  "native-binding-admission",
  "native-execution-reach",
  "native-intrinsics",
- "object-file",
+ "native-object",
  "operation-operands",
  "optimization-core",
  "platform-custody",
+ "program-entry-contracts",
  "provider-admission",
  "provider-stack-contribution",
  "psi-entry-memory",
  "psi-provider-selections",
  "psi-scalar-applications",
  "psi-target-layouts",
+ "published-object",
  "published-runtime-input",
  "runtime-abi",
  "selected-instructions",
@@ -1388,6 +1436,8 @@ dependencies = [
  "sha2",
  "target",
  "target-aarch64",
+ "target-bound-program",
+ "target-bound-proposal",
  "target-provider-admission",
  "target-vocabulary",
  "target-x86_64",
@@ -1395,7 +1445,6 @@ dependencies = [
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
- "verified-optimization-input",
  "wire",
 ]
 
@@ -1407,9 +1456,12 @@ dependencies = [
  "build-providers",
  "diagnostics",
  "semantic-vocabulary",
+ "target",
  "terminal-authority-receipts",
+ "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
+ "wire",
 ]
 
 [[package]]
@@ -1438,7 +1490,7 @@ dependencies = [
  "legalized-operations",
  "native-body-plan-issuer",
  "optimization-core",
- "verified-optimization-input",
+ "target-vocabulary",
 ]
 
 [[package]]
@@ -1481,6 +1533,7 @@ dependencies = [
  "native-behavior-exclusions",
  "native-compiler",
  "native-encoding",
+ "native-object",
  "native-scalar-inputs",
  "object-file",
  "optimization-core",
@@ -1489,6 +1542,7 @@ dependencies = [
  "platform-custody",
  "post-allocation-machine",
  "post-allocation-machine-to-framed-machine",
+ "program-entry-contracts",
  "provider-admission",
  "provider-correspondence",
  "provider-demand",
@@ -1498,7 +1552,9 @@ dependencies = [
  "psi-provider-selections",
  "psi-scalar-applications",
  "psi-to-admitted-native-inputs",
+ "published-object",
  "published-object-verification",
+ "published-runtime-input",
  "rayon",
  "register-environment",
  "register-homes",
@@ -1512,6 +1568,7 @@ dependencies = [
  "semantic-vocabulary",
  "target",
  "target-bound-program-to-abstract-operations",
+ "target-bound-proposal",
  "target-operations",
  "target-operations-to-selected-instructions",
  "terminal-codec",
@@ -1530,6 +1587,8 @@ dependencies = [
  "bound-framed-machine",
  "calling-conventions",
  "diagnostics",
+ "encoded-body",
+ "encoded-body-issuer",
  "encoding-admission",
  "entry-planning",
  "frame-admission",
@@ -1582,6 +1641,21 @@ dependencies = [
  "numerics",
  "semantic-vocabulary",
  "sha2",
+ "terminal-psi",
+]
+
+[[package]]
+name = "native-object"
+version = "0.1.0"
+dependencies = [
+ "arena",
+ "calling-conventions",
+ "function-identity",
+ "machine-code",
+ "optimization-core",
+ "selected-instructions",
+ "semantic-vocabulary",
+ "target",
  "terminal-psi",
 ]
 
@@ -1726,18 +1800,18 @@ dependencies = [
 name = "object-file"
 version = "0.1.0"
 dependencies = [
- "arena",
  "calling-conventions",
- "diagnostics",
  "function-identity",
- "function-layout",
- "installation-admission",
  "machine-code",
+ "native-object",
  "optimization-core",
  "physical-program",
  "physical-recipes",
+ "placed-body",
+ "published-object",
+ "published-object-issuer",
+ "resolved-layout",
  "runtime-abi",
- "selected-form-encoding-to-resolved-layout",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
@@ -1759,7 +1833,6 @@ dependencies = [
  "diagnostics",
  "installation-conditions",
  "mimalloc",
- "native-provider-sponsor",
  "omega-source",
  "optimization-requests",
  "package-compilation",
@@ -1975,7 +2048,7 @@ dependencies = [
  "installation-admission",
  "machine-code",
  "selected-instructions",
- "verified-optimization-input",
+ "target-vocabulary",
 ]
 
 [[package]]
@@ -1998,6 +2071,22 @@ dependencies = [
  "target-x86_64",
  "terminal-psi",
 ]
+
+[[package]]
+name = "placed-body"
+version = "0.1.0"
+dependencies = [
+ "encoded-body",
+ "machine-code",
+ "optimization-core",
+ "placed-body-issuer",
+ "selected-instructions",
+ "semantic-vocabulary",
+]
+
+[[package]]
+name = "placed-body-issuer"
+version = "0.1.0"
 
 [[package]]
 name = "platform-custody"
@@ -2037,6 +2126,7 @@ dependencies = [
  "diagnostics",
  "frame-admission",
  "installation-admission",
+ "machine-body",
  "machine-code",
  "operation-operands",
  "optimization-core",
@@ -2045,7 +2135,6 @@ dependencies = [
  "post-allocation-machine",
  "register-environment",
  "register-homes",
- "register-homes-to-post-allocation-machine",
  "register-model",
  "runtime-abi",
  "selected-instructions",
@@ -2085,6 +2174,7 @@ version = "0.1.0"
 dependencies = [
  "application-identity",
  "arena",
+ "artifacts",
  "bignum",
  "diagnostics",
  "language-core",
@@ -2131,12 +2221,12 @@ dependencies = [
  "image",
  "image-macho",
  "native-artifact",
- "object-file",
+ "native-object",
  "platform-custody",
  "psi-authorization",
  "target",
+ "target-bound-proposal",
  "terminal-codec",
- "verified-optimization-input",
 ]
 
 [[package]]
@@ -2146,14 +2236,21 @@ dependencies = [
  "build-providers",
  "calling-conventions",
  "diagnostics",
+ "operation-operands",
+ "program-entry-contracts-issuer",
  "psi-entry-memory",
  "psi-publication-records",
  "semantic-vocabulary",
  "service-surface",
  "target",
+ "target-vocabulary",
  "terminal-psi",
  "wire",
 ]
+
+[[package]]
+name = "program-entry-contracts-issuer"
+version = "0.1.0"
 
 [[package]]
 name = "project-build"
@@ -2166,6 +2263,7 @@ dependencies = [
  "build-declarations",
  "build-evaluation-result",
  "build-execution",
+ "build-model",
  "build-providers",
  "calling-conventions",
  "compiler",
@@ -2178,6 +2276,7 @@ dependencies = [
  "installation-conditions",
  "language-core",
  "native-artifact",
+ "native-behavior-exclusions",
  "native-intrinsics",
  "numeric-literals",
  "numerics",
@@ -2251,12 +2350,15 @@ dependencies = [
  "installation-conditions",
  "language-core",
  "layout-plans",
+ "legalized-operations",
  "native-binding-admission",
  "native-intrinsics",
  "numeric-intrinsic-admission",
  "numeric-literals",
  "numerics",
  "operation-evidence",
+ "provider-cohorts",
+ "provider-cohorts-issuer",
  "provider-correspondence",
  "provider-stack-contribution",
  "psi-entry-memory",
@@ -2290,6 +2392,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "provider-cohorts"
+version = "0.1.0"
+dependencies = [
+ "bound-installations",
+ "calling-conventions",
+ "function-identity",
+ "language-core",
+ "provider-cohorts-issuer",
+ "semantic-vocabulary",
+ "target",
+ "terminal-psi",
+]
+
+[[package]]
+name = "provider-cohorts-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "provider-correspondence"
 version = "0.1.0"
 dependencies = [
@@ -2303,6 +2423,7 @@ dependencies = [
  "language-core",
  "native-intrinsics",
  "numerics",
+ "provider-cohorts",
  "semantic-vocabulary",
  "symbols",
  "target",
@@ -2403,6 +2524,7 @@ version = "0.1.0"
 dependencies = [
  "application-identity",
  "diagnostics",
+ "language-core",
  "record-storage",
  "schema-reflection",
  "semantic-vocabulary",
@@ -2451,11 +2573,38 @@ dependencies = [
 name = "psi-to-admitted-native-inputs"
 version = "0.1.0"
 dependencies = [
+ "admitted-native-inputs",
+ "admitted-native-inputs-issuer",
  "provider-demand",
  "psi-authorization",
  "terminal-codec",
  "terminal-psi",
 ]
+
+[[package]]
+name = "published-object"
+version = "0.1.0"
+dependencies = [
+ "diagnostics",
+ "encoded-body",
+ "function-identity",
+ "installation-admission",
+ "machine-code",
+ "native-object",
+ "physical-program",
+ "physical-recipes",
+ "placed-body",
+ "published-object-issuer",
+ "selected-instructions",
+ "semantic-vocabulary",
+ "target",
+ "target-vocabulary",
+ "terminal-psi",
+]
+
+[[package]]
+name = "published-object-issuer"
+version = "0.1.0"
 
 [[package]]
 name = "published-object-verification"
@@ -2468,9 +2617,11 @@ dependencies = [
  "encoding-admission",
  "frame-admission",
  "function-identity",
+ "function-layout",
  "image-emission",
  "installation-admission",
  "machine-code",
+ "object-file",
  "optimization-core",
  "optimization-unit-semantics",
  "post-allocation-machine",
@@ -2486,27 +2637,40 @@ dependencies = [
  "target-operations",
  "terminal-psi",
  "terminal-semantics",
+ "verified-optimization-input",
 ]
 
 [[package]]
 name = "published-runtime-input"
 version = "0.1.0"
 dependencies = [
+ "build-providers",
  "calling-conventions",
+ "native-binding-admission",
  "native-stack-demand",
  "provider-admission",
  "provider-stack-contribution",
+ "psi-authorization",
  "psi-entry-memory",
  "psi-provider-selections",
  "psi-scalar-applications",
+ "psi-target-layouts",
+ "published-runtime-input-issuer",
  "runtime-abi",
  "semantic-vocabulary",
  "target",
+ "target-bound-program",
+ "target-bound-proposal",
+ "target-provider-admission",
  "target-vocabulary",
  "terminal-codec",
  "terminal-psi",
- "verified-optimization-input",
+ "terminal-semantics",
 ]
+
+[[package]]
+name = "published-runtime-input-issuer"
+version = "0.1.0"
 
 [[package]]
 name = "published-source-invocation"
@@ -2607,6 +2771,8 @@ name = "register-homes-to-post-allocation-machine"
 version = "0.1.0"
 dependencies = [
  "allocated-body",
+ "machine-body",
+ "machine-body-issuer",
  "optimization-core",
  "physical-program",
  "post-allocation-machine",
@@ -2626,6 +2792,21 @@ dependencies = [
  "target",
  "wire",
 ]
+
+[[package]]
+name = "resolved-layout"
+version = "0.1.0"
+dependencies = [
+ "encoded-body",
+ "function-identity",
+ "machine-code",
+ "physical-recipes",
+ "resolved-layout-issuer",
+]
+
+[[package]]
+name = "resolved-layout-issuer"
+version = "0.1.0"
 
 [[package]]
 name = "resource-bounds"
@@ -2766,16 +2947,18 @@ name = "selected-form-encoding-to-resolved-layout"
 version = "0.1.0"
 dependencies = [
  "diagnostics",
+ "encoded-body",
  "encoding-admission",
  "function-identity",
  "isa-aarch64",
  "isa-x86_64",
  "machine-code",
- "native-encoding",
  "optimization-core",
  "physical-recipes",
  "post-allocation-machine",
  "register-model",
+ "resolved-layout",
+ "resolved-layout-issuer",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
@@ -2806,6 +2989,21 @@ dependencies = [
  "wire",
  "worker-budget",
 ]
+
+[[package]]
+name = "selected-instruction-body"
+version = "0.1.0"
+dependencies = [
+ "optimization-core",
+ "physical-program",
+ "register-environment",
+ "selected-instruction-body-issuer",
+ "selected-instructions",
+]
+
+[[package]]
+name = "selected-instruction-body-issuer"
+version = "0.1.0"
 
 [[package]]
 name = "selected-instructions"
@@ -2862,10 +3060,10 @@ dependencies = [
  "selected-body",
  "selected-body-issuer",
  "selected-instruction-analyses",
+ "selected-instruction-body",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
- "target-operations-to-selected-instructions",
  "target-vocabulary",
  "terminal-psi",
 ]
@@ -3023,6 +3221,7 @@ dependencies = [
  "build-model",
  "build-time-evaluation",
  "checked-program-to-psi",
+ "closed-predicates",
  "declaration-scope",
  "diagnostics",
  "language-core",
@@ -3032,6 +3231,7 @@ dependencies = [
  "numeric-literals",
  "numerics",
  "optimization",
+ "prepared-source",
  "prepared-typed-trees-to-lowered-program",
  "proof-admission",
  "psi-authorization",
@@ -3201,6 +3401,7 @@ name = "structural-storage"
 version = "0.1.0"
 dependencies = [
  "psi-declaration-encoding",
+ "runtime-abi",
  "semantic-vocabulary",
  "terminal-psi",
 ]
@@ -3376,30 +3577,38 @@ dependencies = [
  "calling-conventions",
  "diagnostics",
  "direct-boundary-bindings",
+ "language-core",
  "native-execution-reach",
  "native-intrinsics",
  "operation-operands",
  "program-entry-contracts",
+ "program-entry-contracts-issuer",
  "provider-correspondence",
  "psi-authorization",
  "psi-entry-memory",
  "psi-provider-selections",
  "psi-publication-records",
  "psi-target-layouts",
+ "runtime-abi",
  "semantic-vocabulary",
  "target",
+ "target-bound-program-issuer",
  "target-provider-admission",
+ "target-vocabulary",
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
 ]
 
 [[package]]
+name = "target-bound-program-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "target-bound-program-to-abstract-operations"
 version = "0.1.0"
 dependencies = [
  "abstract-operations",
- "admitted-native-inputs-to-target-bound-program",
  "boundary-applications",
  "build-providers",
  "diagnostics",
@@ -3417,12 +3626,45 @@ dependencies = [
  "semantic-vocabulary",
  "target",
  "target-bound-program",
+ "target-bound-proposal",
  "target-provider-admission",
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
  "verified-optimization-input",
  "worker-budget",
+]
+
+[[package]]
+name = "target-bound-proposal"
+version = "0.1.0"
+dependencies = [
+ "application-identity",
+ "boundary-applications",
+ "build-model",
+ "build-providers",
+ "calling-conventions",
+ "component-description",
+ "diagnostics",
+ "direct-boundary-bindings",
+ "function-identity",
+ "native-behavior-exclusions",
+ "native-binding-admission",
+ "native-intrinsics",
+ "numeric-literals",
+ "numerics",
+ "optimization-selections",
+ "provider-admission",
+ "provider-correspondence",
+ "psi-authorization",
+ "psi-provider-selections",
+ "psi-publication-records",
+ "semantic-vocabulary",
+ "target",
+ "target-bound-program",
+ "target-provider-admission",
+ "terminal-codec",
+ "terminal-psi",
 ]
 
 [[package]]
@@ -3464,10 +3706,12 @@ dependencies = [
  "optimization-unit",
  "optimization-unit-semantics",
  "physical-program",
- "provider-admission",
+ "provider-cohorts",
  "register-environment",
  "register-model",
  "runtime-abi",
+ "selected-instruction-body",
+ "selected-instruction-body-issuer",
  "selected-instructions",
  "semantic-vocabulary",
  "structural-storage",
@@ -3507,6 +3751,7 @@ dependencies = [
  "operation-evidence",
  "operation-operands",
  "optimization-core",
+ "provider-cohorts",
  "provider-stack-contribution",
  "psi-callable-encoding",
  "psi-declaration-encoding",
@@ -3570,12 +3815,10 @@ version = "0.1.0"
 dependencies = [
  "diagnostics",
  "optimization",
- "psi-declaration-encoding",
  "psi-publication-records",
  "record-storage",
  "semantic-vocabulary",
  "terminal-psi",
- "terminal-semantics",
  "terminal-wire",
  "wire",
 ]
@@ -3605,6 +3848,7 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "terminal-work",
+ "wire",
 ]
 
 [[package]]
@@ -3643,6 +3887,7 @@ dependencies = [
  "extent-contracts",
  "interpreter-numeric-imports",
  "language-core",
+ "native-behavior-exclusions",
  "native-provider-runtime",
  "native-provider-sponsor",
  "platform-custody",
@@ -3837,42 +4082,24 @@ name = "verified-optimization-input"
 version = "0.1.0"
 dependencies = [
  "abstract-operations",
- "application-identity",
- "arena",
- "boundary-applications",
- "build-model",
  "build-providers",
  "calling-conventions",
- "component-description",
  "diagnostics",
- "direct-boundary-bindings",
- "function-identity",
  "legalized-operations",
  "native-behavior-exclusions",
- "native-binding-admission",
- "native-execution-reach",
- "native-intrinsics",
- "numeric-literals",
- "numerics",
- "operation-evidence",
- "operation-operands",
- "optimization-selections",
  "optimization-unit",
- "program-entry-contracts",
  "provider-admission",
  "provider-correspondence",
  "psi-authorization",
- "psi-entry-memory",
- "psi-provider-selections",
- "psi-publication-records",
  "psi-scalar-applications",
  "psi-target-layouts",
+ "published-runtime-input",
+ "published-runtime-input-issuer",
  "runtime-abi",
  "semantic-vocabulary",
  "target",
  "target-bound-program",
  "target-operations",
- "target-provider-admission",
  "target-vocabulary",
  "terminal-codec",
  "terminal-psi",

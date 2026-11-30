@@ -134,13 +134,14 @@ fn validate_carrier(
     };
     match &declaration.shape {
         S::TypeParameter => return Err("quotient carrier requires specialized storage"),
-        S::Opaque => return Err("quotient carrier has no visible storage representation"),
+        S::Opaque | S::BorrowingOpaque { .. } => {
+            return Err("quotient carrier has no visible storage representation");
+        }
         S::AtomicCell(_) => return Err("quotient carrier contains atomic storage"),
         S::Reference { .. }
         | S::ElementView { .. }
         | S::ByteSequence(
-            ByteSequenceCarrier::BorrowedView { .. }
-            | ByteSequenceCarrier::BoundedView { .. },
+            ByteSequenceCarrier::BorrowedView { .. } | ByteSequenceCarrier::BoundedView { .. },
         ) => {
             return Err("quotient carrier contains reference or routed storage");
         }
@@ -171,10 +172,7 @@ fn validate_carrier(
 
 fn same_carrier_shape(left: &StructuralTypeShape, right: &StructuralTypeShape) -> bool {
     use terminal_psi::StructuralTypeShape as S;
-    fn fields(
-        left: &[StructuralFieldDeclaration],
-        right: &[StructuralFieldDeclaration],
-    ) -> bool {
+    fn fields(left: &[StructuralFieldDeclaration], right: &[StructuralFieldDeclaration]) -> bool {
         left.len() == right.len()
             && left.iter().zip(right).all(|(a, b)| {
                 a.identity == b.identity
@@ -183,10 +181,7 @@ fn same_carrier_shape(left: &StructuralTypeShape, right: &StructuralTypeShape) -
                     && a.field_type == b.field_type
             })
     }
-    fn cases(
-        left: &[StructuralCaseDeclaration],
-        right: &[StructuralCaseDeclaration],
-    ) -> bool {
+    fn cases(left: &[StructuralCaseDeclaration], right: &[StructuralCaseDeclaration]) -> bool {
         left.len() == right.len()
             && left
                 .iter()

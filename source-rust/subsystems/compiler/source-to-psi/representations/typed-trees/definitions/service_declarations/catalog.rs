@@ -1,0 +1,652 @@
+use super::projection::{self, ServiceRequirementSource};
+use super::{ProjectedServiceSurface, ProviderSchemaDeclaration};
+use crate::source_state::ScalarAccessorDeclaration;
+use crate::source_state::provider_declarations::ProviderPlanningContext;
+use crate::source_state::trait_definition::AppliedTraitScope;
+use crate::source_state::type_identity::TypeIdentityId;
+use crate::source_state::types::TypeReferenceHandle;
+use arena::{Arena, Handle, HandleSpan};
+use diagnostics::Diagnostic;
+use semantic_vocabulary::PackageKeyIdentity;
+use service_surface::ServiceSurface;
+use std::sync::Arc;
+use symbols::SymbolHandle;
+
+pub struct PreparedServiceRequirement {
+    pub source: ServiceRequirementSource,
+    pub nominal_identity: Result<String, Diagnostic>,
+}
+
+impl Default for PreparedServiceRequirement {
+    fn default() -> Self {
+        Self {
+            source: ServiceRequirementSource::default(),
+            nominal_identity: Err(missing_declaration_owner()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ServiceOrigin {
+    Declaration(ProviderSchemaDeclaration),
+    Application {
+        declaration: SymbolHandle,
+        argument_owner: SymbolHandle,
+        application: TypeIdentityId,
+    },
+    Named {
+        declaration: SymbolHandle,
+        capture: Handle<crate::source_state::CapturedMachineApplication>,
+        receiver: SymbolHandle,
+    },
+}
+
+struct ServiceRecord {
+    origin: ServiceOrigin,
+    schema: ProviderSchemaDeclaration,
+    argument_owner: SymbolHandle,
+    package: Option<PackageKeyIdentity>,
+    path: String,
+    nominal_identity: Result<String, Diagnostic>,
+    declaration: Option<Arc<ServiceSurface>>,
+    requirements: HandleSpan<PreparedServiceRequirement>,
+    arguments: HandleSpan<TypeReferenceHandle>,
+    correspondence: Result<(), Diagnostic>,
+}
+
+impl Default for ServiceRecord {
+    fn default() -> Self {
+        let schema = ProviderSchemaDeclaration::BoundaryTrait(SymbolHandle::invalid());
+        Self {
+            origin: ServiceOrigin::Declaration(schema),
+            schema,
+            argument_owner: SymbolHandle::invalid(),
+            package: None,
+            path: String::new(),
+            nominal_identity: Err(missing_declaration_owner()),
+            declaration: None,
+            requirements: HandleSpan::default(),
+            arguments: HandleSpan::default(),
+            correspondence: Ok(()),
+        }
+    }
+}
+
+pub struct PreparedServiceCatalog {
+    owner_identity: u64,
+    owner_address: usize,
+    scope: source_provenance::DependencyScope,
+    exact_toolchain_sources: Box<[(source_text::SourceId, [u8; 32])]>,
+    records: Arena<ServiceRecord>,
+    requirements: Arena<PreparedServiceRequirement>,
+    arguments: Arena<TypeReferenceHandle>,
+    signatures: Arc<super::signatures::PreparedBoundarySignatures>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ServiceCatalog<'catalog> {
+    context: ProviderPlanningContext<'catalog>,
+    catalog: &'catalog Arc<PreparedServiceCatalog>,
+}
+
+#[derive(Clone)]
+pub struct RetainedServiceSurface {
+    catalog: Arc<PreparedServiceCatalog>,
+    record: Handle<ServiceRecord>,
+}
+
+impl std::fmt::Debug for RetainedServiceSurface {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RetainedServiceSurface")
+            .field("owner", &self.catalog.owner_identity)
+            .field("record", &self.record)
+            .finish()
+    }
+}
+
+impl RetainedServiceSurface {
+    pub fn surface(&self) -> Result<PreparedServiceSurface<'_>, Diagnostic> {
+        self.catalog
+            .required_surface(self.catalog.records.get(self.record))
+    }
+}
+
+pub struct PreparedServiceDeclaration<'catalog> {
+    pub schema: ProviderSchemaDeclaration,
+    pub package: Option<PackageKeyIdentity>,
+    pub path: &'catalog str,
+    pub nominal_identity: &'catalog Result<String, Diagnostic>,
+    pub surface: Result<PreparedServiceSurface<'catalog>, Diagnostic>,
+}
+
+pub struct PreparedServiceSurface<'catalog> {
+    pub schema: ProviderSchemaDeclaration,
+    pub argument_owner: SymbolHandle,
+    pub package: Option<PackageKeyIdentity>,
+    pub path: &'catalog str,
+    pub declaration: &'catalog Arc<ServiceSurface>,
+    pub nominal_identity: &'catalog Result<String, Diagnostic>,
+    pub requirements: &'catalog [PreparedServiceRequirement],
+    pub boundary_arguments: &'catalog [TypeReferenceHandle],
+    correspondence: &'catalog Result<(), Diagnostic>,
+}
+
+impl PreparedServiceSurface<'_> {
+    pub fn exact_requirements(&self) -> Result<Vec<SymbolHandle>, Diagnostic> {
+        self.correspondence.as_ref().map_err(Clone::clone)?;
+        Ok(self
+            .requirements
+            .iter()
+            .map(|requirement| requirement.source.symbol)
+            .collect())
+    }
+}
+
+impl PreparedServiceCatalog {
+    pub fn prepare(
+        context: ProviderPlanningContext<'_>,
+        exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    ) -> Self {
+        let signatures = Arc::new(super::signatures::PreparedBoundarySignatures::prepare(
+            context.typed,
+        ));
+        Self::assemble(context, signatures, exact_toolchain_sources)
+    }
+
+    fn assemble(
+        context: ProviderPlanningContext<'_>,
+        signatures: Arc<super::signatures::PreparedBoundarySignatures>,
+        exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    ) -> Self {
+        let program = context.typed;
+        let mut catalog = Self {
+            owner_identity: program.identity.get(),
+            owner_address: std::ptr::from_ref(program) as usize,
+            scope: context.scope,
+            exact_toolchain_sources: exact_toolchain_sources.into(),
+            records: Arena::new(),
+            requirements: Arena::new(),
+            arguments: Arena::new(),
+            signatures,
+        };
+
+        for declaration in program
+            .traits()
+            .iter()
+            .filter(|declaration| declaration.is_boundary && context.contains(declaration.symbol))
+        {
+            let schema = ProviderSchemaDeclaration::BoundaryTrait(declaration.symbol);
+            catalog.retain(
+                context,
+                exact_toolchain_sources,
+                ServiceOrigin::Declaration(schema),
+                schema,
+                projection::from_typed(context, declaration),
+                &[],
+            );
+        }
+
+        for root in program.applied_trait_roots() {
+            root.visit(program, &mut |scope| {
+                if !scope.declaration.is_boundary || !context.contains(scope.declaration.symbol) {
+                    return;
+                }
+                let schema = ProviderSchemaDeclaration::BoundaryTrait(scope.declaration.symbol);
+                let origin = ServiceOrigin::Application {
+                    declaration: scope.declaration.symbol,
+                    argument_owner: scope.argument_owner,
+                    application: scope.application_identity(program).unwrap_or_default(),
+                };
+                if catalog.has_origin(origin) {
+                    return;
+                }
+                catalog.retain(
+                    context,
+                    exact_toolchain_sources,
+                    origin,
+                    schema,
+                    projection::from_typed_application(context, scope.clone()),
+                    &[],
+                );
+            });
+        }
+
+        for declaration in program
+            .conformances()
+            .iter()
+            .filter(|declaration| context.contains(declaration.symbol))
+        {
+            catalog.retain_named(
+                context,
+                exact_toolchain_sources,
+                declaration.symbol,
+                Handle::default(),
+                AppliedTraitScope::from_conformance(program, declaration),
+                program.type_reference_handles(declaration.arguments),
+            );
+        }
+        for (capture, application) in program.captured_machine_applications.iter() {
+            let Some(declaration) = program
+                .conformance_by_symbol(application.conformance_application.declaration)
+                .filter(|declaration| context.contains(declaration.symbol))
+            else {
+                continue;
+            };
+            catalog.retain_named(
+                context,
+                exact_toolchain_sources,
+                declaration.symbol,
+                capture,
+                application
+                    .conformance_application
+                    .trait_scope
+                    .scope(program),
+                program.type_reference_handles(declaration.arguments),
+            );
+        }
+
+        for operator in program
+            .operators()
+            .iter()
+            .filter(|operator| operator.is_boundary && context.contains(operator.symbol))
+        {
+            let schema = ProviderSchemaDeclaration::BoundaryOperator(operator.symbol);
+            catalog.retain(
+                context,
+                exact_toolchain_sources,
+                ServiceOrigin::Declaration(schema),
+                schema,
+                projection::from_typed_operator(context, operator),
+                &[],
+            );
+        }
+        for machine in program.machines().iter().filter(|machine| {
+            context.contains(machine.symbol)
+                && machine.supply_mode
+                    == source_declarations::MachineSupplyMode::TopLevelRequirement
+                && !machine.body_is_present
+        }) {
+            let schema = ProviderSchemaDeclaration::BoundaryRequirement(machine.symbol);
+            catalog.retain(
+                context,
+                exact_toolchain_sources,
+                ServiceOrigin::Declaration(schema),
+                schema,
+                projection::from_typed_boundary_requirement(context, machine),
+                &[],
+            );
+        }
+        catalog.retain_sealed(context, exact_toolchain_sources);
+        catalog
+    }
+
+    pub fn declared_traits(&self) -> impl Iterator<Item = PreparedServiceDeclaration<'_>> {
+        self.records
+            .iter()
+            .filter(|(_, record)| {
+                matches!(
+                    record.origin,
+                    ServiceOrigin::Declaration(ProviderSchemaDeclaration::BoundaryTrait(_))
+                )
+            })
+            .map(move |(_, record)| PreparedServiceDeclaration {
+                schema: record.schema,
+                package: record.package,
+                path: &record.path,
+                nominal_identity: &record.nominal_identity,
+                surface: self.required_surface(record),
+            })
+    }
+
+    pub fn bind<'catalog>(
+        self: &'catalog Arc<Self>,
+        context: ProviderPlanningContext<'catalog>,
+    ) -> Result<ServiceCatalog<'catalog>, Diagnostic> {
+        if self.owner_identity != context.typed.identity.get()
+            || self.owner_address != std::ptr::from_ref(context.typed) as usize
+            || self.scope != context.scope
+        {
+            return Err(Diagnostic::error(
+                "service catalog belongs to another source snapshot or dependency purpose",
+            ));
+        }
+        Ok(ServiceCatalog {
+            context,
+            catalog: self,
+        })
+    }
+
+    fn record(&self, origin: ServiceOrigin) -> Handle<ServiceRecord> {
+        let mut matching = self
+            .records
+            .iter()
+            .filter(|(_, record)| record.origin == origin);
+        let Some((record, _)) = matching.next() else {
+            return Handle::default();
+        };
+        if matching.next().is_some() {
+            return Handle::default();
+        }
+        record
+    }
+
+    fn lookup(&self, origin: ServiceOrigin) -> Option<PreparedServiceSurface<'_>> {
+        self.view(self.records.get(self.record(origin)))
+    }
+}
+
+impl<'catalog> ServiceCatalog<'catalog> {
+    pub fn signatures(self) -> &'catalog super::signatures::PreparedBoundarySignatures {
+        &self.catalog.signatures
+    }
+
+    pub fn context(self) -> ProviderPlanningContext<'catalog> {
+        self.context
+    }
+
+    /// The issued registry used to construct this catalog's exact source identities.
+    pub fn exact_toolchain_sources(self) -> &'catalog [(source_text::SourceId, [u8; 32])] {
+        &self.catalog.exact_toolchain_sources
+    }
+
+    pub fn declaration(
+        self,
+        schema: ProviderSchemaDeclaration,
+    ) -> Option<PreparedServiceSurface<'catalog>> {
+        self.catalog.lookup(ServiceOrigin::Declaration(schema))
+    }
+
+    pub fn retain_application(
+        self,
+        scope: AppliedTraitScope<'_>,
+    ) -> Option<RetainedServiceSurface> {
+        let origin = ServiceOrigin::Application {
+            declaration: scope.declaration.symbol,
+            argument_owner: scope.argument_owner,
+            application: scope.application_identity(self.context.typed)?,
+        };
+        let record = self.catalog.record(origin);
+        self.catalog.view(self.catalog.records.get(record))?;
+        Some(RetainedServiceSurface {
+            catalog: Arc::clone(self.catalog),
+            record,
+        })
+    }
+
+    /// Join a service namespace's exact applications in one catalog walk.
+    /// Equivalent declaration/application views share the same surface;
+    /// disagreement or missing source metadata cannot supply a schema.
+    pub fn retain_service_applications(
+        self,
+        applications: &[(SymbolHandle, &str)],
+    ) -> Result<Vec<RetainedServiceSurface>, Diagnostic> {
+        let mut wanted = applications
+            .iter()
+            .enumerate()
+            .map(|(position, (symbol, application))| {
+                (
+                    (symbol.arena_index(), symbol.generation(), *application),
+                    position,
+                )
+            })
+            .collect::<Vec<_>>();
+        wanted.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        if wanted.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(Diagnostic::error(
+                "service namespace repeats an exact schema application",
+            ));
+        }
+        let mut retained = vec![None::<RetainedServiceSurface>; applications.len()];
+        for (handle, record) in self.catalog.records.iter() {
+            let Some(application) = record
+                .declaration
+                .as_ref()
+                .and_then(|surface| surface.root_application_identity())
+            else {
+                continue;
+            };
+            let symbol = record.schema.symbol();
+            let key = (symbol.arena_index(), symbol.generation(), application);
+            let Ok(position) = wanted.binary_search_by(|candidate| candidate.0.cmp(&key)) else {
+                continue;
+            };
+            let selected = wanted[position].1;
+            let surface = self.catalog.required_surface(record)?;
+            surface.exact_requirements()?;
+            let nominal = surface.nominal_identity.as_ref().map_err(Clone::clone)?;
+            if let Some(previous) = &retained[selected] {
+                let previous = previous.surface()?;
+                if previous.declaration != surface.declaration
+                    || previous.nominal_identity.as_ref().map_err(Clone::clone)? != nominal
+                {
+                    return Err(Diagnostic::error(
+                        "service application has conflicting complete source schemas",
+                    ));
+                }
+            } else {
+                retained[selected] = Some(RetainedServiceSurface {
+                    catalog: Arc::clone(self.catalog),
+                    record: handle,
+                });
+            }
+        }
+        retained.into_iter().map(|surface| surface.ok_or_else(|| {
+            Diagnostic::error("service namespace has no complete prepared schema for its exact application")
+        })).collect()
+    }
+
+    pub fn declared_traits(self) -> impl Iterator<Item = PreparedServiceDeclaration<'catalog>> {
+        self.catalog.declared_traits()
+    }
+}
+
+impl PreparedServiceCatalog {
+    fn view<'catalog>(
+        &'catalog self,
+        record: &'catalog ServiceRecord,
+    ) -> Option<PreparedServiceSurface<'catalog>> {
+        Some(PreparedServiceSurface {
+            schema: record.schema,
+            argument_owner: record.argument_owner,
+            package: record.package,
+            path: &record.path,
+            declaration: record.declaration.as_ref()?,
+            nominal_identity: &record.nominal_identity,
+            requirements: self.requirements.span_or_empty(record.requirements),
+            boundary_arguments: self.arguments.span_or_empty(record.arguments),
+            correspondence: &record.correspondence,
+        })
+    }
+
+    fn required_surface<'catalog>(
+        &'catalog self,
+        record: &'catalog ServiceRecord,
+    ) -> Result<PreparedServiceSurface<'catalog>, Diagnostic> {
+        self.view(record).ok_or_else(|| {
+            record
+                .correspondence
+                .as_ref()
+                .err()
+                .cloned()
+                .unwrap_or_else(|| {
+                    Diagnostic::error("retained service declaration lost its prepared surface")
+                })
+        })
+    }
+
+    fn has_origin(&self, origin: ServiceOrigin) -> bool {
+        if matches!(origin, ServiceOrigin::Application { application, .. } if !application.is_valid())
+        {
+            return false;
+        }
+        self.records
+            .iter()
+            .any(|(_, record)| record.origin == origin)
+    }
+
+    fn retain(
+        &mut self,
+        context: ProviderPlanningContext<'_>,
+        exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+        origin: ServiceOrigin,
+        schema: ProviderSchemaDeclaration,
+        projected: Result<ProjectedServiceSurface<'_>, Diagnostic>,
+        arguments: &[TypeReferenceHandle],
+    ) {
+        let mut record = ServiceRecord {
+            origin,
+            schema,
+            package: context
+                .typed
+                .symbols
+                .symbol_package_identity(schema.symbol()),
+            path: context.typed.symbols.display_path(schema.symbol(), "::"),
+            nominal_identity: exact_identity(
+                context.typed,
+                schema.symbol(),
+                exact_toolchain_sources,
+            ),
+            arguments: self.arguments.insert_many(arguments.iter().copied()),
+            ..ServiceRecord::default()
+        };
+        let projected = match projected {
+            Ok(projected) => projected,
+            Err(diagnostic) => {
+                record.correspondence = Err(diagnostic);
+                self.records.insert(record);
+                return;
+            }
+        };
+        record.correspondence = projected.validate_correspondence();
+        record.argument_owner = projected.argument_owner;
+        record.requirements =
+            self.requirements
+                .insert_many(projected.requirements.into_iter().map(|source| {
+                    PreparedServiceRequirement {
+                        nominal_identity: exact_identity(
+                            context.typed,
+                            source.symbol,
+                            exact_toolchain_sources,
+                        ),
+                        source,
+                    }
+                }));
+        record.declaration = Some(projected.declaration);
+        self.records.insert(record);
+    }
+
+    fn retain_named<'program>(
+        &mut self,
+        context: ProviderPlanningContext<'program>,
+        exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+        declaration: SymbolHandle,
+        capture: Handle<crate::source_state::CapturedMachineApplication>,
+        root: Option<AppliedTraitScope<'program>>,
+        arguments: &[TypeReferenceHandle],
+    ) {
+        let Some(root) = root else {
+            return;
+        };
+        let mut receivers = Vec::new();
+        root.visit(context.typed, &mut |scope| {
+            if scope.declaration.is_boundary
+                && context.contains(scope.declaration.symbol)
+                && !receivers.contains(&scope.declaration.symbol)
+            {
+                receivers.push(scope.declaration.symbol);
+            }
+        });
+        for receiver in receivers {
+            let schema = ProviderSchemaDeclaration::BoundaryTrait(receiver);
+            let projected = root
+                .declaring_scope(context.typed, receiver)
+                .ok_or_else(|| {
+                    projection::projection_failure(
+                        context.typed,
+                        receiver,
+                        "the named application has no exact declaring scope",
+                    )
+                })
+                .and_then(|scope| projection::from_typed_application(context, scope));
+            self.retain(
+                context,
+                exact_toolchain_sources,
+                ServiceOrigin::Named {
+                    declaration,
+                    capture,
+                    receiver,
+                },
+                schema,
+                projected,
+                arguments,
+            );
+        }
+    }
+
+    fn retain_sealed(
+        &mut self,
+        context: ProviderPlanningContext<'_>,
+        exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    ) {
+        let program = context.typed;
+        let mut symbols = Vec::new();
+        for view in &program.access_view_plans {
+            for field in &view.fields {
+                for target in &field.accessor_targets {
+                    for symbol in [target.machine_symbol, target.state_symbol] {
+                        if !symbols.contains(&symbol) {
+                            symbols.push(symbol);
+                        }
+                    }
+                }
+            }
+        }
+        for symbol in symbols {
+            let declaration =
+                ScalarAccessorDeclaration::authenticate(program, symbol).map(|declaration| {
+                    declaration.filter(|declaration| context.contains(declaration.machine()))
+                });
+            if let Ok(Some(declaration)) = &declaration {
+                let schema = ProviderSchemaDeclaration::SealedAccessor(declaration.machine());
+                if !self.has_origin(ServiceOrigin::Declaration(schema)) {
+                    let projected = program
+                        .machine(declaration.machine())
+                        .ok_or_else(|| {
+                            projection::projection_failure(
+                                program,
+                                schema.symbol(),
+                                "the sealed accessor has no source machine",
+                            )
+                        })
+                        .and_then(|machine| {
+                            projection::project_boundary_machine_schema(context, machine, schema)
+                        });
+                    self.retain(
+                        context,
+                        exact_toolchain_sources,
+                        ServiceOrigin::Declaration(schema),
+                        schema,
+                        projected,
+                        &[],
+                    );
+                }
+            }
+        }
+    }
+}
+
+pub fn exact_identity(
+    typed: &crate::source_state::TypedTrees,
+    symbol: SymbolHandle,
+    sources: &[(source_text::SourceId, [u8; 32])],
+) -> Result<String, Diagnostic> {
+    typed
+        .exact_owner_nominal_identity(symbol, sources)
+        .and_then(|identity| typed.type_identity_text(identity))
+        .ok_or_else(missing_declaration_owner)
+}
+
+fn missing_declaration_owner() -> Diagnostic {
+    Diagnostic::error("service declaration has no exact package or toolchain owner")
+}

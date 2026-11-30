@@ -836,7 +836,16 @@ fn register_call_shape_admits_actual_arity_and_rejects_roster_corruption() {
 #[test]
 fn fixed_scalar_argument_widths_require_exact_register_geometry() {
     for policy in [CallingPolicy::SystemVAMD64, CallingPolicy::MicrosoftX64] {
-        for width in [1, 2, 4, 8] {
+        for (bits, width) in [
+            (1, 1),
+            (8, 1),
+            (13, 2),
+            (16, 2),
+            (24, 4),
+            (32, 4),
+            (63, 8),
+            (64, 8),
+        ] {
             let mut plan = scalar_call_unit_plan();
             let call = call(&mut plan);
             let source = call.arguments[0].scalar_source().unwrap();
@@ -853,7 +862,7 @@ fn fixed_scalar_argument_widths_require_exact_register_geometry() {
                 source: operation_operands::values::AbstractResult {
                     value: source,
                     scalar_type: ScalarType::Integer(
-                        IntegerType::new(IntegerSign::Unsigned, (width * 8) as u16).unwrap(),
+                        IntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
                     ),
                 },
                 placement: call.call_plan.parameters[0].clone(),
@@ -907,7 +916,7 @@ fn narrow_scalar_stack_arguments_require_exact_payload_geometry() {
         CallingPolicy::MicrosoftX64,
         CallingPolicy::Aapcs64,
     ] {
-        for width in [1, 2] {
+        for (bits, width) in [(1, 1), (8, 1), (13, 2), (16, 2)] {
             let mut plan = scalar_call_unit_plan();
             let call = call(&mut plan);
             let source = call.arguments[0].scalar_source().unwrap();
@@ -928,7 +937,7 @@ fn narrow_scalar_stack_arguments_require_exact_payload_geometry() {
                     source: operation_operands::values::AbstractResult {
                         value: source,
                         scalar_type: ScalarType::Integer(
-                            IntegerType::new(IntegerSign::Unsigned, (width * 8) as u16).unwrap(),
+                            IntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
                         ),
                     },
                     placement: placement.clone(),

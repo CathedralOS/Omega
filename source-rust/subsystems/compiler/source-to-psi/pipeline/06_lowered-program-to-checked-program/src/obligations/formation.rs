@@ -4,6 +4,7 @@
 //! every partial computation uses the ordinary scalar goal and proof kernel.
 
 use terminal_semantics::content_transformations::declarations as content_guarantees;
+mod clause_applications;
 mod content_projections;
 
 use std::borrow::Cow;
@@ -30,7 +31,10 @@ use terminal_semantics::substitution::clauses::{ClauseBindings, substitute_claus
 pub struct ReplayScope<'a> {
     pub(crate) changed_contracts: arena::IdSet<MachineId>,
     callers: arena::IdTable<MachineId, Vec<MachineId>>,
+    pub(crate) private_call_sites: Option<std::sync::Arc<crate::entry_inputs::CallSites>>,
     structures: Option<crate::MachineStructures>,
+    reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
+    invalidated_analyses: Vec<usize>,
     elaboration: &'a mut terminal_check_tables::program::Elaboration,
     pub(crate) inferred_calls: crate::entry_inputs::InferredCalls,
     pub(crate) inferred_results: Vec<(MachineId, u32, terminal_psi::ContractClause)>,
@@ -149,7 +153,8 @@ pub fn prepare_replay<'source>(
     })?;
     // A record formal, result or field in a domain is a contract of the
     // lowered form, judged here before anything is inferred from it.
-    terminal_semantics::structural_qualifications::validate_shape_with_memberships(&memberships)
+    use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships;
+    validate_generic_shape_with_memberships(&memberships, &elaboration.static_reach_parameters)
         .map_err(|error| {
             use terminal_semantics::structural_qualifications::QualificationViolation;
             if let Some(violation) = error.violation {
@@ -157,6 +162,10 @@ pub fn prepare_replay<'source>(
                     QualificationViolation::Establishment(denied) => {
                         denied_domain_cast(elaboration, denied)
                     }
+                    QualificationViolation::Conservation {
+                        machine,
+                        obligation,
+                    } => crate::unproved_conservation(machine, obligation, error.detail),
                     QualificationViolation::Operation { machine, operation } => crate::refusal(
                         RefusalReason::Violation,
                         machine,
@@ -189,6 +198,11 @@ pub fn prepare_replay<'source>(
         &elaboration.predicate_sources,
         activity,
     )?;
+    clause_applications::check(
+        &elaboration.module,
+        &elaboration.clause_applications,
+        activity,
+    )?;
     // A caller may retain old contents only outside the callee's actual
     // writes. Check every published frame before summaries or knowledge can
     // use it. Low-level proof reconstruction still states a conditional
@@ -210,10 +224,11 @@ pub fn prepare_replay<'source>(
     let tables = &elaboration.tables.machines;
     let form = |id, tables: &terminal_check_tables::MachineTables| {
         let machine = crate::terminal_machine(&elaboration.module.machines, id, id)?;
-        crate::MachineStructure::new(machine, tables).map(|structure| crate::FormedMachine {
-            structure: std::sync::Arc::new(structure),
-            inputs: Default::default(),
-        })
+        crate::MachineStructure::new(machine, tables, &elaboration.module.types.structural_types)
+            .map(|structure| crate::FormedMachine {
+                structure: std::sync::Arc::new(structure),
+                inputs: Default::default(),
+            })
     };
     let structures = if worker_budget::current_workers() > 1 && tables.len() > 1 {
         use rayon::prelude::*;
@@ -250,9 +265,12 @@ pub fn prepare_replay<'source>(
         }
     }
     Ok(ReplayScope {
+        private_call_sites: None,
         callers,
         changed_contracts: arena::IdSet::new(),
         structures: Some(structures),
+        reusable_analyses: None,
+        invalidated_analyses: Vec::new(),
         elaboration,
         inferred_calls: Default::default(),
         inferred_results: Vec::new(),
@@ -264,6 +282,7 @@ pub fn prepare_replay<'source>(
 /// while a view is borrowed.
 #[derive(Clone, Copy)]
 pub(crate) struct FormedModule<'a> {
+    pub(crate) private_call_sites: Option<&'a crate::entry_inputs::CallSites>,
     pub(crate) structures: Option<&'a crate::MachineStructures>,
     module: &'a TerminalModule,
     nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
@@ -285,12 +304,17 @@ impl<'a> FormedModule<'a> {
         >,
     ) -> Self {
         Self {
+            private_call_sites: None,
             structures: None,
             module,
             nominal_calls,
             schemas,
             domain_sources,
         }
+    }
+
+    pub(crate) fn analyses(self) -> crate::InferenceAnalyses<'a> {
+        ReplayScope::build_analyses(self.module, self.nominal_calls, None, &[])
     }
 
     pub(crate) fn nominal_calls(self) -> &'a [terminal_psi::generic_calls::NominalCallType] {
@@ -319,18 +343,93 @@ impl ReplayScope<'_> {
         self.callers.get(machine).map_or(&[], Vec::as_slice)
     }
 
+    fn discard_contract_facts_for_machine(&mut self, id: MachineId) {
+        if let Some(structures) = &mut self.structures
+            && let Some(Ok(row)) = structures.get_mut(id)
+        {
+            row.inputs.take();
+            row.structure.join_plan.discard_checked();
+        }
+        if let Ok(slot) = usize::try_from(id.get() - 1) {
+            self.invalidated_analyses.push(slot);
+        }
+    }
+
     /// A contract can change the scalar facts of a borrowed slice, even across
     /// several calls. A copied loop head can also acquire a new invariant after
     /// its call became a jump. Recheck both against the new module.
-    fn discard_contract_facts(&mut self) {
+    fn discard_contract_facts_for(&mut self, machine: MachineId) {
         if let Some(structures) = &mut self.structures {
-            for (_, row) in structures.iter_mut() {
-                if let Ok(machine) = row {
-                    machine.inputs.take();
-                    machine.structure.join_plan.discard_checked();
+            for &id in
+                std::iter::once(&machine).chain(self.callers.get(machine).into_iter().flatten())
+            {
+                if let Some(Ok(row)) = structures.get_mut(id) {
+                    row.inputs.take();
+                    row.structure.join_plan.discard_checked();
+                }
+                if let Ok(slot) = usize::try_from(id.get() - 1) {
+                    self.invalidated_analyses.push(slot);
                 }
             }
         }
+    }
+
+    fn discard_contract_facts_for_callers(&mut self, machine: MachineId) {
+        if let Some(structures) = &mut self.structures {
+            for &id in self.callers.get(machine).into_iter().flatten() {
+                if let Some(Ok(row)) = structures.get_mut(id) {
+                    row.inputs.take();
+                    row.structure.join_plan.discard_checked();
+                }
+                if let Ok(slot) = usize::try_from(id.get() - 1) {
+                    self.invalidated_analyses.push(slot);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn take_reusable_analyses(
+        &mut self,
+    ) -> (
+        Option<terminal_semantics::ReusableModuleAnalyses>,
+        Vec<usize>,
+    ) {
+        let reusable = self.reusable_analyses.take();
+        let mut invalidated = std::mem::take(&mut self.invalidated_analyses);
+        invalidated.sort_unstable();
+        invalidated.dedup();
+        (reusable, invalidated)
+    }
+
+    pub(crate) fn put_reusable_analyses(
+        &mut self,
+        reusable: terminal_semantics::ReusableModuleAnalyses,
+    ) {
+        self.reusable_analyses = Some(reusable);
+    }
+
+    pub(crate) fn restore_reusable_analyses(
+        &mut self,
+        reusable: Option<terminal_semantics::ReusableModuleAnalyses>,
+        invalidated: Vec<usize>,
+    ) {
+        self.reusable_analyses = reusable;
+        self.invalidated_analyses.extend(invalidated);
+    }
+
+    pub(crate) fn build_analyses<'m>(
+        module: &'m TerminalModule,
+        nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
+        reusable: Option<terminal_semantics::ReusableModuleAnalyses>,
+        invalidated: &[usize],
+    ) -> crate::InferenceAnalyses<'m> {
+        match reusable {
+            Some(reusable) => {
+                terminal_semantics::ModuleAnalyses::from_reusable(module, reusable, invalidated)
+            }
+            None => terminal_semantics::ModuleAnalyses::new(module),
+        }
+        .map(|analyses| analyses.with_nominal_calls(nominal_calls))
     }
 
     pub(crate) fn source(&self) -> &terminal_check_tables::program::Elaboration {
@@ -338,6 +437,7 @@ impl ReplayScope<'_> {
     }
     pub(crate) fn formed(&self) -> FormedModule<'_> {
         FormedModule {
+            private_call_sites: self.private_call_sites.as_deref(),
             structures: self.structures.as_ref(),
             module: &self.elaboration.module,
             nominal_calls: &self.elaboration.nominal_calls,
@@ -380,7 +480,7 @@ impl ReplayScope<'_> {
         incoming: &crate::crashes::IncomingCalls,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
-        self.discard_contract_facts();
+        self.discard_contract_facts_for(machine);
         crate::crashes::publish(self.elaboration, machine, routes, incoming, activity)
     }
 
@@ -391,9 +491,11 @@ impl ReplayScope<'_> {
         sites: &crate::entry_inputs::CallSites,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
-        // This publisher forms the proposed contract before changing it.
-        self.discard_contract_facts();
-        crate::entry_inputs::require(
+        // Adding a callee `requires` clause only changes the callee's entry
+        // knowledge and any copied loop head that receives a new
+        // `ScalarBlockInvariant`. Ordinary callers only gain a `CallRequirement`
+        // obligation and keep their cached `MachineProofInputs` and `JoinPlan`.
+        let changed = crate::entry_inputs::require(
             self.elaboration,
             &mut self.inferred_calls,
             &mut self.changed_contracts,
@@ -401,19 +503,23 @@ impl ReplayScope<'_> {
             predicate,
             sites,
             activity,
-        )
+        )?;
+        for id in changed {
+            self.discard_contract_facts_for_machine(id);
+        }
+        Ok(())
     }
 
     pub(crate) fn summarize(
         &mut self,
-        machine: MachineId,
-        summary: Proposition,
-        exits: &[(semantic_vocabulary::EdgeId, ValueId)],
-        activity: &mut crate::ProofSearchActivity,
+        proposal: crate::result_summaries::ResultProposal,
     ) -> Checked<()> {
         // This publisher also forms the complete replacement before use.
-        self.discard_contract_facts();
-        crate::result_summaries::publish(self.elaboration, machine, summary, exits, activity)?;
+        // A machine's new result summary is observed only by its callers
+        // (including itself if it is directly recursive).
+        let machine = proposal.machine;
+        self.discard_contract_facts_for_callers(machine);
+        crate::result_summaries::publish(self.elaboration, proposal)?;
         if self
             .elaboration
             .module
@@ -451,24 +557,35 @@ impl ReplayScope<'_> {
         crate::entry_inputs::InferredCalls,
         Vec<(MachineId, u32, terminal_psi::ContractClause)>,
         Option<crate::MachineStructures>,
+        Option<terminal_semantics::ReusableModuleAnalyses>,
+        Vec<usize>,
     ) {
-        (self.inferred_calls, self.inferred_results, self.structures)
+        (
+            self.inferred_calls,
+            self.inferred_results,
+            self.structures,
+            self.reusable_analyses,
+            self.invalidated_analyses,
+        )
     }
 
     pub(crate) fn finalize_callable_refinements(
         &mut self,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
-        if !self
+        // `finalize_callable_refinements` only attaches certificates to
+        // callable descriptors; `finalize_citations` only updates erased proof
+        // arguments on the machines that own theorem citations.
+        let cited_machines: Vec<MachineId> = self
             .elaboration
             .module
-            .execution
-            .callables
-            .descriptors
-            .is_empty()
-            || !self.elaboration.module.proofs.theorem_citations.is_empty()
-        {
-            self.discard_contract_facts();
+            .proofs
+            .theorem_citations
+            .iter()
+            .map(|row| row.machine)
+            .collect();
+        for machine in cited_machines {
+            self.discard_contract_facts_for(machine);
         }
         crate::finalize_callable_refinements(&mut self.elaboration.module, activity)?;
         crate::theorems::finalize_citations(&mut self.elaboration.module, activity)
@@ -490,6 +607,7 @@ impl ReplayScope<'_> {
         self.structures = None;
         (
             FormedModule {
+                private_call_sites: None,
                 structures: None,
                 module: &self.elaboration.module,
                 nominal_calls: &self.elaboration.nominal_calls,
@@ -587,6 +705,37 @@ struct Scope<'a, 'activity> {
 }
 
 impl<'a, 'activity> Scope<'a, 'activity> {
+    fn for_signature(
+        module: &'a TerminalModule,
+        diagnostic: MachineId,
+        inputs: Vec<ValueDeclaration>,
+        structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
+        result: &terminal_psi::TerminalMachineResult,
+        activity: &'activity mut crate::ProofSearchActivity,
+    ) -> Self {
+        let mut roots = roots(structural_parameters);
+        if let Some(result) = result.structural() {
+            roots.push(Root {
+                place: result.place,
+                ty: result.structural_type,
+                access: StructuralAccess::Owned,
+                result: true,
+                has_entry: false,
+            });
+        }
+        Self {
+            module,
+            diagnostic,
+            inputs,
+            result: result.scalar(),
+            roots,
+            subject_prefix: Vec::new(),
+            completion: false,
+            facts: Facts::default(),
+            activity,
+        }
+    }
+
     fn data_subject(
         module: &'a TerminalModule,
         diagnostic: MachineId,
@@ -686,10 +835,20 @@ impl Scope<'_, '_> {
         let id = ValueId::new(self.facts.values.len() as u64 + 1)
             .ok_or("contract logical value identity overflow")?;
         let subject = ScalarTerm::value(id, ty);
-        if let Observation::Indexed(_, _, path) = &observation
-            && let Some(bound) = terminal_semantics::structural_observation_bound(path, &subject)
-        {
-            self.facts.equations.push(bound);
+        if let Observation::Indexed(_, root_index, path) = &observation {
+            if let Some(bound) = terminal_semantics::structural_observation_bound(path, &subject) {
+                self.facts.equations.push(bound);
+            }
+            if let Some(root) = self.roots.get(*root_index)
+                && let Some(upper) = terminal_semantics::structural_observation_upper_bound(
+                    &self.module.types.structural_types,
+                    root.ty,
+                    path,
+                    &subject,
+                )
+            {
+                self.facts.equations.push(upper);
+            }
         }
         self.facts.values.push(Value { observation, ty });
         Ok(subject)
@@ -726,6 +885,8 @@ impl Scope<'_, '_> {
             &self.facts.equations,
             &[],
             self.activity,
+            None,
+            true,
         )
         .map_err(unproved)?;
         crate::verify_certificate(
@@ -820,6 +981,34 @@ impl Scope<'_, '_> {
         }
         Ok(())
     }
+
+    fn remap_integer_type(
+        &mut self,
+        integer: semantic_vocabulary::IntegerType,
+    ) -> Result<semantic_vocabulary::IntegerType, BindingError> {
+        let Some(semantic_vocabulary::IntegerWidth::Parameter(mut parameter)) = integer.width()
+        else {
+            return Ok(integer);
+        };
+        let width_ty = ScalarType::Integer(semantic_vocabulary::IntegerType::width_binder());
+        let ScalarTerm::Value { id, .. } = self.value(parameter.value, width_ty)? else {
+            return Err("contract width parameter is not a scalar input".into());
+        };
+        parameter.value = id;
+        Ok(semantic_vocabulary::IntegerType::parameterized(
+            integer.sign(),
+            parameter,
+        ))
+    }
+
+    fn remap_scalar_type(&mut self, ty: ScalarType) -> Result<ScalarType, BindingError> {
+        match ty {
+            ScalarType::Integer(integer) => {
+                Ok(ScalarType::Integer(self.remap_integer_type(integer)?))
+            }
+            other => Ok(other),
+        }
+    }
 }
 
 fn conjuncts<'a>(clause: &'a Proposition, out: &mut Vec<&'a Proposition>) {
@@ -857,6 +1046,7 @@ impl ClauseBindings for Scope<'_, '_> {
         if candidates.next().is_some() || value.scalar_type != ty {
             return Err("contract value has ambiguous or inconsistent declaration".into());
         }
+        let ty = self.remap_scalar_type(ty)?;
         self.observe(Observation::Input(id), ty)
     }
 
@@ -1120,9 +1310,27 @@ impl ClauseBindings for Scope<'_, '_> {
         Err("partial contract under a case requires its exact case observation".into())
     }
 
-    fn computed(&mut self, term: ScalarTerm) -> Result<ScalarTerm, BindingError> {
+    fn computed(&mut self, mut term: ScalarTerm) -> Result<ScalarTerm, BindingError> {
+        if let ScalarTerm::IntegerExactCast {
+            source_type,
+            target_type,
+            ..
+        } = &mut term
+        {
+            *source_type = self.remap_integer_type(*source_type)?;
+            *target_type = self.remap_integer_type(*target_type)?;
+        }
         // The result's carrier range is unavailable while proving formation.
         // Only the already formed operands can justify the new computation.
+        term.visit_terms(|subject: &ScalarTerm| {
+            if let Some(bound) = terminal_semantics::layout_observation_bound(
+                &self.module.scalars.scalar_applications,
+                subject,
+            ) && !self.facts.equations.contains(&bound)
+            {
+                self.facts.equations.push(bound);
+            }
+        });
         if let Some(goal) = CanonicalScalarGoal::for_term(&term).map_err(|_| {
             BindingError::Unsupported("contract computation has inconsistent scalar semantics")
         })? {
@@ -1216,31 +1424,19 @@ pub(crate) fn contract(
     ) {
         return Ok(());
     }
-    let mut scope = Scope {
+    let mut scope = Scope::for_signature(
         module,
         diagnostic,
-        inputs: contract
+        contract
             .parameters
             .iter()
             .chain(&contract.erased_scalar_formals)
             .copied()
             .collect(),
-        result: contract.result.scalar(),
-        roots: roots(&contract.structural_parameters),
-        subject_prefix: Vec::new(),
-        completion: false,
-        facts: Facts::default(),
-        activity: &mut *activity,
-    };
-    if let Some(result) = contract.result.structural() {
-        scope.roots.push(Root {
-            place: result.place,
-            ty: result.structural_type,
-            access: StructuralAccess::Owned,
-            result: true,
-            has_entry: false,
-        });
-    }
+        &contract.structural_parameters,
+        &contract.result,
+        activity,
+    );
     scope.clauses(&contract.requires, "callable requires")?;
     // Source-checked contracts are independently retained interfaces, not an
     // additional premise that can establish the executable input contract.

@@ -7,12 +7,16 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ObjectEmissionInput {
-    publication: object_file::ObjectPublication,
+    publication: published_object::ObjectPublication,
+    sections: Arc<published_object::FunctionObjectSections>,
     pub termination: Result<(), String>,
 }
 
 impl ObjectEmissionInput {
-    pub fn from_publication(publication: object_file::ObjectPublication) -> Self {
+    pub fn from_issued(
+        publication: published_object::ObjectPublication,
+        sections: Arc<published_object::FunctionObjectSections>,
+    ) -> Self {
         let termination = publication
             .emission_facts()
             .physical
@@ -21,14 +25,18 @@ impl ObjectEmissionInput {
             .map_err(|detail| Error::PhysicalSourceObservation(detail).to_string());
         Self {
             publication,
+            sections,
             termination,
         }
     }
     pub fn readback(&self) -> &NativeBodyReadback {
         self.publication.body().code()
     }
-    pub fn publication(&self) -> &object_file::ObjectPublication {
+    pub fn publication(&self) -> &published_object::ObjectPublication {
         &self.publication
+    }
+    pub fn sections(&self) -> &published_object::FunctionObjectSections {
+        &self.sections
     }
     pub fn emission_facts(&self) -> &physical_program::EmissionFacts {
         self.publication.emission_facts()

@@ -7,9 +7,10 @@
 mod allocation;
 mod backing_geometry;
 
-use image_emission::{FragmentReplay, ObjectArtifact, RetainedTargetOperations};
+use image_emission::{FragmentReplay, ObjectArtifact};
+use verified_optimization_input::publication::target_replay::RetainedTargetOperations;
 
-use machine::StagedOptimizedPostAllocationMachinePlan;
+use machine::RetainedPostAllocationMachine;
 use register_allocation::RetainedAllocation;
 use selected_instruction_analyses::SelectedOptimizationRecord;
 pub use selected_rewrites::SelectedOptimizationReplay;
@@ -17,8 +18,9 @@ pub use selected_rewrites::SelectedOptimizationReplay;
 /// The original stage outputs a validator request keeps for replay.
 #[derive(Debug)]
 pub struct RetainedPhysicalInputs {
+    pub target_operations: RetainedTargetOperations,
     pub allocation: RetainedAllocation,
-    pub machine: StagedOptimizedPostAllocationMachinePlan,
+    pub machine: RetainedPostAllocationMachine,
     pub encoding: machine_code::EncodedMachineProgram,
     pub baseline_layout: machine_code::ResolvedMachineProgram,
     /// The stage 07 rewrite run behind the allocated program, when a rewrite
@@ -30,7 +32,7 @@ impl RetainedPhysicalInputs {
     /// Check that the retained encodings and physical roots describe this layout.
     pub fn belongs_to(&self, layout: &machine_code::OptimizedMachineLayout) -> bool {
         let program = &layout.program;
-        self.machine.current().identity == program.context.identity
+        self.machine.current_identity() == program.context.identity
             && self.allocation.publication() == &program.context.publication
             && self.machine.machine().shared_plan() == program.context.plan
             && program.bindings == self.encoding.bindings
@@ -66,7 +68,7 @@ impl RetainedPhysicalInputs {
             .fragment_replay()
             .and_then(FragmentReplay::original_encoding)
             .ok_or_else(missing_originals)?;
-        if original.physical.identity != self.machine.current().identity
+        if original.physical.identity != self.machine.current_identity()
             || !std::sync::Arc::ptr_eq(&self.encoding.encoding, &original.encoding)
         {
             return Err(diagnostics::Diagnostic::error(
@@ -204,15 +206,21 @@ pub fn verify_body_fixed_frame(
     })?;
     verify_physical_origins(artifact, replay)?;
     let current = replay.fragment_source().frame_application_for_audit();
+    function_layout::validate_optimized_fixed_frame_text_section(
+        replay.fragment_source().source(),
+        current,
+    )
+    .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
+    object_file::validate_optimized_relocation_free_object_container(replay.fragment_source())
+        .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
     let layout = current.relaxed_layout();
     let requirements =
         physical::verify_originals(originals, &encoded.physical, layout).map_err(|error| {
             diagnostics::Diagnostic::error(format!("fixed-frame original replay failed: {error:?}"))
         })?;
-    current
-        .verify_frame_requirements(&requirements)
+    function_layout::verify_frame_requirements(current, &requirements)
         .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
-    let original = retained_target(replay, "fixed-frame")?;
+    let original = retained_target(replay, &originals.target_operations, "fixed-frame")?;
     let expected = original
         .target_for_correspondence()
         .optimized()
@@ -336,14 +344,29 @@ pub fn verify_body_selected_optimization(
 
 pub fn verify_retained_target_operations(
     artifact: &ObjectArtifact,
+    archive: &NativeStageReplay,
 ) -> Result<(), diagnostics::Diagnostic> {
-    for private in artifact.private_functions() {
-        verify_retained_target_operations(&private.body)?;
-    }
+    let root = archive.root().ok_or_else(|| {
+        diagnostics::Diagnostic::error(
+            "target-operation audit requires retained target operations (ReplayUnavailable)",
+        )
+    })?;
+    archive
+        .check_bodies(artifact, root, |object, originals| {
+            verify_body_target_operations(object, originals).map(|()| true)
+        })
+        .map(|_| ())
+}
+
+pub fn verify_body_target_operations(
+    artifact: &ObjectArtifact,
+    originals: &RetainedPhysicalInputs,
+) -> Result<(), diagnostics::Diagnostic> {
+    originals.check_object(artifact)?;
     let replay = artifact.fragment_replay().ok_or_else(|| {
         diagnostics::Diagnostic::error("target-operation audit requires retained target operations")
     })?;
-    let original = retained_target(replay, "target-operation")?;
+    let original = retained_target(replay, &originals.target_operations, "target-operation")?;
     let current = original.target_for_correspondence();
     let optimized = current.optimized();
     target_lowering::replay::require_lowering_context(
@@ -492,12 +515,10 @@ fn verify_function_abis(
 /// The native planning output retained beside this object, joined to it: the current
 /// allocation must name the unit, selections and budget that output was lowered under.
 fn retained_target<'replay>(
-    replay: &'replay FragmentReplay,
+    replay: &FragmentReplay,
+    original: &'replay RetainedTargetOperations,
     audit: &str,
 ) -> Result<&'replay RetainedTargetOperations, diagnostics::Diagnostic> {
-    let original = replay.target_source().ok_or_else(|| {
-        diagnostics::Diagnostic::error(format!("{audit} audit requires retained target operations"))
-    })?;
     let current = replay.fragment_source().frame_application_for_audit();
     let optimized = original.target_for_correspondence().optimized();
     let allocation = current.program().context.publication.record();

@@ -13,33 +13,12 @@ use target::Architecture;
 use crate::x86_branch_relaxation;
 use encoding_admission::layout::relaxation;
 
-/// The final layout and the trace issued by the pass that produced it.
-#[derive(Debug)]
-pub struct ResolvedFunctionLayout<Contracts> {
-    contracts: machine_code::layout::EncodedBodyContracts<Contracts>,
-    layout: machine_code::OptimizedMachineLayout,
-}
-
-impl<Contracts> ResolvedFunctionLayout<Contracts> {
-    /// Independent replay compares this stage's output with the captured encoding.
-    pub fn layout_for_audit(&self) -> &machine_code::OptimizedMachineLayout {
-        &self.layout
-    }
-
-    pub fn into_placement(
-        self,
-    ) -> Option<(
-        machine_code::OptimizedMachineLayout,
-        machine_code::layout::FramePlacementContracts<Contracts>,
-    )> {
-        let contracts = self.contracts.into_placement(&self.layout.program)?;
-        Some((self.layout, contracts))
-    }
-}
+pub use resolved_layout::ResolvedFunctionLayout;
 
 pub(super) fn settle<Contracts>(
     mut program: machine_code::ResolvedMachineProgram,
     contracts: machine_code::layout::EncodedBodyContracts<Contracts>,
+    fixed_activations: std::sync::Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
 ) -> Result<ResolvedFunctionLayout<Contracts>, ResolvedLayoutOptimizationError> {
     let selections = program
         .context
@@ -85,7 +64,12 @@ pub(super) fn settle<Contracts>(
     if contracts.audit_requested() {
         relaxation::validate_current_layout_optimization(&layout)?;
     }
-    Ok(ResolvedFunctionLayout { contracts, layout })
+    Ok(ResolvedFunctionLayout::from_resolution(
+        resolved_layout_issuer::RESOLVER,
+        layout,
+        contracts,
+        fixed_activations,
+    ))
 }
 
 #[cfg(test)]

@@ -4,18 +4,36 @@
 
 use super::super::super::native_provider::IntegerRecordField;
 use super::super::super::{admit_exact_foreign_call, matches_platform_c_symbol};
-use super::super::matches_signature;
+use super::super::{matches_parameters, scalar_matches};
 use super::{Effect, Formal, TerminalRuntimeError};
 use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
 use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::IntegerSign;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{TerminalImportSignature, TerminalProgram};
-use terminal_psi::{BoundaryMachineDeclaration, StructuralAccess};
+use terminal_psi::{BoundaryMachineDeclaration, BoundaryMachineResult, StructuralAccess};
 
 pub(super) struct Contract {
     pub effect: Effect,
     pub symbol: &'static [u8],
+    pub parameters: &'static [Formal],
+}
+
+fn matches_optional_result(
+    program: &TerminalProgram,
+    declaration: &BoundaryMachineDeclaration,
+    expected: &[Formal],
+    result: Option<Formal>,
+    layouts: &[NativeBorrowedStorageLayout],
+) -> bool {
+    matches_parameters(program, declaration, expected, layouts)
+        && match result {
+            Some(expected_result) => matches!(
+                declaration.result,
+                BoundaryMachineResult::Scalar(value) if scalar_matches(value.scalar_type, expected_result)
+            ),
+            None => declaration.result.is_unit(),
+        }
 }
 
 pub(super) fn select(
@@ -23,6 +41,7 @@ pub(super) fn select(
     declaration: &BoundaryMachineDeclaration,
     binding: &NormalizedForeignCallBinding,
     layouts: &[NativeBorrowedStorageLayout],
+    include_confined_helpers: bool,
 ) -> Result<Option<Contract>, TerminalRuntimeError> {
     use Formal::{ByteView, IntegerRecord, IntegerReference, Signed, Unsigned, UnsignedArray};
     use IntegerRecordField::{Array, ReferenceArray, ReferenceRecord, Scalar};
@@ -31,17 +50,17 @@ pub(super) fn select(
     // A path is any borrowed WCHAR array: the import declares its own length,
     // and `Call::validate_path` requires the terminator inside that length
     // before the native call, so no domain on the caller's carrier is trusted.
-    let path = Formal::UnsignedWindow {
+    const PATH: Formal = Formal::UnsignedWindow {
         bits: 16,
         minimum: 1,
-        access: SharedBorrow,
+        access: StructuralAccess::SharedBorrow,
     };
-    let rows: &[(&[u8], &[u8], &[Formal], Formal, Effect)] = &[
+    let rows: &[(&[u8], &[u8], &[Formal], Option<Formal>, Effect, bool)] = &[
         (
             b"kernel32.dll",
             b"CreateFileW",
             &[
-                path,
+                PATH,
                 Unsigned(32),
                 Unsigned(32),
                 Unsigned(64),
@@ -49,15 +68,17 @@ pub(super) fn select(
                 Unsigned(32),
                 Unsigned(64),
             ],
-            Signed(64),
+            Some(Signed(64)),
             Effect::Acquire,
+            false,
         ),
         (
             b"kernel32.dll",
             b"ReOpenFile",
             &[Signed(64), Unsigned(32), Unsigned(32), Unsigned(32)],
-            Signed(64),
+            Some(Signed(64)),
             Effect::Reopen,
+            false,
         ),
         (
             b"ntdll.dll",
@@ -78,15 +99,17 @@ pub(super) fn select(
                 Unsigned(32),
                 IntegerReference(U, 32, MutableBorrow),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Use,
+            false,
         ),
         (
             b"kernel32.dll",
             b"CloseHandle",
             &[Signed(64)],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Close,
+            false,
         ),
         (
             b"kernel32.dll",
@@ -100,8 +123,9 @@ pub(super) fn select(
                 Signed(32),
                 Unsigned(32),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Duplicate,
+            false,
         ),
         (
             b"kernel32.dll",
@@ -112,8 +136,9 @@ pub(super) fn select(
                 IntegerReference(IntegerSign::Unsigned, 32, MutableBorrow),
                 Unsigned(64),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Use,
+            false,
         ),
         (
             b"ntdll.dll",
@@ -131,8 +156,9 @@ pub(super) fn select(
                 Unsigned(32),
                 Unsigned(32),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Use,
+            false,
         ),
         (
             b"kernel32.dll",
@@ -143,8 +169,9 @@ pub(super) fn select(
                 UnsignedArray(2, 32, SharedBorrow),
                 UnsignedArray(2, 32, SharedBorrow),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Use,
+            false,
         ),
         (
             b"kernel32.dll",
@@ -155,15 +182,17 @@ pub(super) fn select(
                 IntegerReference(IntegerSign::Unsigned, 64, MutableBorrow),
                 IntegerReference(IntegerSign::Unsigned, 64, MutableBorrow),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Use,
+            false,
         ),
         (
             b"kernel32.dll",
             b"DeleteFileW",
-            &[path],
-            Signed(32),
+            &[PATH],
+            Some(Signed(32)),
             Effect::Path { count: 1 },
+            false,
         ),
         (
             b"kernel32.dll",
@@ -174,15 +203,17 @@ pub(super) fn select(
                 Unsigned(64),
                 Unsigned(32),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Pipe,
+            false,
         ),
         (
             b"kernel32.dll",
             b"GetFileType",
             &[Signed(64)],
-            Unsigned(32),
+            Some(Unsigned(32)),
             Effect::Use,
+            false,
         ),
         (
             b"kernel32.dll",
@@ -203,11 +234,12 @@ pub(super) fn select(
                 },
                 Unsigned(32),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Query {
                 class: 0,
                 bytes: 40,
             },
+            false,
         ),
         (
             b"kernel32.dll",
@@ -228,11 +260,12 @@ pub(super) fn select(
                 },
                 Unsigned(32),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Query {
                 class: 1,
                 bytes: 24,
             },
+            false,
         ),
         (
             b"kernel32.dll",
@@ -246,8 +279,9 @@ pub(super) fn select(
                 },
                 Unsigned(32),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Query { class: 9, bytes: 8 },
+            false,
         ),
         (
             b"kernel32.dll",
@@ -258,8 +292,9 @@ pub(super) fn select(
                 IntegerReference(U, 32, MutableBorrow),
                 Unsigned(64),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Use,
+            false,
         ),
         (
             b"kernel32.dll",
@@ -280,11 +315,12 @@ pub(super) fn select(
                 },
                 Unsigned(32),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::SetInformation {
                 class: 0,
                 bytes: 40,
             },
+            false,
         ),
         (
             b"kernel32.dll",
@@ -298,8 +334,9 @@ pub(super) fn select(
                 },
                 Unsigned(32),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::SetInformation { class: 6, bytes: 8 },
+            false,
         ),
         (
             b"kernel32.dll",
@@ -310,29 +347,33 @@ pub(super) fn select(
                 IntegerReference(I, 64, MutableBorrow),
                 Unsigned(32),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Use,
+            false,
         ),
         (
             b"kernel32.dll",
             b"CreateDirectoryW",
-            &[path, Unsigned(64)],
-            Signed(32),
+            &[PATH, Unsigned(64)],
+            Some(Signed(32)),
             Effect::Path { count: 1 },
+            false,
         ),
         (
             b"kernel32.dll",
             b"RemoveDirectoryW",
-            &[path],
-            Signed(32),
+            &[PATH],
+            Some(Signed(32)),
             Effect::Path { count: 1 },
+            false,
         ),
         (
             b"kernel32.dll",
             b"FlushFileBuffers",
             &[Signed(64)],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Use,
+            false,
         ),
         (
             b"kernel32.dll",
@@ -347,22 +388,25 @@ pub(super) fn select(
                 Unsigned(32),
                 Unsigned(32),
             ],
-            Unsigned(32),
+            Some(Unsigned(32)),
             Effect::Use,
+            false,
         ),
         (
             b"kernel32.dll",
             b"SetFileAttributesW",
-            &[path, Unsigned(32)],
-            Signed(32),
+            &[PATH, Unsigned(32)],
+            Some(Signed(32)),
             Effect::Path { count: 1 },
+            false,
         ),
         (
             b"kernel32.dll",
             b"MoveFileExW",
-            &[path, path, Unsigned(32)],
-            Signed(32),
+            &[PATH, PATH, Unsigned(32)],
+            Some(Signed(32)),
             Effect::Path { count: 2 },
+            false,
         ),
         (
             b"ntdll.dll",
@@ -386,11 +430,12 @@ pub(super) fn select(
                 Unsigned(64),
                 Unsigned(8),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Directory {
                 class: 12,
                 bytes: 8208,
             },
+            false,
         ),
         (
             b"ntdll.dll",
@@ -425,11 +470,12 @@ pub(super) fn select(
                 Unsigned(64),
                 Unsigned(8),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Directory {
                 class: 1,
                 bytes: 8256,
             },
+            false,
         ),
         (
             b"ntdll.dll",
@@ -465,8 +511,9 @@ pub(super) fn select(
                 Unsigned(32),
                 Unsigned(32),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::OpenRelative,
+            false,
         ),
         (
             b"kernel32.dll",
@@ -480,17 +527,125 @@ pub(super) fn select(
                 },
                 Unsigned(32),
             ],
-            Signed(32),
+            Some(Signed(32)),
             Effect::Disposition,
+            false,
+        ),
+        // Confined mapped Windows filesystem companion imports used by system::filesystem.
+        (
+            b"kernel32.dll",
+            b"GetLastError",
+            &[],
+            Some(Unsigned(32)),
+            Effect::LastError,
+            true,
+        ),
+        (
+            b"kernel32.dll",
+            b"SetLastError",
+            &[Unsigned(32)],
+            None,
+            Effect::SetLastError,
+            true,
+        ),
+        (
+            b"kernel32.dll",
+            b"GetCurrentProcess",
+            &[],
+            Some(Signed(64)),
+            Effect::CurrentProcess,
+            true,
+        ),
+        (
+            b"ntdll.dll",
+            b"RtlNtStatusToDosError",
+            &[Signed(32)],
+            Some(Unsigned(32)),
+            Effect::NtStatusToDosError,
+            true,
+        ),
+        (
+            b"kernel32.dll",
+            b"CreateHardLinkW",
+            &[PATH, PATH, Unsigned(64)],
+            Some(Signed(32)),
+            Effect::HardLink,
+            true,
+        ),
+        (
+            b"kernel32.dll",
+            b"WideCharToMultiByte",
+            &[
+                Unsigned(32),
+                Unsigned(32),
+                Formal::UnsignedWindow {
+                    bits: 16,
+                    minimum: 1,
+                    access: SharedBorrow,
+                },
+                Signed(32),
+                Formal::UnsignedWindow {
+                    bits: 8,
+                    minimum: 1,
+                    access: MutableBorrow,
+                },
+                Signed(32),
+                Unsigned(64),
+                Unsigned(64),
+            ],
+            Some(Signed(32)),
+            Effect::Utf8Convert,
+            true,
+        ),
+        (
+            b"kernel32.dll",
+            b"LockFileEx",
+            &[
+                Signed(64),
+                Unsigned(32),
+                Unsigned(32),
+                Unsigned(32),
+                Unsigned(32),
+                IntegerRecord {
+                    fields: &[
+                        Scalar(U, 64),
+                        Scalar(U, 64),
+                        Scalar(U, 32),
+                        Scalar(U, 32),
+                        Scalar(U, 64),
+                    ],
+                    access: MutableBorrow,
+                },
+            ],
+            Some(Signed(32)),
+            Effect::Lock,
+            true,
+        ),
+        (
+            b"kernel32.dll",
+            b"UnlockFile",
+            &[
+                Signed(64),
+                Unsigned(32),
+                Unsigned(32),
+                Unsigned(32),
+                Unsigned(32),
+            ],
+            Some(Signed(32)),
+            Effect::Unlock,
+            true,
         ),
     ];
     let mut candidates = Vec::new();
-    for &(library, symbol, parameters, result, effect) in rows {
+    for &(library, symbol, parameters, result, effect, confined_only) in rows {
+        if confined_only && !include_confined_helpers {
+            continue;
+        }
         if !matches_platform_c_symbol(binding, symbol, &[], Some(library))? {
             continue;
         }
         candidates.push((symbol, parameters));
-        if !matches_signature(program, declaration, parameters, result, layouts) {
+        if !matches_optional_result(program, declaration, parameters, result, layouts) {
             continue;
         }
         validate_entry(declaration, binding, parameters, result, symbol)?;
@@ -515,7 +670,11 @@ pub(super) fn select(
         } else {
             effect
         };
-        return Ok(Some(Contract { effect, symbol }));
+        return Ok(Some(Contract {
+            effect,
+            symbol,
+            parameters,
+        }));
     }
     if let Some((symbol, _)) = candidates.first() {
         return Err(TerminalRuntimeError::missing(
@@ -537,7 +696,7 @@ fn validate_entry(
     declaration: &BoundaryMachineDeclaration,
     binding: &NormalizedForeignCallBinding,
     parameters: &[Formal],
-    result: Formal,
+    result: Option<Formal>,
     symbol: &[u8],
 ) -> Result<(), TerminalRuntimeError> {
     let shape = |formal: Formal| match formal {
@@ -547,16 +706,23 @@ fn validate_entry(
         Formal::ByteView(_) => ValueShape::integer(16, 8),
         _ => ValueShape::integer(8, 8),
     };
+    let target = binding
+        .foreign_import_locator()
+        .map(|locator| locator.target().native_target())
+        .ok_or(TerminalRuntimeError::InvalidProvision(
+            "Windows filesystem binding has no locator",
+        ))?;
+    let policy = CallingPolicy::native_for_target(target);
     let signature = CallSignature {
         parameters: parameters.iter().copied().map(shape).collect(),
-        result: Some(shape(result)),
+        result: result.map(shape),
     };
     let mut expected = if matches!(symbol, b"ReadFile" | b"WriteFile") {
         let physical = CallSignature {
             parameters: vec![ValueShape::integer(8, 8); 5],
             result: signature.result,
         };
-        let mut plan = evaluate_call_plan(CallingPolicy::MicrosoftX64, &physical);
+        let mut plan = evaluate_call_plan(policy, &physical);
         if let Ok(plan) = &mut plan {
             let count = plan.parameters.remove(2);
             plan.parameters[1].shape = ValueShape::integer(16, 8);
@@ -567,14 +733,14 @@ fn validate_entry(
                         calling_conventions::ValueLocation::Register {
                             value_byte_offset, ..
                         } => *value_byte_offset += 8,
-                        _ => unreachable!("Microsoft second and third words are registers"),
+                        _ => unreachable!("Windows second and third words are registers"),
                     }
                     location
                 }));
         }
         plan
     } else {
-        evaluate_call_plan(CallingPolicy::MicrosoftX64, &signature)
+        evaluate_call_plan(policy, &signature)
     }
     .map_err(|error| {
         TerminalRuntimeError::missing(

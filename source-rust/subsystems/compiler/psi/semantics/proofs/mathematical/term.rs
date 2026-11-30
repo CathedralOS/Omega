@@ -19,6 +19,11 @@ mod levels {
     impl Level {
         /// Required parameter prefix; this does not validate a universe scope.
         pub fn parameter_arity(&self) -> u32 {
+            match self {
+                Level::Constant(_) => return 0,
+                Level::Parameter(index) => return index.saturating_add(1),
+                Level::Successor(_) | Level::Maximum(_, _) => {}
+            }
             let mut pending = vec![self];
             let mut arity = 0;
             while let Some(level) = pending.pop() {

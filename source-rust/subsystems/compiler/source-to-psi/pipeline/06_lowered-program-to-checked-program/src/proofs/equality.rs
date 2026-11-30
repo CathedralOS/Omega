@@ -227,10 +227,9 @@ enum Definition {
     },
     /// Any other body: an abbreviation, unfolded where it is met.
     Abbreviation,
-    /// The recursor of a member of a mutual block of data. A definition by
-    /// mutual recursion is an abbreviation of it, so it is left to the
-    /// kernel, which computes it on a case.
-    MutualRecursor,
+    /// The kernel reduces recursors of generic and mutually recursive data
+    /// on their own constructors, with the supplied universe parameters.
+    KernelEncoding,
 }
 
 pub(crate) fn spine(arena: &TermArena, term: TermHandle) -> (TermHandle, Vec<TermHandle>) {
@@ -284,9 +283,13 @@ impl Definitions {
                 .iter()
                 .map(|entry| match &entry.kind {
                     SignatureEntryKind::Encoding { data }
-                        if shape(*data).is_some_and(|shape| shape.is_mutual()) =>
+                        if shape(*data).is_some_and(|shape| shape.is_mutual())
+                            || matches!(
+                                entries.get(*data as usize).map(|entry| &entry.kind),
+                                Some(SignatureEntryKind::GenericData { .. })
+                            ) =>
                     {
-                        Definition::MutualRecursor
+                        Definition::KernelEncoding
                     }
                     SignatureEntryKind::Data { .. }
                     | SignatureEntryKind::Record { .. }
@@ -610,7 +613,7 @@ pub(crate) fn normal(
         &|declaration| {
             !matches!(
                 definitions.get(declaration),
-                Definition::Abbreviation | Definition::MutualRecursor
+                Definition::Abbreviation | Definition::KernelEncoding
             )
         },
     )?;
@@ -3079,11 +3082,10 @@ impl<'a> Declarations<'a> {
         // declaration of its own.
         if let Some(suppliers) = &self.suppliers {
             match &key {
-                Named::Operation(declaration)
-                    if declaration
-                        .supplier
-                        .is_some_and(|supplier| suppliers.contains(&supplier)) =>
-                {
+                Named::Operation(semantic_vocabulary::ClauseDeclaration::Source {
+                    supplier: Some(supplier),
+                    ..
+                }) if suppliers.contains(supplier) => {
                     return Err("a trait operation that is not in the form's Identity table");
                 }
                 Named::Law(..) => {
@@ -4071,26 +4073,38 @@ pub(crate) fn discharge(
         );
         citations.push(row);
     }
-    // A float value defined as a literal or as another value holds exactly
-    // those bits, which is its raw identity (wiki/spec/terminal-psi/mathematical_values.md,
-    // "Float equality and source identity"). A float computed by arithmetic
-    // stays opaque: its NaN payload is not fixed by its operands.
+    // An operation that copies a scalar or loads a literal preserves its
+    // exact identity, including the bits of a floating-point value.
+    // Arithmetic and comparisons have their own proof rules.
     for (&row, axiom) in known.axiom_rows.iter().zip(&known.axioms) {
         let Proposition::Equal(left, right) = axiom else {
             continue;
         };
-        let exact = |term: &ScalarTerm| {
+        let value_or_literal = |term: &ScalarTerm| {
             matches!(
                 term,
-                ScalarTerm::Value { .. } | ScalarTerm::IeeeFloatLiteral(_)
+                ScalarTerm::Value { .. }
+                    | ScalarTerm::Boolean(_)
+                    | semantic_vocabulary::scalar_integer_literal!()
+                    | ScalarTerm::IeeeFloatLiteral(_)
             )
         };
-        if !matches!(
-            left.scalar_type(),
-            semantic_vocabulary::ScalarType::IeeeFloat(_)
-        ) || left.scalar_type() != right.scalar_type()
-            || !exact(left)
-            || !exact(right)
+        if left.scalar_type() != right.scalar_type()
+            || !value_or_literal(left)
+            || !value_or_literal(right)
+        {
+            continue;
+        }
+        // Only bring a non-floating operand into this judgment if the
+        // obligation or one of its hypotheses already names its value.
+        if !matches!(left.scalar_type(), ScalarType::IeeeFloat(_))
+            && [left, right].into_iter().any(|term| {
+                matches!(term, ScalarTerm::Value { .. })
+                    && !declarations
+                        .entries
+                        .iter()
+                        .any(|(name, _)| matches!(name, Named::Scalar(held) if held == term))
+            })
         {
             continue;
         }

@@ -11,53 +11,19 @@
 */
 
 use abstract_operations::AbstractOperationPlan;
-use psi_target_layouts::TerminalTargetContext;
 use psi_scalar_applications::AdmittedScalarApplications;
+use psi_target_layouts::TerminalTargetContext;
 
 pub mod borrowed_storage;
 mod emission_admission;
-pub mod hosted_receiver;
-pub use emission_admission::{AdmittedPhysicalEntry, EmissionAdmission};
+pub use emission_admission::EmissionAdmission;
 pub mod publication;
 
 mod callable_bindings;
 pub use callable_bindings::NativeCallableBindings;
-pub use target_bound_program::NativeExecutionScope;
-
-pub mod callback_settlement;
-pub mod component_inputs;
-pub use target_bound_program::entry_settlement;
-pub mod native_proposal;
-pub mod settlement;
-pub use component_inputs::{AdmittedNativeComponentCall, ComponentImport};
-pub use target_bound_program::ScopedProviderSelection;
-mod runtime_input;
-pub mod runtime_provisions;
-pub use callback_settlement::{
-    CallbackRegistrarOccurrence, settle_callback_registrar_imports,
-    settle_native_callback_placements,
+pub use target_bound_program::{
+    NativeExecutionScope, ScopedProviderSelection, SelectedProgramEntryCall,
 };
-pub use entry_settlement::{
-    NativeProgramEntrySettlement, NativeProgramEntrySettlementError, PhysicalProgramEntry,
-    ValidatedNativeProgramEntrySettlement, validate_native_program_entry_settlement,
-};
-pub use native_proposal::{
-    NativeRootNomination, RetainedTerminalArtifact, TerminalNativeProposalRequest,
-    TerminalNativeRealizationProposal,
-};
-pub use provider_admission::{
-    InstalledInterruptNativeEntryProposal, NativeCallbackArgumentProposal, SelectedProviderAdapter,
-};
-pub use provider_correspondence::callbacks::{
-    TerminalCallbackOccurrenceProposal, TerminalCallbackThunkArtifact,
-};
-pub use runtime_input::AdmittedRuntimeInput;
-pub use settlement::boundary_application_settlement::BoundaryApplicationSettlement;
-
-// Saved native inputs are read and written beside the retained artifact they
-// rebuild, so a saved product is recovered without running an Omega stage.
-
-pub use target_bound_program::SelectedProgramEntryCall;
 
 /// The selections used to construct the plan. They enter together so later
 /// provider admission cannot relabel the scalar values or reach used to lower it.
@@ -280,6 +246,44 @@ impl VerifiedPsiOptimizationInput {
         Ok(())
     }
 
+    pub fn verify_behavior_exclusions(
+        &self,
+        artifact: &terminal_codec::CanonicalTerminalArtifact,
+        exclusions: &native_behavior_exclusions::BehaviorExclusions,
+        providers: &build_providers::selections::SelectedProviderPlanFacts,
+        closure_review: &native_behavior_exclusions::TerminalAuthorityClosureReviewReceipt,
+        profile: target::TargetProfile,
+        verified_components: &[native_behavior_exclusions::VerifiedComponentBoundaryExclusion<
+            '_,
+        >],
+    ) -> Result<native_behavior_exclusions::BehaviorExclusionReceipt, Vec<diagnostics::Diagnostic>>
+    {
+        let machines = match self.native_execution_scope.as_deref() {
+            Some(scope) => {
+                if scope.selected_provider_closure() != *providers.identity_digest().as_bytes()
+                    || scope.reach().target_context().target() != profile.target_name()
+                {
+                    return Err(vec![diagnostics::Diagnostic::error(
+                        "behavior exclusions belong to another target or selected provider closure",
+                    )]);
+                }
+                Some(scope.reach().machines())
+            }
+            None => None,
+        };
+        let inputs = native_behavior_exclusions::BehaviorExclusionVerificationInputs {
+            artifact,
+            entry: self.plan.entry,
+            selected_machines: machines,
+            providers,
+            closure_review,
+            profile,
+            verified_components,
+            realization_identity: None,
+        };
+        native_behavior_exclusions::verify_behavior_exclusions(&inputs, exclusions)
+    }
+
     pub fn validate_behavior_exclusions(
         &self,
         exclusions: &native_behavior_exclusions::BehaviorExclusions,
@@ -355,27 +359,9 @@ impl VerifiedPsiOptimizationInput {
     pub fn selected_program_entry_call(&self) -> Option<&SelectedProgramEntryCall> {
         self.selected_program_entry_call.as_ref()
     }
-    /// Pair the program target lowering receives with the facts that admitted this
-    /// input. `program` receives this input's plan by value, so the body never
-    /// carries a plan other than the one these facts were admitted with.
-    pub fn into_optimized_body<Error>(
-        self,
-        program: impl FnOnce(
-            AbstractOperationPlan,
-        ) -> Result<optimization_unit::OptimizedAbstractProgram, Error>,
-    ) -> Result<OptimizedAbstractBody, Error> {
-        let (plan, lowering_facts) = self.into_plan_and_lowering_facts();
-        Ok(OptimizedAbstractBody {
-            program: program(plan)?,
-            lowering_facts,
-        })
-    }
-
-    pub fn into_lowering_facts(self) -> AdmittedLoweringFacts {
-        self.into_plan_and_lowering_facts().1
-    }
-
-    fn into_plan_and_lowering_facts(self) -> (AbstractOperationPlan, AdmittedLoweringFacts) {
+    /// Split the verified input into its abstract plan and the admitted facts
+    /// that authorize lowering it.
+    pub fn into_plan_and_lowering_facts(self) -> (AbstractOperationPlan, AdmittedLoweringFacts) {
         let facts = AdmittedLoweringFacts {
             borrowed_storage: self.borrowed_storage,
             terminal: self.plan.psi,
@@ -389,6 +375,10 @@ impl VerifiedPsiOptimizationInput {
             installed_interrupts: self.admitted_installed_interrupts,
         };
         (self.plan, facts)
+    }
+
+    pub fn into_lowering_facts(self) -> AdmittedLoweringFacts {
+        self.into_plan_and_lowering_facts().1
     }
 
     pub const fn plan(&self) -> &AbstractOperationPlan {
@@ -413,6 +403,23 @@ impl VerifiedPsiOptimizationInput {
     ) -> Result<semantic_vocabulary::CallingAbiIdentity, String> {
         let declaration = boundary;
         self.context.module().calling_abi_identity(declaration)
+    }
+
+    /// Lend only the admitted facts runtime capture consumes before lowering
+    /// takes ownership of the executable program.
+    pub fn runtime_input(&self) -> published_runtime_input::AdmittedRuntimeInput<'_> {
+        published_runtime_input::AdmittedRuntimeInput::issue(
+            published_runtime_input_issuer::RUNTIME_INPUT_ISSUER,
+            published_runtime_input::AdmittedRuntimeInputParts {
+                artifact: &self.context.artifact,
+                entry: self.plan.entry,
+                boundaries: &self.plan.boundary_machines,
+                borrowed_storage: self.borrowed_storage.layouts(),
+                target: self.target_context.as_ref(),
+                scalar_applications: self.scalar_applications.as_ref(),
+                native_scope: self.native_execution_scope.as_deref(),
+            },
+        )
     }
 }
 
@@ -450,32 +457,6 @@ pub struct AdmittedLoweringFacts {
     target_context: Option<TerminalTargetContext>,
     native_callbacks: provider_admission::AdmittedNativeCallbackCohort,
     installed_interrupts: provider_admission::AdmittedInstalledInterruptCohort,
-}
-
-/// Target lowering consumes the optimized operations and the admitted facts that authorize them together.
-pub struct OptimizedAbstractBody {
-    program: optimization_unit::OptimizedAbstractProgram,
-    lowering_facts: AdmittedLoweringFacts,
-}
-
-impl OptimizedAbstractBody {
-    pub fn parts(
-        &self,
-    ) -> (
-        &optimization_unit::OptimizedAbstractProgram,
-        &AdmittedLoweringFacts,
-    ) {
-        (&self.program, &self.lowering_facts)
-    }
-
-    pub fn into_parts(
-        self,
-    ) -> (
-        optimization_unit::OptimizedAbstractProgram,
-        AdmittedLoweringFacts,
-    ) {
-        (self.program, self.lowering_facts)
-    }
 }
 
 impl AdmittedLoweringFacts {

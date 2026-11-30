@@ -20,7 +20,10 @@ and which storage they receive. For an atomic wait on a private cell, the
 checker follows the initial value and the callee’s retry condition. An entry
 requirement can prove that the wait returns. When a runtime callback can select
 several known handlers, the checker follows each handler on the caller’s actual
-storage and checks waits that follow its return. When progress remains unproved,
+storage and checks waits that follow its return. A dispatcher can poll for a free
+worker and run a queued job on the branch that leaves the loop. The checker
+tests whether the poll can exit, then follows that branch to see which job
+actually completes. When progress remains unproved,
 the diagnostic points to the call. A known permanently blocked call receives
 a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/synchronization.rs)
 
@@ -264,8 +267,9 @@ conversion steps of a 65,536 budget for associativity, 1,660 and 1,659 for the
 two distributivity laws, 1,105 for commutativity. The largest law of
 `core/nat.omg` takes 5,628.
 
-For a finite sum applied to the theorem's type parameters, the checker
-proves each constructor case under its payload binders. A function binder
+For a sum applied to the theorem's type parameters, the checker proves each
+constructor case under its payload binders. A recursive citation on a
+constructor field supplies the induction hypothesis at that exact field. A function binder
 in a goal introduces an arbitrary function of its declared type. The kernel
 checks the resulting case analysis and function abstractions at the theorem's
 declared universe levels. Its producer certificate retains those levels for
@@ -514,6 +518,12 @@ caller's later arrivals need when the body returns it whatever it is given;
 what it returns only because of the input its callers establish is a further
 clause, added when it is not already in the contract.
 
+A private helper can establish a fact about its immutable scalar arguments
+when it returns. For example, if a guard returns only when its Boolean input
+is true, its caller learns that the argument was true on the continuation.
+The checker proves the fact at every normal exit and ties that evidence to
+the exit and its returned value, including a Unit return.
+
 Input inference states, beside the facts a caller holds about an actual, the
 interval the caller derives for it (`entry_inputs.rs`, `derived`): `step(total)`
 after `total = v1 + v2` carries the sum's bounds, which no fact names. A
@@ -540,6 +550,14 @@ caller passes the result to a private helper. Only the module's fingerprint
 records which body a caller's proof depended on: the per-fact dependency the
 specification asks for ("Using a body-derived fact records a dependency on
 that exact checked body") waits for dependency slices.
+
+A witness can use a helper with a narrower field-write guarantee by allowing
+the call to invalidate the whole mutable argument. The checker still judges
+the witness entry and the call. Before accepting the compilation, it matches
+the witness requirement to the checked root body, including its source
+declaration, fixed entry premises and promised results. A witness that needs
+to preserve a fact about a sibling field can be retried with the concrete
+helper body and its checked field writes.
 
 ## The rows are checked against the lowered form
 

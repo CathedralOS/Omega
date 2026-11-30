@@ -9,9 +9,9 @@ mod admission;
 mod admission_source;
 mod callback_entries;
 mod compiler_builtins;
+mod fixed_activations;
 pub mod installed_interrupt_helpers;
 mod isolated_execution;
-mod lowering_facts;
 mod model;
 mod native_binding_settlements;
 pub mod provider_installation;
@@ -33,9 +33,7 @@ pub use admission::{
     AdmittedNativeCallableAuthority, AdmittedNativeProviders, ProviderExecutionEvidence,
     admit_native_providers, realization_error,
 };
-pub use admission_source::{
-    AdmissionSource, AdmittedInstalledEntryExecution, AdmittedProgramEntryCall, ComponentCallFacts,
-};
+pub use admission_source::{AdmissionSource, AdmittedProgramEntryCall, ComponentCallFacts};
 pub use callback_entries::project_native_callback_arguments;
 pub use compiler_builtins::{
     AdmittedTerminalIntrinsics, CompilerIntrinsicPlanProvenance, SettledCompilerBuiltin,
@@ -46,16 +44,18 @@ pub use installation_conditions::{
     InterruptDeliveryInterval, X86InterruptDeliveryAssumption, X86InterruptDeliveryProfile,
 };
 pub use isolated_execution::IsolatedExecutionGrant;
-pub use lowering_facts::{AdmittedInstalledInterruptCohort, AdmittedNativeCallbackCohort};
 pub use model::{
-    AdmittedBoundaryExecution, AdmittedBoundarySettlement, AdmittedCallbackEntry,
-    AdmittedFatalInterruptEntry, AdmittedInstalledInterruptEntry, AdmittedInstalledInterruptHelper,
-    AdmittedInstalledInterruptScope, AdmittedInterruptContextAnchor,
-    AdmittedNativeCallbackArgument, InstalledInterruptNativeEntryProposal,
-    NativeBoundaryRealization, NativeCallbackArgumentProposal, NativeProviderSettlement,
-    ProviderAdmissionRequest,
+    AdmittedBoundaryExecution, AdmittedBoundarySettlement, ExecutionEngine,
+    NativeBoundaryRealization, NativeProviderSettlement, ProviderAdmissionRequest,
 };
 pub use numeric_intrinsic_admission::direct_numeric_target;
+pub use provider_cohorts::{
+    AdmittedCallbackEntry, AdmittedFatalInterruptEntry, AdmittedInstalledEntryExecution,
+    AdmittedInstalledInterruptCohort, AdmittedInstalledInterruptEntry,
+    AdmittedInstalledInterruptHelper, AdmittedInstalledInterruptScope,
+    AdmittedInterruptContextAnchor, AdmittedNativeCallbackArgument, AdmittedNativeCallbackCohort,
+    InstalledInterruptNativeEntryProposal, NativeCallbackArgumentProposal,
+};
 pub use provider_installation::{
     AdmittedProviderInstallation, ProviderInstallationError, SelectedProviderAdapter,
 };

@@ -35,9 +35,9 @@ use calling_conventions::ValuePlacement;
 use calling_conventions::validate_boundary_entry_plan;
 use image_emission::{ObjectCodeAttribution, ObjectForeignCall, ObjectFunction};
 use machine_code::CallbackAddressDestination;
-use object_file::RelocationKind;
-use object_file::SectionKind;
-use object_file::invocation_relocation_origin;
+use native_object::RelocationKind;
+use native_object::SectionKind;
+use native_object::invocation_relocation_origin;
 use sha2::{Digest, Sha256};
 use target::Architecture;
 use target::NativeTarget;
@@ -194,29 +194,6 @@ pub(super) fn derive_normalized_foreign_child(
         u16::try_from(target.pointer_alignment)
             .map_err(|_| "normalized foreign D41 pointer alignment does not fit its ABI")?,
     );
-    let structural_parameter_shapes =
-        if !structural_arguments.is_empty() || !declaration.structural_parameters.is_empty() {
-            let caller = module
-                .machine(occurrence.machine())
-                .ok_or("normalized foreign D41 child names an absent caller machine")?;
-            let Some(shapes) = normalized_foreign_structural_parameter_shapes(
-                structural_arguments,
-                &declaration.structural_parameters,
-                &caller.structural_parameters,
-                &declaration.parameter_order,
-                foreign.callback_addresses.iter().any(|callback| {
-                    matches!(callback.target.destination, NativePlace::Parameter(_))
-                }),
-                &foreign.binding.operand_placements(),
-                pointer_shape,
-            )?
-            else {
-                return Ok(None);
-            };
-            Some(shapes)
-        } else {
-            None
-        };
     let fragment_rejoin = publication
         .map(|publication| {
             fragment_normalized_foreign_rejoin(
@@ -227,6 +204,57 @@ pub(super) fn derive_normalized_foreign_child(
             )
         })
         .transpose()?;
+    let structural_parameter_shapes = if foreign.binding.fixed_activation().is_some() {
+        let selected = fragment_rejoin.ok_or("fixed activation needs its selected instruction")?;
+        let operands = foreign.binding.operand_placements();
+        let physical = &selected.record.call.structural_arguments;
+        if structural_arguments.len() != declaration.structural_parameters.len()
+            || physical.len() != structural_arguments.len()
+        {
+            return Err("fixed activation has a different structural argument roster");
+        }
+        let mut shapes = Vec::with_capacity(physical.len());
+        for (((source, parameter), placed), position) in structural_arguments
+            .iter()
+            .zip(&declaration.structural_parameters)
+            .zip(physical)
+            .zip(declaration.parameter_positions(terminal_psi::BoundaryParameterKind::Structural))
+        {
+            if source.place != placed.place
+                || source.path != placed.path
+                || source.access != placed.access
+                || placed.access != parameter.access
+                || placed.structural_type != parameter.structural_type
+                || operands.get(position) != Some(&placed.destination)
+            {
+                return Err("fixed activation changed a checked argument or its ABI assignment");
+            }
+            shapes.push(placed.destination.shape);
+        }
+        Some(shapes)
+    } else if !structural_arguments.is_empty() || !declaration.structural_parameters.is_empty() {
+        let caller = module
+            .machine(occurrence.machine())
+            .ok_or("normalized foreign D41 child names an absent caller machine")?;
+        let Some(shapes) = normalized_foreign_structural_parameter_shapes(
+            structural_arguments,
+            &declaration.structural_parameters,
+            &caller.structural_parameters,
+            &declaration.parameter_order,
+            foreign
+                .callback_addresses
+                .iter()
+                .any(|callback| matches!(callback.target.destination, NativePlace::Parameter(_))),
+            &foreign.binding.operand_placements(),
+            pointer_shape,
+        )?
+        else {
+            return Ok(None);
+        };
+        Some(shapes)
+    } else {
+        None
+    };
     let result_shape = match (source_result, &declaration.result, &foreign.scalar_result) {
         (Some(OperationResult::Unit), BoundaryMachineResult::Unit, None) => None,
         (None, declared, None) => {
@@ -549,6 +577,21 @@ pub(super) fn derive_normalized_foreign_child(
         .boundary_entry_plan
         .contract_commitment_digest();
     let (selected_supply, execution) = match foreign.provider_execution {
+        machine_code::ExternalExecutionRecord::FixedActivation(binding) => {
+            if selected_plan.is_some() {
+                return Err("fixed activation also names a foreign provider plan");
+            }
+            let execution = crate::native_artifact::provider_execution::rejoin_fixed_activation(
+                module,
+                declaration,
+                foreign,
+                binding,
+            )?;
+            (
+                crate::physical::NativeSelectedSupply::FixedActivation(binding),
+                execution,
+            )
+        }
         machine_code::ExternalExecutionRecord::CompilerImport(import) => {
             let selected =
                 selected_plan.ok_or("compiler import lost its selected primitive plan")?;
@@ -655,7 +698,11 @@ pub(super) fn derive_normalized_foreign_child(
         }
         (
             Vec::new(),
-            PhysicalRelocationDisposition::DirectInstructionBytes,
+            if foreign.binding.fixed_activation().is_some() {
+                PhysicalRelocationDisposition::ResolvedInternalCall
+            } else {
+                PhysicalRelocationDisposition::DirectInstructionBytes
+            },
         )
     } else {
         let locator = foreign
@@ -1033,19 +1080,19 @@ fn callback_reference(
     object: &image_emission::ObjectArtifact,
     linked_object: &image_emission::ObjectArtifact,
     function: function_identity::MachineFunctionIdentity,
-) -> Result<object_file::ObjectSymbolHandle, &'static str> {
-    object_file::object_function_symbol(linked_object.object(), function)
+) -> Result<native_object::ObjectSymbolHandle, &'static str> {
+    native_object::object_function_symbol(linked_object.object(), function)
         .ok_or("normalized foreign D41 callback lost its linked private definition")?;
-    object_file::object_function_reference(object.object(), function)
+    native_object::object_function_reference(object.object(), function)
         .map(|(symbol, _)| symbol)
         .ok_or("normalized foreign D41 callback lost its private object reference")
 }
 
 fn admitted_callback_relocation<'a>(
-    candidates: impl Iterator<Item = &'a object_file::RelocationRecord>,
-    origin: object_file::RelocationOrigin,
+    candidates: impl Iterator<Item = &'a native_object::RelocationRecord>,
+    origin: native_object::RelocationOrigin,
     offset: usize,
-    callback_symbol: object_file::ObjectSymbolHandle,
+    callback_symbol: native_object::ObjectSymbolHandle,
     kind: RelocationKind,
 ) -> Result<NormalizedForeignCallbackRelocation, &'static str> {
     let mut matching = candidates.filter(|candidate| {

@@ -1,0 +1,67 @@
+data Slot { held: AtomicU32; }
+data Pool { first: Slot; second: Slot; }
+data Job { queued: AtomicU32; complete: AtomicU32; }
+
+// Each parent queues its child, then returns control to the dispatcher.
+// Its slot stays occupied until the parent yields it or resumes.
+machine park_parent(slot: @Slot, job: @Job) {
+    slot.held.store(1, Publish);
+    job.queued.store(1, Publish);
+    job.complete.store(0, Publish);
+}
+
+machine complete_job(job: @Job) {
+    job.queued.store(0, Publish);
+    job.complete.store(1, Publish);
+}
+
+machine run_child(slot: @Slot, job: @Job) {
+    slot.held.store(1, Publish);
+    complete_job(job);
+    slot.held.store(0, Publish);
+}
+
+machine run_queued(pool: @Pool, job: @Job) {
+    let first: u32 = pool.first.held.load(Receive);
+    let second: u32 = pool.second.held.load(Receive);
+    let queued: u32 = job.queued.load(Receive);
+    transition queued == 0 || (first == 1 && second == 1) {
+        true -> run_queued(pool, job),
+        false -> dispatch(pool, job, first)
+    }
+    machine dispatch(pool: @Pool, job: @Job, first: u32) {
+        transition first == 0 { true -> on_first(pool, job), false -> on_second(pool, job) }
+    }
+    machine on_first(pool: @Pool, job: @Job) {
+        run_child(@pool.first, job);
+    }
+    machine on_second(pool: @Pool, job: @Job) {
+        run_child(@pool.second, job);
+    }
+}
+
+machine resume_parent(slot: @Slot, job: @Job) {
+    let complete: u32 = job.complete.load(Receive);
+    transition complete == 0 { true -> resume_parent(slot, job), false -> release(slot) }
+    machine release(slot: @Slot) { slot.held.store(0, Publish); }
+}
+
+machine collect(pool: @Pool, first: @Slot, next: @Job, second: @Slot, later: @Job) {
+    run_queued(pool, next);
+    resume_parent(first, next);
+    run_queued(pool, later);
+    resume_parent(second, later);
+}
+
+machine build_entry(reverse: u32) {
+    let mutable pool: Pool;
+    let mutable a: Job;
+    let mutable b: Job;
+    park_parent(@pool.first, @a);
+    park_parent(@pool.second, @b);
+    pool.second.held.store(0, Publish);
+    transition reverse != 0 {
+        true -> collect(@pool, @pool.second, @b, @pool.first, @a),
+        false -> collect(@pool, @pool.first, @a, @pool.second, @b)
+    }
+}

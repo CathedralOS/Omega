@@ -4,7 +4,7 @@
 # Written by `cargo xtask check-rules --update-dense-id-maps`.
 2 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition.rs
 1 source-rust/subsystems/compiler/foundation/semantic-records/src/storage.rs
-3 source-rust/subsystems/compiler/psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program/execution-scope/src/lib.rs
+2 source-rust/subsystems/compiler/psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program/execution-scope/src/lib.rs
 1 source-rust/subsystems/compiler/psi-to-native/pipeline/02_target-bound-program-to-abstract-operations/src/admit_providers.rs
 4 source-rust/subsystems/compiler/psi-to-native/pipeline/02_target-bound-program-to-abstract-operations/src/operations.rs
 4 source-rust/subsystems/compiler/psi-to-native/pipeline/02_target-bound-program-to-abstract-operations/src/operations/scalars.rs
@@ -46,7 +46,6 @@
 5 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation.rs
 2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules.rs
 6 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/certificate.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/signature.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/control_graph.rs
@@ -59,7 +58,7 @@
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/provider_invocation.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/terminal_flow.rs
 3 source-rust/subsystems/compiler/psi/semantics/src/descriptors/replay.rs
-5 source-rust/subsystems/compiler/psi/semantics/src/descriptors/replay/case_flow/values.rs
+4 source-rust/subsystems/compiler/psi/semantics/src/descriptors/replay/case_flow/values.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/replay/engine.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_leaf_semantics.rs
 10 source-rust/subsystems/compiler/psi/semantics/src/storage/activation_storage/flow.rs
@@ -71,7 +70,7 @@
 2 source-rust/subsystems/compiler/psi/semantics/src/structural/static_path.rs
 3 source-rust/subsystems/compiler/psi/semantics/src/substitution.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/synchronous_calls.rs
-5 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/declared_types.rs
+4 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/declared_types.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/const_evaluation/arguments.rs
 8 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/const_evaluation/templates.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/discovery.rs
@@ -79,20 +78,20 @@
 5 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/synthesis.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/uses.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/trait_defaults.rs
-2 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/lowering/lowerer.rs
-1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/names/scopes.rs
-1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/names/top_level.rs
+1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/lowering/lowerer.rs
+1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/names/declarations/top_level.rs
+1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/names/namespaces/scopes.rs
 4 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/selections/authored_selections.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/selections/static_arguments.rs
-2 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations.rs
+2 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/domain.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/input_selections.rs
 19 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/references.rs
-1 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system.rs
+1 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system/types.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/typed_trees.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects.rs
 4 source-rust/subsystems/interpreter/embedding/program.rs
 2 source-rust/subsystems/interpreter/instructions/calls.rs
 5 source-rust/subsystems/interpreter/instructions/execution.rs
 3 source-rust/subsystems/interpreter/instructions/terminators.rs
-17 source-rust/subsystems/interpreter/memory/custody.rs
+16 source-rust/subsystems/interpreter/memory/custody.rs
 4 source-rust/subsystems/interpreter/memory/records_and_arrays.rs

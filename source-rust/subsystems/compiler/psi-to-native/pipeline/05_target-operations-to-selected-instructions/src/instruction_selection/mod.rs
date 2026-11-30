@@ -23,10 +23,14 @@ mod selection_edge_transfers;
 mod selection_inputs;
 #[path = "selection/interrupts.rs"]
 mod selection_interrupts;
+#[path = "selection/saturation.rs"]
+mod selection_saturation;
 #[path = "selection/scalar_graph.rs"]
 mod selection_scalar_graph;
 #[path = "selection/shared_parameters.rs"]
 mod selection_shared_parameters;
+#[path = "selection/shift_count.rs"]
+mod selection_shift_count;
 #[path = "selection/structural.rs"]
 mod selection_structural;
 #[path = "selection/views_and_bytes.rs"]
@@ -34,5 +38,6 @@ mod selection_views_and_bytes;
 
 #[cfg(test)]
 use legalized_operations::structural_inputs::structural_reference_input::reference_formation_geometry;
+#[cfg(any(test, feature = "test-support"))]
 pub use selection::ValidatedSelectedInstructions;
 pub(crate) use selection::{SelectedInstructionError, select_bound_instructions};

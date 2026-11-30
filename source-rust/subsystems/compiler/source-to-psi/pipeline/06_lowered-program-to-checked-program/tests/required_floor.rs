@@ -67,3 +67,306 @@ fn a_disjunction_sharing_no_subject_with_the_goal_is_not_split() {
         "{rejection:?}"
     );
 }
+
+#[test]
+fn spec_get_and_area_pass_under_floor_only_and_twins_reject_with_counterexamples() {
+    let get_pass = "\
+machine get(items: @[u8], i: u64, n: u64) -> u8
+requires i < n && n <= items.length
+{
+    items[i]
+}
+machine main() {}";
+    Program::of(get_pass).judged_floor_only().accepted();
+
+    // Negative twin: `i <= n` does not establish `i < items.length`.
+    let get_fail = "\
+machine get(items: @[u8], i: u64, n: u64) -> u8
+requires i <= n && n <= items.length
+{
+    items[i]
+}
+machine main() {}";
+    let rejection = Program::of(get_fail).judged_floor_only().rejected();
+    assert!(
+        rejection.unproved_details.iter().any(|detail| detail
+            .contains("does not follow from the premises in scope")
+            && detail.contains("counterexample:")),
+        "{rejection:?}"
+    );
+
+    // Spec `area(count, size)` plus range feeding into order reasoning.
+    let area_pass = "\
+machine area(count: u32, size: u32, limit: u32) -> u32
+requires count <= 1000u32 && size <= 1000u32 && 1000000u32 < limit
+ensures result < limit
+{
+    count * size
+}
+machine main() {}";
+    Program::of(area_pass).judged_floor_only().accepted();
+
+    // Negative twin: `count <= 1001u32` allows product 1_001_000 which does not satisfy `result <= 1_000_000`.
+    let area_fail = "\
+machine area(count: u32, size: u32) -> u32
+requires count <= 1001u32 && size <= 1000u32
+ensures result <= 1000000u32
+{
+    count * size
+}
+machine main() {}";
+    Program::of(area_fail).judged_floor_only().rejected();
+}
+
+#[test]
+fn order_chains_inequality_discreteness_and_unreachable_pass_under_floor_only() {
+    // 8-step order chain, `a < b -> a + 1 <= b`, `!=` implied by strict order,
+    // equality substitution, and unreachable-path contradiction.
+    let source = "\
+machine chain8(
+    a0: u64, a1: u64, a2: u64, a3: u64,
+    a4: u64, a5: u64, a6: u64, a7: u64, a8: u64
+) -> u64
+requires a0 <= a1 && a1 <= a2 && a2 <= a3 && a3 <= a4
+requires a4 <= a5 && a5 <= a6 && a6 <= a7 && a7 <= a8
+ensures a0 <= a8
+{
+    a0
+}
+
+machine discrete_and_neq(a: u64, b: u64) -> u64
+requires a < b && b < 1000u64
+ensures result <= b && a != b
+{
+    a + 1u64
+}
+
+machine eq_sub(a: u64, b: u64, c: u64) -> u64
+requires a == b && b < c
+ensures a < c
+{
+    a
+}
+
+machine unreachable(a: u64, b: u64, x: u64) -> u64
+requires a < b && b < a
+ensures x == 42u64
+{
+    x
+}
+
+machine main() {}";
+    Program::of(source).judged_floor_only().accepted();
+}
+
+#[test]
+fn range_propagation_across_operations_and_nonzero_divisor_pass_under_floor_only() {
+    let source = "\
+machine ranges(a: u32, b: u32, x: u32, y: u32) -> u32
+requires a <= 100u32 && b <= 50u32 && x >= 1u32 && x <= 10u32 && y >= 1u32 && y <= 10u32
+ensures result <= 150u32
+{
+    let sum: u32 = a + b;
+    let denom: u32 = x + y;
+    let q: u32 = sum / denom;
+    let r: u32 = sum % denom;
+    let s: u32 = (x << 2u32) >> 1u32;
+    let w: u64 = sum as u64;
+    let back: u32 = w as u32;
+    back
+}
+machine main() {}";
+    Program::of(source).judged_floor_only().accepted();
+}
+
+#[test]
+fn three_arm_disjunction_and_multi_disjunction_split_under_floor_only() {
+    let source = "\
+machine three_arms(x: u64) -> u64
+requires (x == 1u64 || x == 2u64 || x == 3u64)
+ensures result <= 10u64
+{
+    x + 7u64
+}
+
+machine two_disjunctions(x: u64, y: u64) -> u64
+requires (x == 1u64 || x == 2u64) && (y == 10u64 || y == 20u64)
+ensures result <= 22u64
+{
+    x + y
+}
+
+machine main() {}";
+    Program::of(source).judged_floor_only().accepted();
+}
+
+#[test]
+fn must_reject_order_goals_report_counterexamples_and_halves_does_not() {
+    // Missing middle link: a < b && c < d does not imply a < d.
+    let missing_link = "\
+machine missing_link(a: u64, b: u64, c: u64, d: u64) -> u64
+requires a < b && c < d
+ensures a < d
+{
+    a
+}
+machine main() {}";
+    let rejection = Program::of(missing_link).judged_floor_only().rejected();
+    assert!(
+        rejection.unproved_details.iter().any(|detail| detail
+            .contains("does not follow from the premises in scope")
+            && detail.contains("counterexample:")
+            && detail.contains("a = ")
+            && detail.contains("d = ")),
+        "{rejection:?}"
+    );
+
+    // Index bounded by wrong slice length.
+    let wrong_slice = "\
+machine wrong(items: @[u8], other: @[u8], i: u64) -> u8
+requires i < other.length
+{
+    items[i]
+}
+machine main() {}";
+    let rejection = Program::of(wrong_slice).judged_floor_only().rejected();
+    assert!(
+        rejection.unproved_details.iter().any(|detail| detail
+            .contains("does not follow from the premises in scope")
+            && detail.contains("counterexample:")),
+        "{rejection:?}"
+    );
+
+    // `halves`: 2 * i <= n && n <= 2 * j implies i <= j, outside the floor,
+    // must NOT emit a false counterexample.
+    let halves = "\
+machine halves(i: u64, j: u64, n: u64) -> u64
+requires i <= 1000u64 && j <= 1000u64 && 2u64 * i <= n && n <= 2u64 * j
+ensures i <= j
+{
+    i
+}
+machine main() {}";
+    for verdict in [
+        Program::of(halves).judged(|_| {}),
+        Program::of(halves).judged_floor_only(),
+    ] {
+        let rejection = verdict.rejected();
+        assert!(
+            rejection
+                .unproved_details
+                .iter()
+                .all(|detail| !detail.contains("counterexample:")),
+            "halves must not emit a spurious counterexample: {rejection:?}"
+        );
+    }
+}
+
+const FOUNDATION: &str = include_str!("../../../../../../../source/library/core/foundation.omg");
+
+#[test]
+fn record_identity_and_mixed_signed_unsigned_order_pass_under_floor_only() {
+    let with_foundation = |source: &str| {
+        Program::try_of(&[
+            ("core/foundation.omg", FOUNDATION),
+            ("product/main.omg", source),
+        ])
+        .unwrap()
+    };
+    // Record identity from field identities (`contracts.md#record-identity-from-field-identities`).
+    let record_pass = "\
+use {omega}/language/core/foundation.omg as proof;
+data Pair { first: u64; second: u64; }
+machine same_pair(left: Pair, right: Pair)
+requires left.first == right.first && left.second == right.second
+ensures |proof|::Identity::<Pair>(left, right)
+{}
+machine main() {}";
+    with_foundation(record_pass).judged_floor_only().accepted();
+
+    // Missing one field identity reports the missing field.
+    let record_fail = "\
+use {omega}/language/core/foundation.omg as proof;
+data Pair { first: u64; second: u64; }
+machine same_pair(left: Pair, right: Pair)
+requires left.first == right.first
+ensures |proof|::Identity::<Pair>(left, right)
+{}
+machine main() {}";
+    let rejection = with_foundation(record_fail).judged_floor_only().rejected();
+    assert!(
+        rejection
+            .unproved_details
+            .iter()
+            .any(|detail| detail.contains("second")),
+        "{rejection:?}"
+    );
+
+    // Mixed signed/unsigned order reasoning (`i32` / `u64`).
+    let mixed = "\
+machine mixed_order(a: i32, b: u64, c: i32) -> i32
+requires a >= 0i32 && a <= b && b < c
+ensures a < c
+{
+    a
+}
+machine main() {}";
+    Program::of(mixed).judged_floor_only().accepted();
+}
+
+#[test]
+fn beyond_floor_obligations_pass_default_reject_floor_only_and_pass_with_branch_or_lemma() {
+    // Multi-variable linear combination `(a + b) - b == a` and nonlinear/modular
+    // `(2 * x) % 2 == 0` are beyond the required automatic discharge floor.
+    let linear_beyond = "\
+machine cancel_addend(a: u64, b: u64) -> u64
+requires a <= 1000u64 && b <= 1000u64
+ensures result == a
+{
+    (a + b) - b
+}
+machine main() {}";
+    Program::of(linear_beyond).judged(|_| {}).accepted();
+    let rejection = Program::of(linear_beyond).judged_floor_only().rejected();
+    assert!(
+        rejection
+            .unproved_details
+            .iter()
+            .any(|detail| detail.contains("beyond the required automatic discharge floor")),
+        "{rejection:?}"
+    );
+
+    let remainder_beyond = "\
+machine even_remainder(x: u64) -> u64
+requires x <= 1000u64
+ensures result == 0u64
+{
+    (2u64 * x) % 2u64
+}
+machine main() {}";
+    Program::of(remainder_beyond).judged(|_| {}).accepted();
+    let rejection = Program::of(remainder_beyond).judged_floor_only().rejected();
+    assert!(
+        rejection
+            .unproved_details
+            .iter()
+            .any(|detail| detail.contains("beyond the required automatic discharge floor")),
+        "{rejection:?}"
+    );
+
+    // Explicitly branching (or calling a machine whose contract supplies the fact)
+    // still works normally under `--floor-only`.
+    let explicit_branch = "\
+machine even_remainder_checked(x: u64) -> u64
+requires x <= 1000u64
+ensures result == 0u64
+{
+    let r: u64 = (2u64 * x) % 2u64;
+    transition r == 0u64 {
+        true -> r,
+        _ -> 0u64,
+    }
+}
+machine main() {}";
+    Program::of(explicit_branch).judged_floor_only().accepted();
+}

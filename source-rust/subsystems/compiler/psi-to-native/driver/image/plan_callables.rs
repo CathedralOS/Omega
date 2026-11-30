@@ -6,7 +6,7 @@ use provider_admission::realization_error;
 use provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal;
 use provider_realization::native_execution::PreparedNativeExecution;
 use std::sync::Arc;
-use verified_optimization_input::TerminalNativeRealizationProposal;
+use target_bound_proposal::TerminalNativeRealizationProposal;
 
 pub struct NativeProgramPlanningRequest<'request, 'contract> {
     pub(crate) clock: &'request crate::driver::observations::NativeTimings,
@@ -22,7 +22,7 @@ pub struct NativeProgramPlanningRequest<'request, 'contract> {
 pub struct CallableTargetProduct {
     pub code: terminal_codec::RetainedTerminalCode,
     pub coverage: boundary_applications::TerminalBoundaryApplicationCoverage,
-    pub target: target_lowering::NativeBodyPlan,
+    pub target: target_lowering::TargetLoweringOutput,
     pub observation: crate::driver::observations::NativePipelineObservation,
 }
 
@@ -58,12 +58,7 @@ pub(super) fn plan_callable(
             .providers
             .settlements
             .iter()
-            .map(
-                |settlement| crate::driver::runtime::TerminalRuntimeHostProvision {
-                    boundary: settlement.boundary,
-                    realization: settlement.realization.clone(),
-                },
-            )
+            .filter_map(crate::driver::runtime::TerminalRuntimeHostProvision::from_settlement)
             .collect(),
         admitted.input.optimization_input().runtime_input(),
         admission.providers.selected_provider_plans,
@@ -158,6 +153,7 @@ pub struct PlannedNativeProgram<'contract> {
     pub providers: provider_admission::AdmittedNativeProviders<'contract>,
     pub boundary_application_coverage:
         Option<boundary_applications::TerminalBoundaryApplicationCoverage>,
+    pub behavior_exclusion_receipt: native_behavior_exclusions::BehaviorExclusionReceipt,
 }
 
 pub fn plan_program<'contract>(
@@ -192,11 +188,12 @@ pub fn plan_program<'contract>(
         bodies,
         providers: admitted.providers,
         boundary_application_coverage: admitted.boundary_application_coverage,
+        behavior_exclusion_receipt: admitted.behavior_exclusion_receipt,
     })
 }
 
 pub struct PlannedProgramBodies<'contract> {
-    root: target_lowering::NativeBodyPlan,
+    root: target_lowering::TargetLoweringOutput,
     placement_count: usize,
     bodies: Vec<(PrivateEntryContract<'contract>, CallableTargetProduct)>,
 }
@@ -204,7 +201,7 @@ impl<'contract> PlannedProgramBodies<'contract> {
     pub fn into_parts(
         self,
     ) -> (
-        target_lowering::NativeBodyPlan,
+        target_lowering::TargetLoweringOutput,
         usize,
         Vec<(PrivateEntryContract<'contract>, CallableTargetProduct)>,
     ) {
@@ -212,19 +209,19 @@ impl<'contract> PlannedProgramBodies<'contract> {
     }
 
     fn from_root(
-        root: target_lowering::NativeBodyPlan,
+        root: target_lowering::TargetLoweringOutput,
         request: &NativeProgramPlanningRequest<'_, 'contract>,
         program_provider_context: &Arc<provider_admission::AdmittedProgramProviderContext>,
     ) -> Result<Self, Vec<Diagnostic>> {
         let occurrences = &request.proposal.occurrences().callbacks;
         let placement_count = occurrences.len();
         let mut demand = PrivateBodyDemand::new(occurrences)?;
-        demand.enqueue(&root)?;
+        demand.enqueue(&root.plan)?;
         let mut bodies = Vec::with_capacity(demand.pending.len());
         while let Some(&index) = demand.pending.get(bodies.len()) {
             let occurrence = &occurrences[index];
             let target = plan_callback_target(request, occurrence, program_provider_context)?;
-            demand.enqueue(&target.target)?;
+            demand.enqueue(&target.target.plan)?;
             bodies.push((PrivateEntryContract::from(occurrence), target));
         }
         Ok(Self {
@@ -352,7 +349,7 @@ fn plan_callback_target(
         },
         ..*request.admission
     };
-    let callable = provider_realization::native_execution::BoundNativeCallable::prepare(
+    let callable = provider_realization::native_execution::prepare_callable(
         request.proposal,
         request.execution,
         artifact,

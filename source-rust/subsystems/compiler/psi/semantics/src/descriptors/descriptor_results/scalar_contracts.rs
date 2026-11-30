@@ -121,9 +121,14 @@ pub(crate) fn terminal_postconditions(
     use terminal_psi::generic_calls::CallTypePosition;
     let nominal_matches = |position, actual, expected| {
         nominal_calls
-            .binary_search_by_key(&(machine.id, operation.id, position), |row| {
-                (row.caller, row.operation, row.position)
-            })
+            .binary_search_by_key(
+                &(
+                    machine.id,
+                    terminal_psi::CallSite::Operation(operation.id),
+                    position,
+                ),
+                |row| row.key(),
+            )
             .ok()
             .is_some_and(|index| {
                 let row = &nominal_calls[index];

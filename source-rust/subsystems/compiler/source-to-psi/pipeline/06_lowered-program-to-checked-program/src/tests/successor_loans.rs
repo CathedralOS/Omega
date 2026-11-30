@@ -403,6 +403,7 @@ machine entry(first: bool) -> bool {
         identity,
         machine,
         module,
+        &[],
         &prepared.graph,
         tables,
         &prepared.types,
@@ -679,6 +680,7 @@ machine main() crashes Trap {
         identity,
         module.machine(identity).unwrap(),
         module,
+        &[],
         &prepared.graph,
         tables,
         &prepared.types,
@@ -997,6 +999,65 @@ machine entry<'a>(pair: @Pair<'a>) {}
         terminal_semantics::incoming_view_occurrence(&input.module, machine, &origins),
         Err("the view can name different incoming borrows or fields"),
         "two fields still name different borrows"
+    );
+}
+
+#[test]
+fn a_transported_reference_requires_its_original_borrowed_input() {
+    use terminal_semantics::descriptor_lifetimes::DescriptorLocation;
+    use terminal_semantics::descriptor_results::DescriptorSlotKind;
+
+    let input = permission_inputs(
+        "data Holder<'source> { saved: @'source u8; }
+         machine entry<'source>(original: @'source u8, other: @'source u32) -> @'source u8 {
+             let holder: Holder = Holder { saved: original };
+             holder.saved
+         }",
+    );
+    let machine = &input.module.machines[0];
+    let (at, result) = machine
+        .blocks
+        .iter()
+        .find_map(|block| {
+            let Terminator::ReturnStructural { source, .. } = block.terminator else {
+                return None;
+            };
+            Some((
+                (block.id, u32::try_from(block.operations.len()).unwrap()),
+                DescriptorLocation::whole(source),
+            ))
+        })
+        .expect("the machine returns the reference stored in the record");
+    let analyses = terminal_semantics::ModuleAnalyses::new(&input.module).unwrap();
+    let kind = DescriptorSlotKind::BorrowedStorage;
+    let rows = analyses.descriptor_closure(kind, [machine.id]).unwrap();
+    let mut replay = analyses.analysis(kind, &rows);
+    let mut source = |declaration: &terminal_psi::TerminalMachine| {
+        terminal_semantics::borrowed_loan_source(
+            &input.module,
+            declaration,
+            &mut replay,
+            at,
+            &result,
+            std::iter::empty(),
+        )
+    };
+    assert_eq!(
+        source(machine),
+        Ok(terminal_semantics::BorrowedLoanSource::Incoming)
+    );
+    let mut changed = machine.clone();
+    changed.structural_parameters[0].access = StructuralAccess::WriteOnlyBorrow;
+    assert!(
+        source(&changed).is_err(),
+        "write-only access cannot supply a readable loan"
+    );
+    changed.structural_parameters[0] = machine.structural_parameters[0].clone();
+    changed.structural_parameters[0].structural_type =
+        machine.structural_parameters[1].structural_type;
+    assert!(
+        source(&changed).is_err(),
+        "a different referent type cannot authenticate the loan"
     );
 }
 
@@ -1328,6 +1389,7 @@ requires index < 2 {
         identity,
         module.machine(identity).unwrap(),
         module,
+        &[],
         &prepared.graph,
         tables,
         &prepared.types,

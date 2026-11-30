@@ -12,7 +12,11 @@ pub enum SelectedCall {
     /// Source judgment precedes target-specific provider installation.
     PendingProvider,
     ImportedWait(SpinWait),
-    ImportedEffects(std::sync::Arc<super::NormalEffects>),
+    ImportedEffects(
+        std::sync::Arc<super::NormalEffects>,
+        Option<std::sync::Arc<super::LockOrderSummary>>,
+    ),
+    ImportedLockOrder(std::sync::Arc<super::LockOrderSummary>),
     /// The supplier has an input obligation that has no checked caller-side projection.
     UnresolvedImport,
 }
@@ -20,7 +24,11 @@ pub enum SelectedCall {
 impl SelectedCall {
     pub(super) fn owes_import_progress(&self) -> bool {
         match self {
-            Self::ImportedEffects(effects) => effects.requires_progress(),
+            Self::ImportedEffects(effects, lock_order) => {
+                effects.requires_progress()
+                    || lock_order.as_ref().is_some_and(|s| s.has_lock_behavior())
+            }
+            Self::ImportedLockOrder(summary) => summary.has_lock_behavior(),
             Self::ImportedWait(_) | Self::UnresolvedImport => true,
             Self::Local(_) | Self::PendingProvider => false,
         }
@@ -38,9 +46,22 @@ impl SelectedCall {
 }
 
 #[derive(Default)]
-pub(super) struct Summaries(Facts<MachineId, Option<SpinWait>>);
+pub(super) struct Summaries {
+    complete: Facts<MachineId, Option<SpinWait>>,
+    leading: Facts<MachineId, Option<(semantic_vocabulary::OperationId, SpinWait)>>,
+}
 
 impl Summaries {
+    pub fn leading_retry(
+        &mut self,
+        module: &TerminalModule,
+        machine: &terminal_psi::TerminalMachine,
+    ) -> Option<&(semantic_vocabulary::OperationId, SpinWait)> {
+        self.leading
+            .get_or_insert_with(machine.id, || super::spin::leading_retry(module, machine))
+            .as_ref()
+    }
+
     pub fn get(
         &mut self,
         module: &TerminalModule,
@@ -51,7 +72,7 @@ impl Summaries {
         let mut visiting = Facts::default();
         let mut current = entry;
         let mut summary = loop {
-            if let Some(known) = self.0.get(&current) {
+            if let Some(known) = self.complete.get(&current) {
                 break known.clone();
             }
             if visiting.insert(current, ()).is_some() {
@@ -61,11 +82,11 @@ impl Summaries {
             let machine = module.machine(current)?;
             let leaf = spin_wait(module, machine);
             if leaf.is_some() {
-                self.0.insert(current, leaf.clone());
+                self.complete.insert(current, leaf.clone());
                 break leaf;
             }
             let Some(forward) = forwarded_wait(module, machine) else {
-                self.0.insert(current, None);
+                self.complete.insert(current, None);
                 break None;
             };
             let callee = forward.callee;
@@ -74,7 +95,8 @@ impl Summaries {
                 Some(SelectedCall::Local(id)) => current = id,
                 Some(SelectedCall::ImportedWait(wait)) => break Some(wait),
                 Some(
-                    SelectedCall::ImportedEffects(_)
+                    SelectedCall::ImportedEffects(_, _)
+                    | SelectedCall::ImportedLockOrder(_)
                     | SelectedCall::UnresolvedImport
                     | SelectedCall::PendingProvider,
                 )
@@ -85,7 +107,7 @@ impl Summaries {
         };
         for (caller, forward) in chain.into_iter().rev() {
             summary = summary.and_then(|wait| forward.apply(wait));
-            self.0.insert(caller, summary.clone());
+            self.complete.insert(caller, summary.clone());
         }
         summary
     }

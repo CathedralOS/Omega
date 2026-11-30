@@ -13,7 +13,7 @@ use crate::component_description::{
 use provider_admission::AdmittedNativeCallableAuthority;
 use std::path::PathBuf;
 use std::sync::Arc;
-use verified_optimization_input::AdmittedNativeComponentCall;
+use target_bound_proposal::AdmittedNativeComponentCall;
 
 pub struct NativeComponentProduct {
     image: image_emission::ComponentSharedImage,

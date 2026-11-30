@@ -38,17 +38,26 @@ use crate::{SourceOrigin, Unserved, refuse};
 /// canonical operations, publish each machine's inferred write frame on its
 /// contract. The checker derives each call's writes from these frames and
 /// the call's own operands; it never reads lowering's write log.
-pub(crate) fn publish_write_frames(module: &mut terminal_psi::TerminalModule) -> Checked<()> {
-    let frames =
-        terminal_semantics::borrowed_storage::inferred_write_frames(module).map_err(|error| {
-            Refusal::at(
-                RefusalReason::ForeignIdentity,
-                error
-                    .machine
-                    .map_or(terminal_check_tables::RefusalSite::Program, Into::into),
-                error.detail,
-            )
-        })?;
+pub(crate) fn publish_write_frames(
+    module: &mut terminal_psi::TerminalModule,
+    tables: &terminal_check_tables::CheckTables,
+) -> Checked<()> {
+    use terminal_semantics::borrowed_storage::inferred_published_write_frames;
+    let selected = tables.machines.iter().flat_map(|(_, machine)| {
+        machine
+            .applied_operations
+            .iter()
+            .map(|operation| operation.callee)
+    });
+    let frames = inferred_published_write_frames(module, selected).map_err(|error| {
+        Refusal::at(
+            RefusalReason::ForeignIdentity,
+            error
+                .machine
+                .map_or(terminal_check_tables::RefusalSite::Program, Into::into),
+            error.detail,
+        )
+    })?;
     for machine in &mut module.machines {
         machine.contract.published_writes = frames
             .get(machine.id)
@@ -221,12 +230,25 @@ impl Lowering<'_> {
                 })
             }
         }?;
-        // Every invocation keeps the header's authored crash ceiling. A
-        // private body outcome supplies routes only when that ceiling is open,
-        // independently of whether this call has a routed public requirement.
+        // Every invocation keeps the header's authored crash ceiling, except
+        // that a direct call to a closed callback specialization uses its
+        // binder-relaxed published causes. A private body outcome supplies
+        // routes only when that ceiling is open, independently of whether this
+        // call has a routed public requirement.
         let signature = self.target_signature(target, required_contract)?;
         if let Some(routes) = signature.declared_crash_routes() {
-            outcome.crash_routes = routes.to_vec();
+            outcome.crash_routes = match (required_contract, target) {
+                (None, CallTarget::Machine(machine)) => {
+                    self.signatures
+                        .relax_crash_routes(*machine, routes, |cause| {
+                            outcome
+                                .crash_routes
+                                .iter()
+                                .any(|bucket| bucket.cause == cause)
+                        })
+                }
+                _ => routes.to_vec(),
+            };
         }
         if required_contract.is_some() {
             // A routed public requirement keeps its own continuation and
@@ -392,7 +414,7 @@ impl Lowering<'_> {
         Vec<StructuralArgument>,
         Vec<terminal_psi::TerminalAffineCleanupAction>,
     )> {
-        let signature = self.signatures.get(callee.into(), self.id)?.clone();
+        let signature = self.member_signature(callee)?;
         let captured = continuing!(self.arguments(&signature, arguments));
         if !captured.erased.is_empty() {
             return Err(self.internal("a loop transfer carries erased arguments"));
@@ -658,6 +680,7 @@ impl Lowering<'_> {
         source: SourceOrigin,
         static_reach_binding: Option<u32>,
         static_reach_arguments: &[terminal_psi::static_reach::StaticReachArgument],
+        forwarded_binders: &[(u32, u32)],
     ) -> Checked<()> {
         if let EvaluatedCallTarget::Boundary { boundary } = target {
             return self.invoke_boundary_no_normal(boundary, arguments, acknowledgement, source);
@@ -714,6 +737,14 @@ impl Lowering<'_> {
                     arguments: static_reach_arguments.to_vec(),
                 },
             );
+        }
+        if !forwarded_binders.is_empty() {
+            self.forwarded_calls
+                .push(terminal_psi::ClosedForwardedCall {
+                    site: terminal_psi::CallSite::Edge(edge),
+                    callee: machine,
+                    bindings: forwarded_binders.to_vec(),
+                });
         }
         self.terminate(Terminator::InvokeNoNormal {
             edge,
@@ -830,10 +861,17 @@ impl Lowering<'_> {
         arguments: &[Expression],
         designated: Option<crate::body::DesignatedOperands>,
         result: Option<ValueType>,
-        (source, static_reach_binding, static_reach_arguments, proof_arguments): (
+        (
+            source,
+            static_reach_binding,
+            static_reach_arguments,
+            forwarded_binders,
+            proof_arguments,
+        ): (
             SourceOrigin,
             Option<u32>,
             &[terminal_psi::static_reach::StaticReachArgument],
+            &[(u32, u32)],
             &[crate::body::ProofSupply],
         ),
         acknowledgement: terminal_psi::CallAcknowledgement,
@@ -865,7 +903,24 @@ impl Lowering<'_> {
         // Both returning and terminal calls consume this same evaluated plan.
         let target = continuing!(self.evaluated_target(callee));
         let mut arguments = continuing!(self.arguments(&signature, arguments));
-        if !self.completes_normally(callee, required_contract, &arguments)? {
+        // A boundary requirement (other than canonical external completion) or a
+        // runtime callable whose declared result is proved uninhabited keeps its
+        // exact call operation, then eliminates the impossible result place so
+        // no normal continuation or cleanup edge follows.
+        let empty_operation_result = crate::body::inhabitation::excludes_result(
+            &self.records.inhabitation,
+            signature.result,
+        ) && match target {
+            EvaluatedCallTarget::Selected { .. } => true,
+            EvaluatedCallTarget::Boundary { boundary } => {
+                self.boundaries.completion(boundary)
+                    == Some(semantic_vocabulary::BoundaryCompletion::NormalReturn)
+            }
+            EvaluatedCallTarget::Machine(_) => false,
+        };
+        if !empty_operation_result
+            && !self.completes_normally(callee, required_contract, &arguments)?
+        {
             if !proof_arguments.is_empty() {
                 return Err(refuse(
                     self.id,
@@ -888,6 +943,7 @@ impl Lowering<'_> {
                 source,
                 static_reach_binding,
                 static_reach_arguments,
+                forwarded_binders,
             )?;
             return Ok(Reached::Ended(source));
         }
@@ -1035,6 +1091,11 @@ impl Lowering<'_> {
                 },
             },
         };
+        let result = if empty_operation_result {
+            signature.result
+        } else {
+            result
+        };
         let value = match result {
             Some(ValueType::Scalar(scalar_type, _)) => {
                 self.emit(operation, Some(scalar_type), kind)?
@@ -1088,7 +1149,30 @@ impl Lowering<'_> {
                 },
             );
         }
+        if !forwarded_binders.is_empty() {
+            let EvaluatedCallTarget::Machine(callee) = target else {
+                return Err(self.internal("a forwarded callback call has no exact machine callee"));
+            };
+            self.forwarded_calls
+                .push(terminal_psi::ClosedForwardedCall {
+                    site: terminal_psi::CallSite::Operation(operation),
+                    callee,
+                    bindings: forwarded_binders.to_vec(),
+                });
+        }
         self.returned_loans(&arguments.loans, operation)?;
+        if empty_operation_result {
+            let Value::Record(root) = value else {
+                return Err(self.internal("an empty-result call produced no structural place"));
+            };
+            let edge = self.edge(terminal_check_tables::edges::Destination::NoNormal, source)?;
+            self.terminate(Terminator::EliminateEmpty {
+                edge,
+                source: root,
+                path: Vec::new(),
+            })?;
+            return Ok(Reached::Ended(source));
+        }
         if !arguments.homes.is_empty() {
             self.retire_homes(&arguments.homes, source)?;
         }

@@ -17,7 +17,7 @@ use storage::TaskStorage;
 
 pub fn validate_task_activations(
     artifact: terminal_codec::TerminalArtifactView<'_>,
-    reach: &target_bound_program::TargetBoundReach,
+    scope: &target_bound_program::NativeExecutionScope,
     providers: &build_providers::selections::SelectedProviderPlanFacts,
     profile: target::TargetProfile,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -26,6 +26,7 @@ pub fn validate_task_activations(
     if demands.is_empty() {
         return Ok(());
     }
+    let reach = scope.reach();
     if reach.layouts().target() != profile.target_name() {
         return Err(vec![Diagnostic::error(
             "task storage was admitted for a different target",
@@ -41,66 +42,94 @@ pub fn validate_task_activations(
         calling_conventions::terminal_layout::StorageLayoutInputs {
             owned_sequences: reach.owned_sequence_bounds(),
             package_witnesses: &witnesses,
+            execution_owners: reach.execution_owners(),
         },
         profile,
     )?;
-    check_plans(demands, &module.identities, providers, profile, &storage)
+    for demand in demands {
+        let prepared = match demand.origin {
+            terminal_psi::TerminalActivationOrigin::Caller(entry) => {
+                if !reach.contains_boundary(entry.preparation) {
+                    continue;
+                }
+                scope
+                    .prepared_worker(entry.preparation)
+                    .map(|worker| worker.shape().selected)
+            }
+            terminal_psi::TerminalActivationOrigin::TaskRuntime(_) => None,
+        };
+        check_plan(
+            demand,
+            &module.identities,
+            providers,
+            profile,
+            &storage,
+            prepared,
+        )?;
+    }
+    Ok(())
 }
 
-fn check_plans(
-    demands: &[TerminalTaskActivationDemand],
+fn check_plan(
+    demand: &TerminalTaskActivationDemand,
     identities: &TerminalIdentityTable,
     selected_provider_plans: &build_providers::selections::SelectedProviderPlanFacts,
     profile: target::TargetProfile,
     storage: &TaskStorage<'_>,
+    prepared: Option<terminal_psi::TerminalPreparedActivationEntry>,
 ) -> Result<(), Vec<Diagnostic>> {
     let target = profile.native_target();
-    for demand in demands {
-        provider::validate_selected_runtime(identities, selected_provider_plans, demand)?;
-        let shapes = demand
-            .signature_arguments
-            .iter()
-            .map(|argument| storage.value(argument.value_type))
-            .collect::<Result<Vec<_>, _>>()?;
-        for argument in &demand.signature_arguments {
-            identity_text(identities, argument.normalized_identity)?;
+    match &demand.origin {
+        terminal_psi::TerminalActivationOrigin::TaskRuntime(runtime) => {
+            identity_text(identities, runtime.requirement_callable_identity)?;
+            provider::validate_selected_runtime(identities, selected_provider_plans, runtime)?;
         }
-        let argument_layout =
-            TaskArgumentLayout::new(shapes.into_iter()).map_err(plan_diagnostic)?;
-        storage.value(demand.signature_outcome.value_type)?;
-        identity_text(identities, demand.signature_outcome.normalized_identity)?;
-        let frames = demand
-            .frames
-            .iter()
-            .map(|frame| storage.frame(frame, identities))
-            .collect::<Result<Vec<_>, _>>()?;
-        let stack_demand =
-            compose_task_stack_demand(nonzero(demand.root_frame, "task-stack-frame")?, frames)
-                .map_err(plan_diagnostic)?;
-        let mut representation = Fnv1a::new();
-        representation.byte(0x53);
-        representation.string_terminated("fixed-nonmoving-stack-v1");
-        representation.bytes(&target.wire_identity_bytes());
-        let projection = project_wcsu_stack_plan(&stack_demand, representation.finish_or(1));
-        carry::validate_crossing_identities(&demand.crossings).map_err(plan_diagnostic)?;
-        nonzero(demand.contract_report_fingerprint, "machine-contract")?;
-        nonzero(demand.entry_report_fingerprint, "machine-entry")?;
-        carry::validate_crossings(demand).map_err(plan_diagnostic)?;
-        if !argument_layout.is_canonical().map_err(plan_diagnostic)? {
-            return Err(plan_diagnostic(TaskPlanDiagnostic(
-                "activation argument layout is not the canonical packed marshalling layout".into(),
-            )));
+        terminal_psi::TerminalActivationOrigin::Caller(entry) => {
+            if Some(*entry) != prepared {
+                return Err(vec![Diagnostic::error(
+                    "caller-funded activation demand differs from its reached preparation",
+                )]);
+            }
         }
-        projection
-            .validate(stack_demand.bytes, stack_demand.alignment)
+    }
+    let shapes = demand
+        .signature_arguments
+        .iter()
+        .map(|argument| storage.value(argument.value_type))
+        .collect::<Result<Vec<_>, _>>()?;
+    for argument in &demand.signature_arguments {
+        identity_text(identities, argument.normalized_identity)?;
+    }
+    let argument_layout = TaskArgumentLayout::new(shapes.into_iter()).map_err(plan_diagnostic)?;
+    storage.value(demand.signature_outcome.value_type)?;
+    identity_text(identities, demand.signature_outcome.normalized_identity)?;
+    let frames = demand
+        .frames
+        .iter()
+        .map(|frame| storage.frame(frame, identities))
+        .collect::<Result<Vec<_>, _>>()?;
+    let stack_demand =
+        compose_task_stack_demand(nonzero(demand.root_frame, "task-stack-frame")?, frames)
             .map_err(plan_diagnostic)?;
-        for identity in [
-            demand.requirement_callable_identity,
-            demand.machine_callable_identity,
-            demand.entry,
-        ] {
-            identity_text(identities, identity)?;
-        }
+    let mut representation = Fnv1a::new();
+    representation.byte(0x53);
+    representation.string_terminated("fixed-nonmoving-stack-v1");
+    representation.bytes(&target.wire_identity_bytes());
+    let projection = project_wcsu_stack_plan(&stack_demand, representation.finish_or(1));
+    carry::validate_crossing_identities(&demand.crossings).map_err(plan_diagnostic)?;
+    nonzero(demand.contract_report_fingerprint, "machine-contract")?;
+    nonzero(demand.entry_report_fingerprint, "machine-entry")?;
+    carry::validate_crossings(demand).map_err(plan_diagnostic)?;
+    if !argument_layout.is_canonical().map_err(plan_diagnostic)? {
+        return Err(plan_diagnostic(TaskPlanDiagnostic(
+            "activation argument layout is not the canonical packed marshalling layout".into(),
+        )));
+    }
+    projection
+        .validate(stack_demand.bytes, stack_demand.alignment)
+        .map_err(plan_diagnostic)?;
+    for identity in [demand.machine_callable_identity, demand.entry] {
+        identity_text(identities, identity)?;
     }
     Ok(())
 }

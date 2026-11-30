@@ -21,6 +21,7 @@ pub(crate) struct CompileArguments {
     pub(crate) build_directories: platform_custody::directory_mappings::DirectoryMappings,
     pub(crate) build_inputs: Option<BuildSourceCaptureRequest>,
     pub(crate) check_only: bool,
+    pub(crate) floor_only: bool,
     pub(crate) compare_tests: bool,
     pub(crate) emit_psi: Option<PathBuf>,
     pub(crate) trusted_artifact: Option<String>,
@@ -38,10 +39,10 @@ pub(crate) struct CompileArguments {
 }
 
 pub(super) const USAGE: &str = concat!(
-    "usage: omega --check [<root.omg>]\n       omega [--check] [--verify] [--offline] [--timings] [--report-file <path>] [--bootstrap-assumptions <review-record>] [--interrupt-delivery-assumptions <review-record>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--disable-optimization <ExactName>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       ",
+    "usage: omega --check [--floor-only] [<root.omg>]\n       omega [--check] [--floor-only] [--verify] [--offline] [--timings] [--report-file <path>] [--bootstrap-assumptions <review-record>] [--interrupt-delivery-assumptions <review-record>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--disable-optimization <ExactName>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       ",
     "omega build [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <identity> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <ms>]]... [--compare-tests] <root.omg>\n       omega --emit-psi <program.psi> [--max-psi-output-bytes <bytes>] [--target <name>]... <root.omg>\n       omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] [--target <name>] [--build-dir <dir>] <program.psi>\n       ",
     super::run::run_help!(synopsis),
-    "\n       omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]\n       omega source parse [--] <file>\n       omega source rewrite <ExactRule>... [--check] <root.omg>\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\n       omega --version\n--compare-tests compares interpreted registered tests with their compiled executables.\nomega build <root.omg> evaluates the staged Build with the invocation's grants.\nThe version 4 compilation route, omega <root.omg>, consumes adjacent lock decisions when present.\n--verify requires --check. Source checking re-verifies the captured package sources under their locked pins.\n--offline disables package source network acquisition for this invocation.\nrun and psi inspect do not support --offline.\nFor omega run, --target selects the target environment for interpretation.\n",
+    "\n       omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]\n       omega source parse [--] <file>\n       omega source rewrite <ExactRule>... [--check] <root.omg>\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\n       omega --version\n--compare-tests compares interpreted registered tests with their compiled executables.\nomega build <root.omg> evaluates the staged Build with the invocation's grants.\nThe version 4 compilation route, omega <root.omg>, consumes adjacent lock decisions when present.\n--floor-only requires --check. It restricts automatic proof discharge to the required automatic floor.\n--verify requires --check. Source checking re-verifies the captured package sources under their locked pins.\n--offline disables package source network acquisition for this invocation.\nrun and psi inspect do not support --offline.\nFor omega run, --target selects the target environment for interpretation.\n",
     super::run::run_help!(work_budget),
     "\n",
     super::run::run_help!(host_packages),
@@ -56,6 +57,7 @@ pub(super) fn parse_arguments(
     let mut build_directories = Default::default();
     let mut grants = super::build_grants::Arguments::default();
     let mut check_only = false;
+    let mut floor_only = false;
     let mut compare_tests = false;
     let mut emit_psi = None;
     let mut trusted_artifact = None;
@@ -96,6 +98,11 @@ pub(super) fn parse_arguments(
 
         if argument == "--check" {
             check_only = true;
+            continue;
+        }
+
+        if argument == "--floor-only" {
+            super::set_flag(&mut floor_only, "--floor-only")?;
             continue;
         }
 
@@ -212,8 +219,13 @@ pub(super) fn parse_arguments(
             continue;
         }
 
-        if argument == "--build-directories-readonly" || argument == "--build-directories-readwrite" {
-            super::parse_directory(arguments, &argument.to_string_lossy(), &mut build_directories)?;
+        if argument == "--build-directories-readonly" || argument == "--build-directories-readwrite"
+        {
+            super::parse_directory(
+                arguments,
+                &argument.to_string_lossy(),
+                &mut build_directories,
+            )?;
             continue;
         }
         if argument == "--build-input" || argument == "--optional-build-input" {
@@ -277,6 +289,9 @@ pub(super) fn parse_arguments(
         validator_names.iter().map(String::as_str),
         every_validator,
     )?;
+    if floor_only && !check_only {
+        return Err("--floor-only requires --check".into());
+    }
     if verify && !check_only {
         return Err("--verify requires --check".into());
     }
@@ -312,6 +327,7 @@ pub(super) fn parse_arguments(
     if saved
         && (emit_psi.is_some()
             || check_only
+            || floor_only
             || verify
             || offline
             || timings
@@ -351,6 +367,7 @@ pub(super) fn parse_arguments(
         build_inputs,
         build_directories,
         check_only,
+        floor_only,
         compare_tests,
         offline,
         timings,
@@ -386,5 +403,34 @@ mod tests {
                 Some("duplicate --build-dir")
             );
         }
+    }
+
+    #[test]
+    fn floor_only_requires_check_and_rejects_duplicates() {
+        let mut without_check =
+            Arguments::new(["--floor-only", "main.omg"].into_iter().map(OsString::from));
+        assert_eq!(
+            parse_arguments(&mut without_check).err().as_deref(),
+            Some("--floor-only requires --check")
+        );
+
+        let mut duplicate = Arguments::new(
+            ["--check", "--floor-only", "--floor-only", "main.omg"]
+                .into_iter()
+                .map(OsString::from),
+        );
+        assert_eq!(
+            parse_arguments(&mut duplicate).err().as_deref(),
+            Some("duplicate --floor-only")
+        );
+
+        let mut valid = Arguments::new(
+            ["--check", "--floor-only", "main.omg"]
+                .into_iter()
+                .map(OsString::from),
+        );
+        let parsed = parse_arguments(&mut valid).unwrap().unwrap();
+        assert!(parsed.check_only);
+        assert!(parsed.floor_only);
     }
 }

@@ -415,10 +415,21 @@ fn parameter_inputs(
     // the remaining selected branches without clearing a catalog per owner.
     let mut visited = vec![0; catalog.len()];
     let mut output = Vec::with_capacity(module.machines.len());
+    let applications = &module.scalars.scalar_applications;
+    let has_dependent_layouts = !seeds.is_empty()
+        && applications.declarations().iter().any(|row| {
+            matches!(
+                row,
+                terminal_psi::ScalarApplication::LayoutObservation { .. }
+            )
+        });
     for (position, machine) in module.machines.iter().enumerate() {
         let epoch = position + 1;
         let mut widths = Vec::new();
         roots.clear();
+        if has_dependent_layouts {
+            extend_layout_query_subjects(machine, applications, &mut roots);
+        }
         for formal in machine
             .parameters
             .iter()
@@ -548,6 +559,45 @@ fn parameter_inputs(
     Ok(output)
 }
 
+/// A query returns a u64, so its result type cannot identify the storage it
+/// measures. Body reads and contract terms both name the scalar application.
+fn extend_layout_query_subjects(
+    machine: &terminal_psi::TerminalMachine,
+    applications: &terminal_psi::ScalarApplications,
+    roots: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+) {
+    let mut include = |application| {
+        if let Some(terminal_psi::ScalarApplication::LayoutObservation { subject, .. }) =
+            applications.declaration(application)
+        {
+            roots.push(*subject);
+        }
+    };
+    for operation in machine.operations() {
+        if let terminal_psi::OperationKind::ReadScalarApplication { application } = operation.kind {
+            include(application);
+        }
+    }
+    for clause in machine
+        .requires
+        .iter()
+        .chain(&machine.source_checked_requires)
+        .chain(machine.ensures.iter().map(|clause| &clause.proposition))
+        .chain(
+            machine
+                .outcome_specific_ensures
+                .iter()
+                .map(|clause| &clause.proposition),
+        )
+    {
+        clause.visit_scalar_terms(|term| {
+            if let semantic_vocabulary::ScalarTerm::Application { application, .. } = term {
+                include(*application);
+            }
+        });
+    }
+}
+
 fn width_type_index(
     identity: semantic_vocabulary::StructuralTypeId,
     catalog: &[&terminal_psi::StructuralTypeDeclaration],
@@ -632,6 +682,7 @@ fn width_type_parts(
             }
         }
         StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
         | StructuralTypeShape::TypeParameter
         | StructuralTypeShape::ByteSequence(_) => {}
     }

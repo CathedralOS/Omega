@@ -820,6 +820,19 @@ pub(crate) mod fixed_occurrences {
             if operand.class != original.class {
                 return Err(FixedOccurrencesError::SourceMismatch);
             }
+            if original.origin == VirtualRegisterOrigin::ActivationOwner {
+                // A suspension crossing reads the worker pointer in its incoming
+                // register. A copy would no longer identify that execution owner.
+                if original.entry_fixed_view.is_none()
+                    || operand.fixed_view != original.entry_fixed_view
+                    || operand.access != RegisterOperandAccess::Use
+                    || operand.tied_to.is_some()
+                    || operand.early_clobber
+                {
+                    return Err(FixedOccurrencesError::ConstraintMismatch);
+                }
+                continue;
+            }
             let copy_class = row
                 .operands
                 .first()
@@ -1084,6 +1097,7 @@ pub(crate) mod fixed_occurrences {
                 | SelectedInstructionKind::ZeroExtendU8
                 | SelectedInstructionKind::ZeroExtendU16
                 | SelectedInstructionKind::ZeroExtendU32
+                | SelectedInstructionKind::ExtendIntegerWord(_)
                 | SelectedInstructionKind::SignExtendI8
                 | SelectedInstructionKind::SignExtendI16
                 | SelectedInstructionKind::SignExtendI32
@@ -1097,7 +1111,7 @@ pub(crate) mod fixed_occurrences {
         let payload = match register.scalar_type {
             ScalarType::Callable(_) | ScalarType::Boolean => true,
             ScalarType::Integer(integer) => {
-                matches!(integer.bits(), Some(8 | 16 | 32 | 64))
+                matches!(integer.bits(), Some(1..=64))
             }
             ScalarType::IeeeFloat(_) => true,
         };
@@ -1191,6 +1205,86 @@ pub(crate) mod fixed_occurrences {
         use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ValueId, WidthParameter};
 
         #[test]
+        fn suspension_calls_keep_the_execution_owners_incoming_register() {
+            use selected_instructions::{
+                SelectedCallTarget, SelectedOperand, calls::private_inputs,
+            };
+
+            let environment = register_environment::baseline_target_register_environment(
+                target::NativeTarget::linux_x64(),
+            )
+            .unwrap();
+            let view = private_inputs::execution_owner(environment.physical()).unwrap();
+            let row = environment
+                .constraint(environment.selected_keys().copy_i64)
+                .unwrap();
+            let owner = VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: private_inputs::owner_pointer_type(view).unwrap(),
+                class: view.class,
+                origin: VirtualRegisterOrigin::ActivationOwner,
+                definition_site: None,
+                entry_fixed_view: Some(view.id),
+            };
+            let mut call = SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::CallUnit {
+                    target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
+                },
+                constraint: environment.selected_keys().call_unit[0],
+                operands: vec![SelectedOperand {
+                    operand: 0,
+                    virtual_register: owner.id,
+                    access: RegisterOperandAccess::Use,
+                    class: view.class,
+                    fixed_view: Some(view.id),
+                    tied_to: None,
+                    early_clobber: false,
+                }],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: Default::default(),
+            };
+            let occurrences = OccurrencePlan {
+                registers: vec![PreparedOccurrenceRegister {
+                    id: owner.id,
+                    source_index: 0,
+                    instruction_local: false,
+                }],
+                instructions: vec![PreparedInstruction {
+                    id: call.id,
+                    operands: vec![Some(0)],
+                }],
+            };
+            let mut registers = vec![owner.clone()];
+            let rewrite = |instruction: &mut SelectedInstruction,
+                           registers: &mut Vec<VirtualRegister>| {
+                let mut next_register = 1;
+                let mut next_instruction = 2;
+                materialize(
+                    instruction,
+                    registers,
+                    &occurrences,
+                    &occurrences.instructions[0],
+                    row,
+                    &mut next_register,
+                    &mut next_instruction,
+                )
+            };
+            let original = call.clone();
+            let (before, after) = rewrite(&mut call, &mut registers).unwrap();
+            assert!(before.is_empty() && after.is_empty());
+            assert_eq!(registers, [owner]);
+            assert_eq!(call, original);
+            call.operands[0].fixed_view = None;
+            assert_eq!(
+                rewrite(&mut call, &mut registers),
+                Err(FixedOccurrencesError::ConstraintMismatch)
+            );
+        }
+
+        #[test]
         fn copy_recovery_requires_a_known_supported_payload_width() {
             let row = RegisterInstructionConstraint {
                 id: RegisterConstraintId(0),
@@ -1222,7 +1316,7 @@ pub(crate) mod fixed_occurrences {
                 definition_site: None,
                 entry_fixed_view: None,
             };
-            for bits in [8, 16, 32, 64] {
+            for bits in 1..=64 {
                 register.scalar_type =
                     ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
                 assert!(admit_copy(&row, &register).is_ok());
@@ -1236,7 +1330,7 @@ pub(crate) mod fixed_occurrences {
             );
             for integer in [
                 symbolic,
-                IntegerType::new(IntegerSign::Unsigned, 13).unwrap(),
+                IntegerType::new(IntegerSign::Unsigned, 65).unwrap(),
             ] {
                 register.scalar_type = ScalarType::Integer(integer);
                 assert!(matches!(

@@ -1,7 +1,7 @@
 //! An application of a plain inductive type in a mathematical definition.
 //! Open type arguments remain terms in the definition's own telescope.
 
-use super::named_definitions::NamedBinder;
+use super::named_definitions::{NamedBinder, NamedBinding};
 use super::*;
 use crate::source_state::data::{DataMember, DataProperties, DataVariant, TypeParameterKind};
 use crate::source_state::expression::{
@@ -10,7 +10,7 @@ use crate::source_state::expression::{
 };
 
 pub(super) struct AppliedSum {
-    shape: usize,
+    pub(super) shape: usize,
     pub(super) source: SymbolHandle,
     pub(super) first: u32,
     pub(super) arguments: Vec<TermHandle>,
@@ -265,9 +265,9 @@ impl Converter<'_, '_> {
         id: MachineId,
         scope: &[NamedBinder],
         levels: &[SymbolHandle],
-        expression: ExpressionHandle,
-        matched: TableMatchExpression,
+        (expression, matched): (ExpressionHandle, TableMatchExpression),
         expected: Option<TermHandle>,
+        definition: Option<SymbolHandle>,
     ) -> Checked<TermHandle> {
         let result =
             expected.ok_or_else(|| unserved(id, "mathematical match needs its result type"))?;
@@ -307,6 +307,21 @@ impl Converter<'_, '_> {
             &mut Default::default(),
         )
         .map_err(|_| unserved(id, "mathematical match needs the type of its subject"))?;
+        let result_sort = mathematical_kernel::infer_sort(
+            &mut self.signature.arena,
+            &context,
+            result,
+            &mut Default::default(),
+        )
+        .map_err(|_| unserved(id, "mathematical match needs a well-formed result type"))?;
+        // Data recursors return Type. Box a strict result at its own level
+        // while computing the branches, then open the result for the caller.
+        let strict = matches!(result_sort, Sort::Strict(_));
+        let motive_result = if strict {
+            self.signature.arena.insert(Term::Box { ty: result })
+        } else {
+            result
+        };
         let sum = self.applied_sum(id, ty)?;
         let count = self.generic[sum.shape].2.cases();
         let mut branches = vec![None; count];
@@ -369,16 +384,6 @@ impl Converter<'_, '_> {
                     "match binds a field outside the constructor payload",
                 ));
             }
-            if self.generic[sum.shape]
-                .2
-                .fields(at)
-                .is_some_and(|fields| fields.contains(&GenericPlainField::Recursive))
-            {
-                return Err(unserved(
-                    id,
-                    "recursive match arm needs its induction arguments",
-                ));
-            }
             let domains = self.named_payload_types(id, &sum, ty, at)?;
             let mut under_case = scope.to_owned();
             for (i, (field, domain)) in fields.into_iter().zip(domains).enumerate() {
@@ -403,7 +408,44 @@ impl Converter<'_, '_> {
                         SymbolHandle::default()
                     },
                     ty,
-                    field_of,
+                    binding: field_of.map_or(NamedBinding::Parameter, |(capture, pattern)| {
+                        NamedBinding::Field(capture, pattern)
+                    }),
+                });
+            }
+            // Every recursive field contributes a result, including when the
+            // arm ignores it. Only an outer match on a definition parameter
+            // computes the definition itself at the smaller field.
+            let recursive = self.generic[sum.shape]
+                .2
+                .fields(at)
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(field, kind)| {
+                    (*kind == GenericPlainField::Recursive).then_some(field)
+                });
+            for field in recursive {
+                let binding = match (definition, self.signature.arena.get(subject)) {
+                    (Some(definition), Term::Variable(i)) => NamedBinding::RecursiveResult {
+                        definition,
+                        subject: scope.len() - 1 - i as usize,
+                        field: scope.len() + field,
+                        parameters: scope.len(),
+                        strict,
+                    },
+                    _ => NamedBinding::Parameter,
+                };
+                let ty = shift(
+                    &mut self.signature.arena,
+                    motive_result,
+                    0,
+                    index(id, under_case.len() - scope.len())?,
+                );
+                under_case.push(NamedBinder {
+                    symbol: SymbolHandle::default(),
+                    ty,
+                    binding,
                 });
             }
             let added = &under_case[scope.len()..];
@@ -414,6 +456,12 @@ impl Converter<'_, '_> {
                 index(id, added.len())?,
             );
             let mut body = self.named_term(id, &under_case, levels, arm.value, Some(arm_type))?;
+            if strict {
+                body = self.signature.arena.insert(Term::BoxIntro {
+                    ty: arm_type,
+                    value: body,
+                });
+            }
             for binder in added.iter().rev() {
                 body = self.signature.arena.insert(Term::Lambda {
                     domain: binder.ty,
@@ -422,7 +470,7 @@ impl Converter<'_, '_> {
             }
             branches[at] = Some(body);
         }
-        let motive_body = shift(&mut self.signature.arena, result, 0, 1);
+        let motive_body = shift(&mut self.signature.arena, motive_result, 0, 1);
         let motive = self.signature.arena.insert(Term::Lambda {
             domain: ty,
             body: motive_body,
@@ -435,14 +483,17 @@ impl Converter<'_, '_> {
             );
         }
         arguments.push(subject);
-        let domains = scope.iter().map(|binder| binder.ty).collect::<Vec<_>>();
-        let motive_level = self.domain_level(id, index(id, levels.len())?, &domains, result)?;
         let mut eliminator_levels = sum.levels;
-        eliminator_levels.push(motive_level);
+        eliminator_levels.push(result_sort.level());
         let eliminator = self.signature.arena.insert(Term::Constant {
             declaration: sum.first + 1 + count as u32,
             levels: eliminator_levels,
         });
-        Ok(self.signature.arena.apply_arguments(eliminator, &arguments))
+        let application = self.signature.arena.apply_arguments(eliminator, &arguments);
+        Ok(if strict {
+            self.open_strict_result(result, motive_result, application)
+        } else {
+            application
+        })
     }
 }

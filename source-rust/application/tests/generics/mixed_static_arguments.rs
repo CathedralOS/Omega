@@ -26,6 +26,36 @@ fn a_const_argument_still_owes_its_declared_requirement() {
 }
 
 #[test]
+fn a_static_record_is_indexed_by_the_exact_selected_requirement() {
+    let source = r#"
+        boundary trait Timer {
+            machine tick() reaches none crashes none;
+            machine tock() reaches none crashes none;
+        }
+        trait Slot<machine Requirement> { machine read() -> u8; }
+        TimerSlot satisfies Slot<Timer::tick> { machine read() -> u8 { 5u8 } }
+        machine take<const C: Slot<Timer::tick>>() -> u8 { C::read() }
+        machine main() crashes Trap {
+            transition take::<TimerSlot>() == 5u8 {
+                true -> done(), false -> bad()
+            }
+            machine done() {}
+            machine bad() { crash Trap; }
+        }
+    "#;
+    program::assert_silent_return(source);
+    let concrete = source.replace("Timer::tick", "selected");
+    let concrete = format!("{concrete}\nmachine selected() {{}}");
+    let (output, report) = program::invoke(&concrete, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    let wrong = source.replace("const C: Slot<Timer::tick>", "const C: Slot<Timer::tock>");
+    let (output, report) = program::invoke(&wrong, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("another declared schema"), "{report}");
+}
+
+#[test]
 fn nominal_callback_parameters_keep_their_distinct_selections() {
     program::assert_fixture_silent_return(&fixture_path("run", "nominal_static_arguments"));
 }
@@ -147,6 +177,8 @@ machine main() crashes Trap {
         application.parameters(),
         &application.suspension_dependency,
         &application.blocking_dependency,
+        &application.crash_dependencies,
+        &application.termination_dependency,
         |_| None,
     )
     .unwrap();
@@ -296,4 +328,189 @@ machine main() reaches Dispatch + Output invokes Dispatch crashes none {
     let (output, report) = program::invoke(source, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("authored service ceiling"), "{report}");
+}
+
+const FORWARDED_CALLBACK: &str = r#"
+data Step<T> = machine(value: T) -> T reaches none crashes none;
+machine apply<T, const Action: Step<T>>(value: T) -> T reaches none crashes none {
+    Action(value)
+}
+machine forward<T, const Selected: Step<T>>(value: T) -> T reaches none crashes none {
+    apply::<T, Selected>(value)
+}
+machine again<T, const Selected: Step<T>>(value: T) -> T reaches none crashes none {
+    forward::<T, Selected>(value)
+}
+"#;
+
+#[test]
+fn generic_helpers_forward_each_authored_callback_selection() {
+    let source = [
+        FORWARDED_CALLBACK,
+        r#"
+machine invert(value: bool) -> bool reaches none crashes none { !value }
+machine keep<T>(value: T) -> T reaches none crashes none { value }
+machine main() crashes Trap {
+    let inverted: bool = again::<bool, invert>(false);
+    let unchanged: bool = again::<bool, keep<bool>>(false);
+    transition inverted && !unchanged { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#,
+    ]
+    .concat();
+    program::assert_silent_return(&source);
+}
+
+#[test]
+fn forwarding_a_callback_preserves_its_precondition() {
+    let source = [
+        FORWARDED_CALLBACK,
+        r#"
+machine restricted(value: bool) -> bool requires value reaches none crashes none { value }
+machine main() { let result: bool = again::<bool, restricted>(false); }
+"#,
+    ]
+    .concat();
+    let (output, report) = program::invoke(&source, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove requires contract for call restricted from apply")
+            && !report.contains("not supported yet"),
+        "{report}"
+    );
+}
+
+#[test]
+fn role_separated_builtin_type_names_run_with_same_named_operation_records() {
+    let supplied_records = r#"
+domain u32::Small requires self < 20u32;
+domain bool::TrueOnly requires self == true;
+
+trait Player {
+    machine play(v: u32) -> u32 reaches none crashes none;
+}
+trait Gate {
+    machine open(flag: bool) -> bool reaches none crashes none;
+}
+
+data Transform = machine(v: u32) -> u32 reaches none crashes none;
+data Holder<const u32: u64> {
+    value: u32 in u32::Small;
+}
+
+Impl satisfies Player {
+    machine play(v: u32) -> u32 reaches none crashes none { v +% 1u32 }
+}
+GateImpl satisfies Gate {
+    machine open(flag: bool) -> bool reaches none crashes none { flag }
+}
+
+machine u32(v: u32) -> u32 reaches none crashes none { v +% 3u32 }
+machine apply<const F: Transform>(v: u32) -> u32 reaches none crashes none { F(v) }
+machine preview_record<const u32: Player>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+    u32::play(v as -u32::Small)
+}
+machine preview_impl_binder<u32 satisfies Player>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+    u32::play(v as -u32::Small)
+}
+machine preview_callable<const u32: Transform>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+    u32(v as -u32::Small)
+}
+machine preview_gate<const bool: Gate>(flag: bool in bool::TrueOnly) -> bool reaches none crashes none {
+    bool::open(flag as -bool::TrueOnly)
+}
+
+machine main() crashes Trap {
+    let holder: Holder<7u64> = Holder { value: 5u32 as +u32::Small };
+    let v: u32 in u32::Small = holder.value;
+    let from_record: u32 = preview_record::<Impl>(v);
+    let from_impl_binder: u32 = preview_impl_binder::<Impl>(v);
+    let from_callable: u32 = preview_callable::<u32>(v);
+    let from_apply: u32 = apply::<u32>(v as -u32::Small);
+    let flag: bool in bool::TrueOnly = true as +bool::TrueOnly;
+    let opened: bool = preview_gate::<GateImpl>(flag);
+    transition from_record == 6u32
+        && from_impl_binder == 6u32
+        && from_callable == 8u32
+        && from_apply == 8u32
+        && opened
+    {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(supplied_records);
+
+    let named_implementation = r#"
+domain u32::Small requires self < 20u32;
+trait Player {
+    machine play(v: u32) -> u32 reaches none crashes none;
+}
+u32 satisfies Player {
+    machine play(v: u32) -> u32 reaches none crashes none { v +% 2u32 }
+}
+machine run_with<const P: Player>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+    P::play(v as -u32::Small)
+}
+machine main() crashes Trap {
+    let v: u32 in u32::Small = 5u32 as +u32::Small;
+    let direct: u32 = u32::play(v as -u32::Small);
+    let passed: u32 = run_with::<u32>(v);
+    transition direct == 7u32 && passed == 7u32 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(named_implementation);
+
+    // Negative twin 1: supplied operation record competing with a named implementation.
+    let competing_record = r#"
+trait Player { machine play() -> u32 reaches none crashes none; }
+trait Other { machine play() -> u32 reaches none crashes none; }
+u32 satisfies Player { machine play() -> u32 reaches none crashes none { 7u32 } }
+machine preview<const u32: Other>() -> u32 { u32::play() }
+machine main() {}
+"#;
+    let (output, report) = program::invoke(competing_record, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("ambiguous static call owner `u32`"),
+        "{report}"
+    );
+
+    // Negative twin 2: two named implementations sharing a builtin spelling.
+    let competing_impls = r#"
+trait Player { machine play() -> u32 reaches none crashes none; }
+trait Other { machine play() -> u32 reaches none crashes none; }
+u32 satisfies Player { machine play() -> u32 reaches none crashes none { 7u32 } }
+u32 satisfies Other { machine play() -> u32 reaches none crashes none { 8u32 } }
+machine main() { let x: u32 = u32::play(); }
+"#;
+    let (output, report) = program::invoke(competing_impls, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("ambiguous static call owner `u32`"),
+        "{report}"
+    );
+
+    // Negative twin 3: package opening type binder using a builtin spelling.
+    let builtin_opening = r#"
+data Box<some T> { item: @T; }
+machine take(b: @Box<some u32>) {}
+machine main() {}
+"#;
+    let (output, report) = program::invoke(builtin_opening, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("package opening type binder `u32` is spelled like the builtin type `u32`"),
+        "{report}"
+    );
 }
