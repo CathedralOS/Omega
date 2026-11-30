@@ -1,0 +1,363 @@
+use super::{O, kernel};
+use optimization_unit::{OptimizationEdge, OptimizationNode, PsiOptimizationFunction};
+use semantic_vocabulary::{BlockId, IntegerValue, ScalarTerm as T, ScalarType, ValueId};
+use std::collections::BTreeMap;
+
+mod case_conditions;
+struct ScalarDefinition<'function> {
+    node: &'function OptimizationNode,
+    position: (BlockId, usize),
+}
+
+struct IncomingEdge<'function> {
+    source: (BlockId, usize),
+    edge: &'function OptimizationEdge,
+}
+
+fn storage_home(
+    function: &PsiOptimizationFunction,
+    place: semantic_vocabulary::PlaceId,
+    at: terminal_semantics::storage::native_borrows::Position,
+) -> terminal_semantics::storage::native_borrows::StorageHome<'_> {
+    use terminal_semantics::storage::native_borrows::StorageHome;
+    if let Some((ordinal, parameter)) = function
+        .structural_parameters
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.place == place)
+    {
+        return StorageHome::Formal(ordinal, parameter.access, parameter.structural_type);
+    }
+    if let Some(previous) = at.1.checked_sub(1)
+        && let Some(node) = function
+            .block(at.0)
+            .and_then(|b| b.nodes.get(previous as usize))
+        && let O::EstablishReference {
+            result,
+            source,
+            storage: None,
+            ..
+        } = &node.operation
+        && result.place == place
+    {
+        return StorageHome::FreshReference(source, (at.0, previous));
+    }
+    function
+        .block_nodes()
+        .find_map(|node| match &node.operation {
+            O::EstablishPrimitiveLocal { result, .. }
+            | O::EstablishStructuralLocal { result, .. }
+            | O::EstablishZeroedStructural { result, .. }
+            | O::EstablishRecord { result, .. }
+            | O::EstablishCase { result, .. }
+            | O::EstablishScalarArray { result, .. }
+            | O::EstablishStructuralArray { result, .. }
+            | O::CallStructural {
+                result: abstract_operations::AbstractStructuralCallResult::Structural { result, .. },
+                ..
+            }
+                if result.place == place =>
+            {
+                Some(StorageHome::Local(result.structural_type))
+            }
+            _ => None,
+        })
+        .unwrap_or(StorageHome::Other)
+}
+
+pub(crate) struct ScalarExpressions<'function> {
+    entry: BlockId,
+    formals: Vec<ValueId>,
+    types: BTreeMap<ValueId, ScalarType>,
+    constants: std::cell::RefCell<terminal_semantics::ScalarConstants>,
+    definitions: BTreeMap<ValueId, ScalarDefinition<'function>>,
+    booleans: BTreeMap<ValueId, bool>,
+    integers: BTreeMap<ValueId, (ScalarType, IntegerValue)>,
+    owners: BTreeMap<ValueId, BlockId>,
+    incoming: BTreeMap<BlockId, Vec<IncomingEdge<'function>>>,
+    blocks: BTreeMap<BlockId, &'function optimization_unit::OptimizationBlock>,
+}
+
+impl<'function> ScalarExpressions<'function> {
+    pub(crate) fn new(function: &'function PsiOptimizationFunction) -> Self {
+        let types: BTreeMap<_, _> = function
+            .parameters
+            .iter()
+            .chain(function.blocks.iter().flat_map(|block| &block.parameters))
+            .chain(function.block_nodes().flat_map(|node| &node.definitions))
+            .map(|value| (value.value, value.scalar_type))
+            .collect();
+        let constants = terminal_semantics::ScalarConstants::for_values(types.keys().copied());
+        let mut formals: Vec<_> = function
+            .parameters
+            .iter()
+            .map(|formal| formal.value)
+            .collect();
+        formals.sort_unstable();
+        let mut reader = Self {
+            entry: function.entry,
+            formals,
+            types,
+            constants: std::cell::RefCell::new(constants),
+            definitions: BTreeMap::new(),
+            booleans: BTreeMap::new(),
+            integers: BTreeMap::new(),
+            owners: BTreeMap::new(),
+            incoming: BTreeMap::new(),
+            blocks: function
+                .blocks
+                .iter()
+                .map(|block| (block.id, block))
+                .collect(),
+        };
+        for block in &function.blocks {
+            for parameter in &block.parameters {
+                reader.owners.entry(parameter.value).or_insert(block.id);
+            }
+            for (index, node) in block.nodes.iter().enumerate() {
+                for definition in &node.definitions {
+                    reader
+                        .definitions
+                        .entry(definition.value)
+                        .or_insert(ScalarDefinition {
+                            node,
+                            position: (block.id, index),
+                        });
+                }
+                match node.operation {
+                    O::BooleanConstant { result, value, .. } => {
+                        reader.booleans.entry(result).or_insert(value);
+                    }
+                    O::IntegerConstant {
+                        result,
+                        scalar_type,
+                        value,
+                        ..
+                    } => {
+                        reader
+                            .integers
+                            .entry(result)
+                            .or_insert((scalar_type, value));
+                    }
+                    _ => {}
+                }
+                for edge in &node.successors {
+                    reader
+                        .incoming
+                        .entry(edge.target)
+                        .or_default()
+                        .push(IncomingEdge {
+                            source: (block.id, index),
+                            edge,
+                        });
+                }
+            }
+        }
+        reader
+    }
+
+    pub(super) fn is_formal(&self, value: ValueId) -> bool {
+        self.formals.binary_search(&value).is_ok()
+    }
+
+    pub(super) fn native_address(
+        &self,
+        functions: &[&PsiOptimizationFunction],
+        shapes: &[terminal_psi::StructuralTypeDeclaration],
+        value: ValueId,
+    ) -> terminal_semantics::storage::native_borrows::NativeAddressOrigin<
+        terminal_psi::StructuralArgument,
+    > {
+        use terminal_semantics::storage::native_borrows::{
+            AddressReturnBody, ReturnedStorage, trace_address,
+        };
+        trace_address(
+            value,
+            |v| self.address_definition(v),
+            |id| {
+                let mut matching = functions
+                    .iter()
+                    .copied()
+                    .filter(|function| function.machine == id);
+                let callee = matching.next()?;
+                if matching.next().is_some() {
+                    return None;
+                }
+                let results = callee
+                    .block_nodes()
+                    .filter_map(|node| match &node.operation {
+                        O::Return { value, .. } => Some(*value),
+                        _ => None,
+                    })
+                    .collect();
+                let expressions = ScalarExpressions::new(callee);
+                Some(AddressReturnBody::new(
+                    callee.parameters.iter().map(|p| p.value).collect(),
+                    results,
+                    |v| expressions.address_definition(v),
+                    |source, at| {
+                        ReturnedStorage::classify(shapes, source, at, |place, cut| {
+                            storage_home(callee, place, cut)
+                        })
+                    },
+                ))
+            },
+        )
+    }
+
+    fn address_definition(
+        &self,
+        value: ValueId,
+    ) -> terminal_semantics::storage::native_borrows::AddressDefinition<
+        terminal_psi::StructuralArgument,
+    > {
+        use terminal_semantics::storage::native_borrows::{AddressCall, AddressDefinition};
+        if let Some(definition) = self.definitions.get(&value) {
+            if let Some(call) = definition.node.operation.module_invocation() {
+                let (block, index) = definition.position;
+                let Ok(index) = u32::try_from(index) else {
+                    return AddressDefinition::Opaque;
+                };
+                return AddressDefinition::Call(AddressCall {
+                    callee: call.callee,
+                    scalars: call.arguments.to_vec(),
+                    storage: call.structural_arguments.to_vec(),
+                    at: (block, index),
+                });
+            }
+            return match &definition.node.operation {
+                O::ObserveStorageLocation {
+                    query: terminal_psi::StorageLocationQuery::Address,
+                    source,
+                    path,
+                    ..
+                } => {
+                    let (block, index) = definition.position;
+                    let Ok(index) = u32::try_from(index) else {
+                        return AddressDefinition::Opaque;
+                    };
+                    AddressDefinition::Storage(
+                        terminal_psi::StructuralArgument {
+                            place: *source,
+                            path: path.clone(),
+                            access: terminal_psi::StructuralAccess::SharedBorrow,
+                        },
+                        (block, index),
+                    )
+                }
+                O::ScalarRepresentationView { operand, .. }
+                | O::IntegerWiden { operand, .. }
+                | O::IntegerExactCast { operand, .. } => AddressDefinition::Forward(*operand),
+                O::IntegerArithmetic {
+                    arithmetic,
+                    left,
+                    right,
+                    ..
+                } if matches!(
+                    arithmetic.operator(),
+                    abstract_operations::IntegerArithmeticOperator::Add
+                        | abstract_operations::IntegerArithmeticOperator::Subtract
+                ) =>
+                {
+                    AddressDefinition::Adjust(*left, *right)
+                }
+                _ => AddressDefinition::Opaque,
+            };
+        }
+        if self.is_formal(value) {
+            return AddressDefinition::Parameter;
+        }
+        let Some(owner) = self.owners.get(&value) else {
+            return AddressDefinition::Opaque;
+        };
+        AddressDefinition::Incoming(
+            self.incoming
+                .get(owner)
+                .into_iter()
+                .flatten()
+                .map(|incoming| incoming.edge.binding(value).map(|binding| binding.argument))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn literal(&self, value: ValueId) -> Option<T> {
+        if let Some(&literal) = self.booleans.get(&value) {
+            return Some(T::Boolean(literal));
+        }
+        let (scalar_type, literal) = self.constants.borrow_mut().value(value, |value| {
+            if let Some(&(scalar_type, literal)) = self.integers.get(&value) {
+                return Some(terminal_semantics::ScalarConstantOrigin::Literal(
+                    scalar_type,
+                    literal,
+                ));
+            }
+            let owner = *self.owners.get(&value)?;
+            if owner == self.entry {
+                return None;
+            }
+            let incoming = self
+                .incoming
+                .get(&owner)
+                .into_iter()
+                .flatten()
+                .map(|incoming| incoming.edge.binding(value).map(|binding| binding.argument))
+                .collect::<Option<Vec<_>>>()?;
+            Some(terminal_semantics::ScalarConstantOrigin::Incoming(incoming))
+        })?;
+        let ScalarType::Integer(integer) = scalar_type else {
+            return None;
+        };
+        Some(T::Integer {
+            scalar_type: integer,
+            value: literal,
+        })
+    }
+
+    pub(super) fn expression(&self, value: ValueId) -> Option<T> {
+        let types = &self.types;
+        kernel::scalar_payload_expression(value, &|value| {
+            let scalar_type = *types.get(&value)?;
+            if let Some(literal) = self.literal(value) {
+                return Some((scalar_type, Some(literal)));
+            }
+            let term = |value| Some(Box::new(T::value(value, *types.get(&value)?)));
+            let integer = |value| types.get(&value)?.as_integer();
+            let denotation = self.definitions.get(&value).and_then(|definition| {
+                let node = definition.node;
+                Some(match &node.operation {
+                    O::IntegerArithmetic {
+                        arithmetic,
+                        scalar_type,
+                        left,
+                        right,
+                        ..
+                    } => arithmetic.scalar_term(*scalar_type, *term(*left)?, *term(*right)?),
+                    O::BooleanNot { operand, .. } => T::BooleanNot {
+                        operand: term(*operand)?,
+                    },
+                    O::BooleanEqual { left, right, .. } => T::BooleanEqual {
+                        left: term(*left)?,
+                        right: term(*right)?,
+                    },
+                    O::IntegerEqual { left, right, .. } => T::IntegerEqual {
+                        scalar_type: integer(*left)?,
+                        left: term(*left)?,
+                        right: term(*right)?,
+                    },
+                    O::IntegerLessThan { left, right, .. } => T::IntegerLessThan {
+                        scalar_type: integer(*left)?,
+                        left: term(*left)?,
+                        right: term(*right)?,
+                    },
+                    O::IntegerLessOrEqual { left, right, .. } => T::IntegerLessOrEqual {
+                        scalar_type: integer(*left)?,
+                        left: term(*left)?,
+                        right: term(*right)?,
+                    },
+                    _ => return None,
+                })
+            });
+            Some((scalar_type, denotation))
+        })
+    }
+}
