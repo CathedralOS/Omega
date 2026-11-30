@@ -33,17 +33,38 @@ impl Replay<'_> {
             }
         }
         let mut pending = vec![machine.id];
-        let mut visited = BTreeSet::new();
-        let mut invalidates_contents = false;
+        let mut visited = std::collections::HashSet::new();
         while let Some(identity) = pending.pop() {
             if !visited.insert(identity) {
                 continue;
             }
+            if identity != machine.id {
+                let known = self
+                    .precomputed
+                    .and_then(|table| table.get(identity.get() as usize))
+                    .and_then(|slot| slot.get())
+                    .and_then(|entry| entry.as_deref())
+                    .or_else(|| {
+                        self.summaries
+                            .get(&identity)
+                            .and_then(|entry| entry.as_deref())
+                    });
+                if let Some(summary) = known {
+                    if summary.invalidates_contents {
+                        return None;
+                    }
+                    continue;
+                }
+            }
             let body = self.machine(identity)?;
+            if !body.unresolved_contents_writes.is_empty() {
+                return None;
+            }
             super::case_flow::validate_graph(self, body)?;
-            invalidates_contents |= !body.unresolved_contents_writes.is_empty();
             for (_, call) in body.known_invocations() {
-                invalidates_contents |= call.argument_contents.iter().any(Option::is_none);
+                if call.argument_contents.iter().any(Option::is_none) {
+                    return None;
+                }
                 match &call.target {
                     DescriptorInvocationTarget::Machine(callee) => pending.push(*callee),
                     DescriptorInvocationTarget::PrepareWorker { .. } => {}
@@ -51,7 +72,9 @@ impl Replay<'_> {
                         invalidates_contents: effect,
                         ..
                     } => {
-                        invalidates_contents |= effect;
+                        if *effect {
+                            return None;
+                        }
                     }
                     DescriptorInvocationTarget::Public {
                         effects_machine,
@@ -59,18 +82,14 @@ impl Replay<'_> {
                         invalidates_contents: effect,
                         ..
                     } => {
-                        invalidates_contents |= effect;
+                        if *effect {
+                            return None;
+                        }
                         pending.extend(effects_machine);
                         pending.extend(realizations);
                     }
                 }
             }
-        }
-        // A write on a path that exits the process cannot affect a caller
-        // after a normal return. Let ordinary flow analysis decide which
-        // possible writes reach a return.
-        if invalidates_contents {
-            return None;
         }
         Some(Summary {
             result: ResultObservations::Observed {
