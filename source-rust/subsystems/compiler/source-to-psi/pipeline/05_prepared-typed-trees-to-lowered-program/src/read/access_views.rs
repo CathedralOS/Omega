@@ -55,7 +55,18 @@ pub(crate) struct ReadAccessView {
     pub schema_identity: String,
     pub view_identity: String,
     pub placement: ValidatedPlacement,
+    pub image_fields: Vec<StructuralFieldId>,
     pub fields: Vec<ReadAccessViewField>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ReadAccessLifecycle {
+    pub boundary: BoundaryMachineId,
+    pub operation: terminal_psi::TerminalAccessLifecycleOperation,
+    pub view_index: usize,
+    pub extent_carrier: StructuralTypeId,
+    pub profile_carrier: StructuralTypeId,
+    pub role_identity: crate::source_state::type_identity::NormalizedTypeIdentity,
 }
 
 #[derive(Debug, Clone)]
@@ -647,6 +658,30 @@ impl Program<'_> {
             },
         );
 
+        let mut image_fields = Vec::with_capacity(placement.access().plan().entries().len());
+        for entry in placement.access().plan().entries() {
+            let entry_name = entry.field();
+            let member_id = placement
+                .layout()
+                .entries
+                .iter()
+                .find(|layout_entry| layout_entry.field == entry_name)
+                .and_then(|layout_entry| layout_entry.member_identity);
+            let canonical_member = member_id.map(|number| format!("#{number}"));
+            let (field_id, _, _, _) = schema_fields_info
+                .iter()
+                .find(|(_, ident, _, _)| {
+                    ident == entry_name
+                        || canonical_member
+                            .as_ref()
+                            .is_some_and(|member| ident == member)
+                })
+                .ok_or_else(|| {
+                    unavailable("placed access view layout slot is absent from semantic record")
+                })?;
+            image_fields.push(*field_id);
+        }
+
         self.access_views.push(ReadAccessView {
             carrier,
             schema: schema_record,
@@ -657,6 +692,7 @@ impl Program<'_> {
             schema_identity,
             view_identity,
             placement,
+            image_fields,
             fields: read_fields,
         });
 
@@ -1479,6 +1515,431 @@ impl Program<'_> {
             }
             inputs.sort_unstable_by_key(|row| (row.machine, row.runtime_position));
             module.access.access_view_inputs = inputs;
+            Ok(())
+        })();
+        module.identities = identities.build();
+        result
+    }
+
+    /// Record a specialized resident `PlacementLifecycle` boundary (`view_from_profile`,
+    /// `view_mut_from_profile`, `initialize_from_profile`, `extract_resident`) together
+    /// with its validated `AccessView` placement, extent/profile carriers, and profile `Role`.
+    pub(in crate::read) fn record_access_lifecycle(
+        &mut self,
+        context: MachineId,
+        boundary: BoundaryMachineId,
+        target: SymbolHandle,
+        signature: &Signature,
+    ) -> Checked<()> {
+        use crate::source_state::static_applications::StaticMachineBindingValue;
+        use language_core::sealed_intrinsics::{
+            PlacementContent, PlacementOperation, SealedIntrinsic,
+        };
+        use terminal_psi::TerminalAccessLifecycleOperation;
+
+        if self
+            .access_lifecycles
+            .iter()
+            .any(|row| row.boundary == boundary)
+        {
+            return Ok(());
+        }
+        let unavailable = |reason| refuse_at(context, Unserved::Call(reason));
+        let Some(SealedIntrinsic::PlacementLifecycle {
+            operation: placement_op,
+            content: PlacementContent::Resident,
+        }) = self.typed.sealed_callable(target)
+        else {
+            return Err(unavailable("access lifecycle lost its sealed declaration"));
+        };
+        let operation = match placement_op {
+            PlacementOperation::View => TerminalAccessLifecycleOperation::View,
+            PlacementOperation::Initialize => TerminalAccessLifecycleOperation::Initialize,
+            PlacementOperation::MoveOut => TerminalAccessLifecycleOperation::MoveOut,
+            PlacementOperation::Relocate => TerminalAccessLifecycleOperation::Relocate,
+        };
+        let instantiation = self
+            .typed
+            .machine_instantiation(target)
+            .map_err(unavailable)?
+            .ok_or_else(|| unavailable("access lifecycle lost its specialization receipt"))?;
+        let template_symbol = instantiation.template();
+        let template_machine = self
+            .typed
+            .machine(template_symbol)
+            .ok_or_else(|| unavailable("access lifecycle lost its template declaration"))?;
+        let type_params = self.typed.machine_type_parameters(template_machine);
+        let bindings = self
+            .typed
+            .expression_table
+            .static_machine_application_bindings(instantiation.binding_application());
+        let bound_type =
+            |param: SymbolHandle| -> Option<crate::source_state::types::TypeReferenceHandle> {
+                bindings.iter().find_map(|binding| match binding.value {
+                    StaticMachineBindingValue::Type(reference) if binding.parameter == param => {
+                        Some(reference)
+                    }
+                    _ => None,
+                })
+            };
+        let source = SourceOrigin::of(
+            self.typed
+                .symbols
+                .symbol_source_span(target)
+                .unwrap_or_default(),
+        );
+
+        let (view_index, role_ref) = match operation {
+            TerminalAccessLifecycleOperation::View => {
+                let Some([view_param, role_param]) = type_params.as_array() else {
+                    return Err(unavailable(
+                        "borrowed access lifecycle lost its View and Role binders",
+                    ));
+                };
+                let (Some(view_ref), Some(role_ref)) =
+                    (bound_type(view_param.symbol), bound_type(role_param.symbol))
+                else {
+                    return Err(unavailable(
+                        "borrowed access lifecycle needs concrete View and Role arguments",
+                    ));
+                };
+                let view_value = self.value_type(context, view_ref)?;
+                let ValueType::Record(view_carrier, _, _) = view_value else {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        "borrowed placement View argument must name a placed access view",
+                    ));
+                };
+                let view_index = self
+                    .access_views
+                    .iter()
+                    .position(|view| view.carrier == view_carrier)
+                    .ok_or_else(|| {
+                        crate::reject(
+                            context,
+                            source,
+                            "borrowed placement View argument must name a LayoutStorage type qualified by an observation-backed access policy",
+                        )
+                    })?;
+                (view_index, role_ref)
+            }
+            TerminalAccessLifecycleOperation::Initialize
+            | TerminalAccessLifecycleOperation::MoveOut => {
+                let Some([placement_param, schema_param, storage_param, role_param]) =
+                    type_params.as_array()
+                else {
+                    return Err(unavailable(
+                        "resident access lifecycle lost its P, T, Storage, and Role binders",
+                    ));
+                };
+                let (Some(p_ref), Some(t_ref), Some(storage_ref), Some(role_ref)) = (
+                    bound_type(placement_param.symbol),
+                    bound_type(schema_param.symbol),
+                    bound_type(storage_param.symbol),
+                    bound_type(role_param.symbol),
+                ) else {
+                    return Err(unavailable(
+                        "resident access lifecycle needs concrete P, T, Storage, and Role arguments",
+                    ));
+                };
+                let Some(layout_args) = self.typed.layout_storage_arguments(storage_ref) else {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        format!(
+                            "resident placement requires LayoutStorage<T, Layout> for its storage argument, but `{}` is an ordinary value type",
+                            self.typed.display_type_reference(storage_ref)
+                        ),
+                    ));
+                };
+                if self
+                    .typed
+                    .normalized_type_identity(layout_args.semantic_type)
+                    != self.typed.normalized_type_identity(t_ref)
+                {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        format!(
+                            "resident placement storage represents `{}`, but the operation requires `{}`",
+                            self.typed.display_type_reference(layout_args.semantic_type),
+                            self.typed.display_type_reference(t_ref)
+                        ),
+                    ));
+                }
+                let p_value = self.value_type(context, p_ref)?;
+                let t_value = self.value_type(context, t_ref)?;
+                if p_value
+                    .qualified(Qualification::NONE)
+                    .map(ValueType::erased)
+                    != t_value
+                        .qualified(Qualification::NONE)
+                        .map(ValueType::erased)
+                {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        "resident placement index P must qualify the semantic type T",
+                    ));
+                }
+                let storage_value = self.value_type(context, storage_ref)?;
+                let view_value = self
+                    .try_placed_access_view(
+                        context,
+                        storage_value,
+                        p_value.qualification(),
+                        Regions::NONE,
+                    )?
+                    .ok_or_else(|| {
+                        crate::reject(
+                            context,
+                            source,
+                            "resident placement index P must carry an evaluated observation-backed access policy",
+                        )
+                    })?;
+                let ValueType::Record(view_carrier, _, _) = view_value else {
+                    return Err(unavailable(
+                        "resident placement view did not form a record carrier",
+                    ));
+                };
+                let view_index = self
+                    .access_views
+                    .iter()
+                    .position(|view| view.carrier == view_carrier)
+                    .ok_or_else(|| unavailable("resident placement lost its access view"))?;
+                (view_index, role_ref)
+            }
+            TerminalAccessLifecycleOperation::Relocate => {
+                return Err(unavailable(
+                    "run relocation lifecycle is outside resident placement",
+                ));
+            }
+        };
+
+        let profile_param_index = match operation {
+            TerminalAccessLifecycleOperation::Initialize => 2,
+            TerminalAccessLifecycleOperation::MoveOut | TerminalAccessLifecycleOperation::View => 1,
+            TerminalAccessLifecycleOperation::Relocate => 2,
+        };
+        let Some(ValueType::Record(extent_carrier, _, _)) = signature.parameters.first().copied()
+        else {
+            return Err(unavailable("access lifecycle lost its Extent carrier"));
+        };
+        let Some(ValueType::Record(profile_carrier, _, _)) =
+            signature.parameters.get(profile_param_index).copied()
+        else {
+            return Err(unavailable(
+                "access lifecycle lost its ResourceProfile carrier",
+            ));
+        };
+        let role_identity = self.typed.normalized_type_identity(role_ref);
+        self.access_lifecycles.push(ReadAccessLifecycle {
+            boundary,
+            operation,
+            view_index,
+            extent_carrier,
+            profile_carrier,
+            role_identity,
+        });
+        Ok(())
+    }
+
+    /// Publish `TerminalAccessLifecyclePlan` entries onto `module.access.access_lifecycle_plans`
+    /// after boundaries, domains, and access view plans have been published.
+    pub(crate) fn publish_access_lifecycles(
+        &self,
+        machine: MachineId,
+        module: &mut TerminalModule,
+    ) -> Checked<()> {
+        use terminal_psi::{
+            BoundaryMachineResult, StructuralPathQualification, StructuralPathSegment,
+            TerminalAccessLifecycleExecution, TerminalAccessLifecycleOperation,
+            TerminalAccessLifecyclePlan, TerminalAccessOwner, TerminalAccessProfileRequirement,
+            TerminalAccessStorage,
+        };
+
+        if self.access_lifecycles.is_empty() {
+            return Ok(());
+        }
+        let malformed = |detail: &'static str| {
+            refuse(machine, Construct::Machine, Unserved::Declaration(detail))
+        };
+        let mut identities = std::mem::take(&mut module.identities).into_builder();
+        let result = (|| -> Checked<()> {
+            let mut plans = Vec::with_capacity(self.access_lifecycles.len());
+            for lifecycle in &self.access_lifecycles {
+                let view = &self.access_views[lifecycle.view_index];
+                let boundary_decl = module
+                    .boundary_machine(lifecycle.boundary)
+                    .ok_or_else(|| malformed("access lifecycle boundary was not published"))?;
+                let storage_param = boundary_decl
+                    .structural_parameters
+                    .first()
+                    .ok_or_else(|| malformed("access lifecycle lost its extent parameter"))?;
+                let (granted, vacant, resident) = match lifecycle.operation {
+                    TerminalAccessLifecycleOperation::View => {
+                        let [granted] = storage_param.qualifications.as_slice() else {
+                            return Err(malformed(
+                                "borrowed placement extent must carry exactly Extent::Granted",
+                            ));
+                        };
+                        (*granted, None, None)
+                    }
+                    TerminalAccessLifecycleOperation::Initialize
+                    | TerminalAccessLifecycleOperation::MoveOut => {
+                        let BoundaryMachineResult::Structural(result_decl) = &boundary_decl.result
+                        else {
+                            return Err(malformed(
+                                "resident lifecycle must return an owned structural outcome",
+                            ));
+                        };
+                        let result_type = module
+                            .structural_type(result_decl.structural_type)
+                            .ok_or_else(|| {
+                                malformed("resident lifecycle outcome type is absent")
+                            })?;
+                        let StructuralTypeShape::Sum { cases } = &result_type.shape else {
+                            return Err(malformed("resident lifecycle outcome is not a sum"));
+                        };
+                        let ready_case = cases
+                            .first()
+                            .ok_or_else(|| malformed("resident lifecycle outcome has no case"))?;
+                        let ready_field = ready_case.fields.first().ok_or_else(|| {
+                            malformed("resident lifecycle outcome case has no extent field")
+                        })?;
+                        let (ready_domains, _) = StructuralPathQualification::select(
+                            &result_decl.qualifications,
+                            &result_decl.projected_qualifications,
+                            &[
+                                StructuralPathSegment::Case(ready_case.id),
+                                StructuralPathSegment::Field(ready_field.identity),
+                            ],
+                        );
+                        let shared: Vec<_> = storage_param
+                            .qualifications
+                            .iter()
+                            .copied()
+                            .filter(|domain| ready_domains.contains(domain))
+                            .collect();
+                        let [granted] = shared.as_slice() else {
+                            return Err(malformed(
+                                "resident lifecycle extent lost its unique shared Granted domain",
+                            ));
+                        };
+                        let input_other: Vec<_> = storage_param
+                            .qualifications
+                            .iter()
+                            .copied()
+                            .filter(|domain| *domain != *granted)
+                            .collect();
+                        let output_other: Vec<_> = ready_domains
+                            .iter()
+                            .copied()
+                            .filter(|domain| *domain != *granted)
+                            .collect();
+                        let ([input_other], [output_other]) =
+                            (input_other.as_slice(), output_other.as_slice())
+                        else {
+                            return Err(malformed(
+                                "resident lifecycle extent must transition between Vacant and Resident",
+                            ));
+                        };
+                        if lifecycle.operation == TerminalAccessLifecycleOperation::Initialize {
+                            (*granted, Some(*input_other), Some(*output_other))
+                        } else {
+                            (*granted, Some(*output_other), Some(*input_other))
+                        }
+                    }
+                    TerminalAccessLifecycleOperation::Relocate => {
+                        return Err(malformed(
+                            "run relocation is not supported in resident lifecycles",
+                        ));
+                    }
+                };
+                let (base, length) =
+                    self.extent_geometry_fields(machine, lifecycle.extent_carrier)?;
+                // Locate the exact `ResourceProfileSupply::<Role>::profile` boundary for this Role.
+                let mut supply_matches =
+                    self.boundaries.rows.iter().filter_map(|(supply_id, row)| {
+                        if row.kind != BoundaryRequirementKind::Trait {
+                            return None;
+                        }
+                        let closed = self.typed.closed_requirement_application(row.source)?;
+                        let (trait_def, method_sig) =
+                            self.typed.trait_machine_signature(closed.template)?;
+                        if trait_def.name.as_str() != "ResourceProfileSupply"
+                            || method_sig.name.as_str() != "profile"
+                        {
+                            return None;
+                        }
+                        let is_core_layout = self
+                            .typed
+                            .symbols
+                            .symbol_source_span(trait_def.symbol)
+                            .and_then(|span| self.typed.symbols.bundled_core_file(span))
+                            == Some(language_core::bundled_files::BundledFile::CoreLayout);
+                        if !is_core_layout {
+                            return None;
+                        }
+                        let [role_arg] = closed.trait_arguments else {
+                            return None;
+                        };
+                        (self.typed.normalized_type_identity(*role_arg) == lifecycle.role_identity)
+                            .then_some(supply_id)
+                    });
+                let supply_id = match (supply_matches.next(), supply_matches.next()) {
+                    (Some(id), None) => id,
+                    (None, _) => {
+                        return Err(malformed(
+                            "access lifecycle has no published ResourceProfileSupply::<Role>::profile boundary",
+                        ));
+                    }
+                    (Some(_), Some(_)) => {
+                        return Err(malformed(
+                            "access lifecycle matched multiple ResourceProfileSupply::<Role>::profile boundaries",
+                        ));
+                    }
+                };
+                let supply_decl = module
+                    .boundary_machine(supply_id)
+                    .ok_or_else(|| malformed("profile supply boundary was not published"))?;
+                let profile_requirement = TerminalAccessProfileRequirement {
+                    boundary: supply_id,
+                    owner: supply_decl.owner.clone(),
+                    callable: supply_decl.identity,
+                };
+                let policy_identity = identities.intern(&view.policy_identity);
+                let policy_plan_machine_identity =
+                    identities.intern(&view.policy_plan_machine_identity);
+                let schema_identity = identities.intern(&view.schema_identity);
+                plans.push(TerminalAccessLifecyclePlan {
+                    boundary: lifecycle.boundary,
+                    target: None,
+                    operation: lifecycle.operation,
+                    execution: TerminalAccessLifecycleExecution::CompilerPrimitive {
+                        profile_type: Some(lifecycle.profile_carrier),
+                        profile_requirements: vec![profile_requirement],
+                    },
+                    storage: TerminalAccessStorage {
+                        carrier: lifecycle.extent_carrier,
+                        owner: TerminalAccessOwner::Extent,
+                        base,
+                        length,
+                        granted,
+                        vacant,
+                        resident,
+                    },
+                    schema: view.schema,
+                    image_fields: view.image_fields.clone(),
+                    policy_identity,
+                    policy_plan_machine_identity,
+                    schema_identity,
+                    placement: view.placement.clone(),
+                });
+            }
+            plans.sort_unstable_by_key(|plan| plan.boundary);
+            module.access.access_lifecycle_plans = plans;
             Ok(())
         })();
         module.identities = identities.build();

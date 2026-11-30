@@ -303,7 +303,7 @@ impl FlowAdapter<'_> {
                         result.place,
                         result.structural_type,
                     )?;
-                    let lifetime_dependencies = if inventory.unknown_contents.is_empty() {
+                    let all_lifetime_dependencies = if inventory.unknown_contents.is_empty() {
                         Vec::new()
                     } else {
                         replay::retained_input_debts(
@@ -311,6 +311,28 @@ impl FlowAdapter<'_> {
                             &public.contract().structural_parameters,
                         )?
                     };
+                    let is_caller_local_stack_borrow =
+                        |position: usize| {
+                            let Some(actual) = structural_arguments.get(position) else {
+                                return false;
+                            };
+                            let is_borrowed_formal =
+                                self.machine.structural_parameters.iter().any(|parameter| {
+                                    parameter.place == actual.place
+                                        && parameter.access != StructuralAccess::Owned
+                                });
+                            !is_borrowed_formal
+                                && !actual.path.contains(&StructuralPathSegment::Referent)
+                                && self.graph.place_types.get(&actual.place).is_some_and(
+                                    |root_ty| {
+                                        !super::super::external_backing(
+                                            &self.module.types.structural_types,
+                                            *root_ty,
+                                            &actual.path,
+                                        )
+                                    },
+                                )
+                        };
                     for packet in inventory.unknown_contents {
                         let path = packet.location.path;
                         let (last, prefix) = path.split_last()?;
@@ -322,6 +344,32 @@ impl FlowAdapter<'_> {
                             result.structural_type,
                             prefix,
                         )?;
+                        // A rigid TypeParameter of the caller is instantiated before
+                        // this activation begins, so its concrete lifetimes outlive
+                        // the caller's own stack slots. Borrows of caller-local stack
+                        // storage cannot appear in that TypeParameter, whereas
+                        // references carried inside those locals (IncomingSlot /
+                        // IncomingContents) and all BorrowingOpaque debts remain live.
+                        let is_type_parameter = self
+                            .module
+                            .structural_type(structural_type)
+                            .is_some_and(|decl| {
+                                matches!(decl.shape, StructuralTypeShape::TypeParameter)
+                            });
+                        let lifetime_dependencies = if is_type_parameter {
+                            all_lifetime_dependencies
+                                .iter()
+                                .filter(|debt| match &debt.origin {
+                                    DescriptorStoredOrigin::Parameter { position, .. } => {
+                                        !is_caller_local_stack_borrow(*position)
+                                    }
+                                    _ => true,
+                                })
+                                .cloned()
+                                .collect()
+                        } else {
+                            all_lifetime_dependencies.clone()
+                        };
                         let produced = crate::descriptors::replay::ProducedContents {
                             producer: DescriptorInvocationSite {
                                 machine: self.machine.id,
@@ -330,7 +378,7 @@ impl FlowAdapter<'_> {
                             path: path.clone(),
                             structural_type,
                             activation_backing: None,
-                            lifetime_dependencies: lifetime_dependencies.clone(),
+                            lifetime_dependencies,
                         };
                         contents.push(DescriptorResultSlot {
                             path,
@@ -382,6 +430,7 @@ impl FlowAdapter<'_> {
         step: &mut DescriptorFlowStep,
         needs_invocation_summary: &mut bool,
     ) -> Option<()> {
+        let mut is_access_view_formation = false;
         if self.slot_kind == DescriptorSlotKind::AccessOrigins
             && let Some(plan) = self
                 .module
@@ -417,6 +466,8 @@ impl FlowAdapter<'_> {
                     projection: Projection::new(&[]),
                 },
             ));
+            is_access_view_formation = true;
+            *needs_invocation_summary = false;
         }
         let preserves_access_token = self.slot_kind == DescriptorSlotKind::AccessOrigins
             && self.module.access.access_view_plans.iter().any(|plan| {
@@ -463,6 +514,7 @@ impl FlowAdapter<'_> {
             _ => None,
         };
         if preparation.is_none()
+            && !is_access_view_formation
             && !preserves_access_token
             && !boundary_call_preserves_descriptor_storage(self.module, self.machine, operation)
         {

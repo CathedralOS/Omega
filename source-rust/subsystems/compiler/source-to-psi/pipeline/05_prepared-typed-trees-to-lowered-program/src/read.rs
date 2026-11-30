@@ -260,6 +260,12 @@ pub(crate) struct Program<'t> {
     pub(crate) installed_interrupts: Vec<calls::installed_interrupts::SourceInstalledInterrupt>,
     pub(crate) access_views: Vec<access_views::ReadAccessView>,
     pub(crate) access_view_accessors: Vec<access_views::ReadAccessAccessor>,
+    pub(crate) access_lifecycles: Vec<access_views::ReadAccessLifecycle>,
+    /// Active `(boundary_trait, requirement_template)` while reading a provider
+    /// body or conformance witness contract, so result `ensures` whose domain is
+    /// established by this exact boundary requirement are not re-demanded from
+    /// the provider body.
+    pub(in crate::read) boundary_provider_requirement: Option<(SymbolHandle, SymbolHandle)>,
     pub external_providers: crate::declare::external_providers::ExternalProviderNamespace,
     pub static_contracts: crate::callables::static_contracts::StaticContracts,
     pub declaration_metadata: Vec<SymbolHandle>,
@@ -684,6 +690,8 @@ impl<'t> Program<'t> {
             installed_interrupts: Vec::new(),
             access_views: Vec::new(),
             access_view_accessors: Vec::new(),
+            access_lifecycles: Vec::new(),
+            boundary_provider_requirement: None,
             external_providers:
                 crate::declare::external_providers::ExternalProviderNamespace::default(),
             static_contracts: crate::callables::static_contracts::StaticContracts::default(),

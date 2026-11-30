@@ -182,6 +182,29 @@ pub(super) fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId
         let scalar = boundary.scalar_contract_parameters().ok_or_else(|| {
             unavailable(machine.id, "normal membership lost its boundary formals")
         })?;
+        let boundary_established = |row: &RuntimeDomainMembership| {
+            is_result_subject(&binding, row)
+                && matches!(
+                    row,
+                    RuntimeDomainMembership::Structural {
+                        version: ContentPlaceVersion::Current,
+                        domain,
+                        ..
+                    } if module.types.structural_domains.iter().any(|decl| {
+                        decl.id == *domain
+                            && decl.authorizes_boundary_requirement(
+                                boundary.identity,
+                                boundary.declaration.as_ref().map(|c| &c.source.state),
+                            )
+                    })
+                )
+        };
+        let required_ensures: Vec<_> = boundary
+            .membership_ensures
+            .iter()
+            .filter(|row| !boundary_established(row))
+            .cloned()
+            .collect();
         append(
             machine,
             NormalSubjects {
@@ -189,7 +212,7 @@ pub(super) fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId
                 places: &boundary.structural_parameters,
                 result: binding,
             },
-            &boundary.membership_ensures,
+            &required_ensures,
         )?;
     }
     for descriptor in &module.execution.callables.descriptors {

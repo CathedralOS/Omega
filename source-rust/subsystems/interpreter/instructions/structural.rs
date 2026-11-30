@@ -37,8 +37,8 @@ use terminal_psi::{
     StructuralTypeShape, find_structural_case, nonlinear_multiplicity_pair_pattern,
 };
 use terminal_semantics::{
-    ZeroedStructuralLeaf, is_copyable_carrier,
-    observed_field_declaration, record_field_carrier, scalar_array_leaf_shape,
+    ZeroedStructuralLeaf, is_copyable_carrier, observed_field_declaration, record_field_carrier,
+    scalar_array_leaf_shape,
 };
 
 #[path = "byte_record.rs"]
@@ -721,7 +721,8 @@ impl TerminalExecution<'_> {
         for array in storage.arrays {
             let mut home = StructuralRuntimePlace::from(value);
             home.path.extend(array.path);
-            self.array_initialization.establish_zeroed_elements(home, array.array_type)?;
+            self.array_initialization
+                .establish_zeroed_elements(home, array.array_type)?;
         }
         Ok(())
     }
@@ -1654,13 +1655,42 @@ impl TerminalExecution<'_> {
             .stored_type(self.current_machine, operation.id)
             .unwrap_or(field_type);
         let (qualifications, projected_qualifications) = child.memberships();
+        let missing_projected = match &child {
+            ConstructorValue::Access(access_value) => {
+                let types = self.structural_types();
+                let cases = self.array_initialization.cases(&self.structural_cases);
+                let mut missing = false;
+                for row in &projected_required {
+                    let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
+                        &types,
+                        access_value.structural_type,
+                        &row.path,
+                        &|prefix| {
+                            crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
+                                &types,
+                                access_value,
+                                &cases,
+                                prefix,
+                            )
+                        },
+                    )
+                    .map_err(|error| failure("replacement memberships", error))?;
+                    if active && !projected_qualifications.contains(row) {
+                        missing = true;
+                        break;
+                    }
+                }
+                missing
+            }
+            ConstructorValue::PackedScalars { .. } => projected_required
+                .iter()
+                .any(|row| !projected_qualifications.contains(row)),
+        };
         if child.structural_type() != expected_type
             || required
                 .iter()
                 .any(|domain| !qualifications.contains(domain))
-            || projected_required
-                .iter()
-                .any(|row| !projected_qualifications.contains(row))
+            || missing_projected
         {
             return Err(TerminalInterpretError::StructuralStorePreparation {
                 stage: "replacement memberships",

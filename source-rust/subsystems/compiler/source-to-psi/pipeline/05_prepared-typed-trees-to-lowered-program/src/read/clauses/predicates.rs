@@ -262,8 +262,48 @@ impl<'t> Program<'t> {
                     "routed membership must name a declared input or the normal result",
                 ));
             }
+            let established_by_crossing = result_subject
+                && self
+                    .boundary_provider_requirement
+                    .is_some_and(|(owner_trait, req_sym)| {
+                        definition.establishment_routes.iter().any(|route| {
+                            matches!(
+                                route,
+                                source_declarations::DomainEstablishmentRoute::BoundaryRequirement {
+                                    boundary_trait,
+                                    requirement,
+                                } if *boundary_trait == owner_trait && *requirement == req_sym
+                            )
+                        })
+                    });
+            let fact = (!established_by_crossing)
+                .then_some(crate::body::RuntimeMembership { subject, domain });
+            if clauses.is_empty() {
+                return Ok((fact, None));
+            }
+            let proposition = crate::canonical::conjunction(clauses, id)?;
+            let mut text = self.clause_text(scope.slots, membership.value);
+            text.push_text(" in ");
+            let name = typed
+                .domain_path_members(membership.domain)
+                .iter()
+                .map(|member| member.as_str())
+                .collect::<Vec<_>>()
+                .join("::");
+            text.push_text(&name);
+            if !supplied.is_empty() {
+                text.push_text("<");
+                for (position, argument) in supplied.iter().enumerate() {
+                    if position != 0 {
+                        text.push_text(", ");
+                    }
+                    text.push_text(&typed.normalized_type_identity_text(*argument));
+                }
+                text.push_text(">");
+            }
+            return Ok((fact, Some((proposition, text))));
         }
-        let fact = nominal.then_some(crate::body::RuntimeMembership { subject, domain });
+        let fact = None;
         if clauses.is_empty() {
             return Ok((fact, None));
         }

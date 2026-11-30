@@ -345,6 +345,7 @@ pub(super) fn finish_reading_into<'source>(
     }
     qualifications::publish_access_plans(diagnostic, &program, &mut elaboration.module)?;
     program.publish_access_views(diagnostic, &mut elaboration.module)?;
+    program.publish_access_lifecycles(diagnostic, &mut elaboration.module)?;
     elaboration.nominal_types = program.nominal_type_inputs();
     elaboration.nominal_calls = program.publish_nominal_calls(
         &source.calls,

@@ -157,7 +157,8 @@ boundary machine view_from_profile<'storage, View, Role>(
     profile: @|layout|::ResourceProfile
 ) -> |layout|::AccessOutcome<
     @'storage View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure
->;
+>
+reaches none crashes none;
 
 // The exclusive counterpart carries the same interpretation and original
 // profile occurrence. Its reference ceiling, not a second lifecycle or a
@@ -177,7 +178,8 @@ boundary machine view_mut_from_profile<'storage, View, Role>(
     profile: @|layout|::ResourceProfile
 ) -> |layout|::AccessOutcome<
     @'storage mutable View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure
->;
+>
+reaches none crashes none;
 
 // These exact private machines are explicit content-establishment routes.
 // Privacy supplies no profile or backing authority: compiler realization still
@@ -191,12 +193,14 @@ boundary machine initialize_from_profile<P, T, Storage, Role>(
     |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>,
     |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>,
     |layout|::AccessInitializationFailure
->;
+>
+reaches none crashes none;
 
 boundary machine extract_resident<P, T, Storage, Role>(
     storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>,
     profile: @|layout|::ResourceProfile
-) -> |layout|::AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>;
+) -> |layout|::AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
+reaches none crashes none;
 
 // The owned operation captures both inputs before its ordinary selected supply
 // call. Ready retains the original range and the complete value's custody;

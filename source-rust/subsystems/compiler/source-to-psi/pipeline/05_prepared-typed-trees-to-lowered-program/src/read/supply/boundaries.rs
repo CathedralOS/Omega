@@ -283,10 +283,21 @@ impl Program<'_> {
         {
             return Ok(Some((id, source.signature.clone())));
         }
-        if typed.sealed_callable(target).is_some_and(|intrinsic| {
-            intrinsic == language_core::sealed_intrinsics::SealedIntrinsic::LayoutTargetFacts
-                || intrinsic.specializes_bodyless_header()
-        }) {
+        let is_resident_lifecycle = typed.sealed_callable(target).is_some_and(|intrinsic| {
+            matches!(
+                intrinsic,
+                language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
+                    content: language_core::sealed_intrinsics::PlacementContent::Resident,
+                    ..
+                }
+            ) && typed.access_borrow_factory(target).is_none()
+        });
+        if is_resident_lifecycle
+            || typed.sealed_callable(target).is_some_and(|intrinsic| {
+                intrinsic == language_core::sealed_intrinsics::SealedIntrinsic::LayoutTargetFacts
+                    || intrinsic.specializes_bodyless_header()
+            })
+        {
             let (_, declared) = typed
                 .bodyless_machine_signature(target)
                 .map_err(|reason| crate::read::unavailable(context, reason))?
@@ -314,6 +325,9 @@ impl Program<'_> {
                 accessor: None,
             });
             self.admitted_declarations.include(target);
+            if is_resident_lifecycle {
+                self.record_access_lifecycle(context, id, target, &signature)?;
+            }
             return Ok(Some((id, signature)));
         }
         if typed.symbols.sealed_intrinsic(target)

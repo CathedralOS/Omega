@@ -587,13 +587,7 @@ fn bind_profile(
             return Err("placement operation lost its storage access or original profile borrow");
         }
         let query = argument_query(module, graph, caller, profile)?;
-        let original = descriptor_results::unchanged_payload_producer(
-            &module.types.structural_types,
-            graph,
-            caller,
-            position,
-            &query,
-        )?;
+        let original = resolve_unchanged_profile_producer(module, graph, caller, position, &query)?;
         let machine = module
             .machines
             .iter()
@@ -644,7 +638,15 @@ fn bind_profile(
                     .ok_or("lifecycle owner lost its exact backing projection")?,
             );
         }
-        let consumed = argument_storage(module, graph, &mut analysis, caller, position, &backing)?;
+        let (consumed, observed_position) = resolve_unchanged_consumed_storage(
+            module,
+            graph,
+            &mut analysis,
+            caller,
+            position,
+            &backing,
+            &supplied,
+        )?;
         if supplied != consumed {
             return Err("profile call and lifecycle refer to different extent occurrences");
         }
@@ -653,11 +655,220 @@ fn bind_profile(
             graph,
             caller,
             original.producer,
-            position,
+            observed_position,
             &consumed,
         )?;
     }
     Ok(())
+}
+
+/// Trace a consumed extent argument back across owned `MoveStructuralValue` staging
+/// operations to match the storage occurrence observed by the profile call.
+///
+/// Each stepped place must be produced by a unique owned `MoveStructuralValue` and
+/// remain unchanged from that move to the observation site; the caller then verifies
+/// the underlying storage remained unchanged from the profile call to the move.
+fn resolve_unchanged_consumed_storage(
+    module: &TerminalModule,
+    graph: &[DescriptorMachine],
+    analysis: &mut DescriptorAnalysis<'_>,
+    caller: MachineId,
+    position: DescriptorPosition,
+    backing: &StructuralArgument,
+    supplied: &DescriptorPayloadTarget,
+) -> Result<(DescriptorPayloadTarget, DescriptorPosition), &'static str> {
+    let machine = module
+        .machines
+        .iter()
+        .find(|machine| machine.id == caller)
+        .ok_or("profile consumer machine is absent")?;
+    let graph_machine = graph
+        .iter()
+        .find(|machine| machine.id == caller)
+        .ok_or("produced payload machine is absent")?;
+    let mut visited = std::collections::BTreeSet::new();
+    let mut current_position = position;
+    let mut current_backing = backing.clone();
+    loop {
+        let consumed = argument_storage(
+            module,
+            graph,
+            analysis,
+            caller,
+            current_position,
+            &current_backing,
+        )?;
+        if consumed == *supplied {
+            return Ok((consumed, current_position));
+        }
+        let DescriptorPayloadTarget::Storage {
+            location,
+            completed: None,
+        } = &consumed
+        else {
+            return Ok((consumed, current_position));
+        };
+        if location.root != current_backing.place || !visited.insert(current_backing.place) {
+            return Ok((consumed, current_position));
+        }
+        let mut producers = graph_machine
+            .payload_producers
+            .iter()
+            .filter(|(_, root)| **root == current_backing.place);
+        let Some((&move_pos, _)) = producers.next() else {
+            return Ok((consumed, current_position));
+        };
+        if producers.next().is_some() {
+            return Ok((consumed, current_position));
+        }
+        let Some(OperationKind::MoveStructuralValue { source }) = machine
+            .blocks
+            .iter()
+            .find(|block| block.id == move_pos.0)
+            .and_then(|block| block.operations.get(move_pos.1 as usize))
+            .map(|op| &op.kind)
+        else {
+            return Ok((consumed, current_position));
+        };
+        if source.access != StructuralAccess::Owned {
+            return Ok((consumed, current_position));
+        }
+        descriptor_results::require_unchanged_observed_storage(
+            &module.types.structural_types,
+            graph,
+            caller,
+            move_pos,
+            current_position,
+            &consumed,
+        )?;
+        let mut next_backing = source.clone();
+        next_backing
+            .path
+            .extend(current_backing.path.iter().cloned());
+        current_backing = next_backing;
+        current_position = move_pos;
+    }
+}
+
+/// Resolve the original whole-value producer of a borrowed `ResourceProfile`.
+///
+/// A source binding such as `let profile = ResourceProfileSupply::<Role>::profile(...)`
+/// lowers into `EstablishStructuralLocal` followed by a single whole-value
+/// `StoreStructuralField { disposition: Vacant, path: [], field: None, value: Owned(src) }`.
+/// Stepping across such a move preserves exact provenance only when the local slot
+/// has a unique vacant whole-value initialization and remains unchanged from that
+/// store to the observation site.
+fn resolve_unchanged_profile_producer(
+    module: &TerminalModule,
+    graph: &[DescriptorMachine],
+    caller: MachineId,
+    position: DescriptorPosition,
+    query: &descriptor_results::DescriptorContentsQuery,
+) -> Result<descriptor_results::ProducedPayloadVersion, &'static str> {
+    let machine = module
+        .machines
+        .iter()
+        .find(|machine| machine.id == caller)
+        .ok_or("profile consumer machine is absent")?;
+    let graph_machine = graph
+        .iter()
+        .find(|machine| machine.id == caller)
+        .ok_or("produced payload machine is absent")?;
+    let mut analysis =
+        DescriptorAnalysis::with_reference_slots(&module.types.structural_types, graph);
+    let mut visited = std::collections::BTreeSet::new();
+    let mut current_position = position;
+    let mut current_query = query.clone();
+    loop {
+        match descriptor_results::unchanged_payload_producer(
+            &module.types.structural_types,
+            graph,
+            caller,
+            current_position,
+            &current_query,
+        ) {
+            Ok(original) => return Ok(original),
+            Err(error) => {
+                let Some(targets) =
+                    analysis.payload_targets(caller, current_position, &current_query)
+                else {
+                    return Err(error);
+                };
+                let [
+                    DescriptorPayloadTarget::Storage {
+                        location,
+                        completed: None,
+                    },
+                ] = targets.as_slice()
+                else {
+                    return Err(error);
+                };
+                if !location.path.is_empty() || !visited.insert(location.root) {
+                    return Err(error);
+                }
+                let mut producers = graph_machine
+                    .payload_producers
+                    .iter()
+                    .filter(|(_, root)| **root == location.root);
+                let Some((&local_producer, _)) = producers.next() else {
+                    return Err(error);
+                };
+                if producers.next().is_some() {
+                    return Err(error);
+                }
+                let is_structural_local = machine
+                    .blocks
+                    .iter()
+                    .find(|block| block.id == local_producer.0)
+                    .and_then(|block| block.operations.get(local_producer.1 as usize))
+                    .is_some_and(|op| {
+                        matches!(op.kind, OperationKind::EstablishStructuralLocal {})
+                    });
+                if !is_structural_local {
+                    return Err(error);
+                }
+                let mut initializers = machine.blocks.iter().flat_map(|block| {
+                    block
+                        .operations
+                        .iter()
+                        .enumerate()
+                        .filter_map(move |(ordinal, op)| match &op.kind {
+                            OperationKind::StoreStructuralField {
+                                disposition: terminal_psi::StructuralStoreDisposition::Vacant,
+                                destination,
+                                path,
+                                field: None,
+                                value,
+                            } if *destination == location.root
+                                && path.is_empty()
+                                && value.access == StructuralAccess::Owned
+                                && value.path.is_empty() =>
+                            {
+                                let ordinal = u32::try_from(ordinal).ok()?;
+                                Some(((block.id, ordinal), value))
+                            }
+                            _ => None,
+                        })
+                });
+                let Some((store_pos, value)) = initializers.next() else {
+                    return Err(error);
+                };
+                if initializers.next().is_some() {
+                    return Err(error);
+                }
+                descriptor_results::require_unchanged_observed_storage(
+                    &module.types.structural_types,
+                    graph,
+                    caller,
+                    store_pos,
+                    current_position,
+                    &DescriptorPayloadTarget::current(location.clone()),
+                )?;
+                current_position = store_pos;
+                current_query = argument_query(module, graph, caller, value)?;
+            }
+        }
+    }
 }
 
 fn selected_profile_call(

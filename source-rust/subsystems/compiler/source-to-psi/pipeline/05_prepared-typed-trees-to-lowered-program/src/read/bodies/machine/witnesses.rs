@@ -117,31 +117,40 @@ impl<'t> Program<'t> {
         arguments: &[semantic_vocabulary::ScalarTerm],
         expected: Option<&'t StateSignature>,
     ) -> Checked<MachineRow> {
-        let ((signature, names), value_parameters) = if self.rigid && arguments.is_empty() {
-            // The witness receives each unspecialized const as a typed input,
-            // just like the declaration whose contract it checks.
-            let parameters = self.requirement_value_sources(id, declared)?.len();
-            let header =
-                self.applied_requirement_signature(id, declared, RequirementValues::Rigid)?;
-            (header, parameters)
-        } else {
-            (self.requirement_signature(id, declared, arguments)?, 0)
-        };
+        let ((signature, names), value_parameters) =
+            self.with_boundary_provider_requirement(declared.symbol, |program| {
+                if program.rigid && arguments.is_empty() {
+                    // The witness receives each unspecialized const as a typed input,
+                    // just like the declaration whose contract it checks.
+                    let parameters = program.requirement_value_sources(id, declared)?.len();
+                    let header = program.applied_requirement_signature(
+                        id,
+                        declared,
+                        RequirementValues::Rigid,
+                    )?;
+                    Ok((header, parameters))
+                } else {
+                    Ok((program.requirement_signature(id, declared, arguments)?, 0))
+                }
+            })?;
         self.retain_requirement_policy(id, declared, declared.symbol)?;
         self.admitted_declarations.include(declared.symbol);
         // The owning-row query chooses the witness contract. A selected call
         // must agree with it; the call cannot replace the body's requirement
         // or supply a different public contract to make the witness pass.
         if let Some(expected_source) = expected.filter(|expected| *expected != declared) {
-            let (mut expected, _) = self.requirement_signature(
-                id,
-                expected_source,
-                if expected_source.type_parameters.is_empty() {
-                    &[]
-                } else {
-                    arguments
-                },
-            )?;
+            let (mut expected, _) =
+                self.with_boundary_provider_requirement(expected_source.symbol, |program| {
+                    program.requirement_signature(
+                        id,
+                        expected_source,
+                        if expected_source.type_parameters.is_empty() {
+                            &[]
+                        } else {
+                            arguments
+                        },
+                    )
+                })?;
             // The two headers can introduce distinct names for the same
             // lifetime parameters. Substitution must preserve both signatures
             // in either direction before we compare the rest of the contract.
@@ -338,14 +347,21 @@ impl<'t> Program<'t> {
                     .then_some(declared)
             })
             .ok_or_else(|| refused("open service call lost its applied requirement header"))?;
-        self.requirement_form(
+        let view_owner = self
+            .machine_symbol(caller)
+            .ok()
+            .or(self.signature_view_owner);
+        let outer_view = std::mem::replace(&mut self.signature_view_owner, view_owner);
+        let applied = self.requirement_form(
             RequirementHeaderOrigin::AppliedService {
                 requirement: target,
                 receiver,
             },
             header,
             RequirementValues::Rigid,
-        )
+        );
+        self.signature_view_owner = outer_view;
+        applied
     }
 
     /// Read the requirement for the exact literals supplied by a call.

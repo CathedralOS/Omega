@@ -369,18 +369,22 @@ impl<'t> Program<'t> {
             // Only the generic source check calls this rigid header. Closed
             // applications still dispatch through their selected boundary.
             self.applied_requirement(id, requirement, arguments.types, arguments.type_sources)?
-        } else if self
-            .typed
-            .sealed_callable(target)
-            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
-            || matches!(
-                self.typed.core_vocabulary(target),
-                Some(
-                    language_core::core_vocabulary::CoreVocabulary::TaskRegister(_)
-                        | language_core::core_vocabulary::CoreVocabulary::SegmentSelector(_)
-                )
+        } else if self.typed.sealed_callable(target).is_some_and(|intrinsic| {
+            intrinsic.specializes_bodyless_header()
+                || (matches!(
+                    intrinsic,
+                    language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
+                        content: language_core::sealed_intrinsics::PlacementContent::Resident,
+                        ..
+                    }
+                ) && self.typed.access_borrow_factory(target).is_none())
+        }) || matches!(
+            self.typed.core_vocabulary(target),
+            Some(
+                language_core::core_vocabulary::CoreVocabulary::TaskRegister(_)
+                    | language_core::core_vocabulary::CoreVocabulary::SegmentSelector(_)
             )
-        {
+        ) {
             self.visible_to(id, target)?;
             // The generic caller proves the primitive's declared contract at
             // its own type arguments. The closed call names the checked boundary.

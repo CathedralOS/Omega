@@ -304,3 +304,328 @@ fn placed_access_view_refuses_disallowed_operations() {
         );
     }
 }
+
+const RESIDENT_LIFECYCLE_BUILD: &str = r#"use main.omg as app;
+use {omega}/language/core/external_binding.omg as binding;
+use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/layout.omg as layout;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "resident_lifecycle" };
+    Build::accept_boundary::<|app|::MemorySupply>(builder);
+    Build::accept_boundary::<|layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder);
+    Build::accept_boundary::<|app|::TestRoots>(builder);
+    Build::accept_boundary::<|app|::TestVacant>(builder);
+    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, linux_x86_64);
+    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, linux_x86_64);
+    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, linux_x86_64);
+    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, linux_x86_64);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, linux_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.2.5" } });
+    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, linux_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "exit", version: "GLIBC_2.2.5" } });
+    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, linux_arm64);
+    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, linux_arm64);
+    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, linux_arm64);
+    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, linux_arm64);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, linux_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.17" } });
+    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, linux_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "exit", version: "GLIBC_2.17" } });
+    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, macos_arm64);
+    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, macos_arm64);
+    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, macos_arm64);
+    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, macos_arm64);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, macos_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_calloc" } });
+    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, macos_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_exit" } });
+    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, windows_x86_64);
+    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, windows_x86_64);
+    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, windows_x86_64);
+    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, windows_x86_64);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, windows_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "msvcrt.dll", export: "calloc" } });
+    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, windows_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "kernel32.dll", export: "ExitProcess" } });
+    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, windows_arm64);
+    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, windows_arm64);
+    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, windows_arm64);
+    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, windows_arm64);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, windows_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "msvcrt.dll", export: "calloc" } });
+    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, windows_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "kernel32.dll", export: "ExitProcess" } });
+}
+"#;
+
+const RESIDENT_LIFECYCLE_MAIN: &str = r#"use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/content.omg as content;
+use {omega}/language/core/nat.omg as nat;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+data TestMemory {}
+public data Word { prefix: u64; value: u64; suffix: u64; }
+public data WordStorage = |layout|::LayoutStorage<Word, WordLayout>;
+public domain Word::Placed access WordAccess;
+public data WordPlacement = Word in Word::Placed;
+
+public WordLayout satisfies |layout|::FixedLayout<Word> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none crashes none terminates {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
+        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 16 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 3, size_fixed: 24, size_is_dynamic: false, align: 8 }
+    }
+}
+
+public WordAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Word::value),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Word::suffix),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
+    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
+    reaches none crashes none
+    {
+        let services: [u64; 32];
+        let mutable regions: [|layout|::ResourceRegion; 32];
+        regions[0] = |layout|::ResourceRegion {
+            range: |layout|::RelativeRange { offset: 0, length: storage.length },
+            peer: |layout|::PeerWritability::Exclusive,
+            stable: |layout|::StableCapability::ReadWrite,
+            external: |layout|::ExternalCapability::None,
+            atomic: |layout|::AtomicCapability::None,
+            reach: |layout|::BoundaryReach { services: services, service_count: 0 },
+        };
+        |layout|::ResourceProfile { regions: regions, region_count: 1 }
+    }
+}
+
+boundary trait NativeAllocation {
+    machine allocate(count: u64, width: u64) -> address reaches none crashes none;
+}
+
+TestRoots satisfies |extent|::ExtentRootProvider {
+    machine grant(root: |extent|::Extent) -> |extent|::Extent
+    reaches none
+    ensures |extent|::no_wrap(result.base, result.length)
+    crashes Trap
+    {
+        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
+            true -> ok(root),
+            false -> reject_wrap(root)
+        }
+        machine ok(root: |extent|::Extent) -> |extent|::Extent
+        requires root.length <= 1048576, root.base <= 18446744073708503039
+        ensures |extent|::no_wrap(result.base, result.length)
+        { root }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent { crash Trap; }
+    }
+}
+
+TestVacant satisfies |extent|::VacantContentTransfer {
+    machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
+    reaches none crashes none
+    ensures result in |extent|::Extent::Granted,
+        |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+            |extent|::Granted::content(old(@storage)),
+            |extent|::Granted::content(@result)
+        )
+    { storage as - |extent|::Extent::Granted }
+}
+
+const CAPACITY: u64 = 64;
+const MAX_BASE: address = 18446744073709551551;
+
+machine main() crashes Trap crashes Abort {
+    let addr: address = NativeAllocation::allocate(1, CAPACITY);
+    transition addr != 0 && addr <= MAX_BASE {
+        true -> allocated(addr),
+        false -> bad()
+    }
+    machine allocated(addr: address) requires addr != 0, addr <= MAX_BASE {
+        let granted: |extent|::Extent in |extent|::Extent::Granted =
+            |extent|::ExtentRootProvider::grant(|extent|::Extent { base: addr, length: CAPACITY })
+                as + |extent|::Extent::Granted;
+        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |extent|::VacantContentTransfer::transfer(granted)
+                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
+        transition vacant.length == CAPACITY { true -> partition(vacant), false -> bad() }
+    }
+    machine partition(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY {
+        let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(vacant, 32);
+        let first: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = exercise(parts.taken);
+        let second: |extent|::Extent in |extent|::Extent::Granted = exercise_borrow(parts.rest as = |extent|::Extent::Granted - |extent|::Extent::Vacant);
+        transition first.length == 32 && second.length == 32 {
+            true -> done(first, second),
+            false -> bad()
+        }
+    }
+    machine done(first: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, second: |extent|::Extent in |extent|::Extent::Granted) { |process|::ProcessExit::exit_process(0); }
+    machine bad() { crash Trap; }
+}
+
+machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+crashes Trap {
+    transition |access|::initialize_owned::<WordPlacement, Word>(vacant, Word { prefix: 101, value: 17, suffix: 103 }) {
+        |layout|::AccessOutcome::Ready { view } -> extract(view),
+        |layout|::AccessOutcome::Rejected { returned, reason } -> bad()
+    }
+
+    machine extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>)
+        -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    {
+        let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
+        let view: @mutable WordStorage in Word::Placed =
+            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
+        let before: u64 = view.value;
+        view.value = 29u64;
+        let released: |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, Word> =
+            |access|::move_out_owned::<WordPlacement, Word>(retained);
+        transition { _ -> finish(released.source, released.custody, before) }
+    }
+
+    machine finish(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, value: Word, before: u64)
+        -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    {
+        transition before == 17 && value.value == 29 && value.prefix == 101 && value.suffix == 103 {
+            true -> storage,
+            false -> bad()
+        }
+    }
+    machine bad() -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant { crash Trap; }
+}
+
+machine write_through(storage: @mutable |extent|::Extent in |extent|::Extent::Granted) -> bool {
+    transition |access|::view_extent_mut::<WordStorage in Word::Placed, TestMemory>(storage) {
+        |layout|::AccessOutcome::Ready { view } -> write_ok(view),
+        |layout|::AccessOutcome::Rejected { returned, reason } -> (false)
+    }
+    machine write_ok(view: @mutable WordStorage in Word::Placed) -> bool {
+        view.prefix = 7u64;
+        view.value = 55u64;
+        view.suffix = 9u64;
+        true
+    }
+}
+
+machine read_through(storage: @|extent|::Extent in |extent|::Extent::Granted) -> bool {
+    transition |access|::view_extent::<WordStorage in Word::Placed, TestMemory>(storage) {
+        |layout|::AccessOutcome::Ready { view } -> (view.prefix == 7u64 && view.value == 55u64 && view.suffix == 9u64),
+        |layout|::AccessOutcome::Rejected { returned, reason } -> (false)
+    }
+}
+
+machine exercise_borrow(granted: |extent|::Extent in |extent|::Extent::Granted)
+    -> |extent|::Extent in |extent|::Extent::Granted
+crashes Trap {
+    let mutable kept: |extent|::Extent in |extent|::Extent::Granted = granted;
+    let written: bool = write_through(@mutable kept);
+    let read_ok: bool = read_through(@kept);
+    transition written && read_ok {
+        true -> kept,
+        false -> bad()
+    }
+    machine bad() -> |extent|::Extent in |extent|::Extent::Granted { crash Trap; }
+}
+"#;
+
+#[test]
+fn resident_access_lifecycle_and_extent_views_agree_natively_and_in_psi() {
+    let stage = || {
+        program::project::stage(
+            "omega-resident-lifecycle",
+            &[
+                ("build.omg", RESIDENT_LIFECYCLE_BUILD),
+                ("main.omg", RESIDENT_LIFECYCLE_MAIN),
+            ],
+        )
+    };
+    let inputs = &[
+        "--build-input",
+        "build.omg",
+        "--build-input",
+        "main.omg",
+        "build.omg",
+    ];
+
+    let psi_scratch = stage();
+    let (psi_output, psi_report) =
+        program::observations::run(&psi_scratch, &["run", "--outputs", "observed"], inputs);
+    assert!(psi_output.status.success(), "{psi_report}");
+    let termination =
+        std::fs::read_to_string(psi_scratch.path().join("observed/termination.tsv")).unwrap();
+    assert_eq!(termination, "psi\texit\t0\n", "{psi_report}");
+
+    let native_scratch = stage();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .arg("build")
+        .args(inputs)
+        .current_dir(native_scratch.path());
+    let result = program::project::build_and_run_command(&mut command);
+    assert!(result.compiler.status.success(), "{:?}", result.compiler);
+    let compiled = result.execution.unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
+}
+
+#[test]
+fn resident_access_lifecycle_refuses_forged_vacancy_and_unproved_no_wrap() {
+    let inputs = &[
+        "--build-input",
+        "build.omg",
+        "--build-input",
+        "main.omg",
+        "build.omg",
+    ];
+    let cases = [
+        (
+            "forged Extent::Vacant cast",
+            "        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =\n            |extent|::VacantContentTransfer::transfer(granted)\n                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;",
+            "        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =\n            granted as = |extent|::Extent::Granted + |extent|::Extent::Vacant;",
+            "this cast adds `Extent::Vacant` in a machine that is not one of the domain's establishment routes",
+        ),
+        (
+            "unproved Extent::Granted no_wrap in ExtentRootProvider",
+            "TestRoots satisfies |extent|::ExtentRootProvider {\n    machine grant(root: |extent|::Extent) -> |extent|::Extent\n    reaches none\n    ensures |extent|::no_wrap(result.base, result.length)\n    crashes Trap\n    {\n        transition root.length <= 1048576 && root.base <= 18446744073708503039 {\n            true -> ok(root),\n            false -> reject_wrap(root)\n        }\n        machine ok(root: |extent|::Extent) -> |extent|::Extent\n        requires root.length <= 1048576, root.base <= 18446744073708503039\n        ensures |extent|::no_wrap(result.base, result.length)\n        { root }\n        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent { crash Trap; }\n    }\n}",
+            "TestRoots satisfies |extent|::ExtentRootProvider {\n    machine grant(root: |extent|::Extent) -> |extent|::Extent { root }\n}",
+            "cannot prove ensures contract for exit from TestRoots::grant",
+        ),
+    ];
+    for (name, original, changed, expected) in cases {
+        let source = RESIDENT_LIFECYCLE_MAIN.replace(original, changed);
+        assert_ne!(
+            source, RESIDENT_LIFECYCLE_MAIN,
+            "case `{name}` did not match"
+        );
+        let scratch = program::project::stage(
+            "omega-resident-lifecycle-neg",
+            &[
+                ("build.omg", RESIDENT_LIFECYCLE_BUILD),
+                ("main.omg", &source),
+            ],
+        );
+        let (output, report) = program::observations::run(&scratch, &["--check"], inputs);
+        assert!(
+            !output.status.success(),
+            "case `{name}` unexpectedly succeeded:\n{report}"
+        );
+        assert!(
+            report.contains(expected) && !report.contains("defect of the checker"),
+            "case `{name}` missing `{expected}`:\n{report}"
+        );
+    }
+}

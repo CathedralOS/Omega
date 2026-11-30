@@ -229,23 +229,31 @@ impl<'t> Program<'t> {
         if !requires && !ensures {
             return Ok(());
         }
-        let (inherited, inherited_names) = if self.rigid && self.is_generic_template(machine) {
-            // The requirement is applied by this machine's implementation and
-            // names its binders; its view is read for this machine.
-            let owner = self
-                .unapplied_map_body(machine.symbol)
-                .then_some(machine.symbol)
-                .or(self.signature_view_owner);
-            let outer = std::mem::replace(&mut self.signature_view_owner, owner);
-            let read = self.with_method_parameters(id, machine, requirement, |program| {
-                program.applied_requirement_signature(id, requirement, RequirementValues::Rigid)
-            });
-            self.signature_view_owner = outer;
-            read?
-        } else {
-            let arguments = self.conformer_value_arguments(id, machine, requirement)?;
-            self.requirement_signature(id, requirement, &arguments)?
-        };
+        let (inherited, inherited_names) =
+            self.with_boundary_provider_requirement(requirement.symbol, |program| {
+                if program.rigid && program.is_generic_template(machine) {
+                    // The requirement is applied by this machine's implementation and
+                    // names its binders; its view is read for this machine.
+                    let owner = program
+                        .unapplied_map_body(machine.symbol)
+                        .then_some(machine.symbol)
+                        .or(program.signature_view_owner);
+                    let outer = std::mem::replace(&mut program.signature_view_owner, owner);
+                    let read =
+                        program.with_method_parameters(id, machine, requirement, |program| {
+                            program.applied_requirement_signature(
+                                id,
+                                requirement,
+                                RequirementValues::Rigid,
+                            )
+                        });
+                    program.signature_view_owner = outer;
+                    read
+                } else {
+                    let arguments = program.conformer_value_arguments(id, machine, requirement)?;
+                    program.requirement_signature(id, requirement, &arguments)
+                }
+            })?;
         self.same_conformer_shape(id, signature, &inherited, machine.symbol)?;
         if requires {
             // Implicit formal-domain obligations remain alongside inherited
@@ -288,6 +296,33 @@ impl<'t> Program<'t> {
             }
         }
         Ok(())
+    }
+
+    /// Run `read` with `boundary_provider_requirement` set to `(boundary_trait,
+    /// requirement_template)` when `requirement` belongs to a boundary trait.
+    /// Result `ensures` whose domain lists this exact boundary requirement in
+    /// `established by` are established by the boundary crossing itself upon
+    /// Build admission (matching `BoundaryMachineResult::accepts_provider_result`),
+    /// so the provider body and its conformance witness neither can nor need
+    /// prove them.
+    pub(super) fn with_boundary_provider_requirement<T>(
+        &mut self,
+        requirement: SymbolHandle,
+        read: impl FnOnce(&mut Self) -> Checked<T>,
+    ) -> Checked<T> {
+        let req_sym = self
+            .typed
+            .closed_requirement_application(requirement)
+            .map_or(requirement, |closed| closed.template);
+        let active = self
+            .typed
+            .trait_machine_signature(req_sym)
+            .filter(|(owner, _)| owner.is_boundary)
+            .map(|(owner, _)| (owner.symbol, req_sym));
+        let previous = std::mem::replace(&mut self.boundary_provider_requirement, active);
+        let result = read(self);
+        self.boundary_provider_requirement = previous;
+        result
     }
 
     /// Reuse the generated member's exact invocation bindings when advertising
