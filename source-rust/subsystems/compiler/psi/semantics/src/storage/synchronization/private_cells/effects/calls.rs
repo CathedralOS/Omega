@@ -6,7 +6,7 @@ use terminal_psi::{TargetMachineCallable, TerminalModule};
 
 /// Compute each locally called body after its callees. Recursive calls have
 /// no completed summary and therefore cannot establish a normal return.
-pub(in crate::synchronization) fn normal_effects(
+pub(in crate::storage::synchronization) fn normal_effects(
     module: &TerminalModule,
     entry: MachineId,
     boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,

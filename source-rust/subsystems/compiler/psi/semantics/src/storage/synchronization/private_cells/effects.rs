@@ -15,21 +15,21 @@ use crate::synchronization::progress::{ProgressFailure, ProgressScope, ScalarFac
 use crate::synchronization::spin::{
     AtomicWordUpdate, CellUpdate, Operand, SpinCondition, SpinWait, Subject,
 };
-pub(in crate::synchronization) use calls::normal_effects;
-pub(in crate::synchronization) use guards::guard_locks;
+pub(in crate::storage::synchronization) use calls::normal_effects;
+pub(in crate::storage::synchronization) use guards::guard_locks;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::synchronization) struct Acquisition {
-    pub(in crate::synchronization) subject: Subject,
-    pub(in crate::synchronization) held: Scalar,
-    pub(in crate::synchronization) blocked: SpinCondition,
-    pub(in crate::synchronization) update: CellUpdate<ScalarFact>,
+pub(in crate::storage::synchronization) struct Acquisition {
+    pub(in crate::storage::synchronization) subject: Subject,
+    pub(in crate::storage::synchronization) held: Scalar,
+    pub(in crate::storage::synchronization) blocked: SpinCondition,
+    pub(in crate::storage::synchronization) update: CellUpdate<ScalarFact>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::synchronization) struct AtomicWrite {
-    pub(in crate::synchronization) subject: Subject,
-    pub(in crate::synchronization) value: Operand,
+pub(in crate::storage::synchronization) struct AtomicWrite {
+    pub(in crate::storage::synchronization) subject: Subject,
+    pub(in crate::storage::synchronization) value: Operand,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,13 +57,13 @@ impl Effect {
 pub struct NormalEffects {
     paths: Vec<NormalReturn>,
     /// For a structural return, the checked field and its exact source in the caller.
-    pub(in crate::synchronization) references: Vec<ReturnedReference>,
+    pub(in crate::storage::synchronization) references: Vec<ReturnedReference>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::synchronization) struct ReturnedReference {
-    pub(in crate::synchronization) field: Vec<terminal_psi::StructuralPathSegment>,
-    pub(in crate::synchronization) source: Subject,
+pub(in crate::storage::synchronization) struct ReturnedReference {
+    pub(in crate::storage::synchronization) field: Vec<terminal_psi::StructuralPathSegment>,
+    pub(in crate::storage::synchronization) source: Subject,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -201,7 +201,7 @@ impl NormalEffects {
         counts.all(|count| count == first).then_some(first)
     }
 
-    pub(in crate::synchronization) fn returned_guard(
+    pub(in crate::storage::synchronization) fn returned_guard(
         module: &terminal_psi::TerminalModule,
         machine: &terminal_psi::TerminalMachine,
     ) -> Option<Self> {
@@ -340,7 +340,7 @@ impl NormalEffects {
             .any(Effect::requires_progress)
     }
 
-    pub(in crate::synchronization) fn map_operands(
+    pub(in crate::storage::synchronization) fn map_operands(
         &mut self,
         mut apply: impl Copy + Fn(Operand) -> Option<Operand>,
     ) -> Option<()> {
@@ -364,7 +364,7 @@ impl NormalEffects {
         Some(())
     }
 
-    pub(in crate::synchronization) fn map_subjects(
+    pub(in crate::storage::synchronization) fn map_subjects(
         &mut self,
         mut apply: impl FnMut(&mut Subject) -> Option<()>,
     ) -> Option<()> {
