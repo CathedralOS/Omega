@@ -120,6 +120,24 @@ public const CHK_RECAST_INVALID_BITS: u8 = 73;
 public const CHK_RECAST_AUTHORITY: u8 = 74;
 public const CHK_BYTE_VIEW_BOUNDS: u8 = 75;
 public const CHK_WIRE_DECODE_TOTALITY: u8 = 76;
+// M15 IEEE 754 float & fixed-width SIMD checker verdict codes (80..=88):
+public const CHK_FLOAT_WRAP_FORBIDDEN: u8 = 80;
+public const CHK_FLOAT_NOT_FINITE: u8     = 81;
+public const CHK_FLOAT_INT_RANGE: u8      = 82;
+public const CHK_FLOAT_DIV_ZERO: u8       = 83;
+public const CHK_FLOAT_TYPE_MISMATCH: u8  = 84;
+public const CHK_SIMD_LANE_OOB: u8        = 85;
+public const CHK_SIMD_SHAPE_MISMATCH: u8  = 86;
+public const CHK_SIMD_ALIGN: u8           = 87;
+public const CHK_SIMD_ACCESS_BOUNDS: u8   = 88;
+
+// M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
+public const FLT_KNOWN_FINITE: u8  = 1;
+public const FLT_KNOWN_NONZERO: u8 = 2;
+public const FLT_KNOWN_NAN: u8     = 4;
+public const FLT_KNOWN_INF: u8     = 8;
+public const FLT_KNOWN_ZERO: u8    = 16;
+public const FLT_KNOWN_CONST: u8   = 32;
 
 public const PSTATE_UNINIT: u8 = 0;
 public const PSTATE_INIT: u8 = 1;
@@ -223,6 +241,9 @@ public data CheckState {
     extent_res_base: u64;
     extent_res_len: u64;
 
+    // M15 per-Val float fact flags (512 bytes, O(active) reset via dirty_vals; 0 bytes in CfgStates):
+    val_flt_flags: [u8; 512];
+
     // High-water marks for O(active) reset_check_state:
     dirty_places: u64;
     dirty_vals: u64;
@@ -319,10 +340,10 @@ public machine reset_check_state(cs: @mutable CheckState) {
     }
     machine do_v4(cs: @mutable CheckState, i: u64, lim: u64)
     requires i <= 508 {
-        cs.val_known[i] = 0; cs.val_tag_place[i] = 0; cs.val_loan_id[i] = 0; cs.val_erased[i] = 0; cs.struct_subterm_of[i] = 0;
-        cs.val_known[i + 1] = 0; cs.val_tag_place[i + 1] = 0; cs.val_loan_id[i + 1] = 0; cs.val_erased[i + 1] = 0; cs.struct_subterm_of[i + 1] = 0;
-        cs.val_known[i + 2] = 0; cs.val_tag_place[i + 2] = 0; cs.val_loan_id[i + 2] = 0; cs.val_erased[i + 2] = 0; cs.struct_subterm_of[i + 2] = 0;
-        cs.val_known[i + 3] = 0; cs.val_tag_place[i + 3] = 0; cs.val_loan_id[i + 3] = 0; cs.val_erased[i + 3] = 0; cs.struct_subterm_of[i + 3] = 0;
+        cs.val_known[i] = 0; cs.val_tag_place[i] = 0; cs.val_loan_id[i] = 0; cs.val_erased[i] = 0; cs.struct_subterm_of[i] = 0; cs.val_flt_flags[i] = 0;
+        cs.val_known[i + 1] = 0; cs.val_tag_place[i + 1] = 0; cs.val_loan_id[i + 1] = 0; cs.val_erased[i + 1] = 0; cs.struct_subterm_of[i + 1] = 0; cs.val_flt_flags[i + 1] = 0;
+        cs.val_known[i + 2] = 0; cs.val_tag_place[i + 2] = 0; cs.val_loan_id[i + 2] = 0; cs.val_erased[i + 2] = 0; cs.struct_subterm_of[i + 2] = 0; cs.val_flt_flags[i + 2] = 0;
+        cs.val_known[i + 3] = 0; cs.val_tag_place[i + 3] = 0; cs.val_loan_id[i + 3] = 0; cs.val_erased[i + 3] = 0; cs.struct_subterm_of[i + 3] = 0; cs.val_flt_flags[i + 3] = 0;
         transition { _ -> clear_vals(cs, i + 4, lim) }
     }
     machine do_v(cs: @mutable CheckState, i: u64, lim: u64)
@@ -332,6 +353,7 @@ public machine reset_check_state(cs: @mutable CheckState) {
         cs.val_loan_id[i] = 0;
         cs.val_erased[i] = 0;
         cs.struct_subterm_of[i] = 0;
+        cs.val_flt_flags[i] = 0;
         transition { _ -> clear_vals(cs, i + 1, lim) }
     }
 
@@ -1324,18 +1346,18 @@ machine check_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
             !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, true, false) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             cs.loan_count > 0 && has_loan_conflict(cs, pid, all_m, false) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             !is_init -> reject(cs, miss_err, idx, ins.src_tok),
-            slot > 0 && slot < 128 -> copy_live(ins, idx, dst, pid, slot, cs),
+            slot > 0 && slot < 128 -> copy_live(prog, ir, ins, idx, dst, pid, slot, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
-    machine copy_live(ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, slot: u64, cs: @mutable CheckState) -> bool
+    machine copy_live(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, slot: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, pid < 128, slot < 128 {
         cs.val_loan_id[dst] = cs.place_loan_id[pid];
         let cur_v: u64 = cs.place_val[slot];
         transition {
             cs.place_live[slot] != 1 -> reject(cs, CHK_UNINIT_READ, idx, ins.src_tok),
             cur_v > 0 && cur_v < 512 && cs.val_known[cur_v] == 1 -> copy_exact(dst, cur_v, cs),
-            _ -> from_place(dst, slot, cs)
+            _ -> from_place(prog, ir, dst, pid, slot, cs)
         }
     }
     machine copy_exact(dst: u64, cur_v: u64, cs: @mutable CheckState) -> bool
@@ -1344,15 +1366,18 @@ machine check_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         cs.val_hi[dst] = cs.val_hi[cur_v];
         cs.val_lo_neg[dst] = cs.val_lo_neg[cur_v];
         cs.val_hi_neg[dst] = cs.val_hi_neg[cur_v];
+        cs.val_flt_flags[dst] = cs.val_flt_flags[cur_v];
         cs.val_known[dst] = 1;
         true
     }
-    machine from_place(dst: u64, slot: u64, cs: @mutable CheckState) -> bool
-    requires dst < 512, slot < 128 {
+    machine from_place(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, dst: u64, pid: u64, slot: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, pid < 128, slot < 128 {
         cs.val_lo[dst] = cs.place_lo[slot];
         cs.val_hi[dst] = cs.place_hi[slot];
         cs.val_lo_neg[dst] = cs.place_lo_neg[slot];
         cs.val_hi_neg[dst] = cs.place_hi_neg[slot];
+        let p_mask: u64 = |fir|::type_domain_mask(prog, ir.places[pid].type_id);
+        cs.val_flt_flags[dst] = match (p_mask & |arena|::DOM_MASK_FINITE) != 0 { true -> FLT_KNOWN_FINITE, _ -> 0 };
         cs.val_known[dst] = 1;
         true
     }
@@ -2408,6 +2433,8 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
     requires di < 512 {
         let ins: |fir|::Inst = ir.insts[di];
         transition {
+            ins.op == |fir|::OP_FCLASS && ins.imm == |fir|::FCLASS_IS_FINITE && is_t && ins.arg0 > 0 && ins.arg0 < 512
+                -> establish_finite_val(ir, ins.arg0, cs),
             ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < 512 -> invert_not(ir, ins.arg0, !is_t, cs),
             is_t && ins.op == |fir|::OP_LOG_AND -> tighten_and(ir, ins.arg0, ins.arg1, cs),
             !is_t && ins.op == |fir|::OP_LOG_AND && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512
@@ -2415,6 +2442,38 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
             ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
             _ -> 0
         }
+    }
+    machine establish_finite_val(ir: @|fir|::FlatIR, vid: u64, cs: @mutable CheckState) -> u64
+    requires vid < 512 {
+        cs.val_flt_flags[vid] = cs.val_flt_flags[vid] | FLT_KNOWN_FINITE;
+        let di: u64 = ir.vals[vid].def_inst;
+        match di > 0 && di < 512 {
+            true -> prop_place(ir, di, vid, cs),
+            _ -> {}
+        };
+        0
+    }
+    machine prop_place(ir: @|fir|::FlatIR, di: u64, vid: u64, cs: @mutable CheckState)
+    requires di < 512, vid < 512 {
+        let ins: |fir|::Inst = ir.insts[di];
+        match ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < 128 {
+            true -> mark_pv(ir, ins.arg0, vid, cs),
+            _ -> {}
+        };
+    }
+    machine mark_pv(ir: @|fir|::FlatIR, pid: u64, vid: u64, cs: @mutable CheckState)
+    requires pid < 128, vid < 512 {
+        let sl: u64 = place_slot(ir, pid);
+        match sl > 0 && sl < 128 {
+            true -> {
+                let pv: u64 = cs.place_val[sl];
+                match pv > 0 && pv < 512 {
+                    true -> { cs.val_flt_flags[pv] = cs.val_flt_flags[pv] | FLT_KNOWN_FINITE; },
+                    _ -> { cs.place_val[sl] = vid; }
+                };
+            },
+            _ -> {}
+        };
     }
     machine tighten_and_false(ir: @|fir|::FlatIR, a: u64, b: u64, cs: @mutable CheckState) -> u64
     requires a < 512, b < 512 {
@@ -3540,22 +3599,28 @@ machine check_admit_domain_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR
     }
     machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512 {
+        let base_ty: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
         let src_mask: u64 = |fir|::type_domain_mask(prog, ir.vals[a0].type_id);
         let add_m: u64 = ins.imm;
+        let is_flt: bool = |fir|::is_float_type(base_ty);
         transition {
             cs.val_known[a0] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            is_flt && (add_m & |arena|::DOM_MASK_WRAPPING) != 0 -> reject(cs, CHK_FLOAT_WRAP_FORBIDDEN, idx, ins.src_tok),
+            is_flt && (add_m & |arena|::DOM_MASK_FINITE) != 0 && (cs.val_flt_flags[a0] & FLT_KNOWN_FINITE) == 0 -> reject(cs, CHK_FLOAT_NOT_FINITE, idx, ins.src_tok),
             (src_mask & add_m) != 0 -> reject(cs, CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             |arena|::has_policy_conflict(src_mask | add_m) -> reject(cs, CHK_DOMAIN_CONFLICT, idx, ins.src_tok),
             !check_issuance_policy(prog, ir.decl_id, add_m) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
-            _ -> copy_facts(dst, a0, cs)
+            _ -> copy_facts(dst, a0, add_m, cs)
         }
     }
-    machine copy_facts(dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    machine copy_facts(dst: u64, a0: u64, add_m: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512 {
         cs.val_lo[dst] = cs.val_lo[a0];
         cs.val_hi[dst] = cs.val_hi[a0];
         cs.val_lo_neg[dst] = cs.val_lo_neg[a0];
         cs.val_hi_neg[dst] = cs.val_hi_neg[a0];
+        let add_fin: u8 = match (add_m & |arena|::DOM_MASK_FINITE) != 0 { true -> FLT_KNOWN_FINITE, _ -> 0 };
+        cs.val_flt_flags[dst] = cs.val_flt_flags[a0] | add_fin;
         cs.val_known[dst] = 1;
         cs.val_loan_id[dst] = cs.val_loan_id[a0];
         match cs.extent_res_val == a0 {
@@ -5632,6 +5697,483 @@ machine check_align_of_loc_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR
     }
 }
 
+// --- M15 IEEE 754 Floating-Point & Fixed-Width SIMD Pass 3 Checkers (opcodes 88..=104) ---
+
+machine classify_float_bits_flags(bits: u64, is_f64: bool) -> u8 {
+    let exp_raw: u64 = match is_f64 { true -> ((bits >> 52) & 2047), _ -> ((bits >> 23) & 255) };
+    let exp_max: u64 = match is_f64 { true -> 2047, _ -> 255 };
+    let frac: u64 = match is_f64 { true -> (bits & 4503599627370495u64), _ -> (bits & 8388607u64) };
+    transition {
+        exp_raw == exp_max && frac != 0 -> (FLT_KNOWN_NAN | FLT_KNOWN_CONST),
+        exp_raw == exp_max -> (FLT_KNOWN_INF | FLT_KNOWN_NONZERO | FLT_KNOWN_CONST),
+        exp_raw == 0 && frac == 0 -> (FLT_KNOWN_FINITE | FLT_KNOWN_ZERO | FLT_KNOWN_CONST),
+        _ -> (FLT_KNOWN_FINITE | FLT_KNOWN_NONZERO | FLT_KNOWN_CONST)
+    }
+}
+
+// Pure-integer exact check: does trunc(float_bits) fit in destination integer type `dst_ty`?
+machine float_const_in_int_range(bits: u64, is_f64: bool, dst_ty: u16) -> bool {
+    let sign: u64 = match is_f64 { true -> ((bits >> 63) & 1), _ -> ((bits >> 31) & 1) };
+    let exp_raw: u64 = match is_f64 { true -> ((bits >> 52) & 2047), _ -> ((bits >> 23) & 255) };
+    let exp_max: u64 = match is_f64 { true -> 2047, _ -> 255 };
+    let bias: u64 = match is_f64 { true -> 1023, _ -> 127 };
+    let frac: u64 = match is_f64 { true -> (bits & 4503599627370495u64), _ -> (bits & 8388607u64) };
+    let w: u64 = |fir|::int_bit_width(dst_ty);
+    let is_sig: bool = |fir|::is_signed_type(dst_ty);
+    transition {
+        w == 0 || w > 64 || exp_raw == exp_max -> false,
+        exp_raw < bias -> true, // |val| < 1.0 => trunc(val) == 0, fits in every integer type
+        sign == 1 && !is_sig -> false, // <= -1.0 cannot fit in unsigned integer
+        exp_raw - bias >= 64 -> false, // |val| >= 2^64 cannot fit in any <= 64-bit integer
+        _ -> check_mag(sign, exp_raw - bias, frac, is_f64, w, is_sig)
+    }
+    machine check_mag(sign: u64, e: u64, frac: u64, is_f64: bool, w: u64, is_sig: bool) -> bool
+    requires e < 64, w >= 1, w <= 64 {
+        let fbits: u64 = match is_f64 { true -> 52, _ -> 23 };
+        let sig_val: u64 = (1u64 << fbits) | frac;
+        let sw: u64 in Wrapping = sig_val as +Wrapping;
+        let mag: u64 = match e >= fbits {
+            true -> match e - fbits < 64 { true -> ((sw << (e - fbits)) as u64), _ -> 0 },
+            _ -> (sig_val >> (fbits - e))
+        };
+        let lim: u64 = match is_sig {
+            true -> match sign == 1 {
+                true -> match w == 64 { true -> 9223372036854775808u64, _ -> (1u64 << (w - 1)) },
+                _ -> match w == 64 { true -> 9223372036854775807u64, _ -> ((1u64 << (w - 1)) - 1) }
+            },
+            _ -> match w == 64 { true -> 18446744073709551615u64, _ -> ((1u64 << w) - 1) }
+        };
+        mag <= lim
+    }
+}
+
+machine check_const_float_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+    transition ins.dst > 0 && ins.dst < 512 && |fir|::is_float_type(bty) {
+        true -> write_cf(ins.dst, ins.imm, bty == |fir|::TY_F64, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine write_cf(dst: u64, bits: u64, is_f64: bool, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        cs.val_lo[dst] = bits;
+        cs.val_hi[dst] = bits;
+        cs.val_lo_neg[dst] = 0;
+        cs.val_hi_neg[dst] = 0;
+        cs.val_flt_flags[dst] = classify_float_bits_flags(bits, is_f64);
+        cs.val_known[dst] = 1;
+        true
+    }
+}
+
+machine check_float_bin_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512, a1 < 512 {
+        let lt: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
+        let rt: u16 = |fir|::strip_domains(prog, ir.vals[a1].type_id);
+        let out_m: u64 = |fir|::type_domain_mask(prog, ins.type_id);
+        let pol: u64 = ins.imm;
+        let is_div: bool = ins.op == |fir|::OP_FDIV;
+        let need_fin: bool = (out_m & |arena|::DOM_MASK_FINITE) != 0;
+        let rhs_zero: bool = (cs.val_flt_flags[a1] & FLT_KNOWN_ZERO) != 0;
+        let rhs_nz: bool = (cs.val_flt_flags[a1] & FLT_KNOWN_NONZERO) != 0;
+        let trap_ok: bool = pol != |fir|::ARITH_TRAP || (cs.ceil_crashes & |arena|::CRASH_TRAP) != 0;
+        transition {
+            cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            pol == |fir|::ARITH_WRAP -> reject(cs, CHK_FLOAT_WRAP_FORBIDDEN, idx, ins.src_tok),
+            !|fir|::is_float_type(lt) || lt != rt -> reject(cs, CHK_FLOAT_TYPE_MISMATCH, idx, ins.src_tok),
+            !trap_ok -> reject(cs, CHK_EFFECT_CRASHES, idx, ins.src_tok),
+            is_div && need_fin && (rhs_zero || !rhs_nz) -> reject(cs, CHK_FLOAT_DIV_ZERO, idx, ins.src_tok),
+            _ -> commit(dst, pol, need_fin, cs)
+        }
+    }
+    machine commit(dst: u64, pol: u64, need_fin: bool, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        match pol == |fir|::ARITH_TRAP {
+            true -> { cs.derived_crashes = cs.derived_crashes | |arena|::CRASH_TRAP; },
+            _ -> {}
+        };
+        cs.val_lo[dst] = 0;
+        cs.val_hi[dst] = 0;
+        cs.val_lo_neg[dst] = 0;
+        cs.val_hi_neg[dst] = 0;
+        cs.val_flt_flags[dst] = match need_fin || pol == |fir|::ARITH_TRAP { true -> FLT_KNOWN_FINITE, _ -> 0 };
+        cs.val_known[dst] = 1;
+        true
+    }
+}
+
+machine check_fneg_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        let bty: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
+        let is_f64: bool = bty == |fir|::TY_F64;
+        let sbit: u64 = match is_f64 { true -> 9223372036854775808u64, _ -> 2147483648u64 };
+        transition {
+            cs.val_known[a0] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            !|fir|::is_float_type(bty) -> reject(cs, CHK_FLOAT_TYPE_MISMATCH, idx, ins.src_tok),
+            _ -> write_n(dst, a0, sbit, cs)
+        }
+    }
+    machine write_n(dst: u64, a0: u64, sbit: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        cs.val_lo[dst] = cs.val_lo[a0] ^ sbit;
+        cs.val_hi[dst] = cs.val_hi[a0] ^ sbit;
+        cs.val_lo_neg[dst] = 0;
+        cs.val_hi_neg[dst] = 0;
+        cs.val_flt_flags[dst] = cs.val_flt_flags[a0];
+        cs.val_known[dst] = 1;
+        true
+    }
+}
+
+machine check_ffma_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 && ins.imm > 0 && ins.imm < 512 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, ins.imm, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, a2: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512, a1 < 512, a2 < 512 {
+        let t0: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
+        let t1: u16 = |fir|::strip_domains(prog, ir.vals[a1].type_id);
+        let t2: u16 = |fir|::strip_domains(prog, ir.vals[a2].type_id);
+        transition {
+            cs.val_known[a0] != 1 || cs.val_known[a1] != 1 || cs.val_known[a2] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            !|fir|::is_float_type(t0) || t0 != t1 || t0 != t2 -> reject(cs, CHK_FLOAT_TYPE_MISMATCH, idx, ins.src_tok),
+            _ -> write_fma(dst, cs)
+        }
+    }
+    machine write_fma(dst: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        cs.val_lo[dst] = 0; cs.val_hi[dst] = 0; cs.val_lo_neg[dst] = 0; cs.val_hi_neg[dst] = 0;
+        cs.val_flt_flags[dst] = 0;
+        cs.val_known[dst] = 1;
+        true
+    }
+}
+
+// Check OP_FCMP (95): Soundness rule — NEVER fold `!(a < b) => a >= b` or `x == x => true`!
+machine check_fcmp_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 && ins.imm <= 5 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512, a1 < 512 {
+        let lt: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
+        let rt: u16 = |fir|::strip_domains(prog, ir.vals[a1].type_id);
+        transition {
+            cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            !|fir|::is_float_type(lt) || lt != rt -> reject(cs, CHK_FLOAT_TYPE_MISMATCH, idx, ins.src_tok),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 1 }, cs)
+        }
+    }
+}
+
+machine check_fcvt_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        let cv_kind: u64 = ins.imm >> 4;
+        let pol: u64 = ins.imm & 15;
+        let src_ty: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
+        let dst_ty: u16 = |fir|::strip_domains(prog, ins.type_id);
+        let sflags: u8 = cs.val_flt_flags[a0];
+        transition {
+            cs.val_known[a0] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            pol == |fir|::ARITH_WRAP -> reject(cs, CHK_FLOAT_WRAP_FORBIDDEN, idx, ins.src_tok),
+            cv_kind == |fir|::FCVT_F2F -> chk_f2f(dst, src_ty, dst_ty, sflags, idx, ins.src_tok, cs),
+            cv_kind == |fir|::FCVT_I2F -> chk_i2f(dst, src_ty, dst_ty, idx, ins.src_tok, cs),
+            cv_kind == |fir|::FCVT_F2I -> chk_f2i(dst, a0, src_ty, dst_ty, pol, sflags, idx, ins.src_tok, cs),
+            cv_kind == |fir|::FCVT_TO_BITS -> chk_to_bits(dst, src_ty, dst_ty, idx, ins.src_tok, cs),
+            cv_kind == |fir|::FCVT_FROM_BITS -> chk_from_bits(dst, src_ty, dst_ty, idx, ins.src_tok, cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine chk_f2f(dst: u64, src_ty: u16, dst_ty: u16, sflags: u8, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        transition |fir|::is_float_type(src_ty) && |fir|::is_float_type(dst_ty) {
+            true -> ok_f2f(dst, src_ty, dst_ty, sflags, cs),
+            _ -> reject(cs, CHK_FLOAT_TYPE_MISMATCH, idx, pos)
+        }
+        machine ok_f2f(dst: u64, src_ty: u16, dst_ty: u16, sflags: u8, cs: @mutable CheckState) -> bool
+        requires dst < 512 {
+            cs.val_lo[dst] = 0; cs.val_hi[dst] = 0; cs.val_lo_neg[dst] = 0; cs.val_hi_neg[dst] = 0;
+            cs.val_flt_flags[dst] = match src_ty == |fir|::TY_F32 && dst_ty == |fir|::TY_F64 { true -> (sflags & (FLT_KNOWN_FINITE | FLT_KNOWN_NONZERO)), _ -> 0 };
+            cs.val_known[dst] = 1;
+            true
+        }
+    }
+    machine chk_i2f(dst: u64, src_ty: u16, dst_ty: u16, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        transition |fir|::int_bit_width(src_ty) > 0 && |fir|::is_float_type(dst_ty) {
+            true -> ok_i2f(dst, cs),
+            _ -> reject(cs, CHK_FLOAT_TYPE_MISMATCH, idx, pos)
+        }
+        machine ok_i2f(dst: u64, cs: @mutable CheckState) -> bool
+        requires dst < 512 {
+            cs.val_lo[dst] = 0; cs.val_hi[dst] = 0; cs.val_lo_neg[dst] = 0; cs.val_hi_neg[dst] = 0;
+            cs.val_flt_flags[dst] = FLT_KNOWN_FINITE;
+            cs.val_known[dst] = 1;
+            true
+        }
+    }
+    machine chk_f2i(dst: u64, a0: u64, src_ty: u16, dst_ty: u16, pol: u64, sflags: u8, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        let is_fin: bool = (sflags & FLT_KNOWN_FINITE) != 0;
+        let is_const: bool = (sflags & FLT_KNOWN_CONST) != 0;
+        let in_rng: bool = is_const && float_const_in_int_range(cs.val_lo[a0], src_ty == |fir|::TY_F64, dst_ty);
+        transition {
+            !|fir|::is_float_type(src_ty) || |fir|::int_bit_width(dst_ty) == 0 -> reject(cs, CHK_FLOAT_TYPE_MISMATCH, idx, pos),
+            pol == |fir|::ARITH_SAT -> set_val_bounds(dst, carrier_min(dst_ty), carrier_max_sm(dst_ty), cs),
+            pol == |fir|::ARITH_TRAP && (cs.ceil_crashes & |arena|::CRASH_TRAP) == 0 -> reject(cs, CHK_EFFECT_CRASHES, idx, pos),
+            pol == |fir|::ARITH_TRAP -> ok_trap(dst, dst_ty, cs),
+            !is_fin -> reject(cs, CHK_FLOAT_NOT_FINITE, idx, pos),
+            !in_rng -> reject(cs, CHK_FLOAT_INT_RANGE, idx, pos),
+            _ -> set_val_bounds(dst, carrier_min(dst_ty), carrier_max_sm(dst_ty), cs)
+        }
+        machine ok_trap(dst: u64, dst_ty: u16, cs: @mutable CheckState) -> bool
+        requires dst < 512 {
+            cs.derived_crashes = cs.derived_crashes | |arena|::CRASH_TRAP;
+            set_val_bounds(dst, carrier_min(dst_ty), carrier_max_sm(dst_ty), cs)
+        }
+    }
+    machine chk_to_bits(dst: u64, src_ty: u16, dst_ty: u16, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let ok: bool = (src_ty == |fir|::TY_F32 && dst_ty == |fir|::TY_U32) || (src_ty == |fir|::TY_F64 && dst_ty == |fir|::TY_U64);
+        transition ok {
+            true -> set_val_bounds(dst, carrier_min(dst_ty), carrier_max_sm(dst_ty), cs),
+            _ -> reject(cs, CHK_FLOAT_TYPE_MISMATCH, idx, pos)
+        }
+    }
+    machine chk_from_bits(dst: u64, src_ty: u16, dst_ty: u16, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let ok: bool = (src_ty == |fir|::TY_U32 && dst_ty == |fir|::TY_F32) || (src_ty == |fir|::TY_U64 && dst_ty == |fir|::TY_F64);
+        transition ok {
+            true -> ok_fb(dst, cs),
+            _ -> reject(cs, CHK_FLOAT_TYPE_MISMATCH, idx, pos)
+        }
+        machine ok_fb(dst: u64, cs: @mutable CheckState) -> bool
+        requires dst < 512 {
+            cs.val_lo[dst] = 0; cs.val_hi[dst] = 0; cs.val_lo_neg[dst] = 0; cs.val_hi_neg[dst] = 0;
+            cs.val_flt_flags[dst] = 0;
+            cs.val_known[dst] = 1;
+            true
+        }
+    }
+}
+
+machine check_fclass_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.imm <= 3 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        let bty: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
+        transition {
+            cs.val_known[a0] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            !|fir|::is_float_type(bty) -> reject(cs, CHK_FLOAT_TYPE_MISMATCH, idx, ins.src_tok),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 1 }, cs)
+        }
+    }
+}
+
+machine check_simd_splat_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && |fir|::is_simd_type(ins.type_id) {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_SIMD_SHAPE_MISMATCH, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        let ety: u16 = |fir|::simd_elem_ty(prog, ins.type_id);
+        let aty: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
+        transition {
+            cs.val_known[a0] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            ety != aty -> reject(cs, CHK_SIMD_SHAPE_MISMATCH, idx, ins.src_tok),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs)
+        }
+    }
+}
+
+machine place_total_bytes(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u64
+requires pid < 128 {
+    let p: |fir|::Place = ir.places[pid];
+    let did: u64 = |fir|::data_decl_id(p.type_id);
+    let eb: u64 = |fir|::scalar_byte_size(p.elem_type);
+    transition {
+        p.type_id == |fir|::TY_ARRAY && p.field_count <= 4096 && eb <= 16 -> (p.field_count * eb),
+        |fir|::is_simd_type(p.type_id) -> |fir|::simd_byte_size(prog, p.type_id),
+        |fir|::is_data_type(p.type_id) && did < 512 -> prog.decls[did].byte_size,
+        _ -> |fir|::scalar_byte_size(p.type_id)
+    }
+}
+
+machine place_known_align(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u64
+requires pid < 128 {
+    let p: |fir|::Place = ir.places[pid];
+    let did: u64 = |fir|::data_decl_id(p.type_id);
+    transition {
+        |fir|::is_simd_type(p.type_id) -> 16,
+        |fir|::is_data_type(p.type_id) && did < 512 -> prog.decls[did].align,
+        p.type_id == |fir|::TY_ARRAY -> |fir|::scalar_align(p.elem_type),
+        _ -> |fir|::scalar_align(p.type_id)
+    }
+}
+
+machine check_simd_load_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < 128 && ins.arg1 > 0 && ins.arg1 < 512 && |fir|::is_simd_type(ins.type_id) {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, off_v: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, pid < 128, off_v < 512 {
+        let aligned: bool = ((ins.imm >> 8) & 1) != 0;
+        let extent: u64 = ins.imm & 255;
+        let p_bytes: u64 = place_total_bytes(prog, ir, pid);
+        let p_align: u64 = place_known_align(prog, ir, pid);
+        let off_ok: bool = cs.val_known[off_v] == 1 && cs.val_lo_neg[off_v] == 0 && cs.val_hi_neg[off_v] == 0
+            && cs.val_hi[off_v] <= 1000000 && extent > 0 && cs.val_hi[off_v] + extent <= p_bytes;
+        let al_ok: bool = !aligned || (p_align >= 16 && cs.val_lo[off_v] == cs.val_hi[off_v] && (cs.val_lo[off_v] & 15) == 0);
+        transition {
+            !off_ok -> reject(cs, CHK_SIMD_ACCESS_BOUNDS, idx, ins.src_tok),
+            !al_ok -> reject(cs, CHK_SIMD_ALIGN, idx, ins.src_tok),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs)
+        }
+    }
+}
+
+machine check_simd_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst <= ir.place_count && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, off_v: u64, vec_v: u64, cs: @mutable CheckState) -> bool
+    requires pid < 128, off_v < 512, vec_v < 512 {
+        let aligned: bool = ((ins.imm >> 8) & 1) != 0;
+        let extent: u64 = ins.imm & 255;
+        let p_bytes: u64 = place_total_bytes(prog, ir, pid);
+        let p_align: u64 = place_known_align(prog, ir, pid);
+        let is_mut: bool = ir.places[pid].mutable_flag == 1;
+        let off_ok: bool = cs.val_known[off_v] == 1 && cs.val_lo_neg[off_v] == 0 && cs.val_hi_neg[off_v] == 0
+            && cs.val_hi[off_v] <= 1000000 && extent > 0 && cs.val_hi[off_v] + extent <= p_bytes;
+        let al_ok: bool = !aligned || (p_align >= 16 && cs.val_lo[off_v] == cs.val_hi[off_v] && (cs.val_lo[off_v] & 15) == 0);
+        transition {
+            cs.val_known[vec_v] != 1 || !|fir|::is_simd_type(ir.vals[vec_v].type_id) -> reject(cs, CHK_SIMD_SHAPE_MISMATCH, idx, ins.src_tok),
+            !is_mut -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
+            !off_ok -> reject(cs, CHK_SIMD_ACCESS_BOUNDS, idx, ins.src_tok),
+            !al_ok -> reject(cs, CHK_SIMD_ALIGN, idx, ins.src_tok),
+            _ -> true
+        }
+    }
+}
+
+machine check_simd_binop_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512, a1 < 512 {
+        let lt: u16 = ir.vals[a0].type_id;
+        let rt: u16 = ir.vals[a1].type_id;
+        let ety: u16 = |fir|::simd_elem_ty(prog, lt);
+        let is_flt_op: bool = ins.imm >= |fir|::SIMD_BIN_FADD && ins.imm <= |fir|::SIMD_BIN_FDIV;
+        let kind_ok: bool = match is_flt_op { true -> |fir|::is_float_type(ety), _ -> !|fir|::is_float_type(ety) };
+        transition {
+            cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            !|fir|::is_simd_type(lt) || lt != rt || !kind_ok -> reject(cs, CHK_SIMD_SHAPE_MISMATCH, idx, ins.src_tok),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs)
+        }
+    }
+}
+
+machine check_simd_unop_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        let st: u16 = ir.vals[a0].type_id;
+        let ety: u16 = |fir|::simd_elem_ty(prog, st);
+        let sub: u64 = ins.imm >> 8;
+        let param: u64 = ins.imm & 255;
+        let ebits: u64 = |fir|::int_bit_width(ety);
+        transition {
+            cs.val_known[a0] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            !|fir|::is_simd_type(st) -> reject(cs, CHK_SIMD_SHAPE_MISMATCH, idx, ins.src_tok),
+            sub == |fir|::SIMD_UN_SAR_IMM && (ebits == 0 || param >= ebits) -> reject(cs, CHK_SIMD_LANE_OOB, idx, ins.src_tok),
+            sub == |fir|::SIMD_UN_WIDEN_U8_I16 && ety != |fir|::TY_U8 -> reject(cs, CHK_SIMD_SHAPE_MISMATCH, idx, ins.src_tok),
+            sub == |fir|::SIMD_UN_NARROW_SAT_I16_U8 && ety != |fir|::TY_I16 -> reject(cs, CHK_SIMD_SHAPE_MISMATCH, idx, ins.src_tok),
+            sub == |fir|::SIMD_UN_REDUCE_ADD -> set_val_bounds(dst, carrier_min(ins.type_id), carrier_max_sm(ins.type_id), cs),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs)
+        }
+    }
+}
+
+machine check_simd_shuffle_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512, a1 < 512 {
+        let lt: u16 = ir.vals[a0].type_id;
+        let rt: u16 = ir.vals[a1].type_id;
+        let n: u64 = |fir|::simd_lane_count(prog, lt);
+        let lim: u64 = match n <= 8 { true -> n * 2, _ -> 16 };
+        let lanes_ok: bool = n > 0 && n <= 8 && check_lanes(ins.imm, n, lim, 0);
+        transition {
+            cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            !|fir|::is_simd_type(lt) || lt != rt -> reject(cs, CHK_SIMD_SHAPE_MISMATCH, idx, ins.src_tok),
+            !lanes_ok -> reject(cs, CHK_SIMD_LANE_OOB, idx, ins.src_tok),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs)
+        }
+    }
+    machine check_lanes(packed: u64, n: u64, lim: u64, i: u64) -> bool
+    requires n <= 8 {
+        transition i < n && i < 8 {
+            true -> match ((packed >> (i * 8)) & 255) < lim { true -> check_lanes(packed, n, lim, i + 1), _ -> false },
+            _ -> true
+        }
+    }
+}
+
+machine check_simd_lane_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        let vt: u16 = ir.vals[a0].type_id;
+        let ety: u16 = |fir|::simd_elem_ty(prog, vt);
+        let n: u64 = |fir|::simd_lane_count(prog, vt);
+        let is_ins: bool = ((ins.imm >> 8) & 1) != 0;
+        let lidx: u64 = ins.imm & 255;
+        let sv_ok: bool = !is_ins || (ins.arg1 > 0 && ins.arg1 < 512 && cs.val_known[ins.arg1] == 1 && |fir|::strip_domains(prog, ir.vals[ins.arg1].type_id) == ety);
+        transition {
+            cs.val_known[a0] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            !|fir|::is_simd_type(vt) -> reject(cs, CHK_SIMD_SHAPE_MISMATCH, idx, ins.src_tok),
+            lidx >= n -> reject(cs, CHK_SIMD_LANE_OOB, idx, ins.src_tok),
+            !sv_ok -> reject(cs, CHK_SIMD_SHAPE_MISMATCH, idx, ins.src_tok),
+            is_ins -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs),
+            _ -> set_val_bounds(dst, carrier_min(ety), carrier_max_sm(ety), cs)
+        }
+    }
+}
+
 // Standalone acyclic single-instruction checker dispatch (O(1) subject switch, keeps check_linear_block 2-state).
 machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.op {
@@ -5719,6 +6261,23 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         85 -> check_bits_inst(ir, ins, idx, cs),                   // OP_BITS_EXTRACT
         86 -> check_bits_inst(ir, ins, idx, cs),                   // OP_BITS_INSERT
         87 -> check_align_of_loc_inst(prog, ir, ins, idx, cs),     // OP_ALIGN_OF_LOC
+        88 -> check_const_float_inst(prog, ins, idx, cs),          // OP_CONST_FLOAT
+        89 -> check_float_bin_inst(prog, ir, ins, idx, cs),        // OP_FADD
+        90 -> check_float_bin_inst(prog, ir, ins, idx, cs),        // OP_FSUB
+        91 -> check_float_bin_inst(prog, ir, ins, idx, cs),        // OP_FMUL
+        92 -> check_float_bin_inst(prog, ir, ins, idx, cs),        // OP_FDIV
+        93 -> check_fneg_inst(prog, ir, ins, idx, cs),             // OP_FNEG
+        94 -> check_ffma_inst(prog, ir, ins, idx, cs),             // OP_FFMA
+        95 -> check_fcmp_inst(prog, ir, ins, idx, cs),             // OP_FCMP
+        96 -> check_fcvt_inst(prog, ir, ins, idx, cs),             // OP_FCVT
+        97 -> check_fclass_inst(prog, ir, ins, idx, cs),           // OP_FCLASS
+        98 -> check_simd_splat_inst(prog, ir, ins, idx, cs),       // OP_SIMD_SPLAT
+        99 -> check_simd_load_inst(prog, ir, ins, idx, cs),        // OP_SIMD_LOAD
+        100 -> check_simd_store_inst(prog, ir, ins, idx, cs),      // OP_SIMD_STORE
+        101 -> check_simd_binop_inst(prog, ir, ins, idx, cs),      // OP_SIMD_BINOP
+        102 -> check_simd_unop_inst(prog, ir, ins, idx, cs),       // OP_SIMD_UNOP
+        103 -> check_simd_shuffle_inst(prog, ir, ins, idx, cs),    // OP_SIMD_SHUFFLE
+        104 -> check_simd_lane_inst(prog, ir, ins, idx, cs),       // OP_SIMD_LANE
         _  -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
 }
@@ -5872,19 +6431,19 @@ requires target < 32 {
         let i2: u64 = i0 + 2;
         let i3: u64 = i0 + 3;
         match src.val_known[i] == 1 {
-            true -> { cfg.val_lo[i0] = src.val_lo[i]; cfg.val_hi[i0] = src.val_hi[i]; cfg.val_flags[i0] = 1 | ((src.val_lo_neg[i] & 1) << 1) | ((src.val_hi_neg[i] & 1) << 2); },
+            true -> { cfg.val_lo[i0] = src.val_lo[i]; cfg.val_hi[i0] = src.val_hi[i]; cfg.val_flags[i0] = 1 | ((src.val_lo_neg[i] & 1) << 1) | ((src.val_hi_neg[i] & 1) << 2) | ((src.val_flt_flags[i] & 15) << 3); },
             _ -> { cfg.val_flags[i0] = 0; }
         };
         match src.val_known[i + 1] == 1 {
-            true -> { cfg.val_lo[i1] = src.val_lo[i + 1]; cfg.val_hi[i1] = src.val_hi[i + 1]; cfg.val_flags[i1] = 1 | ((src.val_lo_neg[i + 1] & 1) << 1) | ((src.val_hi_neg[i + 1] & 1) << 2); },
+            true -> { cfg.val_lo[i1] = src.val_lo[i + 1]; cfg.val_hi[i1] = src.val_hi[i + 1]; cfg.val_flags[i1] = 1 | ((src.val_lo_neg[i + 1] & 1) << 1) | ((src.val_hi_neg[i + 1] & 1) << 2) | ((src.val_flt_flags[i + 1] & 15) << 3); },
             _ -> { cfg.val_flags[i1] = 0; }
         };
         match src.val_known[i + 2] == 1 {
-            true -> { cfg.val_lo[i2] = src.val_lo[i + 2]; cfg.val_hi[i2] = src.val_hi[i + 2]; cfg.val_flags[i2] = 1 | ((src.val_lo_neg[i + 2] & 1) << 1) | ((src.val_hi_neg[i + 2] & 1) << 2); },
+            true -> { cfg.val_lo[i2] = src.val_lo[i + 2]; cfg.val_hi[i2] = src.val_hi[i + 2]; cfg.val_flags[i2] = 1 | ((src.val_lo_neg[i + 2] & 1) << 1) | ((src.val_hi_neg[i + 2] & 1) << 2) | ((src.val_flt_flags[i + 2] & 15) << 3); },
             _ -> { cfg.val_flags[i2] = 0; }
         };
         match src.val_known[i + 3] == 1 {
-            true -> { cfg.val_lo[i3] = src.val_lo[i + 3]; cfg.val_hi[i3] = src.val_hi[i + 3]; cfg.val_flags[i3] = 1 | ((src.val_lo_neg[i + 3] & 1) << 1) | ((src.val_hi_neg[i + 3] & 1) << 2); },
+            true -> { cfg.val_lo[i3] = src.val_lo[i + 3]; cfg.val_hi[i3] = src.val_hi[i + 3]; cfg.val_flags[i3] = 1 | ((src.val_lo_neg[i + 3] & 1) << 1) | ((src.val_hi_neg[i + 3] & 1) << 2) | ((src.val_flt_flags[i + 3] & 15) << 3); },
             _ -> { cfg.val_flags[i3] = 0; }
         };
         transition { _ -> st_v(cfg, bv, src, max_v, i + 4) }
@@ -5896,7 +6455,7 @@ requires target < 32 {
             true -> {
                 cfg.val_lo[idx] = src.val_lo[i];
                 cfg.val_hi[idx] = src.val_hi[i];
-                cfg.val_flags[idx] = 1 | ((src.val_lo_neg[i] & 1) << 1) | ((src.val_hi_neg[i] & 1) << 2);
+                cfg.val_flags[idx] = 1 | ((src.val_lo_neg[i] & 1) << 1) | ((src.val_hi_neg[i] & 1) << 2) | ((src.val_flt_flags[i] & 15) << 3);
             },
             _ -> {
                 cfg.val_flags[idx] = 0;
@@ -6033,20 +6592,20 @@ requires blk_id < 32 {
         let vf2: u8 = cfg.val_flags[i2];
         let vf3: u8 = cfg.val_flags[i3];
         match (vf0 & 1) == 1 {
-            true -> { dst.val_lo[i] = cfg.val_lo[i0]; dst.val_hi[i] = cfg.val_hi[i0]; dst.val_known[i] = 1; dst.val_lo_neg[i] = (vf0 >> 1) & 1; dst.val_hi_neg[i] = (vf0 >> 2) & 1; },
-            _ -> { dst.val_known[i] = 0; }
+            true -> { dst.val_lo[i] = cfg.val_lo[i0]; dst.val_hi[i] = cfg.val_hi[i0]; dst.val_known[i] = 1; dst.val_lo_neg[i] = (vf0 >> 1) & 1; dst.val_hi_neg[i] = (vf0 >> 2) & 1; dst.val_flt_flags[i] = (vf0 >> 3) & 15; },
+            _ -> { dst.val_known[i] = 0; dst.val_flt_flags[i] = 0; }
         };
         match (vf1 & 1) == 1 {
-            true -> { dst.val_lo[i + 1] = cfg.val_lo[i1]; dst.val_hi[i + 1] = cfg.val_hi[i1]; dst.val_known[i + 1] = 1; dst.val_lo_neg[i + 1] = (vf1 >> 1) & 1; dst.val_hi_neg[i + 1] = (vf1 >> 2) & 1; },
-            _ -> { dst.val_known[i + 1] = 0; }
+            true -> { dst.val_lo[i + 1] = cfg.val_lo[i1]; dst.val_hi[i + 1] = cfg.val_hi[i1]; dst.val_known[i + 1] = 1; dst.val_lo_neg[i + 1] = (vf1 >> 1) & 1; dst.val_hi_neg[i + 1] = (vf1 >> 2) & 1; dst.val_flt_flags[i + 1] = (vf1 >> 3) & 15; },
+            _ -> { dst.val_known[i + 1] = 0; dst.val_flt_flags[i + 1] = 0; }
         };
         match (vf2 & 1) == 1 {
-            true -> { dst.val_lo[i + 2] = cfg.val_lo[i2]; dst.val_hi[i + 2] = cfg.val_hi[i2]; dst.val_known[i + 2] = 1; dst.val_lo_neg[i + 2] = (vf2 >> 1) & 1; dst.val_hi_neg[i + 2] = (vf2 >> 2) & 1; },
-            _ -> { dst.val_known[i + 2] = 0; }
+            true -> { dst.val_lo[i + 2] = cfg.val_lo[i2]; dst.val_hi[i + 2] = cfg.val_hi[i2]; dst.val_known[i + 2] = 1; dst.val_lo_neg[i + 2] = (vf2 >> 1) & 1; dst.val_hi_neg[i + 2] = (vf2 >> 2) & 1; dst.val_flt_flags[i + 2] = (vf2 >> 3) & 15; },
+            _ -> { dst.val_known[i + 2] = 0; dst.val_flt_flags[i + 2] = 0; }
         };
         match (vf3 & 1) == 1 {
-            true -> { dst.val_lo[i + 3] = cfg.val_lo[i3]; dst.val_hi[i + 3] = cfg.val_hi[i3]; dst.val_known[i + 3] = 1; dst.val_lo_neg[i + 3] = (vf3 >> 1) & 1; dst.val_hi_neg[i + 3] = (vf3 >> 2) & 1; },
-            _ -> { dst.val_known[i + 3] = 0; }
+            true -> { dst.val_lo[i + 3] = cfg.val_lo[i3]; dst.val_hi[i + 3] = cfg.val_hi[i3]; dst.val_known[i + 3] = 1; dst.val_lo_neg[i + 3] = (vf3 >> 1) & 1; dst.val_hi_neg[i + 3] = (vf3 >> 2) & 1; dst.val_flt_flags[i + 3] = (vf3 >> 3) & 15; },
+            _ -> { dst.val_known[i + 3] = 0; dst.val_flt_flags[i + 3] = 0; }
         };
         transition { _ -> ld_v(cfg, bv, dst, max_v, i + 4) }
     }
@@ -6061,9 +6620,11 @@ requires blk_id < 32 {
                 dst.val_known[i] = 1;
                 dst.val_lo_neg[i] = (vf >> 1) & 1;
                 dst.val_hi_neg[i] = (vf >> 2) & 1;
+                dst.val_flt_flags[i] = (vf >> 3) & 15;
             },
             _ -> {
                 dst.val_known[i] = 0;
+                dst.val_flt_flags[i] = 0;
             }
         };
         transition { _ -> ld_v(cfg, bv, dst, max_v, i + 1) }
@@ -6291,16 +6852,18 @@ requires target < 32 {
         let i_lm: u64 = inc.val_lo[i];
         let d_hm: u64 = cfg.val_hi[idx];
         let i_hm: u64 = inc.val_hi[i];
-        transition d_ln == i_ln && d_hn == i_hn && d_lm == i_lm && d_hm == i_hm {
+        let d_ff: u8 = (vf >> 3) & 15;
+        let m_ff: u8 = d_ff & (inc.val_flt_flags[i] & 15);
+        transition d_ln == i_ln && d_hn == i_hn && d_lm == i_lm && d_hm == i_hm && d_ff == m_ff {
             true -> {},
-            _ -> write_mv(cfg, idx, d_ln, d_lm, i_ln, i_lm, d_hn, d_hm, i_hn, i_hm)
+            _ -> write_mv(cfg, idx, d_ln, d_lm, i_ln, i_lm, d_hn, d_hm, i_hn, i_hm, m_ff)
         }
     }
-    machine write_mv(cfg: @mutable CfgStates, idx: u64, d_ln: u8, d_lm: u64, i_ln: u8, i_lm: u64, d_hn: u8, d_hm: u64, i_hn: u8, i_hm: u64)
+    machine write_mv(cfg: @mutable CfgStates, idx: u64, d_ln: u8, d_lm: u64, i_ln: u8, i_lm: u64, d_hn: u8, d_hm: u64, i_hn: u8, i_hm: u64, m_ff: u8)
     requires idx < 16384 {
         let min_lo: SmInt = sm_min(SmInt { neg: d_ln, mag: d_lm }, SmInt { neg: i_ln, mag: i_lm });
         let max_hi: SmInt = sm_max(SmInt { neg: d_hn, mag: d_hm }, SmInt { neg: i_hn, mag: i_hm });
-        cfg.val_flags[idx] = 1 | ((min_lo.neg & 1) << 1) | ((max_hi.neg & 1) << 2);
+        cfg.val_flags[idx] = 1 | ((min_lo.neg & 1) << 1) | ((max_hi.neg & 1) << 2) | ((m_ff & 15) << 3);
         cfg.val_lo[idx] = min_lo.mag;
         cfg.val_hi[idx] = max_hi.mag;
     }

@@ -79,6 +79,7 @@ public const TY_UINT_BASE: u16 = 1000;  // Width-indexed unsigned `u<N>` / `uN` 
 public const TY_SINT_BASE: u16 = 1100;  // Width-indexed signed `i<N>` / `iN` (N not in {8,16,32,64}): 1100 + N.
 public const TY_QUAL_BASE: u16 = 2000;  // Domain-qualified type `T in D1 & D2`: 2000 + qual_slot (1..=127).
 public const TY_LAYOUT_BASE: u16 = 3000; // LayoutStorage<T, Policy>: 3000 + prog.types[] TypeId (1..=255).
+public const TY_SIMD_BASE: u16 = 4000;   // Fixed-width Simd<T, N>: 4000 + prog.types[] TypeId (1..=255, M15).
 
 public const ARITH_EXACT: u64 = 0; // Default Exact (static proof, zero runtime trap)
 public const ARITH_WRAP: u64 = 1;  // Wrapping (mod 2^W / count mod W)
@@ -197,6 +198,137 @@ public machine layout_storage_tid(ty: u16) -> u64 {
     transition ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + 256 {
         true -> (ty - TY_LAYOUT_BASE) as u64,
         _ -> 0
+    }
+}
+
+public machine is_float_type(ty: u16) -> bool {
+    ty == TY_F32 || ty == TY_F64
+}
+
+public machine is_float_type_p(prog: @|arena|::ProgramArena, ty: u16) -> bool {
+    is_float_type(strip_domains(prog, ty))
+}
+
+public machine is_simd_type(ty: u16) -> bool {
+    ty > TY_SIMD_BASE && ty < TY_SIMD_BASE + 256
+}
+
+public machine simd_tid(ty: u16) -> u64 {
+    transition ty > TY_SIMD_BASE && ty < TY_SIMD_BASE + 256 {
+        true -> (ty - TY_SIMD_BASE) as u64,
+        _ -> 0
+    }
+}
+
+public machine simd_elem_code(ty: u16) -> u16 {
+    transition ty {
+        3  -> 1,  // u8
+        13 -> 2,  // i8
+        9  -> 3,  // u16
+        14 -> 4,  // i16
+        4  -> 5,  // u32
+        15 -> 6,  // i32
+        5  -> 7,  // u64
+        16 -> 8,  // i64
+        25 -> 9,  // f32
+        26 -> 10, // f64
+        _  -> 0
+    }
+}
+
+public machine simd_code_to_elem(code: u64) -> u16 {
+    transition code {
+        1  -> TY_U8,
+        2  -> TY_I8,
+        3  -> TY_U16,
+        4  -> TY_I16,
+        5  -> TY_U32,
+        6  -> TY_I32,
+        7  -> TY_U64,
+        8  -> TY_I64,
+        9  -> TY_F32,
+        10 -> TY_F64,
+        _  -> TY_NONE
+    }
+}
+
+public machine simd_elem_ty_of(ty: u16) -> u16 {
+    let tid: u64 = simd_tid(ty);
+    transition tid >= 8 && tid < 256 {
+        true -> simd_code_to_elem(tid >> 3),
+        _ -> TY_NONE
+    }
+}
+
+public machine simd_lane_count_of(ty: u16) -> u64 {
+    let tid: u64 = simd_tid(ty);
+    transition tid >= 8 && tid < 256 {
+        true -> match (tid & 7) {
+            1 -> 2,
+            2 -> 4,
+            3 -> 8,
+            4 -> 16,
+            _ -> 0
+        },
+        _ -> 0
+    }
+}
+
+public machine simd_elem_ty(prog: @|arena|::ProgramArena, ty: u16) -> u16 {
+    let _p: u64 = prog.type_count;
+    simd_elem_ty_of(ty)
+}
+
+public machine simd_lane_count(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+    let _p: u64 = prog.type_count;
+    simd_lane_count_of(ty)
+}
+
+public machine simd_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+    let _p: u64 = prog.type_count;
+    let ety: u16 = simd_elem_ty_of(ty);
+    let n: u64 = simd_lane_count_of(ty);
+    let es: u64 = scalar_byte_size(ety);
+    transition n <= 16 && es <= 8 {
+        true -> (n * es),
+        _ -> 0
+    }
+}
+
+public machine is_simd_scalar_elem(ty: u16) -> bool {
+    simd_elem_code(ty) != 0
+}
+
+// Validate and intern `Simd<elem_ty, lanes>` into `prog.types[]` and return self-describing `TY_SIMD_BASE + ((elem_code << 3) | lane_code)`.
+public machine intern_simd_type(prog: @mutable |arena|::ProgramArena, elem_ty: u16, lanes: u64) -> u16 {
+    let ec: u16 = simd_elem_code(elem_ty);
+    let lc: u16 = match lanes { 2 -> 1, 4 -> 2, 8 -> 3, 16 -> 4, _ -> 0 };
+    let elem_sz: u64 = scalar_byte_size(elem_ty);
+    transition ec >= 1 && ec <= 10 && lc >= 1 && lc <= 4 && elem_sz >= 1 && elem_sz <= 8 && lanes >= 2 && lanes <= 16 && lanes * elem_sz <= 16 {
+        true -> do_int(prog, elem_ty, lanes, elem_sz, ec, lc),
+        _ -> TY_NONE
+    }
+    machine do_int(prog: @mutable |arena|::ProgramArena, elem_ty: u16, lanes: u64, elem_sz: u64, ec: u16, lc: u16) -> u16
+    requires elem_sz >= 1, elem_sz <= 8, lanes >= 2, lanes <= 16, lanes * elem_sz <= 16, ec >= 1, ec <= 10, lc >= 1, lc <= 4 {
+        let total_sz: u64 = lanes * elem_sz;
+        let bits: u64 = total_sz * 8;
+        let tid: u16 = |arena|::intern_type(prog, |arena|::TypeEntry {
+            kind: |arena|::TYK_SIMD,
+            flags: 0,
+            layout_flags: |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID,
+            copy_kind: |arena|::COPY_COPY,
+            lifetime_id: 0,
+            elem_ty: elem_ty,
+            decl_id: 0,
+            array_len: lanes,
+            bit_width: bits,
+            byte_size: total_sz,
+            align: total_sz
+        });
+        transition tid > 0 && tid < 256 {
+            true -> (TY_SIMD_BASE + (ec * 8 + lc)),
+            _ -> TY_NONE
+        }
     }
 }
 
@@ -511,6 +643,64 @@ public const OP_WIRE_STORE: u8 = 84;       // dst = byte_slice PlaceId, arg0 = o
 public const OP_BITS_EXTRACT: u8 = 85;     // dst = ValId, arg0 = container ValId, arg1 = src_lsb, imm = (dst_lsb<<16)|width
 public const OP_BITS_INSERT: u8 = 86;      // dst = container PlaceId, arg0 = field ValId, arg1 = src_lsb, imm = (dst_lsb<<16)|width
 public const OP_ALIGN_OF_LOC: u8 = 87;     // dst = ValId(TY_U64), arg0 = PlaceId/borrow ValId
+// M15 IEEE 754 Floating-Point & Fixed-Width SIMD opcodes (88..=104):
+public const OP_CONST_FLOAT: u8 = 88;      // dst = ValId, type_id = TY_F32|TY_F64, imm = exact IEEE bits
+public const OP_FADD: u8 = 89;             // dst = ValId, arg0 = lhs, arg1 = rhs, imm = policy (0=Quiet, 2=Sat, 3=Trap)
+public const OP_FSUB: u8 = 90;             // dst = ValId, arg0 = lhs, arg1 = rhs, imm = policy
+public const OP_FMUL: u8 = 91;             // dst = ValId, arg0 = lhs, arg1 = rhs, imm = policy
+public const OP_FDIV: u8 = 92;             // dst = ValId, arg0 = lhs, arg1 = rhs, imm = policy
+public const OP_FNEG: u8 = 93;             // dst = ValId, arg0 = src (IEEE sign-bit XOR, preserves NaN payload)
+public const OP_FFMA: u8 = 94;             // dst = ValId, arg0 = a, arg1 = b, imm = c ValId (explicit single-round FMA)
+public const OP_FCMP: u8 = 95;             // dst = ValId(TY_BOOL), arg0 = lhs, arg1 = rhs, imm = FCMP_*
+public const OP_FCVT: u8 = 96;             // dst = ValId, arg0 = src, type_id = dst_ty, imm = (FCVT_* << 4) | policy
+public const OP_FCLASS: u8 = 97;           // dst = ValId(TY_BOOL|TY_U8), arg0 = src, imm = FCLASS_*
+public const OP_SIMD_SPLAT: u8 = 98;       // dst = ValId(TY_SIMD_*), arg0 = scalar ValId
+public const OP_SIMD_LOAD: u8 = 99;        // dst = ValId(TY_SIMD_*), arg0 = src PlaceId, arg1 = byte_off ValId, imm = (aligned<<8)|extent
+public const OP_SIMD_STORE: u8 = 100;      // dst = dst PlaceId, arg0 = byte_off ValId, arg1 = vec ValId, imm = (aligned<<8)|extent
+public const OP_SIMD_BINOP: u8 = 101;      // dst = ValId, arg0 = lhs, arg1 = rhs, imm = SIMD_BIN_*
+public const OP_SIMD_UNOP: u8 = 102;       // dst = ValId, arg0 = src, imm = (SIMD_UN_* << 8) | param
+public const OP_SIMD_SHUFFLE: u8 = 103;    // dst = ValId, arg0 = lhs, arg1 = rhs, imm = packed 8x u8 lane indices in u64
+public const OP_SIMD_LANE: u8 = 104;       // dst = ValId, arg0 = vec, arg1 = scalar ValId (for insert) or 0, imm = (is_insert<<8)|lane_idx
+
+// OP_FCMP imm codes:
+public const FCMP_EQ: u64  = 0;
+public const FCMP_NEQ: u64 = 1;
+public const FCMP_LT: u64  = 2;
+public const FCMP_LE: u64  = 3;
+public const FCMP_GT: u64  = 4;
+public const FCMP_GE: u64  = 5;
+
+// OP_FCVT cv_kind (imm >> 4):
+public const FCVT_F2F: u64       = 0; // f32 <-> f64
+public const FCVT_I2F: u64       = 1; // int -> f32/f64
+public const FCVT_F2I: u64       = 2; // f32/f64 -> int (truncation toward zero)
+public const FCVT_TO_BITS: u64   = 3; // |float|::to_bits (f32->u32, f64->u64)
+public const FCVT_FROM_BITS: u64 = 4; // |float|::from_bits (u32->f32, u64->f64)
+
+// OP_FCLASS imm codes:
+public const FCLASS_IS_NAN: u64    = 0;
+public const FCLASS_IS_FINITE: u64 = 1;
+public const FCLASS_IS_INF: u64    = 2;
+public const FCLASS_CLASSIFY: u64  = 3;
+
+// OP_SIMD_BINOP imm codes:
+public const SIMD_BIN_ADD_WRAP: u64   = 0;
+public const SIMD_BIN_SUB_WRAP: u64   = 1;
+public const SIMD_BIN_MIN_S16: u64    = 2;
+public const SIMD_BIN_GT_S16: u64     = 3;
+public const SIMD_BIN_BIT_AND: u64    = 4;
+public const SIMD_BIN_BIT_ANDNOT: u64 = 5;
+public const SIMD_BIN_FADD: u64       = 6;
+public const SIMD_BIN_FSUB: u64       = 7;
+public const SIMD_BIN_FMUL: u64       = 8;
+public const SIMD_BIN_FDIV: u64       = 9;
+
+// OP_SIMD_UNOP sub-op codes (imm >> 8):
+public const SIMD_UN_SAR_IMM: u64          = 0;
+public const SIMD_UN_WIDEN_U8_I16: u64     = 1;
+public const SIMD_UN_NARROW_SAT_I16_U8: u64 = 2;
+public const SIMD_UN_ABS_WRAP_I16: u64     = 3;
+public const SIMD_UN_REDUCE_ADD: u64       = 4;
 
 // OP_RECAST imm flags (imm >> 8):
 public const RECAST_FLAG_DEFERRED: u64     = 1; // Exclusive deferred-establishment window
@@ -745,10 +935,12 @@ public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carri
     let k_wrap: [u8; 8] = "Wrapping";
     let k_sat: [u8; 10] = "Saturating";
     let k_trap: [u8; 8] = "Trapping";
+    let k_fin: [u8; 6] = "Finite";
     transition {
         span_eq_lit_ir(src, ns, nl, @k_wrap[..]) -> |arena|::DOM_BIT_WRAPPING,
         span_eq_lit_ir(src, ns, nl, @k_sat[..])  -> |arena|::DOM_BIT_SATURATING,
         span_eq_lit_ir(src, ns, nl, @k_trap[..]) -> |arena|::DOM_BIT_TRAPPING,
+        span_eq_lit_ir(src, ns, nl, @k_fin[..])  -> |arena|::DOM_BIT_FINITE,
         prog.domain_count >= 4 -> walk(src, prog, carrier_ty, ns, nl, 4, 0),
         _ -> 0
     }
@@ -1024,6 +1216,7 @@ public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 {
     let es: u64 = scalar_byte_size(p.elem_type);
     transition {
         p.type_id == TY_ARRAY && fc <= 1024 && es <= 8  -> push_place_sized(ir, p, es * fc, scalar_align(p.elem_type), err_pos),
+        is_simd_type(p.type_id)                         -> push_place_sized(ir, p, 16, 16, err_pos),
         p.type_id == TY_SLICE && p.kind == PLACE_PARAM  -> push_place_sized(ir, p, 24, 8, err_pos),
         p.type_id == TY_SLICE && fc == 2                -> push_place_sized(ir, p, 16, 8, err_pos),
         p.type_id == TY_SLICE                           -> push_place_sized(ir, p, 8, 8, err_pos),

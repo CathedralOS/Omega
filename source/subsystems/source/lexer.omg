@@ -47,6 +47,7 @@ public const TOK_IDENT: u16 = 1;
 public const TOK_INT: u16 = 2;
 public const TOK_STRING: u16 = 3;
 public const TOK_TICK_IDENT: u16 = 4; // 'a lifetime identifier
+public const TOK_FLOAT: u16 = 5;      // IEEE 754 decimal/scientific float literal (M15)
 
 public const TOK_MACHINE: u16 = 10;
 public const TOK_DATA: u16 = 11;
@@ -232,6 +233,17 @@ public const INT_SUF_I64: u8 = 8;
 public data ParsedInt [copy] {
     val: u64;
     suf_kind: u8; // INT_SUF_* constant
+    ok: bool;
+}
+
+public const FLT_SUF_NONE: u8 = 0;
+public const FLT_SUF_F32: u8  = 1;
+public const FLT_SUF_F64: u8  = 2;
+
+public data ParsedFloat [copy] {
+    bits: u64;    // Exact IEEE 754 binary32 (zero-extended) or binary64 bit pattern
+    is_f64: u8;   // 0 = f32, 1 = f64
+    suf_kind: u8; // FLT_SUF_* constant
     ok: bool;
 }
 
@@ -427,6 +439,461 @@ public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
         transition has_digit && sk != INT_SUF_NONE {
             true -> ParsedInt { val: acc, suf_kind: sk, ok: true },
             _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
+        }
+    }
+}
+
+// --- M15 IEEE 754 Float Suffix, Validation & Exact Pure-Integer Parser ---
+
+public machine parse_float_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 {
+    transition len == 3 && start < 1000000000 && start + 3 <= src.length {
+        true -> suf3(src, start),
+        _ -> FLT_SUF_NONE
+    }
+    machine suf3(src: @[u8], s: u64) -> u8
+    requires s < 1000000000, s + 3 <= src.length {
+        let b0: u8 = src[s];
+        let b1: u8 = src[s + 1];
+        let b2: u8 = src[s + 2];
+        transition {
+            b0 == 102 && b1 == 51 && b2 == 50 -> FLT_SUF_F32, // "f32"
+            b0 == 102 && b1 == 54 && b2 == 52 -> FLT_SUF_F64, // "f64"
+            _ -> FLT_SUF_NONE
+        }
+    }
+}
+
+machine is_non_decimal_prefix(src: @[u8], start: u64, end: u64) -> bool {
+    transition start < 1000000000 && start + 1 < end && end <= src.length {
+        true -> chk(src, start),
+        _ -> false
+    }
+    machine chk(src: @[u8], start: u64) -> bool
+    requires start < 1000000000, start + 1 < src.length {
+        let b0: u8 = src[start];
+        let b1: u8 = src[start + 1];
+        b0 == 48 && (b1 == 120 || b1 == 98 || b1 == 111) // 0x, 0b, 0o
+    }
+}
+
+machine shl_w(x: u64, k: u64) -> u64 {
+    let xw: u64 in Wrapping = x as +Wrapping;
+    transition k < 64 {
+        true -> ((xw << k) as u64),
+        _ -> 0
+    }
+}
+
+machine add_w(a: u64, b: u64) -> u64 {
+    let aw: u64 in Wrapping = a as +Wrapping;
+    let bw: u64 in Wrapping = b as +Wrapping;
+    (aw + bw) as u64
+}
+
+// Validate a decimal/scientific float token with optional `f32`/`f64` suffix.
+machine validate_float_token(src: @[u8], start: u64, len: u64) -> bool {
+    transition len > 0 && start <= src.length && len <= src.length - start {
+        true -> walk_int(src, start, start + len, false, false),
+        _ -> false
+    }
+    machine walk_int(src: @[u8], i: u64, end: u64, has_d: bool, has_dot_or_e: bool) -> bool
+    requires i <= end, end <= src.length {
+        transition i < end {
+            true -> step_int(src, i, end, has_d, has_dot_or_e),
+            _ -> (has_d && has_dot_or_e)
+        }
+    }
+    machine step_int(src: @[u8], i: u64, end: u64, has_d: bool, has_dot_or_e: bool) -> bool
+    requires i < end, end <= src.length {
+        let b: u8 = src[i];
+        transition {
+            b == 95 -> walk_int(src, i + 1, end, has_d, has_dot_or_e),
+            b >= 48 && b <= 57 -> walk_int(src, i + 1, end, true, has_dot_or_e),
+            b == 46 && has_d -> walk_frac(src, i + 1, end, false),
+            (b == 101 || b == 69) && has_d -> start_exp(src, i + 1, end),
+            b == 102 && has_d -> (parse_float_suffix_kind(src, i, end - i) != FLT_SUF_NONE),
+            _ -> false
+        }
+    }
+    machine walk_frac(src: @[u8], i: u64, end: u64, has_fd: bool) -> bool
+    requires i <= end, end <= src.length {
+        transition i < end {
+            true -> step_frac(src, i, end, has_fd),
+            _ -> has_fd
+        }
+    }
+    machine step_frac(src: @[u8], i: u64, end: u64, has_fd: bool) -> bool
+    requires i < end, end <= src.length {
+        let b: u8 = src[i];
+        transition {
+            b == 95 -> walk_frac(src, i + 1, end, has_fd),
+            b >= 48 && b <= 57 -> walk_frac(src, i + 1, end, true),
+            (b == 101 || b == 69) && has_fd -> start_exp(src, i + 1, end),
+            b == 102 && has_fd -> (parse_float_suffix_kind(src, i, end - i) != FLT_SUF_NONE),
+            _ -> false
+        }
+    }
+    machine start_exp(src: @[u8], i: u64, end: u64) -> bool
+    requires i <= end, end <= src.length {
+        transition i < end {
+            true -> check_sign(src, i, end),
+            _ -> false
+        }
+    }
+    machine check_sign(src: @[u8], i: u64, end: u64) -> bool
+    requires i < end, end <= src.length {
+        let b: u8 = src[i];
+        transition b == 43 || b == 45 {
+            true -> walk_exp(src, i + 1, end, false),
+            _ -> walk_exp(src, i, end, false)
+        }
+    }
+    machine walk_exp(src: @[u8], i: u64, end: u64, has_ed: bool) -> bool
+    requires i <= end, end <= src.length {
+        transition i < end {
+            true -> step_exp(src, i, end, has_ed),
+            _ -> has_ed
+        }
+    }
+    machine step_exp(src: @[u8], i: u64, end: u64, has_ed: bool) -> bool
+    requires i < end, end <= src.length {
+        let b: u8 = src[i];
+        transition {
+            b == 95 -> walk_exp(src, i + 1, end, has_ed),
+            b >= 48 && b <= 57 -> walk_exp(src, i + 1, end, true),
+            b == 102 && has_ed -> (parse_float_suffix_kind(src, i, end - i) != FLT_SUF_NONE),
+            _ -> false
+        }
+    }
+}
+
+data Norm128 [copy] {
+    hi: u64;
+    lo: u64;
+    exp2: i64;
+    sticky: bool;
+}
+
+// Pure-integer decimal-to-IEEE-754 converter (binary32 & binary64, round-to-nearest-ties-to-even).
+// Zero host floating-point dependency so self-hosting is bit-identical across all hosts.
+public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool) -> ParsedFloat {
+    transition len > 0 && start <= src.length && len <= src.length - start {
+        true -> scan_int(src, start, start + len, 0, 0, 0, false, false, want_f64),
+        _ -> ParsedFloat { bits: 0, is_f64: 0, suf_kind: FLT_SUF_NONE, ok: false }
+    }
+
+    machine fail_f() -> ParsedFloat {
+        ParsedFloat { bits: 0, is_f64: 0, suf_kind: FLT_SUF_NONE, ok: false }
+    }
+
+    machine scan_int(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, has_d: bool, want_f64: bool) -> ParsedFloat
+    requires i <= end, end <= src.length {
+        transition i < end {
+            true -> step_int(src, i, end, sig, ndig, exp10, trunc_nz, has_d, want_f64),
+            _ -> finish_dec(sig, exp10, trunc_nz, has_d, FLT_SUF_NONE, want_f64)
+        }
+    }
+    machine step_int(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, has_d: bool, want_f64: bool) -> ParsedFloat
+    requires i < end, end <= src.length {
+        let b: u8 = src[i];
+        transition {
+            b == 95 -> scan_int(src, i + 1, end, sig, ndig, exp10, trunc_nz, has_d, want_f64),
+            b >= 48 && b <= 57 -> add_int_d(src, i, end, sig, ndig, exp10, trunc_nz, (b - 48) as u64, want_f64),
+            b == 46 && has_d -> scan_frac(src, i + 1, end, sig, ndig, exp10, trunc_nz, false, want_f64),
+            (b == 101 || b == 69) && has_d -> start_exp(src, i + 1, end, sig, exp10, trunc_nz, want_f64),
+            b == 102 && has_d -> finish_suf(src, i, end, sig, exp10, trunc_nz, want_f64),
+            _ -> fail_f()
+        }
+    }
+    machine add_int_d(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, d: u64, want_f64: bool) -> ParsedFloat
+    requires i < end, end <= src.length, d < 10 {
+        transition {
+            sig == 0 && d == 0 -> scan_int(src, i + 1, end, 0, 0, exp10, trunc_nz, true, want_f64),
+            ndig < 19 && sig <= 1844674407370955160 -> scan_int(src, i + 1, end, sig * 10 + d, ndig + 1, exp10, trunc_nz, true, want_f64),
+            exp10 < 1000000 -> scan_int(src, i + 1, end, sig, ndig, exp10 + 1, trunc_nz || (d != 0), true, want_f64),
+            _ -> scan_int(src, i + 1, end, sig, ndig, exp10, trunc_nz || (d != 0), true, want_f64)
+        }
+    }
+
+    machine scan_frac(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, has_fd: bool, want_f64: bool) -> ParsedFloat
+    requires i <= end, end <= src.length {
+        transition i < end {
+            true -> step_frac(src, i, end, sig, ndig, exp10, trunc_nz, has_fd, want_f64),
+            _ -> finish_dec(sig, exp10, trunc_nz, has_fd, FLT_SUF_NONE, want_f64)
+        }
+    }
+    machine step_frac(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, has_fd: bool, want_f64: bool) -> ParsedFloat
+    requires i < end, end <= src.length {
+        let b: u8 = src[i];
+        transition {
+            b == 95 -> scan_frac(src, i + 1, end, sig, ndig, exp10, trunc_nz, has_fd, want_f64),
+            b >= 48 && b <= 57 -> add_frac_d(src, i, end, sig, ndig, exp10, trunc_nz, (b - 48) as u64, want_f64),
+            (b == 101 || b == 69) && has_fd -> start_exp(src, i + 1, end, sig, exp10, trunc_nz, want_f64),
+            b == 102 && has_fd -> finish_suf(src, i, end, sig, exp10, trunc_nz, want_f64),
+            _ -> fail_f()
+        }
+    }
+    machine add_frac_d(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, d: u64, want_f64: bool) -> ParsedFloat
+    requires i < end, end <= src.length, d < 10 {
+        transition {
+            sig == 0 && d == 0 && exp10 > -1000000 -> scan_frac(src, i + 1, end, 0, 0, exp10 - 1, trunc_nz, true, want_f64),
+            ndig < 19 && sig <= 1844674407370955160 && exp10 > -1000000 -> scan_frac(src, i + 1, end, sig * 10 + d, ndig + 1, exp10 - 1, trunc_nz, true, want_f64),
+            _ -> scan_frac(src, i + 1, end, sig, ndig, exp10, trunc_nz || (d != 0), true, want_f64)
+        }
+    }
+
+    machine start_exp(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, want_f64: bool) -> ParsedFloat
+    requires i <= end, end <= src.length {
+        transition i < end {
+            true -> chk_sign(src, i, end, sig, exp10, trunc_nz, want_f64),
+            _ -> fail_f()
+        }
+    }
+    machine chk_sign(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, want_f64: bool) -> ParsedFloat
+    requires i < end, end <= src.length {
+        let b: u8 = src[i];
+        transition {
+            b == 43 -> scan_exp(src, i + 1, end, sig, exp10, trunc_nz, false, 0, false, want_f64),
+            b == 45 -> scan_exp(src, i + 1, end, sig, exp10, trunc_nz, true, 0, false, want_f64),
+            _ -> scan_exp(src, i, end, sig, exp10, trunc_nz, false, 0, false, want_f64)
+        }
+    }
+    machine scan_exp(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, eneg: bool, eval: i64, has_ed: bool, want_f64: bool) -> ParsedFloat
+    requires i <= end, end <= src.length {
+        transition i < end {
+            true -> step_exp(src, i, end, sig, exp10, trunc_nz, eneg, eval, has_ed, want_f64),
+            _ -> apply_exp(sig, exp10, trunc_nz, eneg, eval, has_ed, FLT_SUF_NONE, want_f64)
+        }
+    }
+    machine step_exp(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, eneg: bool, eval: i64, has_ed: bool, want_f64: bool) -> ParsedFloat
+    requires i < end, end <= src.length {
+        let b: u8 = src[i];
+        transition {
+            b == 95 -> scan_exp(src, i + 1, end, sig, exp10, trunc_nz, eneg, eval, has_ed, want_f64),
+            b >= 48 && b <= 57 -> acc_exp(src, i, end, sig, exp10, trunc_nz, eneg, eval, (b - 48) as i64, want_f64),
+            b == 102 && has_ed -> finish_exp_suf(src, i, end, sig, exp10, trunc_nz, eneg, eval, want_f64),
+            _ -> fail_f()
+        }
+    }
+    machine acc_exp(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, eneg: bool, eval: i64, d: i64, want_f64: bool) -> ParsedFloat
+    requires i < end, end <= src.length, d >= 0, d < 10 {
+        let nv: i64 = match eval >= 0 && eval < 100000 { true -> eval * 10 + d, _ -> 100000 };
+        scan_exp(src, i + 1, end, sig, exp10, trunc_nz, eneg, nv, true, want_f64)
+    }
+    machine finish_exp_suf(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, eneg: bool, eval: i64, want_f64: bool) -> ParsedFloat
+    requires i < end, end <= src.length {
+        let sk: u8 = parse_float_suffix_kind(src, i, end - i);
+        transition sk != FLT_SUF_NONE {
+            true -> apply_exp(sig, exp10, trunc_nz, eneg, eval, true, sk, want_f64),
+            _ -> fail_f()
+        }
+    }
+    machine apply_exp(sig: u64, exp10: i64, trunc_nz: bool, eneg: bool, eval: i64, has_ed: bool, sk: u8, want_f64: bool) -> ParsedFloat {
+        let delta: i64 = match eneg && eval >= 0 && eval <= 100000 {
+            true -> (0 - eval),
+            _ -> match eval >= 0 && eval <= 100000 { true -> eval, _ -> 100000 }
+        };
+        let total: i64 = match exp10 >= -1000000 && exp10 <= 1000000 {
+            true -> (exp10 + delta),
+            _ -> exp10
+        };
+        finish_dec(sig, total, trunc_nz, has_ed, sk, want_f64)
+    }
+    machine finish_suf(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, want_f64: bool) -> ParsedFloat
+    requires i < end, end <= src.length {
+        let sk: u8 = parse_float_suffix_kind(src, i, end - i);
+        transition sk != FLT_SUF_NONE {
+            true -> finish_dec(sig, exp10, trunc_nz, true, sk, want_f64),
+            _ -> fail_f()
+        }
+    }
+
+    machine finish_dec(sig: u64, exp10: i64, trunc_nz: bool, ok_in: bool, sk: u8, want_f64: bool) -> ParsedFloat {
+        let use_f64: bool = match sk {
+            1 -> false,
+            2 -> true,
+            _ -> want_f64
+        };
+        let f64_flag: u8 = match use_f64 { true -> 1, _ -> 0 };
+        transition {
+            !ok_in -> fail_f(),
+            sig == 0 -> ParsedFloat { bits: 0, is_f64: f64_flag, suf_kind: sk, ok: true },
+            exp10 > 350 -> ParsedFloat { bits: match use_f64 { true -> 9218868437227405312u64, _ -> 2139095040u64 }, is_f64: f64_flag, suf_kind: sk, ok: true },
+            exp10 < -350 -> ParsedFloat { bits: 0, is_f64: f64_flag, suf_kind: sk, ok: true },
+            _ -> convert_dec(sig, exp10, trunc_nz, use_f64, sk)
+        }
+    }
+
+    machine convert_dec(sig: u64, exp10: i64, trunc_nz: bool, use_f64: bool, sk: u8) -> ParsedFloat
+    requires sig > 0, exp10 >= -350, exp10 <= 350 {
+        let n0: Norm128 = norm_u64(sig, 0, 0, trunc_nz);
+        let n1: Norm128 = scale_pow10(n0, exp10);
+        let bits: u64 = match use_f64 {
+            true -> pack_f64(n1),
+            _ -> pack_f32(n1)
+        };
+        let f64_flag: u8 = match use_f64 { true -> 1, _ -> 0 };
+        ParsedFloat { bits: bits, is_f64: f64_flag, suf_kind: sk, ok: true }
+    }
+
+    machine norm_u64(hi: u64, lo: u64, exp2: i64, sticky: bool) -> Norm128 {
+        walk(hi, lo, exp2, sticky, 0)
+        machine walk(hi: u64, lo: u64, exp2: i64, sticky: bool, steps: u64) -> Norm128 {
+            transition (hi & 9223372036854775808u64) == 0 && (hi != 0 || lo != 0) && steps < 128 && exp2 > -100000 {
+                true -> walk(shl_w(hi, 1) | (lo >> 63), shl_w(lo, 1), exp2 - 1, sticky, steps + 1),
+                _ -> Norm128 { hi: hi, lo: lo, exp2: exp2, sticky: sticky }
+            }
+        }
+    }
+
+    // Multiply normalized 128-bit (hi, lo) by 5 and re-normalize to bit 63 = 1.
+    machine mul5_norm(n: Norm128) -> Norm128 {
+        // Compute (hi, lo) * 5 = (hi, lo) * 4 + (hi, lo) with exact 131-bit result:
+        let lo_sh2: u64 = shl_w(n.lo, 2);
+        let lo_new: u64 = add_w(lo_sh2, n.lo);
+        let c_lo: u64 = match lo_new < lo_sh2 { true -> 1, _ -> 0 };
+        let c_sh2: u64 = n.lo >> 62; // 0..3
+        let hi_sh2: u64 = shl_w(n.hi, 2) | c_sh2;
+        let top_bits: u64 = n.hi >> 62; // 2 or 3 (since bit 63 of n.hi is 1)
+        let h1: u64 = add_w(hi_sh2, n.hi);
+        let c1: u64 = match h1 < hi_sh2 { true -> 1, _ -> 0 };
+        let h2: u64 = add_w(h1, c_lo);
+        let c2: u64 = match h2 < h1 { true -> 1, _ -> 0 };
+        let top: u64 = top_bits + c1 + c2; // 2..5
+        // Shift right by sh = 2 (if top < 4) or 3 (if top >= 4):
+        let sh: u64 = match top >= 4 { true -> 3, _ -> 2 };
+        let rsh: u64 = 64 - sh;
+        let out_hi: u64 = shl_w(top, rsh) | (h2 >> sh);
+        let out_lo: u64 = shl_w(h2, rsh) | (lo_new >> sh);
+        let lost_mask: u64 = match sh == 3 { true -> 7, _ -> 3 };
+        let out_sticky: bool = n.sticky || ((lo_new & lost_mask) != 0);
+        let ne: i64 = match n.exp2 < 100000 && n.exp2 > -100000 { true -> n.exp2 + (sh as i64) + 1, _ -> n.exp2 };
+        Norm128 { hi: out_hi, lo: out_lo, exp2: ne, sticky: out_sticky }
+    }
+
+    // Divide normalized 128-bit (hi, lo) by 5 and re-normalize to bit 63 = 1.
+    machine div5_norm(n: Norm128) -> Norm128 {
+        let q_hi: u64 = n.hi / 5;
+        let r_hi: u64 = n.hi % 5; // 0..4
+        let mid: u64 = shl_w(r_hi, 32) | (n.lo >> 32);
+        let q_mid: u64 = mid / 5;
+        let r_mid: u64 = mid % 5;
+        let bot: u64 = shl_w(r_mid, 32) | (n.lo & 4294967295u64);
+        let q_bot: u64 = bot / 5;
+        let r_bot: u64 = bot % 5;
+        let q_lo: u64 = shl_w(q_mid, 32) | q_bot;
+        let out_sticky: bool = n.sticky || (r_bot != 0);
+        let ne: i64 = match n.exp2 > -100000 { true -> n.exp2 - 1, _ -> n.exp2 };
+        norm_u64(q_hi, q_lo, ne, out_sticky)
+    }
+
+    machine scale_pow10(n: Norm128, exp10: i64) -> Norm128 {
+        transition {
+            exp10 > 0 -> loop_pos(n, exp10),
+            exp10 < 0 -> loop_neg(n, exp10),
+            _ -> n
+        }
+        machine loop_pos(n: Norm128, e: i64) -> Norm128 {
+            transition e > 0 && e <= 350 {
+                true -> loop_pos(mul5_norm(n), e - 1),
+                _ -> n
+            }
+        }
+        machine loop_neg(n: Norm128, e: i64) -> Norm128 {
+            transition e < 0 && e >= -350 {
+                true -> loop_neg(div5_norm(n), e + 1),
+                _ -> n
+            }
+        }
+    }
+
+    // Pack normalized 128-bit value into IEEE 754 binary64 (round-to-nearest-ties-to-even).
+    machine pack_f64(n: Norm128) -> u64 {
+        let e: i64 = match n.exp2 > -100000 && n.exp2 < 100000 { true -> n.exp2 + 63, _ -> n.exp2 };
+        transition {
+            e > 1023 -> 9218868437227405312u64, // +inf
+            e >= -1022 -> pack_normal_f64(n, e),
+            e >= -1075 -> pack_sub_f64(n, e),
+            _ -> 0u64
+        }
+        machine pack_normal_f64(n: Norm128, e: i64) -> u64
+        requires e >= -1022, e <= 1023 {
+            let m0: u64 = n.hi >> 11; // 53 bits, bit 52 == 1
+            let guard: u64 = (n.hi >> 10) & 1;
+            let rs: bool = ((n.hi & 1023) != 0) || (n.lo != 0) || n.sticky;
+            let inc: u64 = match guard == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
+            let m1: u64 = m0 + inc;
+            let ovf: bool = m1 >= 9007199254740992u64; // 1 << 53
+            let mf: u64 = match ovf { true -> (m1 >> 1), _ -> m1 };
+            let ef: i64 = match ovf { true -> (e + 1), _ -> e };
+            transition ef > 1023 {
+                true -> 9218868437227405312u64,
+                _ -> (((ef + 1023) as u64) << 52) | (mf & 4503599627370495u64)
+            }
+        }
+        machine pack_sub_f64(n: Norm128, e: i64) -> u64
+        requires e >= -1075, e < -1022 {
+            // Total right shift from 64-bit n.hi to 52-bit subnormal mantissa = 11 + (-1022 - e) = -1011 - e (12..64).
+            let sh: u64 = (-1011 - e) as u64;
+            transition sh < 64 {
+                true -> do_sub(n, sh),
+                _ -> match (n.hi > 9223372036854775808u64) || (n.hi == 9223372036854775808u64 && (n.lo != 0 || n.sticky)) { true -> 1u64, _ -> 0u64 }
+            }
+        }
+        machine do_sub(n: Norm128, sh: u64) -> u64
+        requires sh >= 12, sh < 64 {
+            let m0: u64 = n.hi >> sh;
+            let g_sh: u64 = sh - 1;
+            let guard: u64 = (n.hi >> g_sh) & 1;
+            let low_mask: u64 = ((shl_w(1u64, g_sh) as +Wrapping) - (1u64 as +Wrapping)) as u64;
+            let rs: bool = ((n.hi & low_mask) != 0) || (n.lo != 0) || n.sticky;
+            let inc: u64 = match guard == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
+            add_w(m0, inc)
+        }
+    }
+
+    // Pack normalized 128-bit value into IEEE 754 binary32 (round-to-nearest-ties-to-even).
+    machine pack_f32(n: Norm128) -> u64 {
+        let e: i64 = match n.exp2 > -100000 && n.exp2 < 100000 { true -> n.exp2 + 63, _ -> n.exp2 };
+        transition {
+            e > 127 -> 2139095040u64, // +inf (0x7F80_0000)
+            e >= -126 -> pack_normal_f32(n, e),
+            e >= -150 -> pack_sub_f32(n, e),
+            _ -> 0u64
+        }
+        machine pack_normal_f32(n: Norm128, e: i64) -> u64
+        requires e >= -126, e <= 127 {
+            let m0: u64 = n.hi >> 40; // 24 bits, bit 23 == 1
+            let guard: u64 = (n.hi >> 39) & 1;
+            let rs: bool = ((n.hi & 549755813887u64) != 0) || (n.lo != 0) || n.sticky;
+            let inc: u64 = match guard == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
+            let m1: u64 = m0 + inc;
+            let ovf: bool = m1 >= 16777216u64; // 1 << 24
+            let mf: u64 = match ovf { true -> (m1 >> 1), _ -> m1 };
+            let ef: i64 = match ovf { true -> (e + 1), _ -> e };
+            transition ef > 127 {
+                true -> 2139095040u64,
+                _ -> (((ef + 127) as u64) << 23) | (mf & 8388607u64)
+            }
+        }
+        machine pack_sub_f32(n: Norm128, e: i64) -> u64
+        requires e >= -150, e < -126 {
+            // Total right shift from 64-bit n.hi to 23-bit subnormal mantissa = 40 + (-126 - e) = -86 - e (41..64).
+            let sh: u64 = (-86 - e) as u64;
+            transition sh < 64 {
+                true -> do_sub(n, sh),
+                _ -> match (n.hi > 9223372036854775808u64) || (n.hi == 9223372036854775808u64 && (n.lo != 0 || n.sticky)) { true -> 1u64, _ -> 0u64 }
+            }
+        }
+        machine do_sub(n: Norm128, sh: u64) -> u64
+        requires sh >= 41, sh < 64 {
+            let m0: u64 = n.hi >> sh;
+            let g_sh: u64 = sh - 1;
+            let guard: u64 = (n.hi >> g_sh) & 1;
+            let low_mask: u64 = ((shl_w(1u64, g_sh) as +Wrapping) - (1u64 as +Wrapping)) as u64;
+            let rs: bool = ((n.hi & low_mask) != 0) || (n.lo != 0) || n.sticky;
+            let inc: u64 = match guard == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
+            add_w(m0, inc)
         }
     }
 }
@@ -668,26 +1135,75 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
 
-    // --- Integer literals ---
-    // @Incomplete[2026-11-28]: Float literals (3.14, 1e-5) and char literals ('a')
-    // are not scanned yet; numbers currently consume ASCII alphanumeric runs so
-    // hex (`0xFF`) and suffixed integers (`42u8`) stay one token.
+    // --- Integer & IEEE 754 Float literals ---
 
     machine check_int(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
     requires start <= idx, idx < src.length {
         let c: u8 = src[idx];
         let is_ic: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
+        let non_dec: bool = is_non_decimal_prefix(src, start, idx);
+        let dot_digit: bool = c == 46 && !non_dec && idx + 1 < src.length && is_digit(src[idx + 1]);
+        let exp_sign: bool = (c == 101 || c == 69) && !non_dec && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45);
         transition {
+            dot_digit -> check_float_frac(src, start, idx + 1, ts),
+            exp_sign -> check_float_exp_start(src, start, idx + 2, ts),
+            (c == 101 || c == 69) && !non_dec -> check_float_exp_start(src, start, idx + 1, ts),
             is_ic && idx + 1 < src.length -> check_int(src, start, idx + 1, ts),
-            is_ic -> emit_int(src, start, idx + 1, ts),
-            _ -> emit_int(src, start, idx, ts)
+            is_ic -> emit_int_or_flt(src, start, idx + 1, ts),
+            _ -> emit_int_or_flt(src, start, idx, ts)
         }
     }
-    machine emit_int(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
+    machine check_float_frac(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx <= src.length {
+        transition idx < src.length {
+            true -> step_ff(src, start, idx, ts),
+            _ -> emit_float(src, start, idx, ts)
+        }
+    }
+    machine step_ff(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx < src.length {
+        let c: u8 = src[idx];
+        let is_ic: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
+        let exp_sign: bool = (c == 101 || c == 69) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45);
+        transition {
+            c == 46 -> fail_at(ts, idx), // Reject multiple dots (e.g. `1.2.3`)
+            exp_sign -> check_float_exp_start(src, start, idx + 2, ts),
+            c == 101 || c == 69 -> check_float_exp_start(src, start, idx + 1, ts),
+            is_ic -> check_float_frac(src, start, idx + 1, ts),
+            _ -> emit_float(src, start, idx, ts)
+        }
+    }
+    machine check_float_exp_start(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx <= src.length {
+        transition idx < src.length {
+            true -> step_fe(src, start, idx, ts),
+            _ -> emit_float(src, start, idx, ts)
+        }
+    }
+    machine step_fe(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx < src.length {
+        let c: u8 = src[idx];
+        let is_ic: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
+        transition {
+            c == 46 -> fail_at(ts, idx), // Reject `.` inside exponent
+            is_ic -> check_float_exp_start(src, start, idx + 1, ts),
+            _ -> emit_float(src, start, idx, ts)
+        }
+    }
+    machine emit_float(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
     requires start <= end, end <= src.length {
         let len: u64 = end - start;
-        transition len == 1 || validate_int_token(src, start, len) {
-            true -> push_and_go(src, start, end, TOK_INT, ts),
+        transition validate_float_token(src, start, len) {
+            true -> push_and_go(src, start, end, TOK_FLOAT, ts),
+            _ -> fail_at(ts, start)
+        }
+    }
+    machine emit_int_or_flt(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
+    requires start <= end, end <= src.length {
+        let len: u64 = end - start;
+        transition {
+            len == 1 || validate_int_token(src, start, len) -> push_and_go(src, start, end, TOK_INT, ts),
+            !is_non_decimal_prefix(src, start, end) && validate_float_token(src, start, len) -> push_and_go(src, start, end, TOK_FLOAT, ts),
             _ -> fail_at(ts, start)
         }
     }

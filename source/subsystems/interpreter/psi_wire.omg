@@ -98,6 +98,19 @@ public const P_OP_SLICE_WRITE: u8 = 63;
 public const P_OP_GET_TAG: u8     = 66;
 public const P_OP_BORROW: u8      = 69;
 public const P_OP_SLICE_LEN: u8   = 115;
+// M15 IEEE 754 float & fixed-width SIMD tags (`encoding.md` + extensions 148..=152):
+public const P_OP_FLOAT_CONST: u8      = 44;
+public const P_OP_FLOAT_FMA: u8        = 45;
+public const P_OP_FLOAT_CMP: u8        = 65;
+public const P_OP_FLOAT_POLICY: u8     = 99;
+public const P_OP_SCALAR_REPR_VIEW: u8 = 101;
+public const P_OP_SIMD_BIN: u8         = 142;
+public const P_OP_SIMD_UN: u8          = 143;
+public const P_OP_SIMD_SPLAT: u8       = 148;
+public const P_OP_SIMD_LOAD: u8        = 149;
+public const P_OP_SIMD_STORE: u8       = 150;
+public const P_OP_SIMD_SHUFFLE: u8     = 151;
+public const P_OP_SIMD_LANE: u8        = 152;
 
 // --- Canonical `encoding.md` Terminator Tags ---
 
@@ -168,7 +181,9 @@ public data PsiExecState {
     frame_pc: [u64; 16];         // Next op index within block (0..=blk_op_count)
     frame_ret_dst: [u64; 16];    // Caller ValId receiving return value (0 if unit)
     vals: [u64; 2048];           // frame * 128 + val_id
+    vec_hi: [u64; 256];          // Upper 64 bits for 128-bit SIMD values (val_id < 256, M15)
     places: [u64; 1024];         // frame * 64 + place_id
+    places_hi: [u64; 64];        // Upper 64 bits for 128-bit SIMD places (M15)
     work_budget: u64;
     steps: u64;
 }
@@ -230,6 +245,18 @@ public machine is_valid_psi_op_tag(tag: u8) -> bool {
         66  -> true,  // GetTag
         69  -> true,  // EstablishReference
         115 -> true,  // SliceLen
+        44  -> true,  // FloatConstant (M15)
+        45  -> true,  // FloatFma (M15)
+        65  -> true,  // FloatCmp (M15)
+        99  -> true,  // FloatPolicy (M15)
+        101 -> true,  // ScalarReprView / FloatCvt / FloatClass (M15)
+        142 -> true,  // SimdBin (M15)
+        143 -> true,  // SimdUn (M15)
+        148 -> true,  // SimdSplat (M15)
+        149 -> true,  // SimdLoad (M15)
+        150 -> true,  // SimdStore (M15)
+        151 -> true,  // SimdShuffle (M15)
+        152 -> true,  // SimdLane (M15)
         // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87 and all unknown tags:
         _   -> false
     }
@@ -449,6 +476,7 @@ machine w_scalar_type(buf: @mutable PsiBuffer, ty: u16) -> bool {
         ty == |fir|::TY_F32  -> (w_u8(buf, 3) && w_u8(buf, 1)),
         ty == |fir|::TY_F64  -> (w_u8(buf, 3) && w_u8(buf, 2)),
         ty == |fir|::TY_ADDRESS -> (w_u8(buf, 2) && w_u8(buf, 3) && w_u16(buf, 64)),
+        |fir|::is_simd_type(ty) -> (w_u8(buf, 5) && w_u16(buf, ty)),
         ty == |fir|::TY_UNIT || ty == |fir|::TY_NONE -> (w_u8(buf, 2) && w_u8(buf, 2) && w_u16(buf, 0)),
         _ -> w_int_type(buf, ty)
     }
@@ -474,6 +502,14 @@ machine r_scalar_type(buf: @mutable PsiBuffer) -> ReadTy {
             2 -> read_int_ty(buf),
             3 -> read_float_ty(buf),
             4 -> read_callable_ty(buf),
+            5 -> read_simd_ty(buf),
+            _ -> bad_ty(buf)
+        }
+    }
+    machine read_simd_ty(buf: @mutable PsiBuffer) -> ReadTy {
+        let s: ReadU16 = r_u16(buf);
+        transition s.ok && |fir|::is_simd_type(s.val) {
+            true -> ReadTy { ok: true, ty: s.val },
             _ -> bad_ty(buf)
         }
     }
@@ -553,6 +589,25 @@ machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 {
         42 -> P_OP_SLICE_WRITE,  // OP_SLICE_WRITE
         44 -> P_OP_MAKE_CASE,    // OP_MAKE_CASE
         45 -> P_OP_GET_TAG,      // OP_GET_TAG
+        59 -> P_OP_INT_WIDEN,    // OP_ADMIT_DOMAIN (runtime identity)
+        60 -> P_OP_INT_WIDEN,    // OP_STRIP_DOMAIN (runtime identity)
+        88 -> P_OP_FLOAT_CONST,  // OP_CONST_FLOAT
+        89 -> P_OP_FLOAT_POLICY, // OP_FADD
+        90 -> P_OP_FLOAT_POLICY, // OP_FSUB
+        91 -> P_OP_FLOAT_POLICY, // OP_FMUL
+        92 -> P_OP_FLOAT_POLICY, // OP_FDIV
+        93 -> P_OP_FLOAT_POLICY, // OP_FNEG
+        94 -> P_OP_FLOAT_FMA,    // OP_FFMA
+        95 -> P_OP_FLOAT_CMP,    // OP_FCMP
+        96 -> P_OP_SCALAR_REPR_VIEW, // OP_FCVT
+        97 -> P_OP_SCALAR_REPR_VIEW, // OP_FCLASS
+        98 -> P_OP_SIMD_SPLAT,   // OP_SIMD_SPLAT
+        99 -> P_OP_SIMD_LOAD,    // OP_SIMD_LOAD
+        100 -> P_OP_SIMD_STORE,  // OP_SIMD_STORE
+        101 -> P_OP_SIMD_BIN,    // OP_SIMD_BINOP
+        102 -> P_OP_SIMD_UN,     // OP_SIMD_UNOP
+        103 -> P_OP_SIMD_SHUFFLE,// OP_SIMD_SHUFFLE
+        104 -> P_OP_SIMD_LANE,   // OP_SIMD_LANE
         _  -> 0
     }
 }
@@ -731,12 +786,25 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
     machine write_op(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst, ptag: u8) -> bool
     requires bslot < 512, m.op_count < 2047 {
         let oslot: u64 = m.op_count + 1;
+        let a0_ty: u16 = match inst.arg0 > 0 && inst.arg0 < 512 { true -> ir.vals[inst.arg0].type_id, _ -> 0 };
+        let eff_imm: u64 = match inst.op {
+            89 -> (0u64 << 8) | (inst.imm & 255),
+            90 -> (1u64 << 8) | (inst.imm & 255),
+            91 -> (2u64 << 8) | (inst.imm & 255),
+            92 -> (3u64 << 8) | (inst.imm & 255),
+            93 -> (4u64 << 8) | (inst.imm & 255),
+            95 -> (match a0_ty == |fir|::TY_F64 { true -> 256u64, _ -> 0u64 }) | (inst.imm & 15),
+            96 -> ((a0_ty as u64) << 16) | (inst.imm & 255),
+            97 -> ((a0_ty as u64) << 16) | 256u64 | (inst.imm & 255),
+            104 -> ((a0_ty as u64) << 16) | (inst.imm & 65535),
+            _ -> inst.imm
+        };
         m.op_tag[oslot] = ptag;
         m.op_res_ty[oslot] = inst.type_id;
         m.op_dst[oslot] = inst.dst;
         m.op_arg0[oslot] = inst.arg0;
         m.op_arg1[oslot] = inst.arg1;
-        m.op_imm[oslot] = inst.imm;
+        m.op_imm[oslot] = eff_imm;
         m.op_count = oslot;
         let cur_oc: u64 = m.blk_op_count[bslot];
         m.blk_op_count[bslot] = match cur_oc < 2048 { true -> cur_oc + 1, _ -> cur_oc };
@@ -1673,6 +1741,498 @@ requires caller_f < 16, callee_f < 16 {
     }
 }
 
+// --- M15 Pure Bit-Level IEEE 754 f32/f64 & 128-bit SIMD Execution Engine ---
+
+public const F32_QNAN: u64 = 2143289344;          // 0x7FC0_0000
+public const F32_PINF: u64 = 2139095040;          // 0x7F80_0000
+public const F32_MAX: u64  = 2139095039;          // 0x7F7F_FFFF
+public const F64_QNAN: u64 = 9221120237041090560; // 0x7FF8_0000_0000_0000
+public const F64_PINF: u64 = 9218868437227405312; // 0x7FF0_0000_0000_0000
+public const F64_MAX: u64  = 9218868437227405311; // 0x7FEF_FFFF_FFFF_FFFF
+
+public machine f64_is_nan(a: u64) -> bool {
+    ((a >> 52) & 2047) == 2047 && (a & 4503599627370495u64) != 0
+}
+public machine f64_is_inf(a: u64) -> bool {
+    ((a >> 52) & 2047) == 2047 && (a & 4503599627370495u64) == 0
+}
+public machine f64_is_finite(a: u64) -> bool {
+    ((a >> 52) & 2047) != 2047
+}
+public machine f64_is_zero(a: u64) -> bool {
+    (a & 9223372036854775807u64) == 0
+}
+public machine f32_is_nan(a: u64) -> bool {
+    let b: u64 = a & 4294967295u64;
+    ((b >> 23) & 255) == 255 && (b & 8388607u64) != 0
+}
+public machine f32_is_inf(a: u64) -> bool {
+    let b: u64 = a & 4294967295u64;
+    ((b >> 23) & 255) == 255 && (b & 8388607u64) == 0
+}
+public machine f32_is_finite(a: u64) -> bool {
+    ((a >> 23) & 255) != 255
+}
+
+data U128 [copy] { hi: u64; lo: u64; }
+data Norm53 [copy] { m: u64; e: i64; }
+
+machine shl_w(x: u64, k: u64) -> u64 {
+    let xw: u64 in Wrapping = x as +Wrapping;
+    transition k < 64 { true -> ((xw << k) as u64), _ -> 0 }
+}
+
+machine add_w(a: u64, b: u64) -> u64 {
+    let aw: u64 in Wrapping = a as +Wrapping;
+    let bw: u64 in Wrapping = b as +Wrapping;
+    (aw + bw) as u64
+}
+
+machine sub_w(a: u64, b: u64) -> u64 {
+    let aw: u64 in Wrapping = a as +Wrapping;
+    let bw: u64 in Wrapping = b as +Wrapping;
+    (aw - bw) as u64
+}
+
+machine mul_u64_full(a: u64, b: u64) -> U128 {
+    let a0: u64 = a & 4294967295u64;
+    let a1: u64 = a >> 32;
+    let b0: u64 = b & 4294967295u64;
+    let b1: u64 = b >> 32;
+    let p00: u64 = a0 * b0;
+    let p01: u64 = a0 * b1;
+    let p10: u64 = a1 * b0;
+    let p11: u64 = a1 * b1;
+    let mid1: u64 = (p00 >> 32) + (p01 & 4294967295u64) + (p10 & 4294967295u64);
+    let lo: u64 = (p00 & 4294967295u64) | shl_w(mid1 & 4294967295u64, 32);
+    let hi: u64 = add_w(add_w(p11, p01 >> 32), add_w(p10 >> 32, mid1 >> 32));
+    U128 { hi: hi, lo: lo }
+}
+
+machine pack_f64_rne(sign: u64, e_in: i64, hi_in: u64, lo_in: u64, sticky_in: bool) -> u64 {
+    // Normalize so bit 63 of hi == 1 (or return 0 if hi == 0 && lo == 0).
+    let s63: u64 = shl_w(sign & 1, 63);
+    transition hi_in == 0 && lo_in == 0 {
+        true -> s63,
+        _ -> norm(s63, e_in, hi_in, lo_in, sticky_in, 0)
+    }
+    machine norm(s63: u64, e: i64, hi: u64, lo: u64, st: bool, steps: u64) -> u64 {
+        transition (hi & 9223372036854775808u64) == 0 && steps < 128 && e > -100000 {
+            true -> norm(s63, e - 1, shl_w(hi, 1) | (lo >> 63), shl_w(lo, 1), st, steps + 1),
+            _ -> finish(s63, e, hi, lo, st)
+        }
+    }
+    machine finish(s63: u64, e: i64, hi: u64, lo: u64, st: bool) -> u64 {
+        transition {
+            e > 1023 -> (s63 | F64_PINF),
+            e >= -1022 -> do_norm(s63, e, hi, lo, st),
+            e >= -1075 -> do_sub(s63, e, hi, lo, st),
+            _ -> s63
+        }
+    }
+    machine do_norm(s63: u64, e: i64, hi: u64, lo: u64, st: bool) -> u64
+    requires e >= -1022, e <= 1023 {
+        let m0: u64 = hi >> 11;
+        let g: u64 = (hi >> 10) & 1;
+        let rs: bool = ((hi & 1023) != 0) || (lo != 0) || st;
+        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
+        let m1: u64 = add_w(m0, inc);
+        let ovf: bool = m1 >= 9007199254740992u64;
+        let mf: u64 = match ovf { true -> m1 >> 1, _ -> m1 };
+        let ef: i64 = match ovf { true -> e + 1, _ -> e };
+        transition ef > 1023 {
+            true -> (s63 | F64_PINF),
+            _ -> (s63 | shl_w((ef + 1023) as u64, 52) | (mf & 4503599627370495u64))
+        }
+    }
+    machine do_sub(s63: u64, e: i64, hi: u64, lo: u64, st: bool) -> u64
+    requires e >= -1075, e < -1022 {
+        let sh: u64 = (-1011 - e) as u64;
+        transition sh < 64 {
+            true -> sub_s(s63, sh, hi, lo, st),
+            _ -> (s63 | (match hi > 9223372036854775808u64 || (hi == 9223372036854775808u64 && (lo != 0 || st)) { true -> 1u64, _ -> 0u64 }))
+        }
+    }
+    machine sub_s(s63: u64, sh: u64, hi: u64, lo: u64, st: bool) -> u64
+    requires sh >= 12, sh < 64 {
+        let m0: u64 = hi >> sh;
+        let gsh: u64 = sh - 1;
+        let g: u64 = (hi >> gsh) & 1;
+        let lmask: u64 = sub_w(shl_w(1u64, gsh), 1);
+        let rs: bool = ((hi & lmask) != 0) || (lo != 0) || st;
+        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
+        s63 | add_w(m0, inc)
+    }
+}
+
+public machine ieee_f32_to_f64(a_in: u64) -> u64 {
+    let a: u64 = a_in & 4294967295u64;
+    let s63: u64 = shl_w((a >> 31) & 1, 63);
+    let exp: u64 = (a >> 23) & 255;
+    let frac: u64 = a & 8388607u64;
+    transition {
+        exp == 255 && frac != 0 -> (F64_QNAN | s63 | shl_w(frac, 29)),
+        exp == 255 -> (s63 | F64_PINF),
+        exp == 0 && frac == 0 -> s63,
+        exp == 0 -> norm_sub(s63, frac, -126),
+        _ -> (s63 | shl_w(exp + 896, 52) | shl_w(frac, 29))
+    }
+    machine norm_sub(s63: u64, f: u64, e: i64) -> u64 {
+        transition (f & 8388608u64) == 0 && f != 0 && e > -200 {
+            true -> norm_sub(s63, shl_w(f, 1), e - 1),
+            _ -> match e >= -200 && e <= 1023 { true -> (s63 | shl_w((e + 1023) as u64, 52) | shl_w(f & 8388607u64, 29)), _ -> s63 }
+        }
+    }
+}
+
+public machine ieee_f64_to_f32(a: u64) -> u64 {
+    let s31: u64 = shl_w((a >> 63) & 1, 31);
+    let exp: u64 = (a >> 52) & 2047;
+    let frac: u64 = a & 4503599627370495u64;
+    transition {
+        exp == 2047 && frac != 0 -> (F32_QNAN | s31 | ((frac >> 29) & 4194303u64)),
+        exp == 2047 -> (s31 | F32_PINF),
+        exp == 0 -> s31,
+        _ -> round_f32(s31, (exp as i64) - 1023, 4503599627370496u64 | frac)
+    }
+    machine round_f32(s31: u64, e: i64, sig53: u64) -> u64 {
+        transition {
+            e > 127 -> (s31 | F32_PINF),
+            e >= -126 -> do_n(s31, e, sig53),
+            e >= -150 -> do_s(s31, e, sig53),
+            _ -> s31
+        }
+    }
+    machine do_n(s31: u64, e: i64, sig53: u64) -> u64
+    requires e >= -126, e <= 127 {
+        let m0: u64 = sig53 >> 29;
+        let g: u64 = (sig53 >> 28) & 1;
+        let rs: bool = (sig53 & 268435455u64) != 0;
+        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
+        let m1: u64 = add_w(m0, inc);
+        let ovf: bool = m1 >= 16777216u64;
+        let mf: u64 = match ovf { true -> m1 >> 1, _ -> m1 };
+        let ef: i64 = match ovf { true -> e + 1, _ -> e };
+        transition ef > 127 {
+            true -> (s31 | F32_PINF),
+            _ -> (s31 | shl_w((ef + 127) as u64, 23) | (mf & 8388607u64))
+        }
+    }
+    machine do_s(s31: u64, e: i64, sig53: u64) -> u64
+    requires e >= -150, e < -126 {
+        let sh: u64 = (29 + (-126 - e)) as u64; // 30..53
+        let m0: u64 = sig53 >> sh;
+        let gsh: u64 = sh - 1;
+        let g: u64 = (sig53 >> gsh) & 1;
+        let rs: bool = (sig53 & sub_w(shl_w(1u64, gsh), 1)) != 0;
+        let inc: u64 = match g == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
+        s31 | add_w(m0, inc)
+    }
+}
+
+public machine ieee_f64_add(a: u64, b: u64) -> u64 {
+    let sa: u64 = (a >> 63) & 1;
+    let sb: u64 = (b >> 63) & 1;
+    let ea_raw: u64 = (a >> 52) & 2047;
+    let eb_raw: u64 = (b >> 52) & 2047;
+    let fa: u64 = a & 4503599627370495u64;
+    let fb: u64 = b & 4503599627370495u64;
+    transition {
+        f64_is_nan(a) || f64_is_nan(b) -> F64_QNAN,
+        ea_raw == 2047 && eb_raw == 2047 -> match sa == sb { true -> a, _ -> F64_QNAN },
+        ea_raw == 2047 -> a,
+        eb_raw == 2047 -> b,
+        f64_is_zero(a) && f64_is_zero(b) -> match sa == 1 && sb == 1 { true -> 9223372036854775808u64, _ -> 0u64 },
+        f64_is_zero(a) -> b,
+        f64_is_zero(b) -> a,
+        _ -> add_fin(sa, ea_raw, fa, sb, eb_raw, fb)
+    }
+    machine add_fin(sa: u64, ea_r: u64, fa: u64, sb: u64, eb_r: u64, fb: u64) -> u64 {
+        let ea: i64 = match ea_r == 0 { true -> -1022, _ -> match ea_r <= 2047 { true -> (ea_r as i64) - 1023, _ -> 0 } };
+        let eb: i64 = match eb_r == 0 { true -> -1022, _ -> match eb_r <= 2047 { true -> (eb_r as i64) - 1023, _ -> 0 } };
+        let ma: u64 = shl_w(match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) }, 10);
+        let mb: u64 = shl_w(match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) }, 10);
+        transition ea > eb || (ea == eb && ma >= mb) {
+            true -> align_add(sa, ea, ma, sb, eb, mb),
+            _ -> align_add(sb, eb, mb, sa, ea, ma)
+        }
+    }
+    machine align_add(s1: u64, e1: i64, m1: u64, s2: u64, e2: i64, m2: u64) -> u64 {
+        let diff: i64 = match e1 >= -2000 && e1 <= 2000 && e2 >= -2000 && e2 <= 2000 && e1 >= e2 { true -> e1 - e2, _ -> 100 };
+        let m2_hi: u64 = match diff == 0 { true -> m2, _ -> match diff > 0 && diff < 64 { true -> (m2 >> (diff as u64)), _ -> 0u64 } };
+        let m2_lo: u64 = match diff > 0 && diff < 64 { true -> shl_w(m2, (64 - diff) as u64), _ -> 0u64 };
+        let st: bool = diff >= 64 && m2 != 0;
+        let e1_next: i64 = match e1 < 100000 { true -> e1 + 1, _ -> e1 };
+        transition s1 == s2 {
+            true -> do_same(s1, e1_next, m1, m2_hi, m2_lo, st),
+            _ -> do_diff(s1, e1_next, m1, m2_hi, m2_lo, st)
+        }
+    }
+    machine do_same(s1: u64, e1_next: i64, m1: u64, m2_hi: u64, m2_lo: u64, st: bool) -> u64 {
+        let sum: u64 = add_w(m1, m2_hi);
+        pack_f64_rne(s1, e1_next, sum, m2_lo, st)
+    }
+    machine do_diff(s1: u64, e1_next: i64, m1: u64, m2_hi: u64, m2_lo: u64, st: bool) -> u64 {
+        let borrow: u64 = match m2_lo != 0 || st { true -> 1, _ -> 0 };
+        let lo_res: u64 = sub_w(0u64, m2_lo);
+        let lo_adj: u64 = match st { true -> sub_w(lo_res, 1), _ -> lo_res };
+        let hi_sub: u64 = sub_w(sub_w(m1, m2_hi), borrow);
+        transition hi_sub == 0 && lo_adj == 0 && !st {
+            true -> 0u64,
+            _ -> pack_f64_rne(s1, e1_next, hi_sub, lo_adj, st)
+        }
+    }
+}
+
+public machine ieee_f64_mul(a: u64, b: u64) -> u64 {
+    let sa: u64 = (a >> 63) & 1;
+    let sb: u64 = (b >> 63) & 1;
+    let sr: u64 = sa ^ sb;
+    let s63: u64 = shl_w(sr, 63);
+    let ea_r: u64 = (a >> 52) & 2047;
+    let eb_r: u64 = (b >> 52) & 2047;
+    let fa: u64 = a & 4503599627370495u64;
+    let fb: u64 = b & 4503599627370495u64;
+    transition {
+        f64_is_nan(a) || f64_is_nan(b) -> F64_QNAN,
+        (ea_r == 2047 && f64_is_zero(b)) || (eb_r == 2047 && f64_is_zero(a)) -> F64_QNAN,
+        ea_r == 2047 || eb_r == 2047 -> (s63 | F64_PINF),
+        f64_is_zero(a) || f64_is_zero(b) -> s63,
+        _ -> mul_fin(sr, ea_r, fa, eb_r, fb)
+    }
+    machine mul_fin(sr: u64, ea_r: u64, fa: u64, eb_r: u64, fb: u64) -> u64 {
+        let ea: i64 = match ea_r == 0 { true -> -1022, _ -> match ea_r <= 2047 { true -> (ea_r as i64) - 1023, _ -> 0 } };
+        let eb: i64 = match eb_r == 0 { true -> -1022, _ -> match eb_r <= 2047 { true -> (eb_r as i64) - 1023, _ -> 0 } };
+        let ma: u64 = shl_w(match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) }, 11);
+        let mb: u64 = shl_w(match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) }, 11);
+        let p: U128 = mul_u64_full(ma, mb);
+        pack_f64_rne(sr, ea + eb + 1, p.hi, p.lo, false)
+    }
+}
+
+public machine ieee_f64_div(a: u64, b: u64) -> u64 {
+    let sa: u64 = (a >> 63) & 1;
+    let sb: u64 = (b >> 63) & 1;
+    let sr: u64 = sa ^ sb;
+    let s63: u64 = shl_w(sr, 63);
+    let ea_r: u64 = (a >> 52) & 2047;
+    let eb_r: u64 = (b >> 52) & 2047;
+    let fa: u64 = a & 4503599627370495u64;
+    let fb: u64 = b & 4503599627370495u64;
+    transition {
+        f64_is_nan(a) || f64_is_nan(b) -> F64_QNAN,
+        (ea_r == 2047 && eb_r == 2047) || (f64_is_zero(a) && f64_is_zero(b)) -> F64_QNAN,
+        ea_r == 2047 || f64_is_zero(b) -> (s63 | F64_PINF),
+        eb_r == 2047 || f64_is_zero(a) -> s63,
+        _ -> div_fin(sr, ea_r, fa, eb_r, fb)
+    }
+    machine div_fin(sr: u64, ea_r: u64, fa: u64, eb_r: u64, fb: u64) -> u64 {
+        let ea: i64 = match ea_r == 0 { true -> -1022, _ -> match ea_r <= 2047 { true -> (ea_r as i64) - 1023, _ -> 0 } };
+        let eb: i64 = match eb_r == 0 { true -> -1022, _ -> match eb_r <= 2047 { true -> (eb_r as i64) - 1023, _ -> 0 } };
+        let ma0: u64 = match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) };
+        let mb0: u64 = match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) };
+        let na: Norm53 = norm53(ma0, ea);
+        let nb: Norm53 = norm53(mb0, eb);
+        let er: i64 = match na.e >= -10000 && na.e <= 10000 && nb.e >= -10000 && nb.e <= 10000 { true -> na.e - nb.e, _ -> 0 };
+        div_loop(sr, er, na.m, nb.m, 0, 0)
+    }
+    machine norm53(m: u64, e: i64) -> Norm53 {
+        walk(m, e, 0)
+        machine walk(m: u64, e: i64, steps: u64) -> Norm53 {
+            transition (m & 4503599627370496u64) == 0 && m != 0 && steps < 64 && e > -10000 {
+                true -> walk(shl_w(m, 1), e - 1, steps + 1),
+                _ -> Norm53 { m: m, e: e }
+            }
+        }
+    }
+    machine div_loop(sr: u64, er: i64, rem: u64, den: u64, q: u64, i: u64) -> u64 {
+        transition i < 56 {
+            true -> step_d(sr, er, rem, den, q, i),
+            _ -> pack_f64_rne(sr, er, shl_w(q, 8), 0, rem != 0)
+        }
+    }
+    machine step_d(sr: u64, er: i64, rem: u64, den: u64, q: u64, i: u64) -> u64 {
+        let bit: u64 = match rem >= den { true -> 1, _ -> 0 };
+        let nrem: u64 = match rem >= den { true -> shl_w(rem - den, 1), _ -> shl_w(rem, 1) };
+        div_loop(sr, er, nrem, den, shl_w(q, 1) | bit, i + 1)
+    }
+}
+
+// Single-rounding IEEE 754 f64 FMA (a * b + c) using exact 106-bit product!
+public machine ieee_f64_fma(a: u64, b: u64, c: u64) -> u64 {
+    let sa: u64 = (a >> 63) & 1;
+    let sb: u64 = (b >> 63) & 1;
+    let sc: u64 = (c >> 63) & 1;
+    let sp: u64 = sa ^ sb;
+    let ea_r: u64 = (a >> 52) & 2047;
+    let eb_r: u64 = (b >> 52) & 2047;
+    let ec_r: u64 = (c >> 52) & 2047;
+    transition {
+        f64_is_nan(a) || f64_is_nan(b) || f64_is_nan(c) -> F64_QNAN,
+        ea_r == 2047 || eb_r == 2047 || ec_r == 2047 || f64_is_zero(a) || f64_is_zero(b) || f64_is_zero(c)
+            -> ieee_f64_add(ieee_f64_mul(a, b), c),
+        _ -> fma_fin(sp, ea_r, a & 4503599627370495u64, eb_r, b & 4503599627370495u64, sc, ec_r, c & 4503599627370495u64)
+    }
+    machine fma_fin(sp: u64, ea_r: u64, fa: u64, eb_r: u64, fb: u64, sc: u64, ec_r: u64, fc: u64) -> u64 {
+        let ea: i64 = match ea_r == 0 { true -> -1022, _ -> match ea_r <= 2047 { true -> (ea_r as i64) - 1023, _ -> 0 } };
+        let eb: i64 = match eb_r == 0 { true -> -1022, _ -> match eb_r <= 2047 { true -> (eb_r as i64) - 1023, _ -> 0 } };
+        let ec: i64 = match ec_r == 0 { true -> -1022, _ -> match ec_r <= 2047 { true -> (ec_r as i64) - 1023, _ -> 0 } };
+        let ma: u64 = shl_w(match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) }, 10);
+        let mb: u64 = shl_w(match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) }, 10);
+        let prod: U128 = mul_u64_full(ma, mb);
+        let ep: i64 = ea + eb + 3;
+        let mc_hi: u64 = shl_w(match ec_r == 0 { true -> fc, _ -> (4503599627370496u64 | fc) }, 10);
+        let ec_adj: i64 = ec + 1;
+        let p_bigger: bool = ep > ec_adj || (ep == ec_adj && prod.hi >= mc_hi);
+        transition p_bigger {
+            true -> add128(sp, ep, prod.hi, prod.lo, sc, ec_adj, mc_hi, 0),
+            _ -> add128(sc, ec_adj, mc_hi, 0, sp, ep, prod.hi, prod.lo)
+        }
+    }
+    machine add128(s1: u64, e1: i64, h1: u64, l1: u64, s2: u64, e2: i64, h2: u64, l2: u64) -> u64 {
+        let diff: i64 = match e1 >= -10000 && e1 <= 10000 && e2 >= -10000 && e2 <= 10000 && e1 >= e2 { true -> e1 - e2, _ -> 200 };
+        let sh_h2: u64 = match diff == 0 { true -> h2, _ -> match diff > 0 && diff < 64 { true -> h2 >> (diff as u64), _ -> 0u64 } };
+        let sh_l2: u64 = match diff == 0 {
+            true -> l2,
+            _ -> match diff > 0 && diff < 64 {
+                true -> shl_w(h2, (64 - diff) as u64) | (l2 >> (diff as u64)),
+                _ -> match diff >= 64 && diff < 128 { true -> h2 >> ((diff - 64) as u64), _ -> 0u64 }
+            }
+        };
+        let st: bool = (diff >= 128 && (h2 != 0 || l2 != 0))
+            || (diff >= 64 && diff < 128 && (l2 != 0 || (diff > 64 && shl_w(h2, (128 - diff) as u64) != 0)))
+            || (diff > 0 && diff < 64 && shl_w(l2, (64 - diff) as u64) != 0);
+        transition s1 == s2 {
+            true -> same128(s1, e1, h1, l1, sh_h2, sh_l2, st),
+            _ -> diff128(s1, e1, h1, l1, sh_h2, sh_l2, st)
+        }
+    }
+    machine same128(s: u64, e: i64, h1: u64, l1: u64, h2: u64, l2: u64, st: bool) -> u64 {
+        let lsum: u64 = add_w(l1, l2);
+        let carry: u64 = match lsum < l1 { true -> 1, _ -> 0 };
+        let hsum: u64 = add_w(add_w(h1, h2), carry);
+        let ovf: bool = hsum < h1 || (carry == 1 && hsum == h1);
+        let e_next: i64 = match e < 100000 { true -> e + 1, _ -> e };
+        transition ovf {
+            true -> pack_f64_rne(s, e_next, 9223372036854775808u64 | (hsum >> 1), shl_w(hsum, 63) | (lsum >> 1), st || ((lsum & 1) != 0)),
+            _ -> pack_f64_rne(s, e, hsum, lsum, st)
+        }
+    }
+    machine diff128(s: u64, e: i64, h1: u64, l1: u64, h2: u64, l2: u64, st: bool) -> u64 {
+        let b0: u64 = match st { true -> 1, _ -> 0 };
+        let lsub: u64 = sub_w(sub_w(l1, l2), b0);
+        let borrow: u64 = match l1 < l2 || (b0 == 1 && l1 == l2) { true -> 1, _ -> 0 };
+        let hsub: u64 = sub_w(sub_w(h1, h2), borrow);
+        transition hsub == 0 && lsub == 0 && !st {
+            true -> 0u64,
+            _ -> pack_f64_rne(s, e, hsub, lsub, st)
+        }
+    }
+}
+
+public machine ieee_f64_cmp(a: u64, b: u64, cmp_op: u64) -> u64 {
+    let nan: bool = f64_is_nan(a) || f64_is_nan(b);
+    let both_z: bool = f64_is_zero(a) && f64_is_zero(b);
+    let sa: u64 = (a >> 63) & 1;
+    let sb: u64 = (b >> 63) & 1;
+    let eq: bool = !nan && (both_z || a == b);
+    let lt: bool = !nan && !both_z && (
+        (sa == 1 && sb == 0)
+        || (sa == 0 && sb == 0 && a < b)
+        || (sa == 1 && sb == 1 && a > b)
+    );
+    let gt: bool = !nan && !both_z && !eq && !lt;
+    transition cmp_op {
+        0 -> match eq { true -> 1, _ -> 0 },         // FCMP_EQ
+        1 -> match !eq { true -> 1, _ -> 0 },        // FCMP_NEQ (true on NaN!)
+        2 -> match lt { true -> 1, _ -> 0 },         // FCMP_LT
+        3 -> match lt || eq { true -> 1, _ -> 0 },   // FCMP_LE
+        4 -> match gt { true -> 1, _ -> 0 },         // FCMP_GT
+        5 -> match gt || eq { true -> 1, _ -> 0 },   // FCMP_GE
+        _ -> 0
+    }
+}
+
+public machine ieee_int_to_f64(v: u64, is_signed: bool) -> u64 {
+    let neg: bool = is_signed && (v & 9223372036854775808u64) != 0;
+    let mag_w: u64 in Wrapping = match neg { true -> (0u64 as +Wrapping) - (v as +Wrapping), _ -> (v as +Wrapping) };
+    let mag: u64 = mag_w as u64;
+    let sign: u64 = match neg { true -> 1, _ -> 0 };
+    transition mag == 0 {
+        true -> 0u64,
+        _ -> pack_f64_rne(sign, 63, mag, 0, false)
+    }
+}
+
+public data F2IRes [copy] { ok: bool; val: u64; }
+
+public machine ieee_f64_to_int(a: u64, dst_ty: u16, pol: u64) -> F2IRes {
+    let is_sig: bool = |fir|::is_signed_type(dst_ty);
+    let w: u64 = |fir|::int_bit_width(dst_ty);
+    let sign: u64 = (a >> 63) & 1;
+    let exp_r: u64 = (a >> 52) & 2047;
+    let frac: u64 = a & 4503599627370495u64;
+    let max_u: u64 = match w == 64 { true -> 18446744073709551615u64, _ -> match w > 0 && w < 64 { true -> (1u64 << w) - 1, _ -> 0 } };
+    let max_s: u64 = match w == 64 { true -> 9223372036854775807u64, _ -> match w > 1 && w < 64 { true -> (1u64 << (w - 1)) - 1, _ -> 0 } };
+    let min_s_mag: u64 = match w == 64 { true -> 9223372036854775808u64, _ -> match w > 1 && w < 64 { true -> (1u64 << (w - 1)), _ -> 0 } };
+    let min_s_bits: u64 = match is_sig { true -> min_s_mag, _ -> 0u64 };
+    transition {
+        f64_is_nan(a) -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: 0 }, _ -> F2IRes { ok: false, val: 0 } },
+        exp_r == 2047 -> match pol == |fir|::ARITH_SAT {
+            true -> F2IRes { ok: true, val: match sign == 1 { true -> min_s_bits, _ -> match is_sig { true -> max_s, _ -> max_u } } },
+            _ -> F2IRes { ok: false, val: 0 }
+        },
+        exp_r < 1023 -> F2IRes { ok: true, val: 0 },
+        exp_r - 1023 >= 64 -> match pol == |fir|::ARITH_SAT {
+            true -> F2IRes { ok: true, val: match sign == 1 { true -> min_s_bits, _ -> match is_sig { true -> max_s, _ -> max_u } } },
+            _ -> F2IRes { ok: false, val: 0 }
+        },
+        _ -> fin(sign, exp_r - 1023, frac, is_sig, pol, max_u, max_s, min_s_mag, min_s_bits)
+    }
+    machine fin(sign: u64, e: u64, frac: u64, is_sig: bool, pol: u64, max_u: u64, max_s: u64, min_s_mag: u64, min_s_bits: u64) -> F2IRes
+    requires e < 64 {
+        let sig: u64 = 4503599627370496u64 | frac;
+        let mag: u64 = match e >= 52 { true -> shl_w(sig, e - 52), _ -> sig >> (52 - e) };
+        let neg_twos: u64 in Wrapping = (0u64 as +Wrapping) - (mag as +Wrapping);
+        transition {
+            sign == 1 && !is_sig -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: 0 }, _ -> F2IRes { ok: false, val: 0 } },
+            sign == 1 && mag > min_s_mag -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: min_s_bits }, _ -> F2IRes { ok: false, val: 0 } },
+            sign == 1 -> F2IRes { ok: true, val: neg_twos as u64 },
+            is_sig && mag > max_s -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: max_s }, _ -> F2IRes { ok: false, val: 0 } },
+            !is_sig && mag > max_u -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: max_u }, _ -> F2IRes { ok: false, val: 0 } },
+            _ -> F2IRes { ok: true, val: mag }
+        }
+    }
+}
+
+machine get_vec_hi(st: @PsiExecState, vid: u64) -> u64 {
+    transition vid < 256 { true -> rd(st, vid), _ -> 0 }
+    machine rd(st: @PsiExecState, vid: u64) -> u64 requires vid < 256 { st.vec_hi[vid] }
+}
+machine set_vec_hi(st: @mutable PsiExecState, vid: u64, hi: u64) {
+    match vid < 256 { true -> wr(st, vid, hi), _ -> {} };
+    machine wr(st: @mutable PsiExecState, vid: u64, hi: u64) requires vid < 256 { st.vec_hi[vid] = hi; }
+}
+machine get_lane_128(lo: u64, hi: u64, idx: u64, ebits: u64) -> u64 {
+    let bit_off: u64 = match idx < 16 && ebits <= 64 { true -> idx * ebits, _ -> 0 };
+    let mask: u64 = match ebits == 64 { true -> 18446744073709551615u64, _ -> match ebits > 0 && ebits < 64 { true -> (1u64 << ebits) - 1, _ -> 0 } };
+    transition {
+        bit_off < 64 -> ((lo >> bit_off) & mask),
+        bit_off < 128 -> ((hi >> (bit_off - 64)) & mask),
+        _ -> 0
+    }
+}
+machine set_lane_128(lo: u64, hi: u64, idx: u64, ebits: u64, val: u64) -> U128 {
+    let bit_off: u64 = match idx < 16 && ebits <= 64 { true -> idx * ebits, _ -> 0 };
+    let mask: u64 = match ebits == 64 { true -> 18446744073709551615u64, _ -> match ebits > 0 && ebits < 64 { true -> sub_w(shl_w(1u64, ebits), 1), _ -> 0 } };
+    let v: u64 = val & mask;
+    transition {
+        bit_off < 64 -> U128 { hi: hi, lo: (lo & (~shl_w(mask, bit_off))) | shl_w(v, bit_off) },
+        bit_off < 128 -> U128 { hi: (hi & (~shl_w(mask, bit_off - 64))) | shl_w(v, bit_off - 64), lo: lo },
+        _ -> U128 { hi: hi, lo: lo }
+    }
+}
+
 // Execute a single non-call Psi op; returns true on success, false on trap/fault.
 machine eval_simple_op(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64) -> bool
 requires f < 16, oidx < 2048 {
@@ -1684,12 +2244,25 @@ requires f < 16, oidx < 2048 {
     let imm: u64 = m.op_imm[oidx];
     let v0: u64 = get_val(st, f, a0);
     let v1: u64 = get_val(st, f, a1);
+    let v2: u64 = get_val(st, f, imm);
     let pv: u64 = get_place(st, f, a0);
     transition tag {
         1  -> do_set(st, f, dst, mask_carrier(rty, imm)),
         2  -> do_set(st, f, dst, imm & 1),
-        62 -> do_set(st, f, dst, pv),
-        43 -> do_store(st, f, dst, v0),
+        62 -> do_read_p(st, f, dst, a0, pv),
+        43 -> do_store_p(st, f, dst, a0, v0),
+        44 -> do_set(st, f, dst, imm),
+        45 -> do_ffma(st, f, dst, rty, v0, v1, v2),
+        65 -> do_fcmp(st, f, dst, v0, v1, imm),
+        99 -> do_fpol(st, f, dst, rty, v0, v1, imm),
+        101 -> do_fcvt_or_class(st, f, dst, rty, v0, imm),
+        142 -> do_simd_bin(st, f, dst, rty, a0, a1, v0, v1, imm),
+        143 -> do_simd_un(st, f, dst, rty, a0, v0, imm),
+        148 -> do_simd_splat(st, f, dst, rty, v0),
+        149 -> do_simd_load(st, f, dst, a0),
+        150 -> do_simd_store(st, f, dst, a1, v1),
+        151 -> do_simd_shuffle(st, f, dst, rty, a0, a1, v0, v1, imm),
+        152 -> do_simd_lane(st, f, dst, rty, a0, v0, v1, imm),
         3  -> do_add_wrap(st, f, dst, rty, v0, v1),
         5  -> do_sub_wrap(st, f, dst, rty, v0, v1),
         24 -> do_add_trap(st, f, dst, rty, v0, v1),
@@ -1716,10 +2289,293 @@ requires f < 16, oidx < 2048 {
         set_val(st, f, dst, v);
         true
     }
-    machine do_store(st: @mutable PsiExecState, f: u64, dst: u64, v: u64) -> bool
+    machine do_read_p(st: @mutable PsiExecState, f: u64, dst: u64, pid: u64, pv: u64) -> bool
+    requires f < 16 {
+        set_val(st, f, dst, pv);
+        let phi: u64 = match pid < 64 { true -> st.places_hi[pid], _ -> 0 };
+        set_vec_hi(st, dst, phi);
+        true
+    }
+    machine do_store_p(st: @mutable PsiExecState, f: u64, dst: u64, src_v: u64, v: u64) -> bool
     requires f < 16 {
         set_place(st, f, dst, v);
+        match dst < 64 { true -> { st.places_hi[dst] = get_vec_hi(st, src_v); }, _ -> {} };
         true
+    }
+    machine do_ffma(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64, c: u64) -> bool
+    requires f < 16 {
+        let is_f32: bool = rty == |fir|::TY_F32;
+        let fa: u64 = match is_f32 { true -> ieee_f32_to_f64(a), _ -> a };
+        let fb: u64 = match is_f32 { true -> ieee_f32_to_f64(b), _ -> b };
+        let fc: u64 = match is_f32 { true -> ieee_f32_to_f64(c), _ -> c };
+        let res64: u64 = ieee_f64_fma(fa, fb, fc);
+        let res: u64 = match is_f32 { true -> ieee_f64_to_f32(res64), _ -> res64 };
+        do_set(st, f, dst, res)
+    }
+    machine do_fcmp(st: @mutable PsiExecState, f: u64, dst: u64, a: u64, b: u64, imm: u64) -> bool
+    requires f < 16 {
+        let is_f64: bool = ((imm >> 8) & 1) != 0;
+        let cmp_op: u64 = imm & 15;
+        let fa: u64 = match is_f64 { true -> a, _ -> ieee_f32_to_f64(a) };
+        let fb: u64 = match is_f64 { true -> b, _ -> ieee_f32_to_f64(b) };
+        do_set(st, f, dst, ieee_f64_cmp(fa, fb, cmp_op))
+    }
+    machine do_fpol(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64, imm: u64) -> bool
+    requires f < 16 {
+        let sub: u64 = (imm >> 8) & 15;
+        let pol: u64 = imm & 15;
+        let is_f32: bool = rty == |fir|::TY_F32;
+        transition sub == 4 {
+            true -> do_set(st, f, dst, a ^ (match is_f32 { true -> 2147483648u64, _ -> 9223372036854775808u64 })),
+            _ -> do_fbin(st, f, dst, is_f32, sub, pol, a, b)
+        }
+        machine do_fbin(st: @mutable PsiExecState, f: u64, dst: u64, is_f32: bool, sub: u64, pol: u64, a: u64, b: u64) -> bool
+        requires f < 16 {
+            let fa: u64 = match is_f32 { true -> ieee_f32_to_f64(a), _ -> a };
+            let fb: u64 = match is_f32 { true -> ieee_f32_to_f64(b), _ -> b };
+            let r64: u64 = match sub {
+                0 -> ieee_f64_add(fa, fb),
+                1 -> ieee_f64_add(fa, fb ^ 9223372036854775808u64),
+                2 -> ieee_f64_mul(fa, fb),
+                _ -> ieee_f64_div(fa, fb)
+            };
+            let res: u64 = match is_f32 { true -> ieee_f64_to_f32(r64), _ -> r64 };
+            let is_fin_res: bool = match is_f32 { true -> f32_is_finite(res), _ -> f64_is_finite(res) };
+            let is_inf_res: bool = match is_f32 { true -> f32_is_inf(res), _ -> f64_is_inf(res) };
+            let both_fin: bool = f64_is_finite(fa) && f64_is_finite(fb) && !(sub == 3 && f64_is_zero(fb));
+            let clamped: u64 = match pol == |fir|::ARITH_SAT && is_inf_res && both_fin {
+                true -> match is_f32 {
+                    true -> (res & 2147483648u64) | F32_MAX,
+                    _ -> (res & 9223372036854775808u64) | F64_MAX
+                },
+                _ -> res
+            };
+            transition pol == |fir|::ARITH_TRAP && !is_fin_res {
+                true -> false, // Trap fault!
+                _ -> do_set(st, f, dst, clamped)
+            }
+        }
+    }
+    machine do_fcvt_or_class(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, imm: u64) -> bool
+    requires f < 16 {
+        let src_ty: u16 = ((imm >> 16) & 65535) as u16;
+        let is_class: bool = ((imm >> 8) & 1) != 0;
+        let low: u64 = imm & 255;
+        transition is_class {
+            true -> do_class(st, f, dst, src_ty == |fir|::TY_F64, a, low),
+            _ -> do_cvt(st, f, dst, src_ty, rty, a, low >> 4, low & 15)
+        }
+        machine do_class(st: @mutable PsiExecState, f: u64, dst: u64, is_f64: bool, a: u64, fc: u64) -> bool
+        requires f < 16 {
+            let b: bool = match fc {
+                0 -> match is_f64 { true -> f64_is_nan(a), _ -> f32_is_nan(a) },
+                1 -> match is_f64 { true -> f64_is_finite(a), _ -> f32_is_finite(a) },
+                _ -> match is_f64 { true -> f64_is_inf(a), _ -> f32_is_inf(a) }
+            };
+            do_set(st, f, dst, match b { true -> 1, _ -> 0 })
+        }
+        machine do_cvt(st: @mutable PsiExecState, f: u64, dst: u64, src_ty: u16, dst_ty: u16, a: u64, kind: u64, pol: u64) -> bool
+        requires f < 16 {
+            transition kind {
+                0 -> do_set(st, f, dst, match src_ty == dst_ty { true -> a, _ -> match dst_ty == |fir|::TY_F64 { true -> ieee_f32_to_f64(a), _ -> ieee_f64_to_f32(a) } }),
+                1 -> do_set(st, f, dst, match dst_ty == |fir|::TY_F64 { true -> ieee_int_to_f64(a, |fir|::is_signed_type(src_ty)), _ -> ieee_f64_to_f32(ieee_int_to_f64(a, |fir|::is_signed_type(src_ty))) }),
+                2 -> do_f2i(st, f, dst, src_ty, dst_ty, a, pol),
+                3 -> do_set(st, f, dst, match src_ty == |fir|::TY_F32 { true -> (a & 4294967295u64), _ -> a }),
+                4 -> do_set(st, f, dst, match dst_ty == |fir|::TY_F32 { true -> (a & 4294967295u64), _ -> a }),
+                _ -> false
+            }
+        }
+        machine do_f2i(st: @mutable PsiExecState, f: u64, dst: u64, src_ty: u16, dst_ty: u16, a: u64, pol: u64) -> bool
+        requires f < 16 {
+            let fa: u64 = match src_ty == |fir|::TY_F32 { true -> ieee_f32_to_f64(a), _ -> a };
+            let r: F2IRes = ieee_f64_to_int(fa, dst_ty, pol);
+            transition r.ok {
+                true -> do_set(st, f, dst, mask_carrier(dst_ty, r.val)),
+                _ -> false
+            }
+        }
+    }
+    machine do_simd_splat(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, sv: u64) -> bool
+    requires f < 16 {
+        let ety: u16 = |fir|::simd_elem_ty_of(rty);
+        let n: u64 = |fir|::simd_lane_count_of(rty);
+        let sb: u64 = |fir|::scalar_byte_size(ety);
+        let eb: u64 = match sb <= 16 { true -> sb * 8, _ -> 64 };
+        let res: U128 = fill(0, 0, sv, n, eb, 0);
+        set_val(st, f, dst, res.lo);
+        set_vec_hi(st, dst, res.hi);
+        true
+        machine fill(lo: u64, hi: u64, sv: u64, n: u64, eb: u64, i: u64) -> U128 {
+            transition i < n && i < 16 {
+                true -> step_f(lo, hi, sv, n, eb, i),
+                _ -> U128 { hi: hi, lo: lo }
+            }
+        }
+        machine step_f(lo: u64, hi: u64, sv: u64, n: u64, eb: u64, i: u64) -> U128 {
+            let u: U128 = set_lane_128(lo, hi, i, eb, sv);
+            fill(u.lo, u.hi, sv, n, eb, i + 1)
+        }
+    }
+    machine do_simd_load(st: @mutable PsiExecState, f: u64, dst: u64, pid: u64) -> bool
+    requires f < 16 {
+        let lo: u64 = get_place(st, f, pid);
+        let hi: u64 = match pid < 64 { true -> st.places_hi[pid], _ -> 0 };
+        set_val(st, f, dst, lo);
+        set_vec_hi(st, dst, hi);
+        true
+    }
+    machine do_simd_store(st: @mutable PsiExecState, f: u64, pid: u64, vec_v: u64, lo: u64) -> bool
+    requires f < 16 {
+        set_place(st, f, pid, lo);
+        match pid < 64 { true -> { st.places_hi[pid] = get_vec_hi(st, vec_v); }, _ -> {} };
+        true
+    }
+    machine do_simd_bin(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a0: u64, a1: u64, l_lo: u64, r_lo: u64, sub: u64) -> bool
+    requires f < 16 {
+        let l_hi: u64 = get_vec_hi(st, a0);
+        let r_hi: u64 = get_vec_hi(st, a1);
+        transition {
+            sub == |fir|::SIMD_BIN_BIT_AND -> set_128(st, f, dst, l_lo & r_lo, l_hi & r_hi),
+            sub == |fir|::SIMD_BIN_BIT_ANDNOT -> set_128(st, f, dst, (~l_lo) & r_lo, (~l_hi) & r_hi),
+            _ -> lane_loop(st, f, dst, rty, l_lo, l_hi, r_lo, r_hi, sub)
+        }
+        machine set_128(st: @mutable PsiExecState, f: u64, dst: u64, lo: u64, hi: u64) -> bool
+        requires f < 16 {
+            set_val(st, f, dst, lo);
+            set_vec_hi(st, dst, hi);
+            true
+        }
+        machine lane_loop(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, l_lo: u64, l_hi: u64, r_lo: u64, r_hi: u64, sub: u64) -> bool
+        requires f < 16 {
+            let ety: u16 = |fir|::simd_elem_ty_of(rty);
+            let n: u64 = |fir|::simd_lane_count_of(rty);
+            let sb: u64 = |fir|::scalar_byte_size(ety);
+        let eb: u64 = match sb <= 16 { true -> sb * 8, _ -> 64 };
+            let res: U128 = walk(l_lo, l_hi, r_lo, r_hi, 0, 0, n, eb, ety, sub, 0);
+            set_val(st, f, dst, res.lo);
+            set_vec_hi(st, dst, res.hi);
+            true
+        }
+        machine walk(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, ety: u16, sub: u64, i: u64) -> U128 {
+            transition i < n && i < 16 {
+                true -> step_w(llo, lhi, rlo, rhi, olo, ohi, n, eb, ety, sub, i),
+                _ -> U128 { hi: ohi, lo: olo }
+            }
+        }
+        machine step_w(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, ety: u16, sub: u64, i: u64) -> U128 {
+            let lv: u64 = get_lane_128(llo, lhi, i, eb);
+            let rv: u64 = get_lane_128(rlo, rhi, i, eb);
+            let ov: u64 = eval_lane_bin(lv, rv, eb, ety, sub);
+            let u: U128 = set_lane_128(olo, ohi, i, eb, ov);
+            walk(llo, lhi, rlo, rhi, u.lo, u.hi, n, eb, ety, sub, i + 1)
+        }
+        machine eval_lane_bin(lv: u64, rv: u64, eb: u64, ety: u16, sub: u64) -> u64 {
+            let lw: u64 in Wrapping = lv as +Wrapping;
+            let rw: u64 in Wrapping = rv as +Wrapping;
+            let ls16: i64 = match (lv & 32768) != 0 { true -> ((lv & 65535) as i64) - 65536, _ -> (lv & 65535) as i64 };
+            let rs16: i64 = match (rv & 32768) != 0 { true -> ((rv & 65535) as i64) - 65536, _ -> (rv & 65535) as i64 };
+            let _e: u64 = eb;
+            transition sub {
+                0 -> (lw + rw) as u64,
+                1 -> (lw - rw) as u64,
+                2 -> match ls16 < rs16 { true -> lv, _ -> rv },
+                3 -> match ls16 > rs16 { true -> 65535u64, _ -> 0u64 },
+                6 -> match ety == |fir|::TY_F32 { true -> ieee_f64_to_f32(ieee_f64_add(ieee_f32_to_f64(lv), ieee_f32_to_f64(rv))), _ -> ieee_f64_add(lv, rv) },
+                7 -> match ety == |fir|::TY_F32 { true -> ieee_f64_to_f32(ieee_f64_add(ieee_f32_to_f64(lv), ieee_f32_to_f64(rv) ^ 9223372036854775808u64)), _ -> ieee_f64_add(lv, rv ^ 9223372036854775808u64) },
+                8 -> match ety == |fir|::TY_F32 { true -> ieee_f64_to_f32(ieee_f64_mul(ieee_f32_to_f64(lv), ieee_f32_to_f64(rv))), _ -> ieee_f64_mul(lv, rv) },
+                9 -> match ety == |fir|::TY_F32 { true -> ieee_f64_to_f32(ieee_f64_div(ieee_f32_to_f64(lv), ieee_f32_to_f64(rv))), _ -> ieee_f64_div(lv, rv) },
+                _ -> 0
+            }
+        }
+    }
+    machine do_simd_un(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a0: u64, slo: u64, imm: u64) -> bool
+    requires f < 16 {
+        let shi: u64 = get_vec_hi(st, a0);
+        let sub: u64 = imm >> 8;
+        let param: u64 = imm & 255;
+        let n: u64 = match |fir|::is_simd_type(rty) { true -> |fir|::simd_lane_count_of(rty), _ -> 8 };
+        let res: U128 = walk_u(slo, shi, 0, 0, n, sub, param, 0);
+        set_val(st, f, dst, res.lo);
+        set_vec_hi(st, dst, res.hi);
+        true
+        machine walk_u(slo: u64, shi: u64, olo: u64, ohi: u64, n: u64, sub: u64, param: u64, i: u64) -> U128 {
+            transition i < n && i < 16 {
+                true -> step_u(slo, shi, olo, ohi, n, sub, param, i),
+                _ -> U128 { hi: ohi, lo: olo }
+            }
+        }
+        machine step_u(slo: u64, shi: u64, olo: u64, ohi: u64, n: u64, sub: u64, param: u64, i: u64) -> U128 {
+            let v16: u64 = get_lane_128(slo, shi, i, 16);
+            let s16: i64 = match (v16 & 32768) != 0 { true -> ((v16 & 65535) as i64) - 65536, _ -> (v16 & 65535) as i64 };
+            let sh_amt: u64 = match param < 16 { true -> param, _ -> 0 };
+            let sar_v: u64 = match s16 < 0 {
+                true -> ((v16 >> sh_amt) | shl_w(65535u64, 16 - sh_amt)) & 65535u64,
+                _ -> (v16 >> sh_amt) & 65535u64
+            };
+            let abs_v: u64 = match s16 < 0 && s16 > -32768 { true -> ((0 - s16) as u64) & 65535u64, _ -> v16 };
+            let nar_v: u64 = match s16 < 0 { true -> 0u64, _ -> match s16 > 255 { true -> 255u64, _ -> (s16 as u64) } };
+            let wid_v: u64 = get_lane_128(slo, shi, i, 8);
+            let acc_w: u64 in Wrapping = (olo as +Wrapping) + (v16 as +Wrapping);
+            let u0: U128 = set_lane_128(olo, ohi, i, 16, sar_v);
+            let u1: U128 = set_lane_128(olo, ohi, i, 16, wid_v);
+            let u2: U128 = set_lane_128(olo, ohi, i, 8, nar_v);
+            let u3: U128 = set_lane_128(olo, ohi, i, 16, abs_v);
+            transition sub {
+                0 -> walk_u(slo, shi, u0.lo, u0.hi, n, sub, param, i + 1),
+                1 -> walk_u(slo, shi, u1.lo, u1.hi, n, sub, param, i + 1),
+                2 -> walk_u(slo, shi, u2.lo, u2.hi, n, sub, param, i + 1),
+                3 -> walk_u(slo, shi, u3.lo, u3.hi, n, sub, param, i + 1),
+                4 -> walk_u(slo, shi, acc_w as u64, 0, n, sub, param, i + 1),
+                _ -> U128 { hi: ohi, lo: olo }
+            }
+        }
+    }
+    machine do_simd_shuffle(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a0: u64, a1: u64, l_lo: u64, r_lo: u64, packed: u64) -> bool
+    requires f < 16 {
+        let l_hi: u64 = get_vec_hi(st, a0);
+        let r_hi: u64 = get_vec_hi(st, a1);
+        let ety: u16 = |fir|::simd_elem_ty_of(rty);
+        let n: u64 = |fir|::simd_lane_count_of(rty);
+        let sb: u64 = |fir|::scalar_byte_size(ety);
+        let eb: u64 = match sb <= 16 { true -> sb * 8, _ -> 64 };
+        let res: U128 = walk_s(l_lo, l_hi, r_lo, r_hi, 0, 0, n, eb, packed, 0);
+        set_val(st, f, dst, res.lo);
+        set_vec_hi(st, dst, res.hi);
+        true
+        machine walk_s(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, packed: u64, i: u64) -> U128 {
+            transition i < n && i < 8 {
+                true -> step_s(llo, lhi, rlo, rhi, olo, ohi, n, eb, packed, i),
+                _ -> U128 { hi: ohi, lo: olo }
+            }
+        }
+        machine step_s(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, packed: u64, i: u64) -> U128 {
+            let sel: u64 = (packed >> (i * 8)) & 255;
+            let lv: u64 = match sel < n { true -> get_lane_128(llo, lhi, sel, eb), _ -> get_lane_128(rlo, rhi, sel - n, eb) };
+            let u: U128 = set_lane_128(olo, ohi, i, eb, lv);
+            walk_s(llo, lhi, rlo, rhi, u.lo, u.hi, n, eb, packed, i + 1)
+        }
+    }
+    machine do_simd_lane(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a0: u64, vlo: u64, sv: u64, imm: u64) -> bool
+    requires f < 16 {
+        let vhi: u64 = get_vec_hi(st, a0);
+        let vty: u16 = ((imm >> 16) & 65535) as u16;
+        let use_vty: u16 = match |fir|::is_simd_type(vty) { true -> vty, _ -> rty };
+        let ety: u16 = |fir|::simd_elem_ty_of(use_vty);
+        let sb: u64 = |fir|::scalar_byte_size(ety);
+        let eb: u64 = match sb <= 16 { true -> sb * 8, _ -> 64 };
+        let is_ins: bool = ((imm >> 8) & 1) != 0;
+        let lidx: u64 = imm & 255;
+        transition is_ins {
+            true -> do_ins(st, f, dst, vlo, vhi, lidx, eb, sv),
+            _ -> do_set(st, f, dst, get_lane_128(vlo, vhi, lidx, eb))
+        }
+        machine do_ins(st: @mutable PsiExecState, f: u64, dst: u64, vlo: u64, vhi: u64, lidx: u64, eb: u64, sv: u64) -> bool
+        requires f < 16 {
+            let u: U128 = set_lane_128(vlo, vhi, lidx, eb, sv);
+            set_val(st, f, dst, u.lo);
+            set_vec_hi(st, dst, u.hi);
+            true
+        }
     }
     machine do_add_wrap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
     requires f < 16 {
