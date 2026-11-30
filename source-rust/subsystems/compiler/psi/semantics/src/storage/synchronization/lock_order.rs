@@ -138,9 +138,11 @@ pub(in crate::storage::synchronization) enum ProtocolEvent<R = LockSubject> {
         operation: OperationId,
     },
     /// Read-only spin-wait on `subject` while `while_value` matches.
+    /// `held_locks` records every lock that may be held in the CFG at this wait point.
     WaitSignal {
         subject: R,
         while_value: SpinCondition,
+        held_locks: Vec<R>,
         machine: MachineId,
         operation: OperationId,
     },
@@ -151,6 +153,9 @@ pub(in crate::storage::synchronization) enum ProtocolEvent<R = LockSubject> {
         value: Scalar,
         guaranteed: bool,
     },
+    /// Non-literal atomic store or read-modify-write (`Swap`/`CompareExchange`/`Fetch*`)
+    /// that may reset a signal back into its wait state.
+    MayResetSignal { subject: R },
 }
 
 /// Returned owned guard whose cleanup releases one or more formal locks.
@@ -192,6 +197,9 @@ pub struct LockOrderSummary {
     pub(in crate::storage::synchronization) protocol_events: Vec<ProtocolEvent<LockSubject>>,
     /// First unresolved call encountered while a lock may be held.
     pub unknown_while_holding: Option<(MachineId, OperationId)>,
+    /// First unresolved runtime callback encountered anywhere in this machine
+    /// (even when no lock is held at the call site).
+    pub(in crate::storage::synchronization) unknown_call: Option<(MachineId, OperationId)>,
 }
 
 impl LockOrderSummary {
@@ -252,8 +260,18 @@ impl LockOrderSummary {
         for event in &mut self.protocol_events {
             match event {
                 ProtocolEvent::AcquireLock { subject, .. }
-                | ProtocolEvent::WaitSignal { subject, .. }
-                | ProtocolEvent::WriteSignal { subject, .. } => map_one(subject)?,
+                | ProtocolEvent::WriteSignal { subject, .. }
+                | ProtocolEvent::MayResetSignal { subject } => map_one(subject)?,
+                ProtocolEvent::WaitSignal {
+                    subject,
+                    held_locks,
+                    ..
+                } => {
+                    map_one(subject)?;
+                    for lock in held_locks {
+                        map_one(lock)?;
+                    }
+                }
             }
         }
         Some(())
@@ -398,11 +416,15 @@ pub fn check_lock_order(
     // 2. If `entry` prepares concurrent activations, compose all participants'
     //    lock-order constraints and ordered signal protocols over their actual
     //    shared arguments, and check both acyclicity and fixed-point progress.
+    let mut concurrent_worker_ids: Vec<MachineId> = Vec::new();
     if !body.prepared_workers.is_empty() {
         let mut combined = Vec::new();
         let mut worker_protocols: Vec<Vec<ProtocolEvent<LockResource>>> = Vec::new();
         let mut initial_stores: Vec<(LockResource, Scalar)> = Vec::new();
         for prepared in &body.prepared_workers {
+            if !concurrent_worker_ids.contains(&prepared.entry_machine) {
+                concurrent_worker_ids.push(prepared.entry_machine);
+            }
             for (res, val) in &prepared.initial_stores {
                 if let Some(existing) = initial_stores.iter_mut().find(|(r, _)| r == res) {
                     existing.1 = *val;
@@ -420,6 +442,18 @@ pub fn check_lock_order(
                     machine: self_loop.machine,
                     operation: self_loop.operation,
                     cause: ProgressFailure::Deadlock,
+                });
+            }
+            // Fail closed if a concurrent worker invokes an unresolved runtime callback
+            // when multiple concurrent workers exist (it could acquire locks or wait on
+            // signals in an unproved order).
+            if body.prepared_workers.len() >= 2
+                && let Some((machine, operation)) = worker.summary.unknown_call
+            {
+                return Some(PrivateWaitFailure {
+                    machine,
+                    operation,
+                    cause: ProgressFailure::Unproved,
                 });
             }
             for edge in &worker.summary.constraints {
@@ -457,11 +491,16 @@ pub fn check_lock_order(
                     ProtocolEvent::WaitSignal {
                         subject,
                         while_value,
+                        held_locks,
                         machine,
                         operation,
                     } => Some(ProtocolEvent::WaitSignal {
                         subject: substitute_in_bindings(subject, &prepared.arguments)?,
                         while_value: *while_value,
+                        held_locks: held_locks
+                            .iter()
+                            .filter_map(|l| substitute_in_bindings(l, &prepared.arguments))
+                            .collect(),
                         machine: *machine,
                         operation: *operation,
                     }),
@@ -474,6 +513,11 @@ pub fn check_lock_order(
                         value: *value,
                         guaranteed: *guaranteed,
                     }),
+                    ProtocolEvent::MayResetSignal { subject } => {
+                        Some(ProtocolEvent::MayResetSignal {
+                            subject: substitute_in_bindings(subject, &prepared.arguments)?,
+                        })
+                    }
                 })
                 .collect();
             worker_protocols.push(events);
@@ -491,7 +535,8 @@ pub fn check_lock_order(
     }
 
     // 3. If the module installs static interrupt handlers, check preemption safety
-    //    between each scope's StaticInterruptWork and its installed handler callbacks.
+    //    between each scope's StaticInterruptWork (and any concurrent prepared workers)
+    //    and its installed handler callbacks.
     for registration in &module.interfaces.installed_interrupt_registrations {
         let Some(installer_decl) = module
             .boundary_machine(registration.installer)
@@ -522,11 +567,20 @@ pub fn check_lock_order(
             }
         }
         let handler_refs: Vec<&LockOrderSummary> = handler_summaries.iter().collect();
-        for arg in &installer_decl.method_arguments {
-            if let Some(work_id) = find_machine_by_reach_arg(module, arg)
-                && !handler_ids.contains(&work_id)
-                && let Some(work) = analyzer.summarize_machine(work_id, MaskState::Masked)
-            {
+        let mut check_work_against_handlers =
+            |work_id: MachineId, entry_mask: MaskState| -> Option<PrivateWaitFailure> {
+                let Some(work) = analyzer.summarize_machine(work_id, entry_mask) else {
+                    let op = module
+                        .machine(work_id)
+                        .and_then(|m| m.operations().next())
+                        .map(|o| o.id)
+                        .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+                    return Some(PrivateWaitFailure {
+                        machine: work_id,
+                        operation: op,
+                        cause: ProgressFailure::Unproved,
+                    });
+                };
                 if let Some(failure) = check_interrupt_preemption(&work.summary, &handler_refs) {
                     return Some(failure);
                 }
@@ -546,6 +600,22 @@ pub fn check_lock_order(
                         cause: ProgressFailure::Unproved,
                     });
                 }
+                None
+            };
+        for arg in &installer_decl.method_arguments {
+            if let Some(work_id) = find_machine_by_reach_arg(module, arg)
+                && !handler_ids.contains(&work_id)
+                && let Some(failure) = check_work_against_handlers(work_id, MaskState::Masked)
+            {
+                return Some(failure);
+            }
+        }
+        for &worker_id in &concurrent_worker_ids {
+            if !handler_ids.contains(&worker_id)
+                && let Some(failure) =
+                    check_work_against_handlers(worker_id, MaskState::MayUnmasked)
+            {
+                return Some(failure);
             }
         }
     }
@@ -593,18 +663,29 @@ fn check_worker_protocols(
 
     // A signal is non-monotonic (resettable) if ANY worker can write a value that
     // re-enables its wait condition (`cond.matches(value) == Some(true)`), even
-    // conditionally. An adversarial scheduler can run that reset before a waiter
-    // observes the signal, so resettable signals cannot be relied upon as latched
-    // in `initial_signals` or via `EnableSignal`.
+    // conditionally, OR executes a non-literal atomic store / RMW (`MayResetSignal`).
+    // An adversarial scheduler can run that reset before a waiter observes the
+    // signal, so resettable signals cannot be relied upon as latched in
+    // `initial_signals` or via `EnableSignal`.
     let mut signal_resettable = vec![false; signals.len()];
     for events in worker_protocols {
         for event in events {
-            if let ProtocolEvent::WriteSignal { subject, value, .. } = event {
-                for (idx, (res, cond)) in signals.iter().enumerate() {
-                    if res == subject && cond.matches(*value) == Some(true) {
-                        signal_resettable[idx] = true;
+            match event {
+                ProtocolEvent::WriteSignal { subject, value, .. } => {
+                    for (idx, (res, cond)) in signals.iter().enumerate() {
+                        if res == subject && cond.matches(*value) == Some(true) {
+                            signal_resettable[idx] = true;
+                        }
                     }
                 }
+                ProtocolEvent::MayResetSignal { subject } => {
+                    for (idx, (res, _)) in signals.iter().enumerate() {
+                        if res == subject {
+                            signal_resettable[idx] = true;
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -667,6 +748,7 @@ fn check_worker_protocols(
                 ProtocolEvent::WaitSignal {
                     subject,
                     while_value,
+                    held_locks,
                     machine,
                     operation,
                 } => {
@@ -675,10 +757,18 @@ fn check_worker_protocols(
                         .position(|(r, c)| r == subject && c == while_value)
                     {
                         let signal = SignalId(idx as u32);
-                        if !held_pools.is_empty() && !initial_signals.contains(&signal) {
+                        let mut wait_held_pools = held_pools.clone();
+                        for lock in held_locks {
+                            if let Some(pool_idx) = locks.iter().position(|(r, _)| r == lock)
+                                && !wait_held_pools.contains(&pool_idx)
+                            {
+                                wait_held_pools.push(pool_idx);
+                            }
+                        }
+                        if !wait_held_pools.is_empty() && !initial_signals.contains(&signal) {
                             held_lock_waits.push((
                                 w_idx,
-                                held_pools.clone(),
+                                wait_held_pools,
                                 signal,
                                 *machine,
                                 *operation,
@@ -716,6 +806,7 @@ fn check_worker_protocols(
                         }
                     }
                 }
+                ProtocolEvent::MayResetSignal { .. } => {}
             }
         }
         participants.push(ParticipantProtocol { steps });
@@ -1083,6 +1174,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         protocol_events: vec![ProtocolEvent::WaitSignal {
                             subject,
                             while_value,
+                            held_locks: Vec::new(),
                             machine: id,
                             operation: op_id,
                         }],
@@ -1150,6 +1242,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
         let mut exit_mask: Option<MaskState> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
+        let mut unknown_call: Option<(MachineId, OperationId)> = None;
         let mut prepared_workers: Vec<PreparedWorker> = Vec::new();
         let mut returned_place: Option<LockBinding> = None;
         let mut block_may_crash = vec![false; block_count];
@@ -1190,6 +1283,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut all_unmasked,
                         &mut events,
                         &mut unknown_while_holding,
+                        &mut unknown_call,
                         &mut prepared_workers,
                     );
                     if may_have_crashed {
@@ -1247,11 +1341,17 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         *guaranteed = false;
                                     }
                                 }
+                                if callee.summary.unknown_call.is_some() {
+                                    unknown_call.get_or_insert((machine.id, op.id));
+                                }
                                 union_held(&mut merged_held, &arm_held);
                                 intersect_stores(&mut merged_stores, &arm_stores);
                                 merged_mask = merged_mask.join(arm_mask);
-                            } else if !held.is_empty() {
-                                unknown_while_holding.get_or_insert((machine.id, op.id));
+                            } else {
+                                unknown_call.get_or_insert((machine.id, op.id));
+                                if !held.is_empty() {
+                                    unknown_while_holding.get_or_insert((machine.id, op.id));
+                                }
                             }
                         }
                         held = merged_held;
@@ -1259,8 +1359,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if let Some(s) = merged_stores {
                             def_stores = s;
                         }
-                    } else if !held.is_empty() {
-                        unknown_while_holding.get_or_insert((machine.id, op.id));
+                    } else {
+                        unknown_call.get_or_insert((machine.id, op.id));
+                        if !held.is_empty() {
+                            unknown_while_holding.get_or_insert((machine.id, op.id));
+                        }
                     }
                     continue;
                 }
@@ -1441,15 +1544,29 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         event: AtomicAccessEvent::Store { value, .. },
                         resident_obligation: None,
                     } => {
-                        if let Some(target) = resolve_resource(&places, *place, path)
-                            && let Some(&scalar) = scalars.get(value)
-                        {
-                            apply_atomic_store(&target, scalar, &mut held, &mut def_stores);
-                            events.push(ProtocolEvent::WriteSignal {
-                                subject: target,
-                                value: scalar,
-                                guaranteed: !may_have_crashed,
-                            });
+                        if let Some(target) = resolve_resource(&places, *place, path) {
+                            if let Some(&scalar) = scalars.get(value) {
+                                apply_atomic_store(&target, scalar, &mut held, &mut def_stores);
+                                events.push(ProtocolEvent::WriteSignal {
+                                    subject: target,
+                                    value: scalar,
+                                    guaranteed: !may_have_crashed,
+                                });
+                            } else {
+                                // Non-literal store: could write any value (including a signal's
+                                // wait value), so mark the target as potentially resettable.
+                                events.push(ProtocolEvent::MayResetSignal { subject: target });
+                            }
+                        }
+                    }
+                    OperationKind::AtomicAccess {
+                        place,
+                        path,
+                        event,
+                        resident_obligation: None,
+                    } if !matches!(event, AtomicAccessEvent::Load { .. }) => {
+                        if let Some(target) = resolve_resource(&places, *place, path) {
+                            events.push(ProtocolEvent::MayResetSignal { subject: target });
                         }
                     }
                     _ => {}
@@ -1632,13 +1749,15 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             &block_may_crash,
             &block_indices,
         );
-        let formal_protocol_events: Vec<ProtocolEvent<LockSubject>> = block_events
+        let rpo_order = rpo_reachable_blocks(machine, entry_idx, &block_indices);
+        let formal_protocol_events: Vec<ProtocolEvent<LockSubject>> = rpo_order
             .into_iter()
-            .enumerate()
-            .filter(|(idx, _)| reachable[*idx])
-            .flat_map(|(idx, evs)| {
+            .filter(|&idx| reachable[idx])
+            .flat_map(|idx| {
                 let is_must = must_execute[idx];
-                evs.into_iter().map(move |ev| (is_must, ev))
+                std::mem::take(&mut block_events[idx])
+                    .into_iter()
+                    .map(move |ev| (is_must, ev))
             })
             .filter_map(|(is_must, ev)| match ev {
                 ProtocolEvent::AcquireLock {
@@ -1655,11 +1774,16 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 ProtocolEvent::WaitSignal {
                     subject,
                     while_value,
+                    held_locks,
                     machine,
                     operation,
                 } => Some(ProtocolEvent::WaitSignal {
                     subject: subject.as_formal()?.clone(),
                     while_value,
+                    held_locks: held_locks
+                        .into_iter()
+                        .filter_map(|l| l.as_formal().cloned())
+                        .collect(),
                     machine,
                     operation,
                 }),
@@ -1671,6 +1795,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     subject: subject.as_formal()?.clone(),
                     value,
                     guaranteed: guaranteed && is_must,
+                }),
+                ProtocolEvent::MayResetSignal { subject } => Some(ProtocolEvent::MayResetSignal {
+                    subject: subject.as_formal()?.clone(),
                 }),
             })
             .collect();
@@ -1687,6 +1814,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 returned_guard,
                 protocol_events: formal_protocol_events,
                 unknown_while_holding,
+                unknown_call,
             },
             all_constraints,
             prepared_workers,
@@ -1709,6 +1837,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         all_unmasked: &mut Vec<(LockResource, MachineId, OperationId)>,
         events: &mut Vec<ProtocolEvent<LockResource>>,
         unknown_while_holding: &mut Option<(MachineId, OperationId)>,
+        unknown_call: &mut Option<(MachineId, OperationId)>,
         prepared_workers: &mut Vec<PreparedWorker>,
     ) {
         if let TargetMachineCallable::Boundary(slot) = call.callee {
@@ -1765,6 +1894,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         all_unmasked,
                         events,
                     );
+                    if callee.summary.unknown_call.is_some() {
+                        unknown_call.get_or_insert((machine.id, op.id));
+                    }
                     bind_returned_guard(&callee.summary, op, call.structural_arguments, places);
                     if !callee.prepared_workers.is_empty() {
                         let caller_args: Vec<Option<LockBinding>> = call
@@ -1840,6 +1972,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         protocol_events: vec![ProtocolEvent::WaitSignal {
                             subject,
                             while_value,
+                            held_locks: Vec::new(),
                             machine: machine.id,
                             operation: op.id,
                         }],
@@ -2111,6 +2244,7 @@ fn apply_callee_summary(
     all_unmasked: &mut Vec<(LockResource, MachineId, OperationId)>,
     events: &mut Vec<ProtocolEvent<LockResource>>,
 ) {
+    let held_before_call: Vec<LockResource> = held.iter().map(|(r, _)| r.clone()).collect();
     let resolved_actuals: Vec<Option<LockResource>> = actuals
         .iter()
         .map(|arg| {
@@ -2234,15 +2368,26 @@ fn apply_callee_summary(
                 ProtocolEvent::WaitSignal {
                     subject,
                     while_value,
+                    held_locks,
                     machine,
                     operation,
                 } => {
                     if let Some(target) = substitute_resource(subject, &resolved_actuals)
                         .or_else(|| substitute_in_bindings(subject, &caller_bindings))
                     {
+                        let mut combined_held = held_before_call.clone();
+                        for lock in held_locks {
+                            if let Some(mapped) = substitute_resource(lock, &resolved_actuals)
+                                .or_else(|| substitute_in_bindings(lock, &caller_bindings))
+                                && !combined_held.contains(&mapped)
+                            {
+                                combined_held.push(mapped);
+                            }
+                        }
                         events.push(ProtocolEvent::WaitSignal {
                             subject: target,
                             while_value: *while_value,
+                            held_locks: combined_held,
                             machine: *machine,
                             operation: *operation,
                         });
@@ -2261,6 +2406,13 @@ fn apply_callee_summary(
                             value: *value,
                             guaranteed: *guaranteed,
                         });
+                    }
+                }
+                ProtocolEvent::MayResetSignal { subject } => {
+                    if let Some(target) = substitute_resource(subject, &resolved_actuals)
+                        .or_else(|| substitute_in_bindings(subject, &caller_bindings))
+                    {
+                        events.push(ProtocolEvent::MayResetSignal { subject: target });
                     }
                 }
             }
@@ -2578,6 +2730,66 @@ fn must_execute_without_crash(
     must
 }
 
+/// Computes a reverse-postorder (RPO) traversal of CFG blocks reachable from
+/// `entry_idx`, ensuring that any block `A` that dominates `B` appears before `B`
+/// when flattening `block_events` into `formal_protocol_events`.
+fn rpo_reachable_blocks(
+    machine: &TerminalMachine,
+    entry_idx: usize,
+    block_indices: &Facts<BlockId, usize>,
+) -> Vec<usize> {
+    let n = machine.blocks.len();
+    let mut visited = vec![false; n];
+    let mut postorder = Vec::with_capacity(n);
+    // Iterative DFS with `(block_idx, expanded)` frames to avoid stack overflow on large CFGs.
+    let mut stack = vec![(entry_idx, false)];
+    while let Some((u, expanded)) = stack.pop() {
+        if expanded {
+            postorder.push(u);
+            continue;
+        }
+        if visited[u] {
+            continue;
+        }
+        visited[u] = true;
+        stack.push((u, true));
+        match &machine.blocks[u].terminator {
+            Terminator::Jump { target, .. } => {
+                if let Some(&next) = block_indices.get(target)
+                    && !visited[next]
+                {
+                    stack.push((next, false));
+                }
+            }
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                for edge in [when_false, when_true] {
+                    if let Some(&next) = block_indices.get(&edge.target)
+                        && !visited[next]
+                    {
+                        stack.push((next, false));
+                    }
+                }
+            }
+            Terminator::StructuralCase { cases, .. } => {
+                for edge in cases.iter().rev() {
+                    if let Some(&next) = block_indices.get(&edge.target)
+                        && !visited[next]
+                    {
+                        stack.push((next, false));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    postorder.reverse();
+    postorder
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2821,6 +3033,7 @@ mod tests {
             ProtocolEvent::WaitSignal {
                 subject: signal_done.clone(),
                 while_value: eq_zero,
+                held_locks: Vec::new(),
                 machine: m1,
                 operation: o2,
             },
@@ -2888,6 +3101,308 @@ mod tests {
         assert_eq!(
             check_worker_protocols(&[waiter], &[(signal_done, one)]),
             None
+        );
+    }
+
+    #[test]
+    fn differential_randomized_protocol_soundness_against_explicit_state_model_checker() {
+        use super::super::spin::Comparison;
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+        use std::collections::{HashSet, VecDeque};
+
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let zero = Scalar::Integer {
+            scalar_type: u32_ty,
+            value: IntegerValue::Unsigned(0),
+        };
+        let one = Scalar::Integer {
+            scalar_type: u32_ty,
+            value: IntegerValue::Unsigned(1),
+        };
+        let eq_one = SpinCondition {
+            comparison: Comparison {
+                mask: None,
+                order: std::cmp::Ordering::Equal,
+                pivot: super::super::spin::Operand::Literal(one),
+            },
+            positive: true,
+        };
+        let eq_zero = SpinCondition {
+            comparison: Comparison {
+                mask: None,
+                order: std::cmp::Ordering::Equal,
+                pivot: super::super::spin::Operand::Literal(zero),
+            },
+            positive: true,
+        };
+
+        let lock_res = [
+            LockResource::local(1, Vec::new()),
+            LockResource::local(2, Vec::new()),
+        ];
+        let sig_res = [
+            LockResource::local(3, Vec::new()),
+            LockResource::local(4, Vec::new()),
+        ];
+
+        #[derive(Clone, Copy, Debug)]
+        enum Op {
+            Acq(usize),
+            Rel(usize, bool), // (lock_idx, guaranteed)
+            Wait(usize),
+            Pub(usize, bool), // (sig_idx, guaranteed)
+            Reset(usize),
+            MayReset(usize),
+        }
+
+        // Explicit-state BFS over all scheduler interleavings + nondeterministic conditional
+        // skips / resets. Returns `true` iff a reachable deadlock state exists.
+        fn has_reachable_deadlock(ops: &[Vec<Op>], init_sigs: [bool; 2]) -> bool {
+            let n = ops.len();
+            let mut visited: HashSet<([u8; 3], [u8; 2], [bool; 2])> = HashSet::new();
+            let mut queue: VecDeque<([u8; 3], [u8; 2], [bool; 2])> = VecDeque::new();
+            let start = ([0u8; 3], [0u8; 2], init_sigs);
+            visited.insert(start);
+            queue.push_back(start);
+
+            while let Some((pc, locks, sigs)) = queue.pop_front() {
+                let mut any_unfinished = false;
+                let mut any_enabled = false;
+                for i in 0..n {
+                    let step_idx = pc[i] as usize;
+                    if step_idx >= ops[i].len() {
+                        continue;
+                    }
+                    any_unfinished = true;
+                    let mut push = |next_pc: [u8; 3], next_locks: [u8; 2], next_sigs: [bool; 2]| {
+                        let st = (next_pc, next_locks, next_sigs);
+                        if visited.insert(st) {
+                            queue.push_back(st);
+                        }
+                    };
+                    match ops[i][step_idx] {
+                        Op::Acq(l) => {
+                            if locks[l] == 0 {
+                                any_enabled = true;
+                                let mut npc = pc;
+                                npc[i] += 1;
+                                let mut nl = locks;
+                                nl[l] = (i as u8) + 1;
+                                push(npc, nl, sigs);
+                            }
+                        }
+                        Op::Rel(l, guaranteed) => {
+                            any_enabled = true;
+                            let mut npc = pc;
+                            npc[i] += 1;
+                            let mut nl = locks;
+                            nl[l] = 0;
+                            push(npc, nl, sigs);
+                            if !guaranteed {
+                                // Conditional release skipped: lock stays held.
+                                push(npc, locks, sigs);
+                            }
+                        }
+                        Op::Wait(s) => {
+                            if sigs[s] {
+                                any_enabled = true;
+                                let mut npc = pc;
+                                npc[i] += 1;
+                                push(npc, locks, sigs);
+                            }
+                        }
+                        Op::Pub(s, guaranteed) => {
+                            any_enabled = true;
+                            let mut npc = pc;
+                            npc[i] += 1;
+                            let mut ns = sigs;
+                            ns[s] = true;
+                            push(npc, locks, ns);
+                            if !guaranteed {
+                                // Conditional publish skipped.
+                                push(npc, locks, sigs);
+                            }
+                        }
+                        Op::Reset(s) => {
+                            any_enabled = true;
+                            let mut npc = pc;
+                            npc[i] += 1;
+                            let mut ns = sigs;
+                            ns[s] = false;
+                            push(npc, locks, ns);
+                        }
+                        Op::MayReset(s) => {
+                            any_enabled = true;
+                            let mut npc = pc;
+                            npc[i] += 1;
+                            let mut ns = sigs;
+                            ns[s] = false;
+                            push(npc, locks, ns);
+                            push(npc, locks, sigs);
+                        }
+                    }
+                }
+                if any_unfinished && !any_enabled {
+                    return true;
+                }
+            }
+            false
+        }
+
+        // Deterministic xorshift64 PRNG.
+        let mut seed: u64 = 0xDEAD_10C4_CAFE_BABEu64;
+        let mut next_u64 = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+
+        let mut deadlocks_tested = 0usize;
+        let mut safe_accepted = 0usize;
+        for case_idx in 0..2000usize {
+            let num_workers = if next_u64() % 3 == 0 { 3 } else { 2 };
+            let init_sigs = [next_u64() % 4 == 0, next_u64() % 4 == 0];
+            let mut worker_ops: Vec<Vec<Op>> = Vec::with_capacity(num_workers);
+
+            for _ in 0..num_workers {
+                let len = 1 + (next_u64() % 4) as usize;
+                let mut ops = Vec::with_capacity(len + 2);
+                let mut held = [false; 2];
+                for _ in 0..len {
+                    match next_u64() % 7 {
+                        0 | 1 => {
+                            let l = (next_u64() % 2) as usize;
+                            if !held[l] {
+                                ops.push(Op::Acq(l));
+                                held[l] = true;
+                            }
+                        }
+                        2 => {
+                            let l = (next_u64() % 2) as usize;
+                            if held[l] {
+                                let guaranteed = next_u64() % 3 != 0;
+                                ops.push(Op::Rel(l, guaranteed));
+                                if guaranteed {
+                                    held[l] = false;
+                                }
+                            }
+                        }
+                        3 => ops.push(Op::Wait((next_u64() % 2) as usize)),
+                        4 => ops.push(Op::Pub((next_u64() % 2) as usize, next_u64() % 3 != 0)),
+                        5 => ops.push(Op::Reset((next_u64() % 2) as usize)),
+                        _ => ops.push(Op::MayReset((next_u64() % 2) as usize)),
+                    }
+                }
+                for (l, &is_held) in held.iter().enumerate() {
+                    if is_held {
+                        ops.push(Op::Rel(l, true));
+                    }
+                }
+                worker_ops.push(ops);
+            }
+
+            // Translate into LockOrderEdges + ProtocolEvents (exact mirror of summarize_machine).
+            let mut combined_edges: Vec<LockOrderEdge<LockResource>> = Vec::new();
+            let mut worker_protocols: Vec<Vec<ProtocolEvent<LockResource>>> = Vec::new();
+            for (w_idx, ops) in worker_ops.iter().enumerate() {
+                let m = MachineId::new((w_idx + 1) as u64).unwrap();
+                let mut held: Vec<usize> = Vec::new();
+                let mut events = Vec::new();
+                for (op_idx, &op) in ops.iter().enumerate() {
+                    let o = OperationId::new((op_idx + 1) as u64).unwrap();
+                    match op {
+                        Op::Acq(l) => {
+                            for &h in &held {
+                                insert_edge(
+                                    &mut combined_edges,
+                                    LockOrderEdge {
+                                        before: lock_res[h].clone(),
+                                        after: lock_res[l].clone(),
+                                        machine: m,
+                                        operation: o,
+                                    },
+                                );
+                            }
+                            if !held.contains(&l) {
+                                held.push(l);
+                            }
+                            events.push(ProtocolEvent::AcquireLock {
+                                subject: lock_res[l].clone(),
+                                while_value: eq_one,
+                                machine: m,
+                                operation: o,
+                            });
+                        }
+                        Op::Rel(l, guaranteed) => {
+                            if guaranteed {
+                                held.retain(|&h| h != l);
+                            }
+                            events.push(ProtocolEvent::WriteSignal {
+                                subject: lock_res[l].clone(),
+                                value: zero,
+                                guaranteed,
+                            });
+                        }
+                        Op::Wait(s) => {
+                            events.push(ProtocolEvent::WaitSignal {
+                                subject: sig_res[s].clone(),
+                                while_value: eq_zero,
+                                held_locks: held.iter().map(|&h| lock_res[h].clone()).collect(),
+                                machine: m,
+                                operation: o,
+                            });
+                        }
+                        Op::Pub(s, guaranteed) => {
+                            events.push(ProtocolEvent::WriteSignal {
+                                subject: sig_res[s].clone(),
+                                value: one,
+                                guaranteed,
+                            });
+                        }
+                        Op::Reset(s) => {
+                            events.push(ProtocolEvent::WriteSignal {
+                                subject: sig_res[s].clone(),
+                                value: zero,
+                                guaranteed: true,
+                            });
+                        }
+                        Op::MayReset(s) => {
+                            events.push(ProtocolEvent::MayResetSignal {
+                                subject: sig_res[s].clone(),
+                            });
+                        }
+                    }
+                }
+                worker_protocols.push(events);
+            }
+
+            let mut initial_stores = Vec::new();
+            for s in 0..2 {
+                initial_stores.push((sig_res[s].clone(), if init_sigs[s] { one } else { zero }));
+            }
+
+            let checker_rejected = find_cycle(&combined_edges).is_some()
+                || check_worker_protocols(&worker_protocols, &initial_stores).is_some();
+            let model_deadlocks = has_reachable_deadlock(&worker_ops, init_sigs);
+
+            if model_deadlocks {
+                deadlocks_tested += 1;
+                assert!(
+                    checker_rejected,
+                    "SOUNDNESS ESCAPE on randomized case #{case_idx}!\ninit_sigs={init_sigs:?}\nworker_ops={worker_ops:#?}"
+                );
+            } else if !checker_rejected {
+                safe_accepted += 1;
+            }
+        }
+        assert!(
+            deadlocks_tested > 500,
+            "fuzzer must exercise many deadlocks: {deadlocks_tested}"
+        );
+        assert!(
+            safe_accepted > 50,
+            "checker must also accept safe protocols: {safe_accepted}"
         );
     }
 }

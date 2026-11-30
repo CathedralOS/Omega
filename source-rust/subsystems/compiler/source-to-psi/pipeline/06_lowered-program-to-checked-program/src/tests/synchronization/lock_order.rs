@@ -2287,3 +2287,221 @@ machine build_entry() blocks crashes Abort crashes Trap {
         "Attack 24 positive twin (consistent-order callback) must pass: {v24_pos:?}"
     );
 }
+
+#[test]
+fn redteam_round6_structural_soundness_boundaries() {
+    let assert_sync_rejected = |name: &str, verdict: &RouteVerdict| match verdict {
+        RouteVerdict::Rejected {
+            violations,
+            unproved,
+            ..
+        } if !violations.is_empty() || !unproved.is_empty() => {}
+        other => panic!("{name} must be rejected as a deadlock or unproved wait: {other:?}"),
+    };
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("activation.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("foundation.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("run.omg"),
+        core!("task.omg"),
+    ];
+
+    // Attack 25: Opaque parameterized runtime callback passed into a concurrent worker
+    // (resolve_callback_targets cannot see the target, so concurrent composition must fail closed).
+    let attack_25 = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Lock { word: AtomicU32; }
+data Pair { first: Lock; second: Lock; }
+data PairOp = machine(pair: @Pair) -> u8 reaches none crashes none;
+data PairRef<'s> { pair: @'s Pair; op: PairOp; }
+
+machine acquire(lock: @Lock) reaches none crashes none {
+    let prev: u32 = lock.word.swap(1, ReceivePublish);
+    transition prev == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() reaches none crashes none {}
+}
+machine release(lock: @Lock) reaches none crashes none { lock.word.store(0, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine do_ab(pair: @Pair) -> u8 reaches none crashes none {
+    acquire(@pair.first);
+    acquire(@pair.second);
+    release(@pair.second);
+    release(@pair.first);
+    1
+}
+machine do_ba(pair: @Pair) -> u8 reaches none crashes none {
+    acquire(@pair.second);
+    acquire(@pair.first);
+    release(@pair.first);
+    release(@pair.second);
+    2
+}
+
+machine worker_ab<'s>(r: PairRef<'s>) -> u8 reaches none crashes none {
+    acquire(@r.pair.first);
+    acquire(@r.pair.second);
+    release(@r.pair.second);
+    release(@r.pair.first);
+    1
+}
+machine worker_opaque_cb<'s>(r: PairRef<'s>) -> u8 reaches none crashes none {
+    let cb: PairOp = r.op;
+    cb(r.pair)
+}
+
+machine run_pair<'s>(pair: @'s Pair, op: PairOp, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: PairRef<'s> = PairRef { pair: pair, op: op };
+    let r1: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ab, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: PairRef<'s> = PairRef { pair: pair, op: op };
+    let r2: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_opaque_cb, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_opaque_cb>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2
+}
+
+machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
+    let mutable pair: Pair;
+    pair.first.word.store(0, Publish);
+    pair.second.word.store(0, Publish);
+    let op: PairOp = match cond {
+        true -> do_ab,
+        false -> do_ba,
+    };
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let _: u8 = block run_pair(@pair, op, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+}
+"#;
+    let v25 = judge_build_published(
+        attack_25,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "Attack 25: Opaque parameterized runtime callback in concurrent worker",
+        &v25,
+    );
+
+    // Attack 26: Non-literal runtime store resetting a pre-initialized completion signal.
+    let attack_26 = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Signal { ready: AtomicU32; }
+data SigRef<'s> { sig: @'s Signal; val: u32; }
+
+machine await_signal(sig: @Signal) {
+    transition sig.ready.load(Receive) == 0u32 {
+        true -> await_signal(sig),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine write_runtime(sig: @Signal, v: u32) { sig.ready.store(v, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine waiter<'s>(r: SigRef<'s>) -> u8 { await_signal(r.sig); 1 }
+machine writer<'s>(r: SigRef<'s>) -> u8 { write_runtime(r.sig, r.val); 2 }
+
+machine run_pair<'s>(sig: @'s Signal, val: u32, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: SigRef<'s> = SigRef { sig: sig, val: val };
+    let r1: u8 = match |activation|::prepare::<SigRef<'s>, u8, waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<SigRef<'s>, u8, waiter>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: SigRef<'s> = SigRef { sig: sig, val: val };
+    let r2: u8 = match |activation|::prepare::<SigRef<'s>, u8, writer, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<SigRef<'s>, u8, writer>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2
+}
+
+machine build_entry(val: u32) blocks crashes Abort crashes Trap {
+    let mutable sig: Signal;
+    sig.ready.store(1, Publish);
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let _: u8 = block run_pair(@sig, val, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+}
+"#;
+    let v26 = judge_build_published(
+        attack_26,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "Attack 26: Non-literal runtime store resetting pre-initialized signal",
+        &v26,
+    );
+
+    // Attack 27: Atomic RMW (`swap`) resetting a pre-initialized completion signal.
+    let attack_27 = attack_26.replace(
+        "sig.ready.store(v, Publish);",
+        "let _: u32 = sig.ready.swap(0u32, ReceivePublish);",
+    );
+    let v27 = judge_build_published(
+        &attack_27,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "Attack 27: Atomic RMW swap resetting pre-initialized signal",
+        &v27,
+    );
+}
