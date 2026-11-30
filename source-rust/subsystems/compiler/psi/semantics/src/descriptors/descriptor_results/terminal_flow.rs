@@ -2385,6 +2385,7 @@ fn adapt_flow(
                 }
             }
             Terminator::ReturnStructural { source, .. } => {
+                let mut uninhabited_exit = false;
                 if let Some(returns) = &mut graph.returns {
                     *failure_detail =
                         Some("descriptor structural return source has no declared type");
@@ -2393,17 +2394,39 @@ fn adapt_flow(
                         Some("descriptor structural return has no declared structural result");
                     let expected = machine.result.structural()?.structural_type;
                     if actual != expected {
-                        *failure_detail = Some(
-                            "descriptor structural return source type differs from declared result",
-                        );
-                        return None;
+                        // Match `ReturnSources::validate_return`: an owned `ProvedEmpty`
+                        // value terminates control without producing a normal result of
+                        // `expected`, so treat it like `EliminateEmpty`.
+                        let uninhabited = crate::inhabitation::Inhabitation::prepare(
+                            &crate::inhabitation::TerminalContracts::new(
+                                module.types.structural_types.iter(),
+                            ),
+                        )
+                        .ok()
+                        .zip(crate::normal_completion::ReturnSources::new(machine).ok())
+                        .and_then(|(inhabitation, sources)| {
+                            sources
+                                .is_uninhabited_return(&block.terminator, &inhabitation)
+                                .ok()
+                        })
+                        .unwrap_or(false);
+                        if !uninhabited {
+                            *failure_detail = Some(
+                                "descriptor structural return source type differs from declared result",
+                            );
+                            return None;
+                        }
+                        uninhabited_exit = true;
+                    } else {
+                        returns.push((position, DescriptorLocation::whole(*source)));
                     }
-                    returns.push((position, DescriptorLocation::whole(*source)));
                 }
                 step.inputs
                     .push((Some(DescriptorLocation::whole(*source)), None));
-                step.may_escape = true;
-                graph.normal_exits.push(position);
+                if !uninhabited_exit {
+                    step.may_escape = true;
+                    graph.normal_exits.push(position);
+                }
             }
             Terminator::Crash { .. } | Terminator::EliminateEmpty { .. } => {}
             Terminator::ExternalCompletion {

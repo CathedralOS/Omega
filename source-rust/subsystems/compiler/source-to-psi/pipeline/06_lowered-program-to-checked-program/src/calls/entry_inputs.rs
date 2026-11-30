@@ -1169,6 +1169,15 @@ impl Bindings for RenamedTerm<'_> {
         let term = self.inner.field(version, root, path, scalar_type)?;
         Ok(self.rename(term))
     }
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Unbound> {
+        let term = self.inner.structural_read(root, path, ty)?;
+        Ok(self.rename(term))
+    }
     fn extent(
         &mut self,
         root: PlaceId,

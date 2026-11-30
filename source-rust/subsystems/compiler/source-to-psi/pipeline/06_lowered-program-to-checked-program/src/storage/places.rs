@@ -1871,8 +1871,27 @@ impl<'a> Storage<'a> {
             &self.lowered.structural_parameters,
             actual.root,
         )?;
+        let shared_view = self
+            .declaration(input.structural_type, Construct::Machine)
+            .ok()
+            .is_some_and(|declared| {
+                matches!(
+                    declared.shape,
+                    StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView {
+                            access: Some(StructuralAccess::SharedBorrow),
+                        }
+                    ) | StructuralTypeShape::ElementView {
+                        access: Some(StructuralAccess::SharedBorrow),
+                        ..
+                    }
+                )
+            });
         let held = match input.access {
             StructuralAccess::SharedBorrow => true,
+            StructuralAccess::Owned if shared_view && !self.storage_ever_written(actual.root) => {
+                true
+            }
             StructuralAccess::MutableBorrow => contents == EntryContents::Unwritten,
             StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => false,
         };
@@ -1916,7 +1935,8 @@ impl<'a> Storage<'a> {
                 }
             },
         )?;
-        let shared_input = input.access == StructuralAccess::SharedBorrow;
+        let shared_input = input.access == StructuralAccess::SharedBorrow
+            || (shared_view && !self.storage_ever_written(actual.root));
         // A referent behind an exclusive stored reference may be written
         // through that reference without writing the input's own storage,
         // so it holds its entry contents only behind a shared input loan.
@@ -7383,6 +7403,113 @@ impl<'a> Storage<'a> {
         }
     }
 
+    /// The exact byte at `index` of a shared byte view when every arrival into
+    /// `place` comes directly from byte-sequence literals (through whole moves,
+    /// copies, or cast/join block parameters) that agree on that byte.
+    fn literal_byte_at(
+        &self,
+        place: PlaceId,
+        index: u64,
+        concerns: Construct,
+    ) -> Checked<Option<u8>> {
+        let Some(offset) = usize::try_from(index).ok() else {
+            return Ok(None);
+        };
+        let mut visiting = Vec::new();
+        self.literal_byte_at_with(place, offset, concerns, &mut visiting)
+    }
+
+    fn literal_byte_at_with(
+        &self,
+        place: PlaceId,
+        offset: usize,
+        concerns: Construct,
+        visiting: &mut Vec<PlaceId>,
+    ) -> Checked<Option<u8>> {
+        if visiting.contains(&place) {
+            return Ok(None);
+        }
+        visiting.push(place);
+        let result = match self.root_kind(place, concerns)? {
+            StructuralPlaceKind::ByteSequenceLiteral { .. } => Ok(self
+                .literal_bytes(place, concerns)?
+                .and_then(|bytes| bytes.get(offset).copied())),
+            StructuralPlaceKind::OperationResult { producer, .. } => {
+                let operation = self.operation(producer, concerns)?;
+                match &operation.kind {
+                    OperationKind::MoveStructuralValue { source } if source.path.is_empty() => {
+                        self.literal_byte_at_with(source.place, offset, concerns, visiting)
+                    }
+                    OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
+                        self.literal_byte_at_with(*source, offset, concerns, visiting)
+                    }
+                    _ => Ok(None),
+                }
+            }
+            StructuralPlaceKind::BlockParameter { block, position } => {
+                let Ok(position) = usize::try_from(position) else {
+                    visiting.pop();
+                    return Ok(None);
+                };
+                let mut agreed: Option<u8> = None;
+                let mut saw_arrival = false;
+                for source_block in &self.lowered.blocks {
+                    let arrivals: Vec<&[StructuralArgument]> = match &source_block.terminator {
+                        Terminator::Jump {
+                            target,
+                            structural_arguments,
+                            ..
+                        } if *target == block => vec![structural_arguments.as_slice()],
+                        Terminator::Conditional {
+                            when_true,
+                            when_false,
+                            ..
+                        } => [when_true, when_false]
+                            .into_iter()
+                            .filter(|edge| edge.target == block)
+                            .map(|edge| edge.structural_arguments.as_slice())
+                            .collect(),
+                        Terminator::StructuralCase { cases, .. } => cases
+                            .iter()
+                            .filter(|edge| edge.target == block)
+                            .map(|edge| edge.structural_arguments.as_slice())
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    for args in arrivals {
+                        saw_arrival = true;
+                        let Some(arg) = args.get(position) else {
+                            visiting.pop();
+                            return Ok(None);
+                        };
+                        if !arg.path.is_empty() {
+                            visiting.pop();
+                            return Ok(None);
+                        }
+                        let Some(byte) =
+                            self.literal_byte_at_with(arg.place, offset, concerns, visiting)?
+                        else {
+                            visiting.pop();
+                            return Ok(None);
+                        };
+                        if let Some(previous) = agreed {
+                            if previous != byte {
+                                visiting.pop();
+                                return Ok(None);
+                            }
+                        } else {
+                            agreed = Some(byte);
+                        }
+                    }
+                }
+                Ok(saw_arrival.then_some(agreed).flatten())
+            }
+            _ => Ok(None),
+        };
+        visiting.pop();
+        result
+    }
+
     /// Every operation and terminator that reads storage or names a case
     /// payload, in block and operation order, a block's terminator last. A
     /// refusal concerns the module (an identity that does not resolve,
@@ -9720,7 +9847,34 @@ impl crate::Bindings for AtCall<'_, '_> {
         .and_then(|leaf| self.held_at(&leaf).observation(&leaf, ty));
         match observed {
             Err(error @ crate::Unbound::Unproved(_)) => {
-                self.entry_input_read(&actual, path, ty)?.ok_or(error)
+                if let Some(read) = self.entry_input_read(&actual, path, ty)? {
+                    return Ok(read);
+                }
+                if actual.segments.is_empty()
+                    && let [semantic_vocabulary::ScalarReadProjection::Index(term)] = path
+                    && let ScalarType::Integer(integer) = ty
+                    && !integer.is_address()
+                    && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                    && integer.bits() == Some(8)
+                    && let Some(index) = index_literal(self.storage, self.tables, term)
+                        .and_then(read_selectors::fixed_index)
+                    && let Some(byte) = self
+                        .storage
+                        .literal_byte_at(actual.root, index, self.concerns)
+                        .map_err(crate::Unbound::Refused)?
+                {
+                    return ScalarTerm::integer(
+                        integer,
+                        semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte)),
+                    )
+                    .map_err(|err| {
+                        crate::Unbound::Refused(self.storage.foreign(
+                            self.concerns,
+                            &format!("invalid literal byte scalar: {err:?}"),
+                        ))
+                    });
+                }
+                Err(error)
             }
             other => other,
         }

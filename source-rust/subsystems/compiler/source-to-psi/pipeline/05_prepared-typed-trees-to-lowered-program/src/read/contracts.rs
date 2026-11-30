@@ -1723,6 +1723,13 @@ impl Program<'_> {
         let explicit_loan = matches!(
             self.typed.expression_table.expression(argument),
             ExpressionNode::Borrow(_)
+        ) || matches!(
+            self.typed.expression_table.expression(argument),
+            ExpressionNode::Name(path)
+                if scope.slots.iter().any(|slot| {
+                    slot.symbol == path.symbol
+                        && slot.borrowed == Some(language_core::ReferenceAccess::Shared)
+                })
         );
         let valid = match self.data_type(id, row)?.shape {
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
@@ -1745,6 +1752,17 @@ impl Program<'_> {
                 "byte predicate requires a byte view or fixed u8 array",
             ));
         }
+        self.complete_clause_slice_range(id, scope, argument, value_type)?;
+        Ok((root, path, value_type))
+    }
+
+    pub(super) fn complete_clause_slice_range(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        argument: ExpressionHandle,
+        value_type: ValueType,
+    ) -> Checked<()> {
         let collection = if let ExpressionNode::Borrow(borrow) =
             self.typed.expression_table.expression(argument)
             && let ExpressionNode::Indexed(indexed) =
@@ -1780,8 +1798,7 @@ impl Program<'_> {
             None
         };
         let owner = self.contract_operator_owner(id, scope)?;
-        self.complete_byte_observation_range(id, owner, argument, collection)?;
-        Ok((root, path, value_type))
+        self.complete_byte_observation_range(id, owner, argument, collection)
     }
 
     /// Form the source range of a logical byte observation. The declaration

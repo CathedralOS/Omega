@@ -192,6 +192,15 @@ pub fn substitute_proposition_structural_places_with<'input>(
     })
 }
 
+pub fn substitute_scalar_term_structural_places_with<'input>(
+    term: &ScalarTerm,
+    substitutions: &dyn Fn(
+        PlaceId,
+    ) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)>,
+) -> ScalarTerm {
+    substitute_scalar_term_places(term, substitutions)
+}
+
 /// A result membership has its actual carrier and declarations, so field and case
 /// IDs can be resolved to the identities retained in a content proposition.
 pub(crate) fn substitute_result_place(
