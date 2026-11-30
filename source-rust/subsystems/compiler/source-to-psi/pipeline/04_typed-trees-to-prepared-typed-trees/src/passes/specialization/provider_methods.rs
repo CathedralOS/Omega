@@ -5,7 +5,7 @@ use super::application::specialize_application;
 use super::{GeneratedMachines, symbol_order};
 use crate::source_state::TypedTrees;
 use crate::source_state::trait_definition::AppliedTraitScope;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, PreparationRefusalKind};
 use std::collections::HashSet;
 use symbols::SymbolHandle;
 use typed_trees::static_operand_binding::Stop;
@@ -104,9 +104,12 @@ impl SelectedMethods {
                 .static_machine_application_arguments(call)
                 .to_vec();
             if arguments.len() != parameters.len() {
-                return Err(vec![Diagnostic::error(
-                    "the selected method declares a different number of static parameters from its requirement",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "the selected method declares a different number of static parameters from its requirement",
+                    )
+                    .with_refusal_kind(PreparationRefusalKind::SelectedMethodParameterCountMismatch),
+                ]);
             }
             let owner = program
                 .expression_table
@@ -137,12 +140,19 @@ impl SelectedMethods {
                     Stop::Rejected(reason) => reason,
                     Stop::Defect(reason) => reason.to_owned(),
                 };
-                vec![Diagnostic::error(detail)]
+                vec![
+                    Diagnostic::error(detail).with_refusal_kind(
+                        PreparationRefusalKind::SelectedMethodSpecializationFailed,
+                    ),
+                ]
             })?
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "the selected method still has an open argument in a closed requirement",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "the selected method still has an open argument in a closed requirement",
+                    )
+                    .with_refusal_kind(PreparationRefusalKind::SelectedMethodOpenArgument),
+                ]
             })?;
         }
         Ok(())

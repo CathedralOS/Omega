@@ -1042,7 +1042,13 @@ fn typed_const_records_forward_the_declared_value_and_reject_another_schema() {
     };
     let errors =
         prepare(&mut program).expect_err("another exact schema is not the declared record type");
-    assert!(errors[0].message.contains("another declared schema"));
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Preparation(
+            diagnostics::PreparationRefusalKind::StaticApplicationRejected
+        ))
+    );
 }
 
 #[test]

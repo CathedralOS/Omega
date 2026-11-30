@@ -38,7 +38,7 @@ use typed_trees::source_state;
 mod passes;
 
 use crate::source_state::TypedTrees;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, PreparationRefusalKind};
 use prepared_source_issuer::PREPARATION;
 
 /// A provider whose bodies the selected target needs. A generic provider
@@ -72,8 +72,12 @@ pub fn prepare_typed_trees(
     values: &[prepared_source::ValueInputs],
     selected: &[SelectedDeclaration],
 ) -> Result<prepared_source::PreparedTypedTrees, Vec<Diagnostic>> {
-    passes::integer_families::prepare(&mut program)
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    passes::integer_families::prepare(&mut program).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(PreparationRefusalKind::IntegerFamilyPreparationFailed),
+        ]
+    })?;
     // The evaluated argument now has a different application identity from
     // the expression typing saw. Calls and conformance rows share this view.
     if values.iter().any(|input| {
@@ -83,31 +87,61 @@ pub fn prepare_typed_trees(
         )
     }) {
         let signatures = program.applied_callable_signature_requests(program.applied_trait_roots());
-        signatures
-            .apply(&mut program)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        signatures.apply(&mut program).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(PreparationRefusalKind::AppliedCallableSignatureFailed),
+            ]
+        })?;
     }
-    passes::default_arguments::prepare(&mut program)
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    passes::default_arguments::prepare(&mut program).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(PreparationRefusalKind::DefaultArgumentBindingFailed),
+        ]
+    })?;
     let entries = passes::specialization::prepare_selected(&mut program, selected)?;
     let first_requirement_type = program.type_reference_table.type_reference_count();
-    passes::conformance_headers::prepare(&mut program)
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    passes::conformance_headers::prepare(&mut program).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(PreparationRefusalKind::ConformanceHeaderPreparationFailed),
+        ]
+    })?;
     // Substituting a provider's receiver creates fresh type occurrences in its
     // parameters and result. Lowering needs the data declaration at each one.
-    typed_trees::data_applications::prepare_from(&mut program, first_requirement_type)
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    program
-        .settle_applied_service_lineage()
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    typed_trees::data_applications::prepare_from(&mut program, first_requirement_type).map_err(
+        |reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(PreparationRefusalKind::DataApplicationPreparationFailed),
+            ]
+        },
+    )?;
+    program.settle_applied_service_lineage().map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(PreparationRefusalKind::ServiceLineageSettlementFailed),
+        ]
+    })?;
     let first_domain_type = program.type_reference_table.type_reference_count();
     let domain_schemas = passes::domain_applications::prepare(&mut program);
-    passes::integer_families::prepare(&mut program)
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    passes::integer_families::prepare(&mut program).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(PreparationRefusalKind::IntegerFamilyPreparationFailed),
+        ]
+    })?;
     // Applying a domain substitutes its carrier and the types used by its predicates.
     // Retain the data members at those new occurrences while the typed trees are mutable.
-    typed_trees::data_applications::prepare_from(&mut program, first_domain_type)
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    typed_trees::data_applications::prepare_from(&mut program, first_domain_type).map_err(
+        |reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(PreparationRefusalKind::DataApplicationPreparationFailed),
+            ]
+        },
+    )?;
     prepared_source::PreparedTypedTrees::new(PREPARATION, program, values, entries, domain_schemas)
 }
 

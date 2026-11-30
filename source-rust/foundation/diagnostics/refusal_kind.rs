@@ -9,6 +9,8 @@ pub enum RefusalKind {
     Parse(ParseRefusalKind),
     Resolution(ResolutionRefusalKind),
     Typing(TypingRefusalKind),
+    Preparation(PreparationRefusalKind),
+    Lowering(LoweringRefusalKind),
 }
 
 impl RefusalKind {
@@ -18,6 +20,8 @@ impl RefusalKind {
             Self::Parse(kind) => kind.identity(),
             Self::Resolution(kind) => kind.identity(),
             Self::Typing(kind) => kind.identity(),
+            Self::Preparation(kind) => kind.identity(),
+            Self::Lowering(kind) => kind.identity(),
         }
     }
 }
@@ -37,6 +41,18 @@ impl From<ResolutionRefusalKind> for RefusalKind {
 impl From<TypingRefusalKind> for RefusalKind {
     fn from(kind: TypingRefusalKind) -> Self {
         Self::Typing(kind)
+    }
+}
+
+impl From<PreparationRefusalKind> for RefusalKind {
+    fn from(kind: PreparationRefusalKind) -> Self {
+        Self::Preparation(kind)
+    }
+}
+
+impl From<LoweringRefusalKind> for RefusalKind {
+    fn from(kind: LoweringRefusalKind) -> Self {
+        Self::Lowering(kind)
     }
 }
 
@@ -275,6 +291,122 @@ impl TypingRefusalKind {
     }
 }
 
+/// Structured preparation refusals produced in Stage 04 (`typed-trees-to-prepared-typed-trees`)
+/// and `prepared-source` input validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum PreparationRefusalKind {
+    /// Settling a closed builtin integer-family application (`i<W>`, `u<W>`) failed.
+    IntegerFamilyPreparationFailed,
+    /// Applying evaluated static-argument callable signatures failed.
+    AppliedCallableSignatureFailed,
+    /// Binding value reads inside a copied trait default failed.
+    DefaultArgumentBindingFailed,
+    /// Closing a concrete conformance requirement header failed.
+    ConformanceHeaderPreparationFailed,
+    /// Preparing substituted data-application views failed.
+    DataApplicationPreparationFailed,
+    /// Settling applied service lineage failed.
+    ServiceLineageSettlementFailed,
+    /// Preparing a Build-selected provider failed.
+    SelectedProviderPreparationFailed,
+    /// Preparing a Build-selected entry application failed.
+    SelectedEntryPreparationFailed,
+    /// A static application, reflected field, or proposition closing request was rejected.
+    StaticApplicationRejected,
+    /// A static application hit an internal preparation defect.
+    StaticApplicationDefect,
+    /// A selected boundary or conformance method declared a different static parameter count than its requirement.
+    SelectedMethodParameterCountMismatch,
+    /// Specializing a selected boundary or conformance method failed.
+    SelectedMethodSpecializationFailed,
+    /// A selected boundary or conformance method still had an open argument in a closed requirement.
+    SelectedMethodOpenArgument,
+    /// Prepared value inputs belonged to a different source program identity.
+    ForeignPreparedValueInputs,
+    /// A prepared static argument lost its declaration, expression, carrier, or deferred evaluation context.
+    InvalidPreparedStaticArgument,
+    /// Source preparation lost a demanded constant declaration.
+    MissingDemandedConstant,
+}
+
+impl PreparationRefusalKind {
+    /// Stable machine-readable identifier for this preparation refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::IntegerFamilyPreparationFailed => "preparation:integer_family_preparation_failed",
+            Self::AppliedCallableSignatureFailed => "preparation:applied_callable_signature_failed",
+            Self::DefaultArgumentBindingFailed => "preparation:default_argument_binding_failed",
+            Self::ConformanceHeaderPreparationFailed => {
+                "preparation:conformance_header_preparation_failed"
+            }
+            Self::DataApplicationPreparationFailed => {
+                "preparation:data_application_preparation_failed"
+            }
+            Self::ServiceLineageSettlementFailed => "preparation:service_lineage_settlement_failed",
+            Self::SelectedProviderPreparationFailed => {
+                "preparation:selected_provider_preparation_failed"
+            }
+            Self::SelectedEntryPreparationFailed => "preparation:selected_entry_preparation_failed",
+            Self::StaticApplicationRejected => "preparation:static_application_rejected",
+            Self::StaticApplicationDefect => "preparation:static_application_defect",
+            Self::SelectedMethodParameterCountMismatch => {
+                "preparation:selected_method_parameter_count_mismatch"
+            }
+            Self::SelectedMethodSpecializationFailed => {
+                "preparation:selected_method_specialization_failed"
+            }
+            Self::SelectedMethodOpenArgument => "preparation:selected_method_open_argument",
+            Self::ForeignPreparedValueInputs => "preparation:foreign_prepared_value_inputs",
+            Self::InvalidPreparedStaticArgument => "preparation:invalid_prepared_static_argument",
+            Self::MissingDemandedConstant => "preparation:missing_demanded_constant",
+        }
+    }
+}
+
+/// Structured lowering refusals produced directly as diagnostics in Stage 05
+/// (`prepared-typed-trees-to-lowered-program`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum LoweringRefusalKind {
+    /// Computing entry installation service reach from the lowered module failed.
+    InstallationReachAnalysisFailed,
+    /// A primitive or access-lifecycle publisher lost its exact catalog declaration, hosted operation, or custody.
+    BoundaryIntrinsicCatalogMismatch,
+    /// A boundary or primitive declaration lacked its exact owning trait/requirement, machine/operator declaration, entry state, or callable identity.
+    InvalidBoundaryOwner,
+    /// A boundary declaration lacked its complete applied static telescope.
+    IncompleteBoundaryTelescope,
+    /// A boundary or primitive declaration lacked a published crash ceiling.
+    MissingBoundaryCrashCeiling,
+    /// A boundary or primitive declaration lacked an exact source, nominal, semantic, or signature-type identity.
+    MissingBoundarySourceIdentity,
+    /// A hosted primitive had a missing, duplicate, undeclared, or mismatched satisfied service requirement.
+    InvalidPrimitiveServiceRequirement,
+    /// Publishing a boundary trait requirement or contract commitment failed.
+    BoundaryContractPublicationFailed,
+}
+
+impl LoweringRefusalKind {
+    /// Stable machine-readable identifier for this lowering refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::InstallationReachAnalysisFailed => "lowering:installation_reach_analysis_failed",
+            Self::BoundaryIntrinsicCatalogMismatch => {
+                "lowering:boundary_intrinsic_catalog_mismatch"
+            }
+            Self::InvalidBoundaryOwner => "lowering:invalid_boundary_owner",
+            Self::IncompleteBoundaryTelescope => "lowering:incomplete_boundary_telescope",
+            Self::MissingBoundaryCrashCeiling => "lowering:missing_boundary_crash_ceiling",
+            Self::MissingBoundarySourceIdentity => "lowering:missing_boundary_source_identity",
+            Self::InvalidPrimitiveServiceRequirement => {
+                "lowering:invalid_primitive_service_requirement"
+            }
+            Self::BoundaryContractPublicationFailed => {
+                "lowering:boundary_contract_publication_failed"
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +470,53 @@ mod tests {
         assert_eq!(
             structured.refusal_kind.unwrap().identity(),
             "typing:pattern_field_not_found"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn preparation_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("prepared value inputs belong to another source program");
+        let structured =
+            Diagnostic::error("prepared value inputs belong to another source program")
+                .with_refusal_kind(PreparationRefusalKind::ForeignPreparedValueInputs);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Preparation(
+                PreparationRefusalKind::ForeignPreparedValueInputs
+            ))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "preparation:foreign_prepared_value_inputs"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn lowering_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("boundary declaration has no published crash ceiling");
+        let structured = Diagnostic::error("boundary declaration has no published crash ceiling")
+            .with_refusal_kind(LoweringRefusalKind::MissingBoundaryCrashCeiling);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Lowering(
+                LoweringRefusalKind::MissingBoundaryCrashCeiling
+            ))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "lowering:missing_boundary_crash_ceiling"
         );
 
         let mut plain_text = String::new();

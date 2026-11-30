@@ -889,7 +889,11 @@ fn retain_installation_reach(
     }
     let reach = terminal_semantics::synchronous_calls::call_analyses(module)
         .and_then(|analyses| analyses.calls().service_reach_from(entry, &requirements))
-        .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![diagnostics::Diagnostic::error(reason).with_refusal_kind(
+                diagnostics::LoweringRefusalKind::InstallationReachAnalysisFailed,
+            )]
+        })?;
     if !reach.installation_dependencies.is_empty() {
         module.interfaces.root_service_reach = reach;
     }

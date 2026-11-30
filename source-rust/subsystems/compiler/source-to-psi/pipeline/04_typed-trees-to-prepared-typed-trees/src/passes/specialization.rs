@@ -63,7 +63,7 @@
 use crate::source_state::TypedTrees;
 use crate::source_state::deferred_refusals::DeferredRequest;
 use crate::source_state::references::StaticArgumentCall;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, PreparationRefusalKind};
 use source_text::SourceSpan;
 use symbols::SymbolHandle;
 use typed_trees::data_applications;
@@ -108,24 +108,36 @@ pub(crate) fn prepare_selected(
         let result = match selection {
             crate::SelectedDeclaration::Provider(provider) => {
                 selected_providers.push(provider);
-                named_conformances::prepare_selected(program, provider)
-                    .map_err(|reason| ("provider", reason))
+                named_conformances::prepare_selected(program, provider).map_err(|reason| {
+                    (
+                        "provider",
+                        PreparationRefusalKind::SelectedProviderPreparationFailed,
+                        reason,
+                    )
+                })
             }
             crate::SelectedDeclaration::MachineApplication(root) => {
                 close_entry(program, root, &mut generated)
                     .map(|machine| roots.push((root, machine)))
-                    .map_err(|reason| ("entry application", reason))
+                    .map_err(|reason| {
+                        (
+                            "entry application",
+                            PreparationRefusalKind::SelectedEntryPreparationFailed,
+                            reason,
+                        )
+                    })
             }
         };
-        result.map_err(|(kind, reason)| {
+        result.map_err(|(kind, refusal_kind, reason)| {
             let detail = match reason {
                 Stop::Unserved(reason) => reason.into_owned(),
                 Stop::Rejected(reason) => reason,
                 Stop::Defect(reason) => reason.to_owned(),
             };
-            vec![Diagnostic::error(format!(
-                "cannot prepare the selected {kind}: {detail}"
-            ))]
+            vec![
+                Diagnostic::error(format!("cannot prepare the selected {kind}: {detail}"))
+                    .with_refusal_kind(refusal_kind),
+            ]
         })?;
     }
     // Each closed quotient application selects its relation and conformance
@@ -188,8 +200,12 @@ pub(crate) fn prepare_selected(
     // Selected callback headers also create substituted types before copying
     // a body. Form their data views along with every other new type from this
     // pass, so later readers see the same exact application and field types.
-    data_applications::prepare_from(program, first_type)
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    data_applications::prepare_from(program, first_type).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(PreparationRefusalKind::DataApplicationPreparationFailed),
+        ]
+    })?;
     Ok(roots)
 }
 
@@ -247,9 +263,17 @@ fn report_static_request(
             (DeferredRequest::InvalidStaticApplication, message.into())
         }
         Stop::Rejected(message) => {
-            return Err(vec![Diagnostic::error(message).with_source_span(span)]);
+            return Err(vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(PreparationRefusalKind::StaticApplicationRejected)
+                    .with_source_span(span),
+            ]);
         }
-        Stop::Defect(message) => return Err(vec![Diagnostic::error(message)]),
+        Stop::Defect(message) => {
+            return Err(vec![Diagnostic::error(message).with_refusal_kind(
+                PreparationRefusalKind::StaticApplicationDefect,
+            )]);
+        }
     };
     program.record_deferred_refusal_with_detail(holder, request, span, detail);
     Ok(())
