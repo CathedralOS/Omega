@@ -65,6 +65,8 @@ pub enum ParseRefusalKind {
     InvalidImport,
     /// A constant declaration lacked both a type annotation and a typed initializer.
     UntypedAnonymousConstant,
+    /// A named local declaration omitted its required `: Type` annotation.
+    MissingLocalTypeAnnotation,
     /// A contract or declaration clause was duplicated or conflicted with another clause.
     InvalidClause,
     /// An inline assembly block violated assembly syntax rules.
@@ -88,6 +90,7 @@ impl ParseRefusalKind {
             Self::NonCallableDescription => "parse:non_callable_description",
             Self::InvalidImport => "parse:invalid_import",
             Self::UntypedAnonymousConstant => "parse:untyped_anonymous_constant",
+            Self::MissingLocalTypeAnnotation => "parse:missing_local_type_annotation",
             Self::InvalidClause => "parse:invalid_clause",
             Self::InvalidAssembly => "parse:invalid_assembly",
             Self::InvalidSyntax => "parse:invalid_syntax",

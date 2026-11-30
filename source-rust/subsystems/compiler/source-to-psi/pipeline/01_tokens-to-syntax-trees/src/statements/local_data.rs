@@ -107,7 +107,10 @@ pub(crate) fn parse_local_data<'tokens, 'source>(
     let (relevance, input) =
         crate::parameters::relevance::parse_binding_relevance_brackets(input, "local")?;
     if !input.at_punctuation(PunctuationKind::Colon) {
-        return Err(input.error_here("a named local must declare its type"));
+        return Err(input.error_here_with_kind(
+            crate::ParseRefusalKind::MissingLocalTypeAnnotation,
+            "a named local must declare its type",
+        ));
     }
     let input = input.take_punctuation(PunctuationKind::Colon, ":")?;
     let (type_reference, input) = parse_binding_type_reference(syntax_trees, input)?;

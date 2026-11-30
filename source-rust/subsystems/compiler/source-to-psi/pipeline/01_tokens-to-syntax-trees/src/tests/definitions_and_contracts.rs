@@ -1400,12 +1400,26 @@ fn named_locals_require_a_type_with_or_without_an_initializer() {
 
     for binding in [
         "let absent;",
+        "let value = 1u32;",
+        "let mutable flag = 1u32;",
         "let value = produce();",
         "let mutable flag = true;",
+        "let y = x;",
+        "let mutable y = x;",
     ] {
-        let source = format!("machine main() {{ {binding} }}");
+        let source = format!("machine main(x: u32) {{ {binding} }}");
         let refusal = crate::tests::parse_error(&source);
-        assert!(format!("{refusal:?}").contains("a named local must declare its type"));
+        assert_eq!(
+            refusal.kind,
+            crate::ParseRefusalKind::MissingLocalTypeAnnotation,
+            "{binding}: {refusal:?}"
+        );
+        assert!(
+            refusal
+                .message
+                .contains("a named local must declare its type"),
+            "{binding}: {refusal:?}"
+        );
     }
 }
 

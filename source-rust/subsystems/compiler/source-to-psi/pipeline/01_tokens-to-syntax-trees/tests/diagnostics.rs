@@ -138,6 +138,16 @@ fn structured_parse_refusal_kinds_distinguish_grammar_families() {
         "5",
     );
     assert_parse_refusal(
+        "machine f() { let value = 1u32; }",
+        ParseRefusalKind::MissingLocalTypeAnnotation,
+        "=",
+    );
+    assert_parse_refusal(
+        "machine f() { let mutable value = 1u32; }",
+        ParseRefusalKind::MissingLocalTypeAnnotation,
+        "=",
+    );
+    assert_parse_refusal(
         "machine f() suspends false suspends false { }",
         ParseRefusalKind::InvalidClause,
         "suspends",
