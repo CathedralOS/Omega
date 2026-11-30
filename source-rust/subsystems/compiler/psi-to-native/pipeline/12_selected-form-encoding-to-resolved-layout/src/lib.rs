@@ -49,8 +49,7 @@ mod ordinary;
 mod program_entry_layout;
 mod settled;
 #[cfg(test)]
-#[path = "validation_tests.rs"]
-mod validation;
+mod validation_tests;
 mod x86_branch_relaxation;
 
 pub use entry_layout::BridgePlacementError;
