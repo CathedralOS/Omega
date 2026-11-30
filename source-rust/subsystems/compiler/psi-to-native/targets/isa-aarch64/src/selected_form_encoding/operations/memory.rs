@@ -208,24 +208,40 @@ pub fn encode_aarch64_selected_memory_form(
         Kind::Store64 { .. } | Kind::FrameAddress { .. } => {
             encode_aarch64_selected_frame_form(physical, kind, alternative, operands, disp, 1)
         }
-        Kind::Load8Indexed => {
+        Kind::Load8Indexed | Kind::Load16Indexed | Kind::Load32Indexed | Kind::Load64Indexed => {
             if disp != 0 {
                 return Err(Error::EncodedFormMismatch);
             }
+            let (family, opcode, byte_count) = match kind {
+                Kind::Load8Indexed => (Fam::Load8Indexed, 0x3860_6800_u32, 1_u16),
+                Kind::Load16Indexed => (Fam::Load16Indexed, 0x7860_7800_u32, 2_u16),
+                Kind::Load32Indexed => (Fam::Load32Indexed, 0xb860_7800_u32, 4_u16),
+                Kind::Load64Indexed => (Fam::Load64Indexed, 0xf860_7800_u32, 8_u16),
+                _ => unreachable!(),
+            };
             let [base, idx, dst] =
-                request_registers::<3>(physical, alternative, Fam::Load8Indexed, operands, 3)?;
+                request_registers::<3>(physical, alternative, family, operands, 3)?;
+            let mem = if byte_count == 1 {
+                MemEff::ReadIndexedPointerV1 {
+                    pointer_operand: 0,
+                    index_operand: 1,
+                    byte_count: 1,
+                }
+            } else {
+                MemEff::ReadScaledIndexV1 {
+                    pointer_operand: 0,
+                    index_operand: 1,
+                    element_bytes: byte_count,
+                }
+            };
             Ok(Encoded {
-                bytes: enc::rrr(0x3860_6800, dst, base, idx).to_le_bytes().to_vec(),
+                bytes: enc::rrr(opcode, dst, base, idx).to_le_bytes().to_vec(),
                 footprint: mem_footprint(
                     operands,
                     vec![0, 1],
                     vec![2],
                     vec![],
-                    MemEff::ReadIndexedPointerV1 {
-                        pointer_operand: 0,
-                        index_operand: 1,
-                        byte_count: 1,
-                    },
+                    mem,
                     Trap::MayArchitecturalFaultV1,
                 ),
             })

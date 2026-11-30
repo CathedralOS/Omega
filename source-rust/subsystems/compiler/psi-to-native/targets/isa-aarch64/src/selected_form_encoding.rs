@@ -13,6 +13,7 @@ mod core_encoding;
 mod float_forms;
 mod hosted;
 mod operations;
+mod packed_neon;
 
 pub(crate) use calls::system_call;
 use calls::{normalized_foreign_call, scalar_call, table_call};

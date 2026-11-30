@@ -26,6 +26,8 @@ pub(crate) struct MachOImagePlan {
     pub(crate) rebase_offset: usize,
     pub(crate) bind_offset: usize,
     pub(crate) export_offset: usize,
+    pub(crate) symtab_offset: usize,
+    pub(crate) strtab_offset: usize,
     pub(crate) code_signature_offset: usize,
     pub(crate) code_signature_size: usize,
     pub(crate) linkedit_vmaddr: u64,
@@ -63,6 +65,8 @@ pub(crate) fn plan_macho_container(
     isa: MachoIsa,
     identity: Option<&MachoDylib>,
     export_size: usize,
+    symtab_size: usize,
+    strtab_size: usize,
 ) -> MachOImagePlan {
     let page_size = usize::try_from(isa.page_size()).expect("Mach-O page size");
     let has_imports = import_count > 0;
@@ -125,7 +129,9 @@ pub(crate) fn plan_macho_container(
     let rebase_offset = align_to(unsigned_file_end, page_size);
     let bind_offset = align_to(rebase_offset + rebase_size, 8);
     let export_offset = align_to(bind_offset + bind_size, 8);
-    let code_signature_offset = align_to(export_offset + export_size, page_size);
+    let symtab_offset = align_to(export_offset + export_size, 8);
+    let strtab_offset = align_to(symtab_offset + symtab_size, 8);
+    let code_signature_offset = align_to(strtab_offset + strtab_size, page_size);
     let code_signature_size =
         code_signature_size(code_signature_offset, code_signature_identifier, isa);
     let linkedit_vmaddr = if has_data_segment {
@@ -157,6 +163,8 @@ pub(crate) fn plan_macho_container(
         rebase_offset,
         bind_offset,
         export_offset,
+        symtab_offset,
+        strtab_offset,
         code_signature_offset,
         code_signature_size,
         linkedit_vmaddr,

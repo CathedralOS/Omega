@@ -289,7 +289,7 @@ fn packed_integer_mnemonics_name_their_x86_contract_declarations() {
             contract.shape,
             AsmInstructionShape::PackedInteger(primitive)
         );
-        assert_eq!(contract.target, AsmTargetApplicability::X86_64);
+        assert_eq!(contract.target, AsmTargetApplicability::Any);
         assert_eq!(
             contract.availability,
             AsmInstructionAvailability::UserChecked

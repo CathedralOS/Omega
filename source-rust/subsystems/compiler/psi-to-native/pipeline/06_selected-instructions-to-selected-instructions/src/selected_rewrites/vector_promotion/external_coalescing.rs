@@ -291,8 +291,11 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::ByteViewAddress
         | SelectedInstructionKind::WrappingMultiplyI64
         | SelectedInstructionKind::WrappingAddI64
+        | SelectedInstructionKind::WrappingSubtractI64
         | SelectedInstructionKind::ExactAddI64 { .. }
-        | SelectedInstructionKind::ExactAddI64Immediate { .. } => Some(true),
+        | SelectedInstructionKind::ExactAddI64Immediate { .. }
+        | SelectedInstructionKind::ExactSubtractI64 { .. }
+        | SelectedInstructionKind::ExactSubtractI64Immediate { .. } => Some(true),
         SelectedInstructionKind::PackedMaterializeZero
         | SelectedInstructionKind::PackedFromGpr64ZeroExtend
         | SelectedInstructionKind::PackedFromGpr64Pair
@@ -307,7 +310,12 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedCmpGtI16x8Reg
         | SelectedInstructionKind::PackedBitAndI16x8Reg
         | SelectedInstructionKind::PackedBitAndNotI16x8Reg
-        | SelectedInstructionKind::PackedAbsI16x8Reg => Some(false),
+        | SelectedInstructionKind::PackedAbsI16x8Reg
+        | SelectedInstructionKind::PackedAddU32x4Reg
+        | SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
+        | SelectedInstructionKind::PackedBitXorU64x2Reg
+        | SelectedInstructionKind::PackedClmulStepU64x2Reg
+        | SelectedInstructionKind::PackedClmulXorU64x2Reg => Some(false),
         _ => None,
     }
 }

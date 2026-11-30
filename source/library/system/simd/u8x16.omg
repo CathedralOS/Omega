@@ -13,3 +13,15 @@ public machine wrapping_add(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<
     asm { vpaddb values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
+
+public machine bit_xor(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+    let mutable values: [u8; 16];
+    asm { vpxor values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine clmul_step(acc: @|simd|::Lanes<u8, 16>, k: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+    let mutable values: [u8; 16];
+    asm { vclmul_step values, acc.values, k.values }
+    |simd|::Lanes { values: values }
+}

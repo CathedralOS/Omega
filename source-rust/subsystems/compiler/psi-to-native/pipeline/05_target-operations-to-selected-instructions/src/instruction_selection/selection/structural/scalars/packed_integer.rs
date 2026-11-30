@@ -28,6 +28,7 @@ pub(crate) fn emit(
                 geometry.iter(),
                 result.structural_type,
                 *operation,
+                PackedArrayRole::Result,
             )
             .ok_or_else(invalid)?;
             let (kind, key) = match operation {
@@ -106,6 +107,38 @@ pub(crate) fn emit(
                         .constraints
                         .keys
                         .packed_bit_andnot_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingAddU32x4 => (
+                    SelectedInstructionKind::PackedAddU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => (
+                    SelectedInstructionKind::PackedUdotU8x16ToU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_udot_u8x16_to_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitXorU64x2 => (
+                    SelectedInstructionKind::PackedBitXorU64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_xor_u64x2
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::ClmulStepU64x2 => (
+                    SelectedInstructionKind::PackedClmulStepU64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_clmul_step_u64x2
                         .ok_or_else(invalid)?,
                 ),
             };
@@ -204,8 +237,15 @@ pub(crate) fn emit(
             terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
                 .ok_or_else(invalid)?;
         match &row.kind {
-            LegalizedScalarInstructionKind::PackedIntegerBinary { .. } => {
-                if selected.id != result.structural_type {
+            LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
+                if terminal_semantics::packed_integer_array_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    PackedArrayRole::Input,
+                )
+                .is_none()
+                {
                     return Err(invalid());
                 }
             }

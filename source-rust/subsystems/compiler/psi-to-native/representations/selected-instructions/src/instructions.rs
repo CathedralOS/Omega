@@ -228,6 +228,10 @@ pub enum SelectedInstructionKind {
     PackedCmpGtI16x8,
     PackedBitAndI16x8,
     PackedBitAndNotI16x8,
+    PackedAddU32x4,
+    PackedUdotU8x16ToU32x4,
+    PackedBitXorU64x2,
+    PackedClmulStepU64x2,
     PackedAbsI16x8,
     PackedLoad128 {
         byte_offset: u32,
@@ -265,6 +269,11 @@ pub enum SelectedInstructionKind {
     PackedCmpGtI16x8Reg,
     PackedBitAndI16x8Reg,
     PackedBitAndNotI16x8Reg,
+    PackedAddU32x4Reg,
+    PackedUdotU8x16ToU32x4Reg,
+    PackedBitXorU64x2Reg,
+    PackedClmulStepU64x2Reg,
+    PackedClmulXorU64x2Reg,
     PackedAbsI16x8Reg,
     CopyBytes,
     ZeroBytes,
@@ -568,6 +577,10 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedCmpGtI16x8
             | $crate::SelectedInstructionKind::PackedBitAndI16x8
             | $crate::SelectedInstructionKind::PackedBitAndNotI16x8
+            | $crate::SelectedInstructionKind::PackedAddU32x4
+            | $crate::SelectedInstructionKind::PackedUdotU8x16ToU32x4
+            | $crate::SelectedInstructionKind::PackedBitXorU64x2
+            | $crate::SelectedInstructionKind::PackedClmulStepU64x2
             | $crate::SelectedInstructionKind::PackedAbsI16x8
             | $crate::SelectedInstructionKind::PackedLoad128 { .. }
             | $crate::SelectedInstructionKind::PackedStore128 { .. }
@@ -589,6 +602,11 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedCmpGtI16x8Reg
             | $crate::SelectedInstructionKind::PackedBitAndI16x8Reg
             | $crate::SelectedInstructionKind::PackedBitAndNotI16x8Reg
+            | $crate::SelectedInstructionKind::PackedAddU32x4Reg
+            | $crate::SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
+            | $crate::SelectedInstructionKind::PackedBitXorU64x2Reg
+            | $crate::SelectedInstructionKind::PackedClmulStepU64x2Reg
+            | $crate::SelectedInstructionKind::PackedClmulXorU64x2Reg
             | $crate::SelectedInstructionKind::PackedAbsI16x8Reg
             | $crate::SelectedInstructionKind::CopyBytes
             | $crate::SelectedInstructionKind::ZeroBytes

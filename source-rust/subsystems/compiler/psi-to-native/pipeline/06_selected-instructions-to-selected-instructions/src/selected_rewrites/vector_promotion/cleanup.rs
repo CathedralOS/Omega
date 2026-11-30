@@ -5,6 +5,7 @@ pub(super) fn eliminate_dead_local_stores(
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
     local_slots: &HashSet<LocalStorageSlotId>,
     multi_def_vregs: &HashSet<VirtualRegisterId>,
+    protected_origin_insts: &HashSet<SelectedInstructionId>,
 ) -> bool {
     if local_slots.is_empty() {
         return false;
@@ -39,7 +40,10 @@ pub(super) fn eliminate_dead_local_stores(
         let live = &mut live_bytes.get_mut(&slot).unwrap()[off..(off + width)];
         if !writes {
             live.fill(true);
-        } else if !live.iter().any(|&b| b) && is_pure_provenance(&inst.provenance) {
+        } else if !live.iter().any(|&b| b)
+            && is_pure_provenance(&inst.provenance)
+            && !protected_origin_insts.contains(&inst.id)
+        {
             removed[idx] = true;
         } else {
             live.fill(false);
@@ -110,16 +114,108 @@ pub(super) fn dce_and_copy_prop(
             }
         }
 
-        // Propagate CopyI64 within each single block.
+        // Function-wide FrameAddress -> (FrameStorageSlotId, byte_offset) tracking,
+        // plus read-only slot detection so immutable Parameter/Local slots can reuse
+        // Load64 / PackedLoad128 across stores to unrelated pointers and delete dead loads.
+        let mut frame_slot_ptr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
+            HashMap::new();
+        for _ in 0..4 {
+            let prev_len = frame_slot_ptr.len();
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    match &inst.kind {
+                        SelectedInstructionKind::FrameAddress { slot, byte_offset }
+                            if !inst.operands.is_empty() =>
+                        {
+                            let dst = inst.operands[0].virtual_register;
+                            if !multi_def_vregs.contains(&dst) {
+                                frame_slot_ptr.insert(dst, (*slot, *byte_offset));
+                            }
+                        }
+                        SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                            let dst = inst.operands[1].virtual_register;
+                            if !multi_def_vregs.contains(&dst)
+                                && let Some(&orig) =
+                                    frame_slot_ptr.get(&inst.operands[0].virtual_register)
+                            {
+                                frame_slot_ptr.insert(dst, orig);
+                            }
+                        }
+                        SelectedInstructionKind::AddressOffset { byte_offset }
+                            if inst.operands.len() == 2 =>
+                        {
+                            let dst = inst.operands[1].virtual_register;
+                            if !multi_def_vregs.contains(&dst)
+                                && let Some(&(slot, off)) =
+                                    frame_slot_ptr.get(&inst.operands[0].virtual_register)
+                                && let Some(sum) = off.checked_add(*byte_offset)
+                            {
+                                frame_slot_ptr.insert(dst, (slot, sum));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if frame_slot_ptr.len() == prev_len {
+                break;
+            }
+        }
+        let mut escaped_slots: HashSet<FrameStorageSlotId> = HashSet::new();
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                for (pos, op) in inst.operands.iter().enumerate() {
+                    if matches!(op.access, RegisterOperandAccess::Def) {
+                        continue;
+                    }
+                    let Some(&(slot, _)) = frame_slot_ptr.get(&op.virtual_register) else {
+                        continue;
+                    };
+                    let safe_use = (pos == 0
+                        && (matches!(
+                            inst.kind,
+                            SelectedInstructionKind::CopyI64
+                                | SelectedInstructionKind::AddressOffset { .. }
+                                | SelectedInstructionKind::CopyBytes
+                                | SelectedInstructionKind::ZeroBytes
+                        ) || pointer_access(&inst.kind).is_some()))
+                        || (pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
+                        || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
+                    let is_call_arg = matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CallUnit { .. }
+                            | SelectedInstructionKind::CallScalar { .. }
+                            | SelectedInstructionKind::CallAggregate { .. }
+                            | SelectedInstructionKind::NormalizedForeignCall { .. }
+                    );
+                    if !safe_use && !is_call_arg {
+                        escaped_slots.insert(slot);
+                    }
+                }
+            }
+            let term = terminator_instruction(&block.terminator);
+            for op in &term.operands {
+                if let Some(&(slot, _)) = frame_slot_ptr.get(&op.virtual_register) {
+                    escaped_slots.insert(slot);
+                }
+            }
+        }
+
+        // Propagate CopyI64 and CSE identical Load64/PackedLoad128 from immutable FrameAddress
+        // slots within each single block.
         for (b_idx, block) in function.blocks.iter_mut().enumerate() {
             let mut copy_map: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            let mut cached_loads: HashMap<(FrameStorageSlotId, u32, bool), VirtualRegisterId> =
+                HashMap::new();
+            let mut cached_bva: HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId> =
+                HashMap::new();
             for inst in &block.instructions {
                 if matches!(inst.kind, SelectedInstructionKind::CopyI64)
                     && inst.operands.len() == 2
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
-                    && is_pure_provenance(&inst.provenance)
+                    && is_pure_scalar_provenance(&inst.provenance)
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
@@ -136,6 +232,105 @@ pub(super) fn dce_and_copy_prop(
                         let root = copy_map.get(&src).copied().unwrap_or(src);
                         copy_map.insert(dst, root);
                     }
+                } else if matches!(inst.kind, SelectedInstructionKind::ByteViewAddress)
+                    && inst.operands.len() == 3
+                    && inst.operands[0].fixed_view.is_none()
+                    && inst.operands[1].fixed_view.is_none()
+                    && inst.operands[2].fixed_view.is_none()
+                    && inst.operands[2].tied_to.is_none()
+                    && is_pure_scalar_provenance(&inst.provenance)
+                {
+                    let a = copy_map
+                        .get(&inst.operands[0].virtual_register)
+                        .copied()
+                        .unwrap_or(inst.operands[0].virtual_register);
+                    let b = copy_map
+                        .get(&inst.operands[1].virtual_register)
+                        .copied()
+                        .unwrap_or(inst.operands[1].virtual_register);
+                    let dst = inst.operands[2].virtual_register;
+                    if !multi_def_vregs.contains(&a)
+                        && !multi_def_vregs.contains(&b)
+                        && !multi_def_vregs.contains(&dst)
+                        && !fixed_entry_vregs.contains(&dst)
+                    {
+                        let key = (a, b);
+                        if let Some(&prev) = cached_bva.get(&key) {
+                            if prev != dst
+                                && reg_class_map.get(&prev) == reg_class_map.get(&dst)
+                                && vreg_blocks
+                                    .get(&dst)
+                                    .is_some_and(|s| s.len() == 1 && s.contains(&b_idx))
+                            {
+                                copy_map.insert(dst, prev);
+                            }
+                        } else {
+                            cached_bva.insert(key, dst);
+                        }
+                    }
+                } else if let SelectedInstructionKind::Load64 { byte_offset }
+                | SelectedInstructionKind::PackedLoad128 { byte_offset } = inst.kind
+                {
+                    let is_vec128 =
+                        matches!(inst.kind, SelectedInstructionKind::PackedLoad128 { .. });
+                    if inst.operands.len() == 2
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[1].tied_to.is_none()
+                        && is_pure_provenance(&inst.provenance)
+                        && let Some(&(slot, base_off)) =
+                            frame_slot_ptr.get(&inst.operands[0].virtual_register)
+                        && let Some(total_off) = base_off.checked_add(byte_offset)
+                    {
+                        let dst = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&dst) && !fixed_entry_vregs.contains(&dst) {
+                            let key = (slot, total_off, is_vec128);
+                            if let Some(&prev) = cached_loads.get(&key) {
+                                if prev != dst
+                                    && reg_class_map.get(&prev) == reg_class_map.get(&dst)
+                                    && vreg_blocks
+                                        .get(&dst)
+                                        .is_some_and(|s| s.len() == 1 && s.contains(&b_idx))
+                                {
+                                    let root = copy_map.get(&prev).copied().unwrap_or(prev);
+                                    copy_map.insert(dst, root);
+                                }
+                            } else {
+                                cached_loads.insert(key, dst);
+                            }
+                        }
+                    }
+                } else if let SelectedInstructionKind::Store64 { slot, .. } = inst.kind {
+                    cached_loads.retain(|&(s, _, _), _| s != slot);
+                } else if pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
+                    || matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyBytes | SelectedInstructionKind::ZeroBytes
+                    )
+                {
+                    if let Some(&(slot, _)) = inst
+                        .operands
+                        .first()
+                        .and_then(|o| frame_slot_ptr.get(&o.virtual_register))
+                    {
+                        cached_loads.retain(|&(s, _, _), _| s != slot);
+                    } else {
+                        cached_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
+                    }
+                } else if let Some(spec) = packed_op_spec(&inst.kind) {
+                    if let Some(&(slot, _)) = inst
+                        .operands
+                        .get(spec.in_count)
+                        .and_then(|o| frame_slot_ptr.get(&o.virtual_register))
+                    {
+                        cached_loads.retain(|&(s, _, _), _| s != slot);
+                    } else {
+                        cached_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
+                    }
+                } else if register_op_purity(&inst.kind).is_none()
+                    && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
+                {
+                    cached_loads.clear();
                 }
             }
             if !copy_map.is_empty() {
@@ -156,32 +351,31 @@ pub(super) fn dce_and_copy_prop(
 
         // Compute global Use set across all instructions, terminators, and successor transports.
         let used = collect_used_vregs(function);
+        // Protect origin instructions of still-used virtual registers so
+        // `prune_dead_metadata` never drops a live register whose origin
+        // instruction was removed. Once a register is unused, its defining
+        // CopyI64/Load/Store is free to be eliminated.
+        let protected_origin_insts: HashSet<SelectedInstructionId> = function
+            .virtual_registers
+            .iter()
+            .filter(|r| used.contains(&r.id))
+            .filter_map(|r| match r.origin {
+                VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+                | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
+                | VirtualRegisterOrigin::SpillAddress { instruction, .. }
+                | VirtualRegisterOrigin::AbiTransport { instruction, .. }
+                | VirtualRegisterOrigin::InstructionResult { instruction, .. } => Some(instruction),
+                _ => None,
+            })
+            .collect();
 
         for (b_idx, block) in function.blocks.iter_mut().enumerate() {
-            let local_slots = non_escaping_by_block.get(&b_idx);
-            let mut local_addrs: HashSet<VirtualRegisterId> = HashSet::new();
-            for inst in &block.instructions {
-                if let SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                } = inst.kind
-                    && local_slots.is_some_and(|ls| ls.contains(&s))
-                    && let Some(op) = inst.operands.first()
-                {
-                    local_addrs.insert(op.virtual_register);
-                } else if matches!(
-                    inst.kind,
-                    SelectedInstructionKind::CopyI64
-                        | SelectedInstructionKind::AddressOffset { .. }
-                ) && inst.operands.len() == 2
-                    && local_addrs.contains(&inst.operands[0].virtual_register)
-                {
-                    local_addrs.insert(inst.operands[1].virtual_register);
-                }
-            }
-
             let orig_len = block.instructions.len();
             block.instructions.retain(|inst| {
+                if protected_origin_insts.contains(&inst.id) {
+                    return true;
+                }
                 let removable = match register_op_purity(&inst.kind) {
                     Some(true) => is_pure_scalar_provenance(&inst.provenance),
                     Some(false) => is_pure_provenance(&inst.provenance),
@@ -189,7 +383,7 @@ pub(super) fn dce_and_copy_prop(
                         pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
                             && is_pure_provenance(&inst.provenance)
                             && ((!inst.operands.is_empty()
-                                && local_addrs.contains(&inst.operands[0].virtual_register))
+                                && frame_slot_ptr.contains_key(&inst.operands[0].virtual_register))
                                 || folded_ext_loads.contains(&inst.id))
                     }
                 };
@@ -200,7 +394,8 @@ pub(super) fn dce_and_copy_prop(
                     matches!(
                         op.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) && used.contains(&op.virtual_register)
+                    ) && (used.contains(&op.virtual_register)
+                        || multi_def_vregs.contains(&op.virtual_register))
                 })
             });
             if block.instructions.len() != orig_len {
@@ -212,6 +407,7 @@ pub(super) fn dce_and_copy_prop(
                     slot_sizes,
                     local_slots,
                     multi_def_vregs,
+                    &protected_origin_insts,
                 )
             {
                 changed = true;

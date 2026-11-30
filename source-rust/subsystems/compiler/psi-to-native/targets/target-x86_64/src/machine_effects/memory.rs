@@ -27,6 +27,10 @@ macro_rules! declared_semantics {
             | Semantic::PackedBitAndI16x8
             | Semantic::PackedBitAndNotI16x8
             | Semantic::PackedAbsI16x8
+            | Semantic::PackedAddU32x4
+            | Semantic::PackedUdotU8x16ToU32x4
+            | Semantic::PackedBitXorU64x2
+            | Semantic::PackedClmulStepU64x2
             | Semantic::PackedLoad128
             | Semantic::PackedStore128
             | Semantic::PackedLoad64ZeroExtend
@@ -101,7 +105,11 @@ pub(super) fn declaration(
         | Semantic::PackedMinI16x8
         | Semantic::PackedCmpGtI16x8
         | Semantic::PackedBitAndI16x8
-        | Semantic::PackedBitAndNotI16x8 => (
+        | Semantic::PackedBitAndNotI16x8
+        | Semantic::PackedAddU32x4
+        | Semantic::PackedUdotU8x16ToU32x4
+        | Semantic::PackedBitXorU64x2
+        | Semantic::PackedClmulStepU64x2 => (
             MachineMemoryEffect::PackedBinary16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1, 2],

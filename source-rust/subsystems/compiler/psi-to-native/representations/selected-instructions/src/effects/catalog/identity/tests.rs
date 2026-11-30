@@ -124,6 +124,15 @@ fn keys() -> SelectedConstraintKeys {
             packed_bit_and_i16x8_reg: Some(instruction(954)),
             packed_bit_andnot_i16x8_reg: Some(instruction(955)),
             packed_abs_i16x8_reg: Some(instruction(956)),
+            packed_add_u32x4: Some(instruction(957)),
+            packed_udot_u8x16_to_u32x4: Some(instruction(958)),
+            packed_bit_xor_u64x2: Some(instruction(959)),
+            packed_clmul_step_u64x2: Some(instruction(960)),
+            packed_add_u32x4_reg: Some(instruction(961)),
+            packed_udot_u8x16_to_u32x4_reg: Some(instruction(962)),
+            packed_bit_xor_u64x2_reg: Some(instruction(963)),
+            packed_clmul_step_u64x2_reg: Some(instruction(964)),
+            packed_clmul_xor_u64x2_reg: Some(instruction(965)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -801,7 +810,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 189] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 198] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -883,6 +892,15 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 189] = [
     (MachineAlternativeFamily::PackedBitAndI16x8Reg, 307),
     (MachineAlternativeFamily::PackedBitAndNotI16x8Reg, 308),
     (MachineAlternativeFamily::PackedAbsI16x8Reg, 309),
+    (MachineAlternativeFamily::PackedAddU32x4, 311),
+    (MachineAlternativeFamily::PackedUdotU8x16ToU32x4, 312),
+    (MachineAlternativeFamily::PackedBitXorU64x2, 313),
+    (MachineAlternativeFamily::PackedClmulStepU64x2, 314),
+    (MachineAlternativeFamily::PackedAddU32x4Reg, 315),
+    (MachineAlternativeFamily::PackedUdotU8x16ToU32x4Reg, 316),
+    (MachineAlternativeFamily::PackedBitXorU64x2Reg, 317),
+    (MachineAlternativeFamily::PackedClmulStepU64x2Reg, 318),
+    (MachineAlternativeFamily::PackedClmulXorU64x2Reg, 319),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

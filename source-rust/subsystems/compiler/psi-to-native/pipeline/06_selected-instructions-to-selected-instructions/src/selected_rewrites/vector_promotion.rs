@@ -21,10 +21,11 @@ use selected_instructions::compaction::{
     EdgeRegister, block_instructions, prune_dead_metadata, renumber_function, successor_registers,
 };
 use selected_instructions::{
-    FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedConstraintKeys,
-    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedMemoryAccessRole, SelectedOperand, VirtualRegister,
-    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+    FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlocks,
+    SelectedConstraintKeys, SelectedFunction, SelectedInstruction, SelectedInstructionId,
+    SelectedInstructionKind, SelectedInstructionProvenance, SelectedMemoryAccessRole,
+    SelectedOperand, SelectedTerminator, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    terminator_instruction, terminator_successors,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 use std::collections::{HashMap, HashSet};
@@ -100,6 +101,11 @@ struct PackedRegKeys {
     bit_and_i16x8_reg: RegisterConstraintKey,
     bit_andnot_i16x8_reg: RegisterConstraintKey,
     abs_i16x8_reg: RegisterConstraintKey,
+    add_u32x4_reg: Option<RegisterConstraintKey>,
+    udot_u8x16_to_u32x4_reg: Option<RegisterConstraintKey>,
+    bit_xor_u64x2_reg: Option<RegisterConstraintKey>,
+    clmul_step_u64x2_reg: Option<RegisterConstraintKey>,
+    clmul_xor_u64x2_reg: Option<RegisterConstraintKey>,
 }
 
 impl PackedRegKeys {
@@ -129,6 +135,11 @@ impl PackedRegKeys {
             bit_and_i16x8_reg: keys.packed_bit_and_i16x8_reg?,
             bit_andnot_i16x8_reg: keys.packed_bit_andnot_i16x8_reg?,
             abs_i16x8_reg: keys.packed_abs_i16x8_reg?,
+            add_u32x4_reg: keys.packed_add_u32x4_reg,
+            udot_u8x16_to_u32x4_reg: keys.packed_udot_u8x16_to_u32x4_reg,
+            bit_xor_u64x2_reg: keys.packed_bit_xor_u64x2_reg,
+            clmul_step_u64x2_reg: keys.packed_clmul_step_u64x2_reg,
+            clmul_xor_u64x2_reg: keys.packed_clmul_xor_u64x2_reg,
         };
         for key in [
             out.load_128,
@@ -245,7 +256,11 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedMinI16x8
         | SelectedInstructionKind::PackedCmpGtI16x8
         | SelectedInstructionKind::PackedBitAndI16x8
-        | SelectedInstructionKind::PackedBitAndNotI16x8 => Some(PackedOpSpec {
+        | SelectedInstructionKind::PackedBitAndNotI16x8
+        | SelectedInstructionKind::PackedAddU32x4
+        | SelectedInstructionKind::PackedUdotU8x16ToU32x4
+        | SelectedInstructionKind::PackedBitXorU64x2
+        | SelectedInstructionKind::PackedClmulStepU64x2 => Some(PackedOpSpec {
             in_widths: [16, 16],
             in_count: 2,
             out_bytes: 16,
@@ -281,6 +296,157 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
     }
 }
 
+/// Coalesce straight-line single-predecessor `Jump` chains produced by acyclic
+/// call inlining (`psi_edge: None`, no edge bindings/work/case, pure provenance)
+/// so intra-block vector promotion keeps vectors in registers across inlined calls.
+fn merge_linear_jump_blocks(function: &mut SelectedFunction) {
+    let mut blocks: Vec<SelectedBlock> = function.blocks.iter().cloned().collect();
+    let mut any_merged = false;
+
+    loop {
+        let mut pred_counts: HashMap<SelectedBlockId, usize> = HashMap::new();
+        for block in &blocks {
+            for succ in terminator_successors(&block.terminator) {
+                *pred_counts.entry(succ.block).or_insert(0) += 1;
+            }
+        }
+        let block_param_blocks: HashSet<SelectedBlockId> = function
+            .virtual_registers
+            .iter()
+            .filter_map(|v| match v.origin {
+                VirtualRegisterOrigin::BlockParameter { block, .. } => Some(block),
+                _ => None,
+            })
+            .collect();
+
+        let mut merge_pair: Option<(usize, usize)> = None;
+        for (a_idx, block) in blocks.iter().enumerate() {
+            let SelectedTerminator::Jump {
+                instruction,
+                successor,
+            } = &block.terminator
+            else {
+                continue;
+            };
+            let target_id = successor.block;
+            if target_id == block.id
+                || target_id == function.entry_block
+                || successor.psi_edge.is_some()
+                || !successor.bindings.is_empty()
+                || !successor.structural_bindings.is_empty()
+                || successor.structural_case.is_some()
+                || !successor.work.is_empty()
+                || !is_pure_provenance(&instruction.provenance)
+                || pred_counts.get(&target_id).copied().unwrap_or(0) != 1
+                || block_param_blocks.contains(&target_id)
+            {
+                continue;
+            }
+            if let Some(b_idx) = blocks.iter().position(|b| b.id == target_id) {
+                merge_pair = Some((a_idx, b_idx));
+                break;
+            }
+        }
+
+        let Some((mut a_idx, b_idx)) = merge_pair else {
+            break;
+        };
+        let b = blocks.remove(b_idx);
+        if b_idx < a_idx {
+            a_idx -= 1;
+        }
+        blocks[a_idx].instructions.extend(b.instructions);
+        blocks[a_idx].terminator = b.terminator;
+        any_merged = true;
+    }
+
+    if !any_merged {
+        return;
+    }
+
+    let mut id_map: HashMap<SelectedBlockId, SelectedBlockId> =
+        HashMap::with_capacity(blocks.len());
+    for (new_idx, block) in blocks.iter_mut().enumerate() {
+        let new_id = SelectedBlockId(new_idx as u32);
+        id_map.insert(block.id, new_id);
+        block.id = new_id;
+    }
+    if let Some(&mapped) = id_map.get(&function.entry_block) {
+        function.entry_block = mapped;
+    }
+    for block in &mut blocks {
+        match &mut block.terminator {
+            SelectedTerminator::Jump { successor, .. } => {
+                if let Some(&mapped) = id_map.get(&successor.block) {
+                    successor.block = mapped;
+                }
+            }
+            SelectedTerminator::ConditionalBranch {
+                when_nonzero,
+                when_zero,
+                ..
+            } => {
+                if let Some(&mapped) = id_map.get(&when_nonzero.block) {
+                    when_nonzero.block = mapped;
+                }
+                if let Some(&mapped) = id_map.get(&when_zero.block) {
+                    when_zero.block = mapped;
+                }
+            }
+            SelectedTerminator::ConditionalBranchU64LessThan {
+                when_less,
+                when_not_less,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchI64LessThan {
+                when_less,
+                when_not_less,
+                ..
+            } => {
+                if let Some(&mapped) = id_map.get(&when_less.block) {
+                    when_less.block = mapped;
+                }
+                if let Some(&mapped) = id_map.get(&when_not_less.block) {
+                    when_not_less.block = mapped;
+                }
+            }
+            SelectedTerminator::Return { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::HostedExitProcess { .. } => {}
+        }
+    }
+    for vreg in &mut function.virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = &mut vreg.origin
+            && let Some(&mapped) = id_map.get(block)
+        {
+            *block = mapped;
+        }
+    }
+    function.blocks = SelectedBlocks::from(blocks);
+}
+
+fn external_offset_supported(arch: target::Architecture, offset: u64) -> bool {
+    match arch {
+        target::Architecture::X86_64 => offset <= i32::MAX as u64,
+        target::Architecture::Aarch64 => {
+            offset <= 255 || (offset.is_multiple_of(8) && offset <= 32760)
+        }
+    }
+}
+
+fn packed_mem_offset_supported(arch: target::Architecture, offset: u32, width: u32) -> bool {
+    match arch {
+        target::Architecture::X86_64 => offset <= i32::MAX as u32,
+        target::Architecture::Aarch64 => {
+            (offset.is_multiple_of(width) && offset / width <= 4095) || offset <= 255
+        }
+    }
+}
+
 fn promote_function(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -297,6 +463,19 @@ fn promote_function(
     if function.blocks.is_empty() {
         return Ok(());
     }
+
+    merge_linear_jump_blocks(function);
+
+    let multi_def_vregs_pre = collect_multi_def_vregs(function);
+    let empty_non_escaping = HashMap::new();
+    let empty_folded = HashSet::new();
+    dce_and_copy_prop(
+        function,
+        &slot_sizes,
+        &empty_non_escaping,
+        &multi_def_vregs_pre,
+        &empty_folded,
+    );
 
     let multi_def_vregs = collect_multi_def_vregs(function);
     let non_escaping_by_block = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs);
@@ -371,6 +550,7 @@ fn promote_function(
             ext_load8_origin: HashMap::new(),
             ext_load_pair_vec: HashMap::new(),
             ext_load_single_vec: HashMap::new(),
+            clmul_origin: HashMap::new(),
             folded_ext_load_groups: &mut folded_ext_load_groups,
             mem_remap: &mut mem_remap,
             mem_delete: &mut mem_delete,

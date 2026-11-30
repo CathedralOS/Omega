@@ -21,16 +21,45 @@ pub(crate) fn write_macho_code_signature_command(
     );
 }
 
-pub(crate) fn write_empty_macho_symtab_command(bytes: &mut Vec<u8>) {
+pub(crate) fn write_macho_symtab_command(
+    bytes: &mut Vec<u8>,
+    symoff: usize,
+    nsyms: usize,
+    stroff: usize,
+    strsize: usize,
+) {
     write_u32(bytes, 0x2);
     write_u32(bytes, MACHO_SYMTAB_COMMAND_SIZE as u32);
-    write_reserved_u32s(bytes, 4);
+    if nsyms == 0 {
+        write_reserved_u32s(bytes, 4);
+    } else {
+        write_u32(
+            bytes,
+            u32::try_from(symoff).expect("Mach-O symoff overflow"),
+        );
+        write_u32(bytes, u32::try_from(nsyms).expect("Mach-O nsyms overflow"));
+        write_u32(
+            bytes,
+            u32::try_from(stroff).expect("Mach-O stroff overflow"),
+        );
+        write_u32(
+            bytes,
+            u32::try_from(strsize).expect("Mach-O strsize overflow"),
+        );
+    }
 }
 
-pub(crate) fn write_empty_macho_dysymtab_command(bytes: &mut Vec<u8>) {
+pub(crate) fn write_macho_dysymtab_command(bytes: &mut Vec<u8>, nlocalsym: usize) {
     write_u32(bytes, 0xb);
     write_u32(bytes, MACHO_DYSYMTAB_COMMAND_SIZE as u32);
-    for _ in 0..18 {
+    let n = u32::try_from(nlocalsym).expect("Mach-O nlocalsym overflow");
+    write_u32(bytes, 0); // ilocalsym
+    write_u32(bytes, n); // nlocalsym
+    write_u32(bytes, n); // iextdefsym
+    write_u32(bytes, 0); // nextdefsym
+    write_u32(bytes, n); // iundefsym
+    write_u32(bytes, 0); // nundefsym
+    for _ in 0..12 {
         write_u32(bytes, 0);
     }
 }

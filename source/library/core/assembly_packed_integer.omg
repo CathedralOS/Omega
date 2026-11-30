@@ -121,3 +121,28 @@ public machine vmovq<'input>(source: @'input [i16; 4]) -> [i16; 8]
 reaches none
 crashes none
 terminates;
+
+// 32-bit unsigned lanes wrap independently.
+public machine vpaddd<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
+reaches none
+crashes none
+terminates;
+
+// Unsigned 4-way byte dot-product: lane j = sum_{k=0..4} left[4j+k] * right[4j+k].
+public machine vudot<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u32; 4]
+reaches none
+crashes none
+terminates;
+
+// Bitwise XOR across 16 packed byte lanes.
+public machine vpxor<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+crashes none
+terminates;
+
+// Carryless 64x64->128 multiply fold on little-endian 64-bit halves:
+// clmul(acc_lo64, k_lo64) ^ clmul(acc_hi64, k_hi64).
+public machine vclmul_step<'left, 'right>(acc: @'left [u8; 16], k: @'right [u8; 16]) -> [u8; 16]
+reaches none
+crashes none
+terminates;

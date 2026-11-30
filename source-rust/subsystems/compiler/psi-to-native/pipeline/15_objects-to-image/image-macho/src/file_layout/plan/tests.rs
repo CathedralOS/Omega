@@ -27,6 +27,8 @@ fn plans_macho_data_bss_and_linkedit_layout() {
         MachoIsa::Aarch64,
         None,
         0,
+        0,
+        0,
     );
 
     assert!(plan.has_dyld_info);
@@ -66,6 +68,8 @@ fn rebase_only_image_keeps_distinct_linkedit_offsets() {
         "omega-program",
         MachoIsa::Aarch64,
         None,
+        0,
+        0,
         0,
     );
 

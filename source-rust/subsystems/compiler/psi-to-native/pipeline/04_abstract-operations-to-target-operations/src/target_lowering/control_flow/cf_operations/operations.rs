@@ -482,6 +482,7 @@ pub(crate) fn lower_operation(
                 types.values().copied(),
                 result.structural_type,
                 *operation,
+                terminal_semantics::PackedArrayRole::Result,
             ).ok_or_else(invalid)?;
             for source in [left, right] {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
@@ -489,7 +490,15 @@ pub(crate) fn lower_operation(
                     types.values().copied(), root, &source.path,
                 ).ok_or_else(invalid)?;
                 if source.access != terminal_psi::StructuralAccess::SharedBorrow
-                    || source.place == result.place || selected.id != result.structural_type {
+                    || source.place == result.place
+                    || terminal_semantics::packed_integer_array_type(
+                        types.values().copied(),
+                        selected.id,
+                        *operation,
+                        terminal_semantics::PackedArrayRole::Input,
+                    )
+                    .is_none()
+                {
                     return Err(invalid());
                 }
             }

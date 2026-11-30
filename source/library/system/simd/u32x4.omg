@@ -1,0 +1,21 @@
+use simd/simd.omg as simd;
+
+public machine load(source: @[u32; 4]) -> |simd|::Lanes<u32, 4> {
+    |simd|::Lanes { values: $source }
+}
+
+public machine store(destination: @mutable [u32; 4], value: @|simd|::Lanes<u32, 4>) {
+    $destination = value.values;
+}
+
+public machine wrapping_add(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
+    let mutable values: [u32; 4];
+    asm { vpaddd values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine udot_u8x16(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u32, 4> {
+    let mutable values: [u32; 4];
+    asm { vudot values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}

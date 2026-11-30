@@ -117,6 +117,28 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         validate_aarch64_selected_form_encoding(p, kind, k, &ops, encoded.bytes()).unwrap();
         rejects_every_bit_flip(p, kind, k, &ops, encoded.bytes());
     }
+    let same_copy_ops = vs(p, &["x1", "x1"]);
+    let same_copy =
+        encode_aarch64_selected_form(p, Kind::CopyI64, key(Fam::CopyI64), &same_copy_ops).unwrap();
+    assert!(same_copy.bytes().is_empty());
+    validate_aarch64_selected_form_encoding(
+        p,
+        Kind::CopyI64,
+        key(Fam::CopyI64),
+        &same_copy_ops,
+        &[],
+    )
+    .unwrap();
+    assert!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::CopyI64,
+            key(Fam::CopyI64),
+            &same_copy_ops,
+            &le(&[0xaa01_03e1]),
+        )
+        .is_err()
+    );
     assert!(
         encode_aarch64_selected_form(
             p,
@@ -559,12 +581,21 @@ fn byte_sequences_and_encoded_scalar_match_golden_bytes_and_reject_mutations() {
     assert_eq!(
         zero.bytes(),
         le(&[
-            0xd280_0002,
-            0xb400_00a1,
+            0xd280_0102,
+            0xeb01_005f,
+            0x5400_00c8,
+            0xd100_2042,
+            0xf822_681f,
+            0x9100_4042,
+            0xeb01_005f,
+            0x54ff_ff89,
+            0xd100_2042,
+            0xeb01_005f,
+            0x5400_00a0,
             0x3822_681f,
             0x9100_0442,
             0xeb01_005f,
-            0x54ff_ffa1
+            0x54ff_ffa1,
         ])
     );
     rejects_every_bit_flip(

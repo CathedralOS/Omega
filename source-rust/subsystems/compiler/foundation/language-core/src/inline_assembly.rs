@@ -900,7 +900,7 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
     {
         return Some(Contract(AsmInstructionContract::without_side_effects(
             AsmInstructionShape::PackedInteger(primitive),
-            X86_64,
+            Any,
         )));
     }
 

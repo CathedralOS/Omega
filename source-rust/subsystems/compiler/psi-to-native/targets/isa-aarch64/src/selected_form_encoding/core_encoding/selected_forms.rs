@@ -1,7 +1,7 @@
 use super::super::movn_materialization::append_canonical_materialization;
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
-    ValidatedAarch64SelectedFormEncoding as Encoded, byte_sequences, enc, float_bits,
+    ValidatedAarch64SelectedFormEncoding as Encoded, byte_sequences, enc, float_bits, packed_neon,
 };
 use crate::aarch64_physical_register_model_ref;
 use crate::saturating_forms::SaturatingRealization;
@@ -38,6 +38,9 @@ pub fn encode_aarch64_selected_form(
     operands: &[RegisterViewId],
 ) -> Result<Encoded, Error> {
     if let Some(res) = byte_sequences::try_encode(physical, kind, alternative, operands) {
+        return res;
+    }
+    if let Some(res) = packed_neon::try_encode(physical, kind, alternative, operands) {
         return res;
     }
     if is_float_bit_transfer(kind) {
@@ -89,6 +92,7 @@ enum SimpleForm {
     Fixed(u32),
     Cset(u8),
     Rr(u32),
+    Copy,
     RmRd(u32),
     Cmp0,
     CmpImm(IntegerValue),
@@ -103,7 +107,7 @@ impl SimpleForm {
         match self {
             Self::Fixed(_) => 0,
             Self::Cset(_) | Self::Cmp0 | Self::CmpImm(_) => 1,
-            Self::Rr(_) | Self::RmRd(_) | Self::CmpReg | Self::Rri12(_, _) => 2,
+            Self::Rr(_) | Self::Copy | Self::RmRd(_) | Self::CmpReg | Self::Rri12(_, _) => 2,
             Self::Rrr(_) | Self::Rem(_) => 3,
         }
     }
@@ -112,7 +116,9 @@ impl SimpleForm {
         match self {
             Self::Fixed(_) => (vec![], vec![], false, false),
             Self::Cset(_) => (vec![], vec![0], false, true),
-            Self::Rr(_) | Self::RmRd(_) | Self::Rri12(_, _) => (vec![0], vec![1], false, false),
+            Self::Rr(_) | Self::Copy | Self::RmRd(_) | Self::Rri12(_, _) => {
+                (vec![0], vec![1], false, false)
+            }
             Self::Cmp0 | Self::CmpImm(_) => (vec![0], vec![], true, false),
             Self::CmpReg => (vec![0, 1], vec![], true, false),
             Self::Rrr(_) | Self::Rem(_) => (vec![0, 1], vec![2], false, false),
@@ -126,6 +132,11 @@ impl SimpleForm {
                 w.push(0x9a9f_07e0 | ((u32::from(cond) ^ 1) << 12) | u32::from(r[0]));
             }
             Self::Rr(op) => w.push(enc::rr(op, r[1], r[0])),
+            Self::Copy => {
+                if r[0] != r[1] {
+                    w.push(0xaa00_03e0 | (u32::from(r[0]) << 16) | u32::from(r[1]));
+                }
+            }
             Self::RmRd(op) => w.push(op | (u32::from(r[0]) << 16) | u32::from(r[1])),
             Self::Cmp0 => w.push(enc::cmp_imm(true, r[0], 0)),
             Self::CmpImm(imm) => w.push(enc::cmp_imm(true, r[0], u12(imm)?)),
@@ -168,7 +179,7 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::SignExtendI8 => (Fam::SignExtendI8, S::Rr(0x9340_1c00)),
         Kind::SignExtendI16 => (Fam::SignExtendI16, S::Rr(0x9340_3c00)),
         Kind::SignExtendI32 => (Fam::SignExtendI32, S::Rr(0x9340_7c00)),
-        Kind::CopyI64 => (Fam::CopyI64, S::RmRd(0xaa00_03e0)),
+        Kind::CopyI64 => (Fam::CopyI64, S::Copy),
         Kind::BitwiseNotI64 => (Fam::BitwiseNotI64, S::RmRd(0xaa20_03e0)),
         Kind::CompareI64Zero => (Fam::CompareI64Zero, S::Cmp0),
         Kind::CompareI64Immediate { immediate } => (Fam::CompareI64Immediate, S::CmpImm(immediate)),
@@ -206,44 +217,7 @@ fn family_and_operand_count(kind: Kind) -> Result<(Fam, usize), Error> {
         return Ok((family, form.operands()));
     }
     Ok(match kind {
-        Kind::PackedAddI16x8
-        | Kind::PackedSubI16x8
-        | Kind::PackedShuffleI16x8 { .. }
-        | Kind::PackedShuffleGeneralI16x8 { .. }
-        | Kind::PackedShiftRightArithmeticI16x8 { .. }
-        | Kind::PackedWidenU8x8ToI16x8
-        | Kind::PackedNarrowI16x8ToU8x8Saturating
-        | Kind::PackedLoadI16x4ZeroExtend
-        | Kind::PackedWidenU8x4ToI16x8
-        | Kind::PackedNarrowI16x8ToU8x4Saturating
-        | Kind::PackedLoad128 { .. }
-        | Kind::PackedStore128 { .. }
-        | Kind::PackedLoad64ZeroExtend { .. }
-        | Kind::PackedStore64 { .. }
-        | Kind::PackedLoad32ZeroExtend { .. }
-        | Kind::PackedStore32 { .. }
-        | Kind::PackedMaterializeZero
-        | Kind::PackedFromGpr64ZeroExtend
-        | Kind::PackedFromGpr64Pair
-        | Kind::PackedAddI16x8Reg
-        | Kind::PackedSubI16x8Reg
-        | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
-        | Kind::PackedShuffleI16x8Reg { .. }
-        | Kind::PackedWidenU8x8ToI16x8Reg
-        | Kind::PackedNarrowI16x8ToU8x8SaturatingReg
-        | Kind::PackedAddU8x16
-        | Kind::PackedMinI16x8
-        | Kind::PackedCmpGtI16x8
-        | Kind::PackedBitAndI16x8
-        | Kind::PackedBitAndNotI16x8
-        | Kind::PackedAbsI16x8
-        | Kind::PackedAddU8x16Reg
-        | Kind::PackedMinI16x8Reg
-        | Kind::PackedCmpGtI16x8Reg
-        | Kind::PackedBitAndI16x8Reg
-        | Kind::PackedBitAndNotI16x8Reg
-        | Kind::PackedAbsI16x8Reg
-        | Kind::PrivilegedCrash
+        Kind::PrivilegedCrash
         | Kind::InstalledInterruptCpuCheck { .. }
         | Kind::InstalledInterruptTaskCommit { .. }
         | Kind::InstalledInterruptTablePublication { .. }

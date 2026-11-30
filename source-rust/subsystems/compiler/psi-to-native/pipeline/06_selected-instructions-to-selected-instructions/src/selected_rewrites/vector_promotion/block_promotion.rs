@@ -166,10 +166,26 @@ impl<'a> BlockCtx<'a> {
                                     if self.multi_def_vregs.contains(&base) {
                                         return None;
                                     }
-                                    let &(root_idx, stride, extra_off) =
-                                        self.gpr_scaled.get(&idx_op)?;
+                                    let (root_idx, stride, extra_off) =
+                                        if let Some(&sc) = self.gpr_scaled.get(&idx_op) {
+                                            sc
+                                        } else if let Some(&(root, off)) =
+                                            self.gpr_linear_offset.get(&idx_op)
+                                        {
+                                            if self.multi_def_vregs.contains(&root) {
+                                                return None;
+                                            }
+                                            (root, 1, off)
+                                        } else if !self.multi_def_vregs.contains(&idx_op) {
+                                            (idx_op, 1, 0)
+                                        } else {
+                                            return None;
+                                        };
                                     let total_u64 = u64::from(off_l).checked_add(extra_off)?;
-                                    if total_u64 > i32::MAX as u64 {
+                                    if !external_offset_supported(
+                                        self.environment.physical().model().architecture,
+                                        total_u64,
+                                    ) {
                                         return None;
                                     }
                                     Some((
@@ -185,7 +201,9 @@ impl<'a> BlockCtx<'a> {
                             if let Some((base, off_l, root_idx, stride, extra_off, total_off)) =
                                 matched
                             {
-                                let scaled_vreg = if let Some(&m) =
+                                let scaled_vreg = if stride == 1 {
+                                    root_idx
+                                } else if let Some(&m) =
                                     self.materialized_scaled_mul.get(&(root_idx, stride))
                                 {
                                     m
@@ -251,7 +269,10 @@ impl<'a> BlockCtx<'a> {
                                 }
                                 PtrOrigin::External { base, offset } => {
                                     if let Some(sum) = offset.checked_add(*byte_offset)
-                                        && sum <= i32::MAX as u32
+                                        && external_offset_supported(
+                                            self.environment.physical().model().architecture,
+                                            u64::from(sum),
+                                        )
                                     {
                                         self.ptr_origin
                                             .insert(dst, PtrOrigin::External { base, offset: sum });
@@ -300,6 +321,30 @@ impl<'a> BlockCtx<'a> {
                             if let Some((c, _)) = extract_const_pair(&bytes) {
                                 self.gpr_const.insert(dst, c);
                             }
+                            if width == 8
+                                && is_pure_provenance(&inst.provenance)
+                                && inst.operands[1].fixed_view.is_none()
+                                && let Some(src_vreg) = match_gpr_bytes(&bytes)
+                                && !self.multi_def_vregs.contains(&src_vreg)
+                            {
+                                if let Some(orig) = self.resolve_ptr(src_vreg) {
+                                    self.ptr_origin.insert(dst, orig);
+                                }
+                                let copy_row =
+                                    constraint_row(self.environment, self.keys.copy_i64)?;
+                                out.push(SelectedInstruction {
+                                    id: inst.id,
+                                    kind: SelectedInstructionKind::CopyI64,
+                                    constraint: self.keys.copy_i64,
+                                    operands: make_operands(copy_row, &[src_vreg, dst]),
+                                    implicit_uses: copy_row.implicit_uses.clone(),
+                                    implicit_defs: copy_row.implicit_defs.clone(),
+                                    clobbers: copy_row.clobbers.clone(),
+                                    provenance: inst.provenance.clone(),
+                                });
+                                self.mem_delete.insert(inst.id);
+                                continue;
+                            }
                         }
                     } else if matches!(inst.kind, SelectedInstructionKind::Load64 { .. })
                         && inst.operands.len() == 2
@@ -311,7 +356,10 @@ impl<'a> BlockCtx<'a> {
                         if !self.multi_def_vregs.contains(&base)
                             && !self.multi_def_vregs.contains(&dst)
                             && let Some(eff_off) = offset.checked_add(*byte_offset)
-                            && eff_off <= i32::MAX as u32
+                            && external_offset_supported(
+                                self.environment.physical().model().architecture,
+                                u64::from(eff_off),
+                            )
                         {
                             self.ext_load8_origin.insert(
                                 dst,
@@ -355,13 +403,18 @@ impl<'a> BlockCtx<'a> {
                             out.push(inst.clone());
                         }
                         Some(PtrOrigin::External { base, offset })
-                            if offset
-                                .checked_add(*byte_offset)
-                                .is_some_and(|s| s <= i32::MAX as u32) =>
+                            if offset.checked_add(*byte_offset).is_some_and(|s| {
+                                external_offset_supported(
+                                    self.environment.physical().model().architecture,
+                                    u64::from(s),
+                                )
+                            }) =>
                         {
                             let eff_off = offset + *byte_offset;
+                            let arch = self.environment.physical().model().architecture;
                             let src_bytes = self.gpr_bytes_or_symbolic(val);
                             if *byte_size == 4
+                                && packed_mem_offset_supported(arch, eff_off, 4)
                                 && let Some(v) = match_vec_lanes(&src_bytes[0..4], 0)
                             {
                                 let store_inst = self.make_inst(
@@ -378,6 +431,7 @@ impl<'a> BlockCtx<'a> {
                                     .push((false, store_inst.id));
                                 out.push(store_inst);
                             } else if *byte_size == 8
+                                && packed_mem_offset_supported(arch, eff_off, 8)
                                 && let Some(v) = match_vec_lanes(&src_bytes[0..8], 0)
                             {
                                 let store_inst = self.make_inst(
@@ -804,7 +858,11 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedMinI16x8
             | SelectedInstructionKind::PackedCmpGtI16x8
             | SelectedInstructionKind::PackedBitAndI16x8
-            | SelectedInstructionKind::PackedBitAndNotI16x8 => {
+            | SelectedInstructionKind::PackedBitAndNotI16x8
+            | SelectedInstructionKind::PackedAddU32x4
+            | SelectedInstructionKind::PackedUdotU8x16ToU32x4
+            | SelectedInstructionKind::PackedBitXorU64x2
+            | SelectedInstructionKind::PackedClmulStepU64x2 => {
                 let (reg_kind, reg_key) = match inst.kind {
                     SelectedInstructionKind::PackedAddU8x16 => (
                         SelectedInstructionKind::PackedAddU8x16Reg,
@@ -826,16 +884,65 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedBitAndNotI16x8Reg,
                         self.packed_keys.bit_andnot_i16x8_reg,
                     ),
+                    SelectedInstructionKind::PackedAddU32x4 => (
+                        SelectedInstructionKind::PackedAddU32x4Reg,
+                        self.packed_keys
+                            .add_u32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedUdotU8x16ToU32x4 => (
+                        SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg,
+                        self.packed_keys
+                            .udot_u8x16_to_u32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedBitXorU64x2 => (
+                        SelectedInstructionKind::PackedBitXorU64x2Reg,
+                        self.packed_keys
+                            .bit_xor_u64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedClmulStepU64x2 => (
+                        SelectedInstructionKind::PackedClmulStepU64x2Reg,
+                        self.packed_keys
+                            .clmul_step_u64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
                     _ => unreachable!(),
                 };
-                let (id, v) = self.emit_def_inst(
-                    out,
-                    reg_kind,
-                    reg_key,
-                    &[inputs[0], inputs[1]],
-                    true,
-                    inst.provenance.clone(),
-                )?;
+                let (id, v) = if matches!(inst.kind, SelectedInstructionKind::PackedBitXorU64x2)
+                    && let Some(xor_key) = self.packed_keys.clmul_xor_u64x2_reg
+                    && let Some((ca, cb, xm)) = self
+                        .clmul_origin
+                        .get(&inputs[0])
+                        .map(|&(a, b)| (a, b, inputs[1]))
+                        .or_else(|| {
+                            self.clmul_origin
+                                .get(&inputs[1])
+                                .map(|&(a, b)| (a, b, inputs[0]))
+                        }) {
+                    self.emit_def_inst(
+                        out,
+                        SelectedInstructionKind::PackedClmulXorU64x2Reg,
+                        xor_key,
+                        &[ca, cb, xm],
+                        true,
+                        inst.provenance.clone(),
+                    )?
+                } else {
+                    let (id, v) = self.emit_def_inst(
+                        out,
+                        reg_kind,
+                        reg_key,
+                        &[inputs[0], inputs[1]],
+                        true,
+                        inst.provenance.clone(),
+                    )?;
+                    if matches!(inst.kind, SelectedInstructionKind::PackedClmulStepU64x2) {
+                        self.clmul_origin.insert(v, (inputs[0], inputs[1]));
+                    }
+                    (id, v)
+                };
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }

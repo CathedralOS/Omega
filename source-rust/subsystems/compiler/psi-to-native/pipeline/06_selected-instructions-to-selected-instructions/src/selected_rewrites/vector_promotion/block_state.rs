@@ -31,6 +31,7 @@ pub(super) struct BlockCtx<'a> {
     pub(super) ext_load_pair_vec:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     pub(super) ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
     pub(super) folded_ext_load_groups: &'a mut Vec<FoldedExtLoadGroup>,
     pub(super) mem_remap:
         &'a mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
@@ -248,23 +249,45 @@ impl<'a> BlockCtx<'a> {
         *entries = kept;
 
         for entry in to_flush {
-            let addr = self.local_addr_vreg(out, slot)?;
+            let mut addr = self.local_addr_vreg(out, slot)?;
+            let mut store_off = entry.offset;
+            if !packed_mem_offset_supported(
+                self.environment.physical().model().architecture,
+                store_off,
+                entry.len,
+            ) {
+                let Some(addr_off_key) = self.keys.address_offset else {
+                    return Err(StructuralRewriteError::custody());
+                };
+                let (_, shifted) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::AddressOffset {
+                        byte_offset: store_off,
+                    },
+                    addr_off_key,
+                    &[addr],
+                    false,
+                    SelectedInstructionProvenance::default(),
+                )?;
+                addr = shifted;
+                store_off = 0;
+            }
             let (kind, key) = match entry.len {
                 16 => (
                     SelectedInstructionKind::PackedStore128 {
-                        byte_offset: entry.offset,
+                        byte_offset: store_off,
                     },
                     self.packed_keys.store_128,
                 ),
                 8 => (
                     SelectedInstructionKind::PackedStore64 {
-                        byte_offset: entry.offset,
+                        byte_offset: store_off,
                     },
                     self.packed_keys.store_64,
                 ),
                 4 => (
                     SelectedInstructionKind::PackedStore32 {
-                        byte_offset: entry.offset,
+                        byte_offset: store_off,
                     },
                     self.packed_keys.store_32,
                 ),

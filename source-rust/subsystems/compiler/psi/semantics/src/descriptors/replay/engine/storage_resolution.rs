@@ -1304,10 +1304,9 @@ impl<'a> Replay<'a> {
             (!self.slot_kind.is_slot_indexed(&self.type_index, endpoint)
                 && !self.is_descriptor(endpoint))
             .then(|| DescriptorLocation {
-                    root: location.root,
-                    path: path.to_vec(),
-                },
-            ),
+                root: location.root,
+                path: path.to_vec(),
+            }),
         )
     }
 
