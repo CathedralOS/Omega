@@ -46,7 +46,7 @@ pub(super) type EncodedPrivateBody = PrivateBody<
 >;
 pub(super) type LaidOutPrivateBody = PrivateBody<
     super::callable_objects::LaidOutCallable,
-    placement::entry_layout::ResolvedPrivateEntry,
+    resolved_layout::entries::ResolvedPrivateEntry,
 >;
 
 pub(super) struct PrivateBody<Callable, Entry> {
@@ -123,7 +123,7 @@ impl EncodedPrivateBody {
     pub(super) fn layout(self) -> Result<LaidOutPrivateBody, Vec<Diagnostic>> {
         Ok(PrivateBody {
             callable: self.callable.layout()?,
-            entry: placement::entry_layout::resolve_private_entry(self.entry)
+            entry: placement::resolve(self.entry)
                 .map_err(|error| realization_error("callback entry layout", error))?,
         })
     }

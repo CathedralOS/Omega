@@ -1,25 +1,78 @@
-//! Resolve the function-relative offsets of encoded instructions, including selected branch rewrites.
+//! Resolve the function-relative offsets of encoded instructions and entry
+//! fixups, including selected branch rewrites.
+//!
+//! [`resolve`] is the single entry point for stage 12. It accepts any sealed
+//! [`EncodedForm`] issued by stage 11 — either an
+//! [`encoded_body::EncodedFunctionBody`] or one of the encoded entry records
+//! under [`encoded_body::entries`] — and returns the corresponding resolved
+//! layout issued by [`resolved_layout`].
+//!
+//! Module layout:
+//! - [`ordinary`]: baseline function-relative offset derivation and block ordering.
+//! - [`settled`] and [`x86_branch_relaxation`]: branch relaxation policy settlement.
+//! - [`entry_layout`] and [`program_entry_layout`]: adapter, callable, hosted, and physical entry fixup layout.
+//!
+//! Only an encoded body issued by stage 11 can enter layout resolution:
+//! ```compile_fail,E0277
+//! fn skip_encoding(raw: machine_code::EncodedMachineProgram) {
+//!     let _ = selected_form_encoding_to_resolved_layout::resolve(raw);
+//! }
+//! ```
+//! Only stage 11 imports the encoding issuer:
+//! ```compile_fail,E0432
+//! use encoded_body_issuer::ENCODER;
+//! ```
+//! Internal entry layout modules are not part of stage 12's public surface:
+//! ```compile_fail,E0603
+//! use selected_form_encoding_to_resolved_layout::entry_layout::resolve_private_entry;
+//! ```
+//! ```compile_fail,E0603
+//! use selected_form_encoding_to_resolved_layout::program_entry_layout::resolve_hosted_program;
+//! ```
+
 #![forbid(unsafe_code)]
-pub use encoding_admission::layout::OptimizedResolvedSelectedFormLayoutError;
+
+use encoding_admission::layout::OptimizedResolvedSelectedFormLayoutError;
 use encoding_admission::layout::geometry::{InstructionRows, declared_size_matches};
 use machine_code::{
     ResolvedBranchEvidence, ResolvedConditionalBranchEvidence, ResolvedJumpEvidence,
-    ResolvedSelectedBlockLayout, ResolvedSelectedFormRow, ResolvedSelectedFunctionLayout,
-    SelectedFunctionLayoutPolicy,
+    ResolvedMachineLayout, ResolvedSelectedBlockLayout, ResolvedSelectedFormRow,
+    ResolvedSelectedFunctionLayout, SelectedFormEncoding, SelectedFunctionLayoutPolicy,
 };
-use machine_code::{ResolvedMachineLayout, SelectedFormEncoding};
+use resolved_layout::ResolvedFunctionLayout;
 use std::sync::Arc;
+
+mod entry_layout;
 #[cfg(test)]
 mod order_suite;
 mod ordinary;
+mod program_entry_layout;
+mod settled;
 #[cfg(test)]
 #[path = "validation_tests.rs"]
 mod validation;
-
-mod settled;
 mod x86_branch_relaxation;
 
-pub use settled::{ResolvedFunctionLayout, ResolvedLayoutOptimizationError};
+pub use entry_layout::BridgePlacementError;
+pub use settled::ResolvedLayoutOptimizationError;
+
+mod sealed {
+    pub trait EncodedFormSealed {
+        type Resolved;
+        type Error;
+        fn resolve_encoded(self) -> Result<Self::Resolved, Self::Error>;
+    }
+}
+
+/// An encoded function body or entry record issued by stage 11 that stage 12
+/// resolves into a [`resolved_layout`] representation.
+pub trait EncodedForm: sealed::EncodedFormSealed {}
+
+/// Resolve one encoded function body or encoded entry record to its final
+/// function-relative offsets and fixup fields.
+pub fn resolve<T: EncodedForm>(input: T) -> Result<T::Resolved, T::Error> {
+    input.resolve_encoded()
+}
 
 #[derive(Debug)]
 pub enum LayoutError {
@@ -47,19 +100,18 @@ pub struct LayoutResolution<Contracts> {
     pub baseline_for_audit: Option<machine_code::ResolvedMachineProgram>,
 }
 
-/// Resolve encoded rows to their final offsets under the selected branch policy.
-/// Independent replay also receives the original near-branch layout when requested.
-///
-/// ```compile_fail,E0308
-/// fn skip_encoding(raw: machine_code::EncodedMachineProgram) {
-///     let _ = selected_form_encoding_to_resolved_layout::resolve_program(raw);
-/// }
-/// ```
-/// Only stage 11 imports the encoding issuer.
-/// ```compile_fail,E0432
-/// use encoded_body_issuer::ENCODER;
-/// ```
-pub fn resolve_program<Contracts>(
+impl<Contracts> sealed::EncodedFormSealed for encoded_body::EncodedFunctionBody<Contracts> {
+    type Resolved = LayoutResolution<Contracts>;
+    type Error = LayoutError;
+
+    fn resolve_encoded(self) -> Result<Self::Resolved, Self::Error> {
+        resolve_program(self)
+    }
+}
+
+impl<Contracts> EncodedForm for encoded_body::EncodedFunctionBody<Contracts> {}
+
+fn resolve_program<Contracts>(
     issued: encoded_body::EncodedFunctionBody<Contracts>,
 ) -> Result<LayoutResolution<Contracts>, LayoutError> {
     let (encoding, contracts, fixed_activations) = issued.into_parts();
@@ -105,6 +157,7 @@ fn baseline(
         protocol: encoding.protocol,
     })
 }
+
 fn compute(
     input: &machine_code::layout_requirements::EncodedLayoutRequirements,
     physical: &register_model::ValidatedPhysicalRegisterModel,
@@ -153,6 +206,3 @@ fn compute(
         functions,
     })
 }
-
-pub mod entry_layout;
-pub mod program_entry_layout;

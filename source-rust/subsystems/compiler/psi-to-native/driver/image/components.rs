@@ -267,7 +267,7 @@ pub(crate) fn emit<'a>(
         let entry = entry_planning::installation_binding::entries::bind_callable_entry(entry);
         let entry = native_encoding::encode(entry)
             .map_err(|reason| realization_error("component entry encoding", reason))?;
-        let entry = placement::entry_layout::resolve_callable_entry(entry)
+        let entry = placement::resolve(entry)
             .map_err(|reason| realization_error("component entry layout", reason))?;
         let object = physical
             .bind(&Default::default())?
