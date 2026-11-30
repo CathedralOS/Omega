@@ -20,7 +20,8 @@ pub(crate) fn lower_measure_definition(
     {
         let mut diagnostic = Diagnostic::error(
             "a computed measure requires exactly one subject parameter and a result type",
-        );
+        )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidComputedMeasure);
         if let Some(name) = syntax_trees
             .items
             .identifier_path_members(measure.name)

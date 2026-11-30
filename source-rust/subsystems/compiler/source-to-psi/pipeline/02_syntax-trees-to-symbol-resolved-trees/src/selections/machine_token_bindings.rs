@@ -352,6 +352,7 @@ impl TokenBinding<'_> {
                 self.spelling.symbol(),
                 self.operand_display,
             ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::PrimitiveOperatorFamilyReserved)
             .with_source_span(self.name_span),
         )
     }
@@ -405,7 +406,11 @@ impl TokenBinding<'_> {
             }
             BindingOwner::Module(_) => return None,
         };
-        Some(Diagnostic::error(message).with_source_span(self.name_span))
+        Some(
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::MissingOperatorDomainHome)
+                .with_source_span(self.name_span),
+        )
     }
 
     /*

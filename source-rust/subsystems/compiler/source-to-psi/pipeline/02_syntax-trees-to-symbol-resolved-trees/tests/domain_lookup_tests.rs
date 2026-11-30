@@ -125,25 +125,26 @@ fn a_foreign_carrier_keeps_its_symbol_and_the_domain_stays_in_the_declaring_file
 
 #[test]
 fn proof_fact_membership_rejects_a_domain_competing_with_a_case() {
-    let errors = resolve_result(
-        r#"
+    let source = r#"
             data Player
                 requires self in Player::Valid
             {
                 case Valid;
             }
             domain Player::Valid;
-            "#,
-    )
-    .expect_err("a domain competing with a case rejects");
-    assert!(
-        errors.iter().any(|error| {
-            error
-                .message
-                .contains("ambiguous membership `Player::Valid`")
-        }),
-        "{errors:?}"
-    );
+            "#;
+    let errors = resolve_result(source).expect_err("a domain competing with a case rejects");
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::AmbiguousMembership,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected AmbiguousMembership, got {errors:?}"));
+    let span = diagnostic.source_span.expect("membership span").span;
+    assert_eq!(&source[span.start..span.end], "Player::Valid");
 }
 
 #[test]
@@ -164,25 +165,27 @@ fn proof_fact_membership_keeps_a_domain_when_no_case_competes() {
 
 #[test]
 fn proof_expression_membership_rejects_a_domain_competing_with_a_case() {
-    let errors = resolve_result(
-        r#"
+    let source = r#"
             data Player
                 requires (self in Player::Valid) || false
             {
                 case Valid;
             }
             domain Player::Valid;
-            "#,
-    )
-    .expect_err("a domain inside a proof expression competing with a case rejects");
-    assert!(
-        errors.iter().any(|error| {
-            error
-                .message
-                .contains("ambiguous membership `Player::Valid`")
-        }),
-        "{errors:?}"
-    );
+            "#;
+    let errors = resolve_result(source)
+        .expect_err("a domain inside a proof expression competing with a case rejects");
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::AmbiguousMembership,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected AmbiguousMembership, got {errors:?}"));
+    let span = diagnostic.source_span.expect("membership span").span;
+    assert_eq!(&source[span.start..span.end], "Player::Valid");
 }
 
 #[test]

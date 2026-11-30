@@ -1126,6 +1126,7 @@ impl<'a, 's> Solver<'a, 's> {
             "generic {} `{}` {message}",
             self.base_info.kind, self.base_info.name
         ))
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict)
         .with_source_span(self.base_name.source_span())
     }
 

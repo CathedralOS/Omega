@@ -72,16 +72,17 @@ fn a_nested_declaration_named_like_a_case_of_its_owner_is_refused() {
     let Err(diagnostics) = resolve(super::source_request(MEMBER_COLLISION)) else {
         panic!("a nested declaration and a case share one member name");
     };
-    let messages: Vec<_> = diagnostics
+    let diagnostic = diagnostics
         .iter()
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect();
-    assert!(
-        messages.iter().any(|message| message.starts_with(
-            "`Command::Operation::CountUsers` is declared twice: this nested data declaration and an earlier case"
-        )),
-        "{messages:?}"
-    );
+        .find(|diagnostic| {
+            diagnostic.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::DuplicateMemberDeclaration,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected DuplicateMemberDeclaration, got {diagnostics:?}"));
+    let span = diagnostic.source_span.expect("colliding member span").span;
+    assert_eq!(&MEMBER_COLLISION[span.start..span.end], "CountUsers");
 }
 
 #[test]
@@ -128,21 +129,32 @@ fn nested_data_applies_each_owners_arguments_at_its_own_path_member() {
 
     for (bad, owner) in [
         ("Outer::Inner<u32, bool>::Pair<u64>", "Outer"),
-        ("Outer<u32>::Inner::Pair<bool, u64>", "Outer::Inner"),
-        (
-            "Outer<u32>::Inner<bool>::Pair<u64, u64>",
-            "Outer::Inner::Pair",
-        ),
+        ("Outer<u32>::Inner::Pair<bool, u64>", "Inner"),
+        ("Outer<u32>::Inner<bool>::Pair<u64, u64>", "Pair"),
     ] {
         let source = format!("{data} machine take(x: @{bad}) {{}}");
         let Err(errors) = resolve(super::source_request(&source)) else {
             panic!("accepted {bad}");
         };
+        let diagnostic = errors
+            .iter()
+            .find(|error| {
+                error.refusal_kind
+                    == Some(diagnostics::RefusalKind::Resolution(
+                        diagnostics::ResolutionRefusalKind::NestedDataArgumentMismatch,
+                    ))
+            })
+            .unwrap_or_else(|| {
+                panic!("{bad}: expected NestedDataArgumentMismatch, got {errors:?}")
+            });
+        let span = diagnostic
+            .source_span
+            .expect("mismatched segment span")
+            .span;
         assert!(
-            errors.iter().any(|error| error
-                .message
-                .contains(&format!("requires 1 argument on `{owner}`"))),
-            "{bad}: {errors:?}"
+            source[span.start..span.end].contains(owner),
+            "{bad}: expected span containing `{owner}`, got `{}`",
+            &source[span.start..span.end]
         );
     }
 }

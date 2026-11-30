@@ -3,7 +3,7 @@ mod flags;
 mod generated_statements;
 mod instructions;
 
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, ResolutionRefusalKind};
 use instructions::prepare_instruction;
 use language_core::inline_assembly::{
     AsmCatalogEntry, AsmInstructionShape, AsmSchedulingHintKind, AsmTargetApplicability,
@@ -17,8 +17,10 @@ use syntax_trees::{
     statement::{AssemblyExit, AssemblyOperands, AuthoredAssembly, StatementHandle, StatementNode},
 };
 
-fn error(span: SourceSpan, message: impl Into<String>) -> Diagnostic {
-    Diagnostic::error(message).with_source_span(span)
+fn error(span: SourceSpan, kind: ResolutionRefusalKind, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::error(message)
+        .with_refusal_kind(kind)
+        .with_source_span(span)
 }
 
 pub(crate) fn prepare(syntax: &mut SyntaxTrees) -> Result<(), Vec<Diagnostic>> {
@@ -54,6 +56,7 @@ pub(crate) fn prepare(syntax: &mut SyntaxTrees) -> Result<(), Vec<Diagnostic>> {
                 target = target.intersect(requirement).ok_or_else(|| {
                     vec![error(
                         assembly.source_span,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
                         "assembly regions in one body require incompatible targets",
                     )]
                 })?;
@@ -127,6 +130,7 @@ fn expand(
             if !matches!(block.exit, AssemblyExit::Fallthrough) {
                 return Err(error(
                     site,
+                    ResolutionRefusalKind::InvalidAssemblyControlFlow,
                     "an asm control transfer must be the final instruction in its block (including a labeled block)",
                 ));
             }
@@ -136,7 +140,11 @@ fn expand(
             {
                 if !matches!(&instruction.operands, AssemblyOperands::Expressions(values) if values.is_empty())
                 {
-                    return Err(error(site, "a checked assembly return takes no operands"));
+                    return Err(error(
+                        site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
+                        "a checked assembly return takes no operands",
+                    ));
                 }
                 block.exit = AssemblyExit::Return;
                 continue;
@@ -158,13 +166,18 @@ fn expand(
                 if contract.is_machine_body {
                     return Err(error(
                         site,
+                        ResolutionRefusalKind::InvalidAssemblyControlFlow,
                         "an explicit assembly jump needs a checked branch layout and incoming register states",
                     ));
                 }
                 let label = label.clone();
                 target_requirement =
                     target_requirement.intersect(entry.target).ok_or_else(|| {
-                        error(site, "assembly body mixes incompatible catalog targets")
+                        error(
+                            site,
+                            ResolutionRefusalKind::InvalidAssemblyOperand,
+                            "assembly body mixes incompatible catalog targets",
+                        )
                     })?;
                 block.exit = if let AsmInstructionShape::JumpZeroFlag { when_set } = entry.shape {
                     generated_statements::name(syntax_trees, "zf");
@@ -182,6 +195,7 @@ fn expand(
             {
                 return Err(error(
                     site,
+                    ResolutionRefusalKind::UnsupportedAssemblyInstruction,
                     "the instruction's state changes are not yet represented in a checked assembly machine",
                 ));
             }
@@ -193,7 +207,13 @@ fn expand(
             ) && instruction.arithmetic.is_none();
             target_requirement = target_requirement
                 .intersect(instruction.contract.target)
-                .ok_or_else(|| error(site, "assembly body mixes incompatible catalog targets"))?;
+                .ok_or_else(|| {
+                    error(
+                        site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
+                        "assembly body mixes incompatible catalog targets",
+                    )
+                })?;
             block_clobbers.extend(instruction.contract.clobbers.iter().copied());
             flags.record(&instruction);
             if let StatementNode::Assignment(assignment) =
@@ -243,6 +263,7 @@ fn expand(
             ) {
                 return Err(error(
                     span,
+                    ResolutionRefusalKind::InvalidAssemblyControlFlow,
                     "assembly transition after a terminating instruction is not yet supported",
                 ));
             }
@@ -256,6 +277,7 @@ fn expand(
             if next.is_none() {
                 return Err(error(
                     target.source_span(),
+                    ResolutionRefusalKind::InvalidAssemblyControlFlow,
                     format!(
                         "assembly transition requires an adjacent visible block named `{target_name}`"
                     ),
@@ -273,6 +295,7 @@ fn expand(
         {
             return Err(error(
                 span,
+                ResolutionRefusalKind::InvalidAssemblyControlFlow,
                 "an assembly machine block needs a complete explicit terminator",
             ));
         }
@@ -290,6 +313,7 @@ fn expand(
         if block.has_no_local_post_state && !block.ensures.is_empty() {
             return Err(error(
                 span,
+                ResolutionRefusalKind::InvalidAssemblyControlFlow,
                 "asm `ensures` requires a falling-through block; this instruction has no local post-state",
             ));
         }
@@ -300,6 +324,7 @@ fn expand(
         }) {
             return Err(error(
                 span,
+                ResolutionRefusalKind::InvalidAssemblyControlFlow,
                 format!(
                     "assembly label `{}` is declared more than once",
                     block.label.as_str(syntax_trees)
@@ -313,6 +338,7 @@ fn expand(
         {
             return Err(error(
                 span,
+                ResolutionRefusalKind::InvalidAssemblyControlFlow,
                 format!(
                     "assembly jump names undeclared label `{}`",
                     label.as_str(syntax_trees)
@@ -340,6 +366,7 @@ fn expand(
         if is_unmodeled_aarch64_scratch_view(name.as_str(syntax_trees)) {
             return Err(error(
                 span,
+                ResolutionRefusalKind::UnsupportedAssemblyInstruction,
                 format!(
                     "unsupported AArch64 scratch register view `{}`: register aliases require shared-bit state modeling",
                     name.as_str(syntax_trees)
@@ -351,6 +378,7 @@ fn expand(
             let name = name.as_str(syntax_trees);
             return Err(error(
                 span,
+                ResolutionRefusalKind::UnsupportedAssemblyInstruction,
                 format!(
                     "unsupported x86 scratch register view `{name}`: register aliases require shared-bit state modeling"
                 ),
@@ -363,12 +391,14 @@ fn expand(
     if target_requirement == AsmTargetApplicability::Aarch64 && flags.observes() {
         return Err(error(
             span,
+            ResolutionRefusalKind::InvalidAssemblyOperand,
             "x86 flags snapshots/restoration cannot observe AArch64 scratch state",
         ));
     }
     if uses_scratch && flags.restores {
         return Err(error(
             span,
+            ResolutionRefusalKind::UnsupportedAssemblyInstruction,
             "scratch-register CFG flags cannot yet be combined with hardware popfq restoration",
         ));
     }
@@ -378,6 +408,7 @@ fn expand(
     {
         return Err(error(
             span,
+            ResolutionRefusalKind::InvalidAssemblyControlFlow,
             "asm `ensures` requires a falling-through block at the body exit",
         ));
     }
@@ -488,6 +519,7 @@ fn validate_asm_clobber_contract(
     }
     Err(error(
         span,
+        ResolutionRefusalKind::InvalidAssemblyClobber,
         format!(
             "asm `clobbers` must exactly match the realized instruction contract: {}",
             details.join("; ")

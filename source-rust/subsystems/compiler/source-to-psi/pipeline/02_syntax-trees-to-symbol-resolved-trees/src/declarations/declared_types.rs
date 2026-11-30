@@ -131,7 +131,11 @@ impl Expansion<'_, '_> {
                         return Err(Diagnostic::error(format!(
                             "public argument count for package `{}` is {expected}, received {} (each value chooses its own `some` witnesses)",
                             head.as_str(syntax), arguments.len()
-                        )).with_source_span(head.source_span()));
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::PackageArgumentCountMismatch,
+                        )
+                        .with_source_span(head.source_span()));
                     }
                 }
                 for (argument, role) in arguments.iter().zip(public) {

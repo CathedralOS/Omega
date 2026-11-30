@@ -39,8 +39,11 @@ pub(crate) fn normalize(
                 .type_references
                 .replace_constraint(handle, TypeConstraintNode::ArithmeticDomain(policy));
         } else {
-            diagnostics
-                .push(Diagnostic::error(INDEXED_POLICY).with_source_span(name.source_span()));
+            diagnostics.push(
+                Diagnostic::error(INDEXED_POLICY)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidArithmeticDomain)
+                    .with_source_span(name.source_span()),
+            );
         }
     }
 
@@ -67,10 +70,15 @@ pub(crate) fn normalize(
                 Diagnostic::error(
                     "a recast re-views a place's bytes and takes no arithmetic domain",
                 )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidArithmeticDomain)
                 .with_source_span(reference),
             );
         } else if !cast.semantic_domain_arguments.is_empty() {
-            diagnostics.push(Diagnostic::error(INDEXED_POLICY).with_source_span(reference));
+            diagnostics.push(
+                Diagnostic::error(INDEXED_POLICY)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidArithmeticDomain)
+                    .with_source_span(reference),
+            );
         } else {
             cast.domain = policy;
             cast.semantic_domain = arena::HandleSpan::empty();

@@ -344,9 +344,15 @@ impl CompletionScan {
                         trees.machines[index].has_structural_type_equations
                     }) =>
             {
-                Err(vec![Diagnostic::error(
-                    "machine with structural equations requires a closed explicit call; noncall selection retains an unsolved equation",
-                )])
+                Err(vec![
+                    Diagnostic::error(
+                        "machine with structural equations requires a closed explicit call; noncall selection retains an unsolved equation",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::UnsolvedStructuralEquationSelection,
+                    )
+                    .with_source_span(trees.tables.bodies.expressions.source_span(resolved)),
+                ])
             }
             _ => Ok(None),
         }

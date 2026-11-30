@@ -7,17 +7,19 @@
 */
 
 use super::domain_lookup_tests::resolve_result;
+use diagnostics::{RefusalKind, ResolutionRefusalKind};
 
 const READING: &str = "data Reading { case Sample(value: u32); case Idle; }\n";
 
-fn refusal(body: &str) -> String {
+fn assert_refusal(body: &str, expected_kind: ResolutionRefusalKind, expected_span: &str) {
     let source = format!("{READING}{body}");
     let errors = resolve_result(&source).expect_err("a reused binding name rejects");
-    errors
+    let diagnostic = errors
         .iter()
-        .map(|error| error.message.clone())
-        .collect::<Vec<_>>()
-        .join("\n")
+        .find(|error| error.refusal_kind == Some(RefusalKind::Resolution(expected_kind)))
+        .unwrap_or_else(|| panic!("expected {expected_kind:?}, got {errors:?}"));
+    let span = diagnostic.source_span.expect("refusal span").span;
+    assert_eq!(&source[span.start..span.end], expected_span);
 }
 
 fn accepts(body: &str) {
@@ -32,10 +34,10 @@ fn a_match_arm_binding_may_not_reuse_a_parameter_name() {
     let positive = "machine pick(limit: u32, r: Reading) -> u32 { \
              match r { Reading::Sample { value } -> value,  Reading::Idle -> limit } }";
     accepts(positive);
-    let message = refusal(&positive.replace("limit", "value"));
-    assert!(
-        message.contains("pattern binding `value` conflicts with an existing name"),
-        "{message}"
+    assert_refusal(
+        &positive.replace("limit", "value"),
+        ResolutionRefusalKind::BindingNameConflict,
+        "value",
     );
 }
 
@@ -44,10 +46,10 @@ fn a_match_arm_binding_may_not_reuse_an_earlier_local_name() {
     let positive = "machine pick(r: Reading) -> u32 { let base: u32 = 1; \
              match r { Reading::Sample { value } -> value,  Reading::Idle -> base } }";
     accepts(positive);
-    let message = refusal(&positive.replace("base", "value"));
-    assert!(
-        message.contains("pattern binding `value` conflicts with an existing name"),
-        "{message}"
+    assert_refusal(
+        &positive.replace("base", "value"),
+        ResolutionRefusalKind::BindingNameConflict,
+        "value",
     );
 }
 
@@ -56,10 +58,10 @@ fn a_transition_arm_binding_may_not_reuse_a_parameter_name() {
     let positive = "machine pick(limit: u32, r: Reading) -> u32 { \
              transition r { Reading::Sample { value } -> value,  Reading::Idle -> limit } }";
     accepts(positive);
-    let message = refusal(&positive.replace("limit", "value"));
-    assert!(
-        message.contains("pattern binding `value` conflicts with an existing name"),
-        "{message}"
+    assert_refusal(
+        &positive.replace("limit", "value"),
+        ResolutionRefusalKind::BindingNameConflict,
+        "value",
     );
 }
 
@@ -70,10 +72,10 @@ fn a_nested_arm_binding_may_not_reuse_its_enclosing_arm_binding() {
              Reading::Sample { value as inner } -> inner,  Reading::Idle -> value }, \
              Reading::Idle -> 0 } }";
     accepts(positive);
-    let message = refusal(&positive.replace("value as inner } -> inner", "value } -> value"));
-    assert!(
-        message.contains("pattern binding `value` conflicts with an existing name"),
-        "{message}"
+    assert_refusal(
+        &positive.replace("value as inner } -> inner", "value } -> value"),
+        ResolutionRefusalKind::BindingNameConflict,
+        "value",
     );
 }
 
@@ -84,10 +86,10 @@ fn a_nested_arm_binding_may_not_reuse_its_enclosing_arm_binding() {
 fn two_parameters_of_one_machine_may_not_share_a_name() {
     let positive = "machine pick(first: u32, second: u32) -> u32 { first }";
     accepts(positive);
-    let message = refusal(&positive.replace("second", "first"));
-    assert!(
-        message.contains("has duplicate parameter `first`"),
-        "{message}"
+    assert_refusal(
+        &positive.replace("second", "first"),
+        ResolutionRefusalKind::DuplicateParameter,
+        "first",
     );
 }
 
@@ -98,10 +100,10 @@ fn a_nested_machine_may_not_repeat_a_parameter_name() {
              transition { _ -> inner(seed, seed) } \
              machine inner(left: u32, right: u32) -> u32 { left } }";
     accepts(positive);
-    let message = refusal(&positive.replace("right: u32", "left: u32"));
-    assert!(
-        message.contains("has duplicate parameter `left`"),
-        "{message}"
+    assert_refusal(
+        &positive.replace("right: u32", "left: u32"),
+        ResolutionRefusalKind::DuplicateParameter,
+        "left",
     );
 }
 
@@ -123,11 +125,17 @@ fn visible_value_binders_reject_local_shadowing() {
         "machine pick(sample: u32) -> u32 { match sample { current -> match sample { current -> current } } }",
     ] {
         let errors = resolve_result(source).expect_err(source);
-        assert!(
-            errors.iter().any(|error| error.message.contains("current")
-                && error.message.contains("conflicts with an existing name")),
-            "{source}: {errors:?}"
-        );
+        let diagnostic = errors
+            .iter()
+            .find(|error| {
+                error.refusal_kind
+                    == Some(RefusalKind::Resolution(
+                        ResolutionRefusalKind::BindingNameConflict,
+                    ))
+            })
+            .unwrap_or_else(|| panic!("{source}: expected BindingNameConflict, got {errors:?}"));
+        let span = diagnostic.source_span.expect("binding span").span;
+        assert_eq!(&source[span.start..span.end], "current");
     }
 }
 

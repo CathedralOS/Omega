@@ -1088,12 +1088,18 @@ fn normalize_one(
                     return Err(Diagnostic::error(format!(
                         "closed conformance `{subject_name} satisfies {trait_name}` member `{}` is ambiguous across inherited traits; use `DeclaringTrait::{}`",
                         authored.requirement_name, authored.requirement_name
-                    )));
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidConformanceMember,
+                    )
+                    .with_source_span(authored.requirement_name.source_span()));
                 }
                 return Err(Diagnostic::error(format!(
                     "closed conformance `{subject_name} satisfies {trait_name}` member `{}` does not identify one exact inherited overload; qualify the declaring trait and match the complete parameter/result-domain signature",
                     authored.requirement_name
-                )));
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConformanceMember)
+                .with_source_span(authored.requirement_name.source_span()));
             }
         };
 
@@ -1107,7 +1113,9 @@ fn normalize_one(
             return Err(Diagnostic::error(format!(
                 "closed conformance `{subject_name} satisfies {trait_name}` fills `{}::{}` more than once",
                 requirement.declaring_trait_name, requirement.requirement_name
-            )));
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConformanceMember)
+            .with_source_span(authored.requirement_name.source_span()));
         }
 
         let mut row = authored.clone();

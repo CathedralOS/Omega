@@ -126,6 +126,9 @@ pub(crate) fn normalize_trait_machine_requirement_arguments(
                         "trait machine requirement argument for `{}` must identify a callable declaration",
                         parameter.name
                     ))
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::NonCallableRequirementArgument,
+                    )
                     .with_source_span(conformance.trait_name.source_span()));
                 }
                 continue;

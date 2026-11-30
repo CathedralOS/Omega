@@ -7,6 +7,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub enum RefusalKind {
     Parse(ParseRefusalKind),
+    Resolution(ResolutionRefusalKind),
     Typing(TypingRefusalKind),
 }
 
@@ -15,6 +16,7 @@ impl RefusalKind {
     pub const fn identity(self) -> &'static str {
         match self {
             Self::Parse(kind) => kind.identity(),
+            Self::Resolution(kind) => kind.identity(),
             Self::Typing(kind) => kind.identity(),
         }
     }
@@ -23,6 +25,12 @@ impl RefusalKind {
 impl From<ParseRefusalKind> for RefusalKind {
     fn from(kind: ParseRefusalKind) -> Self {
         Self::Parse(kind)
+    }
+}
+
+impl From<ResolutionRefusalKind> for RefusalKind {
+    fn from(kind: ResolutionRefusalKind) -> Self {
+        Self::Resolution(kind)
     }
 }
 
@@ -83,6 +91,116 @@ impl ParseRefusalKind {
             Self::InvalidClause => "parse:invalid_clause",
             Self::InvalidAssembly => "parse:invalid_assembly",
             Self::InvalidSyntax => "parse:invalid_syntax",
+        }
+    }
+}
+
+/// Structured name and symbol resolution refusals produced in Stage 02
+/// (`syntax-trees-to-symbol-resolved-trees`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum ResolutionRefusalKind {
+    /// A machine state declared two parameters with the same name.
+    DuplicateParameter,
+    /// A pattern binding conflicted with an existing visible parameter, local, or enclosing binding.
+    BindingNameConflict,
+    /// A package opening type binder conflicted with a type name already in scope.
+    PackageOpeningNameConflict,
+    /// Two members (case, nested data, or attached domain) shared one name in a data namespace.
+    DuplicateMemberDeclaration,
+    /// A type, trait, alias, or type binder reused the spelling of a builtin type.
+    BuiltinTypeNameShadowing,
+    /// A file import or directory namespace registration failed validation.
+    InvalidImport,
+    /// A public interface signature named a private declaration from the same package.
+    PrivateDeclarationInPublicInterface,
+    /// A membership target (`in Name`) matched both a domain and a case, or multiple cases.
+    AmbiguousMembership,
+    /// A static call qualifier (`Owner::member`) matched multiple eligible owners.
+    AmbiguousStaticCallOwner,
+    /// An assembly block used an instruction mnemonic not in the known-contract catalog.
+    UnknownAssemblyMnemonic,
+    /// An assembly instruction is deriver-only, unmodeled, disallowed in inline asm, or uses an unsupported register view.
+    UnsupportedAssemblyInstruction,
+    /// An assembly operand used bracketed `[...]` raw memory addressing instead of a typed Omega place.
+    UnsupportedAssemblyAddressing,
+    /// An assembly instruction had missing, extra, or invalid operands or incompatible target applicability.
+    InvalidAssemblyOperand,
+    /// An assembly `clobbers` clause did not exactly match the realized instruction clobbers.
+    InvalidAssemblyClobber,
+    /// An assembly block violated control-flow, label, adjacent transition, or fallthrough `ensures` rules.
+    InvalidAssemblyControlFlow,
+    /// A package opening marker (`some T`) occupied a non-`some` slot or exceeded declared slots.
+    InvalidPackageOpening,
+    /// A package type annotation supplied the wrong number of public arguments.
+    PackageArgumentCountMismatch,
+    /// A nested data path supplied the wrong number of type or lifetime arguments on a path member.
+    NestedDataArgumentMismatch,
+    /// A domain alias or field domain qualification did not name its carrier type binder.
+    InvalidDomainCarrier,
+    /// A user operator binding over primitive operands attempted to join a core-only primitive operator family.
+    PrimitiveOperatorFamilyReserved,
+    /// A direct operator token binding had no operand carrying its semantic or domain home.
+    MissingOperatorDomainHome,
+    /// A core `Content` projection did not name an owned domain or duplicated an exact qualification's projection.
+    InvalidContentProjection,
+    /// A compiler arithmetic domain policy was indexed or applied to a recast.
+    InvalidArithmeticDomain,
+    /// A trait `machine` requirement argument did not identify a callable declaration.
+    NonCallableRequirementArgument,
+    /// A machine with structural type equations was referenced outside a closed explicit call.
+    UnsolvedStructuralEquationSelection,
+    /// A structural `requires` equation conflicted with an explicit argument, kind, or value bound.
+    StructuralEquationConflict,
+    /// An anonymous const expression with an exact fractional intermediate attempted implicit integer landing.
+    FractionalConstLanding,
+    /// A closed conformance member was ambiguous across inherited traits, duplicated, or failed to match an overload.
+    InvalidConformanceMember,
+    /// A root-slot binding was malformed or appeared inside a block value.
+    InvalidRootBinding,
+    /// A computed measure lacked its single subject parameter or result type.
+    InvalidComputedMeasure,
+}
+
+impl ResolutionRefusalKind {
+    /// Stable machine-readable identifier for this resolution refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::DuplicateParameter => "resolution:duplicate_parameter",
+            Self::BindingNameConflict => "resolution:binding_name_conflict",
+            Self::PackageOpeningNameConflict => "resolution:package_opening_name_conflict",
+            Self::DuplicateMemberDeclaration => "resolution:duplicate_member_declaration",
+            Self::BuiltinTypeNameShadowing => "resolution:builtin_type_name_shadowing",
+            Self::InvalidImport => "resolution:invalid_import",
+            Self::PrivateDeclarationInPublicInterface => {
+                "resolution:private_declaration_in_public_interface"
+            }
+            Self::AmbiguousMembership => "resolution:ambiguous_membership",
+            Self::AmbiguousStaticCallOwner => "resolution:ambiguous_static_call_owner",
+            Self::UnknownAssemblyMnemonic => "resolution:unknown_assembly_mnemonic",
+            Self::UnsupportedAssemblyInstruction => "resolution:unsupported_assembly_instruction",
+            Self::UnsupportedAssemblyAddressing => "resolution:unsupported_assembly_addressing",
+            Self::InvalidAssemblyOperand => "resolution:invalid_assembly_operand",
+            Self::InvalidAssemblyClobber => "resolution:invalid_assembly_clobber",
+            Self::InvalidAssemblyControlFlow => "resolution:invalid_assembly_control_flow",
+            Self::InvalidPackageOpening => "resolution:invalid_package_opening",
+            Self::PackageArgumentCountMismatch => "resolution:package_argument_count_mismatch",
+            Self::NestedDataArgumentMismatch => "resolution:nested_data_argument_mismatch",
+            Self::InvalidDomainCarrier => "resolution:invalid_domain_carrier",
+            Self::PrimitiveOperatorFamilyReserved => {
+                "resolution:primitive_operator_family_reserved"
+            }
+            Self::MissingOperatorDomainHome => "resolution:missing_operator_domain_home",
+            Self::InvalidContentProjection => "resolution:invalid_content_projection",
+            Self::InvalidArithmeticDomain => "resolution:invalid_arithmetic_domain",
+            Self::NonCallableRequirementArgument => "resolution:non_callable_requirement_argument",
+            Self::UnsolvedStructuralEquationSelection => {
+                "resolution:unsolved_structural_equation_selection"
+            }
+            Self::StructuralEquationConflict => "resolution:structural_equation_conflict",
+            Self::FractionalConstLanding => "resolution:fractional_const_landing",
+            Self::InvalidConformanceMember => "resolution:invalid_conformance_member",
+            Self::InvalidRootBinding => "resolution:invalid_root_binding",
+            Self::InvalidComputedMeasure => "resolution:invalid_computed_measure",
         }
     }
 }
@@ -176,6 +294,29 @@ mod tests {
         assert_eq!(
             structured.refusal_kind.unwrap().identity(),
             "parse:unexpected_token"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn resolution_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("ambiguous membership `Player::Valid`");
+        let structured = Diagnostic::error("ambiguous membership `Player::Valid`")
+            .with_refusal_kind(ResolutionRefusalKind::AmbiguousMembership);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Resolution(
+                ResolutionRefusalKind::AmbiguousMembership
+            ))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "resolution:ambiguous_membership"
         );
 
         let mut plain_text = String::new();

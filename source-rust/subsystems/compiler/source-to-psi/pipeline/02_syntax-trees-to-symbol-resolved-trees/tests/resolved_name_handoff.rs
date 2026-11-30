@@ -381,15 +381,23 @@ fn machine_identity_arguments_require_callable_declarations() {
         assert!(symbol.is_valid(), "{argument}");
     }
     for argument in ["[u8; 4]", "@u8", "()", "Wrapper<u32> ", "4u32", "true"] {
-        let Err(errors) = resolve(super::source_request(&source(argument))) else {
+        let text = source(argument);
+        let Err(errors) = resolve(super::source_request(&text)) else {
             panic!("resolved a non-callable declaration identity: {argument}");
         };
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains("callable declaration")),
-            "{argument}: {errors:?}"
-        );
+        let diagnostic = errors
+            .iter()
+            .find(|error| {
+                error.refusal_kind
+                    == Some(diagnostics::RefusalKind::Resolution(
+                        diagnostics::ResolutionRefusalKind::NonCallableRequirementArgument,
+                    ))
+            })
+            .unwrap_or_else(|| {
+                panic!("{argument}: expected NonCallableRequirementArgument, got {errors:?}")
+            });
+        let span = diagnostic.source_span.expect("conformance trait span").span;
+        assert_eq!(&text[span.start..span.end], "Holds");
     }
 }
 

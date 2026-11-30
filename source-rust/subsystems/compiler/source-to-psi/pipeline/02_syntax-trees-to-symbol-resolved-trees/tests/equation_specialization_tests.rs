@@ -22,12 +22,20 @@ fn closed_data_equations_recover_an_omitted_static_argument() {
     }
     let conflicting = source.replace("Box<Mode<4> >", "Box<Mode<4>, 5>");
     let errors = resolve(source_request(&conflicting)).expect_err("conflicting value accepted");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("binds `Count` to 4 but its explicit argument is 5")),
-        "{errors:?}"
-    );
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected StructuralEquationConflict, got {errors:?}"));
+    let span = diagnostic
+        .source_span
+        .expect("conflicting equation span")
+        .span;
+    assert_eq!(&conflicting[span.start..span.end], "==");
 }
 
 #[test]
@@ -38,12 +46,20 @@ fn nested_const_landing_errors_reach_the_stage_result() {
         data Container { item: Box<Mode<((7 / 2) * 2)> >; }
     ";
     let errors = resolve(source_request(source)).expect_err("implicit fractional landing accepted");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("fractional intermediate")),
-        "{errors:?}"
-    );
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::FractionalConstLanding,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected FractionalConstLanding, got {errors:?}"));
+    let span = diagnostic
+        .source_span
+        .expect("fractional division span")
+        .span;
+    assert_eq!(&source[span.start..span.end], "/");
 }
 
 #[test]

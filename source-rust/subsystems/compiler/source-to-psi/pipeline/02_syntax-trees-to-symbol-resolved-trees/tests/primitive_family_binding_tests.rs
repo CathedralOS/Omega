@@ -7,10 +7,9 @@
 
 use crate::resolution::frontend_fixture::Lexer;
 use crate::resolution::{ResolutionRequest, resolve};
+use diagnostics::{Diagnostic, RefusalKind, ResolutionRefusalKind};
 
-const PRIMITIVE_FAMILY: &str = "joins a primitive operator family";
-
-fn diagnostics(source_text: &str) -> Vec<String> {
+fn diagnostics(source_text: &str) -> Vec<Diagnostic> {
     let tokens = Lexer::new(source_text).tokenize().unwrap();
     let mut sources = crate::source_inputs::SourceMap::default();
     let source_id = sources
@@ -26,17 +25,18 @@ fn diagnostics(source_text: &str) -> Vec<String> {
         retained_base: None,
     }) {
         Ok(_) => Vec::new(),
-        Err(diagnostics) => diagnostics
-            .iter()
-            .map(|diagnostic| diagnostic.message.clone())
-            .collect(),
+        Err(diagnostics) => diagnostics,
     }
 }
 
 fn rejects_as_primitive_family(source_text: &str) -> bool {
-    diagnostics(source_text)
-        .iter()
-        .any(|message| message.contains(PRIMITIVE_FAMILY))
+    diagnostics(source_text).iter().any(|diagnostic| {
+        diagnostic.refusal_kind
+            == Some(RefusalKind::Resolution(
+                ResolutionRefusalKind::PrimitiveOperatorFamilyReserved,
+            ))
+            && diagnostic.source_span.is_some()
+    })
 }
 
 #[test]
@@ -68,21 +68,23 @@ fn a_compiler_policy_qualifier_is_not_a_declared_home() {
 #[test]
 fn a_packages_own_wrapping_domain_is_a_declared_home() {
     let binding = "machine + add(x: u8 in Wrapping, y: u8) -> u8 in Wrapping { x }";
-    assert_eq!(
-        diagnostics(&format!("domain u8::Wrapping;\n{binding}")),
-        Vec::<String>::new()
-    );
+    assert!(diagnostics(&format!("domain u8::Wrapping;\n{binding}")).is_empty());
     assert!(rejects_as_primitive_family(binding));
 
     // A recast takes a declared domain but never core's policy.
     let recast = "machine view(value: @u64) -> @u8 { value as @u8 in Wrapping }";
-    assert!(
-        diagnostics(recast)
-            .iter()
-            .any(|message| message.contains("takes no arithmetic domain")),
-        "{:?}",
-        diagnostics(recast)
-    );
+    let errors = diagnostics(recast);
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(RefusalKind::Resolution(
+                    ResolutionRefusalKind::InvalidArithmeticDomain,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected InvalidArithmeticDomain, got {errors:?}"));
+    let span = diagnostic.source_span.expect("arithmetic domain span").span;
+    assert_eq!(&recast[span.start..span.end], "Wrapping");
 }
 
 #[test]
@@ -91,10 +93,10 @@ fn a_declared_data_or_domain_operand_is_a_home_whatever_the_path() {
         "data Meter { value: u32; }\nboundary machine + Float::add(left: Meter, right: Meter) -> Meter;",
         "domain u32::Mine;\nboundary machine - Comparison::subtract(left: u32 in Mine, right: u32 in Mine) -> u32;",
     ] {
-        assert_eq!(
-            diagnostics(source_text),
-            Vec::<String>::new(),
-            "{source_text}"
+        assert!(
+            diagnostics(source_text).is_empty(),
+            "{source_text}: {:?}",
+            diagnostics(source_text)
         );
     }
 }
@@ -300,10 +302,11 @@ fn inactive_retained_token_bindings_do_not_rejoin_a_product_frontier() {
                 panic!("expected one missing-home diagnostic: {errors:?}");
             };
             assert_eq!(error.source_span.map(|span| span.source_id), Some(source));
-            assert!(
-                error
-                    .message
-                    .contains("no operand carries its home domain `Quantity`"),
+            assert_eq!(
+                error.refusal_kind,
+                Some(RefusalKind::Resolution(
+                    ResolutionRefusalKind::MissingOperatorDomainHome
+                )),
                 "{error:?}"
             );
         }
@@ -319,9 +322,13 @@ fn an_unimported_same_leaf_domain_does_not_supply_an_operand_home() {
         ("requester/main.omg", "boundary machine - Comparison::subtract(left: u32 in Mine, right: u32 in Mine) -> u32;", DependencyScope::Product, SourceOrigin::User),
     ]).unwrap_err();
     assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains(PRIMITIVE_FAMILY)),
+        errors.iter().any(|error| {
+            error.refusal_kind
+                == Some(RefusalKind::Resolution(
+                    ResolutionRefusalKind::PrimitiveOperatorFamilyReserved,
+                ))
+                && error.source_span.is_some()
+        }),
         "{errors:?}"
     );
 }
@@ -380,9 +387,13 @@ fn only_the_declaring_domain_owns_a_core_content_projection() {
     let twice = format!("{declaration}\n{second}");
     let errors = selected(&twice).expect_err("one exact domain may publish only one projection");
     assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("only one core Content projection")),
+        errors.iter().any(|error| {
+            error.refusal_kind
+                == Some(RefusalKind::Resolution(
+                    ResolutionRefusalKind::InvalidContentProjection,
+                ))
+                && error.source_span.is_some()
+        }),
         "{errors:?}"
     );
     let separate = format!(
@@ -403,9 +414,13 @@ fn only_the_declaring_domain_owns_a_core_content_projection() {
     let unowned = declaration.replace("machine Owned::measure", "machine measure");
     let errors = selected(&unowned).expect_err("a free machine has no domain owner");
     assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("a core Content projection must name a domain owned by the package")),
+        errors.iter().any(|error| {
+            error.refusal_kind
+                == Some(RefusalKind::Resolution(
+                    ResolutionRefusalKind::InvalidContentProjection,
+                ))
+                && error.source_span.is_some()
+        }),
         "{errors:?}"
     );
 
@@ -516,9 +531,13 @@ fn a_file_import_can_name_a_domain_but_only_its_package_can_publish_the_projecti
     let errors = check("consumer/projection.omg")
         .expect_err("moving the same projection to another package must refuse");
     assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("a core Content projection must name a domain owned by the package")),
+        errors.iter().any(|error| {
+            error.refusal_kind
+                == Some(RefusalKind::Resolution(
+                    ResolutionRefusalKind::InvalidContentProjection,
+                ))
+                && error.source_span.is_some()
+        }),
         "{errors:?}"
     );
 }

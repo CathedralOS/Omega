@@ -12,7 +12,7 @@ mod text;
 
 pub use message::{bracketed_display_names, comma_join_display, error_in_context, join_messages};
 pub use provision::{CoverageForm, ExceededProvision};
-pub use refusal_kind::{ParseRefusalKind, RefusalKind, TypingRefusalKind};
+pub use refusal_kind::{ParseRefusalKind, RefusalKind, ResolutionRefusalKind, TypingRefusalKind};
 pub use text::{WriteDiagnosticList, write_bounded_diagnostics, write_diagnostics, write_one_diagnostic};
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]

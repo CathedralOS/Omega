@@ -30,6 +30,7 @@ pub(crate) fn validate(syntax: &SyntaxTrees) -> Result<(), Vec<Diagnostic>> {
                      declaration that introduces a type or namespace name may not redefine a \
                      builtin type name; choose another name"
                 ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::BuiltinTypeNameShadowing)
                 .with_source_span(name.source_span()),
             );
         }
