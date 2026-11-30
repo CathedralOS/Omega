@@ -168,31 +168,253 @@ pub(crate) fn plan_then_apply_with_reusable<Plan: Send, Error>(
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
-    let count = module.machines.len();
-    let (advance, carried): (Vec<Option<Plan>>, Option<ReusableModuleAnalyses>) =
-        if parallel && count >= 2 {
-            use rayon::prelude::*;
-            let module = &*module;
-            let walks = ModuleWalks::from_reusable(module, nominal_calls, carried, dirty);
-            let advance = module
-                .machines
-                .par_iter()
-                .with_max_len(1)
-                .map(|machine| Some(plan(&walks, machine)))
-                .collect();
-            (advance, walks.into_reusable())
-        } else {
-            ((0..count).map(|_| None).collect(), None)
-        };
-    plan_then_apply_from_advance(
+    plan_then_apply_with_reusable_and_types(
         module,
         nominal_calls,
-        advance,
+        parallel,
         carried,
+        dirty,
         plan,
         reads,
         |machine, _, planned| apply(machine, planned),
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_then_apply_with_reusable_and_types<Plan: Send, Error>(
+    module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    parallel: bool,
+    mut carried: Option<ReusableModuleAnalyses>,
+    dirty: &[usize],
+    plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
+    reads: impl Fn(&Plan) -> Option<&[MachineId]>,
+    apply: impl FnMut(
+        &mut TerminalMachine,
+        &[terminal_psi::StructuralTypeDeclaration],
+        Plan,
+    ) -> Result<bool, Error>,
+) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
+    let count = module.machines.len();
+    if parallel && count >= 2 && worker_budget::current_workers() > 1 {
+        return plan_then_apply_static_waves(
+            module,
+            nominal_calls,
+            carried.take(),
+            dirty,
+            plan,
+            reads,
+            apply,
+        );
+    }
+    let advance: Vec<Option<Plan>> = (0..count).map(|_| None).collect();
+    plan_then_apply_from_advance(module, nominal_calls, advance, carried, plan, reads, apply)
+}
+
+/// Plan and apply machines in static callee-first topological waves so each
+/// acyclic machine is planned once (after its direct callees are already
+/// applied) rather than pre-planned and re-planned. Any machine whose actual
+/// read set mentions an unapplied machine (e.g. indirect/cleanup callees or
+/// call cycles) or returns `None` is deferred and finished after the static
+/// waves with exact staleness checks.
+fn plan_then_apply_static_waves<Plan: Send, Error>(
+    module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    mut carried: Option<ReusableModuleAnalyses>,
+    initial_dirty: &[usize],
+    plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
+    reads: impl Fn(&Plan) -> Option<&[MachineId]>,
+    mut apply: impl FnMut(
+        &mut TerminalMachine,
+        &[terminal_psi::StructuralTypeDeclaration],
+        Plan,
+    ) -> Result<bool, Error>,
+) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
+    let count = module.machines.len();
+    let max_id = module
+        .machines
+        .iter()
+        .map(|machine| machine.id.get() as usize)
+        .max()
+        .unwrap_or(0);
+    let mut slot_by_id = vec![None; max_id + 1];
+    for (slot, machine) in module.machines.iter().enumerate() {
+        slot_by_id[machine.id.get() as usize] = Some(slot);
+    }
+    let mut callers: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut remaining_callees = vec![0usize; count];
+    for (slot, machine) in module.machines.iter().enumerate() {
+        let mut deps: Vec<usize> = machine
+            .module_invocations()
+            .filter_map(|call| {
+                slot_by_id
+                    .get(call.inputs.callee.get() as usize)
+                    .copied()
+                    .flatten()
+            })
+            .filter(|&callee_slot| callee_slot != slot)
+            .collect();
+        deps.sort_unstable();
+        deps.dedup();
+        remaining_callees[slot] = deps.len();
+        for callee_slot in deps {
+            callers[callee_slot].push(slot);
+        }
+    }
+    let mut frontier: Vec<usize> = (0..count)
+        .filter(|&slot| remaining_callees[slot] == 0)
+        .collect();
+    let mut scheduled = vec![false; count];
+    let mut waves: Vec<Vec<usize>> = Vec::new();
+    while !frontier.is_empty() {
+        let mut next = Vec::new();
+        for &slot in &frontier {
+            scheduled[slot] = true;
+            for &caller_slot in &callers[slot] {
+                remaining_callees[caller_slot] -= 1;
+                if remaining_callees[caller_slot] == 0 {
+                    next.push(caller_slot);
+                }
+            }
+        }
+        waves.push(frontier);
+        frontier = next;
+    }
+
+    let mut unapplied = arena::IdSet::new();
+    for machine in &module.machines {
+        unapplied.insert(machine.id);
+    }
+    let mut mutated = arena::IdSet::new();
+    let mut any_mutated = false;
+    let mut dirty_slots: Vec<usize> = initial_dirty.to_vec();
+    let mut deferred: Vec<(usize, Option<Plan>)> = Vec::new();
+
+    for wave in waves {
+        let (planned_wave, next_carried): (Vec<(usize, Plan)>, Option<ReusableModuleAnalyses>) = {
+            let module = &*module;
+            let walks =
+                ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty_slots);
+            let planned = if wave.len() >= 2 {
+                use rayon::prelude::*;
+                wave.into_par_iter()
+                    .with_max_len(1)
+                    .map(|index| (index, plan(&walks, &module.machines[index])))
+                    .collect()
+            } else {
+                wave.into_iter()
+                    .map(|index| (index, plan(&walks, &module.machines[index])))
+                    .collect()
+            };
+            (planned, walks.into_reusable())
+        };
+        carried = next_carried;
+        dirty_slots.clear();
+        for (index, planned) in planned_wave {
+            let id = module.machines[index].id;
+            let ready = reads(&planned).is_some_and(|deps| {
+                deps.iter()
+                    .all(|dep| *dep == id || !unapplied.contains(*dep))
+            });
+            if ready {
+                if apply(
+                    &mut module.machines[index],
+                    &module.types.structural_types,
+                    planned,
+                )? {
+                    mutated.insert(id);
+                    any_mutated = true;
+                    dirty_slots.push(index);
+                }
+                unapplied.remove(id);
+            } else {
+                deferred.push((index, Some(planned)));
+            }
+        }
+    }
+
+    for (slot, &was_scheduled) in scheduled.iter().enumerate() {
+        if !was_scheduled {
+            deferred.push((slot, None));
+        }
+    }
+
+    while !deferred.is_empty() {
+        let mut ready_batch = Vec::new();
+        let mut still_deferred = Vec::new();
+        for (index, planned) in deferred {
+            let id = module.machines[index].id;
+            let ready = planned.as_ref().and_then(&reads).is_some_and(|deps| {
+                deps.iter()
+                    .all(|dep| *dep == id || !unapplied.contains(*dep))
+            });
+            if ready {
+                ready_batch.push((index, planned));
+            } else {
+                still_deferred.push((index, planned));
+            }
+        }
+        if ready_batch.is_empty() {
+            ready_batch.push(still_deferred.remove(0));
+        }
+        deferred = still_deferred;
+
+        let need_plan: Vec<(usize, usize)> = ready_batch
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, &(index, ref planned))| {
+                let stale = planned.is_none()
+                    || (any_mutated
+                        && planned
+                            .as_ref()
+                            .and_then(&reads)
+                            .is_none_or(|deps| deps.iter().any(|dep| mutated.contains(*dep))));
+                stale.then_some((pos, index))
+            })
+            .collect();
+        if !need_plan.is_empty() {
+            let (refreshed, next_carried): (Vec<(usize, Plan)>, Option<ReusableModuleAnalyses>) = {
+                let module = &*module;
+                let walks =
+                    ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty_slots);
+                let refreshed = if need_plan.len() >= 2 {
+                    use rayon::prelude::*;
+                    need_plan
+                        .into_par_iter()
+                        .with_max_len(1)
+                        .map(|(pos, index)| (pos, plan(&walks, &module.machines[index])))
+                        .collect()
+                } else {
+                    need_plan
+                        .into_iter()
+                        .map(|(pos, index)| (pos, plan(&walks, &module.machines[index])))
+                        .collect()
+                };
+                (refreshed, walks.into_reusable())
+            };
+            carried = next_carried;
+            dirty_slots.clear();
+            for (pos, planned) in refreshed {
+                ready_batch[pos].1 = Some(planned);
+            }
+        }
+        for (index, planned) in ready_batch {
+            let id = module.machines[index].id;
+            let planned = planned.expect("ready batch entry was planned");
+            if apply(
+                &mut module.machines[index],
+                &module.types.structural_types,
+                planned,
+            )? {
+                mutated.insert(id);
+                any_mutated = true;
+                dirty_slots.push(index);
+            }
+            unapplied.remove(id);
+        }
+    }
+
+    Ok((carried, dirty_slots))
 }
 
 pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(

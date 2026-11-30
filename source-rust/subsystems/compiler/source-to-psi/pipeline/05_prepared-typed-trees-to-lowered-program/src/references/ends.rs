@@ -94,52 +94,13 @@ pub(crate) fn install(
     Vec<usize>,
 )> {
     let mut unsupported: Vec<terminal_check_tables::Refusal> = Vec::new();
-    let (candidates, advance, carried) = {
+    let (candidates, carried) = {
         let module = &*module;
         let walks = ModuleWalks::from_reusable(module, nominal_calls, carried, dirty);
         let candidates = walks
             .reference_end_candidates()
             .map_err(|error| candidates_refusal(error, sources))?;
-        let active_count = module
-            .machines
-            .iter()
-            .filter(|machine| {
-                candidates
-                    .get(machine.id)
-                    .is_some_and(|rows| !rows.is_empty())
-            })
-            .count();
-        let advance: Vec<Option<Checked<Option<terminal_semantics::plain_affine::Plan>>>> =
-            if parallel && active_count >= 2 {
-                use rayon::prelude::*;
-                module
-                    .machines
-                    .par_iter()
-                    .with_max_len(1)
-                    .map(|machine| {
-                        Some(plan_machine_reference_ends(
-                            &walks,
-                            machine,
-                            &candidates,
-                            sources,
-                        ))
-                    })
-                    .collect()
-            } else {
-                module
-                    .machines
-                    .iter()
-                    .map(|machine| {
-                        Some(plan_machine_reference_ends(
-                            &walks,
-                            machine,
-                            &candidates,
-                            sources,
-                        ))
-                    })
-                    .collect()
-            };
-        (candidates, advance, walks.into_reusable())
+        (candidates, walks.into_reusable())
     };
     let sources_ref = &*sources;
     let mut pending_sources: Vec<(MachineId, Vec<terminal_check_tables::program::SourceOrigin>)> =
@@ -147,11 +108,12 @@ pub(crate) fn install(
     // Note: re-planning reads `sources_ref` only when a machine's `plan` errors.
     // The inserted `ReleaseReference` ops are unpositioned, and `sources_ref` is
     // unchanged for existing operations, so `sources_ref` stays exact during `plan`.
-    let (carried, dirty) = crate::lower::machine_order::plan_then_apply_from_advance(
+    let (carried, dirty) = crate::lower::machine_order::plan_then_apply_with_reusable_and_types(
         module,
         nominal_calls,
-        advance,
+        parallel,
         carried,
+        &[],
         |walks, machine| plan_machine_reference_ends(walks, machine, &candidates, sources_ref),
         |planned| match planned {
             Ok(Some(plan)) => Some(plan.graphed_machines.as_slice()),
