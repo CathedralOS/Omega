@@ -177,6 +177,7 @@ members = [
     "source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence/direct-boundaries",
     "source-rust/subsystems/compiler/psi-to-native/verification/published-objects",
     "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication",
+    "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/issuer",
     "source-rust/subsystems/compiler/psi-to-native/verification/target-providers",
     "source-rust/subsystems/compiler/source-to-psi",
     "source-rust/subsystems/compiler/source-to-psi/pipeline/00_source-files-to-tokens",

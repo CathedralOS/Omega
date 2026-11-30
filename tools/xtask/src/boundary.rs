@@ -35,6 +35,11 @@ const PROGRAM_ENTRY_CONTRACTS_ISSUER: &str =
     "source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/issuer";
 const TARGET_BOUND_PROGRAM: &str =
     "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program";
+const VERIFIED_OPTIMIZATION_INPUT: &str = "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input";
+const PUBLISHED_RUNTIME_INPUT: &str =
+    "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication";
+const PUBLISHED_RUNTIME_INPUT_ISSUER: &str =
+    "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/issuer";
 // Stage 09 binds each framed body after the driver measures every retained handler.
 const INSTALLATION_BINDING: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine/entry-planning";
 
@@ -213,6 +218,46 @@ pub fn forbidden_rules() -> Vec<Rule> {
             vec![""],
             vec![],
             "only target-bound-program may issue sealed hosted receiver and physical entry bindings",
+        )
+    });
+    rules.push(Rule {
+        forbidden_packages: vec![PUBLISHED_RUNTIME_INPUT_ISSUER],
+        allowed: vec![
+            Allowance {
+                owner: VERIFIED_OPTIMIZATION_INPUT,
+                dependency: PUBLISHED_RUNTIME_INPUT_ISSUER,
+            },
+            Allowance {
+                owner: PUBLISHED_RUNTIME_INPUT,
+                dependency: PUBLISHED_RUNTIME_INPUT_ISSUER,
+            },
+        ],
+        ..rule(
+            vec![""],
+            vec![],
+            "only verified-optimization-input may issue AdmittedRuntimeInput projections",
+        )
+    });
+    rules.push(Rule {
+        forbidden_packages: vec![VERIFIED_OPTIMIZATION_INPUT],
+        allowed: vec![
+            Allowance {
+                owner: NATIVE_STAGES[2],
+                dependency: VERIFIED_OPTIMIZATION_INPUT,
+            },
+            Allowance {
+                owner: NATIVE_STAGES[3],
+                dependency: VERIFIED_OPTIMIZATION_INPUT,
+            },
+            Allowance {
+                owner: native_stages::OBJECT_REPLAY,
+                dependency: VERIFIED_OPTIMIZATION_INPUT,
+            },
+        ],
+        ..rule(
+            vec![""],
+            vec![],
+            "verified-optimization-input is the stage 02 to stage 04 handoff; read proposals from target-bound-proposal and runtime inputs from published-runtime-input",
         )
     });
     rules.push(Rule {
@@ -1273,9 +1318,12 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 linear_pipeline::NATIVE_STAGES[1],
                 TARGET_BOUND_PROGRAM,
                 "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/proposal",
+                PUBLISHED_RUNTIME_INPUT,
+                native_stages::NATIVE_ARTIFACT,
+                native_stages::PRODUCT_PUBLICATION,
             ],
-            "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input",
-            "stage 01 and target-bound representations must not reach stage 02's verified-optimization-input; keep realization proposals in target-bound-program/proposal",
+            VERIFIED_OPTIMIZATION_INPUT,
+            "stage 01, target-bound representations, runtime publication, and image/product publication must not reach stage 02's verified-optimization-input",
         )?);
         violations.extend(transitive_forbidden_violations(
             &metadata,
@@ -2494,6 +2542,71 @@ mod tests {
                 violations.is_empty(),
                 permitted,
                 "{owner} -> {PROGRAM_ENTRY_CONTRACTS_ISSUER}: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_verified_optimization_input_may_issue_runtime_input() {
+        let rules = forbidden_rules();
+        for (owner, permitted) in [
+            (VERIFIED_OPTIMIZATION_INPUT, true),
+            (PUBLISHED_RUNTIME_INPUT, true),
+            (native_stages::NATIVE_ARTIFACT, false),
+            (native_stages::DRIVER, false),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg(
+                    "reader",
+                    owner,
+                    &[(
+                        "published-runtime-input-issuer",
+                        PUBLISHED_RUNTIME_INPUT_ISSUER,
+                        None,
+                    )],
+                )],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {PUBLISHED_RUNTIME_INPUT_ISSUER}: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn verified_optimization_input_stays_a_stage_02_to_04_handoff() {
+        let rules = forbidden_rules();
+        for (owner, permitted) in [
+            (linear_pipeline::NATIVE_STAGES[2], true),
+            (linear_pipeline::NATIVE_STAGES[3], true),
+            (native_stages::OBJECT_REPLAY, true),
+            (linear_pipeline::NATIVE_STAGES[1], false),
+            (PUBLISHED_RUNTIME_INPUT, false),
+            (native_stages::IMAGE_EMISSION, false),
+            (native_stages::NATIVE_ARTIFACT, false),
+            (native_stages::PRODUCT_PUBLICATION, false),
+            (native_stages::DRIVER, false),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg(
+                    "reader",
+                    owner,
+                    &[(
+                        "verified-optimization-input",
+                        VERIFIED_OPTIMIZATION_INPUT,
+                        None,
+                    )],
+                )],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {VERIFIED_OPTIMIZATION_INPUT}: {violations:?}"
             );
         }
     }

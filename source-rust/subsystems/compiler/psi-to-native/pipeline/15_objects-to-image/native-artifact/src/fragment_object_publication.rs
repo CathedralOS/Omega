@@ -14,7 +14,7 @@ use target_bound_program::entry_settlement::ValidatedNativeProgramEntrySettlemen
 
 pub struct FragmentObjectPublicationRequest<'request> {
     pub runtime: Option<
-        verified_optimization_input::runtime_provisions::NativeRuntimePlan<
+        published_runtime_input::runtime_provisions::NativeRuntimePlan<
             published_object::ForeignAdapterObject,
         >,
     >,
@@ -56,7 +56,7 @@ impl FragmentObjectProjection {
 pub struct PublishedFragmentObject {
     pub(crate) object: image_emission::ObjectArtifact,
     pub(crate) runtime: Option<
-        verified_optimization_input::runtime_provisions::NativeRuntimePlan<
+        published_runtime_input::runtime_provisions::NativeRuntimePlan<
             published_object::ForeignAdapterObject,
         >,
     >,

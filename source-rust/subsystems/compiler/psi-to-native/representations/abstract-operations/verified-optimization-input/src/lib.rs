@@ -24,9 +24,6 @@ pub use callable_bindings::NativeCallableBindings;
 pub use target_bound_program::{
     NativeExecutionScope, ScopedProviderSelection, SelectedProgramEntryCall,
 };
-mod runtime_input;
-pub mod runtime_provisions;
-pub use runtime_input::AdmittedRuntimeInput;
 
 /// The selections used to construct the plan. They enter together so later
 /// provider admission cannot relabel the scalar values or reach used to lower it.
@@ -406,6 +403,23 @@ impl VerifiedPsiOptimizationInput {
     ) -> Result<semantic_vocabulary::CallingAbiIdentity, String> {
         let declaration = boundary;
         self.context.module().calling_abi_identity(declaration)
+    }
+
+    /// Lend only the admitted facts runtime capture consumes before lowering
+    /// takes ownership of the executable program.
+    pub fn runtime_input(&self) -> published_runtime_input::AdmittedRuntimeInput<'_> {
+        published_runtime_input::AdmittedRuntimeInput::issue(
+            published_runtime_input_issuer::RUNTIME_INPUT_ISSUER,
+            published_runtime_input::AdmittedRuntimeInputParts {
+                artifact: &self.context.artifact,
+                entry: self.plan.entry,
+                boundaries: &self.plan.boundary_machines,
+                borrowed_storage: self.borrowed_storage.layouts(),
+                target: self.target_context.as_ref(),
+                scalar_applications: self.scalar_applications.as_ref(),
+                native_scope: self.native_execution_scope.as_deref(),
+            },
+        )
     }
 }
 

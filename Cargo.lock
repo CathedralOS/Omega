@@ -1445,7 +1445,6 @@ dependencies = [
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
- "verified-optimization-input",
  "wire",
 ]
 
@@ -1555,6 +1554,7 @@ dependencies = [
  "psi-to-admitted-native-inputs",
  "published-object",
  "published-object-verification",
+ "published-runtime-input",
  "rayon",
  "register-environment",
  "register-homes",
@@ -2644,22 +2644,33 @@ dependencies = [
 name = "published-runtime-input"
 version = "0.1.0"
 dependencies = [
+ "build-providers",
  "calling-conventions",
+ "native-binding-admission",
  "native-stack-demand",
  "provider-admission",
  "provider-stack-contribution",
+ "psi-authorization",
  "psi-entry-memory",
  "psi-provider-selections",
  "psi-scalar-applications",
+ "psi-target-layouts",
+ "published-runtime-input-issuer",
  "runtime-abi",
  "semantic-vocabulary",
  "target",
+ "target-bound-program",
  "target-bound-proposal",
+ "target-provider-admission",
  "target-vocabulary",
  "terminal-codec",
  "terminal-psi",
- "verified-optimization-input",
+ "terminal-semantics",
 ]
+
+[[package]]
+name = "published-runtime-input-issuer"
+version = "0.1.0"
 
 [[package]]
 name = "published-source-invocation"
@@ -4077,22 +4088,19 @@ dependencies = [
  "diagnostics",
  "legalized-operations",
  "native-behavior-exclusions",
- "native-binding-admission",
  "optimization-unit",
  "provider-admission",
  "provider-correspondence",
  "psi-authorization",
- "psi-entry-memory",
- "psi-provider-selections",
  "psi-scalar-applications",
  "psi-target-layouts",
+ "published-runtime-input",
+ "published-runtime-input-issuer",
  "runtime-abi",
  "semantic-vocabulary",
  "target",
  "target-bound-program",
- "target-bound-proposal",
  "target-operations",
- "target-provider-admission",
  "target-vocabulary",
  "terminal-codec",
  "terminal-psi",
