@@ -1,0 +1,653 @@
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::values::TerminalScalarValue;
+use crate::engine::execution::TerminalExecution;
+use crate::storage::scalar_storage::ScalarCell;
+use semantic_vocabulary::ScalarType;
+use semantic_vocabulary::StructuralTypeId;
+use semantic_vocabulary::ValueId;
+use terminal_psi::StructuralAccess;
+use terminal_psi::StructuralArgument;
+use terminal_psi::StructuralMultiplicity;
+use terminal_psi::StructuralParameterDeclaration;
+use terminal_psi::StructuralPathSegment;
+use terminal_psi::StructuralTypeShape;
+use terminal_psi::TerminalMachine;
+
+pub(crate) mod bindings;
+pub(crate) mod initialization;
+pub(crate) mod loans;
+pub(crate) mod storage;
+#[cfg(test)]
+pub(crate) mod tests;
+
+pub(crate) use bindings::ScalarArrayBindings;
+pub(crate) use loans::borrowed_array_memberships_match;
+use std::rc::Rc;
+use std::sync::Arc;
+use storage::ScalarArrayStorage;
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct TerminalScalarArrayValue {
+    pub(crate) storage_identity: Option<u64>,
+    pub qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
+    pub structural_type: StructuralTypeId,
+    elements: Arc<ScalarArrayStorage<TerminalScalarValue>>,
+}
+
+impl TerminalScalarArrayValue {
+    pub fn elements(&self) -> &[TerminalScalarValue] {
+        self.elements.elements()
+    }
+    pub fn len(&self) -> usize {
+        self.elements().len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.elements().is_empty()
+    }
+
+    fn collect(
+        structural_type: StructuralTypeId,
+        qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
+        count: u64,
+        values: impl IntoIterator<Item = Result<TerminalScalarValue, TerminalInterpretError>>,
+        account: Option<&build_model::accounting::EvaluationInvocationAccount>,
+    ) -> Result<Self, TerminalInterpretError> {
+        Ok(Self {
+            storage_identity: None,
+            qualifications,
+            structural_type,
+            elements: Arc::new(ScalarArrayStorage::collect(count, values, account)?),
+        })
+    }
+
+    fn into_runtime(self) -> Result<PackedScalarArrayValue, TerminalInterpretError> {
+        let storage = match Arc::try_unwrap(self.elements) {
+            Ok(storage) => storage,
+            Err(shared) => shared.copy()?,
+        };
+        Ok(PackedScalarArrayValue {
+            storage_identity: self.storage_identity,
+            qualifications: self.qualifications,
+            structural_type: self.structural_type,
+            elements: Rc::new(storage.into_cells()?),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PackedScalarArrayValue {
+    pub(crate) storage_identity: Option<u64>,
+    pub qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
+    pub structural_type: StructuralTypeId,
+    elements: Rc<ScalarArrayStorage<ScalarCell>>,
+}
+
+impl PackedScalarArrayValue {
+    pub(crate) fn from_bytes(
+        structural_type: StructuralTypeId,
+        bytes: &[u8],
+        account: Option<&build_model::accounting::EvaluationInvocationAccount>,
+    ) -> Result<Self, TerminalInterpretError> {
+        let scalar_type =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .map_err(|_| malformed())?;
+        Self::collect(
+            structural_type,
+            Vec::new(),
+            u64::try_from(bytes.len()).map_err(|_| malformed())?,
+            bytes.iter().map(|byte| {
+                Ok(TerminalScalarValue::Integer {
+                    scalar_type,
+                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(*byte)),
+                })
+            }),
+            account,
+        )
+    }
+    #[cfg(test)]
+    pub fn elements(&self) -> Result<Vec<TerminalScalarValue>, TerminalInterpretError> {
+        self.cells().iter().map(ScalarCell::read).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.cells().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cells().is_empty()
+    }
+
+    pub fn element(
+        &self,
+        index: usize,
+    ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
+        self.cell(index).map(ScalarCell::read).transpose()
+    }
+
+    pub(crate) fn cells(&self) -> &[ScalarCell] {
+        self.elements.cells()
+    }
+
+    pub(crate) fn cell(&self, index: usize) -> Option<&ScalarCell> {
+        self.cells().get(index)
+    }
+
+    pub(crate) fn set_element(
+        &mut self,
+        index: usize,
+        value: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        if self.cell(index).ok_or(malformed())?.scalar_type() != value.scalar_type()
+            || !crate::engine::scalar_operations::terminal_scalar_belongs_to_type(&value)
+        {
+            return Err(malformed());
+        }
+        self.mutable_storage()?.cells_mut()[index].write(value)
+    }
+
+    pub(crate) fn prepare_resident_install(
+        &mut self,
+        index: usize,
+        resident: &ScalarCell,
+    ) -> Result<(), TerminalInterpretError> {
+        let previous = self.cell(index).ok_or(malformed())?;
+        if !matches!(resident, ScalarCell::Resident { .. })
+            || previous.scalar_type() != resident.scalar_type()
+            || previous.read()? != resident.read()?
+            || (matches!(previous, ScalarCell::Resident { .. }) && previous != resident)
+        {
+            return Err(malformed());
+        }
+        self.mutable_storage()?;
+        Ok(())
+    }
+
+    pub(crate) fn install_resident(
+        &mut self,
+        index: usize,
+        resident: ScalarCell,
+    ) -> Result<(), TerminalInterpretError> {
+        self.prepare_resident_install(index, &resident)?;
+        Rc::get_mut(&mut self.elements)
+            .ok_or(malformed())?
+            .cells_mut()[index] = resident;
+        Ok(())
+    }
+
+    fn collect(
+        structural_type: StructuralTypeId,
+        qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
+        count: u64,
+        values: impl IntoIterator<Item = Result<TerminalScalarValue, TerminalInterpretError>>,
+        account: Option<&build_model::accounting::EvaluationInvocationAccount>,
+    ) -> Result<Self, TerminalInterpretError> {
+        Ok(Self {
+            storage_identity: None,
+            qualifications,
+            structural_type,
+            elements: Rc::new(ScalarArrayStorage::collect(
+                count,
+                values.into_iter().map(|value| value.map(ScalarCell::Local)),
+                account,
+            )?),
+        })
+    }
+
+    pub(crate) fn snapshot(&self) -> Result<TerminalScalarArrayValue, TerminalInterpretError> {
+        Ok(TerminalScalarArrayValue {
+            storage_identity: None,
+            qualifications: self.qualifications.clone(),
+            structural_type: self.structural_type,
+            elements: Arc::new(self.elements.observe()?),
+        })
+    }
+
+    fn mutable_storage(
+        &mut self,
+    ) -> Result<&mut ScalarArrayStorage<ScalarCell>, TerminalInterpretError> {
+        if Rc::get_mut(&mut self.elements).is_none() {
+            self.elements = Rc::new(self.elements.copy_for_mutation()?);
+        }
+        Rc::get_mut(&mut self.elements).ok_or(malformed())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct TerminalScalarArrayResult {
+    pub value: TerminalScalarArrayValue,
+}
+
+impl TerminalExecution<'_> {
+    pub(crate) fn prepare_scalar_array_argument(
+        &self,
+        machine: &TerminalMachine,
+        parameter: &StructuralParameterDeclaration,
+        argument: &StructuralArgument,
+    ) -> Result<TerminalScalarArrayValue, TerminalInterpretError> {
+        if parameter.access != StructuralAccess::Owned
+            || argument.access != StructuralAccess::Owned
+            || parameter.multiplicity != StructuralMultiplicity::Unrestricted
+            || !parameter.projected_qualifications.is_empty()
+            || machine
+                .entry_claims
+                .iter()
+                .any(|claim| claim.input == parameter.place)
+            || machine
+                .content_entry_claims
+                .iter()
+                .any(|claim| claim.input.root == parameter.place)
+        {
+            return Err(malformed());
+        }
+        let mut snapshot = self.scalar_array_snapshot(argument, parameter.structural_type)?;
+        self.validate_scalar_array_qualifications(&snapshot, &parameter.qualifications)?;
+        snapshot.qualifications = parameter.qualifications.clone();
+        Ok(snapshot)
+    }
+
+    pub(crate) fn validate_scalar_array_qualifications(
+        &self,
+        snapshot: &TerminalScalarArrayValue,
+        qualifications: &[semantic_vocabulary::StructuralDomainId],
+    ) -> Result<(), TerminalInterpretError> {
+        self.validate_scalar_array_contents_qualifications(
+            snapshot.structural_type,
+            snapshot.elements().iter().map(|value| value.scalar_type()),
+            qualifications,
+        )
+    }
+
+    pub(crate) fn validate_scalar_array_contents_qualifications(
+        &self,
+        structural_type: StructuralTypeId,
+        mut elements: impl ExactSizeIterator<Item = ScalarType>,
+        qualifications: &[semantic_vocabulary::StructuralDomainId],
+    ) -> Result<(), TerminalInterpretError> {
+        let (scalar_type, count) = terminal_semantics::scalar_array_leaf_shape(
+            self.structural_types().values(),
+            structural_type,
+        )
+        .ok_or(malformed())?;
+        if u64::try_from(elements.len()).ok() != Some(count)
+            || elements.any(|element_type| element_type != scalar_type)
+            || qualifications.iter().any(|domain| {
+                !self
+                    .program
+                    .catalogs
+                    .types
+                    .structural_domains
+                    .iter()
+                    .any(|declaration| {
+                        declaration.id == *domain && declaration.carrier == structural_type
+                    })
+            })
+        {
+            return Err(malformed());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn scalar_array_snapshot(
+        &self,
+        argument: &StructuralArgument,
+        structural_type: StructuralTypeId,
+    ) -> Result<TerminalScalarArrayValue, TerminalInterpretError> {
+        let (scalar_type, count) = terminal_semantics::scalar_array_leaf_shape(
+            self.structural_types().values(),
+            structural_type,
+        )
+        .ok_or(malformed())?;
+        let Some(value) = argument
+            .path
+            .is_empty()
+            .then(|| self.scalar_array_values.get(&argument.place))
+            .flatten()
+        else {
+            return self.stored_scalar_array_copy(argument, structural_type, scalar_type, count);
+        };
+        if value.structural_type != structural_type
+            || u64::try_from(value.len()).ok() != Some(count)
+            || value
+                .cells()
+                .iter()
+                .any(|cell| cell.scalar_type() != scalar_type)
+            || crate::engine::custody::place_is_claimed(&self.live_claims, argument.place)
+            || self.structural_values.contains_key(&argument.place)
+        {
+            return Err(malformed());
+        }
+        value.snapshot()
+    }
+
+    fn stored_scalar_array_copy(
+        &self,
+        argument: &StructuralArgument,
+        structural_type: StructuralTypeId,
+        scalar_type: ScalarType,
+        count: u64,
+    ) -> Result<TerminalScalarArrayValue, TerminalInterpretError> {
+        let types = self.structural_types();
+        let root_type = self.live_structural_type(argument.place)?;
+        if crate::engine::custody::resolve_structural_path_type(&types, root_type, &argument.path)?
+            != structural_type
+        {
+            return Err(malformed());
+        }
+        if count == 0 {
+            let initialized = if let Some(array) = self.scalar_array_values.get(&argument.place) {
+                array.structural_type == root_type
+                    && terminal_semantics::scalar_array_leaf_shape(types.values(), root_type)
+                        .is_some_and(|(_, count)| count == 0 && array.is_empty())
+            } else {
+                let selected = self.resolve_live_storage_projection(
+                    argument.place,
+                    &argument.path,
+                    StructuralAccess::SharedBorrow,
+                )?;
+                if let Some(loan) = selected.array_loan {
+                    loan.initialized_empty_scalar_array(self, &[], structural_type)?
+                } else {
+                    if selected.value.structural_type != structural_type {
+                        return Err(malformed());
+                    }
+                    self.initialized_empty_scalar_array(
+                        &crate::boundary::values::StructuralRuntimePlace::from(&selected.value),
+                        structural_type,
+                    )?
+                }
+            };
+            if !initialized {
+                return Err(malformed());
+            }
+        }
+        let mut dimensions = Vec::new();
+        let mut current = structural_type;
+        while let Some(StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(length),
+        }) = types.get(&current).map(|declaration| &declaration.shape)
+        {
+            dimensions.push(*length);
+            current = *element;
+        }
+        let mut path = argument.path.clone();
+        let prefix = path.len();
+        let elements = (0..count).map(|leaf| {
+            path.truncate(prefix);
+            let mut remainder = leaf;
+            let mut stride = count;
+            for length in &dimensions {
+                stride /= length;
+                path.push(StructuralPathSegment::FixedIndex(remainder / stride));
+                remainder %= stride;
+            }
+            self.read_primitive_place(argument.place, &path, scalar_type)
+        });
+        TerminalScalarArrayValue::collect(
+            structural_type,
+            Vec::new(),
+            count,
+            elements,
+            self.account.as_ref(),
+        )
+    }
+
+    pub(crate) fn initialized_empty_scalar_array(
+        &self,
+        home: &crate::boundary::values::StructuralRuntimePlace,
+        structural_type: StructuralTypeId,
+    ) -> Result<bool, TerminalInterpretError> {
+        self.array_initialization.initialized(
+            &self.structural_types(),
+            &self.structural_byte_storage,
+            home,
+            structural_type,
+        )
+    }
+
+    fn packed_input_lanes<const N: usize>(
+        &self,
+        source: &StructuralArgument,
+        valid_type: impl FnOnce(StructuralTypeId) -> Option<semantic_vocabulary::IntegerType>,
+    ) -> Result<[i16; N], TerminalInterpretError> {
+        if source.access != StructuralAccess::SharedBorrow {
+            return Err(malformed());
+        }
+        let root = self.live_structural_type(source.place)?;
+        let source_type = crate::engine::custody::resolve_structural_path_type(
+            &self.structural_types(),
+            root,
+            &source.path,
+        )?;
+        let integer = valid_type(source_type).ok_or(malformed())?;
+        let snapshot = self.scalar_array_snapshot(source, source_type)?;
+        let actual = snapshot.elements();
+        let mut lanes = [0_i16; N];
+        if actual.len() > lanes.len() {
+            return Err(malformed());
+        }
+        for (lane, value) in lanes.iter_mut().zip(actual) {
+            let TerminalScalarValue::Integer { scalar_type, value } = *value else {
+                return Err(malformed());
+            };
+            if scalar_type != integer {
+                return Err(malformed());
+            }
+            *lane = match (integer.sign(), value) {
+                (
+                    semantic_vocabulary::IntegerSign::Signed,
+                    semantic_vocabulary::IntegerValue::Signed(value),
+                ) => i16::try_from(value).map_err(|_| malformed())?,
+                (
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    semantic_vocabulary::IntegerValue::Unsigned(value),
+                ) => i16::from(u8::try_from(value).map_err(|_| malformed())?),
+                _ => return Err(malformed()),
+            };
+        }
+        Ok(lanes)
+    }
+
+    pub(crate) fn execute_packed_integer(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<(), TerminalInterpretError> {
+        use semantic_vocabulary::{PackedIntegerBinaryOperation, PackedIntegerUnaryOperation};
+        use terminal_psi::OperationKind;
+        use terminal_semantics::PackedArrayRole;
+        let result = operation.result.structural().ok_or(malformed())?;
+        if !result.is_unrestricted_plain()
+            || !result.additional_input_qualifications.is_empty()
+            || !result.qualification_establishments.is_empty()
+            || self.structural_values.contains_key(&result.place)
+            || self.scalar_array_values.contains_key(&result.place)
+        {
+            return Err(malformed());
+        }
+        let types = self.structural_types();
+        let (integer, result_count, lanes): (_, usize, [i16; 16]) = match &operation.kind {
+            OperationKind::PackedIntegerBinary {
+                operation: PackedIntegerBinaryOperation::WrappingAddU8x16,
+                left,
+                right,
+            } => {
+                let check = |ty| {
+                    terminal_semantics::packed_integer_array_type(
+                        types.values(),
+                        ty,
+                        PackedIntegerBinaryOperation::WrappingAddU8x16,
+                    )
+                };
+                let integer = check(result.structural_type).ok_or(malformed())?;
+                let input = |ty| (ty == result.structural_type).then_some(integer);
+                let left: [i16; 16] = self.packed_input_lanes(left, input)?;
+                let right: [i16; 16] = self.packed_input_lanes(right, input)?;
+                let out = std::array::from_fn(|i| {
+                    i16::from((left[i] as u8).wrapping_add(right[i] as u8))
+                });
+                (integer, 16usize, out)
+            }
+            OperationKind::PackedIntegerBinary {
+                operation,
+                left,
+                right,
+            } => {
+                let check = |ty| {
+                    terminal_semantics::packed_integer_array_type(types.values(), ty, *operation)
+                };
+                let integer = check(result.structural_type).ok_or(malformed())?;
+                let input = |ty| (ty == result.structural_type).then_some(integer);
+                let left: [i16; 8] = self.packed_input_lanes(left, input)?;
+                let right: [i16; 8] = self.packed_input_lanes(right, input)?;
+                let out8 = packed_binary_lanes(*operation, left, right)?;
+                (
+                    integer,
+                    8usize,
+                    std::array::from_fn(|i| if i < 8 { out8[i] } else { 0 }),
+                )
+            }
+            OperationKind::PackedIntegerUnary { operation, source } => {
+                let check = |ty, role| {
+                    terminal_semantics::packed_integer_unary_array_type(
+                        types.values(),
+                        ty,
+                        *operation,
+                        role,
+                    )
+                };
+                let integer =
+                    check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
+                let input: [i16; 8] =
+                    self.packed_input_lanes(source, |ty| check(ty, PackedArrayRole::Input))?;
+                let count = match operation {
+                    PackedIntegerUnaryOperation::NarrowI16x8ToU8x4Saturating => 4,
+                    _ => 8,
+                };
+                let out8 = packed_unary_lanes(*operation, input)?;
+                (
+                    integer,
+                    count,
+                    std::array::from_fn(|i| if i < 8 { out8[i] } else { 0 }),
+                )
+            }
+            _ => return Err(malformed()),
+        };
+        let elements = lanes.into_iter().take(result_count).map(|value| {
+            let value = match integer.sign() {
+                semantic_vocabulary::IntegerSign::Signed => {
+                    semantic_vocabulary::IntegerValue::Signed(i128::from(value))
+                }
+                semantic_vocabulary::IntegerSign::Unsigned => {
+                    semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                        u8::try_from(value).map_err(|_| malformed())?,
+                    ))
+                }
+            };
+            Ok(TerminalScalarValue::Integer {
+                scalar_type: integer,
+                value,
+            })
+        });
+        let snapshot = TerminalScalarArrayValue::collect(
+            result.structural_type,
+            Vec::new(),
+            result_count as u64,
+            elements,
+            self.account.as_ref(),
+        )?;
+        self.scalar_array_values.publish(result.place, snapshot)
+    }
+
+    pub(crate) fn execute_scalar_array_establishment(
+        &mut self,
+        operation: &terminal_psi::Operation,
+        elements: &[ValueId],
+    ) -> Result<(), TerminalInterpretError> {
+        let result = operation.result.structural().ok_or(malformed())?;
+        let (scalar_type, count) = terminal_semantics::scalar_array_leaf_shape(
+            self.structural_types().values(),
+            result.structural_type,
+        )
+        .ok_or(malformed())?;
+        if result.multiplicity != StructuralMultiplicity::Unrestricted
+            || !result.projected_qualifications.is_empty()
+            || !result.claims.is_empty()
+            || !result.qualification_establishments.is_empty()
+            || u64::try_from(elements.len()).ok() != Some(count)
+            || self.structural_values.contains_key(&result.place)
+            || self.scalar_array_values.contains_key(&result.place)
+        {
+            return Err(malformed());
+        }
+        let contents = elements.iter().map(|element| {
+            let value = self.scalar_value(*element)?;
+            if value.scalar_type() != scalar_type {
+                return Err(malformed());
+            }
+            Ok(value)
+        });
+        let snapshot = TerminalScalarArrayValue::collect(
+            result.structural_type,
+            result.qualifications.clone(),
+            count,
+            contents,
+            self.account.as_ref(),
+        )?;
+        self.validate_scalar_array_qualifications(&snapshot, &result.qualifications)?;
+        self.scalar_array_values.publish(result.place, snapshot)?;
+        Ok(())
+    }
+}
+
+fn packed_binary_lanes(
+    operation: semantic_vocabulary::PackedIntegerBinaryOperation,
+    left: [i16; 8],
+    right: [i16; 8],
+) -> Result<[i16; 8], TerminalInterpretError> {
+    use semantic_vocabulary::PackedIntegerBinaryOperation::*;
+    Ok(match operation {
+        WrappingAddI16x8 => std::array::from_fn(|i| left[i].wrapping_add(right[i])),
+        WrappingSubI16x8 => std::array::from_fn(|i| left[i].wrapping_sub(right[i])),
+        ShuffleI16x8 { lanes } => {
+            let inputs = [left, right];
+            let mut shuffled = [0; 8];
+            for (out, index) in shuffled.iter_mut().zip(lanes.map(usize::from)) {
+                *out = inputs.get(index / 8).ok_or(malformed())?[index % 8];
+            }
+            shuffled
+        }
+        MinI16x8 => std::array::from_fn(|i| left[i].min(right[i])),
+        CmpGtI16x8 => std::array::from_fn(|i| if left[i] > right[i] { -1 } else { 0 }),
+        BitAndI16x8 => std::array::from_fn(|i| left[i] & right[i]),
+        BitAndNotI16x8 => std::array::from_fn(|i| (!left[i]) & right[i]),
+        WrappingAddU8x16 => return Err(malformed()),
+    })
+}
+
+fn packed_unary_lanes(
+    operation: semantic_vocabulary::PackedIntegerUnaryOperation,
+    input: [i16; 8],
+) -> Result<[i16; 8], TerminalInterpretError> {
+    use semantic_vocabulary::PackedIntegerUnaryOperation::*;
+    Ok(match operation {
+        ShiftRightArithmeticI16x8 {
+            count: count @ 0..=15,
+        } => input.map(|lane| lane >> count),
+        ShiftRightArithmeticI16x8 { .. } => return Err(malformed()),
+        WidenU8x8ToI16x8 => input,
+        NarrowI16x8ToU8x8Saturating => input.map(|lane| lane.clamp(0, 255)),
+        LoadI16x4ZeroExtend | WidenU8x4ToI16x8 => {
+            [input[0], input[1], input[2], input[3], 0, 0, 0, 0]
+        }
+        NarrowI16x8ToU8x4Saturating => [
+            input[0].clamp(0, 255),
+            input[1].clamp(0, 255),
+            input[2].clamp(0, 255),
+            input[3].clamp(0, 255),
+            0,
+            0,
+            0,
+            0,
+        ],
+        AbsI16x8 => input.map(|lane| lane.wrapping_abs()),
+    })
+}
