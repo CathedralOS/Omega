@@ -32,7 +32,7 @@ mod typing;
 
 pub(crate) use bodies::machine::WitnessRequirement;
 pub(crate) use clauses::logical;
-pub(crate) use invocations::calling;
+pub(crate) use invocations::{calling, calling_abis};
 pub(crate) use storage::{field_openings, storage_metadata};
 pub(crate) use supply::authority::has_predicates;
 pub(crate) use supply::services;

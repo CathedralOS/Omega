@@ -9,10 +9,9 @@ use crate::source_state::opaque_representations::OpaqueRepresentationSelection;
 use semantic_vocabulary::{MachineId, StructuralCaseId, StructuralFieldId, StructuralTypeId};
 use terminal_check_tables::Checked;
 use terminal_psi::{
-    BoundaryMachineResult, CallingAbiStorage, LayoutApplicationId, NativeLayoutCatalog,
-    NativeLayoutFieldIdentity, StructuralAccess, StructuralParameterDeclaration,
-    StructuralRecordStorage, StructuralTypeShape, TerminalMachineResult, TerminalModule,
-    TerminalOpaqueRepresentation,
+    BoundaryMachineResult, LayoutApplicationId, NativeLayoutCatalog, NativeLayoutFieldIdentity,
+    StructuralAccess, StructuralParameterDeclaration, StructuralRecordStorage, StructuralTypeShape,
+    TerminalMachineResult, TerminalModule, TerminalOpaqueRepresentation,
 };
 
 #[cfg(test)]
@@ -75,7 +74,12 @@ impl<'t> Program<'t> {
         &self,
         machine: MachineId,
         carriers: Vec<OpaqueCarrier<'_>>,
-        selected: impl Iterator<Item = &'a CallingAbiStorage>,
+        selected: impl Iterator<
+            Item = (
+                &'a [terminal_psi::CallingAbiParameter],
+                Option<StructuralTypeId>,
+            ),
+        >,
         module: &mut TerminalModule,
     ) -> Checked<()> {
         if carriers.is_empty() {
@@ -192,7 +196,12 @@ impl<'t> Program<'t> {
 
 fn by_value_roots<'a>(
     module: &TerminalModule,
-    selected: impl Iterator<Item = &'a CallingAbiStorage>,
+    selected: impl Iterator<
+        Item = (
+            &'a [terminal_psi::CallingAbiParameter],
+            Option<StructuralTypeId>,
+        ),
+    >,
 ) -> Vec<StructuralTypeId> {
     fn owned(
         parameters: &[StructuralParameterDeclaration],
@@ -202,13 +211,17 @@ fn by_value_roots<'a>(
             .filter(|p| p.access == StructuralAccess::Owned)
             .map(|p| p.structural_type)
     }
-    fn abi(storage: &CallingAbiStorage) -> impl Iterator<Item = StructuralTypeId> + '_ {
-        storage
-            .parameters
+    fn abi<'a>(
+        (parameters, result): (
+            &'a [terminal_psi::CallingAbiParameter],
+            Option<StructuralTypeId>,
+        ),
+    ) -> impl Iterator<Item = StructuralTypeId> + 'a {
+        parameters
             .iter()
             .filter(|p| p.access == StructuralAccess::Owned)
             .map(|p| p.structural_type)
-            .chain(storage.result)
+            .chain(result)
     }
     let mut roots = Vec::new();
     for machine in &module.machines {
@@ -245,7 +258,7 @@ fn by_value_roots<'a>(
             .calling_abi_signatures
             .iter()
             .filter_map(|row| row.storage.as_ref().ok())
-            .flat_map(abi),
+            .flat_map(|storage| abi((storage.parameters.as_slice(), storage.result))),
     );
     roots.extend(selected.flat_map(abi));
     roots

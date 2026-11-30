@@ -415,13 +415,11 @@ impl Program<'_> {
                         .join("; "),
                 )
             })?;
-            // The projection owns the arguments of an inherited contract. An
-            // unapplied boundary can be mentioned from several lexical owners.
-            let argument_owner = if nominated {
-                scope.argument_owner
-            } else {
-                schema.argument_owner
-            };
+            // Prepared Calling instances are deduplicated by complete portable
+            // application identity (an unapplied boundary or a closed
+            // application named in both a conformance and a Build nomination
+            // keeps one canonical instance). Match by that complete identity
+            // after resolving each instance's arguments in its own lexical owner.
             let mut matched = None;
             for instance in instances {
                 let candidate = AppliedTraitScope::new(
@@ -446,10 +444,7 @@ impl Program<'_> {
                         "prepared Calling instance has no portable application identity",
                     )
                 })?;
-                if candidate == owner
-                    && instance.argument_owner == argument_owner
-                    && matched.replace(instance).is_some()
-                {
+                if candidate == owner && matched.replace(instance).is_some() {
                     return Err(crate::read::unavailable(
                         context,
                         "selected Calling application has competing prepared instances",
