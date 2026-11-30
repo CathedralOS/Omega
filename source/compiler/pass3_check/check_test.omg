@@ -1617,6 +1617,195 @@ machine test_check_m12_logical_work_and_wcsu(
     }
 }
 
+// --- M13 Layouts, Wire codecs, recasts, and byte_views (T1..T9, Groups 54..58) ---
+
+// Group 54 (T1): CLayout vs PackedLayout queries, stable #N / retired #N, and invalid LayoutPlan rejection.
+machine test_check_m13_layout_plans_and_queries(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    let t1_p: [u8; 229] = "data Pair{a#1:u8;b#2:u32;retired#3;}machine q()->u64{let s1:u64=size_of::<CLayout<Pair>>();let a1:u64=align_of::<CLayout<Pair>>();let s2:u64=size_of::<PackedLayout<Pair>>();let a2:u64=align_of::<PackedLayout<Pair>>();s1+a1+s2+a2}";
+    let ok1p: bool = |index|::scan_file(@t1_p[..], ts, prog)
+        && lower_plain(@t1_p[..], prog, mono, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && prog.layout_plans.plan_count >= 2
+        && prog.layout_plans.plan_size_fixed[1] == 8 && prog.layout_plans.plan_align[1] == 4
+        && prog.layout_plans.plan_size_fixed[2] == 5 && prog.layout_plans.plan_align[2] == 1;
+
+    // Negative (a): overlapping LayoutPlan entries -> CHK_LAYOUT_PLAN_INVALID
+    let fe_ov: u16 = match prog.layout_plans.entry_count < 255 { true -> prog.layout_plans.entry_count + 1, _ -> 0 };
+    let e1: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_AT, 0, 0, 0);
+    let e2: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 1, |arena|::FPLAN_AT, 0, 0, 0);
+    let p_ov: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 1, 99, |arena|::BYTE_ORDER_NATIVE, 0, 8, 4, fe_ov, 2);
+    let ok1na: bool = e1 > 0 && e2 > 0 && p_ov > 0
+        && !|index|::validate_layout_plan(prog, p_ov as u64, 0)
+        && prog.err_kind == |chk|::CHK_LAYOUT_PLAN_INVALID;
+
+    // Negative (b): missing field coverage in LayoutPlan -> CHK_LAYOUT_PLAN_INVALID
+    let fe_miss: u16 = match prog.layout_plans.entry_count < 255 { true -> prog.layout_plans.entry_count + 1, _ -> 0 };
+    let e3: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_AT, 0, 0, 0);
+    let p_miss: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 1, 98, |arena|::BYTE_ORDER_NATIVE, 0, 8, 4, fe_miss, 1);
+    let ok1nb: bool = e3 > 0 && p_miss > 0
+        && !|index|::validate_layout_plan(prog, p_miss as u64, 0)
+        && prog.err_kind == |chk|::CHK_LAYOUT_PLAN_INVALID;
+
+    // Negative (c): mixed numbered and unnumbered fields -> CHK_LAYOUT_PLAN_INVALID
+    let t1_nc: [u8; 25] = "data BadId{a#1:u8;b:u32;}";
+    let ok1nc: bool = !|index|::scan_file(@t1_nc[..], ts, prog) && prog.err_kind == |chk|::CHK_LAYOUT_PLAN_INVALID;
+
+    transition {
+        !ok1p -> 201,
+        !ok1na -> 202,
+        !ok1nb -> 203,
+        !ok1nc -> 204,
+        _ -> 0
+    }
+}
+
+// Group 55 (T2 + T3): recast zero-copy valid vs padding exposure and bit-validity checks.
+machine test_check_m13_recast_padding_and_bit_validity(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    let t2_p: [u8; 176] = "data Pair{a:u8;b:u32;}data Raw4{x:u32;}machine ok_rc(p:PackedLayout<Pair>,bits:u32,r:Raw4)->u64{let r1:@[u8;5]=@p as @[u8;5];let r2:@f32=@bits as @f32;let r3:@u32=@r as @u32;1}";
+    let ok2p: bool = |index|::scan_file(@t2_p[..], ts, prog)
+        && lower_plain(@t2_p[..], prog, mono, 3, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    let t2_n: [u8; 90] = "data Pair{a:u8;b:u32;}machine bad_pad(c:CLayout<Pair>)->u64{let r:@[u8;8]=@c as @[u8;8];0}";
+    let ok2n: bool = |index|::scan_file(@t2_n[..], ts, prog)
+        && lower_plain(@t2_n[..], prog, mono, 2, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_PADDING;
+
+    let t3_na: [u8; 67] = "machine bad_bool()->u64{let raw:[u8;1];let r:@bool=@raw as @bool;0}";
+    let ok3na: bool = |index|::scan_file(@t3_na[..], ts, prog)
+        && lower_plain(@t3_na[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_INVALID_BITS;
+
+    let t3_nb: [u8; 93] = "data MySum{case A(v:u32);case B;}machine bad_sum(raw:u64)->u64{let r:@MySum=@raw as @MySum;0}";
+    let ok3nb: bool = |index|::scan_file(@t3_nb[..], ts, prog)
+        && lower_plain(@t3_nb[..], prog, mono, 2, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_INVALID_BITS;
+
+    transition {
+        !ok2p -> 211,
+        !ok2n -> 212,
+        !ok3na -> 213,
+        !ok3nb -> 214,
+        _ -> 0
+    }
+}
+
+// Group 56 (T4 + T5 + T6): recast alignment/size, slice<->array, access authority & mutable handback.
+machine test_check_m13_recast_geometry_slices_and_authority(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    let t4_p: [u8; 214] = "data A8{x:u64;}data A4{a:u32;b:u32;}machine ok_g(a8:A8)->u64{let arr:[u8;16];let mutable x:u32=1;let r1:@A4=@a8 as @A4;let r2:@[u8;16]=@arr[0..16] as @[u8;16];let r3:@mutable [u8;4]=@mutable x as @mutable [u8;4];1}";
+    let ok4p: bool = |index|::scan_file(@t4_p[..], ts, prog)
+        && lower_plain(@t4_p[..], prog, mono, 3, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    let t4_n: [u8; 86] = "data A8{x:u64;}data A4{a:u32;b:u32;}machine bad_al(a4:A4)->u64{let r:@A8=@a4 as @A8;0}";
+    let ok4n: bool = |index|::scan_file(@t4_n[..], ts, prog)
+        && lower_plain(@t4_n[..], prog, mono, 3, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_GEOMETRY;
+
+    let t5_n: [u8; 60] = "machine bad_sl(s:@[u8])->u64{let r:@[u8;16]=s as @[u8;16];0}";
+    let ok5n: bool = |index|::scan_file(@t5_n[..], ts, prog)
+        && lower_plain(@t5_n[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_GEOMETRY;
+
+    let t6_na: [u8; 70] = "machine bad_widen(x:u32)->u64{let r:@mutable u32=@x as @mutable u32;0}";
+    let ok6na: bool = |index|::scan_file(@t6_na[..], ts, prog)
+        && lower_plain(@t6_na[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_AUTHORITY;
+
+    let t6_nb: [u8; 103] = "machine bad_mbool()->u64{let mutable b:bool=true;let r:@mutable [u8;1]=@mutable b as @mutable [u8;1];0}";
+    let ok6nb: bool = |index|::scan_file(@t6_nb[..], ts, prog)
+        && lower_plain(@t6_nb[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_INVALID_BITS;
+
+    transition {
+        !ok4p -> 221,
+        !ok4n -> 222,
+        !ok5n -> 223,
+        !ok6na -> 224,
+        !ok6nb -> 225,
+        _ -> 0
+    }
+}
+
+// Group 57 (T7 + T8): byte_view shared read vs padding exposure; mutable write vs invalid bits.
+machine test_check_m13_byte_views(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    let t7_p: [u8; 200] = "machine ok_bv()->u8{let arr:[u32;4];let mutable m:[u32;2];let s:@[u8]=@arr as @[u8];let n:u64=s.length;let b:u8=s[15];let ms:@mutable [u8]=@mutable m as @mutable [u8];let mn:u64=ms.length;ms[0]=127;b}";
+    let ok7p: bool = |index|::scan_file(@t7_p[..], ts, prog)
+        && lower_plain(@t7_p[..], prog, mono, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    let t7_n: [u8; 80] = "data Pad8{a:u8;b:u64;}machine bad_bv_pad(r:Pad8)->u64{let s:@[u8]=@r as @[u8];0}";
+    let ok7n: bool = |index|::scan_file(@t7_n[..], ts, prog)
+        && lower_plain(@t7_n[..], prog, mono, 2, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_PADDING;
+
+    let t8_n: [u8; 100] = "machine bad_bv_bool()->u64{let mutable f:[bool;4];let s:@mutable [u8]=@mutable f as @mutable [u8];0}";
+    let ok8n: bool = |index|::scan_file(@t8_n[..], ts, prog)
+        && lower_plain(@t8_n[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RECAST_INVALID_BITS;
+
+    transition {
+        !ok7p -> 231,
+        !ok7n -> 232,
+        !ok8n -> 233,
+        _ -> 0
+    }
+}
+
+// Group 58 (T9): wire codec LE/BE encode/decode, out-of-bounds read, and narrowing IntegerAt totality.
+machine test_check_m13_wire_codecs_and_bounds(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    let t9_p: [u8; 286] = "machine ok_wire()->u64{let mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_u16_be(s,0,4660);write_u32_be(s,2,305419896);write_u64_be(s,6,72623859790382856);let a:u16=read_u16_be(s,0);let b:u32=read_u32_be(s,2);let c:u64=read_u64_be(s,6);c}";
+    let ok9p: bool = |index|::scan_file(@t9_p[..], ts, prog)
+        && lower_plain(@t9_p[..], prog, mono, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    let t9_na: [u8; 107] = "machine bad_wire_oob()->u32{let buf:[u8;16];let s:@[u8]=@buf as @[u8];let n:u64=s.length;read_u32_be(s,14)}";
+    let ok9na: bool = |index|::scan_file(@t9_na[..], ts, prog)
+        && lower_plain(@t9_na[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_BYTE_VIEW_BOUNDS;
+
+    let t9_nb: [u8; 150] = "machine bad_wire_nar(x:u64)->u64{let mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_int_at(s,0,x,2);0}";
+    let ok9nb: bool = |index|::scan_file(@t9_nb[..], ts, prog)
+        && lower_plain(@t9_nb[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_WIRE_DECODE_TOTALITY;
+
+    transition {
+        !ok9p -> 241,
+        !ok9na -> 242,
+        !ok9nb -> 243,
+        _ -> 0
+    }
+}
+
+machine run_m13_layouts_codecs_recasts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    let r54: u64 = test_check_m13_layout_plans_and_queries(ts, prog, mono, ir, cs);
+    transition r54 != 0 {
+        true -> r54,
+        _ -> step55(ts, prog, mono, ir, cs)
+    }
+    machine step55(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+        let r55: u64 = test_check_m13_recast_padding_and_bit_validity(ts, prog, mono, ir, cs);
+        transition r55 != 0 {
+            true -> r55,
+            _ -> step56(ts, prog, mono, ir, cs)
+        }
+    }
+    machine step56(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+        let r56: u64 = test_check_m13_recast_geometry_slices_and_authority(ts, prog, mono, ir, cs);
+        transition r56 != 0 {
+            true -> r56,
+            _ -> step57(ts, prog, mono, ir, cs)
+        }
+    }
+    machine step57(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+        let r57: u64 = test_check_m13_byte_views(ts, prog, mono, ir, cs);
+        transition r57 != 0 {
+            true -> r57,
+            _ -> test_check_m13_wire_codecs_and_bounds(ts, prog, mono, ir, cs)
+        }
+    }
+}
+
 machine run_m12_resources_and_authority(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
     let r49: u64 = test_check_m12_extent_authority_and_conservation(ts, prog, mono, ir, cs);
     transition r49 != 0 {
@@ -1641,7 +1830,14 @@ machine run_m12_resources_and_authority(ts: @mutable |lex|::TokenStream, prog: @
         let r52: u64 = test_check_m12_native_borrows_and_admission(ts, prog, mono, ir, cs);
         transition r52 != 0 {
             true -> r52,
-            _ -> test_check_m12_logical_work_and_wcsu(ts, prog, mono, ir, cs)
+            _ -> step53(ts, prog, mono, ir, cs)
+        }
+    }
+    machine step53(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+        let r53: u64 = test_check_m12_logical_work_and_wcsu(ts, prog, mono, ir, cs);
+        transition r53 != 0 {
+            true -> r53,
+            _ -> run_m13_layouts_codecs_recasts(ts, prog, mono, ir, cs)
         }
     }
 }

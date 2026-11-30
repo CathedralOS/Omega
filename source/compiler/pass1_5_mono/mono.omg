@@ -31,6 +31,7 @@ Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/11_m6_
 use lex/lexer.omg as lex;
 use arena/program.omg as arena;
 use arena/flat_ir.omg as fir;
+use pass1_index/index.omg as idx;
 
 public const MAX_MONO_ARGS: u64 = 4;
 public const MAX_MONOS: u64 = 128;
@@ -503,8 +504,9 @@ machine intern_width_int(prog: @mutable |arena|::ProgramArena, mono: @mutable Mo
     machine do_intern(prog: @mutable |arena|::ProgramArena, is_signed: bool, w: u64) -> ResolvedType {
         let fl: u8 = match is_signed { true -> |arena|::TYF_SIGNED, _ -> 0 };
         let bsz: u64 = |arena|::width_to_bytes(w);
+        let np_all: u8 = |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID;
         _ = |arena|::intern_type(prog, |arena|::TypeEntry {
-            kind: |arena|::TYK_PRIM, flags: fl, copy_kind: |arena|::COPY_COPY, lifetime_id: 0,
+            kind: |arena|::TYK_PRIM, flags: fl, layout_flags: np_all, copy_kind: |arena|::COPY_COPY, lifetime_id: 0,
             elem_ty: 0, decl_id: 0, array_len: 0, bit_width: w, byte_size: bsz, align: bsz
         });
         let tid: u16 = |fir|::width_int_tid(is_signed, w);
@@ -541,6 +543,8 @@ machine resolve_scalar_or_width(src: @[u8], prog: @mutable |arena|::ProgramArena
     let t_nat: [u8; 3] = "Nat";
     let t_rat: [u8; 3] = "Rat";
     let t_addr: [u8; 7] = "address";
+    let t_f32: [u8; 3] = "f32";
+    let t_f64: [u8; 3] = "f64";
     let t_u32w: [u8; 15] = "u32 in Wrapping";
     let t_u64w: [u8; 15] = "u64 in Wrapping";
     let pt: u16 = match_proof_type_mono(src, s, l);
@@ -551,6 +555,8 @@ machine resolve_scalar_or_width(src: @[u8], prog: @mutable |arena|::ProgramArena
         span_eq_lit(src, s, l, @t_nat[..])   -> ResolvedType { type_id: |fir|::TY_NAT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
         span_eq_lit(src, s, l, @t_rat[..])   -> ResolvedType { type_id: |fir|::TY_RAT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
         span_eq_lit(src, s, l, @t_addr[..])  -> ResolvedType { type_id: |fir|::TY_ADDRESS, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
+        span_eq_lit(src, s, l, @t_f32[..])   -> ResolvedType { type_id: |fir|::TY_F32, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
+        span_eq_lit(src, s, l, @t_f64[..])   -> ResolvedType { type_id: |fir|::TY_F64, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
         pt != 0                              -> ResolvedType { type_id: pt, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
         span_eq_lit(src, s, l, @t_u32w[..])  -> ResolvedType { type_id: |fir|::TY_U32_WRAP, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
         span_eq_lit(src, s, l, @t_u64w[..])  -> ResolvedType { type_id: |fir|::TY_U64_WRAP, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
@@ -1218,7 +1224,7 @@ machine tws_step_data_fields(prog: @mutable |arena|::ProgramArena, mono: @mutabl
         prog.decls[new_did].copy_kind = eff_ck;
         let tfl: u8 = match has_nev { true -> |arena|::TYF_NEVER, _ -> 0 };
         let tid: u16 = |arena|::intern_type(prog, |arena|::TypeEntry {
-            kind: |arena|::TYK_RECORD, flags: tfl, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: new_did,
+            kind: |arena|::TYK_RECORD, flags: tfl, layout_flags: 0, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: new_did,
             array_len: 0, bit_width: 0, byte_size: total, align: max_al
         });
         mono.concrete_ty[new_mid] = tid;
@@ -1290,7 +1296,8 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
         let is_wr: bool = !is_mut && l > 6 && span_eq_lit(src, s, 6, @wr_kw[..]);
         let ns: u64 = match is_mut && s <= e && e - s > 8 { true -> trim_start(src, s + 8, e), _ -> match is_wr && s <= e && e - s > 6 { true -> trim_start(src, s + 6, e), _ -> s } };
         let nl: u64 = match ns <= e { true -> e - ns, _ -> 0 };
-        let is_sl: bool = nl > 2 && ns < e && src[ns] == 91 && src[e - 1] == 93;
+        let has_semi: bool = ns < 1000000000 && nl > 2 && ns + 1 < e && find_top_byte(src, ns + 1, e - 1, 59) < e - 1;
+        let is_sl: bool = nl > 2 && ns < e && src[ns] == 91 && src[e - 1] == 93 && !has_semi;
         let is_s: u64 = match is_sl { true -> ns + 1, _ -> ns };
         let is_l: u64 = match is_sl { true -> nl - 2, _ -> nl };
         let out_ty: u64 = match is_sl { true -> |fir|::TY_SLICE as u64, _ -> match is_mut { true -> |fir|::TY_BORROW_MUT as u64, _ -> match is_wr { true -> |fir|::TY_BORROW_WRITE as u64, _ -> |fir|::TY_BORROW as u64 } } };
@@ -1327,7 +1334,10 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
         let base_e: u64 = trim_end(src, s, lt_pos);
         let base_l: u64 = match base_e > s { true -> base_e - s, _ -> 0 };
         let args_s: u64 = lt_pos + 1;
+        let max_d: u64 = match prog.decl_count < 512 { true -> prog.decl_count + 1, _ -> 512 };
+        let ls_tid: u16 = |idx|::resolve_layout_storage_type(src, prog, s, (gt_pos + 1) - s, max_d);
         transition {
+            ls_tid > 0 && ls_tid < 256 -> tws_set_val(stk, ResolvedType { type_id: |fir|::TY_LAYOUT_BASE + ls_tid, elem_type: 0, array_len: 0, copy_kind: prog.types[ls_tid as u64].copy_kind, ok: true }),
             base_l == 1 && (src[s] == 117 || src[s] == 105) -> do_width_expr(src, prog, mono, stk, src[s] == 105, args_s, gt_pos),
             base_l > 0 -> do_named_app(src, prog, mono, stk, s, base_l, args_s, gt_pos),
             _ -> tws_fail(mono, stk, 0, s)
@@ -1529,6 +1539,10 @@ public machine resolve_fast_builtin(src: @[u8], s: u64, l: u64) -> u16 {
                     _ -> match b1 == 49 && b2 == 54 { true -> |fir|::TY_I16, _ -> 0 }
                 }
             },
+            102 -> match b1 == 51 && b2 == 50 {
+                true -> |fir|::TY_F32,
+                _ -> match b1 == 54 && b2 == 52 { true -> |fir|::TY_F64, _ -> 0 }
+            },
             73 -> match b1 == 110 && b2 == 116 { true -> |fir|::TY_INT, _ -> 0 },
             78 -> match b1 == 97 && b2 == 116 { true -> |fir|::TY_NAT, _ -> 0 },
             82 -> match b1 == 97 && b2 == 116 { true -> |fir|::TY_RAT, _ -> 0 },
@@ -1591,7 +1605,8 @@ machine resolve_fast_borrow(src: @[u8], prog: @|arena|::ProgramArena, s0: u64, l
         let is_wr: bool = !is_mut && l > 6 && span_eq_lit(src, s, 6, @wr_kw[..]);
         let ns: u64 = match is_mut && s <= e && e - s > 8 { true -> trim_start(src, s + 8, e), _ -> match is_wr && s <= e && e - s > 6 { true -> trim_start(src, s + 6, e), _ -> s } };
         let nl: u64 = match ns <= e { true -> e - ns, _ -> 0 };
-        let is_sl: bool = nl > 2 && ns < e && src[ns] == 91 && src[e - 1] == 93;
+        let has_semi: bool = ns < 1000000000 && nl > 2 && ns + 1 < e && find_top_byte(src, ns + 1, e - 1, 59) < e - 1;
+        let is_sl: bool = nl > 2 && ns < e && src[ns] == 91 && src[e - 1] == 93 && !has_semi;
         let is_s: u64 = match is_sl { true -> ns + 1, _ -> ns };
         let is_l: u64 = match is_sl { true -> nl - 2, _ -> nl };
         let b_ty: u16 = resolve_fast_builtin(src, is_s, is_l);
@@ -1746,10 +1761,16 @@ public machine resolve_type_mono(
         true -> resolve_fast_plain_data(src, prog, start, len),
         _ -> ResolvedType { type_id: 0, elem_type: 0, array_len: 0, copy_kind: 0, ok: false }
     };
+    let max_d: u64 = match prog.decl_count < 512 { true -> prog.decl_count + 1, _ -> 512 };
+    let ls_tid: u16 = match fast_ty == 0 && !fast_b.ok && !fast_d.ok && len > 8 {
+        true -> |idx|::resolve_layout_storage_type(src, prog, start, len, max_d),
+        _ -> 0
+    };
     transition {
         fast_ty != 0 -> ResolvedType { type_id: fast_ty, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true },
         fast_b.ok -> fast_b,
         fast_d.ok -> fast_d,
+        ls_tid > 0 && ls_tid < 256 -> ResolvedType { type_id: |fir|::TY_LAYOUT_BASE + ls_tid, elem_type: 0, array_len: 0, copy_kind: prog.types[ls_tid as u64].copy_kind, ok: true },
         start <= src.length && len <= src.length - start -> check_in_qual(src, prog, mono, start, start + len, subst, depth),
         _ -> ResolvedType { type_id: 0, elem_type: 0, array_len: 0, copy_kind: 0, ok: false }
     }
@@ -2426,7 +2447,7 @@ public machine instantiate_decl(
         prog.decls[new_did].copy_kind = eff_ck;
         let tfl: u8 = match has_nev != 0 { true -> |arena|::TYF_NEVER, _ -> 0 };
         let tid: u16 = |arena|::intern_type(prog, |arena|::TypeEntry {
-            kind: |arena|::TYK_RECORD, flags: tfl, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: new_did,
+            kind: |arena|::TYK_RECORD, flags: tfl, layout_flags: 0, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: new_did,
             array_len: 0, bit_width: 0, byte_size: total, align: max_al
         });
         mono.concrete_ty[new_mid] = tid;

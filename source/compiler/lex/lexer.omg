@@ -104,6 +104,7 @@ public const TOK_AMP: u16 = 61;       // &
 public const TOK_TILDE: u16 = 62;     // ~
 public const TOK_CARET: u16 = 63;     // ^
 public const TOK_DOLLAR: u16 = 64;    // $
+public const TOK_HASH: u16 = 65;      // #
 
 public const TOK_ARROW: u16 = 70;     // ->
 public const TOK_COLON2: u16 = 71;    // ::
@@ -849,6 +850,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
             126 -> push_and_go(src, idx, idx + 1, TOK_TILDE, ts),
             94  -> push_and_go(src, idx, idx + 1, TOK_CARET, ts),
             36  -> push_and_go(src, idx, idx + 1, TOK_DOLLAR, ts),
+            35  -> push_and_go(src, idx, idx + 1, TOK_HASH, ts),
             45  -> check_minus(src, idx, ts),                          // '-' / '->' / '-%' / '-|' / '-!'
             58  -> check_two(src, idx, 58, TOK_COLON2, TOK_COLON, ts), // ':' / '::'
             61  -> check_two(src, idx, 61, TOK_EQ2, TOK_EQ, ts),       // '=' / '=='

@@ -113,6 +113,13 @@ public const CHK_UNSAFE_NOT_ADMITTED: u8 = 66;
 public const CHK_EXTENT_CONSERVATION: u8 = 67;
 public const CHK_WCSU_EXCEEDED: u8 = 68;
 public const CHK_WORK_BOUND_EXCEEDED: u8 = 69;
+public const CHK_LAYOUT_PLAN_INVALID: u8 = 70;
+public const CHK_RECAST_GEOMETRY: u8 = 71;
+public const CHK_RECAST_PADDING: u8 = 72;
+public const CHK_RECAST_INVALID_BITS: u8 = 73;
+public const CHK_RECAST_AUTHORITY: u8 = 74;
+public const CHK_BYTE_VIEW_BOUNDS: u8 = 75;
+public const CHK_WIRE_DECODE_TOTALITY: u8 = 76;
 
 public const PSTATE_UNINIT: u8 = 0;
 public const PSTATE_INIT: u8 = 1;
@@ -519,6 +526,8 @@ machine carrier_max(ty: u16) -> u64 {
         21 -> 18446744073709551615, // TY_NAT
         22 -> 18446744073709551615, // TY_RAT
         24 -> 18446744073709551615, // TY_ADDRESS
+        25 -> 4294967295,           // TY_F32
+        26 -> 18446744073709551615, // TY_F64
         _  -> width_carrier_max(ty)
     }
     machine width_carrier_max(ty: u16) -> u64 {
@@ -905,6 +914,13 @@ machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable NllUses) {
             78 -> bump_place_use(uses, ins.arg0, idx),
             79 -> { bump_place_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
             80 -> { bump_place_use(uses, ins.arg0, idx); bump_place_use(uses, ins.arg1, idx); },
+            81 -> bump_val_use(uses, ins.arg0, idx),
+            82 -> { bump_place_use(uses, ins.arg0, idx); bump_place_use(uses, ins.arg1, idx); },
+            83 -> { bump_place_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            84 -> { bump_place_use(uses, ins.dst, idx); bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            85 -> bump_val_use(uses, ins.arg0, idx),
+            86 -> { bump_place_use(uses, ins.dst, idx); bump_val_use(uses, ins.arg0, idx); },
+            87 -> bump_place_use(uses, ins.arg0, idx),
             16 -> { bump_place_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
             36 -> { bump_place_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
             3  -> bump_val_use(uses, ins.arg0, idx),
@@ -2277,7 +2293,14 @@ machine invalidate_rel_place(ir: @|fir|::FlatIR, pid: u64, cs: @mutable CheckSta
 }
 
 machine has_rel_lt(ir: @|fir|::FlatIR, cs: @CheckState, idx_v: u64, len_v: u64) -> bool {
-    scan(ir, cs, idx_v, len_v, 0)
+    let num_lt: bool = idx_v > 0 && idx_v < 512 && len_v > 0 && len_v < 512
+        && cs.val_known[idx_v] == 1 && cs.val_known[len_v] == 1
+        && cs.val_lo_neg[idx_v] == 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_lo_neg[len_v] == 0
+        && cs.val_hi[idx_v] < cs.val_lo[len_v];
+    transition num_lt {
+        true -> true,
+        _ -> scan(ir, cs, idx_v, len_v, 0)
+    }
     machine scan(ir: @|fir|::FlatIR, cs: @CheckState, idx_v: u64, len_v: u64, k: u64) -> bool {
         transition k < cs.rel_count && k < 32 {
             true -> step(ir, cs, idx_v, len_v, k),
@@ -3044,7 +3067,7 @@ machine check_borrow_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @m
         let ps: u8 = cs.place_state[pid];
         let miss_err: u8 = match ps == PSTATE_MOVED || ps == PSTATE_PARTIAL { true -> CHK_USE_AFTER_MOVE, _ -> CHK_UNINIT_READ };
         transition {
-            (cs.place_init_mask[pid] & mask) != mask -> reject(cs, miss_err, idx, ins.src_tok),
+            ir.places[pid].type_id != |fir|::TY_ARRAY && (cs.place_init_mask[pid] & mask) != mask -> reject(cs, miss_err, idx, ins.src_tok),
             need_excl && ir.places[pid].mutable_flag != 1 -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             has_loan_conflict(cs, pid, mask, need_excl) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             true -> record_loan(dst, pid, access, mask, idx, ins.src_tok, cs)
@@ -3082,7 +3105,7 @@ machine check_borrow_field_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, 
         let ps: u8 = cs.place_state[pid];
         let miss_err: u8 = match ps == PSTATE_MOVED || ps == PSTATE_PARTIAL { true -> CHK_USE_AFTER_MOVE, _ -> CHK_UNINIT_READ };
         transition {
-            (cs.place_init_mask[pid] & mask) != mask -> reject(cs, miss_err, idx, ins.src_tok),
+            ir.places[pid].type_id != |fir|::TY_ARRAY && (cs.place_init_mask[pid] & mask) != mask -> reject(cs, miss_err, idx, ins.src_tok),
             need_excl && ir.places[pid].mutable_flag != 1 -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             has_loan_conflict(cs, pid, mask, need_excl) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             true -> record_fb(dst, pid, access, mask, idx, ins.src_tok, cs)
@@ -3700,14 +3723,36 @@ machine check_slice_len_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs:
     machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, pid < 128 {
         transition ir.places[pid].type_id == |fir|::TY_SLICE {
-            true -> record(dst, pid, cs),
+            true -> record(ir, dst, pid, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
-    machine record(dst: u64, pid: u64, cs: @mutable CheckState) -> bool
+    machine record(ir: @|fir|::FlatIR, dst: u64, pid: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, pid < 128 {
         cs.slice_len_val[pid] = dst;
-        set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, carrier_max_sm(|fir|::TY_U64), cs)
+        let pv: u64 = cs.place_val[pid];
+        let is_fixed: bool = pv > 0 && pv < 512 && cs.val_known[pv] == 1
+            && cs.val_lo_neg[pv] == 0 && cs.val_hi_neg[pv] == 0
+            && cs.val_lo[pv] == cs.val_hi[pv] && cs.val_lo[pv] > 0
+            && is_fixed_len_slice_val(ir, pv);
+        let vlen: u64 = match is_fixed { true -> cs.val_lo[pv], _ -> 0 };
+        transition is_fixed {
+            true -> set_val_bounds(dst, SmInt { neg: 0, mag: vlen }, SmInt { neg: 0, mag: vlen }, cs),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, carrier_max_sm(|fir|::TY_U64), cs)
+        }
+    }
+    machine is_fixed_len_slice_val(ir: @|fir|::FlatIR, vid: u64) -> bool
+    requires vid < 512 {
+        let di: u64 = ir.vals[vid].def_inst;
+        transition di > 0 && di < 512 {
+            true -> chk_op(ir, di),
+            _ -> false
+        }
+        machine chk_op(ir: @|fir|::FlatIR, di: u64) -> bool
+        requires di < 512 {
+            let op: u8 = ir.insts[di].op;
+            op == |fir|::OP_BYTE_VIEW_EST || op == |fir|::OP_MAKE_SLICE
+        }
     }
 }
 
@@ -5191,6 +5236,402 @@ machine check_extent_merge_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR
     }
 }
 
+// --- M13 Recasts, Byte Views, Wire Codecs, Bitfields, and Location Alignment (O(1) flag checks) ---
+
+data LayoutTypeInfo [copy] {
+    ok: bool;
+    byte_size: u64;
+    align: u64;
+    layout_flags: u8;
+    domain_mask: u64;
+    obs_kind: u8;
+    has_policy: bool;
+    tid: u64;
+}
+
+// Lookup interned TypeEntry index for a DECL_DATA record/sum (2-state scan).
+machine chk_find_data_tid(prog: @|arena|::ProgramArena, did: u64) -> u64 {
+    walk(prog, did, 27)
+    machine walk(prog: @|arena|::ProgramArena, did: u64, i: u64) -> u64 {
+        transition i <= prog.type_count && i < 256 {
+            true -> step(prog, did, i),
+            _ -> 0
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, did: u64, i: u64) -> u64
+    requires i < 256 {
+        let te: |arena|::TypeEntry = prog.types[i];
+        transition (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.decl_id == did {
+            true -> i,
+            _ -> walk(prog, did, i + 1)
+        }
+    }
+}
+
+// Check if any domain bit in `dmask` carries an access policy or atomic/external observation protocol.
+machine mask_access_obs_info(prog: @|arena|::ProgramArena, dmask: u64) -> u64 {
+    transition dmask == 0 || prog.access_policies.dirty == 0 {
+        true -> 0,
+        _ -> walk(prog, dmask, 4, 0, 0)
+    }
+    machine walk(prog: @|arena|::ProgramArena, dmask: u64, bit: u64, has_p: u64, obs: u64) -> u64 {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> step(prog, dmask, bit, has_p, obs),
+            _ -> (((has_p & 1) << 8) | (obs & 255))
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, dmask: u64, bit: u64, has_p: u64, obs: u64) -> u64
+    requires bit >= 4, bit < 64 {
+        let bmask: u64 = |arena|::bit_u64(bit as u8);
+        let hit: bool = (dmask & bmask) != 0;
+        let nhp: u64 = match hit && prog.access_policies.has_policy[bit] != 0 { true -> 1, _ -> has_p };
+        let ob: u64 = match hit { true -> (prog.access_policies.obs_kind[bit] as u64), _ -> 0 };
+        let nobs: u64 = match ob > obs { true -> ob, _ -> obs };
+        transition { _ -> walk(prog, dmask, bit + 1, nhp, nobs) }
+    }
+}
+
+// Resolve static layout geometry & precomputed layout_flags for a type_id (O(1) for builtins/LayoutStorage).
+machine type_layout_info(prog: @|arena|::ProgramArena, raw_ty: u16, elem_ty: u16, field_cnt: u64) -> LayoutTypeInfo {
+    let dmask: u64 = |fir|::type_domain_mask(prog, raw_ty);
+    let bty: u16 = |fir|::strip_domains(prog, raw_ty);
+    let ap_info: u64 = mask_access_obs_info(prog, dmask);
+    let has_pol: bool = (ap_info >> 8) != 0;
+    let obs_k: u8 = (ap_info & 255) as u8;
+    transition {
+        bty == |fir|::TY_ARRAY -> arr_info(prog, elem_ty, field_cnt, dmask, obs_k, has_pol),
+        |fir|::is_layout_storage_type(bty) -> ls_info(prog, |fir|::layout_storage_tid(bty), dmask, obs_k, has_pol),
+        |fir|::is_data_type(bty) -> data_info(prog, |fir|::data_decl_id(bty), dmask, obs_k, has_pol),
+        (bty as u64) > 0 && (bty as u64) < 256 -> prim_info(prog, bty as u64, dmask, obs_k, has_pol),
+        _ -> LayoutTypeInfo { ok: false, byte_size: 0, align: 1, layout_flags: 0, domain_mask: dmask, obs_kind: obs_k, has_policy: has_pol, tid: 0 }
+    }
+    machine prim_info(prog: @|arena|::ProgramArena, tid: u64, dmask: u64, obs_k: u8, has_pol: bool) -> LayoutTypeInfo
+    requires tid < 256 {
+        let te: |arena|::TypeEntry = prog.types[tid];
+        let al: u64 = match te.align == 0 { true -> 1, _ -> te.align };
+        LayoutTypeInfo { ok: true, byte_size: te.byte_size, align: al, layout_flags: te.layout_flags, domain_mask: dmask, obs_kind: obs_k, has_policy: has_pol, tid: tid }
+    }
+    machine ls_info(prog: @|arena|::ProgramArena, tid: u64, dmask: u64, obs_k: u8, has_pol: bool) -> LayoutTypeInfo {
+        transition tid > 0 && tid < 256 {
+            true -> prim_info(prog, tid, dmask, obs_k, has_pol),
+            _ -> LayoutTypeInfo { ok: false, byte_size: 0, align: 1, layout_flags: 0, domain_mask: dmask, obs_kind: obs_k, has_policy: has_pol, tid: 0 }
+        }
+    }
+    machine data_info(prog: @|arena|::ProgramArena, did: u64, dmask: u64, obs_k: u8, has_pol: bool) -> LayoutTypeInfo {
+        let tid: u64 = chk_find_data_tid(prog, did);
+        transition tid > 0 && tid < 256 {
+            true -> prim_info(prog, tid, dmask, obs_k, has_pol),
+            _ -> LayoutTypeInfo { ok: false, byte_size: 0, align: 1, layout_flags: 0, domain_mask: dmask, obs_kind: obs_k, has_policy: has_pol, tid: 0 }
+        }
+    }
+    machine arr_info(prog: @|arena|::ProgramArena, ety: u16, cnt: u64, dmask: u64, obs_k: u8, has_pol: bool) -> LayoutTypeInfo {
+        let ei: LayoutTypeInfo = match |fir|::is_data_type(ety) {
+            true -> data_info(prog, |fir|::data_decl_id(ety), 0, 0, false),
+            _ -> match (ety as u64) > 0 && (ety as u64) < 256 { true -> prim_info(prog, ety as u64, 0, 0, false), _ -> LayoutTypeInfo { ok: false, byte_size: 0, align: 1, layout_flags: 0, domain_mask: 0, obs_kind: 0, has_policy: false, tid: 0 } }
+        };
+        let stride: u64 = |arena|::align_up(ei.byte_size, ei.align);
+        let lfl: u8 = match cnt == 0 {
+            true -> |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID,
+            _ -> match stride == ei.byte_size { true -> ei.layout_flags, _ -> 0 }
+        };
+        let ok_sz: bool = ei.ok && stride <= 65536 && cnt <= 1024;
+        LayoutTypeInfo {
+            ok: ok_sz,
+            byte_size: match ok_sz { true -> stride * cnt, _ -> 0 },
+            align: ei.align,
+            layout_flags: lfl,
+            domain_mask: dmask,
+            obs_kind: obs_k,
+            has_policy: has_pol,
+            tid: 0
+        }
+    }
+}
+
+// Resolve pointee LayoutTypeInfo for a Place (unwrapping borrow places to their elem_type).
+machine place_pointee_info(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> LayoutTypeInfo
+requires pid < 128 {
+    let p: |fir|::Place = ir.places[pid];
+    let is_b: bool = |fir|::is_borrow_type(p.type_id);
+    transition is_b {
+        true -> type_layout_info(prog, p.elem_type, 0, 1),
+        _ -> type_layout_info(prog, p.type_id, p.elem_type, p.field_count)
+    }
+}
+
+// Check OP_RECAST (81): `@x as @Target` / `@mutable x as @mutable Target` / `@slice as @[T; N]`.
+machine check_recast_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let src_v: u64 = ins.arg0;
+    let dst_pt: u64 = ins.arg1;
+    transition ins.dst > 0 && ins.dst < 512 && src_v > 0 && src_v < 512 && dst_pt > 0 && dst_pt < 256 {
+        true -> verify(prog, ir, ins, idx, ins.dst, src_v, dst_pt, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, src_v: u64, dst_pt: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, src_v < 512, dst_pt < 256 {
+        let flags: u64 = ins.imm >> 8;
+        let dst_acc: u64 = ins.imm & 255;
+        let src_ty: u16 = ir.vals[src_v].type_id;
+        let di: u64 = ir.vals[src_v].def_inst;
+        let src_acc: u64 = get_src_acc(ir, src_ty, di);
+        let is_sl_to_arr: bool = (flags & |fir|::RECAST_FLAG_SLICE_TO_ARR) != 0;
+        let dst_te: |arena|::TypeEntry = prog.types[dst_pt];
+        transition {
+            dst_acc == |fir|::ACCESS_MUT && src_acc != |fir|::ACCESS_MUT -> reject(cs, CHK_RECAST_AUTHORITY, idx, ins.src_tok),
+            is_sl_to_arr -> check_slice_to_arr(ir, ins, idx, dst, src_v, di, dst_te, cs),
+            _ -> check_same_storage(prog, ir, ins, idx, dst, src_v, di, dst_pt, dst_te, dst_acc, flags, cs)
+        }
+    }
+    machine get_src_acc(ir: @|fir|::FlatIR, src_ty: u16, di: u64) -> u64 {
+        transition {
+            src_ty == |fir|::TY_BORROW_MUT -> |fir|::ACCESS_MUT,
+            src_ty == |fir|::TY_BORROW -> |fir|::ACCESS_SHARED,
+            di > 0 && di < 512 -> chk_sl_acc(ir, di),
+            _ -> |fir|::ACCESS_SHARED
+        }
+        machine chk_sl_acc(ir: @|fir|::FlatIR, di: u64) -> u64
+        requires di < 512 {
+            let dins: |fir|::Inst = ir.insts[di];
+            let pid: u64 = match dins.op == |fir|::OP_READ { true -> dins.arg0, _ -> dins.arg1 };
+            transition pid > 0 && pid < 128 && ir.places[pid].mutable_flag == 1 {
+                true -> |fir|::ACCESS_MUT,
+                _ -> |fir|::ACCESS_SHARED
+            }
+        }
+    }
+    machine check_slice_to_arr(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, src_v: u64, di: u64, dst_te: |arena|::TypeEntry, cs: @mutable CheckState) -> bool
+    requires dst < 512, src_v < 512 {
+        let want_n: u64 = dst_te.array_len;
+        let proved: bool = dst_te.kind == |arena|::TYK_ARRAY && want_n > 0 && slice_len_proved_eq(ir, di, want_n, cs);
+        transition proved {
+            true -> finish_rc(dst, src_v, cs),
+            _ -> reject(cs, CHK_RECAST_GEOMETRY, idx, ins.src_tok)
+        }
+    }
+    machine slice_len_proved_eq(ir: @|fir|::FlatIR, di: u64, want_n: u64, cs: @CheckState) -> bool {
+        transition di > 0 && di < 512 {
+            true -> chk_di(ir, di, want_n, cs),
+            _ -> false
+        }
+        machine chk_di(ir: @|fir|::FlatIR, di: u64, want_n: u64, cs: @CheckState) -> bool
+        requires di < 512 {
+            let dins: |fir|::Inst = ir.insts[di];
+            let lo_v: u64 = (dins.imm >> 16) & 65535;
+            let hi_v: u64 = dins.imm & 65535;
+            transition {
+                dins.op == |fir|::OP_MAKE_SLICE -> (dins.imm == want_n),
+                dins.op == |fir|::OP_MAKE_SUBSLICE && lo_v > 0 && lo_v < 512 && hi_v > 0 && hi_v < 512
+                    -> sub_eq(lo_v, hi_v, want_n, cs),
+                dins.op == |fir|::OP_READ && dins.arg0 > 0 && dins.arg0 < 128
+                    -> place_sl_eq(dins.arg0, want_n, cs),
+                _ -> false
+            }
+        }
+        machine sub_eq(lo_v: u64, hi_v: u64, want_n: u64, cs: @CheckState) -> bool
+        requires lo_v < 512, hi_v < 512 {
+            cs.val_known[lo_v] == 1 && cs.val_known[hi_v] == 1
+                && cs.val_lo_neg[lo_v] == 0 && cs.val_hi_neg[lo_v] == 0
+                && cs.val_lo_neg[hi_v] == 0 && cs.val_hi_neg[hi_v] == 0
+                && cs.val_lo[lo_v] == cs.val_hi[lo_v]
+                && cs.val_lo[hi_v] == cs.val_hi[hi_v]
+                && cs.val_lo[hi_v] >= cs.val_lo[lo_v]
+                && (cs.val_lo[hi_v] - cs.val_lo[lo_v]) == want_n
+        }
+        machine place_sl_eq(pid: u64, want_n: u64, cs: @CheckState) -> bool
+        requires pid < 128 {
+            let lv: u64 = cs.slice_len_val[pid];
+            transition lv > 0 && lv < 512 {
+                true -> val_eq_n(lv, want_n, cs),
+                _ -> false
+            }
+        }
+        machine val_eq_n(lv: u64, want_n: u64, cs: @CheckState) -> bool
+        requires lv < 512 {
+            cs.val_known[lv] == 1 && cs.val_lo_neg[lv] == 0 && cs.val_hi_neg[lv] == 0
+                && cs.val_lo[lv] == want_n && cs.val_hi[lv] == want_n
+        }
+    }
+    machine check_same_storage(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, src_v: u64, di: u64, dst_pt: u64, dst_te: |arena|::TypeEntry, dst_acc: u64, flags: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, src_v < 512 {
+        let src_pid: u64 = get_src_pid(ir, di);
+        transition src_pid > 0 && src_pid < 128 {
+            true -> chk_rules(prog, ir, ins, idx, dst, src_v, src_pid, dst_pt, dst_te, dst_acc, flags, cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine get_src_pid(ir: @|fir|::FlatIR, di: u64) -> u64 {
+        transition di > 0 && di < 512 {
+            true -> read_sp(ir, di),
+            _ -> 0
+        }
+        machine read_sp(ir: @|fir|::FlatIR, di: u64) -> u64
+        requires di < 512 {
+            let dins: |fir|::Inst = ir.insts[di];
+            transition {
+                dins.op == |fir|::OP_BORROW || dins.op == |fir|::OP_READ || dins.op == |fir|::OP_REBORROW -> dins.arg0,
+                _ -> 0
+            }
+        }
+    }
+    machine chk_rules(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, src_v: u64, src_pid: u64, dst_pt: u64, dst_te: |arena|::TypeEntry, dst_acc: u64, flags: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, src_v < 512, src_pid < 128 {
+        let si: LayoutTypeInfo = place_pointee_info(prog, ir, src_pid);
+        let dst_al: u64 = match dst_te.align == 0 { true -> 1, _ -> dst_te.align };
+        let same_ty: bool = si.tid != 0 && si.tid == dst_pt;
+        let is_mut: bool = dst_acc == |fir|::ACCESS_MUT;
+        let is_def: bool = (flags & |fir|::RECAST_FLAG_DEFERRED) != 0;
+        let auth_bad: bool = si.obs_kind == |arena|::OBS_ATOMIC || si.obs_kind == |arena|::OBS_EXTERNAL || si.has_policy;
+        let geom_ok: bool = si.ok && si.byte_size == dst_te.byte_size && dst_al <= si.align;
+        let pad_ok: bool = same_ty || (si.layout_flags & |arena|::TYF_NO_PADDING) != 0;
+        let sh_bits_ok: bool = same_ty || (dst_te.layout_flags & |arena|::TYF_ALL_BITS_VALID) != 0;
+        let mut_bits_ok: bool = is_def || ((si.layout_flags & |arena|::TYF_ALL_BITS_VALID) != 0 && (dst_te.layout_flags & |arena|::TYF_ALL_BITS_VALID) != 0 && si.domain_mask == 0);
+        transition {
+            auth_bad -> reject(cs, CHK_RECAST_AUTHORITY, idx, ins.src_tok),
+            !geom_ok -> reject(cs, CHK_RECAST_GEOMETRY, idx, ins.src_tok),
+            !pad_ok -> reject(cs, CHK_RECAST_PADDING, idx, ins.src_tok),
+            !is_mut && !sh_bits_ok -> reject(cs, CHK_RECAST_INVALID_BITS, idx, ins.src_tok),
+            is_mut && !mut_bits_ok -> reject(cs, CHK_RECAST_INVALID_BITS, idx, ins.src_tok),
+            _ -> finish_rc(dst, src_v, cs)
+        }
+    }
+    machine finish_rc(dst: u64, src_v: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, src_v < 512 {
+        cs.val_loan_id[dst] = cs.val_loan_id[src_v];
+        set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs)
+    }
+}
+
+// Check OP_BYTE_VIEW_EST (82): establish `@[u8]` / `@mutable [u8]` / `@[T]` over typed storage or slice.
+machine check_byte_view_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < 128 && ins.arg1 > 0 && ins.arg1 <= ir.place_count && ins.arg1 < 128 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, src_pid: u64, hdr_pid: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, src_pid < 128, hdr_pid < 128 {
+        let dst_acc: u64 = ins.imm & 15;
+        let est_k: u64 = (ins.imm >> 4) & 15;
+        let src_acc: u64 = (ins.imm >> 8) & 15;
+        let is_mut: bool = dst_acc == |fir|::ACCESS_MUT;
+        let sp: |fir|::Place = ir.places[src_pid];
+        let ety: u64 = ir.places[hdr_pid].elem_type as u64;
+        let si: LayoutTypeInfo = place_pointee_info(prog, ir, src_pid);
+        let auth_bad: bool = (is_mut && (src_acc != |fir|::ACCESS_MUT || sp.mutable_flag != 1))
+            || si.obs_kind == |arena|::OBS_ATOMIC || si.obs_kind == |arena|::OBS_EXTERNAL || si.has_policy;
+        let pad_ok: bool = si.ok && (si.layout_flags & |arena|::TYF_NO_PADDING) != 0;
+        let mut_bits_ok: bool = !is_mut || ((si.layout_flags & |arena|::TYF_ALL_BITS_VALID) != 0 && si.domain_mask == 0);
+        let esz: u64 = match ety > 0 && ety < 256 { true -> prog.types[ety].byte_size, _ -> 1 };
+        let eal: u64 = match ety > 0 && ety < 256 && prog.types[ety].align > 0 { true -> prog.types[ety].align, _ -> 1 };
+        let el_lfl: u8 = match ety > 0 && ety < 256 { true -> prog.types[ety].layout_flags, _ -> 0 };
+        let repr_ok: bool = est_k != |fir|::BV_WHOLE_REPR || (esz > 0 && si.byte_size % esz == 0 && eal <= si.align);
+        let el_ok: bool = (el_lfl & |arena|::TYF_ALL_BITS_VALID) != 0;
+        let view_len: u64 = match esz > 0 { true -> si.byte_size / esz, _ -> 0 };
+        transition {
+            auth_bad -> reject(cs, CHK_RECAST_AUTHORITY, idx, ins.src_tok),
+            !pad_ok -> reject(cs, CHK_RECAST_PADDING, idx, ins.src_tok),
+            !mut_bits_ok -> reject(cs, CHK_RECAST_INVALID_BITS, idx, ins.src_tok),
+            !el_ok -> reject(cs, CHK_RECAST_INVALID_BITS, idx, ins.src_tok),
+            !repr_ok -> reject(cs, CHK_RECAST_GEOMETRY, idx, ins.src_tok),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: view_len }, SmInt { neg: 0, mag: view_len }, cs)
+        }
+    }
+}
+
+// Check OP_WIRE_LOAD (83) and OP_WIRE_STORE (84): exact offset + width <= len and narrowing IntegerAt fit.
+machine check_wire_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let is_load: bool = ins.op == |fir|::OP_WIRE_LOAD;
+    let spid: u64 = match is_load { true -> ins.arg0, _ -> ins.dst };
+    let off_v: u64 = match is_load { true -> ins.arg1, _ -> ins.arg0 };
+    let w: u64 = ins.imm & 255;
+    transition spid > 0 && spid <= ir.place_count && spid < 128 && off_v > 0 && off_v < 512 && w > 0 && w <= 8 {
+        true -> verify(ir, ins, idx, is_load, spid, off_v, w, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, is_load: bool, spid: u64, off_v: u64, w: u64, cs: @mutable CheckState) -> bool
+    requires spid < 128, off_v < 512, w > 0, w <= 8 {
+        let p: |fir|::Place = ir.places[spid];
+        let len_v: u64 = cs.slice_len_val[spid];
+        let len_ok: bool = len_v > 0 && len_v < 512 && cs.val_known[len_v] == 1 && cs.val_lo_neg[len_v] == 0;
+        let off_ok: bool = cs.val_known[off_v] == 1 && cs.val_lo_neg[off_v] == 0 && cs.val_hi_neg[off_v] == 0;
+        let len_lo: u64 = match len_ok { true -> read_lo(len_v, cs), _ -> 0 };
+        let bnd_ok: bool = len_ok && off_ok && w <= len_lo && cs.val_hi[off_v] <= len_lo - w;
+        transition {
+            p.type_id != |fir|::TY_SLICE -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            !is_load && p.mutable_flag != 1 -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
+            !bnd_ok -> reject(cs, CHK_BYTE_VIEW_BOUNDS, idx, ins.src_tok),
+            is_load -> finish_load(ins, idx, cs),
+            _ -> check_store_fit(ins, idx, w, cs)
+        }
+    }
+    machine read_lo(lv: u64, cs: @CheckState) -> u64 {
+        transition lv < 512 { true -> get_lo(lv, cs), _ -> 0 }
+        machine get_lo(lv: u64, cs: @CheckState) -> u64 requires lv < 512 { cs.val_lo[lv] }
+    }
+    machine finish_load(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+        transition ins.dst > 0 && ins.dst < 512 {
+            true -> set_val_bounds(ins.dst, carrier_min(ins.type_id), carrier_max_sm(ins.type_id), cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine check_store_fit(ins: |fir|::Inst, idx: u64, w: u64, cs: @mutable CheckState) -> bool
+    requires w > 0, w <= 8 {
+        let nar: u64 = (ins.imm >> 16) & 1;
+        let val_v: u64 = ins.arg1;
+        transition {
+            val_v == 0 || val_v >= 512 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            nar == 0 -> true,
+            _ -> chk_narrow(val_v, w, idx, ins.src_tok, cs)
+        }
+    }
+    machine chk_narrow(val_v: u64, w: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires val_v < 512, w > 0, w <= 8 {
+        let max_fit: u64 = match w {
+            1 -> 255,
+            2 -> 65535,
+            3 -> 16777215,
+            4 -> 4294967295,
+            _ -> 18446744073709551615
+        };
+        let fits: bool = cs.val_known[val_v] == 1 && cs.val_lo_neg[val_v] == 0 && cs.val_hi_neg[val_v] == 0 && cs.val_hi[val_v] <= max_fit;
+        transition fits {
+            true -> true,
+            _ -> reject(cs, CHK_WIRE_DECODE_TOTALITY, idx, pos)
+        }
+    }
+}
+
+// Check OP_BITS_EXTRACT (85) and OP_BITS_INSERT (86).
+machine check_bits_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let dst_lsb: u64 = (ins.imm >> 16) & 65535;
+    let w: u64 = ins.imm & 65535;
+    let ok_range: bool = w > 0 && w <= 64 && dst_lsb <= 64 && w <= 64 - dst_lsb;
+    transition {
+        !ok_range -> reject(cs, CHK_LAYOUT_PLAN_INVALID, idx, ins.src_tok),
+        ins.op == |fir|::OP_BITS_EXTRACT && ins.dst > 0 && ins.dst < 512 -> set_ex(ins.dst, w, cs),
+        ins.op == |fir|::OP_BITS_INSERT && ins.dst > 0 && ins.dst < 128 && ir.places[ins.dst].mutable_flag == 1 -> true,
+        _ -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok)
+    }
+    machine set_ex(dst: u64, w: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, w > 0, w <= 64 {
+        let hi: u64 = match w == 64 { true -> 18446744073709551615, _ -> ((1u64 << w) - 1u64) };
+        set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: hi }, cs)
+    }
+}
+
+// Check OP_ALIGN_OF_LOC (87): returns observed alignment of PlaceId arg0 as TY_U64.
+machine check_align_of_loc_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < 128 {
+        true -> do_al(prog, ir, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine do_al(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, dst: u64, pid: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, pid < 128 {
+        let info: LayoutTypeInfo = place_pointee_info(prog, ir, pid);
+        let al: u64 = match info.ok && info.align > 0 { true -> info.align, _ -> 1 };
+        set_val_bounds(dst, SmInt { neg: 0, mag: al }, SmInt { neg: 0, mag: al }, cs)
+    }
+}
+
 // Standalone acyclic single-instruction checker dispatch (O(1) subject switch, keeps check_linear_block 2-state).
 machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.op {
@@ -5271,6 +5712,13 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         78 -> check_native_upgrade_mut_inst(ir, ins, idx, cs),     // OP_NATIVE_UPGRADE_MUT
         79 -> check_extent_split_inst(prog, ir, ins, idx, cs),     // OP_EXTENT_SPLIT
         80 -> check_extent_merge_inst(prog, ir, ins, idx, cs),     // OP_EXTENT_MERGE
+        81 -> check_recast_inst(prog, ir, ins, idx, cs),           // OP_RECAST
+        82 -> check_byte_view_inst(prog, ir, ins, idx, cs),        // OP_BYTE_VIEW_EST
+        83 -> check_wire_inst(ir, ins, idx, cs),                   // OP_WIRE_LOAD
+        84 -> check_wire_inst(ir, ins, idx, cs),                   // OP_WIRE_STORE
+        85 -> check_bits_inst(ir, ins, idx, cs),                   // OP_BITS_EXTRACT
+        86 -> check_bits_inst(ir, ins, idx, cs),                   // OP_BITS_INSERT
+        87 -> check_align_of_loc_inst(prog, ir, ins, idx, cs),     // OP_ALIGN_OF_LOC
         _  -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
 }

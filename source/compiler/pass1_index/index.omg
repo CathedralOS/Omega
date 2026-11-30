@@ -878,50 +878,71 @@ requires data_idx < 4093 {
     machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, name_idx: u64, flags: u8, first_m: u64, m_cnt: u64, fc_s: u64, fc_n: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires i < 4096 {
         let k: u16 = ts.tokens[i].kind;
+        let k_ret: [u8; 7] = "retired";
+        let is_ret: bool = k == |lex|::TOK_IDENT && i < 4092
+            && span_eq_lit(src, ts.tokens[i].start, ts.tokens[i].len, @k_ret[..])
+            && tok_kind(ts, i + 1) == |lex|::TOK_HASH;
         transition {
-            k == |lex|::TOK_RBRACE -> finish(ts, i + 1, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_RBRACE -> check_stable_ids(ts, i + 1, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            is_ret                 -> retired_parse(src, ts, i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             k == |lex|::TOK_IDENT  -> field_parse(src, ts, i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             _                      -> fail_zero(prog, ts.tokens[i].start)
         }
     }
 
+    machine retired_parse(src: @[u8], ts: @|lex|::TokenStream, r_idx: u64, name_idx: u64, flags: u8, first_m: u64, m_cnt: u64, fc_s: u64, fc_n: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires r_idx < 4092 {
+        let ok_ret: bool = tok_kind(ts, r_idx + 2) == |lex|::TOK_INT && tok_kind(ts, r_idx + 3) == |lex|::TOK_SEMI;
+        transition ok_ret {
+            true -> fields(src, ts, r_idx + 4, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            _ -> fail_zero(prog, tok_start(ts, r_idx))
+        }
+    }
+
     machine field_parse(src: @[u8], ts: @|lex|::TokenStream, f_idx: u64, name_idx: u64, flags: u8, first_m: u64, m_cnt: u64, fc_s: u64, fc_n: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires f_idx < 4096 {
-        let is_er: bool = f_idx < 4088 && is_erased_attr_at(src, ts, f_idx + 1);
-        let col_i: u64 = match is_er { true -> f_idx + 4, _ -> f_idx + 1 };
+        let has_hash: bool = f_idx < 4086 && tok_kind(ts, f_idx + 1) == |lex|::TOK_HASH && tok_kind(ts, f_idx + 2) == |lex|::TOK_INT;
+        let after_id: u64 = match has_hash { true -> f_idx + 3, _ -> f_idx + 1 };
+        let is_er: bool = after_id < 4088 && is_erased_attr_at(src, ts, after_id);
+        let col_i: u64 = match is_er { true -> after_id + 3, _ -> after_id };
         let mfl: u8 = match is_er { true -> |arena|::MEMBER_ERASED, _ -> 0 };
-        transition f_idx < 4088 && m_cnt < 512 && col_i < 4093 && tok_kind(ts, col_i) == |lex|::TOK_COLON {
-            true -> f_scan_ty(src, ts, f_idx, col_i + 1, col_i + 1, 0, mfl, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+        let sid_p: |lex|::ParsedInt = match has_hash {
+            true -> |lex|::parse_int_span(src, tok_start(ts, f_idx + 2), ts.tokens[f_idx + 2].len),
+            _ -> |lex|::ParsedInt { val: 0, suf_kind: 0, ok: false }
+        };
+        let has_sid: u8 = match has_hash && sid_p.ok { true -> 1, _ -> 0 };
+        transition f_idx < 4086 && m_cnt < 512 && col_i < 4093 && tok_kind(ts, col_i) == |lex|::TOK_COLON {
+            true -> f_scan_ty(src, ts, f_idx, col_i + 1, col_i + 1, 0, mfl, has_sid, sid_p.val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             _ -> fail_zero(prog, ts.tokens[f_idx].start)
         }
     }
 
-    machine f_scan_ty(src: @[u8], ts: @|lex|::TokenStream, f_idx: u64, ty_start: u64, cur: u64, depth: u64, mfl: u8, name_idx: u64, flags: u8, first_m: u64, m_cnt: u64, fc_s: u64, fc_n: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
-    requires f_idx < 4088, ty_start < 4094, m_cnt < 512 {
+    machine f_scan_ty(src: @[u8], ts: @|lex|::TokenStream, f_idx: u64, ty_start: u64, cur: u64, depth: u64, mfl: u8, has_sid: u8, sid_val: u64, name_idx: u64, flags: u8, first_m: u64, m_cnt: u64, fc_s: u64, fc_n: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires f_idx < 4086, ty_start < 4094, m_cnt < 512 {
         let k: u16 = tok_kind(ts, cur);
         transition {
-            depth == 0 && k == |lex|::TOK_SEMI && cur > ty_start && cur < 4095 -> field_push(src, ts, f_idx, ty_start, cur, mfl, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
-            (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT) && depth < 16 && cur < 4095 -> f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth + 1, mfl, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
-            (k == |lex|::TOK_RBRACKET || k == |lex|::TOK_GT) && depth > 0 && cur < 4095 -> f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth - 1, mfl, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_SHR && depth >= 2 && cur < 4095 -> f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth - 2, mfl, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
-            k != |lex|::TOK_RBRACE && k != |lex|::TOK_EOF && cur <= ts.count && cur < 4095 -> f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth, mfl, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            depth == 0 && k == |lex|::TOK_SEMI && cur > ty_start && cur < 4095 -> field_push(src, ts, f_idx, ty_start, cur, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT) && depth < 16 && cur < 4095 -> f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth + 1, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            (k == |lex|::TOK_RBRACKET || k == |lex|::TOK_GT) && depth > 0 && cur < 4095 -> f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth - 1, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_SHR && depth >= 2 && cur < 4095 -> f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth - 2, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            k != |lex|::TOK_RBRACE && k != |lex|::TOK_EOF && cur <= ts.count && cur < 4095 -> f_scan_ty(src, ts, f_idx, ty_start, cur + 1, depth, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             _ -> fail_zero(prog, ts.tokens[f_idx].start)
         }
     }
 
-    machine field_push(src: @[u8], ts: @|lex|::TokenStream, f_idx: u64, ty_start: u64, semi_i: u64, mfl: u8, name_idx: u64, flags: u8, first_m: u64, m_cnt: u64, fc_s: u64, fc_n: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
-    requires f_idx < 4088, ty_start < 4094, semi_i > ty_start, semi_i < 4095, m_cnt < 512 {
+    machine field_push(src: @[u8], ts: @|lex|::TokenStream, f_idx: u64, ty_start: u64, semi_i: u64, mfl: u8, has_sid: u8, sid_val: u64, name_idx: u64, flags: u8, first_m: u64, m_cnt: u64, fc_s: u64, fc_n: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires f_idx < 4086, ty_start < 4094, semi_i > ty_start, semi_i < 4095, m_cnt < 512 {
         let f_s: u64 = ts.tokens[f_idx].start;
         let f_l: u64 = ts.tokens[f_idx].len;
         let t_s: u64 = tok_start(ts, ty_start);
         let t_e: u64 = tok_end(ts, semi_i - 1);
         transition t_e >= t_s {
-            true -> do_member(src, ts, semi_i + 1, mfl, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, f_s, f_l, t_s, t_e - t_s, prog),
+            true -> do_member(src, ts, semi_i + 1, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, f_s, f_l, t_s, t_e - t_s, prog),
             _ -> fail_zero(prog, f_s)
         }
     }
 
-    machine do_member(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, mfl: u8, name_idx: u64, flags: u8, first_m: u64, m_cnt: u64, fc_s: u64, fc_n: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, f_s: u64, f_l: u64, t_s: u64, t_l: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    machine do_member(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, mfl: u8, has_sid: u8, sid_val: u64, name_idx: u64, flags: u8, first_m: u64, m_cnt: u64, fc_s: u64, fc_n: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, f_s: u64, f_l: u64, t_s: u64, t_l: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires m_cnt < 512 {
         let m: |arena|::Member = |arena|::Member { kind: |arena|::MEMBER_FIELD, type_id: 0, name_start: f_s, name_len: f_l, type_start: t_s, type_len: t_l, byte_offset: 0 };
         let ok: bool = |arena|::push_member(prog, m, f_s);
@@ -930,8 +951,24 @@ requires data_idx < 4093 {
             true -> { prog.member_flags[mc_now] = mfl; },
             _ -> {}
         };
+        match ok && has_sid != 0 && mc_now > 0 && mc_now < 512 {
+            true -> {
+                prog.layout_plans.dirty = 1;
+                prog.layout_plans.member_has_stable_id[mc_now] = 1;
+                prog.layout_plans.member_stable_id[mc_now] = sid_val;
+            },
+            _ -> {}
+        };
         transition ok {
             true -> fields(src, ts, next_i, name_idx, flags, first_m, m_cnt + 1, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            _ -> 0
+        }
+    }
+
+    machine check_stable_ids(ts: @|lex|::TokenStream, next_i: u64, name_idx: u64, flags: u8, first_m: u64, m_cnt: u64, fc_s: u64, fc_n: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+        let ok_ids: bool = validate_member_stable_ids(prog, first_m, m_cnt, tok_start(ts, name_idx));
+        transition ok_ids {
+            true -> finish(ts, next_i, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
@@ -3199,6 +3236,8 @@ machine resolve_scalar_tid(src: @[u8], start: u64, len: u64) -> u16 {
             b0 == 73 && b1 == 110 && b2 == 116 -> 20, // Int -> TY_INT
             b0 == 78 && b1 == 97 && b2 == 116  -> 21, // Nat -> TY_NAT
             b0 == 82 && b1 == 97 && b2 == 116  -> 22, // Rat -> TY_RAT
+            b0 == 102 && b1 == 51 && b2 == 50  -> 25, // f32 -> TY_F32
+            b0 == 102 && b1 == 54 && b2 == 52  -> 26, // f64 -> TY_F64
             _ -> 0
         }
     }
@@ -3320,8 +3359,12 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
     machine intern_w(prog: @mutable |arena|::ProgramArena, is_sig: bool, w: u64) -> u16 {
         let fl: u8 = match is_sig { true -> |arena|::TYF_SIGNED, _ -> 0 };
         let bsz: u64 = |arena|::width_to_bytes(w);
+        let lfl: u8 = match w == 8 || w == 16 || w == 32 || w == 64 {
+            true -> |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID,
+            _ -> 0
+        };
         |arena|::intern_type(prog, |arena|::TypeEntry {
-            kind: |arena|::TYK_PRIM, flags: fl, copy_kind: |arena|::COPY_COPY, lifetime_id: 0,
+            kind: |arena|::TYK_PRIM, flags: fl, layout_flags: lfl, copy_kind: |arena|::COPY_COPY, lifetime_id: 0,
             elem_ty: 0, decl_id: 0, array_len: 0, bit_width: w, byte_size: bsz, align: bsz
         })
     }
@@ -3329,6 +3372,13 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
         let pt: u16 = resolve_proof_qual_tid(src, start, len);
         transition pt != 0 {
             true -> pt,
+            _ -> check_layout_or_data(src, prog, start, len, max_did)
+        }
+    }
+    machine check_layout_or_data(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u16 {
+        let lt: u16 = resolve_layout_storage_type(src, prog, start, len, max_did);
+        transition lt != 0 {
+            true -> lt,
             _ -> check_data_decl(src, prog, start, len, max_did)
         }
     }
@@ -3389,7 +3439,7 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
     machine intern_self_sum(prog: @mutable |arena|::ProgramArena, did: u64) -> u16
     requires did < 512 {
         |arena|::intern_type(prog, |arena|::TypeEntry {
-            kind: |arena|::TYK_SUM, flags: 0, copy_kind: |arena|::COPY_COPY, lifetime_id: 0, elem_ty: 0, decl_id: did,
+            kind: |arena|::TYK_SUM, flags: 0, layout_flags: 0, copy_kind: |arena|::COPY_COPY, lifetime_id: 0, elem_ty: 0, decl_id: did,
             array_len: 0, bit_width: 0, byte_size: 8, align: 8
         })
     }
@@ -3398,8 +3448,9 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
         let d: |arena|::Decl = prog.decls[did];
         let al: u64 = match d.align == 0 { true -> 1, _ -> d.align };
         let kind: u8 = match (d.flags & |arena|::FLAG_IS_SUM) != 0 { true -> |arena|::TYK_SUM, _ -> |arena|::TYK_RECORD };
+        let lfl: u8 = lookup_decl_layout_flags(prog, did);
         |arena|::intern_type(prog, |arena|::TypeEntry {
-            kind: kind, flags: 0, copy_kind: d.copy_kind, lifetime_id: 0, elem_ty: 0, decl_id: did,
+            kind: kind, flags: 0, layout_flags: lfl, copy_kind: d.copy_kind, lifetime_id: 0, elem_ty: 0, decl_id: did,
             array_len: 0, bit_width: 0, byte_size: d.byte_size, align: al
         })
     }
@@ -3517,9 +3568,13 @@ machine resolve_field_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, star
         let te: |arena|::TypeEntry = prog.types[ety as u64];
         let al: u64 = match te.align == 0 { true -> 1, _ -> te.align };
         let stride: u64 = |arena|::align_up(te.byte_size, al);
+        let lfl: u8 = match cnt == 0 {
+            true -> |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID,
+            _ -> match stride == te.byte_size { true -> te.layout_flags, _ -> 0 }
+        };
         transition stride <= 65536 {
             true -> |arena|::intern_type(prog, |arena|::TypeEntry {
-                kind: |arena|::TYK_ARRAY, flags: 0, copy_kind: te.copy_kind, lifetime_id: 0, elem_ty: ety, decl_id: 0,
+                kind: |arena|::TYK_ARRAY, flags: 0, layout_flags: lfl, copy_kind: te.copy_kind, lifetime_id: 0, elem_ty: ety, decl_id: 0,
                 array_len: cnt, bit_width: 0, byte_size: stride * cnt, align: al
             }),
             _ -> 0
@@ -3556,7 +3611,7 @@ machine resolve_field_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, star
         let ck: u8 = match fl == 0 { true -> |arena|::COPY_COPY, _ -> |arena|::COPY_AFFINE };
         transition ety > 0 {
             true -> |arena|::intern_type(prog, |arena|::TypeEntry {
-                kind: |arena|::TYK_SLICE, flags: fl, copy_kind: ck, lifetime_id: 0, elem_ty: ety, decl_id: 0,
+                kind: |arena|::TYK_SLICE, flags: fl, layout_flags: |arena|::TYF_NO_PADDING, copy_kind: ck, lifetime_id: 0, elem_ty: ety, decl_id: 0,
                 array_len: 0, bit_width: 0, byte_size: 16, align: 8
             }),
             _ -> 0
@@ -3567,10 +3622,29 @@ machine resolve_field_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, star
         let ck: u8 = match fl == 0 { true -> |arena|::COPY_COPY, _ -> |arena|::COPY_AFFINE };
         transition ety > 0 {
             true -> |arena|::intern_type(prog, |arena|::TypeEntry {
-                kind: |arena|::TYK_BORROW, flags: fl, copy_kind: ck, lifetime_id: 0, elem_ty: ety, decl_id: 0,
+                kind: |arena|::TYK_BORROW, flags: fl, layout_flags: |arena|::TYF_NO_PADDING, copy_kind: ck, lifetime_id: 0, elem_ty: ety, decl_id: 0,
                 array_len: 0, bit_width: 0, byte_size: 8, align: 8
             }),
             _ -> 0
+        }
+    }
+}
+
+// Look up precomputed layout_flags for an already-laid-out DECL_DATA (2-state scan).
+public machine lookup_decl_layout_flags(prog: @|arena|::ProgramArena, did: u64) -> u8 {
+    walk(prog, did, 27)
+    machine walk(prog: @|arena|::ProgramArena, did: u64, i: u64) -> u8 {
+        transition i <= prog.type_count && i < 256 {
+            true -> step(prog, did, i),
+            _ -> 0
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, did: u64, i: u64) -> u8
+    requires i < 256 {
+        let te: |arena|::TypeEntry = prog.types[i];
+        transition (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.decl_id == did {
+            true -> te.layout_flags,
+            _ -> walk(prog, did, i + 1)
         }
     }
 }
@@ -3579,6 +3653,8 @@ data FieldLayoutStep [copy] {
     ok: bool;
     next_off: u64;
     next_al: u64;
+    leaf_bytes: u64;
+    layout_flags: u8;
     has_never: u8;
     copy_kind: u8;
 }
@@ -3594,7 +3670,7 @@ requires did < 512, slot < 512 {
     }
     machine fail_f(prog: @mutable |arena|::ProgramArena, pos: u64) -> FieldLayoutStep {
         _ = |arena|::fail_program(prog, pos);
-        FieldLayoutStep { ok: false, next_off: 0, next_al: 1, has_never: 0, copy_kind: 0 }
+        FieldLayoutStep { ok: false, next_off: 0, next_al: 1, leaf_bytes: 0, layout_flags: 0, has_never: 0, copy_kind: 0 }
     }
     machine place_f(prog: @mutable |arena|::ProgramArena, slot: u64, fty: u16, cur_off: u64, max_al: u64) -> FieldLayoutStep
     requires slot < 512, (fty as u64) < 256, cur_off <= 1000000 {
@@ -3610,13 +3686,13 @@ requires did < 512, slot < 512 {
     }
     machine fail_math_f(prog: @mutable |arena|::ProgramArena, pos: u64) -> FieldLayoutStep {
         _ = |arena|::fail_program_kind(prog, |arena|::CHK_MATH_TYPE_IN_RUNTIME, pos);
-        FieldLayoutStep { ok: false, next_off: 0, next_al: 1, has_never: 0, copy_kind: 0 }
+        FieldLayoutStep { ok: false, next_off: 0, next_al: 1, leaf_bytes: 0, layout_flags: 0, has_never: 0, copy_kind: 0 }
     }
     machine write_erased_f(prog: @mutable |arena|::ProgramArena, slot: u64, fty: u16, cur_off: u64, max_al: u64) -> FieldLayoutStep
     requires slot < 512 {
         prog.members[slot].type_id = fty;
         prog.members[slot].byte_offset = 0;
-        FieldLayoutStep { ok: true, next_off: cur_off, next_al: max_al, has_never: 0, copy_kind: |arena|::COPY_COPY }
+        FieldLayoutStep { ok: true, next_off: cur_off, next_al: max_al, leaf_bytes: 0, layout_flags: |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID, has_never: 0, copy_kind: |arena|::COPY_COPY }
     }
     machine place_rt_f(prog: @mutable |arena|::ProgramArena, slot: u64, fty: u16, te: |arena|::TypeEntry, cur_off: u64, max_al: u64) -> FieldLayoutStep
     requires slot < 512, cur_off <= 1000000 {
@@ -3626,15 +3702,15 @@ requires did < 512, slot < 512 {
         let aligned: u64 = |arena|::align_up(cur_off, fal);
         let next_al: u64 = match fal > max_al { true -> fal, _ -> max_al };
         transition aligned <= 1000000 && fsz <= 1000000 {
-            true -> write_f(prog, slot, fty, aligned, aligned + fsz, next_al, is_nev, te.copy_kind),
-            _ -> FieldLayoutStep { ok: false, next_off: 0, next_al: 1, has_never: 0, copy_kind: 0 }
+            true -> write_f(prog, slot, fty, aligned, aligned + fsz, next_al, fsz, te.layout_flags, is_nev, te.copy_kind),
+            _ -> FieldLayoutStep { ok: false, next_off: 0, next_al: 1, leaf_bytes: 0, layout_flags: 0, has_never: 0, copy_kind: 0 }
         }
     }
-    machine write_f(prog: @mutable |arena|::ProgramArena, slot: u64, fty: u16, off: u64, next_off: u64, next_al: u64, is_nev: u8, ck: u8) -> FieldLayoutStep
+    machine write_f(prog: @mutable |arena|::ProgramArena, slot: u64, fty: u16, off: u64, next_off: u64, next_al: u64, fsz: u64, lfl: u8, is_nev: u8, ck: u8) -> FieldLayoutStep
     requires slot < 512 {
         prog.members[slot].type_id = fty;
         prog.members[slot].byte_offset = off;
-        FieldLayoutStep { ok: true, next_off: next_off, next_al: next_al, has_never: is_nev, copy_kind: ck }
+        FieldLayoutStep { ok: true, next_off: next_off, next_al: next_al, leaf_bytes: fsz, layout_flags: lfl, has_never: is_nev, copy_kind: ck }
     }
 }
 
@@ -3760,7 +3836,7 @@ requires did < 512 {
         prog.decls[did].copy_kind = eff_ck;
         let tfl: u8 = match any_inh == 0 { true -> |arena|::TYF_NEVER, _ -> 0 };
         let tid: u16 = |arena|::intern_type(prog, |arena|::TypeEntry {
-            kind: |arena|::TYK_SUM, flags: tfl, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: did,
+            kind: |arena|::TYK_SUM, flags: tfl, layout_flags: 0, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: did,
             array_len: 0, bit_width: 0, byte_size: total, align: eff_al
         });
         tid > 0
@@ -3779,35 +3855,38 @@ requires did < 512 {
     }
 }
 
-// Compute real packed/aligned offsets, size, align, and copy_kind for one DECL_DATA (strictly 2-state loop).
+// Compute real packed/aligned offsets, size, align, layout_flags, and copy_kind for one DECL_DATA (strictly 2-state loop).
 machine layout_one_data(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64) -> bool
 requires did < 512 {
     let d: |arena|::Decl = prog.decls[did];
+    let init_lfl: u8 = |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID;
     transition {
         (d.flags & |arena|::FLAG_IS_SUM) != 0 -> layout_one_sum(src, prog, did),
         d.first_member <= 512 && d.member_count <= 512 && d.first_member + d.member_count <= 512
-            -> walk(src, prog, did, d.first_member, d.member_count, 0, 0, 1, 0, 0, 0),
+            -> walk(src, prog, did, d.first_member, d.member_count, 0, 0, 1, 0, init_lfl, 0, 0, 0),
         _ -> false
     }
-    machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, fm: u64, mc: u64, k: u64, cur_off: u64, max_al: u64, has_nev: u8, anc: u8, aln: u8) -> bool
+    machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, fm: u64, mc: u64, k: u64, cur_off: u64, max_al: u64, leaf_sum: u64, acc_lfl: u8, has_nev: u8, anc: u8, aln: u8) -> bool
     requires did < 512, fm <= 512, mc <= 512, fm + mc <= 512 {
         transition k < mc && fm + k < 512 {
-            true -> step(src, prog, did, fm, mc, k, fm + k, cur_off, max_al, has_nev, anc, aln),
-            _ -> check_copy(prog, did, cur_off, max_al, has_nev, anc, aln)
+            true -> step(src, prog, did, fm, mc, k, fm + k, cur_off, max_al, leaf_sum, acc_lfl, has_nev, anc, aln),
+            _ -> check_copy(prog, did, cur_off, max_al, leaf_sum, acc_lfl, has_nev, anc, aln)
         }
     }
-    machine step(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, fm: u64, mc: u64, k: u64, slot: u64, cur_off: u64, max_al: u64, has_nev: u8, anc: u8, aln: u8) -> bool
+    machine step(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, fm: u64, mc: u64, k: u64, slot: u64, cur_off: u64, max_al: u64, leaf_sum: u64, acc_lfl: u8, has_nev: u8, anc: u8, aln: u8) -> bool
     requires did < 512, fm <= 512, mc <= 512, fm + mc <= 512, k < mc, slot < 512 {
         let st: FieldLayoutStep = layout_one_field(src, prog, did, slot, cur_off, max_al);
         let n_nev: u8 = match has_nev != 0 || st.has_never != 0 { true -> 1, _ -> 0 };
         let n_nc: u8 = match anc != 0 || st.copy_kind != |arena|::COPY_COPY { true -> 1, _ -> 0 };
         let n_ln: u8 = match aln != 0 || st.copy_kind == |arena|::COPY_LINEAR { true -> 1, _ -> 0 };
+        let n_sum: u64 = match leaf_sum <= 1000000 && st.leaf_bytes <= 1000000 { true -> leaf_sum + st.leaf_bytes, _ -> leaf_sum };
+        let n_lfl: u8 = acc_lfl & st.layout_flags;
         transition st.ok {
-            true -> walk(src, prog, did, fm, mc, k + 1, st.next_off, st.next_al, n_nev, n_nc, n_ln),
+            true -> walk(src, prog, did, fm, mc, k + 1, st.next_off, st.next_al, n_sum, n_lfl, n_nev, n_nc, n_ln),
             _ -> false
         }
     }
-    machine check_copy(prog: @mutable |arena|::ProgramArena, did: u64, cur_off: u64, max_al: u64, has_nev: u8, anc: u8, aln: u8) -> bool
+    machine check_copy(prog: @mutable |arena|::ProgramArena, did: u64, cur_off: u64, max_al: u64, leaf_sum: u64, acc_lfl: u8, has_nev: u8, anc: u8, aln: u8) -> bool
     requires did < 512 {
         let d_fl: u8 = prog.decls[did].flags;
         let d_pos: u64 = prog.decls[did].name_start;
@@ -3815,22 +3894,29 @@ requires did < 512 {
         let is_lin_decl: bool = (d_fl & |arena|::FLAG_LINEAR) != 0;
         transition is_copy_decl && anc != 0 {
             true -> |arena|::fail_program_kind(prog, 24, d_pos),
-            _ -> commit(prog, did, cur_off, max_al, has_nev, is_copy_decl, is_lin_decl, aln)
+            _ -> commit(prog, did, cur_off, max_al, leaf_sum, acc_lfl, has_nev, is_copy_decl, is_lin_decl, aln)
         }
     }
-    machine commit(prog: @mutable |arena|::ProgramArena, did: u64, cur_off: u64, max_al: u64, has_nev: u8, is_copy_decl: bool, is_lin_decl: bool, aln: u8) -> bool
+    machine commit(prog: @mutable |arena|::ProgramArena, did: u64, cur_off: u64, max_al: u64, leaf_sum: u64, acc_lfl: u8, has_nev: u8, is_copy_decl: bool, is_lin_decl: bool, aln: u8) -> bool
     requires did < 512 {
         let total: u64 = |arena|::align_up(cur_off, max_al);
         let eff_ck: u8 = match is_lin_decl || aln != 0 {
             true -> |arena|::COPY_LINEAR,
             _ -> match is_copy_decl { true -> |arena|::COPY_COPY, _ -> |arena|::COPY_AFFINE }
         };
+        let has_inv: bool = prog.decls[did].contract_count > 0 || prog.decls[did].req_count > 0;
+        let no_pad: bool = leaf_sum == total && (acc_lfl & |arena|::TYF_NO_PADDING) != 0;
+        let all_bits: bool = no_pad && !has_inv && (acc_lfl & |arena|::TYF_ALL_BITS_VALID) != 0;
+        let final_lfl: u8 = match no_pad {
+            true -> match all_bits { true -> |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID, _ -> |arena|::TYF_NO_PADDING },
+            _ -> 0
+        };
         prog.decls[did].byte_size = total;
         prog.decls[did].align = max_al;
         prog.decls[did].copy_kind = eff_ck;
         let tfl: u8 = match has_nev != 0 { true -> |arena|::TYF_NEVER, _ -> 0 };
         let tid: u16 = |arena|::intern_type(prog, |arena|::TypeEntry {
-            kind: |arena|::TYK_RECORD, flags: tfl, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: did,
+            kind: |arena|::TYK_RECORD, flags: tfl, layout_flags: final_lfl, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: did,
             array_len: 0, bit_width: 0, byte_size: total, align: max_al
         });
         tid > 0
@@ -3937,8 +4023,358 @@ requires did < 512 {
     }
 }
 
+// --- M13 Stable #N identity validation, LayoutPlan validation, and LayoutStorage<T, Policy> ---
+
+machine member_has_dup_sid(prog: @|arena|::ProgramArena, first_m: u64, k: u64, want_sid: u64) -> bool
+requires first_m <= 512, k < 512 {
+    walk(prog, first_m, k, want_sid, 0)
+    machine walk(prog: @|arena|::ProgramArena, fm: u64, lim: u64, want: u64, j: u64) -> bool
+    requires fm <= 512, lim < 512 {
+        transition j < lim && fm + j < 512 {
+            true -> step(prog, fm, lim, want, j, fm + j),
+            _ -> false
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, fm: u64, lim: u64, want: u64, j: u64, slot: u64) -> bool
+    requires fm <= 512, lim < 512, j < 512, slot < 512 {
+        transition prog.layout_plans.member_has_stable_id[slot] != 0 && prog.layout_plans.member_stable_id[slot] == want {
+            true -> true,
+            _ -> walk(prog, fm, lim, want, j + 1)
+        }
+    }
+}
+
+machine validate_member_stable_ids(prog: @mutable |arena|::ProgramArena, first_m: u64, m_cnt: u64, err_pos: u64) -> bool {
+    transition prog.layout_plans.dirty == 0 || m_cnt == 0 {
+        true -> true,
+        _ -> start_chk(prog, first_m, m_cnt, err_pos)
+    }
+    machine start_chk(prog: @mutable |arena|::ProgramArena, fm: u64, mc: u64, err_pos: u64) -> bool {
+        transition fm <= 512 && mc <= 512 && fm + mc <= 512 {
+            true -> walk(prog, fm, mc, 0, 0, 0, err_pos),
+            _ -> true
+        }
+    }
+    machine walk(prog: @mutable |arena|::ProgramArena, fm: u64, mc: u64, k: u64, numbered: u64, unnumbered: u64, err_pos: u64) -> bool
+    requires fm <= 512, mc <= 512, fm + mc <= 512 {
+        transition k < mc && fm + k < 512 {
+            true -> step(prog, fm, mc, k, fm + k, numbered, unnumbered, err_pos),
+            _ -> finish(prog, numbered, unnumbered, err_pos)
+        }
+    }
+    machine step(prog: @mutable |arena|::ProgramArena, fm: u64, mc: u64, k: u64, slot: u64, numbered: u64, unnumbered: u64, err_pos: u64) -> bool
+    requires fm <= 512, mc <= 512, fm + mc <= 512, k < 512, slot < 512 {
+        let has_id: u8 = prog.layout_plans.member_has_stable_id[slot];
+        let sid: u64 = prog.layout_plans.member_stable_id[slot];
+        let dup: bool = has_id != 0 && member_has_dup_sid(prog, fm, k, sid);
+        let n_num: u64 = match has_id != 0 && numbered < 512 { true -> numbered + 1, _ -> numbered };
+        let n_un: u64 = match has_id == 0 && unnumbered < 512 { true -> unnumbered + 1, _ -> unnumbered };
+        transition dup {
+            true -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos),
+            _ -> walk(prog, fm, mc, k + 1, n_num, n_un, err_pos)
+        }
+    }
+    machine finish(prog: @mutable |arena|::ProgramArena, numbered: u64, unnumbered: u64, err_pos: u64) -> bool {
+        transition numbered > 0 && unnumbered > 0 {
+            true -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos),
+            _ -> true
+        }
+    }
+}
+
+// Compute effective byte span size for one LayoutPlan entry.
+machine plan_entry_byte_span(prog: @|arena|::ProgramArena, td: u64, e_slot: u64) -> u64
+requires td < 512, e_slot < 256 {
+    let kind: u8 = prog.layout_plans.entry_kind[e_slot];
+    let fkey: u64 = prog.layout_plans.entry_field_key[e_slot] as u64;
+    let fm: u64 = prog.decls[td].first_member;
+    let mc: u64 = prog.decls[td].member_count;
+    transition {
+        kind == |arena|::FPLAN_INT_AT -> (prog.layout_plans.entry_width[e_slot] as u64),
+        kind == |arena|::FPLAN_BITS -> ((prog.layout_plans.entry_aux[e_slot] >> 32) & 255),
+        kind == |arena|::FPLAN_AT && fkey < mc && fm <= 512 && fkey < 512 && fm + fkey < 512 -> read_f_sz(prog, fm + fkey),
+        _ -> 0
+    }
+    machine read_f_sz(prog: @|arena|::ProgramArena, m_slot: u64) -> u64
+    requires m_slot < 512 {
+        let fty: u64 = prog.members[m_slot].type_id as u64;
+        transition fty > 0 && fty < 256 {
+            true -> prog.types[fty].byte_size,
+            _ -> 0
+        }
+    }
+}
+
+// True if entry `fe + k` overlaps any earlier entry `fe + j` (j < k) in byte or bit coordinates.
+machine plan_entry_overlaps(prog: @|arena|::ProgramArena, td: u64, fe: u64, k: u64) -> bool
+requires td < 512, fe < 256, k < 256, fe + k < 256 {
+    let cur_slot: u64 = fe + k;
+    let ck: u8 = prog.layout_plans.entry_kind[cur_slot];
+    let c_off: u64 = prog.layout_plans.entry_offset[cur_slot];
+    let c_sz: u64 = plan_entry_byte_span(prog, td, cur_slot);
+    let c_aux: u64 = prog.layout_plans.entry_aux[cur_slot];
+    let c_w: u64 = prog.layout_plans.entry_width[cur_slot] as u64;
+    walk(prog, td, fe, k, ck, c_off, c_sz, c_aux, c_w, 0)
+    machine walk(prog: @|arena|::ProgramArena, td: u64, fe: u64, lim: u64, ck: u8, c_off: u64, c_sz: u64, c_aux: u64, c_w: u64, j: u64) -> bool
+    requires td < 512, fe < 256, lim < 256 {
+        transition j < lim && fe + j < 256 {
+            true -> step(prog, td, fe, lim, ck, c_off, c_sz, c_aux, c_w, j, fe + j),
+            _ -> false
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, td: u64, fe: u64, lim: u64, ck: u8, c_off: u64, c_sz: u64, c_aux: u64, c_w: u64, j: u64, j_slot: u64) -> bool
+    requires td < 512, fe < 256, lim < 256, j < 256, j_slot < 256 {
+        let jk: u8 = prog.layout_plans.entry_kind[j_slot];
+        let j_off: u64 = prog.layout_plans.entry_offset[j_slot];
+        let j_sz: u64 = plan_entry_byte_span(prog, td, j_slot);
+        let both_bits_same: bool = ck == |arena|::FPLAN_BITS && jk == |arena|::FPLAN_BITS && c_off == j_off;
+        let bit_ov: bool = both_bits_same && bits_overlap(c_aux, c_w, prog.layout_plans.entry_aux[j_slot], prog.layout_plans.entry_width[j_slot] as u64);
+        let byte_ov: bool = !both_bits_same && c_sz > 0 && j_sz > 0
+            && c_off <= 1000000 && j_off <= 1000000 && c_sz <= 1000000 && j_sz <= 1000000
+            && c_off < j_off + j_sz && j_off < c_off + c_sz;
+        transition bit_ov || byte_ov {
+            true -> true,
+            _ -> walk(prog, td, fe, lim, ck, c_off, c_sz, c_aux, c_w, j + 1)
+        }
+    }
+    machine bits_overlap(a_aux: u64, a_w: u64, b_aux: u64, b_w: u64) -> bool {
+        let a_lsb: u64 = (a_aux >> 16) & 65535;
+        let b_lsb: u64 = (b_aux >> 16) & 65535;
+        a_w > 0 && b_w > 0 && a_lsb < 64 && b_lsb < 64 && a_w <= 64 && b_w <= 64
+            && a_lsb < b_lsb + b_w && b_lsb < a_lsb + a_w
+    }
+}
+
+// True if field `fkey` is covered by entries in plan [fe..fe+ec) (and for FPLAN_BITS, tiled to exact bit width).
+machine plan_covers_field(prog: @|arena|::ProgramArena, fe: u64, ec: u64, fkey: u64, want_bits: u64) -> bool
+requires fe < 256, ec < 256 {
+    walk(prog, fe, ec, fkey, want_bits, 0, false, 0)
+    machine walk(prog: @|arena|::ProgramArena, fe: u64, ec: u64, fkey: u64, want_bits: u64, k: u64, direct: bool, bit_sum: u64) -> bool
+    requires fe < 256, ec < 256 {
+        transition k < ec && fe + k < 256 {
+            true -> step(prog, fe, ec, fkey, want_bits, k, fe + k, direct, bit_sum),
+            _ -> (direct || (want_bits > 0 && bit_sum == want_bits))
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, fe: u64, ec: u64, fkey: u64, want_bits: u64, k: u64, slot: u64, direct: bool, bit_sum: u64) -> bool
+    requires fe < 256, ec < 256, k < 256, slot < 256 {
+        let hit: bool = (prog.layout_plans.entry_field_key[slot] as u64) == fkey;
+        let ek: u8 = prog.layout_plans.entry_kind[slot];
+        let ew: u64 = prog.layout_plans.entry_width[slot] as u64;
+        let n_dir: bool = direct || (hit && ek != |arena|::FPLAN_BITS && ek != |arena|::FPLAN_NONE);
+        let n_bits: u64 = match hit && ek == |arena|::FPLAN_BITS && bit_sum <= 1024 && ew <= 64 { true -> bit_sum + ew, _ -> bit_sum };
+        transition { _ -> walk(prog, fe, ec, fkey, want_bits, k + 1, n_dir, n_bits) }
+    }
+}
+
+// Validate a LayoutPlan in `prog.layout_plans[plan_id]` per `wiki/spec/layouts/plans.md`.
+public machine validate_layout_plan(prog: @mutable |arena|::ProgramArena, plan_id: u64, err_pos: u64) -> bool {
+    transition plan_id > 0 && plan_id <= (prog.layout_plans.plan_count as u64) && plan_id < 64 {
+        true -> start_v(prog, plan_id, err_pos),
+        _ -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos)
+    }
+    machine start_v(prog: @mutable |arena|::ProgramArena, pid: u64, err_pos: u64) -> bool
+    requires pid < 64 {
+        let td: u64 = prog.layout_plans.plan_target_decl[pid] as u64;
+        let al: u64 = prog.layout_plans.plan_align[pid];
+        let sz: u64 = prog.layout_plans.plan_size_fixed[pid];
+        let fe: u64 = prog.layout_plans.plan_first_entry[pid] as u64;
+        let ec: u64 = prog.layout_plans.plan_entry_count[pid] as u64;
+        let al_pow2: bool = al >= 1 && al <= 64 && (al & (al - 1)) == 0;
+        transition al_pow2 && td > 0 && td < 512 && fe < 256 && ec < 256 && fe + ec < 256 && sz <= 1000000 {
+            true -> chk_entries(prog, pid, td, sz, fe, ec, 0, err_pos),
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos)
+        }
+    }
+    machine chk_entries(prog: @mutable |arena|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, k: u64, err_pos: u64) -> bool
+    requires pid < 64, td < 512, fe < 256, ec < 256, fe + ec < 256, sz <= 1000000 {
+        transition k < ec && fe + k < 256 {
+            true -> step_e(prog, pid, td, sz, fe, ec, k, fe + k, err_pos),
+            _ -> start_cov(prog, pid, td, sz, fe, ec, err_pos)
+        }
+    }
+    machine step_e(prog: @mutable |arena|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, k: u64, slot: u64, err_pos: u64) -> bool
+    requires pid < 64, td < 512, fe < 256, ec < 256, fe + ec < 256, k < 256, fe + k < 256, slot < 256, sz <= 1000000 {
+        let mc: u64 = prog.decls[td].member_count;
+        let fkey: u64 = prog.layout_plans.entry_field_key[slot] as u64;
+        let ek: u8 = prog.layout_plans.entry_kind[slot];
+        let off: u64 = prog.layout_plans.entry_offset[slot];
+        let span: u64 = plan_entry_byte_span(prog, td, slot);
+        let aux: u64 = prog.layout_plans.entry_aux[slot];
+        let ew: u64 = prog.layout_plans.entry_width[slot] as u64;
+        let bits_ok: bool = ek != |arena|::FPLAN_BITS
+            || (span > 0 && span <= 8 && ew > 0 && (((aux >> 16) & 65535) + ew) <= span * 8);
+        let bounds_ok: bool = ek != |arena|::FPLAN_NONE && fkey < mc && off <= sz && span <= sz - off && bits_ok;
+        let ov: bool = bounds_ok && plan_entry_overlaps(prog, td, fe, k);
+        transition bounds_ok && !ov {
+            true -> chk_entries(prog, pid, td, sz, fe, ec, k + 1, err_pos),
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos)
+        }
+    }
+    machine start_cov(prog: @mutable |arena|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, err_pos: u64) -> bool
+    requires pid < 64, td < 512, fe < 256, ec < 256 {
+        let d: |arena|::Decl = prog.decls[td];
+        transition d.first_member <= 512 && d.member_count <= 512 && d.first_member + d.member_count <= 512 {
+            true -> walk_cov(prog, pid, td, sz, fe, ec, d.first_member, d.member_count, 0, 0, |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID, err_pos),
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos)
+        }
+    }
+    machine walk_cov(prog: @mutable |arena|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, fm: u64, mc: u64, f: u64, leaf_sum: u64, acc_lfl: u8, err_pos: u64) -> bool
+    requires pid < 64, td < 512, fe < 256, ec < 256, fm <= 512, mc <= 512, fm + mc <= 512 {
+        transition f < mc && fm + f < 512 {
+            true -> step_cov(prog, pid, td, sz, fe, ec, fm, mc, f, fm + f, leaf_sum, acc_lfl, err_pos),
+            _ -> commit_v(prog, pid, td, sz, leaf_sum, acc_lfl)
+        }
+    }
+    machine step_cov(prog: @mutable |arena|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, fm: u64, mc: u64, f: u64, m_slot: u64, leaf_sum: u64, acc_lfl: u8, err_pos: u64) -> bool
+    requires pid < 64, td < 512, fe < 256, ec < 256, fm <= 512, mc <= 512, fm + mc <= 512, f < 512, m_slot < 512 {
+        let is_er: bool = (prog.member_flags[m_slot] & |arena|::MEMBER_ERASED) != 0;
+        let fty: u64 = prog.members[m_slot].type_id as u64;
+        let fsz: u64 = match !is_er && fty > 0 && fty < 256 { true -> prog.types[fty].byte_size, _ -> 0 };
+        let flfl: u8 = match !is_er && fty > 0 && fty < 256 { true -> prog.types[fty].layout_flags, _ -> |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID };
+        let fbits: u64 = match fsz <= 8 { true -> fsz * 8, _ -> 0 };
+        let cov: bool = is_er || plan_covers_field(prog, fe, ec, f, fbits);
+        let n_sum: u64 = match leaf_sum <= 1000000 && fsz <= 1000000 { true -> leaf_sum + fsz, _ -> leaf_sum };
+        transition cov {
+            true -> walk_cov(prog, pid, td, sz, fe, ec, fm, mc, f + 1, n_sum, acc_lfl & flfl, err_pos),
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos)
+        }
+    }
+    machine commit_v(prog: @mutable |arena|::ProgramArena, pid: u64, td: u64, sz: u64, leaf_sum: u64, acc_lfl: u8) -> bool
+    requires pid < 64, td < 512 {
+        let has_inv: bool = prog.decls[td].contract_count > 0 || prog.decls[td].req_count > 0;
+        let no_pad: bool = leaf_sum == sz && (acc_lfl & |arena|::TYF_NO_PADDING) != 0;
+        let all_bits: bool = no_pad && !has_inv && (acc_lfl & |arena|::TYF_ALL_BITS_VALID) != 0;
+        let base_fl: u8 = prog.layout_plans.plan_flags[pid] | |arena|::LPF_VALIDATED;
+        let f1: u8 = match no_pad { true -> base_fl | |arena|::LPF_NO_PADDING, _ -> base_fl };
+        let f2: u8 = match all_bits { true -> f1 | |arena|::LPF_ALL_BITS_VALID, _ -> f1 };
+        prog.layout_plans.plan_flags[pid] = f2;
+        true
+    }
+}
+
+// Build and validate a CAbi (policy_kind=1) or Packed (policy_kind=2) LayoutPlan for `td` and intern TYK_LAYOUT_STORAGE.
+public machine build_and_intern_layout_storage(prog: @mutable |arena|::ProgramArena, td: u64, policy_kind: u16, err_pos: u64) -> u16 {
+    transition td > 0 && td <= prog.decl_count && td < 512 && prog.decls[td].kind == |arena|::DECL_DATA && (prog.decls[td].flags & |arena|::FLAG_IS_SUM) == 0 {
+        true -> check_existing(prog, td, policy_kind, err_pos),
+        _ -> 0
+    }
+    machine check_existing(prog: @mutable |arena|::ProgramArena, td: u64, pkind: u16, err_pos: u64) -> u16
+    requires td < 512 {
+        let ex: u16 = |arena|::lookup_layout_plan(@prog.layout_plans, td as u16, pkind);
+        transition ex > 0 && (ex as u64) < 64 {
+            true -> intern_from_plan(prog, td, ex as u64),
+            _ -> build_entries(prog, td, pkind, err_pos)
+        }
+    }
+    machine build_entries(prog: @mutable |arena|::ProgramArena, td: u64, pkind: u16, err_pos: u64) -> u16
+    requires td < 512 {
+        let d: |arena|::Decl = prog.decls[td];
+        let fe: u64 = (prog.layout_plans.entry_count as u64) + 1;
+        transition d.first_member <= 512 && d.member_count <= 64 && d.first_member + d.member_count <= 512 && fe < 256 {
+            true -> walk_f(prog, td, pkind, d.first_member, d.member_count, fe, 0, 0, 1, err_pos),
+            _ -> 0
+        }
+    }
+    machine walk_f(prog: @mutable |arena|::ProgramArena, td: u64, pkind: u16, fm: u64, mc: u64, fe: u64, k: u64, cur_off: u64, max_al: u64, err_pos: u64) -> u16
+    requires td < 512, fm <= 512, mc <= 64, fm + mc <= 512, fe < 256 {
+        transition k < mc && fm + k < 512 {
+            true -> step_f(prog, td, pkind, fm, mc, fe, k, fm + k, cur_off, max_al, err_pos),
+            _ -> commit_plan(prog, td, pkind, fe, cur_off, max_al, err_pos)
+        }
+    }
+    machine step_f(prog: @mutable |arena|::ProgramArena, td: u64, pkind: u16, fm: u64, mc: u64, fe: u64, k: u64, m_slot: u64, cur_off: u64, max_al: u64, err_pos: u64) -> u16
+    requires td < 512, fm <= 512, mc <= 64, fm + mc <= 512, fe < 256, k < 64, m_slot < 512 {
+        let is_er: bool = (prog.member_flags[m_slot] & |arena|::MEMBER_ERASED) != 0;
+        let fty: u64 = prog.members[m_slot].type_id as u64;
+        let fsz: u64 = match !is_er && fty > 0 && fty < 256 { true -> prog.types[fty].byte_size, _ -> 0 };
+        let fal: u64 = match !is_er && fty > 0 && fty < 256 && prog.types[fty].align > 0 { true -> prog.types[fty].align, _ -> 1 };
+        let off: u64 = match pkind == 2 { true -> cur_off, _ -> |arena|::align_up(cur_off, fal) };
+        let next_al: u64 = match pkind == 2 { true -> 1, _ -> match fal > max_al { true -> fal, _ -> max_al } };
+        let ok_e: bool = is_er || |arena|::push_layout_entry(@mutable prog.layout_plans, k as u16, |arena|::FPLAN_AT, off, 0, 0) > 0;
+        let n_off: u64 = match !is_er && off <= 1000000 && fsz <= 1000000 { true -> off + fsz, _ -> cur_off };
+        transition ok_e {
+            true -> walk_f(prog, td, pkind, fm, mc, fe, k + 1, n_off, next_al, err_pos),
+            _ -> 0
+        }
+    }
+    machine commit_plan(prog: @mutable |arena|::ProgramArena, td: u64, pkind: u16, fe: u64, cur_off: u64, max_al: u64, err_pos: u64) -> u16
+    requires td < 512, fe < 256 {
+        let ec_now: u64 = prog.layout_plans.entry_count as u64;
+        let cnt: u64 = match ec_now + 1 >= fe && (ec_now + 1) - fe < 256 { true -> (ec_now + 1) - fe, _ -> 0 };
+        let eff_al: u64 = match pkind == 2 { true -> 1, _ -> max_al };
+        let total: u64 = match pkind == 2 { true -> cur_off, _ -> |arena|::align_up(cur_off, eff_al) };
+        let pfl: u8 = match pkind == 2 { true -> |arena|::LPF_PACKED, _ -> 0 };
+        let pid: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, td as u16, pkind, |arena|::BYTE_ORDER_NATIVE, pfl, total, eff_al, fe as u16, (cnt & 255) as u8);
+        transition pid > 0 && (pid as u64) < 64 && validate_layout_plan(prog, pid as u64, err_pos) {
+            true -> intern_from_plan(prog, td, pid as u64),
+            _ -> 0
+        }
+    }
+    machine intern_from_plan(prog: @mutable |arena|::ProgramArena, td: u64, pid: u64) -> u16
+    requires td < 512, pid < 64 {
+        let pfl: u8 = prog.layout_plans.plan_flags[pid];
+        let lfl: u8 = (match (pfl & |arena|::LPF_NO_PADDING) != 0 { true -> |arena|::TYF_NO_PADDING, _ -> 0 })
+            | (match (pfl & |arena|::LPF_ALL_BITS_VALID) != 0 { true -> |arena|::TYF_ALL_BITS_VALID, _ -> 0 });
+        let ck: u8 = prog.decls[td].copy_kind;
+        let bsz: u64 = prog.layout_plans.plan_size_fixed[pid];
+        let pal: u64 = prog.layout_plans.plan_align[pid];
+        let inner_tid: u16 = (100 + td) as u16;
+        |arena|::intern_type(prog, |arena|::TypeEntry {
+            kind: |arena|::TYK_LAYOUT_STORAGE,
+            flags: 0,
+            layout_flags: lfl,
+            copy_kind: ck,
+            lifetime_id: 0,
+            elem_ty: inner_tid,
+            decl_id: pid,
+            array_len: 0,
+            bit_width: 0,
+            byte_size: bsz,
+            align: pal
+        })
+    }
+}
+
+// Recognize `CLayout<T>`, `PackedLayout<T>`, and `LayoutStorage<T, Policy>` type applications.
+public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u16 {
+    let sp: NameArgsSpan = split_name_and_args(src, start, len);
+    let k_c: [u8; 7] = "CLayout";
+    let k_p: [u8; 12] = "PackedLayout";
+    let k_ls: [u8; 13] = "LayoutStorage";
+    transition {
+        sp.args_l > 0 && span_eq_lit(src, sp.name_s, sp.name_l, @k_c[..]) -> resolve_one_arg(src, prog, sp.args_s, sp.args_l, 1, max_did, start),
+        sp.args_l > 0 && span_eq_lit(src, sp.name_s, sp.name_l, @k_p[..]) -> resolve_one_arg(src, prog, sp.args_s, sp.args_l, 2, max_did, start),
+        sp.args_l > 0 && span_eq_lit(src, sp.name_s, sp.name_l, @k_ls[..]) -> resolve_two_args(src, prog, sp.args_s, sp.args_l, max_did, start),
+        _ -> 0
+    }
+    machine resolve_one_arg(src: @[u8], prog: @mutable |arena|::ProgramArena, a_s: u64, a_l: u64, pkind: u16, max_did: u64, err_pos: u64) -> u16 {
+        let did: u64 = find_data_before(src, prog, a_s, a_l, max_did);
+        let did2: u64 = match did > 0 { true -> did, _ -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, a_s, a_l) };
+        transition did2 > 0 {
+            true -> build_and_intern_layout_storage(prog, did2, pkind, err_pos),
+            _ -> 0
+        }
+    }
+    machine resolve_two_args(src: @[u8], prog: @mutable |arena|::ProgramArena, args_s: u64, args_l: u64, max_did: u64, err_pos: u64) -> u16 {
+        let a0: NameArgsSpan = nth_comma_span(src, args_s, args_l, 0);
+        let a1: NameArgsSpan = nth_comma_span(src, args_s, args_l, 1);
+        let p_sp: NameArgsSpan = split_name_and_args(src, a1.name_s, a1.name_l);
+        let k_cp: [u8; 10] = "CAbiPolicy";
+        let k_pp: [u8; 12] = "PackedPolicy";
+        let pkind: u16 = match span_eq_lit(src, p_sp.name_s, p_sp.name_l, @k_cp[..]) {
+            true -> 1,
+            _ -> match span_eq_lit(src, p_sp.name_s, p_sp.name_l, @k_pp[..]) { true -> 2, _ -> 0 }
+        };
+        transition {
+            a0.name_l > 0 && pkind > 0 -> resolve_one_arg(src, prog, a0.name_s, a0.name_l, pkind, max_did, err_pos),
+            _ -> 0
+        }
+    }
+}
+
 public machine resolve_layouts(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool {
-    transition prog.type_count < 24 {
+    transition prog.type_count < 26 {
         true -> seed_and_walk(src, prog),
         _ -> walk(src, prog, 1)
     }

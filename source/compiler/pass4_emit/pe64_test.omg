@@ -664,6 +664,7 @@ public machine run_all(
         && run_m10_termination(ts, prog, mono, ir, cs, out, img)
         && run_m11_proof_kernel(ts, prog, mono, ir, cs, out, img)
         && run_m12_resources_and_authority(ts, prog, mono, ir, cs, out, img)
+        && run_m13_layouts_codecs_recasts(ts, prog, mono, ir, cs, out, img)
 }
 
 machine test_pe64_m5_affine_copy_linear(
@@ -1002,6 +1003,87 @@ machine test_pe64_m12_atomics_tso_and_zero_work_bytes(
     let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok && img.len == 0;
 
     ok_p && ok_nf && ok_n
+}
+
+machine buf_has_seq4(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8) -> bool {
+    walk(out, b0, b1, b2, b3, 0)
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool {
+        transition out.len >= 4 && i <= out.len - 4 && i <= 65532 {
+            true -> step(out, b0, b1, b2, b3, i),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool
+    requires i <= 65532 {
+        transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 && out.bytes[i + 3] == b3 {
+            true -> true,
+            _ -> walk(out, b0, b1, b2, b3, i + 1)
+        }
+    }
+}
+
+machine buf_has_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool {
+    walk(out, b0, b1, b2, 0)
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool {
+        transition out.len >= 3 && i <= out.len - 3 && i <= 65533 {
+            true -> step(out, b0, b1, b2, i),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
+    requires i <= 65533 {
+        transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
+            true -> true,
+            _ -> walk(out, b0, b1, b2, i + 1)
+        }
+    }
+}
+
+machine buf_has_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool {
+    walk(out, b0, b1, 0)
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool {
+        transition out.len >= 2 && i <= out.len - 2 && i <= 65534 {
+            true -> step(out, b0, b1, i),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool
+    requires i <= 65534 {
+        transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 {
+            true -> true,
+            _ -> walk(out, b0, b1, i + 1)
+        }
+    }
+}
+
+// Group 39 (M13): End-to-end PE64 emission for CLayout/PackedLayout, zero-copy byte_view, and BE wire codecs (rol ax, 8 + bswap).
+machine test_pe64_m13_layouts_recasts_and_wire_be(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    let src: [u8; 362] = "data Pair{a:u8;b:u32;}machine main()->u64{let mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_u16_be(s,0,4660);write_u32_be(s,2,305419896);write_u64_be(s,6,72623859790382856);let a:u16=read_u16_be(s,0);let b:u32=read_u32_be(s,2);let c:u64=read_u64_be(s,6);size_of::<CLayout<Pair>>()+size_of::<PackedLayout<Pair>>()}";
+    let ok_pe: bool = |pe64|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, img) && img.ok;
+    let has_rol_ax_8: bool = ok_pe && buf_has_seq4(out, 102, 193, 192, 8);   // 66 C1 C0 08: rol ax, 8
+    let has_bswap32: bool = ok_pe && buf_has_seq2(out, 15, 200);            // 0F C8: bswap eax
+    let has_bswap64: bool = ok_pe && buf_has_seq3(out, 72, 15, 200);        // 48 0F C8: bswap rax
+    ok_pe && has_rol_ax_8 && has_bswap32 && has_bswap64
+}
+
+machine run_m13_layouts_codecs_recasts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    test_pe64_m13_layouts_recasts_and_wire_be(ts, prog, mono, ir, cs, out, img)
 }
 
 machine run_m12_resources_and_authority(
