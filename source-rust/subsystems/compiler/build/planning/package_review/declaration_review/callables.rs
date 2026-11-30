@@ -3,9 +3,9 @@
 //! requirements borrow Product's accepted module. Neither may infer a body for
 //! a declaration supplied elsewhere.
 
-use super::declarations::unavailable;
-use super::input::PolicySource;
-use super::services::{self, ReviewedService, reviewed_service, reviewed_services};
+use super::super::declarations::unavailable;
+use super::super::input::PolicySource;
+use super::super::services::{self, ReviewedService, reviewed_service, reviewed_services};
 use diagnostics::Diagnostic;
 use review_evidence::record::PackageReviewServiceIdentity;
 use review_evidence::record::{
@@ -21,7 +21,7 @@ use review_evidence::record::{
 use semantic_vocabulary::{MachineId, PackageKeyIdentity, ServiceId, TargetMachineCallable};
 use terminal_psi::{CrashRouteGuard, MachineContract, TerminalModule};
 
-pub(super) fn exposes_machine_interface(
+pub(in crate::planning::package_review) fn exposes_machine_interface(
     machine: &source_compiler::representations::source_state::machine::Machine,
 ) -> bool {
     use source_compiler::representations::declaration_selection::AuthoredDeclarationSelectionExposure;
@@ -37,7 +37,7 @@ struct CallableInventory<'a> {
 }
 
 impl PolicySource<'_> {
-    pub(super) fn build_callable(
+    pub(in crate::planning::package_review) fn build_callable(
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Option<PackagePolicyCallable>, Vec<Diagnostic>> {
@@ -45,7 +45,7 @@ impl PolicySource<'_> {
             return Ok(None);
         };
         let symbol = selected.rejoin(self.typed())?;
-        let (module, entry) = super::preparations::checked_program(self.build(), selected)?;
+        let (module, entry) = super::super::preparations::checked_program(self.build(), selected)?;
         let identity = self.nominal(symbol)?;
         if identity.owner != PackageReviewNominalOwner::Package(package) {
             return Err(unavailable(
@@ -76,7 +76,7 @@ impl PolicySource<'_> {
         .map(Some)
     }
 
-    pub(super) fn callables(
+    pub(in crate::planning::package_review) fn callables(
         &self,
         package: PackageKeyIdentity,
         service_names: &[ReviewedService],
@@ -539,7 +539,7 @@ impl PolicySource<'_> {
                         .machine_contracts(declaration)
                         .iter()
                         .chain(typed.state_contracts(state)),
-                    super::contracts::ContractScope {
+                    super::super::contracts::ContractScope {
                         owner: state.symbol,
                         subject: None,
                         parameters: typed.state_parameters(state),
@@ -562,7 +562,7 @@ impl PolicySource<'_> {
                 .machine_contracts(declaration)
                 .iter()
                 .chain(typed.state_contracts(state)),
-            super::contracts::ContractScope {
+            super::super::contracts::ContractScope {
                 owner: state.symbol,
                 subject: None,
                 parameters: typed.state_parameters(state),
@@ -573,12 +573,12 @@ impl PolicySource<'_> {
         )
     }
 
-    pub(super) fn signature_contracts<'clause>(
+    pub(in crate::planning::package_review) fn signature_contracts<'clause>(
         &self,
         clauses: impl IntoIterator<
             Item = &'clause source_compiler::representations::source_state::signature::SignatureContract,
         >,
-        scope: super::contracts::ContractScope<'_>,
+        scope: super::super::contracts::ContractScope<'_>,
         return_type: source_compiler::representations::source_state::types::TypeReferenceHandle,
     ) -> Result<Vec<review_evidence::record::PackageReviewCallableContract>, Vec<Diagnostic>> {
         use review_evidence::record::{
@@ -604,7 +604,7 @@ impl PolicySource<'_> {
                 ),
                 SignatureContractKind::Crashes { .. } => continue,
             };
-            let scope = super::contracts::ContractScope {
+            let scope = super::super::contracts::ContractScope {
                 result: (kind == PackageReviewContractKind::Ensures).then_some(return_type),
                 ..scope
             };
@@ -631,12 +631,12 @@ impl PolicySource<'_> {
     /// its route guards are alternatives, and an empty route list means `true`.
     /// The guards read the inputs as a `requires` does, so they are reviewed in
     /// the same positional scope. A `true` alternative covers the whole cause.
-    pub(super) fn signature_crash_routes<'clause>(
+    pub(in crate::planning::package_review) fn signature_crash_routes<'clause>(
         &self,
         clauses: impl IntoIterator<
             Item = &'clause source_compiler::representations::source_state::signature::SignatureContract,
         >,
-        scope: super::contracts::ContractScope<'_>,
+        scope: super::super::contracts::ContractScope<'_>,
     ) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {
         use review_evidence::record::PackageReviewContractFact;
         use source_compiler::representations::source_state::signature::SignatureContractKind;
@@ -693,7 +693,7 @@ impl PolicySource<'_> {
 /// Join the portable identities in the accepted module to the exact source
 /// declarations. Memberless service labels may appear in reach even though
 /// there is no boundary method whose correspondence could name their owner.
-pub(super) fn reviewed_invocations(
+pub(in crate::planning::package_review) fn reviewed_invocations(
     identities: &[ReviewedService],
     envelope: &terminal_psi::TerminalCallableEnvelope,
 ) -> Result<Vec<PackageReviewSynchronousInvocation>, Vec<Diagnostic>> {
@@ -707,7 +707,7 @@ pub(super) fn reviewed_invocations(
 }
 
 /// Exact service declarations named by the published contract or its checked body.
-pub(super) fn referenced_services(
+pub(in crate::planning::package_review) fn referenced_services(
     callable: &PackagePolicyCallable,
 ) -> impl Iterator<Item = &PackageReviewServiceIdentity> {
     let invocations = callable
@@ -727,7 +727,7 @@ pub(super) fn referenced_services(
 
 // These authority inventories belong to the accepted module, so inspect them
 // once before projecting its checked bodies rather than once per public helper.
-pub(super) fn validate_body_effect_inventory(
+pub(in crate::planning::package_review) fn validate_body_effect_inventory(
     module: &TerminalModule,
 ) -> Result<(), Vec<Diagnostic>> {
     if !module.execution.dynamic_dispatch.interfaces.is_empty()
@@ -762,7 +762,7 @@ pub(super) fn validate_body_effect_inventory(
     Ok(())
 }
 
-pub(super) fn body_effects(
+pub(in crate::planning::package_review) fn body_effects(
     module: &TerminalModule,
     body: &terminal_psi::TerminalMachine,
     original: &terminal_psi::UnoptimizedMachineBehavior,
@@ -950,7 +950,7 @@ fn reviewed_crash_cause(cause: semantic_vocabulary::CrashCause) -> PackageReview
     }
 }
 
-pub(super) fn published_crash_routes(
+pub(in crate::planning::package_review) fn published_crash_routes(
     declared: &[terminal_psi::CrashRouteBucket],
 ) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {
     let mut published = Vec::new();
@@ -972,7 +972,7 @@ pub(super) fn published_crash_routes(
 /// A guarded route is reviewed from its source clause, which states the guard
 /// over the callable's parameter positions. The checked buckets still decide
 /// which causes are guarded, so the two readings must agree on both.
-pub(super) fn published_source_crash_routes(
+pub(in crate::planning::package_review) fn published_source_crash_routes(
     checked: &[terminal_psi::CrashRouteBucket],
     source: impl FnOnce() -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>>,
 ) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {

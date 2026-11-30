@@ -1,6 +1,6 @@
 //! Name the actual calls and incoming dependency registration established
 //! during Product admission in the matching checked module.
-use super::super::{declarations::unavailable, input::PolicySource};
+use super::super::super::{declarations::unavailable, input::PolicySource};
 use diagnostics::Diagnostic;
 use review_evidence::record::PackageReviewNominalIdentity;
 use semantic_vocabulary::{PackageKeyIdentity, TargetMachineCallable as Callable};

@@ -3,7 +3,7 @@
 mod checked;
 pub use checked::CheckedProduct;
 
-use super::PlannedProduct;
+use super::super::PlannedProduct;
 use build_declarations::BuildDeclaration;
 use compiler::{NativeApplicationSettings, Program, SourceNativeTarget, StageSource};
 use declaration_scope::PackageDeclarationScope;

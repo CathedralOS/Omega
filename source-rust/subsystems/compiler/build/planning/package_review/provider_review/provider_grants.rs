@@ -3,7 +3,7 @@ use diagnostics::Diagnostic;
 use review_evidence::record::PackageReviewProviderGrantSelectorKind;
 use symbols::root_grants::AuthoredRootGrant;
 
-pub(super) fn by_plan(
+pub(in crate::planning::package_review) fn by_plan(
     selected: &compiler::SelectedProviderResult,
     authored: &[AuthoredRootGrant],
 ) -> Result<Vec<Vec<PackageReviewProviderGrantSelectorKind>>, Vec<Diagnostic>> {

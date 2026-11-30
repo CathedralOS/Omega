@@ -1,9 +1,9 @@
 //! Project ordinary public trait contracts from checked declarations.
 
-use super::contracts::ContractScope;
-use super::declarations::unavailable;
-use super::input::PolicySource;
-use super::telescope::SignatureScope;
+use super::super::contracts::ContractScope;
+use super::super::declarations::unavailable;
+use super::super::input::PolicySource;
+use super::super::telescope::SignatureScope;
 use diagnostics::Diagnostic;
 use review_evidence::record::{
     PackagePolicyConformanceShape, PackagePolicyTermination, PackagePolicyTraitRequirement,
@@ -16,7 +16,7 @@ use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_state::trait_definition::AppliedTraitScope;
 
 impl PolicySource<'_> {
-    pub(super) fn public_conformances(
+    pub(in crate::planning::package_review) fn public_conformances(
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Vec<PackagePolicyConformanceShape>, Vec<Diagnostic>> {
@@ -127,7 +127,7 @@ impl PolicySource<'_> {
         })
     }
 
-    pub(super) fn public_traits(
+    pub(in crate::planning::package_review) fn public_traits(
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Vec<PackagePolicyTraitShape>, Vec<Diagnostic>> {
@@ -161,7 +161,7 @@ impl PolicySource<'_> {
         rows.sort_by(|left, right| left.identity.cmp(&right.identity));
         Ok(rows)
     }
-    pub(super) fn trait_shape(
+    pub(in crate::planning::package_review) fn trait_shape(
         &self,
         declaration: &source_compiler::representations::source_state::trait_definition::TraitDefinition,
         requirements: Vec<PackagePolicyTraitRequirement>,
@@ -250,7 +250,7 @@ impl PolicySource<'_> {
         })
     }
 
-    pub(super) fn scoped_requirement_parameters(
+    pub(in crate::planning::package_review) fn scoped_requirement_parameters(
         &self,
         signature: &source_compiler::representations::source_state::signature::StateSignature,
         parameter_types: &[String],
@@ -282,7 +282,7 @@ impl PolicySource<'_> {
             .collect())
     }
 
-    pub(super) fn requirement(
+    pub(in crate::planning::package_review) fn requirement(
         &self,
         declaration: &source_compiler::representations::source_state::trait_definition::TraitDefinition,
         signature: &source_compiler::representations::source_state::signature::StateSignature,
@@ -308,7 +308,7 @@ impl PolicySource<'_> {
         let parameters =
             self.scoped_requirement_parameters(signature, &metadata.parameter_types, exposure)?;
         let formals = typed.state_signature_parameters(signature);
-        let scope = super::telescope::SignatureScope::declaration(
+        let scope = super::super::telescope::SignatureScope::declaration(
             self,
             &[declaration.symbol, signature.symbol],
         )?;
@@ -382,7 +382,7 @@ impl PolicySource<'_> {
                 .published_crash_routes
                 .as_deref()
                 .map(|checked| {
-                    super::callables::published_source_crash_routes(checked, || {
+                    super::super::callables::published_source_crash_routes(checked, || {
                         self.signature_crash_routes(
                             typed.state_signature_contracts(signature),
                             clause_scope,

@@ -1,6 +1,8 @@
 //! Nominate hosted services from the selected provider and its actual implementation.
 //! An implementation can delegate across a checked call or a selected boundary.
-use super::{declarations::unavailable, input::PolicySource, semantic_bindings::checked_service};
+use super::super::{
+    declarations::unavailable, input::PolicySource, semantic_bindings::checked_service,
+};
 use build_providers::acceptance::{
     AcceptedSemanticBinding, AcceptedSemanticBindingRole as Role,
     ServiceTerminalAuthorityPermission,
@@ -14,7 +16,7 @@ use semantic_vocabulary::{
 };
 use terminal_semantics::callable_values::{CallableBoundaryImplementation, reached_boundary_calls};
 
-pub(super) fn nominations(
+pub(in crate::planning::package_review) fn nominations(
     input: &PolicySource<'_>,
     selected: &compiler::SelectedProviderResult,
 ) -> Result<Vec<SemanticBindingReviewCandidate>, Vec<Diagnostic>> {

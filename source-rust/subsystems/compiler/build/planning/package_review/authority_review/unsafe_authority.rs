@@ -1,7 +1,7 @@
 //! Keep the checked native operations behind the service names in a fresh
 //! package audit, including operations in private machines.
 mod admission;
-use super::input::PolicySource;
+use super::super::input::PolicySource;
 pub use admission::{ReviewedUnsafeAdmission, ReviewedUnsafePath};
 use diagnostics::Diagnostic;
 use language_core::core_vocabulary::UnsafeAtom;
@@ -46,14 +46,14 @@ pub enum ReviewedUnsafeOrigin {
     },
 }
 
-pub(super) struct UnsafeInventory {
+pub(in crate::planning::package_review) struct UnsafeInventory {
     pub report: ReviewedUnsafeAuthority,
     /// Concrete services, including parents, accounted for by checked operations.
     pub services: Vec<ServiceId>,
 }
 
 impl PolicySource<'_> {
-    pub(super) fn unsafe_authority(
+    pub(in crate::planning::package_review) fn unsafe_authority(
         &self,
         inputs: &package_compilation::PackageCompilationInputs,
         selected: &compiler::SelectedProviderResult,

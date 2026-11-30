@@ -1,19 +1,19 @@
 //! Derive host service roles from the checked Product and its selected providers.
 
-use super::input::PolicySource;
+use super::super::input::PolicySource;
 use build_providers::acceptance::AcceptedSemanticBinding;
 use build_providers::plans::ServiceSchema;
 use diagnostics::Diagnostic;
 use review_evidence::record::SemanticBindingReviewCandidate;
 
-use super::declarations::unavailable;
+use super::super::declarations::unavailable;
 use build_providers::acceptance::AcceptedSemanticBindingRole as Role;
 use review_evidence::record::{PackagePolicyBaseline, PackagePolicyCallableRole};
 use std::collections::BTreeSet;
 
 /// Retain the declaration that actually supplies a proposed role. ProcessExit
 /// belongs to core, while the reviewed binding names its selected provider.
-pub(super) fn checked_service(
+pub(in crate::planning::package_review) fn checked_service(
     input: &PolicySource<'_>,
     selected: &compiler::SelectedProviderResult,
     binding: &AcceptedSemanticBinding,
@@ -62,7 +62,7 @@ pub(super) fn checked_service(
 /// contracts and its Build-selected physical entry. The supplier itself gets no
 /// authority merely for declaring a service with one of the discovery names.
 fn host_services(
-    source_services: &[super::services::ReviewedService],
+    source_services: &[super::super::services::ReviewedService],
     input: &PolicySource<'_>,
     selected: &compiler::SelectedProviderResult,
     policy: &PackagePolicyBaseline,
@@ -80,7 +80,7 @@ fn host_services(
                     | PackagePolicyCallableRole::Boundary
             )
         })
-        .flat_map(super::callables::referenced_services)
+        .flat_map(super::super::callables::referenced_services)
         .cloned()
         .collect();
     let module = input.accepted().module();
@@ -97,7 +97,10 @@ fn host_services(
             .machine(entry.entry)
             .ok_or_else(|| unavailable("the checked physical entry machine"))?;
         if let Some(reach) = &machine.contract.declared_service_reach {
-            services.extend(super::services::reviewed_services(source_services, reach)?);
+            services.extend(super::super::services::reviewed_services(
+                source_services,
+                reach,
+            )?);
         }
     }
     let mut rows = Vec::new();
@@ -153,15 +156,15 @@ fn host_services(
     Ok(rows)
 }
 
-pub(super) fn candidates(
-    source_services: &[super::services::ReviewedService],
+pub(in crate::planning::package_review) fn candidates(
+    source_services: &[super::super::services::ReviewedService],
     input: &PolicySource<'_>,
     selected: &compiler::SelectedProviderResult,
     policy: &PackagePolicyBaseline,
     target: target::TargetProfile,
 ) -> Result<Vec<SemanticBindingReviewCandidate>, Vec<Diagnostic>> {
     let mut rows = host_services(source_services, input, selected, policy, target)?;
-    rows.extend(super::hosted_services::nominations(input, selected)?);
+    rows.extend(super::super::hosted_services::nominations(input, selected)?);
     // Consent can constrain an active role. Only a new nomination produces
     // a candidate; replaying an old binding must not nominate its supplier.
     for candidate in &rows {

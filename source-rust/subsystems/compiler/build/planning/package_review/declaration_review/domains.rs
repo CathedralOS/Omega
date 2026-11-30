@@ -1,5 +1,5 @@
 //! Public domain contracts and the checked applications required by transparent aliases.
-use super::{
+use super::super::{
     contracts::ContractScope, declarations::unavailable, input::PolicySource,
     telescope::SignatureScope,
 };
@@ -61,7 +61,7 @@ impl PolicySource<'_> {
         Ok(Some(result))
     }
 
-    pub(super) fn public_domains(
+    pub(in crate::planning::package_review) fn public_domains(
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Vec<PackagePolicyDomainShape>, Vec<Diagnostic>> {

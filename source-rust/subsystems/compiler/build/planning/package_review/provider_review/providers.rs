@@ -5,10 +5,10 @@
 mod reference_outputs;
 mod structural_data;
 
-use super::declarations::unavailable;
-use super::input::PolicySource;
-use super::provider_rows::{ChoiceKey, ProviderChoice};
-use super::services::{ReviewedService, reviewed_services};
+use super::super::declarations::unavailable;
+use super::super::input::PolicySource;
+use super::super::provider_rows::{ChoiceKey, ProviderChoice};
+use super::super::services::{ReviewedService, reviewed_services};
 use build_providers::plans::{
     ProviderBinding, ProviderPlan, ProviderPlanRow, ServiceMethod, ServiceSchema,
 };
@@ -35,7 +35,7 @@ use terminal_psi::{
     UnoptimizedMachineBehavior,
 };
 
-pub(super) struct ReviewedProviders {
+pub(in crate::planning::package_review) struct ReviewedProviders {
     pub slots: Vec<SymbolHandle>,
     pub callables: Vec<PackagePolicyCallable>,
     pub plans: Vec<PackagePolicyProviderPlan>,
@@ -50,7 +50,7 @@ impl ReviewedProviders {
     /// A package may publish a foreign service ceiling without installing a
     /// provider for it. Account for that declaration only when the completed
     /// Product findings name its one exact checked application.
-    pub(super) fn validate_service_inventory(
+    pub(in crate::planning::package_review) fn validate_service_inventory(
         &self,
         declarations: &AcceptedDeclarations<'_>,
         callables: &[PackagePolicyCallable],
@@ -66,7 +66,7 @@ impl ReviewedProviders {
             .iter()
             .chain(&self.callables)
             .filter(|callable| callable.role != PackagePolicyCallableRole::Build)
-            .flat_map(super::callables::referenced_services)
+            .flat_map(super::super::callables::referenced_services)
             .collect();
         for signature in signatures {
             referenced.extend(signature.service_reach.iter().flatten());
@@ -120,7 +120,7 @@ impl ReviewedProviders {
     }
 }
 
-pub(super) fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
+pub(in crate::planning::package_review) fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
@@ -155,8 +155,9 @@ impl AuthoredProvider {
     }
 }
 
-pub(super) struct AcceptedDeclarations<'module> {
-    pub(super) accepted: &'module source_compiler::publication::AcceptedTerminalSource,
+pub(in crate::planning::package_review) struct AcceptedDeclarations<'module> {
+    pub(in crate::planning::package_review) accepted:
+        &'module source_compiler::publication::AcceptedTerminalSource,
     boundaries: Vec<&'module BoundaryMachineDeclaration>,
     bodies: Vec<&'module TerminalMachine>,
     behaviors: Vec<&'module UnoptimizedMachineBehavior>,
@@ -165,7 +166,7 @@ pub(super) struct AcceptedDeclarations<'module> {
 }
 
 impl<'module> AcceptedDeclarations<'module> {
-    pub(super) fn new(
+    pub(in crate::planning::package_review) fn new(
         accepted: &'module source_compiler::publication::AcceptedTerminalSource,
         services: &'module [ReviewedService],
         has_providers: bool,
@@ -389,7 +390,7 @@ impl<'module> AcceptedDeclarations<'module> {
 struct PreparedProviders<'a> {
     review: ReviewedProviders,
     choices: Vec<PreparedProvider>,
-    numeric: Option<super::numeric::PreparedNumeric>,
+    numeric: Option<super::super::numeric::PreparedNumeric>,
     services: &'a [ReviewedService],
     service_ids: Vec<(String, ServiceId)>,
 }
@@ -423,7 +424,7 @@ impl PreparedProviders<'_> {
             return Err(unavailable("the complete prepared provider roster"));
         }
         let mut review = self.review;
-        let grants = super::provider_grants::by_plan(checked, authored_grants)?;
+        let grants = super::super::provider_grants::by_plan(checked, authored_grants)?;
         // Both rosters retain the order of the same checked target's plans.
         for ((plan, captured), grants) in plans.iter().zip(self.choices).zip(grants) {
             let mut rows = Vec::with_capacity(captured.rows.len());
@@ -572,7 +573,7 @@ impl PreparedRow {
 }
 
 impl PolicySource<'_> {
-    pub(super) fn providers(
+    pub(in crate::planning::package_review) fn providers(
         &self,
         checked: &compiler::SelectedProviderResult,
         package: PackageKeyIdentity,
@@ -602,7 +603,7 @@ impl PolicySource<'_> {
             self.project_declared_services(package, &mut review)?;
             return Ok(review);
         }
-        super::callables::validate_body_effect_inventory(module)?;
+        super::super::callables::validate_body_effect_inventory(module)?;
         if accepted.closure().elaboration().boundaries.len() != declarations.boundaries.len() {
             return Err(unavailable(
                 "the source declaration for every boundary in the accepted module",
@@ -670,7 +671,7 @@ impl PolicySource<'_> {
         }
         // Canonical numeric declarations obtain execution from the target,
         // independently of the Build's authored provider selections.
-        let numeric = super::numeric::prepare(self, target, provider_bodies)?;
+        let numeric = super::super::numeric::prepare(self, target, provider_bodies)?;
         review.boundaries.extend(numeric.boundaries());
         review.boundaries.sort_unstable();
         self.project_remaining_requirements(declarations, native_bindings, &mut review)?;
@@ -1267,11 +1268,12 @@ impl PolicySource<'_> {
             .map_err(|_| {
                 unavailable("the selected provider's original checked behavior inventory")
             })?;
-        let ([reach, invocations], [may_suspend, may_block]) = super::callables::body_effects(
-            declarations.accepted.module(),
-            body,
-            declarations.behaviors[index],
-        )?;
+        let ([reach, invocations], [may_suspend, may_block]) =
+            super::super::callables::body_effects(
+                declarations.accepted.module(),
+                body,
+                declarations.behaviors[index],
+            )?;
         let mut realization = *declarations
             .accepted
             .closure()
@@ -1342,7 +1344,7 @@ impl PolicySource<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn checked_method(
+    pub(in crate::planning::package_review) fn checked_method(
         &self,
         signature: &StateSignature,
         boundary: &BoundaryMachineDeclaration,
@@ -1573,7 +1575,7 @@ impl PolicySource<'_> {
             boundary.completion == semantic_vocabulary::BoundaryCompletion::NormalReturn;
         let contracts = self.signature_contracts(
             source.state_signature_contracts(signature).iter(),
-            super::contracts::ContractScope {
+            super::super::contracts::ContractScope {
                 owner: signature.symbol,
                 subject: None,
                 statics: source.state_signature_type_parameters(signature),
@@ -1792,7 +1794,7 @@ impl PolicySource<'_> {
         }
         let declared_reach =
             reviewed_services(declarations.services, &boundary.published_service_ceiling)?;
-        let synchronous_invocations = super::callables::reviewed_invocations(
+        let synchronous_invocations = super::super::callables::reviewed_invocations(
             declarations.services,
             declarations
                 .accepted
@@ -1803,10 +1805,10 @@ impl PolicySource<'_> {
                 .ok_or_else(|| unavailable("the boundary requirement's invocation contract"))?,
         )?;
         let published_crash =
-            super::callables::published_source_crash_routes(&boundary.crash_routes, || {
+            super::super::callables::published_source_crash_routes(&boundary.crash_routes, || {
                 self.signature_crash_routes(
                     source.state_signature_contracts(signature).iter(),
-                    super::contracts::ContractScope {
+                    super::super::contracts::ContractScope {
                         owner: signature.symbol,
                         subject: None,
                         statics: source.state_signature_type_parameters(signature),
@@ -2080,7 +2082,7 @@ fn check_requirement_result_lifetimes(
 
 /// Project the complete schema once the caller has joined its declaration and
 /// authority. Authored providers and target primitives retain the same fields.
-pub(super) fn service_method_policy(
+pub(in crate::planning::package_review) fn service_method_policy(
     method: &ServiceMethod,
     schema: &ServiceSchema,
     requirement: PackageReviewNominalIdentity,

@@ -33,7 +33,7 @@ pub(super) fn project(
     };
     let requirement = input.requirement(service, signature)?;
     let custom_calling_policy = selected_calling_policy(input, schema)?;
-    let method = super::super::providers::service_method_policy(
+    let method = super::super::super::providers::service_method_policy(
         method,
         schema,
         requirement.identity,

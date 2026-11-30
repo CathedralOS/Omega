@@ -3,7 +3,7 @@
 
 mod unused;
 
-use super::{
+use super::super::{
     calling,
     declarations::unavailable,
     input::PolicySource,
@@ -23,7 +23,7 @@ use target::TargetProfile;
 
 /// An authored binding's source identity and checked method. Its final calling
 /// plan and native receipt arrive with the selected target.
-pub(super) struct PreparedNativeBindings {
+pub(in crate::planning::package_review) struct PreparedNativeBindings {
     package: PackageKeyIdentity,
     target: TargetProfile,
     rows: Vec<NativeDeclaration>,
@@ -40,7 +40,7 @@ struct NativeDeclaration {
     producer: PackagePolicyEvaluatedBindingProducer,
 }
 
-pub(super) fn prepare(
+pub(in crate::planning::package_review) fn prepare(
     input: &PolicySource<'_>,
     checked: &compiler::SelectedProviderResult,
     package: PackageKeyIdentity,
@@ -363,11 +363,11 @@ fn binding_producer(
 }
 
 impl PreparedNativeBindings {
-    pub(super) fn declared(&self) -> &[PackagePolicyServiceMethod] {
+    pub(in crate::planning::package_review) fn declared(&self) -> &[PackagePolicyServiceMethod] {
         &self.declared
     }
 
-    pub(super) fn finish(
+    pub(in crate::planning::package_review) fn finish(
         self,
         checked: &compiler::SelectedProviderResult,
         target: TargetProfile,
