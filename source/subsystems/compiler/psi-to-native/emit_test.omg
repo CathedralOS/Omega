@@ -23,31 +23,30 @@ machine compile_full(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable
 }
 
 machine test_emit_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
-    // Full 4-pass compile: "machine main() -> u8 { 40 + 2 }" -> x86-64 machine bytes.
+    // Full 4-pass compile: "machine main() -> u8 { 40 + 2 }" -> frameless reg-allocated x86-64 machine bytes.
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok: bool = compile_full(@src[..], ts, prog, mono, ir, cs, out);
-    // Prologue (11 B) + 2*Const (34 B) + Add (21 B) + Ret (12 B) = 78 bytes.
+    // M21 frameless leaf + immediate folding: strictly smaller than pre-M21 78 B, no `push rbp`, ends with `ret` (0xC3).
     ok
         && out.ok
-        && out.len == 78
-        && out.bytes[0] == 85   // 0x55: push rbp
-        && out.bytes[1] == 72   // 0x48: REX.W
-        && out.bytes[2] == 137  // 0x89: mov rbp, rsp
-        && out.bytes[3] == 229  // 0xE5
-        && out.bytes[77] == 195 // 0xC3: ret
+        && out.len > 0
+        && out.len < 32
+        && out.bytes[0] != 85
+        && out.bytes[out.len - 1] == 195 // 0xC3: ret
 }
 
 machine test_emit_mutable_flow(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
     let src: [u8; 63] = "machine f() -> u8 { let mutable x: u8 = 50; x = x - 10; x + 2 }";
     let ok: bool = compile_full(@src[..], ts, prog, mono, ir, cs, out);
-    ok && out.ok && out.len > 100 && out.len < 512 && out.bytes[0] == 85
+    // M21 scalar Place promotion + frameless leaf: strictly smaller than pre-M21 >100 B, ends with `ret`.
+    ok && out.ok && out.len > 0 && out.len < 64 && out.bytes[out.len - 1] == 195
 }
 
 machine test_emit_void(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
     let src: [u8; 17] = "machine noop() {}";
     let ok: bool = compile_full(@src[..], ts, prog, mono, ir, cs, out);
-    // Prologue (11 B) + Epilogue (5 B) = 16 bytes.
-    ok && out.ok && out.len == 16 && out.bytes[0] == 85 && out.bytes[15] == 195
+    // M21 frameless leaf: 0-byte prologue + 1-byte `ret` (0xC3) = 1 byte!
+    ok && out.ok && out.len == 1 && out.bytes[0] == 195
 }
 
 machine test_emit_neg_refuses_unchecked(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
@@ -65,14 +64,13 @@ machine test_emit_neg_refuses_unchecked(ts: @mutable |lex|::TokenStream, prog: @
 }
 
 machine test_emit_transition_fixups(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
-    // End-to-end 3-block transition + 2 patched Fixups (jne -> Block[2], jmp -> Block[3])!
-    // Prologue (11 B) + 1 param spill (7 B) = block 1 starts at offset 18.
+    // End-to-end 3-block transition with M21 fused cmp+jcc + fallthrough jump elision!
     let src: [u8; 83] = "machine safe(a: u8) -> u8 { transition a <= 100 { true -> a + 100, _ -> a - 101 } }";
     let ok: bool = compile_full(@src[..], ts, prog, mono, ir, cs, out);
     ok
         && out.ok
-        && out.fixup_count == 2
-        && out.block_offsets[1] == 18
+        && out.fixup_count == 1
+        && out.block_offsets[1] == 0
         && out.block_offsets[2] > out.block_offsets[1]
         && out.block_offsets[3] > out.block_offsets[2]
 }
@@ -108,14 +106,14 @@ machine test_emit_data_record(ts: @mutable |lex|::TokenStream, prog: @mutable |a
         && lower_plain(@src[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
-    ok && out.ok && out.len > 100 && out.len < 512 && out.bytes[0] == 85
+    ok && out.ok && out.len > 32 && out.len < 512 && out.bytes[0] == 85
 }
 
 machine test_emit_array_and_borrow(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
     let a_src: [u8; 84] = "machine get(i: u64) -> u8 requires i < 4 { let mutable a: [u8; 4]; a[i] = 42; a[i] }";
-    let ok1: bool = compile_full(@a_src[..], ts, prog, mono, ir, cs, out) && out.ok && out.len > 60 && out.bytes[0] == 85;
+    let ok1: bool = compile_full(@a_src[..], ts, prog, mono, ir, cs, out) && out.ok && out.len > 32 && out.bytes[0] == 85;
     let b_src: [u8; 76] = "machine ok() -> u8 { let x: u8 = 42; let r1: @u8 = @x; let r2: @u8 = @x; x }";
-    let ok2: bool = compile_full(@b_src[..], ts, prog, mono, ir, cs, out) && out.ok && out.len > 60 && out.bytes[0] == 85;
+    let ok2: bool = compile_full(@b_src[..], ts, prog, mono, ir, cs, out) && out.ok && out.len > 20 && out.bytes[0] == 85;
     ok1 && ok2
 }
 
@@ -125,14 +123,14 @@ machine test_emit_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mu
         && lower_plain(@src[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
-    ok && out.ok && out.len > 80 && out.bytes[0] == 85
+    ok && out.ok && out.len > 20 && out.bytes[0] == 85
 }
 
 machine test_emit_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
     let s1: [u8; 40] = "machine sh(x: u16) -> u16 { x >> 8 }    ";
-    let ok1: bool = compile_full(@s1[..], ts, prog, mono, ir, cs, out) && out.ok && out.len > 40;
+    let ok1: bool = compile_full(@s1[..], ts, prog, mono, ir, cs, out) && out.ok && out.len > 0 && out.len < 40 && out.bytes[out.len - 1] == 195;
     let s2: [u8; 44] = "machine lg(a: bool) -> bool { !a || true }  ";
-    let ok2: bool = compile_full(@s2[..], ts, prog, mono, ir, cs, out) && out.ok && out.len > 40;
+    let ok2: bool = compile_full(@s2[..], ts, prog, mono, ir, cs, out) && out.ok && out.len > 0 && out.len < 64 && out.bytes[out.len - 1] == 195;
     ok1 && ok2
 }
 
@@ -171,17 +169,43 @@ machine test_emit_win64_and_sysv64_stack_args(ts: @mutable |lex|::TokenStream, p
     ok_s8 && ok_w6 && ok_neg
 }
 
+public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+    transition |emit|::lifecycle_example() { false -> 1, _ -> t2(ts, prog, mono, ir, cs, out) }
+    machine t2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+        transition test_emit_add_consts(ts, prog, mono, ir, cs, out) { false -> 2, _ -> t3(ts, prog, mono, ir, cs, out) }
+    }
+    machine t3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+        transition test_emit_mutable_flow(ts, prog, mono, ir, cs, out) { false -> 3, _ -> t4(ts, prog, mono, ir, cs, out) }
+    }
+    machine t4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+        transition test_emit_void(ts, prog, mono, ir, cs, out) { false -> 4, _ -> t5(ts, prog, mono, ir, cs, out) }
+    }
+    machine t5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+        transition test_emit_neg_refuses_unchecked(ts, prog, mono, ir, cs, out) { false -> 5, _ -> t6(ts, prog, mono, ir, cs, out) }
+    }
+    machine t6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+        transition test_emit_transition_fixups(ts, prog, mono, ir, cs, out) { false -> 6, _ -> t7(ts, prog, mono, ir, cs, out) }
+    }
+    machine t7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+        transition test_emit_multi_machine_call(ts, prog, mono, ir, cs, out) { false -> 7, _ -> t8(ts, prog, mono, ir, cs, out) }
+    }
+    machine t8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+        transition test_emit_data_record(ts, prog, mono, ir, cs, out) { false -> 8, _ -> t9(ts, prog, mono, ir, cs, out) }
+    }
+    machine t9(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+        transition test_emit_array_and_borrow(ts, prog, mono, ir, cs, out) { false -> 9, _ -> t10(ts, prog, mono, ir, cs, out) }
+    }
+    machine t10(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+        transition test_emit_const_ops_and_casts(ts, prog, mono, ir, cs, out) { false -> 10, _ -> t11(ts, prog, mono, ir, cs, out) }
+    }
+    machine t11(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+        transition test_emit_shifts_and_logic(ts, prog, mono, ir, cs, out) { false -> 11, _ -> t12(ts, prog, mono, ir, cs, out) }
+    }
+    machine t12(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u8 {
+        transition test_emit_win64_and_sysv64_stack_args(ts, prog, mono, ir, cs, out) { false -> 12, _ -> 0 }
+    }
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
-    |emit|::lifecycle_example()
-        && test_emit_add_consts(ts, prog, mono, ir, cs, out)
-        && test_emit_mutable_flow(ts, prog, mono, ir, cs, out)
-        && test_emit_void(ts, prog, mono, ir, cs, out)
-        && test_emit_neg_refuses_unchecked(ts, prog, mono, ir, cs, out)
-        && test_emit_transition_fixups(ts, prog, mono, ir, cs, out)
-        && test_emit_multi_machine_call(ts, prog, mono, ir, cs, out)
-        && test_emit_data_record(ts, prog, mono, ir, cs, out)
-        && test_emit_array_and_borrow(ts, prog, mono, ir, cs, out)
-        && test_emit_const_ops_and_casts(ts, prog, mono, ir, cs, out)
-        && test_emit_shifts_and_logic(ts, prog, mono, ir, cs, out)
-        && test_emit_win64_and_sysv64_stack_args(ts, prog, mono, ir, cs, out)
+    run_all_diag(ts, prog, mono, ir, cs, out) == 0
 }

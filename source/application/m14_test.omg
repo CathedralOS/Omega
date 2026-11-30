@@ -287,7 +287,7 @@ machine test_group5_arm64_emit_fixups(
         && out.ok
         && out.len >= 16
         && (out.len & 3) == 0
-        && read_u32_le_arr(@out.bytes[..], 0) == |a64|::enc_stp_fp_lr_pre()
+        && read_u32_le_arr(@out.bytes[..], out.decl_offsets[2]) == |a64|::enc_stp_fp_lr_pre()
         && check_no_x18_in_prologue_and_body(out);
 
     // Negative twin A: `!cs.ok` refuses emission

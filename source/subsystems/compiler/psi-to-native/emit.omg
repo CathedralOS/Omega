@@ -40,6 +40,7 @@ Positive and negative twin tests live in `source/mark3/pass4_emit/emit_test.omg`
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/check.omg as chk;
+use regalloc.omg as ra;
 
 public const ABI_WIN64: u8 = 1;
 public const ABI_SYSV64: u8 = 2;
@@ -106,7 +107,7 @@ public machine lifecycle_example() -> bool {
     ir.ok = true;
     let chk_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
     let emit_ok: bool = chk_ok && emit_x64(@prog, @ir, @cs, ABI_WIN64, @mutable out);
-    emit_ok && out.ok && out.len > 0 && out.bytes[0] == 85 // 0x55 = push rbp
+    emit_ok && out.ok && out.len > 0 && out.len <= 16 && out.bytes[out.len - 1] == 195 // 0xC3 = ret (frameless leaf!)
 }
 
 // --- Low-level byte writers (little-endian) ---
@@ -2507,6 +2508,1303 @@ machine emit_m18_op(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bo
     }
 }
 
+// --- M21 x86-64 Register-Aware Encoders, Parallel Copy & Peephole Lowering ---
+
+machine x64_reg_lo(r: u8) -> u8 { r & 7 }
+machine x64_reg_hi(r: u8) -> u8 { (r >> 3) & 1 }
+
+machine x64_rex_w(reg_f: u8, rm_f: u8) -> u8 {
+    72 | ((x64_reg_hi(reg_f)) << 2) | x64_reg_hi(rm_f)
+}
+
+machine x64_modrm_rr(reg_f: u8, rm_f: u8) -> u8 {
+    192 | ((x64_reg_lo(reg_f)) << 3) | x64_reg_lo(rm_f)
+}
+
+machine x64_mov_rr(out: @mutable OutputBuffer, dst: u8, src: u8) -> bool {
+    transition dst == src {
+        true -> true,
+        _ -> (push_u8(out, x64_rex_w(src, dst)) && push_u8(out, 137) && push_u8(out, x64_modrm_rr(src, dst)))
+    }
+}
+
+machine x64_mov_reg_imm64(out: @mutable OutputBuffer, dst: u8, bits: u64) -> bool {
+    let lo: u8 = x64_reg_lo(dst);
+    let hi: u8 = x64_reg_hi(dst);
+    transition {
+        bits == 0 && hi == 0 -> (push_u8(out, 49) && push_u8(out, x64_modrm_rr(dst, dst))),                       // xor r32, r32 (2B)
+        bits == 0            -> (push_u8(out, 69) && push_u8(out, 49) && push_u8(out, x64_modrm_rr(dst, dst))),   // 45 31 /r (3B)
+        bits <= 4294967295 && hi == 0 -> (push_u8(out, 184 + lo) && push_u32_le(out, bits as u32)),               // mov r32, imm32 (5B)
+        bits <= 4294967295            -> (push_u8(out, 65) && push_u8(out, 184 + lo) && push_u32_le(out, bits as u32)), // 41 B8+r imm32 (6B)
+        |ra|::fits_simm32(bits) -> (push_u8(out, x64_rex_w(0, dst)) && push_u8(out, 199) && push_u8(out, x64_modrm_rr(0, dst)) && push_u32_le(out, (bits & 4294967295) as u32)),
+        _ -> (push_u8(out, x64_rex_w(0, dst)) && push_u8(out, 184 + lo) && push_u64_le(out, bits))                // movabs r64, imm64 (10B)
+    }
+}
+
+machine x64_load_rbp_reg(out: @mutable OutputBuffer, dst: u8, byte_off: u64) -> bool {
+    let rex: u8 = 72 | (x64_reg_hi(dst) << 2);
+    let modrm: u8 = 133 | (x64_reg_lo(dst) << 3);
+    emit_rbp_rex_byte(out, rex, 139, modrm, byte_off)
+}
+
+machine x64_store_rbp_reg(out: @mutable OutputBuffer, src: u8, byte_off: u64) -> bool {
+    let rex: u8 = 72 | (x64_reg_hi(src) << 2);
+    let modrm: u8 = 133 | (x64_reg_lo(src) << 3);
+    emit_rbp_rex_byte(out, rex, 137, modrm, byte_off)
+}
+
+machine x64_load_val_gpr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, vid: u64, dst_r: u8) -> bool {
+    transition vb <= 8192 && vid > 0 && vid <= 512 {
+        true -> do_lv(ir, plan, out, vb, vid, dst_r),
+        _ -> false
+    }
+    machine do_lv(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, vid: u64, dst_r: u8) -> bool
+    requires vb <= 8192, vid <= 512 {
+        let vr: u8 = |ra|::get_val_reg(plan, vid);
+        transition {
+            vr != |ra|::REG_NONE -> x64_mov_rr(out, dst_r, vr),
+            |ra|::is_const_imm(plan, vid) -> x64_mov_reg_imm64(out, dst_r, |ra|::val_const_bits(ir, plan, vid)),
+            _ -> x64_load_rbp_reg(out, dst_r, val_off(vb, vid))
+        }
+    }
+}
+
+machine x64_store_gpr_val(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, src_r: u8, vid: u64) -> bool {
+    transition vb <= 8192 && vid > 0 && vid <= 512 {
+        true -> do_sv(plan, out, vb, src_r, vid),
+        _ -> false
+    }
+    machine do_sv(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, src_r: u8, vid: u64) -> bool
+    requires vb <= 8192, vid <= 512 {
+        let vr: u8 = |ra|::get_val_reg(plan, vid);
+        transition vr != |ra|::REG_NONE {
+            true -> x64_mov_rr(out, vr, src_r),
+            _ -> x64_store_rbp_reg(out, src_r, val_off(vb, vid))
+        }
+    }
+}
+
+machine x64_alu_rr(out: @mutable OutputBuffer, op_byte: u8, dst: u8, src: u8) -> bool {
+    push_u8(out, x64_rex_w(src, dst)) && push_u8(out, op_byte) && push_u8(out, x64_modrm_rr(src, dst))
+}
+
+machine x64_imul_rr(out: @mutable OutputBuffer, dst: u8, src: u8) -> bool {
+    push_u8(out, x64_rex_w(dst, src)) && push_u8(out, 15) && push_u8(out, 175) && push_u8(out, x64_modrm_rr(dst, src))
+}
+
+// ext: ADD=0, OR=1, AND=4, SUB=5, XOR=6, CMP=7
+machine x64_alu_ri(out: @mutable OutputBuffer, ext: u8, dst: u8, bits: u64) -> bool {
+    transition {
+        ext == 0 && bits == 1 -> (push_u8(out, x64_rex_w(0, dst)) && push_u8(out, 255) && push_u8(out, x64_modrm_rr(0, dst))), // inc dst
+        ext == 5 && bits == 1 -> (push_u8(out, x64_rex_w(0, dst)) && push_u8(out, 255) && push_u8(out, x64_modrm_rr(1, dst))), // dec dst
+        |ra|::fits_simm8(bits) -> (push_u8(out, x64_rex_w(0, dst)) && push_u8(out, 131) && push_u8(out, x64_modrm_rr(ext, dst)) && push_u8(out, (bits & 255) as u8)),
+        _ -> (push_u8(out, x64_rex_w(0, dst)) && push_u8(out, 129) && push_u8(out, x64_modrm_rr(ext, dst)) && push_u32_le(out, (bits & 4294967295) as u32))
+    }
+}
+
+// 3-address `lea dst, [base + idx]` (requires base_lo != 5 and idx_lo != 4).
+machine x64_lea_rr(out: @mutable OutputBuffer, dst: u8, r0: u8, r1: u8) -> bool {
+    let b: u8 = match x64_reg_lo(r0) == 5 { true -> r1, _ -> r0 };
+    let x: u8 = match x64_reg_lo(r0) == 5 { true -> r0, _ -> r1 };
+    let rex: u8 = 72 | (x64_reg_hi(dst) << 2) | (x64_reg_hi(x) << 1) | x64_reg_hi(b);
+    let modrm: u8 = (x64_reg_lo(dst) << 3) | 4;
+    let sib: u8 = (x64_reg_lo(x) << 3) | x64_reg_lo(b);
+    transition x64_reg_lo(b) != 5 && x64_reg_lo(x) != 4 {
+        true -> (push_u8(out, rex) && push_u8(out, 141) && push_u8(out, modrm) && push_u8(out, sib)),
+        _ -> (x64_mov_rr(out, dst, r0) && x64_alu_rr(out, 1, dst, r1))
+    }
+}
+
+// 3-address `lea dst, [r0 + simm8]` (emits SIB `0x24` when `r0` is `rsp`/`r12`).
+machine x64_lea_ri8(out: @mutable OutputBuffer, dst: u8, r0: u8, imm8: u8) -> bool {
+    transition x64_reg_lo(r0) != 4 {
+        true -> (push_u8(out, x64_rex_w(dst, r0)) && push_u8(out, 141) && push_u8(out, 64 | (x64_reg_lo(dst) << 3) | x64_reg_lo(r0)) && push_u8(out, imm8)),
+        _ -> (push_u8(out, x64_rex_w(dst, r0)) && push_u8(out, 141) && push_u8(out, 64 | (x64_reg_lo(dst) << 3) | 4) && push_u8(out, 36) && push_u8(out, imm8))
+    }
+}
+
+// SSE2 reg-to-reg & GPR<->XMM helpers (xmm0..xmm5 only; xmm6..xmm15 strictly untouched!)
+machine x64_mov_xmm_rr(out: @mutable OutputBuffer, is_f64: bool, dst: u8, src: u8) -> bool {
+    let pfx: u8 = match is_f64 { true -> 242, _ -> 243 };
+    transition dst == src {
+        true -> true,
+        _ -> (push_u8(out, pfx) && push_u8(out, 15) && push_u8(out, 16) && push_u8(out, x64_modrm_rr(dst, src)))
+    }
+}
+
+machine x64_movq_xmm_gpr(out: @mutable OutputBuffer, xmm: u8, gpr: u8) -> bool {
+    push_u8(out, 102) && push_u8(out, x64_rex_w(xmm, gpr)) && push_u8(out, 15) && push_u8(out, 110) && push_u8(out, x64_modrm_rr(xmm, gpr))
+}
+
+machine x64_movq_gpr_xmm(out: @mutable OutputBuffer, gpr: u8, xmm: u8) -> bool {
+    push_u8(out, 102) && push_u8(out, x64_rex_w(xmm, gpr)) && push_u8(out, 15) && push_u8(out, 126) && push_u8(out, x64_modrm_rr(xmm, gpr))
+}
+
+machine x64_sse_rbp_reg(out: @mutable OutputBuffer, pfx: u8, op: u8, xmm: u8, off: u64) -> bool {
+    transition off > 0 && off <= 32768 {
+        true -> (push_u8(out, pfx) && push_u8(out, 15) && push_u8(out, op) && push_u8(out, 133 | (x64_reg_lo(xmm) << 3)) && push_u32_le(out, neg_disp32(off as u32))),
+        _ -> false
+    }
+}
+
+machine x64_load_val_xmm(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, vid: u64, dst_x: u8, is_f64: bool) -> bool {
+    transition vb <= 8192 && vid > 0 && vid <= 512 {
+        true -> do_lx(plan, out, vb, vid, dst_x, is_f64),
+        _ -> false
+    }
+    machine do_lx(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, vid: u64, dst_x: u8, is_f64: bool) -> bool
+    requires vb <= 8192, vid <= 512 {
+        let vr: u8 = |ra|::get_val_reg(plan, vid);
+        let pfx: u8 = match is_f64 { true -> 242, _ -> 243 };
+        transition vr != |ra|::REG_NONE {
+            true -> x64_mov_xmm_rr(out, is_f64, dst_x, vr),
+            _ -> x64_sse_rbp_reg(out, pfx, 16, dst_x, val_off(vb, vid))
+        }
+    }
+}
+
+// Rideau-Serpette-Leroy O(K) parallel copy for K <= 8 GPRs (cycle breaker: rax = 0).
+// src_kind: 0 = GPR(src_reg), 1 = stack [rbp - src_val], 2 = imm64(src_val), 3 = XMM(src_reg)
+data ParCopySet {
+    count: u64;
+    dst: [u8; 8];
+    src_kind: [u8; 8];
+    src_reg: [u8; 8];
+    src_val: [u64; 8];
+}
+
+machine emit_parallel_copy_gpr_x64(pc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool {
+    transition pc.count == 0 {
+        true -> true,
+        _ -> run_pc_gpr(pc, out)
+    }
+    machine run_pc_gpr(pc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool {
+        let mutable done: [u8; 8];
+        init_done(pc, 0, @mutable done);
+        let ok1: bool = resolve_reg_moves(pc, @mutable done, 0, out);
+        ok1 && emit_nonreg_moves(pc, @done, 0, out)
+    }
+
+    machine init_done(pc: @ParCopySet, i: u64, done: @mutable [u8; 8]) {
+        transition i < pc.count && i < 8 {
+            true -> step_id(pc, i, done),
+            _ -> {}
+        }
+    }
+    machine step_id(pc: @ParCopySet, i: u64, done: @mutable [u8; 8])
+    requires i < 8 {
+        done[i] = match pc.src_kind[i] == 0 && pc.dst[i] == pc.src_reg[i] { true -> 1, _ -> 0 };
+        transition { _ -> init_done(pc, i + 1, done) }
+    }
+    machine resolve_reg_moves(pc: @mutable ParCopySet, done: @mutable [u8; 8], iter: u64, out: @mutable OutputBuffer) -> bool {
+        transition iter < 20 {
+            true -> step_rm(pc, done, iter, out),
+            _ -> true
+        }
+    }
+    machine step_rm(pc: @mutable ParCopySet, done: @mutable [u8; 8], iter: u64, out: @mutable OutputBuffer) -> bool
+    requires iter < 20 {
+        let ready: u64 = find_ready(pc, done, 0);
+        transition ready < 8 {
+            true -> do_ready(pc, done, ready, iter, out),
+            _ -> try_break_cycle(pc, done, iter, out)
+        }
+    }
+    machine find_ready(pc: @ParCopySet, done: @[u8; 8], i: u64) -> u64 {
+        transition i < pc.count && i < 8 {
+            true -> chk_ready(pc, done, i),
+            _ -> 8
+        }
+    }
+    machine chk_ready(pc: @ParCopySet, done: @[u8; 8], i: u64) -> u64
+    requires i < 8 {
+        transition done[i] == 0 && pc.src_kind[i] == 0 && !is_live_src(pc, done, pc.dst[i], 0) {
+            true -> i,
+            _ -> find_ready(pc, done, i + 1)
+        }
+    }
+    machine is_live_src(pc: @ParCopySet, done: @[u8; 8], r: u8, j: u64) -> bool {
+        transition j < pc.count && j < 8 {
+            true -> chk_ls(pc, done, r, j),
+            _ -> false
+        }
+    }
+    machine chk_ls(pc: @ParCopySet, done: @[u8; 8], r: u8, j: u64) -> bool
+    requires j < 8 {
+        transition done[j] == 0 && pc.src_kind[j] == 0 && pc.src_reg[j] == r {
+            true -> true,
+            _ -> is_live_src(pc, done, r, j + 1)
+        }
+    }
+    machine do_ready(pc: @mutable ParCopySet, done: @mutable [u8; 8], i: u64, iter: u64, out: @mutable OutputBuffer) -> bool
+    requires i < 8, iter < 20 {
+        done[i] = 1;
+        transition x64_mov_rr(out, pc.dst[i], pc.src_reg[i]) {
+            true -> resolve_reg_moves(pc, done, iter + 1, out),
+            _ -> false
+        }
+    }
+    machine try_break_cycle(pc: @mutable ParCopySet, done: @mutable [u8; 8], iter: u64, out: @mutable OutputBuffer) -> bool
+    requires iter < 20 {
+        let cyc: u64 = find_pending_reg(pc, done, 0);
+        transition cyc < 8 {
+            true -> break_cyc(pc, done, cyc, iter, out),
+            _ -> true
+        }
+    }
+    machine find_pending_reg(pc: @ParCopySet, done: @[u8; 8], i: u64) -> u64 {
+        transition i < pc.count && i < 8 {
+            true -> chk_pr(pc, done, i),
+            _ -> 8
+        }
+    }
+    machine chk_pr(pc: @ParCopySet, done: @[u8; 8], i: u64) -> u64
+    requires i < 8 {
+        transition done[i] == 0 && pc.src_kind[i] == 0 {
+            true -> i,
+            _ -> find_pending_reg(pc, done, i + 1)
+        }
+    }
+    machine break_cyc(pc: @mutable ParCopySet, done: @mutable [u8; 8], cyc: u64, iter: u64, out: @mutable OutputBuffer) -> bool
+    requires cyc < 8, iter < 20 {
+        let victim_r: u8 = pc.dst[cyc];
+        let ok: bool = x64_mov_rr(out, 0, victim_r); // mov rax, victim_r
+        rewrite_src(pc, done, victim_r, 0, 0);
+        transition ok {
+            true -> resolve_reg_moves(pc, done, iter + 1, out),
+            _ -> false
+        }
+    }
+    machine rewrite_src(pc: @mutable ParCopySet, done: @[u8; 8], old_r: u8, new_r: u8, j: u64) {
+        transition j < pc.count && j < 8 {
+            true -> step_rw(pc, done, old_r, new_r, j),
+            _ -> {}
+        }
+    }
+    machine step_rw(pc: @mutable ParCopySet, done: @[u8; 8], old_r: u8, new_r: u8, j: u64)
+    requires j < 8 {
+        pc.src_reg[j] = match done[j] == 0 && pc.src_kind[j] == 0 && pc.src_reg[j] == old_r { true -> new_r, _ -> pc.src_reg[j] };
+        transition { _ -> rewrite_src(pc, done, old_r, new_r, j + 1) }
+    }
+    machine emit_nonreg_moves(pc: @ParCopySet, done: @[u8; 8], i: u64, out: @mutable OutputBuffer) -> bool {
+        transition i < pc.count && i < 8 {
+            true -> step_nr(pc, done, i, out),
+            _ -> true
+        }
+    }
+    machine step_nr(pc: @ParCopySet, done: @[u8; 8], i: u64, out: @mutable OutputBuffer) -> bool
+    requires i < 8 {
+        let ok: bool = match done[i] != 0 || pc.src_kind[i] == 0 {
+            true -> true,
+            _ -> match pc.src_kind[i] {
+                1 -> x64_load_rbp_reg(out, pc.dst[i], pc.src_val[i]),
+                2 -> x64_mov_reg_imm64(out, pc.dst[i], pc.src_val[i]),
+                3 -> x64_movq_gpr_xmm(out, pc.dst[i], pc.src_reg[i]),
+                _ -> false
+            }
+        };
+        transition ok {
+            true -> emit_nonreg_moves(pc, done, i + 1, out),
+            _ -> false
+        }
+    }
+}
+
+// Parallel copy for K <= 8 XMM regs (cycle breaker: xmm5 = 5).
+machine emit_parallel_copy_fp_x64(pc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool {
+    transition pc.count == 0 {
+        true -> true,
+        _ -> run_pc_fp(pc, out)
+    }
+    machine run_pc_fp(pc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool {
+        let mutable done: [u8; 8];
+        init_d(pc, 0, @mutable done);
+        let ok1: bool = res_fp(pc, @mutable done, 0, out);
+        ok1 && nonreg_fp(pc, @done, 0, out)
+    }
+
+    machine init_d(pc: @ParCopySet, i: u64, done: @mutable [u8; 8]) {
+        transition i < pc.count && i < 8 { true -> sd(pc, i, done), _ -> {} }
+    }
+    machine sd(pc: @ParCopySet, i: u64, done: @mutable [u8; 8])
+    requires i < 8 {
+        done[i] = match pc.src_kind[i] == 0 && pc.dst[i] == pc.src_reg[i] { true -> 1, _ -> 0 };
+        transition { _ -> init_d(pc, i + 1, done) }
+    }
+    machine res_fp(pc: @mutable ParCopySet, done: @mutable [u8; 8], iter: u64, out: @mutable OutputBuffer) -> bool {
+        transition iter < 20 { true -> s_rf(pc, done, iter, out), _ -> true }
+    }
+    machine s_rf(pc: @mutable ParCopySet, done: @mutable [u8; 8], iter: u64, out: @mutable OutputBuffer) -> bool
+    requires iter < 20 {
+        let ready: u64 = fr(pc, done, 0);
+        transition ready < 8 { true -> dr(pc, done, ready, iter, out), _ -> bc(pc, done, iter, out) }
+    }
+    machine fr(pc: @ParCopySet, done: @[u8; 8], i: u64) -> u64 {
+        transition i < pc.count && i < 8 { true -> cr(pc, done, i), _ -> 8 }
+    }
+    machine cr(pc: @ParCopySet, done: @[u8; 8], i: u64) -> u64
+    requires i < 8 {
+        transition done[i] == 0 && pc.src_kind[i] == 0 && !ls(pc, done, pc.dst[i], 0) { true -> i, _ -> fr(pc, done, i + 1) }
+    }
+    machine ls(pc: @ParCopySet, done: @[u8; 8], r: u8, j: u64) -> bool {
+        transition j < pc.count && j < 8 { true -> cls(pc, done, r, j), _ -> false }
+    }
+    machine cls(pc: @ParCopySet, done: @[u8; 8], r: u8, j: u64) -> bool
+    requires j < 8 {
+        transition done[j] == 0 && pc.src_kind[j] == 0 && pc.src_reg[j] == r { true -> true, _ -> ls(pc, done, r, j + 1) }
+    }
+    machine dr(pc: @mutable ParCopySet, done: @mutable [u8; 8], i: u64, iter: u64, out: @mutable OutputBuffer) -> bool
+    requires i < 8, iter < 20 {
+        done[i] = 1;
+        transition x64_mov_xmm_rr(out, true, pc.dst[i], pc.src_reg[i]) { true -> res_fp(pc, done, iter + 1, out), _ -> false }
+    }
+    machine bc(pc: @mutable ParCopySet, done: @mutable [u8; 8], iter: u64, out: @mutable OutputBuffer) -> bool
+    requires iter < 20 {
+        let cyc: u64 = fp_pend(pc, done, 0);
+        transition cyc < 8 { true -> do_bc(pc, done, cyc, iter, out), _ -> true }
+    }
+    machine fp_pend(pc: @ParCopySet, done: @[u8; 8], i: u64) -> u64 {
+        transition i < pc.count && i < 8 { true -> cfp(pc, done, i), _ -> 8 }
+    }
+    machine cfp(pc: @ParCopySet, done: @[u8; 8], i: u64) -> u64
+    requires i < 8 {
+        transition done[i] == 0 && pc.src_kind[i] == 0 { true -> i, _ -> fp_pend(pc, done, i + 1) }
+    }
+    machine do_bc(pc: @mutable ParCopySet, done: @mutable [u8; 8], cyc: u64, iter: u64, out: @mutable OutputBuffer) -> bool
+    requires cyc < 8, iter < 20 {
+        let vr: u8 = pc.dst[cyc];
+        let ok: bool = x64_mov_xmm_rr(out, true, 5, vr); // movsd xmm5, vr
+        rw(pc, done, vr, 5, 0);
+        transition ok { true -> res_fp(pc, done, iter + 1, out), _ -> false }
+    }
+    machine rw(pc: @mutable ParCopySet, done: @[u8; 8], old_r: u8, new_r: u8, j: u64) {
+        transition j < pc.count && j < 8 { true -> srw(pc, done, old_r, new_r, j), _ -> {} }
+    }
+    machine srw(pc: @mutable ParCopySet, done: @[u8; 8], old_r: u8, new_r: u8, j: u64)
+    requires j < 8 {
+        pc.src_reg[j] = match done[j] == 0 && pc.src_kind[j] == 0 && pc.src_reg[j] == old_r { true -> new_r, _ -> pc.src_reg[j] };
+        transition { _ -> rw(pc, done, old_r, new_r, j + 1) }
+    }
+    machine nonreg_fp(pc: @ParCopySet, done: @[u8; 8], i: u64, out: @mutable OutputBuffer) -> bool {
+        transition i < pc.count && i < 8 { true -> snr(pc, done, i, out), _ -> true }
+    }
+    machine snr(pc: @ParCopySet, done: @[u8; 8], i: u64, out: @mutable OutputBuffer) -> bool
+    requires i < 8 {
+        let ok: bool = match done[i] != 0 || pc.src_kind[i] == 0 {
+            true -> true,
+            _ -> x64_sse_rbp_reg(out, 242, 16, pc.dst[i], pc.src_val[i])
+        };
+        transition ok { true -> nonreg_fp(pc, done, i + 1, out), _ -> false }
+    }
+}
+
+// Save/restore callee-saved GPRs in frame at `[rbp - (cs_base_off + (slot + 1) * 8)]`.
+machine emit_callee_saved_x64(plan: @|ra|::RegAllocPlan, cs_base_off: u64, is_restore: bool, out: @mutable OutputBuffer) -> bool {
+    transition plan.callee_saved_count == 0 {
+        true -> true,
+        _ -> match cs_base_off <= 32700 { true -> walk(plan, cs_base_off, is_restore, 0, 0, out), _ -> false }
+    }
+    machine walk(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable OutputBuffer) -> bool
+    requires base <= 32700 {
+        transition i < 7 && slot < 8 {
+            true -> step(plan, base, is_r, i, slot, out),
+            _ -> true
+        }
+    }
+    machine step(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable OutputBuffer) -> bool
+    requires base <= 32700, i < 7, slot < 8 {
+        let r: u8 = |ra|::callee_pool_reg(plan.arch, i);
+        let used: bool = r != |ra|::REG_NONE && (plan.callee_saved_mask & |ra|::bit_u32(r)) != 0;
+        let off: u64 = base + (slot + 1) * 8;
+        let ok: bool = match used {
+            true -> match is_r { true -> x64_load_rbp_reg(out, r, off), _ -> x64_store_rbp_reg(out, r, off) },
+            _ -> true
+        };
+        let ns: u64 = match used { true -> (slot + 1), _ -> slot };
+        transition ok {
+            true -> walk(plan, base, is_r, i + 1, ns, out),
+            _ -> false
+        }
+    }
+}
+
+machine emit_epilogue_plan(plan: @|ra|::RegAllocPlan, cs_base_off: u64, out: @mutable OutputBuffer) -> bool {
+    transition plan.is_leaf_frameless != 0 {
+        true -> push_u8(out, 195), // 1-byte `ret`!
+        _ -> (emit_callee_saved_x64(plan, cs_base_off, true, out) && emit_epilogue(out))
+    }
+}
+
+// Entry parameter setup: parallel-copy promoted GPR params, movq promoted FP params, spill stack params.
+machine emit_param_setup_plan(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    plan: @|ra|::RegAllocPlan,
+    abi: u8,
+    sret_save_off: u64,
+    out: @mutable OutputBuffer
+) -> bool {
+    let ok_sret: bool = match sret_save_off > 0 {
+        true -> emit_rbp_rex_byte(out, arg_reg_rex(abi, 0), 137, arg_reg_modrm(abi, 0), sret_save_off),
+        _ -> true
+    };
+    let start_rk: u64 = match sret_save_off > 0 { true -> 1, _ -> 0 };
+    let mutable pc: ParCopySet;
+    pc.count = 0;
+    let ok_w: bool = ok_sret && walk_p(prog, ir, plan, abi, 1, start_rk, 0, @mutable pc, out);
+    ok_w && emit_parallel_copy_gpr_x64(@mutable pc, out)
+
+    machine walk_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, abi: u8, pid: u64, rk: u64, sk: u64, pc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool {
+        transition pid <= ir.place_count && pid < 128 {
+            true -> step_p(prog, ir, plan, abi, pid, rk, sk, pc, out),
+            _ -> true
+        }
+    }
+    machine step_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, abi: u8, pid: u64, rk: u64, sk: u64, pc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool
+    requires pid < 128 {
+        let p: |fir|::Place = ir.places[pid];
+        let is_er: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
+        let preg: u8 = plan.place_reg[pid];
+        let is_fp: bool = (plan.place_flags[pid] & |ra|::PF_FLOAT) != 0;
+        let in_r: u8 = |ra|::abi_arg_reg(plan.arch, rk);
+        transition {
+            p.kind != |fir|::PLACE_PARAM || is_er -> walk_p(prog, ir, plan, abi, pid + 1, rk, sk, pc, out),
+            rk < 64 && preg != |ra|::REG_NONE && !is_fp && in_r != |ra|::REG_NONE -> add_gpr_p(prog, ir, plan, abi, pid, rk, sk, preg, in_r, pc, out),
+            rk < 64 && preg != |ra|::REG_NONE && is_fp && in_r != |ra|::REG_NONE -> do_fp_p(prog, ir, plan, abi, pid, rk, sk, preg, in_r, pc, out),
+            rk <= 64 && sk <= 64 -> do_stk_p(prog, ir, plan, abi, pid, rk, sk, pc, out),
+            _ -> false
+        }
+    }
+    machine add_gpr_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, abi: u8, pid: u64, rk: u64, sk: u64, dst_r: u8, src_r: u8, pc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool
+    requires pid < 128, rk < 64 {
+        let c: u64 = pc.count;
+        let _w: bool = match c < 8 {
+            true -> wr_pc(pc, c, dst_r, src_r),
+            _ -> false
+        };
+        transition _w {
+            true -> walk_p(prog, ir, plan, abi, pid + 1, rk + 1, sk, pc, out),
+            _ -> false
+        }
+    }
+    machine wr_pc(pc: @mutable ParCopySet, c: u64, dst_r: u8, src_r: u8) -> bool
+    requires c < 8 {
+        pc.dst[c] = dst_r;
+        pc.src_kind[c] = 0;
+        pc.src_reg[c] = src_r;
+        pc.src_val[c] = 0;
+        pc.count = c + 1;
+        true
+    }
+    machine do_fp_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, abi: u8, pid: u64, rk: u64, sk: u64, dst_x: u8, src_g: u8, pc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool
+    requires pid < 128, rk < 64 {
+        transition x64_movq_xmm_gpr(out, dst_x, src_g) {
+            true -> walk_p(prog, ir, plan, abi, pid + 1, rk + 1, sk, pc, out),
+            _ -> false
+        }
+    }
+    machine do_stk_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, abi: u8, pid: u64, rk: u64, sk: u64, pc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool
+    requires pid < 128, rk <= 64, sk <= 64 {
+        let cur: ArgCursor = spill_one_param(prog, ir, pid, abi, rk, sk, out);
+        transition cur.ok {
+            true -> walk_p(prog, ir, plan, abi, pid + 1, cur.reg_k, cur.stk_k, pc, out),
+            _ -> false
+        }
+    }
+}
+
+// Zero-overhead self-tail-call loop lowering: RSL parallel copy into `place_reg[param_0..k]` + `jmp block_1`!
+machine emit_self_tail_loop_x64(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    plan: @|ra|::RegAllocPlan,
+    vb: u64,
+    ins: |fir|::Inst,
+    out: @mutable OutputBuffer
+) -> bool {
+    let mutable gpc: ParCopySet;
+    let mutable fpc: ParCopySet;
+    gpc.count = 0;
+    fpc.count = 0;
+    transition vb <= 8192 && ins.arg1 <= 128 && ins.imm <= 8 && ins.arg1 + ins.imm <= 128 {
+        true -> collect(prog, ir, plan, vb, ins.arg0, ins.arg1, ins.imm, 0, 0, @mutable gpc, @mutable fpc, out),
+        _ -> false
+    }
+    machine collect(
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        plan: @|ra|::RegAllocPlan,
+        vb: u64,
+        callee: u64,
+        first_a: u64,
+        argc: u64,
+        k: u64,
+        pk: u64,
+        gpc: @mutable ParCopySet,
+        fpc: @mutable ParCopySet,
+        out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 8, first_a + argc <= 128 {
+        transition k < argc && first_a + k < 128 {
+            true -> step_c(prog, ir, plan, vb, callee, first_a, argc, k, pk, first_a + k, gpc, fpc, out),
+            _ -> finish(gpc, fpc, out)
+        }
+    }
+    machine step_c(
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        plan: @|ra|::RegAllocPlan,
+        vb: u64,
+        callee: u64,
+        first_a: u64,
+        argc: u64,
+        k: u64,
+        pk: u64,
+        slot: u64,
+        gpc: @mutable ParCopySet,
+        fpc: @mutable ParCopySet,
+        out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 8, first_a + argc <= 128, k < 8, slot < 128 {
+        let vid: u64 = ir.call_args[slot];
+        let er_a: bool = is_callee_param_erased(prog, callee, k) || (vid > 0 && vid < 512 && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
+        transition {
+            er_a -> collect(prog, ir, plan, vb, callee, first_a, argc, k + 1, pk, gpc, fpc, out),
+            pk < 8 && vid > 0 && vid < 512 -> bind_one(prog, ir, plan, vb, callee, first_a, argc, k, pk, vid, gpc, fpc, out),
+            _ -> false
+        }
+    }
+    machine bind_one(
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        plan: @|ra|::RegAllocPlan,
+        vb: u64,
+        callee: u64,
+        first_a: u64,
+        argc: u64,
+        k: u64,
+        pk: u64,
+        vid: u64,
+        gpc: @mutable ParCopySet,
+        fpc: @mutable ParCopySet,
+        out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 8, first_a + argc <= 128, k < 8, pk < 8, vid < 512 {
+        let pid: u64 = plan.param_places[pk] as u64;
+        transition pid > 0 && pid < 128 {
+            true -> do_bind(prog, ir, plan, vb, callee, first_a, argc, k, pk, vid, pid, gpc, fpc, out),
+            _ -> false
+        }
+    }
+    machine do_bind(
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        plan: @|ra|::RegAllocPlan,
+        vb: u64,
+        callee: u64,
+        first_a: u64,
+        argc: u64,
+        k: u64,
+        pk: u64,
+        vid: u64,
+        pid: u64,
+        gpc: @mutable ParCopySet,
+        fpc: @mutable ParCopySet,
+        out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 8, first_a + argc <= 128, k < 8, pk < 8, vid < 512, pid < 128 {
+        let preg: u8 = plan.place_reg[pid];
+        let is_fp: bool = (plan.place_flags[pid] & |ra|::PF_FLOAT) != 0;
+        let vreg: u8 = plan.val_reg[vid];
+        let ok: bool = match preg != |ra|::REG_NONE && !is_fp {
+            true -> push_gpr(gpc, preg, ir, plan, vb, vid, vreg),
+            _ -> match preg != |ra|::REG_NONE && is_fp {
+                true -> push_fp(fpc, preg, vb, vid, vreg),
+                _ -> (x64_load_val_gpr(ir, plan, out, vb, vid, 0) && emit_rbp_store_typed(out, place_off(ir, pid), |fir|::strip_domains(prog, ir.places[pid].type_id)))
+            }
+        };
+        transition ok {
+            true -> collect(prog, ir, plan, vb, callee, first_a, argc, k + 1, pk + 1, gpc, fpc, out),
+            _ -> false
+        }
+    }
+    machine push_gpr(pc: @mutable ParCopySet, dst_r: u8, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, vid: u64, vreg: u8) -> bool
+    requires vb <= 8192, vid <= 512 {
+        let c: u64 = pc.count;
+        transition c < 8 {
+            true -> wr_g(pc, c, dst_r, ir, plan, vb, vid, vreg),
+            _ -> false
+        }
+    }
+    machine wr_g(pc: @mutable ParCopySet, c: u64, dst_r: u8, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, vid: u64, vreg: u8) -> bool
+    requires c < 8, vb <= 8192, vid <= 512 {
+        pc.dst[c] = dst_r;
+        pc.src_kind[c] = match vreg != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> 2, _ -> 1 } };
+        pc.src_reg[c] = vreg;
+        pc.src_val[c] = match vreg != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> |ra|::val_const_bits(ir, plan, vid), _ -> val_off(vb, vid) } };
+        pc.count = c + 1;
+        true
+    }
+    machine push_fp(pc: @mutable ParCopySet, dst_x: u8, vb: u64, vid: u64, vreg: u8) -> bool
+    requires vb <= 8192, vid <= 512 {
+        let c: u64 = pc.count;
+        transition c < 8 {
+            true -> wr_f(pc, c, dst_x, vb, vid, vreg),
+            _ -> false
+        }
+    }
+    machine wr_f(pc: @mutable ParCopySet, c: u64, dst_x: u8, vb: u64, vid: u64, vreg: u8) -> bool
+    requires c < 8, vb <= 8192, vid <= 512 {
+        pc.dst[c] = dst_x;
+        pc.src_kind[c] = match vreg != |ra|::REG_NONE { true -> 0, _ -> 1 };
+        pc.src_reg[c] = vreg;
+        pc.src_val[c] = match vreg != |ra|::REG_NONE { true -> 0, _ -> val_off(vb, vid) };
+        pc.count = c + 1;
+        true
+    }
+    machine finish(gpc: @mutable ParCopySet, fpc: @mutable ParCopySet, out: @mutable OutputBuffer) -> bool {
+        emit_parallel_copy_gpr_x64(gpc, out)
+            && emit_parallel_copy_fp_x64(fpc, out)
+            && emit_jump(out, 1) // Direct jump to block 1 (loop body entry)!
+    }
+}
+
+// Register-aware OP_CONST_INT
+machine emit_const_plan(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, neg_flag: u64, imm: u64) -> bool {
+    transition |ra|::is_folded_all(plan, dst_v) {
+        true -> true, // 0 bytes: all uses folded into immediate operands!
+        _ -> do_c(plan, out, vb, dst_v, neg_flag, imm)
+    }
+    machine do_c(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, neg_flag: u64, imm: u64) -> bool {
+        let z: u64 in Wrapping = 0u64 as +Wrapping;
+        let m: u64 in Wrapping = imm as +Wrapping;
+        let bits: u64 = match neg_flag != 0 { true -> (z - m) as u64, _ -> imm };
+        let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+        transition dr != |ra|::REG_NONE {
+            true -> x64_mov_reg_imm64(out, dr, bits),
+            _ -> emit_const(out, vb, dst_v, neg_flag, imm)
+        }
+    }
+}
+
+// Register-aware OP_READ
+machine emit_read_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, src_p: u64, ty: u16) -> bool {
+    let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+    let pr: u8 = |ra|::get_place_reg(plan, src_p);
+    let is_fp: bool = |ra|::is_scalar_float_type(ty);
+    let is_f64: bool = ty == |fir|::TY_F64;
+    let pfx: u8 = match is_f64 { true -> 242, _ -> 243 };
+    transition {
+        is_fp && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> x64_mov_xmm_rr(out, is_f64, dr, pr),
+        is_fp && dr != |ra|::REG_NONE && src_p > 0 && src_p < 128 -> x64_sse_rbp_reg(out, pfx, 16, dr, place_off(ir, src_p)),
+        is_fp && pr != |ra|::REG_NONE && vb <= 8192 && dst_v > 0 && dst_v <= 512 -> x64_sse_rbp_reg(out, pfx, 17, pr, val_off(vb, dst_v)),
+        !is_fp && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> x64_mov_rr(out, dr, pr),
+        !is_fp && pr != |ra|::REG_NONE && vb <= 8192 && dst_v > 0 && dst_v <= 512 -> x64_store_rbp_reg(out, pr, val_off(vb, dst_v)),
+        !is_fp && dr != |ra|::REG_NONE && src_p > 0 && src_p <= ir.place_count && src_p < 128 && !|fir|::is_data_type(ty) -> (
+            emit_rbp_load_typed(out, place_off(ir, src_p), ty) && x64_mov_rr(out, dr, 0)
+        ),
+        _ -> emit_read(ir, out, vb, dst_v, src_p, ty)
+    }
+}
+
+// Register-aware OP_STORE
+machine emit_store_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_p: u64, src_v: u64, ty: u16) -> bool {
+    let pr: u8 = |ra|::get_place_reg(plan, dst_p);
+    let sr: u8 = |ra|::get_val_reg(plan, src_v);
+    let is_fp: bool = |ra|::is_scalar_float_type(ty);
+    let is_f64: bool = ty == |fir|::TY_F64;
+    let pfx: u8 = match is_f64 { true -> 242, _ -> 243 };
+    transition {
+        is_fp && pr != |ra|::REG_NONE && sr != |ra|::REG_NONE -> x64_mov_xmm_rr(out, is_f64, pr, sr),
+        is_fp && pr != |ra|::REG_NONE && vb <= 8192 && src_v > 0 && src_v <= 512 -> x64_sse_rbp_reg(out, pfx, 16, pr, val_off(vb, src_v)),
+        is_fp && sr != |ra|::REG_NONE && dst_p > 0 && dst_p < 128 -> x64_sse_rbp_reg(out, pfx, 17, sr, place_off(ir, dst_p)),
+        !is_fp && pr != |ra|::REG_NONE -> x64_load_val_gpr(ir, plan, out, vb, src_v, pr),
+        !is_fp && sr != |ra|::REG_NONE && dst_p > 0 && dst_p <= ir.place_count && dst_p < 128 && !|fir|::is_data_type(ty) -> (
+            x64_mov_rr(out, 0, sr) && emit_rbp_store_typed(out, place_off(ir, dst_p), ty)
+        ),
+        _ -> emit_store(prog, ir, out, vb, dst_p, src_v, ty)
+    }
+}
+
+// Register-aware ALU binop (`rr_op`: ADD=1, OR=9, AND=33, SUB=41, XOR=49; `imm_ext`: ADD=0, OR=1, AND=4, SUB=5, XOR=6).
+machine emit_binop_plan(
+    ir: @|fir|::FlatIR,
+    plan: @|ra|::RegAllocPlan,
+    out: @mutable OutputBuffer,
+    vb: u64,
+    dst_v: u64,
+    a0: u64,
+    a1: u64,
+    rr_op: u8,
+    imm_ext: u8,
+    is_comm: bool,
+    trunc_u32: bool
+) -> bool
+requires rr_op <= 200 {
+    let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+    let r0: u8 = |ra|::get_val_reg(plan, a0);
+    let r1: u8 = |ra|::get_val_reg(plan, a1);
+    let a1_imm: bool = !trunc_u32 && |ra|::is_const_imm(plan, a1);
+    let imm_bits: u64 = match a1_imm { true -> |ra|::val_const_bits(ir, plan, a1), _ -> 0 };
+    let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0 }; // compute in dr or rax
+    let ok_core: bool = match a1_imm {
+        true -> match rr_op == 1 && r0 != |ra|::REG_NONE && target != r0 && |ra|::fits_simm8(imm_bits) {
+            true -> x64_lea_ri8(out, target, r0, (imm_bits & 255) as u8),
+            _ -> (x64_load_val_gpr(ir, plan, out, vb, a0, target) && x64_alu_ri(out, imm_ext, target, imm_bits))
+        },
+        _ -> match rr_op == 1 && r0 != |ra|::REG_NONE && r1 != |ra|::REG_NONE && target != r0 && target != r1 {
+            true -> x64_lea_rr(out, target, r0, r1),
+            _ -> match r1 != |ra|::REG_NONE {
+                true -> match target == r1 && target != r0 {
+                    true -> match is_comm {
+                        true -> x64_alu_rr(out, rr_op, target, r0),
+                        _ -> (x64_load_val_gpr(ir, plan, out, vb, a0, 0) && x64_alu_rr(out, rr_op, 0, r1) && x64_mov_rr(out, target, 0))
+                    },
+                    _ -> (x64_load_val_gpr(ir, plan, out, vb, a0, target) && x64_alu_rr(out, rr_op, target, r1))
+                },
+                _ -> (x64_load_val_gpr(ir, plan, out, vb, a0, 0)
+                    && match vb <= 8192 && a1 > 0 && a1 <= 512 { true -> emit_rbp_byte(out, rr_op + 2, val_off(vb, a1)), _ -> false }
+                    && x64_mov_rr(out, target, 0))
+            }
+        }
+    };
+    let ok_tr: bool = ok_core && match trunc_u32 {
+        true -> match x64_reg_hi(target) != 0 {
+            true -> (push_u8(out, 69) && push_u8(out, 137) && push_u8(out, x64_modrm_rr(target, target))),
+            _ -> (push_u8(out, 137) && push_u8(out, x64_modrm_rr(target, target)))
+        },
+        _ -> true
+    };
+    ok_tr && match dr != |ra|::REG_NONE {
+        true -> true,
+        _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v)
+    }
+}
+
+// Register-aware exact IMUL
+machine emit_mul_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64) -> bool {
+    let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+    let r0: u8 = |ra|::get_val_reg(plan, a0);
+    let r1: u8 = |ra|::get_val_reg(plan, a1);
+    let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0 };
+    let ok: bool = match r1 != |ra|::REG_NONE {
+        true -> match target == r1 && target != r0 {
+            true -> x64_imul_rr(out, target, r0),
+            _ -> (x64_load_val_gpr(ir, plan, out, vb, a0, target) && x64_imul_rr(out, target, r1))
+        },
+        _ -> (x64_load_val_gpr(ir, plan, out, vb, a0, 0)
+            && match vb <= 8192 && a1 > 0 && a1 <= 512 {
+                true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 175) && push_u8(out, 133) && push_u32_le(out, neg_disp32(val_off(vb, a1) as u32))),
+                _ -> false
+            }
+            && x64_mov_rr(out, target, 0))
+    };
+    ok && match dr != |ra|::REG_NONE { true -> true, _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v) }
+}
+
+// Register-aware exact SHL / SHR / SAR (immediate shift avoids clobbering RCX!)
+machine emit_shift_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, is_shr: bool, is_signed: bool) -> bool {
+    let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+    let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0 };
+    let ext: u8 = match is_shr { true -> match is_signed { true -> 7, _ -> 5 }, _ -> 4 };
+    let is_imm_sh: bool = |ra|::is_const_imm(plan, a1) && |ra|::val_const_bits(ir, plan, a1) < 64;
+    let ok: bool = match is_imm_sh {
+        true -> (x64_load_val_gpr(ir, plan, out, vb, a0, target)
+            && push_u8(out, x64_rex_w(0, target)) && push_u8(out, 193) && push_u8(out, x64_modrm_rr(ext, target))
+            && push_u8(out, (|ra|::val_const_bits(ir, plan, a1) & 63) as u8)),
+        _ -> (x64_load_val_gpr(ir, plan, out, vb, a0, 0)
+            && x64_load_val_gpr(ir, plan, out, vb, a1, 1) // rcx
+            && push_u8(out, 72) && push_u8(out, 211) && push_u8(out, x64_modrm_rr(ext, 0))
+            && x64_mov_rr(out, target, 0))
+    };
+    ok && match dr != |ra|::REG_NONE { true -> true, _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v) }
+}
+
+// Register-aware CAST / ADMIT_DOMAIN / STRIP_DOMAIN
+machine emit_cast_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64) -> bool {
+    let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+    transition dr != |ra|::REG_NONE {
+        true -> x64_load_val_gpr(ir, plan, out, vb, a0, dr),
+        _ -> (x64_load_val_gpr(ir, plan, out, vb, a0, 0) && x64_store_gpr_val(plan, out, vb, 0, dst_v))
+    }
+}
+
+// Register-aware exact NEG & LOG_NOT
+machine emit_neg_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64) -> bool {
+    let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+    let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0 };
+    x64_load_val_gpr(ir, plan, out, vb, a0, target)
+        && push_u8(out, x64_rex_w(0, target)) && push_u8(out, 247) && push_u8(out, x64_modrm_rr(3, target))
+        && match dr != |ra|::REG_NONE { true -> true, _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v) }
+}
+
+machine emit_log_not_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64) -> bool {
+    let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+    let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0 };
+    x64_load_val_gpr(ir, plan, out, vb, a0, target)
+        && x64_alu_ri(out, 6, target, 1) // xor target, 1
+        && match dr != |ra|::REG_NONE { true -> true, _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v) }
+}
+
+// Emit `cmp a0, a1` (or `test r0, r0` when `eq_or_neq && a1 == 0`) for both standalone CMP and fused BRANCH!
+machine x64_emit_cmp_pair(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, a0: u64, a1: u64, eq_or_neq: bool) -> bool {
+    let r0: u8 = |ra|::get_val_reg(plan, a0);
+    let r1: u8 = |ra|::get_val_reg(plan, a1);
+    let a1_imm: bool = |ra|::is_const_imm(plan, a1);
+    let imm_bits: u64 = match a1_imm { true -> |ra|::val_const_bits(ir, plan, a1), _ -> 0 };
+    let lhs_r: u8 = match r0 != |ra|::REG_NONE { true -> r0, _ -> 0 };
+    let ok_lhs: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> x64_load_val_gpr(ir, plan, out, vb, a0, 0) };
+    ok_lhs && match a1_imm {
+        true -> match eq_or_neq && imm_bits == 0 {
+            true -> (push_u8(out, x64_rex_w(lhs_r, lhs_r)) && push_u8(out, 133) && push_u8(out, x64_modrm_rr(lhs_r, lhs_r))), // test lhs, lhs
+            _ -> x64_alu_ri(out, 7, lhs_r, imm_bits)
+        },
+        _ -> match r1 != |ra|::REG_NONE {
+            true -> x64_alu_rr(out, 57, lhs_r, r1), // cmp lhs_r, r1
+            _ -> match vb <= 8192 && a1 > 0 && a1 <= 512 {
+                true -> emit_rbp_rex_byte(out, 72 | (x64_reg_hi(lhs_r) << 2), 59, 133 | (x64_reg_lo(lhs_r) << 3), val_off(vb, a1)),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Register-aware OP_CMP_* (0 bytes if `VF_FUSED_CMP`!)
+machine emit_cmp_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, setcc_op: u8, eq_or_neq: bool) -> bool {
+    transition |ra|::is_fused_cmp(plan, dst_v) {
+        true -> true, // Fused into adjacent OP_BRANCH!
+        _ -> (x64_emit_cmp_pair(ir, plan, out, vb, a0, a1, eq_or_neq)
+            && push_u8(out, 15) && push_u8(out, setcc_op) && push_u8(out, 192)              // setcc al
+            && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192) // movzx rax, al
+            && x64_store_gpr_val(plan, out, vb, 0, dst_v))
+    }
+}
+
+// Fused cmp+jcc + fallthrough jump elision for OP_BRANCH!
+machine emit_branch_plan(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    plan: @|ra|::RegAllocPlan,
+    out: @mutable OutputBuffer,
+    vb: u64,
+    cur_blk: u64,
+    cond_v: u64,
+    t_blk: u64,
+    f_blk: u64
+) -> bool {
+    transition vb <= 8192 && cond_v > 0 && cond_v < 512 && t_blk > 0 && t_blk < 32 && f_blk > 0 && f_blk < 32 {
+        true -> do_br(prog, ir, plan, out, vb, cur_blk, cond_v, t_blk, f_blk),
+        _ -> false
+    }
+    machine do_br(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, cur_blk: u64, cond_v: u64, t_blk: u64, f_blk: u64) -> bool
+    requires vb <= 8192, cond_v < 512 {
+        transition |ra|::is_fused_cmp(plan, cond_v) {
+            true -> do_fused(prog, ir, plan, out, vb, cur_blk, cond_v, t_blk, f_blk),
+            _ -> do_plain(ir, plan, out, vb, cur_blk, cond_v, t_blk, f_blk)
+        }
+    }
+    machine do_fused(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, cur_blk: u64, cond_v: u64, t_blk: u64, f_blk: u64) -> bool
+    requires vb <= 8192, cond_v < 512 {
+        let def_i: u64 = plan.val_def[cond_v] as u64;
+        transition def_i > 0 && def_i < 512 {
+            true -> emit_fc(prog, ir, plan, out, vb, cur_blk, ir.insts[def_i], t_blk, f_blk),
+            _ -> false
+        }
+    }
+    machine emit_fc(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, cur_blk: u64, ci: |fir|::Inst, t_blk: u64, f_blk: u64) -> bool {
+        let sig: bool = ci.arg0 > 0 && ci.arg0 < 512 && |fir|::is_signed_type(|fir|::strip_domains(prog, ir.vals[ci.arg0].type_id));
+        let jcc: u8 = match ci.op {
+            7  -> match sig { true -> 140, _ -> 130 }, // jl (0x8C) / jb (0x82)
+            8  -> match sig { true -> 142, _ -> 134 }, // jle (0x8E) / jbe (0x86)
+            9  -> 132,                                 // je (0x84)
+            _  -> 133                                  // jne (0x85)
+        };
+        let eq_neq: bool = ci.op == 9 || ci.op == 10;
+        x64_emit_cmp_pair(ir, plan, out, vb, ci.arg0, ci.arg1, eq_neq)
+            && emit_jcc_targets(out, cur_blk, jcc, t_blk, f_blk)
+    }
+    machine do_plain(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, cur_blk: u64, cond_v: u64, t_blk: u64, f_blk: u64) -> bool
+    requires vb <= 8192, cond_v < 512 {
+        let cr: u8 = plan.val_reg[cond_v];
+        let r: u8 = match cr != |ra|::REG_NONE { true -> cr, _ -> 0 };
+        let ok_l: bool = match cr != |ra|::REG_NONE { true -> true, _ -> x64_load_val_gpr(ir, plan, out, vb, cond_v, 0) };
+        ok_l && push_u8(out, x64_rex_w(r, r)) && push_u8(out, 133) && push_u8(out, x64_modrm_rr(r, r)) // test r, r
+            && emit_jcc_targets(out, cur_blk, 133, t_blk, f_blk) // jne t_blk
+    }
+    machine emit_jcc_targets(out: @mutable OutputBuffer, cur_blk: u64, jcc: u8, t_blk: u64, f_blk: u64) -> bool {
+        transition {
+            cur_blk < 32 && f_blk == cur_blk + 1 -> emit_jcc_one(out, jcc, t_blk),
+            cur_blk < 32 && t_blk == cur_blk + 1 -> emit_jcc_one(out, jcc ^ 1, f_blk),
+            _ -> (emit_jcc_one(out, jcc, t_blk) && emit_jump(out, f_blk))
+        }
+    }
+    machine emit_jcc_one(out: @mutable OutputBuffer, jcc: u8, tgt: u64) -> bool {
+        let ok0: bool = push_u8(out, 15) && push_u8(out, jcc);
+        let pos: u64 = out.len;
+        ok0 && push_u32_le(out, 0) && push_fixup(out, FIXUP_BLOCK, pos, tgt)
+    }
+}
+
+// OP_JUMP with fallthrough elision!
+machine emit_jump_plan(out: @mutable OutputBuffer, cur_blk: u64, target_blk: u64) -> bool {
+    transition cur_blk < 32 && target_blk == cur_blk + 1 {
+        true -> true, // 0-byte fallthrough!
+        _ -> emit_jump(out, target_blk)
+    }
+}
+
+// Register-aware OP_RETURN
+machine emit_return_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ret_v: u64, abi: u8, sret_save_off: u64, cs_base_off: u64) -> bool {
+    let rty: u16 = match ir.ret_type > |fir|::TY_QUAL_BASE || ir.ret_type == |fir|::TY_U32_WRAP || ir.ret_type == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ir.ret_type), _ -> ir.ret_type };
+    let is_fp: bool = |ra|::is_scalar_float_type(rty);
+    transition {
+        ret_v == 0 -> emit_epilogue_plan(plan, cs_base_off, out),
+        |fir|::is_data_type(rty) -> (emit_callee_saved_x64(plan, cs_base_off, true, out) && emit_return(prog, ir, out, vb, ret_v, abi, sret_save_off)),
+        is_fp && |ra|::get_val_reg(plan, ret_v) != |ra|::REG_NONE -> (x64_movq_gpr_xmm(out, 0, |ra|::get_val_reg(plan, ret_v)) && emit_epilogue_plan(plan, cs_base_off, out)),
+        _ -> (x64_load_val_gpr(ir, plan, out, vb, ret_v, 0) && emit_epilogue_plan(plan, cs_base_off, out))
+    }
+}
+
+// Register-aware OP_PROCESS_EXIT
+machine emit_process_exit_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, code_v: u64, abi: u8) -> bool {
+    transition vb <= 8192 && code_v > 0 && code_v <= 512 {
+        true -> do_pe(ir, plan, out, vb, code_v, abi),
+        _ -> false
+    }
+    machine do_pe(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, code_v: u64, abi: u8) -> bool {
+        let ok_ld: bool = x64_load_val_gpr(ir, plan, out, vb, code_v, 0);
+        transition abi == ABI_WIN64 {
+            true -> do_w(ok_ld, out),
+            _ -> do_s(ok_ld, out)
+        }
+    }
+    machine do_w(ok_ld: bool, out: @mutable OutputBuffer) -> bool {
+        let ok1: bool = ok_ld
+            && push_u8(out, 137) && push_u8(out, 193)
+            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 228) && push_u8(out, 240)
+            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 236) && push_u8(out, 32)
+            && push_u8(out, 255) && push_u8(out, 21);
+        let p_iat: u64 = out.len;
+        out.has_iat_fixup = 1;
+        ok1 && push_u32_le(out, 0) && push_fixup(out, FIXUP_IAT_EXIT_PROCESS, p_iat, 0) && emit_unreachable(out)
+    }
+    machine do_s(ok_ld: bool, out: @mutable OutputBuffer) -> bool {
+        ok_ld && push_u8(out, 137) && push_u8(out, 199)
+            && push_u8(out, 184) && push_u32_le(out, 231)
+            && push_u8(out, 15) && push_u8(out, 5)
+            && emit_unreachable(out)
+    }
+}
+
+// Register-aware OP_CONST_FLOAT & quiet SSE2 FADD/FSUB/FMUL/FDIV
+machine emit_const_float_plan(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, bits: u64) -> bool {
+    let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+    transition dr != |ra|::REG_NONE {
+        true -> match bits == 0 {
+            true -> (push_u8(out, 15) && push_u8(out, 87) && push_u8(out, x64_modrm_rr(dr, dr))), // xorps dr, dr
+            _ -> (x64_mov_reg_imm64(out, 0, bits) && x64_movq_xmm_gpr(out, dr, 0))
+        },
+        _ -> match vb <= 8192 && dst_v > 0 && dst_v <= 512 {
+            true -> (push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, bits) && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+            _ -> false
+        }
+    }
+}
+
+machine emit_float_binop_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, bty: u16) -> bool {
+    let is_f64: bool = bty == |fir|::TY_F64;
+    let pfx: u8 = match is_f64 { true -> 242, _ -> 243 };
+    let op: u8 = match ins.op { 89 -> 88, 90 -> 92, 91 -> 89, _ -> 94 };
+    let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+    let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+    let r1: u8 = |ra|::get_val_reg(plan, ins.arg1);
+    let is_comm: bool = ins.op == 89 || ins.op == 91;
+    let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 5 }; // xmm5 scratch
+    let ok_core: bool = match r1 != |ra|::REG_NONE {
+        true -> match target == r1 && target != r0 {
+            true -> match is_comm {
+                true -> (push_u8(out, pfx) && push_u8(out, 15) && push_u8(out, op) && push_u8(out, x64_modrm_rr(target, r0))),
+                _ -> (x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, is_f64)
+                    && push_u8(out, pfx) && push_u8(out, 15) && push_u8(out, op) && push_u8(out, x64_modrm_rr(5, r1))
+                    && x64_mov_xmm_rr(out, is_f64, target, 5))
+            },
+            _ -> (x64_load_val_xmm(ir, plan, out, vb, ins.arg0, target, is_f64)
+                && push_u8(out, pfx) && push_u8(out, 15) && push_u8(out, op) && push_u8(out, x64_modrm_rr(target, r1)))
+        },
+        _ -> (x64_load_val_xmm(ir, plan, out, vb, ins.arg0, target, is_f64)
+            && match vb <= 8192 && ins.arg1 > 0 && ins.arg1 <= 512 { true -> x64_sse_rbp_reg(out, pfx, op, target, val_off(vb, ins.arg1)), _ -> false })
+    };
+    ok_core && match dr != |ra|::REG_NONE {
+        true -> true,
+        _ -> match vb <= 8192 && ins.dst > 0 && ins.dst <= 512 { true -> x64_sse_rbp_reg(out, pfx, 17, 5, val_off(vb, ins.dst)), _ -> false }
+    }
+}
+
+// Register-aware non-self OP_CALL (parallel-copies scalar reg args, preserves stack/agg/slice ABI!).
+machine emit_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, out: @mutable OutputBuffer) -> bool {
+    let first_a: u64 = ins.arg1;
+    let argc: u64 = ins.imm;
+    let ret_sz: u64 = type_byte_size(prog, ins.type_id);
+    let use_sret: bool = needs_sret(abi, ins.type_id, ret_sz);
+    let start_rk: u64 = match use_sret { true -> 1, _ -> 0 };
+    let mutable pc: ParCopySet;
+    pc.count = 0;
+    transition vb <= 8192 && ins.arg0 > 0 && ins.arg0 < 512 && first_a <= 128 && argc <= 128 && first_a + argc <= 128 {
+        true -> pass1_stk_and_collect(prog, ir, plan, vb, ins, abi, first_a, 0, argc, start_rk, 0, @mutable pc, call_sret_off, ret_sz, use_sret, out),
+        _ -> false
+    }
+    machine pass1_stk_and_collect(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, k: u64, argc: u64, rk: u64, sk: u64, pc: @mutable ParCopySet,
+        call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128 {
+        transition k < argc && first_a + k < 128 {
+            true -> step1(prog, ir, plan, vb, ins, abi, first_a, k, first_a + k, argc, rk, sk, pc, call_sret_off, ret_sz, use_sret, out),
+            _ -> run_pc_then_agg(prog, ir, plan, vb, ins, abi, first_a, argc, start_rk_of(use_sret), pc, call_sret_off, ret_sz, use_sret, out)
+        }
+    }
+    machine start_rk_of(use_sret: bool) -> u64 { match use_sret { true -> 1, _ -> 0 } }
+    machine step1(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, k: u64, slot: u64, argc: u64, rk: u64, sk: u64, pc: @mutable ParCopySet,
+        call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128, k < 128, slot < 128 {
+        let vid: u64 = ir.call_args[slot];
+        let is_er: bool = is_callee_param_erased(prog, ins.arg0, k) || (vid > 0 && vid < 512 && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
+        transition is_er {
+            true -> pass1_stk_and_collect(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, rk, sk, pc, call_sret_off, ret_sz, use_sret, out),
+            _ -> handle_arg1(prog, ir, plan, vb, ins, abi, first_a, k, argc, rk, sk, vid, pc, call_sret_off, ret_sz, use_sret, out)
+        }
+    }
+    machine handle_arg1(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, k: u64, argc: u64, rk: u64, sk: u64, vid: u64, pc: @mutable ParCopySet,
+        call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128, k < 128 {
+        transition vid > 0 && vid < 512 && rk <= 64 && sk <= 64 {
+            true -> classify_a1(prog, ir, plan, vb, ins, abi, first_a, k, argc, rk, sk, vid, pc, call_sret_off, ret_sz, use_sret, out),
+            _ -> false
+        }
+    }
+    machine classify_a1(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, k: u64, argc: u64, rk: u64, sk: u64, vid: u64, pc: @mutable ParCopySet,
+        call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128, k < 128, rk <= 64, sk <= 64, vid < 512 {
+        let bty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
+        let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_SLICE;
+        let reg_cnt: u64 = abi_reg_count(abi);
+        let shadow: u64 = abi_shadow_bytes(abi);
+        transition {
+            is_agg -> skip_agg_cursor(prog, ir, plan, vb, ins, abi, first_a, k, argc, rk, sk, bty, reg_cnt, pc, call_sret_off, ret_sz, use_sret, out),
+            rk < reg_cnt -> add_scalar_reg(prog, ir, plan, vb, ins, abi, first_a, k, argc, rk, sk, vid, bty, pc, call_sret_off, ret_sz, use_sret, out),
+            sk < 64 -> do_stk_arg1(prog, ir, plan, vb, ins, abi, first_a, k, argc, rk, sk, vid, shadow, pc, call_sret_off, ret_sz, use_sret, out),
+            _ -> false
+        }
+    }
+    machine do_stk_arg1(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, k: u64, argc: u64, rk: u64, sk: u64, vid: u64, shadow: u64, pc: @mutable ParCopySet,
+        call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128, k < 128, sk < 64, shadow <= 32 {
+        transition x64_load_val_gpr(ir, plan, out, vb, vid, 0) && emit_rsp_pos_store(out, shadow + sk * 8) {
+            true -> pass1_stk_and_collect(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, rk, sk + 1, pc, call_sret_off, ret_sz, use_sret, out),
+            _ -> false
+        }
+    }
+    machine skip_agg_cursor(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, k: u64, argc: u64, rk: u64, sk: u64, bty: u16, reg_cnt: u64, pc: @mutable ParCopySet,
+        call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128, k < 128, rk <= 64, sk <= 64 {
+        // Advance (rk, sk) by the same count `emit_one_call_arg` will use in pass 2.
+        let sz: u64 = match bty == |fir|::TY_SLICE { true -> 16, _ -> type_byte_size(prog, bty) };
+        let nw: u64 = match sz <= 4096 { true -> (sz + 7) / 8, _ -> 0 };
+        let is_2reg: bool = abi == ABI_SYSV64 && (bty == |fir|::TY_SLICE || (sz > 8 && sz <= 16));
+        let is_big_sysv: bool = abi == ABI_SYSV64 && bty != |fir|::TY_SLICE && sz > 16;
+        let nrk: u64 = match is_big_sysv { true -> rk, _ -> match is_2reg { true -> match rk + 2 <= reg_cnt { true -> (rk + 2), _ -> rk }, _ -> match rk < reg_cnt { true -> (rk + 1), _ -> rk } } };
+        let nsk: u64 = match is_big_sysv { true -> (sk + nw), _ -> match is_2reg { true -> match rk + 2 <= reg_cnt { true -> sk, _ -> (sk + 2) }, _ -> match rk < reg_cnt { true -> sk, _ -> (sk + 1) } } };
+        pass1_stk_and_collect(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, nrk, nsk, pc, call_sret_off, ret_sz, use_sret, out)
+    }
+    machine add_scalar_reg(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, k: u64, argc: u64, rk: u64, sk: u64, vid: u64, bty: u16, pc: @mutable ParCopySet,
+        call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128, k < 128, rk <= 64, vid < 512 {
+        let dst_r: u8 = |ra|::abi_arg_reg(plan.arch, rk);
+        let vr: u8 = plan.val_reg[vid];
+        let is_fp: bool = |ra|::is_scalar_float_type(bty);
+        let c: u64 = pc.count;
+        transition dst_r != |ra|::REG_NONE && c < 8 {
+            true -> wr_sr(prog, ir, plan, vb, ins, abi, first_a, k, argc, rk, sk, vid, dst_r, vr, is_fp, c, pc, call_sret_off, ret_sz, use_sret, out),
+            _ -> false
+        }
+    }
+    machine wr_sr(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, k: u64, argc: u64, rk: u64, sk: u64, vid: u64, dst_r: u8, vr: u8, is_fp: bool, c: u64,
+        pc: @mutable ParCopySet, call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128, k < 128, rk <= 64, vid < 512, c < 8 {
+        pc.dst[c] = dst_r;
+        pc.src_kind[c] = match vr != |ra|::REG_NONE { true -> match is_fp { true -> 3, _ -> 0 }, _ -> match |ra|::is_const_imm(plan, vid) { true -> 2, _ -> 1 } };
+        pc.src_reg[c] = vr;
+        pc.src_val[c] = match vr != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> |ra|::val_const_bits(ir, plan, vid), _ -> val_off(vb, vid) } };
+        pc.count = c + 1;
+        pass1_stk_and_collect(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, rk + 1, sk, pc, call_sret_off, ret_sz, use_sret, out)
+    }
+    machine run_pc_then_agg(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, argc: u64, start_rk: u64, pc: @mutable ParCopySet,
+        call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128 {
+        let ok_pc: bool = emit_parallel_copy_gpr_x64(pc, out);
+        let ok_sr: bool = ok_pc && match use_sret {
+            true -> (call_sret_off > 0 && emit_rbp_rex_byte(out, arg_reg_rex(abi, 0), 141, arg_reg_modrm(abi, 0), call_sret_off)),
+            _ -> true
+        };
+        transition ok_sr {
+            true -> pass2_aggs(prog, ir, plan, vb, ins, abi, first_a, 0, argc, start_rk, 0, call_sret_off, ret_sz, use_sret, out),
+            _ -> false
+        }
+    }
+    machine pass2_aggs(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, k: u64, argc: u64, rk: u64, sk: u64,
+        call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128 {
+        transition k < argc && first_a + k < 128 {
+            true -> step2(prog, ir, plan, vb, ins, abi, first_a, k, first_a + k, argc, rk, sk, call_sret_off, ret_sz, use_sret, out),
+            _ -> finish_call(prog, plan, vb, ins, abi, call_sret_off, ret_sz, use_sret, out)
+        }
+    }
+    machine step2(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, k: u64, slot: u64, argc: u64, rk: u64, sk: u64,
+        call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128, k < 128, slot < 128 {
+        let vid: u64 = ir.call_args[slot];
+        let is_er: bool = is_callee_param_erased(prog, ins.arg0, k) || (vid > 0 && vid < 512 && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
+        let bty: u16 = match !is_er && vid > 0 && vid < 512 { true -> |fir|::strip_domains(prog, ir.vals[vid].type_id), _ -> |fir|::TY_NONE };
+        let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_SLICE;
+        let reg_cnt: u64 = abi_reg_count(abi);
+        transition {
+            is_er -> pass2_aggs(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, rk, sk, call_sret_off, ret_sz, use_sret, out),
+            !is_agg && rk <= 64 && sk <= 64 -> pass2_aggs(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, match rk < reg_cnt { true -> (rk + 1), _ -> rk }, match rk < reg_cnt { true -> sk, _ -> (sk + 1) }, call_sret_off, ret_sz, use_sret, out),
+            rk <= 64 && sk <= 64 && vid > 0 && vid < 512 -> do_agg2(prog, ir, plan, vb, ins, abi, first_a, k, argc, rk, sk, vid, call_sret_off, ret_sz, use_sret, out),
+            _ -> false
+        }
+    }
+    machine do_agg2(
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst,
+        abi: u8, first_a: u64, k: u64, argc: u64, rk: u64, sk: u64, vid: u64,
+        call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer
+    ) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128, k < 128, rk <= 64, sk <= 64, vid < 512 {
+        let cur: ArgCursor = emit_one_call_arg(prog, ir, vb, vid, abi, rk, sk, out);
+        transition cur.ok {
+            true -> pass2_aggs(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, cur.reg_k, cur.stk_k, call_sret_off, ret_sz, use_sret, out),
+            _ -> false
+        }
+    }
+    machine finish_call(prog: @|arena|::ProgramArena, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer) -> bool
+    requires vb <= 8192 {
+        let ok_op: bool = push_u8(out, 232); // E8 call rel32
+        let p_call: u64 = out.len;
+        let ok_call: bool = ok_op && push_u32_le(out, 0) && push_fixup(out, FIXUP_CALL, p_call, ins.arg0);
+        let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+        let is_fp: bool = |ra|::is_scalar_float_type(bty);
+        let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+        transition {
+            !ok_call -> false,
+            ins.dst == 0 -> true,
+            ins.dst > 512 -> false,
+            |fir|::is_data_type(ins.type_id) && use_sret -> emit_rbp_byte(out, 137, val_off(vb, ins.dst)),
+            |fir|::is_data_type(ins.type_id) && ret_sz <= 8 && call_sret_off > 0 -> (
+                emit_rbp_byte(out, 137, call_sret_off) && emit_rbp_byte(out, 141, call_sret_off) && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            ),
+            |fir|::is_data_type(ins.type_id) && abi == ABI_SYSV64 && ret_sz <= 16 && call_sret_off > 8 -> (
+                emit_rbp_byte(out, 137, call_sret_off) && emit_rbp_reg_byte(out, 137, 149, call_sret_off - 8)
+                && emit_rbp_byte(out, 141, call_sret_off) && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            ),
+            is_fp && dr != |ra|::REG_NONE -> x64_movq_xmm_gpr(out, dr, 0),
+            !|fir|::is_data_type(ins.type_id) -> x64_store_gpr_val(plan, out, vb, 0, ins.dst),
+            _ -> false
+        }
+    }
+}
+
+// Register-aware non-self tail call (parallel-copies args, restores callee-saved regs, jumps to callee).
+machine emit_tail_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, cs_base_off: u64, out: @mutable OutputBuffer) -> bool {
+    let first_a: u64 = ins.arg1;
+    let argc: u64 = ins.imm;
+    let reg_cnt: u64 = abi_reg_count(abi);
+    let mutable pc: ParCopySet;
+    pc.count = 0;
+    transition vb <= 8192 && ins.arg0 > 0 && ins.arg0 < 512 && argc <= reg_cnt && first_a <= 128 && first_a + argc <= 128 {
+        true -> load_a(prog, ir, plan, vb, ins, first_a, 0, 0, argc, @mutable pc, cs_base_off, out),
+        _ -> false
+    }
+    machine load_a(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, first_a: u64, k: u64, pk: u64, argc: u64, pc: @mutable ParCopySet, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 6, first_a + argc <= 128, pk <= 6 {
+        transition k < argc && first_a + k < 128 {
+            true -> one_a(prog, ir, plan, vb, ins, first_a, k, pk, argc, first_a + k, pc, cs_base_off, out),
+            _ -> do_j(plan, ins.arg0, pc, cs_base_off, out)
+        }
+    }
+    machine one_a(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, first_a: u64, k: u64, pk: u64, argc: u64, slot: u64, pc: @mutable ParCopySet, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 6, first_a + argc <= 128, k < 6, pk <= 6, slot < 128 {
+        let vid: u64 = ir.call_args[slot];
+        let er_a: bool = is_callee_param_erased(prog, ins.arg0, k) || (vid > 0 && vid < 512 && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
+        transition {
+            er_a -> load_a(prog, ir, plan, vb, ins, first_a, k + 1, pk, argc, pc, cs_base_off, out),
+            pk < 6 && vid > 0 && vid < 512 -> push_a(prog, ir, plan, vb, ins, first_a, k, pk, argc, vid, pc, cs_base_off, out),
+            _ -> false
+        }
+    }
+    machine push_a(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, first_a: u64, k: u64, pk: u64, argc: u64, vid: u64, pc: @mutable ParCopySet, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 6, first_a + argc <= 128, k < 6, pk < 6, vid < 512 {
+        let dst_r: u8 = |ra|::abi_arg_reg(plan.arch, pk);
+        let vr: u8 = plan.val_reg[vid];
+        let is_fp: bool = |ra|::is_scalar_float_type(|fir|::strip_domains(prog, ir.vals[vid].type_id));
+        let c: u64 = pc.count;
+        transition dst_r != |ra|::REG_NONE && c < 8 {
+            true -> wr_ta(prog, ir, plan, vb, ins, first_a, k, pk, argc, vid, dst_r, vr, is_fp, c, pc, cs_base_off, out),
+            _ -> false
+        }
+    }
+    machine wr_ta(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, first_a: u64, k: u64, pk: u64, argc: u64, vid: u64, dst_r: u8, vr: u8, is_fp: bool, c: u64, pc: @mutable ParCopySet, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
+    requires vb <= 8192, first_a <= 128, argc <= 6, first_a + argc <= 128, k < 6, pk < 6, vid < 512, c < 8 {
+        pc.dst[c] = dst_r;
+        pc.src_kind[c] = match vr != |ra|::REG_NONE { true -> match is_fp { true -> 3, _ -> 0 }, _ -> match |ra|::is_const_imm(plan, vid) { true -> 2, _ -> 1 } };
+        pc.src_reg[c] = vr;
+        pc.src_val[c] = match vr != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> |ra|::val_const_bits(ir, plan, vid), _ -> val_off(vb, vid) } };
+        pc.count = c + 1;
+        load_a(prog, ir, plan, vb, ins, first_a, k + 1, pk + 1, argc, pc, cs_base_off, out)
+    }
+    machine do_j(plan: @|ra|::RegAllocPlan, callee_id: u64, pc: @mutable ParCopySet, cs_base_off: u64, out: @mutable OutputBuffer) -> bool {
+        let ok_pc: bool = emit_parallel_copy_gpr_x64(pc, out);
+        let ok_td: bool = ok_pc && match plan.is_leaf_frameless != 0 {
+            true -> push_u8(out, 233), // E9 jmp rel32 directly!
+            _ -> (emit_callee_saved_x64(plan, cs_base_off, true, out)
+                && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 236) // mov rsp, rbp
+                && push_u8(out, 93) && push_u8(out, 233))                    // pop rbp; jmp rel32
+        };
+        let p_jmp: u64 = out.len;
+        ok_td && push_u32_le(out, 0) && push_fixup(out, FIXUP_CALL, p_jmp, callee_id)
+    }
+}
+
 public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, abi: u8, out: @mutable OutputBuffer) -> bool {
     // Fail-closed gate: NEVER emit bytes unless Pass 3 returned CheckState.ok == true!
     transition ir.ok && cs.ok && ir.place_count <= 128 && ir.val_count <= 512 && ir.block_count > 0 && ir.block_count < 32 && (abi == ABI_WIN64 || abi == ABI_SYSV64) {
@@ -2555,6 +3853,9 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         let fp: FramePlan = scan_frame_plan(prog, ir, abi);
         let ret_sz: u64 = type_byte_size(prog, ir.ret_type);
         let self_sret: bool = needs_sret(abi, ir.ret_type, ret_sz);
+        let arch: u8 = match abi == ABI_WIN64 { true -> |ra|::ARCH_X64_WIN, _ -> |ra|::ARCH_X64_SYSV };
+        let mutable plan: |ra|::RegAllocPlan;
+        |ra|::plan_regalloc(prog, ir, arch, self_sret, @mutable plan);
         let vals_end: u64 = vb + ir.val_count * 8;
         let sret_save_off: u64 = match self_sret { true -> (vals_end + 8), _ -> 0 };
         let after_self_sret: u64 = match self_sret { true -> (vals_end + 8), _ -> vals_end };
@@ -2564,71 +3865,88 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         };
         let call_sret_off: u64 = match call_ret_al > 0 { true -> (after_self_sret + call_ret_al), _ -> 0 };
         let after_call_sret: u64 = after_self_sret + call_ret_al;
+        let cs_base_off: u64 = after_call_sret;
+        let cs_bytes: u64 = (plan.callee_saved_count as u64) * 8;
         let out_area: u64 = match fp.has_call && fp.max_stack_slots <= 64 {
             true -> (abi_shadow_bytes(abi) + fp.max_stack_slots * 8),
             _ -> 0
         };
-        let raw_bytes: u64 = after_call_sret + out_area + 16;
+        let raw_bytes: u64 = after_call_sret + cs_bytes + out_area + 16;
         transition raw_bytes <= 32768 {
-            true -> do_prol(prog, ir, raw_bytes, start_fix, abi, sret_save_off, call_sret_off, out),
+            true -> do_prol(prog, ir, @plan, raw_bytes, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> false
         }
     }
 
-    machine do_prol(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, raw_bytes: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, out: @mutable OutputBuffer) -> bool
+    machine do_prol(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, raw_bytes: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
     requires raw_bytes <= 32768 {
         let aligned_bytes: u32 = (((raw_bytes + 15) / 16) * 16) as u32;
-        transition emit_prologue(out, aligned_bytes) && emit_param_spills(prog, ir, abi, sret_save_off, out) {
-            true -> walk_blocks(prog, ir, 1, start_fix, abi, sret_save_off, call_sret_off, out),
+        let ok_prol: bool = match plan.is_leaf_frameless != 0 {
+            true -> true, // 0-byte prologue for frameless leaf machines!
+            _ -> (emit_prologue(out, aligned_bytes) && emit_callee_saved_x64(plan, cs_base_off, false, out))
+        };
+        transition ok_prol && emit_param_setup_plan(prog, ir, plan, abi, sret_save_off, out) {
+            true -> walk_blocks(prog, ir, plan, 1, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> false
         }
     }
 
-    machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, out: @mutable OutputBuffer) -> bool {
+    machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool {
         transition blk_id <= ir.block_count && blk_id < 32 {
-            true -> emit_one_block(prog, ir, blk_id, start_fix, abi, sret_save_off, call_sret_off, out),
+            true -> emit_one_block(prog, ir, plan, blk_id, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> patch_block_fixups(out, start_fix)
         }
     }
 
-    machine emit_one_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, out: @mutable OutputBuffer) -> bool
+    machine emit_one_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
     requires blk_id < 32 {
         out.block_offsets[blk_id] = out.len;
         let b: |fir|::Block = ir.blocks[blk_id];
         transition b.first_inst <= 512 && b.inst_count <= 512 && b.first_inst + b.inst_count <= 512 {
-            true -> walk_insts(prog, ir, blk_id, b.first_inst, b.first_inst + b.inst_count, start_fix, abi, sret_save_off, call_sret_off, out),
+            true -> walk_insts(prog, ir, plan, blk_id, b.first_inst, b.first_inst + b.inst_count, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> false
         }
     }
 
-    machine walk_insts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, out: @mutable OutputBuffer) -> bool
+    machine walk_insts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
     requires blk_id < 32 {
         transition idx < end_idx && idx < 512 {
-            true -> step(prog, ir, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, out),
-            _ -> walk_blocks(prog, ir, blk_id + 1, start_fix, abi, sret_save_off, call_sret_off, out)
+            true -> step(prog, ir, plan, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
+            _ -> walk_blocks(prog, ir, plan, blk_id + 1, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out)
         }
     }
 
-    machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, out: @mutable OutputBuffer) -> bool
+    machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool
     requires blk_id < 32, idx < 512 {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let ins: |fir|::Inst = ir.insts[idx];
-        let is_tail: bool = !erased && ins.op == |fir|::OP_CALL && idx + 1 < end_idx && idx + 1 < 512
+        let is_self_tail: bool = !erased && |ra|::is_self_tail_at(prog, ir, idx, end_idx, plan.arch, sret_save_off > 0);
+        let is_tail: bool = !erased && !is_self_tail && ins.op == |fir|::OP_CALL && idx + 1 < end_idx && idx + 1 < 512
             && ir.insts[idx + 1].op == |fir|::OP_RETURN && (ir.insts[idx + 1].arg0 == ins.dst || ir.ret_type == |fir|::TY_UNIT)
             && is_tail_eligible(prog, ir, ins, abi, sret_save_off > 0);
         transition {
-            erased -> walk_insts(prog, ir, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, out),
-            idx < 511 && is_tail -> do_tail(prog, ir, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, ins, out),
-            dispatch(prog, ir, ins, abi, sret_save_off, call_sret_off, out) -> walk_insts(prog, ir, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, out),
+            erased -> walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
+            idx < 511 && is_self_tail -> do_self_tail(prog, ir, plan, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, ins, out),
+            idx < 511 && is_tail -> do_tail(prog, ir, plan, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, ins, out),
+            dispatch(prog, ir, plan, blk_id, ins, abi, sret_save_off, call_sret_off, cs_base_off, out) -> walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> false
         }
     }
 
-    machine do_tail(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, ins: |fir|::Inst, out: @mutable OutputBuffer) -> bool
+    machine do_self_tail(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, ins: |fir|::Inst, out: @mutable OutputBuffer) -> bool
     requires blk_id < 32, idx < 511 {
         let vb: u64 = val_base(ir);
-        transition emit_tail_call(prog, ir, vb, ins, abi, out) {
-            true -> walk_insts(prog, ir, blk_id, idx + 2, end_idx, start_fix, abi, sret_save_off, call_sret_off, out),
+        transition emit_self_tail_loop_x64(prog, ir, plan, vb, ins, out) {
+            true -> walk_insts(prog, ir, plan, blk_id, idx + 2, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
+            _ -> false
+        }
+    }
+
+    machine do_tail(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, ins: |fir|::Inst, out: @mutable OutputBuffer) -> bool
+    requires blk_id < 32, idx < 511 {
+        let vb: u64 = val_base(ir);
+        transition emit_tail_call_plan(prog, ir, plan, vb, ins, abi, cs_base_off, out) {
+            true -> walk_insts(prog, ir, plan, blk_id, idx + 2, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> false
         }
     }
@@ -3341,54 +4659,54 @@ machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, in
     }
 }
 
-    machine dispatch(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, abi: u8, sret_save_off: u64, call_sret_off: u64, out: @mutable OutputBuffer) -> bool {
+    machine dispatch(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cur_blk: u64, ins: |fir|::Inst, abi: u8, sret_save_off: u64, call_sret_off: u64, cs_base_off: u64, out: @mutable OutputBuffer) -> bool {
         let vb: u64 = val_base(ir);
         let bty: u16 = match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP {
             true -> |fir|::strip_domains(prog, ins.type_id),
             _ -> ins.type_id
         };
         transition ins.op {
-            1  -> emit_const(out, vb, ins.dst, ins.arg0, ins.imm), // OP_CONST_INT
-            2  -> emit_read(ir, out, vb, ins.dst, ins.arg0, bty),  // OP_READ
-            3  -> emit_store(prog, ir, out, vb, ins.dst, ins.arg0, bty), // OP_STORE
-            4  -> match ins.imm == 0 { true -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 3), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 0, ins.imm, bty) }, // OP_ADD_TRAP
-            5  -> match ins.imm == 0 { true -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 43), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 1, ins.imm, bty) }, // OP_SUB_TRAP
-            6  -> emit_return(prog, ir, out, vb, ins.arg0, abi, sret_save_off), // OP_RETURN
-            7  -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 156, _ -> 146 }), // OP_CMP_LT
-            8  -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 158, _ -> 150 }), // OP_CMP_LE
-            9  -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, 148), // OP_CMP_EQ
-            10 -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, 149), // OP_CMP_NEQ
-            11 -> emit_branch(out, vb, ins.arg0, ins.arg1, ins.imm),   // OP_BRANCH
-            12 -> emit_jump(out, ins.arg0),                            // OP_JUMP
-            13 -> emit_call(prog, ir, vb, ins, abi, call_sret_off, out), // OP_CALL
+            1  -> emit_const_plan(plan, out, vb, ins.dst, ins.arg0, ins.imm), // OP_CONST_INT
+            2  -> emit_read_plan(ir, plan, out, vb, ins.dst, ins.arg0, bty),  // OP_READ
+            3  -> emit_store_plan(prog, ir, plan, out, vb, ins.dst, ins.arg0, bty), // OP_STORE
+            4  -> match ins.imm == 0 { true -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 1, 0, true, false), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 0, ins.imm, bty) }, // OP_ADD_TRAP
+            5  -> match ins.imm == 0 { true -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 41, 5, false, false), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 1, ins.imm, bty) }, // OP_SUB_TRAP
+            6  -> emit_return_plan(prog, ir, plan, out, vb, ins.arg0, abi, sret_save_off, cs_base_off), // OP_RETURN
+            7  -> emit_cmp_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 156, _ -> 146 }, false), // OP_CMP_LT
+            8  -> emit_cmp_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 158, _ -> 150 }, false), // OP_CMP_LE
+            9  -> emit_cmp_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 148, true), // OP_CMP_EQ
+            10 -> emit_cmp_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 149, true), // OP_CMP_NEQ
+            11 -> emit_branch_plan(prog, ir, plan, out, vb, cur_blk, ins.arg0, ins.arg1, ins.imm), // OP_BRANCH
+            12 -> emit_jump_plan(out, cur_blk, ins.arg0),                                           // OP_JUMP
+            13 -> emit_call_plan(prog, ir, plan, vb, ins, abi, call_sret_off, out),                 // OP_CALL
             14 -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_FIELD_READ
             15 -> emit_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_FIELD_WRITE
             16 -> emit_index_read(ir, out, vb, ins.dst, ins.arg0, ins.arg1, bty), // OP_INDEX_READ
             17 -> emit_index_write(ir, out, vb, ins.dst, ins.arg0, ins.arg1, bty), // OP_INDEX_WRITE
             18 -> emit_borrow(ir, out, vb, ins.dst, ins.arg0), // OP_BORROW
-            19 -> match ins.imm == 0 { true -> emit_mul(out, vb, ins.dst, ins.arg0, ins.arg1), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 2, ins.imm, bty) }, // OP_MUL_TRAP
+            19 -> match ins.imm == 0 { true -> emit_mul_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 2, ins.imm, bty) }, // OP_MUL_TRAP
             20 -> match ins.imm == 0 { true -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> emit_policy_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) }, // OP_DIV_TRAP
             21 -> match ins.imm == 0 { true -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> emit_policy_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) }, // OP_MOD_TRAP
-            22 -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 35), // OP_BIT_AND
-            23 -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 11), // OP_BIT_OR
-            24 -> emit_cast(out, vb, ins.dst, ins.arg0), // OP_CAST
+            22 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 33, 4, true, false), // OP_BIT_AND
+            23 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 9, 1, true, false),  // OP_BIT_OR
+            24 -> emit_cast_plan(ir, plan, out, vb, ins.dst, ins.arg0), // OP_CAST
             25 -> emit_select(out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_SELECT
-            26 -> match ins.imm == 0 { true -> emit_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) }, // OP_SHL
-            27 -> match ins.imm == 0 { true -> emit_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) }, // OP_SHR
-            28 -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 35), // OP_LOG_AND
-            29 -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 11), // OP_LOG_OR
-            30 -> emit_log_not(out, vb, ins.dst, ins.arg0), // OP_LOG_NOT
+            26 -> match ins.imm == 0 { true -> emit_shift_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) }, // OP_SHL
+            27 -> match ins.imm == 0 { true -> emit_shift_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) }, // OP_SHR
+            28 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 33, 4, true, false), // OP_LOG_AND
+            29 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 9, 1, true, false),  // OP_LOG_OR
+            30 -> emit_log_not_plan(ir, plan, out, vb, ins.dst, ins.arg0), // OP_LOG_NOT
             31 -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_DEREF_FIELD_READ
             32 -> emit_deref_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_DEREF_FIELD_WRITE
-            33 -> emit_wrap_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 3, ins.type_id == |fir|::TY_U32_WRAP), // OP_ADD_WRAP
-            34 -> emit_wrap_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 43, ins.type_id == |fir|::TY_U32_WRAP), // OP_SUB_WRAP
+            33 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 1, 0, true, ins.type_id == |fir|::TY_U32_WRAP), // OP_ADD_WRAP
+            34 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 41, 5, false, ins.type_id == |fir|::TY_U32_WRAP), // OP_SUB_WRAP
             35 -> emit_slice_len(ir, out, vb, ins.dst, ins.arg0), // OP_SLICE_LEN
             36 -> emit_slice_read(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id), // OP_SLICE_READ
             37 -> emit_make_slice(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_SLICE
             38 -> emit_io_call(out, vb, ins, abi), // OP_IO_CALL
-            39 -> match ins.imm == 0 { true -> emit_neg(out, vb, ins.dst, ins.arg0), _ -> emit_policy_neg(out, vb, ins.dst, ins.arg0, ins.imm, bty) }, // OP_NEG_TRAP
+            39 -> match ins.imm == 0 { true -> emit_neg_plan(ir, plan, out, vb, ins.dst, ins.arg0), _ -> emit_policy_neg(out, vb, ins.dst, ins.arg0, ins.imm, bty) }, // OP_NEG_TRAP
             40 -> emit_bit_not(out, vb, ins.dst, ins.arg0, bty), // OP_BIT_NOT
-            41 -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 51), // OP_BIT_XOR
+            41 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 49, 6, true, false), // OP_BIT_XOR
             42 -> emit_slice_write(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id), // OP_SLICE_WRITE
             43 -> emit_make_subslice(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_SUBSLICE
             44 -> emit_make_case(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_CASE
@@ -3405,9 +4723,9 @@ machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, in
             55 -> emit_deref_field_write(prog, ir, out, vb, ins.dst, ins.arg0, 0, bty), // OP_DEREF_WRITE
             56 -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_DEREF_MOVE_FIELD
             57 -> emit_unreachable(out), // OP_CRASH
-            58 -> emit_process_exit(out, vb, ins.arg0, abi), // OP_PROCESS_EXIT
-            59 -> emit_cast(out, vb, ins.dst, ins.arg0), // OP_ADMIT_DOMAIN
-            60 -> emit_cast(out, vb, ins.dst, ins.arg0), // OP_STRIP_DOMAIN
+            58 -> emit_process_exit_plan(ir, plan, out, vb, ins.arg0, abi), // OP_PROCESS_EXIT
+            59 -> emit_cast_plan(ir, plan, out, vb, ins.dst, ins.arg0), // OP_ADMIT_DOMAIN
+            60 -> emit_cast_plan(ir, plan, out, vb, ins.dst, ins.arg0), // OP_STRIP_DOMAIN
             61 -> true, // OP_DOMAIN_ASSERT
             62 -> true, // OP_RANK_CAPTURE
             63 -> true, // OP_RANK_CHECK
@@ -3435,11 +4753,11 @@ machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, in
             85 -> emit_bits_extract(out, vb, ins),                // OP_BITS_EXTRACT
             86 -> emit_bits_insert(ir, out, vb, ins),             // OP_BITS_INSERT
             87 -> emit_align_of_loc(prog, ir, out, vb, ins),      // OP_ALIGN_OF_LOC
-            88 -> emit_const_float(out, vb, ins.dst, ins.imm),    // OP_CONST_FLOAT
-            89 -> emit_float_binop(out, vb, ins, bty),            // OP_FADD
-            90 -> emit_float_binop(out, vb, ins, bty),            // OP_FSUB
-            91 -> emit_float_binop(out, vb, ins, bty),            // OP_FMUL
-            92 -> emit_float_binop(out, vb, ins, bty),            // OP_FDIV
+            88 -> emit_const_float_plan(plan, out, vb, ins.dst, ins.imm), // OP_CONST_FLOAT
+            89 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> emit_float_binop(out, vb, ins, bty) }, // OP_FADD
+            90 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> emit_float_binop(out, vb, ins, bty) }, // OP_FSUB
+            91 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> emit_float_binop(out, vb, ins, bty) }, // OP_FMUL
+            92 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> emit_float_binop(out, vb, ins, bty) }, // OP_FDIV
             93 -> emit_fneg(out, vb, ins, bty),                   // OP_FNEG
             94 -> emit_ffma(out, vb, ins, bty),                   // OP_FFMA
             95 -> emit_fcmp(prog, ir, out, vb, ins),              // OP_FCMP

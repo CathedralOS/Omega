@@ -294,7 +294,7 @@ public machine lifecycle_example() -> bool {
         && |chk|::check_machine(@mutable prog, @ir, @mutable cs)
         && |emit|::emit_x64(@prog, @ir, @cs, |emit|::ABI_SYSV64, @mutable out)
         && emit_elf64(@out, 1, @mutable img);
-    ok && img.ok && img.len == 212 && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15 && img.bytes[133] == 5
+    ok && img.ok && out.len > 0 && out.len < 32 && img.len == 134 + out.len && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15 && img.bytes[133] == 5
 }
 
 // --- M19 ELF64 64 KiB PT_LOAD alignment & PT_INTERP validation (`wiki/spec/build/configuration.md`) ---
