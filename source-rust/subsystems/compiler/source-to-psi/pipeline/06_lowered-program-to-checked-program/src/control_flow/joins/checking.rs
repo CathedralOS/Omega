@@ -1,9 +1,14 @@
 //! Fixed-point arrival checking and weakening for inferred and declared join predicates.
 
+use rayon::prelude::*;
 use semantic_vocabulary::{BlockId, ObligationId, Proposition};
+use std::sync::atomic::{AtomicBool, Ordering};
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
+
+const PARALLEL_JOIN_THRESHOLD: usize = 16;
+const MAX_JOIN_CHUNKS: usize = 8;
 
 use super::inference::prepare;
 use super::scope::predicate_row;
@@ -178,11 +183,10 @@ pub(crate) fn check<'a>(
     loop {
         // An arrival wave reads one set of predicates. A failed arrival can change
         // a predicate only after all arrivals in this wave have been decided.
-        // Outer machine waves (`entry_inputs`, `recursive`, `result_summaries`,
-        // `machine_batch`) already run machines in parallel across the Rayon pool,
-        // so checking one machine's joins runs sequentially here and reuses a
-        // single `KnowledgeIndex` for the wave.
-        let mut knowledge = None;
+        // Small waves stay sequential with one `KnowledgeIndex`; large waves
+        // (such as wide dispatch machines on a single outer thread) fan out
+        // across at most `MAX_JOIN_CHUNKS` chunks so memory stays bounded to
+        // O(MAX_JOIN_CHUNKS) `KnowledgeIndex` instances instead of O(arrivals).
         let changes = &weakened[changed_since..];
         let mut failed = Vec::new();
         let mut will_weaken: Vec<BlockId> = Vec::new();
@@ -219,18 +223,24 @@ pub(crate) fn check<'a>(
         } else {
             crate::ArrivalDisposition::ReturnOnce
         };
+
+        struct PendingArrival {
+            slot: usize,
+            index: usize,
+            obligation: ObligationId,
+            target: BlockId,
+            point: ProgramPoint,
+            formed: Checked<Proposition>,
+            target_can_weaken: bool,
+        }
+
+        let mut sequential_items = Vec::new();
+        let mut parallel_items = Vec::new();
         for (slot, &(index, obligation, edge, point)) in machine.plan.obligations.iter().enumerate()
         {
             let (target, _, _) = machine
                 .storage
                 .arrival(edge, Construct::Obligation(obligation))?;
-            // Another arrival to `target` already failed and will weaken
-            // `target`'s predicate before the next wave re-checks all of
-            // its arrivals, so proving more arrivals to `target` now is
-            // discarded work.
-            if will_weaken.contains(&target) {
-                continue;
-            }
             if !changes.is_empty() {
                 let mut affected = changes.contains(&target);
                 for &block in changes {
@@ -258,55 +268,34 @@ pub(crate) fn check<'a>(
                 machine.ranking_bindings,
             );
             let target_can_weaken = can_weaken_target(tables, target);
-            let verdict = formed.and_then(|goal| {
-                let mut certify = |goal| {
-                    let knowledge = match &mut knowledge {
-                        Some(index) => index,
-                        None => {
-                            knowledge.insert(crate::KnowledgeIndex::new(machine.graph, tables)?)
-                        }
-                    };
-                    crate::decide_indexed_with_arrivals(
-                        machine.context,
-                        machine.graph,
-                        tables,
-                        knowledge,
-                        machine.id,
-                        obligation,
-                        point,
-                        goal,
-                        machine.unreached,
-                        &machine.plan.verified_arrivals,
-                        slot,
-                        disposition,
-                        activity,
-                        counterexamples.as_deref_mut(),
-                        want_diagnose && !target_can_weaken,
-                    )
-                    .map(from_outcome)
-                };
-                if let Proposition::DeclarationIdentity(clause) = &goal
-                    && !clause.is_float_meaning()
-                {
-                    return crate::decide_identity(clause, certify, || {
-                        crate::equality::discharge(
-                            machine.module,
-                            machine.lowered,
-                            tables,
-                            machine.graph,
-                            machine.storage,
-                            point,
-                            obligation,
-                            clause,
-                            machine.law_instances.instances,
-                            machine.law_instances.identities,
-                            &mut machine.storage.at_entry(references, tables),
-                        )
-                        .map(|identity| JoinVerdict::Discharged(Discharged::Identity(identity)))
-                    });
-                }
-                certify(goal)
-            });
+            let is_identity = matches!(
+                &formed,
+                Ok(Proposition::DeclarationIdentity(clause)) if !clause.is_float_meaning()
+            );
+            let item = PendingArrival {
+                slot,
+                index,
+                obligation,
+                target,
+                point,
+                formed,
+                target_can_weaken,
+            };
+            if is_identity {
+                sequential_items.push(item);
+            } else {
+                parallel_items.push(item);
+            }
+        }
+
+        let mut record_outcome = |slot: usize,
+                                  index: usize,
+                                  obligation: ObligationId,
+                                  target: BlockId,
+                                  target_can_weaken: bool,
+                                  verdict: Checked<JoinVerdict>,
+                                  will_weaken: &mut Vec<BlockId>|
+         -> Checked<()> {
             let refuse = |detail: &str| {
                 refusal(
                     RefusalReason::ForeignIdentity,
@@ -338,6 +327,197 @@ pub(crate) fn check<'a>(
                     Some(verdict);
             } else {
                 save_verdict(slot, index, verdict, &mut saved_verdicts);
+            }
+            Ok(())
+        };
+
+        if parallel_items.len() >= PARALLEL_JOIN_THRESHOLD {
+            let mut weakenable_targets: Vec<BlockId> = parallel_items
+                .iter()
+                .filter(|item| item.target_can_weaken)
+                .map(|item| item.target)
+                .collect();
+            weakenable_targets.sort_unstable();
+            weakenable_targets.dedup();
+            let weaken_flags: Vec<AtomicBool> = weakenable_targets
+                .iter()
+                .map(|_| AtomicBool::new(false))
+                .collect();
+            let flag_for = |target: BlockId| -> Option<&AtomicBool> {
+                weakenable_targets
+                    .binary_search(&target)
+                    .ok()
+                    .map(|pos| &weaken_flags[pos])
+            };
+            let chunk_size = parallel_items.len().div_ceil(MAX_JOIN_CHUNKS).max(4);
+            let mut chunks: Vec<Vec<PendingArrival>> = Vec::with_capacity(MAX_JOIN_CHUNKS);
+            let mut iter = parallel_items.into_iter();
+            loop {
+                let chunk: Vec<PendingArrival> = iter.by_ref().take(chunk_size).collect();
+                if chunk.is_empty() {
+                    break;
+                }
+                chunks.push(chunk);
+            }
+            let want_counterexamples = counterexamples.is_some();
+            let context = machine.context;
+            let graph = machine.graph;
+            let machine_id = machine.id;
+            let unreached = machine.unreached;
+            let verified_arrivals = &machine.plan.verified_arrivals;
+            type ChunkOutcome = (
+                Vec<(
+                    usize,
+                    usize,
+                    ObligationId,
+                    BlockId,
+                    bool,
+                    Checked<JoinVerdict>,
+                )>,
+                crate::ProofSearchActivity,
+                Vec<(ObligationId, crate::prove::OrderCounterexample)>,
+            );
+            let chunk_results: Vec<ChunkOutcome> = chunks
+                .into_par_iter()
+                .map(|chunk| {
+                    let mut local_knowledge = None;
+                    let mut local_activity = crate::ProofSearchActivity::default();
+                    let mut local_counterexamples = Vec::new();
+                    let mut out = Vec::with_capacity(chunk.len());
+                    for item in chunk {
+                        if let Some(flag) = flag_for(item.target)
+                            && flag.load(Ordering::Relaxed)
+                        {
+                            continue;
+                        }
+                        let verdict = item.formed.and_then(|goal| {
+                            let knowledge = match &mut local_knowledge {
+                                Some(index) => index,
+                                None => local_knowledge
+                                    .insert(crate::KnowledgeIndex::new(graph, tables)?),
+                            };
+                            crate::decide_indexed_with_arrivals(
+                                context,
+                                graph,
+                                tables,
+                                knowledge,
+                                machine_id,
+                                item.obligation,
+                                item.point,
+                                goal,
+                                unreached,
+                                verified_arrivals,
+                                item.slot,
+                                disposition,
+                                &mut local_activity,
+                                want_counterexamples.then_some(&mut local_counterexamples),
+                                want_diagnose && !item.target_can_weaken,
+                            )
+                            .map(from_outcome)
+                        });
+                        if verdict.is_err()
+                            && item.target_can_weaken
+                            && let Some(flag) = flag_for(item.target)
+                        {
+                            flag.store(true, Ordering::Relaxed);
+                        }
+                        out.push((
+                            item.slot,
+                            item.index,
+                            item.obligation,
+                            item.target,
+                            item.target_can_weaken,
+                            verdict,
+                        ));
+                    }
+                    (out, local_activity, local_counterexamples)
+                })
+                .collect();
+            for (outcomes, local_activity, local_counterexamples) in chunk_results {
+                activity.merge(local_activity);
+                if let Some(ce) = counterexamples.as_deref_mut() {
+                    ce.extend(local_counterexamples);
+                }
+                for (slot, index, obligation, target, target_can_weaken, verdict) in outcomes {
+                    record_outcome(
+                        slot,
+                        index,
+                        obligation,
+                        target,
+                        target_can_weaken,
+                        verdict,
+                        &mut will_weaken,
+                    )?;
+                }
+            }
+        } else {
+            sequential_items.extend(parallel_items);
+        }
+
+        if !sequential_items.is_empty() {
+            let mut knowledge = None;
+            for item in sequential_items {
+                if will_weaken.contains(&item.target) {
+                    continue;
+                }
+                let verdict = item.formed.and_then(|goal| {
+                    let mut certify = |goal| {
+                        let knowledge = match &mut knowledge {
+                            Some(index) => index,
+                            None => {
+                                knowledge.insert(crate::KnowledgeIndex::new(machine.graph, tables)?)
+                            }
+                        };
+                        crate::decide_indexed_with_arrivals(
+                            machine.context,
+                            machine.graph,
+                            tables,
+                            knowledge,
+                            machine.id,
+                            item.obligation,
+                            item.point,
+                            goal,
+                            machine.unreached,
+                            &machine.plan.verified_arrivals,
+                            item.slot,
+                            disposition,
+                            activity,
+                            counterexamples.as_deref_mut(),
+                            want_diagnose && !item.target_can_weaken,
+                        )
+                        .map(from_outcome)
+                    };
+                    if let Proposition::DeclarationIdentity(clause) = &goal
+                        && !clause.is_float_meaning()
+                    {
+                        return crate::decide_identity(clause, certify, || {
+                            crate::equality::discharge(
+                                machine.module,
+                                machine.lowered,
+                                tables,
+                                machine.graph,
+                                machine.storage,
+                                item.point,
+                                item.obligation,
+                                clause,
+                                machine.law_instances.instances,
+                                machine.law_instances.identities,
+                                &mut machine.storage.at_entry(references, tables),
+                            )
+                            .map(|identity| JoinVerdict::Discharged(Discharged::Identity(identity)))
+                        });
+                    }
+                    certify(goal)
+                });
+                record_outcome(
+                    item.slot,
+                    item.index,
+                    item.obligation,
+                    item.target,
+                    item.target_can_weaken,
+                    verdict,
+                    &mut will_weaken,
+                )?;
             }
         }
         changed_since = weakened.len();
