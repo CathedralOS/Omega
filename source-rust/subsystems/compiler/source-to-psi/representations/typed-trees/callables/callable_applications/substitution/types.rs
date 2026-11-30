@@ -1,4 +1,4 @@
-use super::{
+use super::super::{
     CallableApplication, CallableLifetimeBinding, CallableLifetimeOrigin, CopiedCallableBody,
     SymbolHandle, TypedTrees, data, lifetime_parameter_identity, signature, types,
 };

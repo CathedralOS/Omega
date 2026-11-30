@@ -1,4 +1,4 @@
-use super::CallableApplication;
+use super::super::CallableApplication;
 use crate::source_state::{
     TypedTrees, expression::TableCallExpression, signature, trait_definition::AppliedTraitScope,
 };

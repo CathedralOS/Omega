@@ -1,4 +1,4 @@
-use super::{AppliedCallableOwner, AppliedCallableSignature, CallableApplication};
+use super::super::{AppliedCallableOwner, AppliedCallableSignature, CallableApplication};
 use crate::source_state::{TypedTrees, signature, trait_definition::AppliedTraitScope};
 use symbols::SymbolHandle;
 

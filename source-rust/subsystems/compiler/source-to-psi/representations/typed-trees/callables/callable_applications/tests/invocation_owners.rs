@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 use crate::source_state::machine::Machine;
 use crate::source_state::references::{MachineSidecarIndex, TypedReferences, visit_program};
 use crate::source_symbols::SymbolTableBuilder;

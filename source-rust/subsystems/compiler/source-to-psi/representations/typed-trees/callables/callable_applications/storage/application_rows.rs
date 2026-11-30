@@ -3,7 +3,7 @@
 //! lexical owner, and callback contracts. Insertion, replacement and
 //! retirement maintain the lists, handle generations and arena order.
 
-use super::{AppliedCallableOwner, AppliedCallableSignature};
+use super::super::{AppliedCallableOwner, AppliedCallableSignature};
 use crate::source_state::static_applications::StaticMachineApplicationHandle;
 use arena::{Arena, Handle, RootedArena};
 use symbols::SymbolHandle;
@@ -363,5 +363,4 @@ impl AppliedCallableTable {
 }
 
 #[cfg(test)]
-#[path = "../tests/table.rs"]
 pub(crate) mod tests;

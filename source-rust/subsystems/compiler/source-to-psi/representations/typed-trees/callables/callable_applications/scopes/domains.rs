@@ -1,4 +1,4 @@
-use super::CallableApplication;
+use super::super::CallableApplication;
 use crate::source_state::{TypedTrees, domain, types};
 use symbols::SymbolHandle;
 
@@ -104,7 +104,7 @@ impl TypedTrees {
         self.retain_domain_arguments(declaration, &complete)
     }
 
-    pub(super) fn retain_domain_arguments(
+    pub(in crate::callables::callable_applications) fn retain_domain_arguments(
         &mut self,
         declaration: SymbolHandle,
         arguments: &[types::TypeReferenceHandle],
@@ -136,5 +136,4 @@ impl TypedTrees {
     }
 }
 #[cfg(test)]
-#[path = "../tests/domain_scopes.rs"]
 pub(crate) mod tests;

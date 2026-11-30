@@ -1,4 +1,4 @@
-use super::{
+use super::super::{
     CallableApplication, CallableLifetimeOrigin, ScopedCallableLifetime, SymbolHandle, TypedTrees,
     data, lifetime_parameter_identity, signature, types,
 };
@@ -29,7 +29,7 @@ impl CallableApplication {
         application
     }
 
-    pub(super) fn runtime_contract(
+    pub(in crate::callables::callable_applications) fn runtime_contract(
         &mut self,
         program: &mut TypedTrees,
         source: crate::source_state::callable_values::RuntimeCallableContractHandle,
@@ -120,7 +120,7 @@ impl CallableApplication {
         Ok(destination)
     }
 
-    pub(super) fn invocation_region(
+    pub(in crate::callables::callable_applications) fn invocation_region(
         &self,
         program: &mut TypedTrees,
     ) -> Result<ScopedCallableLifetime, &'static str> {
@@ -162,7 +162,7 @@ impl CallableApplication {
         })
     }
 
-    pub(super) fn scoped_lifetime(
+    pub(in crate::callables::callable_applications) fn scoped_lifetime(
         &mut self,
         program: &TypedTrees,
         reference: types::TypeReferenceHandle,
@@ -281,7 +281,7 @@ impl CallableApplication {
             .unwrap_or(original)
     }
 
-    pub(super) fn nominal_contract(
+    pub(in crate::callables::callable_applications) fn nominal_contract(
         &mut self,
         program: &mut TypedTrees,
         selected_trait: SymbolHandle,
@@ -344,7 +344,7 @@ impl CallableApplication {
         })
     }
 
-    pub(super) fn nominal(
+    pub(in crate::callables::callable_applications) fn nominal(
         &mut self,
         program: &mut TypedTrees,
         trait_symbol: SymbolHandle,

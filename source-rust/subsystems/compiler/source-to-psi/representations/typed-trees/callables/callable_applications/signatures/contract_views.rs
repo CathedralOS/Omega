@@ -1,4 +1,4 @@
-use super::{
+use super::super::{
     AppliedCallableOwner, AppliedCallableSignature, CallableContractScope, SymbolHandle,
     TypedTrees, signature,
 };

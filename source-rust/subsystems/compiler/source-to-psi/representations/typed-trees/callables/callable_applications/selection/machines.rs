@@ -1,5 +1,5 @@
 pub(crate) mod queries {
-    use super::super::{AppliedCallableOwner, AppliedMachineCallable};
+    use super::super::super::{AppliedCallableOwner, AppliedMachineCallable};
     use crate::source_state::type_identity::{
         IndexIdentityArgument, applied_index_identity, applied_type_identity,
     };
@@ -61,7 +61,7 @@ pub(crate) mod queries {
 
         pub fn applied_machine_callable_at(
             &self,
-            identity: super::super::AppliedMachineCallableId,
+            identity: super::super::super::AppliedMachineCallableId,
         ) -> Option<AppliedMachineCallable<'_>> {
             let prepared = self.applied_callable_signatures.get(identity.0);
             let AppliedCallableOwner::MachineSelection {
@@ -193,12 +193,13 @@ pub(crate) mod queries {
                 .into_iter()
                 .flat_map(|origin| self.applied_callable_signatures.machine_rows(origin))
                 .filter_map(|(handle, _)| {
-                    self.applied_machine_callable_at(super::super::AppliedMachineCallableId(handle))
+                    self.applied_machine_callable_at(super::super::super::AppliedMachineCallableId(
+                        handle,
+                    ))
                 })
         }
     }
 }
 
 #[cfg(test)]
-#[path = "../tests/machine_selections.rs"]
 pub(crate) mod record_tests;
