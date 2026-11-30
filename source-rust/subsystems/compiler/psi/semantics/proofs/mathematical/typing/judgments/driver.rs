@@ -1,0 +1,309 @@
+//! Iterative judgment driver loop orchestrating operations, conversions, and pending frames.
+
+use super::compared::resume_compared;
+use super::inferred_frames::resume_inferred_frame;
+use super::operations::{StepOutcome, step_operation};
+use super::*;
+
+pub(super) fn drive_in_context<'a>(
+    arena: &mut TermArena,
+    context: &Context,
+    operation: Operation<'a>,
+    budget: &mut Budget,
+    inferred_types: &mut InferredTypes,
+) -> Result<JudgmentValue, CoreError> {
+    let mut context = context.clone();
+    let mut pending = Vec::new();
+    let mut current = operation;
+    loop {
+        if let Operation::Infer(term) = &current {
+            let term = *term;
+            let scope = if arena.required_bindings(term) == Some(0) {
+                InferenceScope(0)
+            } else {
+                inferred_types.scope(&context)
+            };
+            if let Some(ty) = inferred_types.get(scope, term) {
+                current = Operation::ReusedInference(ty);
+            } else {
+                pending.push(Pending::RememberInference { scope, term });
+            }
+        }
+        let mut value = match step_operation(arena, &mut context, &mut pending, current, budget)? {
+            StepOutcome::Value(value) => value,
+            StepOutcome::Next(next) => {
+                current = next;
+                continue;
+            }
+        };
+        loop {
+            match pending.pop() {
+                Some(Pending::RememberInference { scope, term }) => {
+                    let ty = value.require_inferred();
+                    inferred_types.insert(scope, term, ty);
+                    value = JudgmentValue::Inferred(ty);
+                }
+                Some(Pending::ConversionType(query)) => {
+                    let shared_sort = weak_head_normalize(
+                        arena,
+                        context.signature(),
+                        value.require_inferred(),
+                        budget,
+                    )?;
+                    let sort =
+                        inferred_sort(arena, &context, query.shared_type, shared_sort, budget)?;
+                    pending.push(Pending::ConversionLeft {
+                        query,
+                        sort: sort.clone(),
+                        shared_sort,
+                    });
+                    current = Operation::CheckFormed {
+                        term: query.terms.left,
+                        expected: query.shared_type,
+                        sort: Some(sort),
+                    };
+                    break;
+                }
+                Some(Pending::ConversionLeft {
+                    query,
+                    sort,
+                    shared_sort,
+                }) => {
+                    value.require_checked();
+                    pending.push(Pending::ConversionRight { query, shared_sort });
+                    current = Operation::CheckFormed {
+                        term: query.terms.right,
+                        expected: query.shared_type,
+                        sort: Some(sort),
+                    };
+                    break;
+                }
+                Some(Pending::ConversionRight { query, shared_sort }) => {
+                    value.require_checked();
+                    pending.push(Pending::ConversionScope {
+                        prefix: context.bindings.len(),
+                    });
+                    pending.push(Pending::Conversion(comparison::Work::SharedSort(query)));
+                    // Formation already normalized the shared type's inferred
+                    // sort. Resume the existing comparison with that result,
+                    // rather than spending its reductions a second time.
+                    value = JudgmentValue::Inferred(shared_sort);
+                }
+                Some(Pending::ConversionScope { prefix }) => {
+                    let equal = value.require_converted();
+                    context.bindings.truncate(prefix);
+                    value = JudgmentValue::Converted(equal);
+                }
+                Some(Pending::Conversion(work)) => {
+                    match work.resume(arena, &mut context, value, budget)? {
+                        comparison::Step::Infer { term, next } => {
+                            pending.push(Pending::Conversion(next));
+                            current = Operation::Infer(term);
+                            break;
+                        }
+                        comparison::Step::Compare { query, next } => {
+                            if let Some(next) = next {
+                                pending.push(Pending::Conversion(next));
+                            }
+                            current = Operation::Convert(query);
+                            break;
+                        }
+                        comparison::Step::Complete(equal) => {
+                            value = JudgmentValue::Converted(equal)
+                        }
+                    }
+                }
+                Some(Pending::CheckScope { prefix }) => {
+                    value.require_checked();
+                    context.bindings.truncate(prefix);
+                    value = JudgmentValue::Checked;
+                }
+                Some(Pending::CheckPairSecond {
+                    first,
+                    second,
+                    codomain,
+                    prefix,
+                }) => {
+                    value.require_checked();
+                    context.bindings.truncate(prefix);
+                    current = Operation::CheckFormed {
+                        term: second,
+                        expected: substitute(arena, codomain, first),
+                        sort: None,
+                    };
+                    break;
+                }
+                Some(Pending::CheckLambdaAnnotation {
+                    domain,
+                    body,
+                    expected_domain,
+                    codomain,
+                    shared_domain,
+                }) => {
+                    value.require_checked();
+                    let query = comparison::Query::ordinary(domain, expected_domain, shared_domain);
+                    pending.push(Pending::Compared(Compared::Annotation {
+                        domain,
+                        body,
+                        expected_domain,
+                        codomain,
+                    }));
+                    current = Operation::Convert(query);
+                    break;
+                }
+                Some(Pending::ApplyPair { argument, codomain }) => {
+                    value.require_checked();
+                    value = JudgmentValue::Inferred(substitute(arena, codomain, argument));
+                }
+                Some(Pending::IdentityLeft { ty, right, sort }) => {
+                    value.require_checked();
+                    pending.push(Pending::IdentityRight { sort });
+                    current = Operation::Check {
+                        term: right,
+                        expected: ty,
+                    };
+                    break;
+                }
+                Some(Pending::IdentityRight { sort }) => {
+                    value.require_checked();
+                    value = JudgmentValue::Inferred(arena.insert(Term::Sort(sort)));
+                }
+                Some(Pending::ReflexivityValue {
+                    ty,
+                    value: endpoint,
+                }) => {
+                    value.require_checked();
+                    value = JudgmentValue::Inferred(arena.insert(Term::Id {
+                        ty,
+                        left: endpoint,
+                        right: endpoint,
+                    }));
+                }
+                Some(Pending::LayerIntroduction { layer, ty }) => {
+                    value.require_checked();
+                    value = JudgmentValue::Inferred(arena.insert(match layer {
+                        Layer::Squash => Term::Squash { ty },
+                        Layer::Box => Term::Box { ty },
+                    }));
+                }
+                Some(Pending::ReturnType { ty }) => {
+                    value.require_checked();
+                    value = JudgmentValue::Inferred(ty);
+                }
+                Some(Pending::CaseScrutinee {
+                    motive,
+                    zero_branch,
+                    one_branch,
+                    scrutinee,
+                }) => {
+                    value.require_checked();
+                    let zero = arena.insert(Term::TwoZero);
+                    let zero_type = arena.insert(Term::Apply {
+                        function: motive,
+                        argument: zero,
+                    });
+                    pending.push(Pending::CaseZero {
+                        motive,
+                        one_branch,
+                        scrutinee,
+                    });
+                    current = Operation::Check {
+                        term: zero_branch,
+                        expected: zero_type,
+                    };
+                    break;
+                }
+                Some(Pending::CaseZero {
+                    motive,
+                    one_branch,
+                    scrutinee,
+                }) => {
+                    value.require_checked();
+                    let one = arena.insert(Term::TwoOne);
+                    let one_type = arena.insert(Term::Apply {
+                        function: motive,
+                        argument: one,
+                    });
+                    pending.push(Pending::ReturnApplication {
+                        function: motive,
+                        argument: scrutinee,
+                    });
+                    current = Operation::Check {
+                        term: one_branch,
+                        expected: one_type,
+                    };
+                    break;
+                }
+                Some(Pending::ReturnApplication { function, argument }) => {
+                    value.require_checked();
+                    value =
+                        JudgmentValue::Inferred(arena.insert(Term::Apply { function, argument }));
+                }
+                Some(Pending::IdentityEndpoint {
+                    elimination,
+                    recorded,
+                }) => {
+                    value.require_checked();
+                    let query =
+                        comparison::Query::ordinary(recorded, elimination.endpoint, elimination.ty);
+                    pending.push(Pending::Compared(Compared::Endpoint {
+                        elimination,
+                        recorded,
+                    }));
+                    current = Operation::Convert(query);
+                    break;
+                }
+                Some(Pending::IdentityBase {
+                    motive,
+                    endpoint,
+                    proof,
+                }) => {
+                    value.require_checked();
+                    let at_endpoint = arena.insert(Term::Apply {
+                        function: motive,
+                        argument: endpoint,
+                    });
+                    value = JudgmentValue::Inferred(arena.insert(Term::Apply {
+                        function: at_endpoint,
+                        argument: proof,
+                    }));
+                }
+                Some(Pending::Compared(conclusion)) => {
+                    let equal = value.require_converted();
+                    match resume_compared(
+                        arena,
+                        &mut context,
+                        &mut pending,
+                        conclusion,
+                        equal,
+                        budget,
+                    )? {
+                        StepOutcome::Value(next_value) => value = next_value,
+                        StepOutcome::Next(next) => {
+                            current = next;
+                            break;
+                        }
+                    }
+                }
+                Some(frame) => {
+                    let inferred = value.require_inferred();
+                    match resume_inferred_frame(
+                        arena,
+                        &mut context,
+                        &mut pending,
+                        frame,
+                        inferred,
+                        budget,
+                    )? {
+                        StepOutcome::Value(next_value) => value = next_value,
+                        StepOutcome::Next(next) => {
+                            current = next;
+                            break;
+                        }
+                    }
+                }
+                None => return Ok(value),
+            }
+        }
+    }
+}

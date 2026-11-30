@@ -1,0 +1,284 @@
+//! Term-level clause binding, mathematical term substitution, and connective builders.
+
+use super::*;
+
+/// One term of a clause under substitution.
+pub fn substitute_clause_term<Error: From<&'static str>>(
+    term: &ScalarTerm,
+    bindings: &mut dyn ClauseBindings<Error = Error>,
+) -> Result<ScalarTerm, Error> {
+    bound_term(term, bindings, &[])
+}
+
+pub(super) fn bound_term<Error: From<&'static str>>(
+    term: &ScalarTerm,
+    bindings: &mut dyn ClauseBindings<Error = Error>,
+    computation_names: &[(ScalarTerm, ScalarTerm)],
+) -> Result<ScalarTerm, Error> {
+    enum Pending {
+        Visit(ScalarTerm),
+        Complete(ScalarTerm, usize),
+    }
+    let mut pending = vec![Pending::Visit(term.clone())];
+    let mut completed = Vec::new();
+    while let Some(step) = pending.pop() {
+        if let Pending::Visit(term) = &step
+            && let Ok(index) = computation_names.binary_search_by(|(source, _)| source.cmp(term))
+        {
+            completed.push(computation_names[index].1.clone());
+            continue;
+        }
+        let resolved = match step {
+            Pending::Complete(mut term, count) => {
+                if completed.len() < count {
+                    return Err(Error::from("clause computation lost a resolved operand"));
+                }
+                for operand in term.operands_mut().into_iter().rev() {
+                    *operand = completed
+                        .pop()
+                        .ok_or(Error::from("clause computation lost a resolved operand"))?;
+                }
+                match term {
+                    ScalarTerm::StructuralRead {
+                        root,
+                        path,
+                        scalar_type,
+                    } => bindings.structural_read(root, &path, scalar_type)?,
+                    other @ ScalarTerm::DeclarationApplication { .. } => other,
+                    other => bindings.computed(other)?,
+                }
+            }
+            Pending::Visit(term) => match term {
+                ScalarTerm::Value { id, scalar_type } => bindings.value(id, scalar_type)?,
+                ScalarTerm::IntegerField {
+                    version,
+                    root,
+                    path,
+                    scalar_type,
+                } => bindings.field(version, root, &path, ScalarType::Integer(scalar_type))?,
+                ScalarTerm::BooleanField {
+                    version,
+                    root,
+                    path,
+                } => bindings.field(version, root, &path, ScalarType::Boolean)?,
+                ScalarTerm::IeeeFloatField {
+                    version,
+                    root,
+                    path,
+                    format,
+                } => bindings.field(version, root, &path, ScalarType::IeeeFloat(format))?,
+                ScalarTerm::ViewExtent {
+                    root,
+                    path,
+                    scalar_type,
+                } => bindings.extent(root, &path, scalar_type)?,
+                ScalarTerm::ByteSequencePredicate {
+                    predicate,
+                    root,
+                    path,
+                } => bindings.byte_predicate(predicate, root, &path)?,
+                ScalarTerm::DeclarationApplication { ref arguments, .. }
+                    if arguments.is_empty() =>
+                {
+                    term
+                }
+                ScalarTerm::Application { .. }
+                | semantic_vocabulary::scalar_integer_literal!()
+                | ScalarTerm::Boolean(_)
+                | ScalarTerm::IeeeFloatLiteral(_) => term,
+                mut term => {
+                    let first = pending.len();
+                    let storage = matches!(term, ScalarTerm::StructuralRead { .. });
+                    let operands = term.operands_mut();
+                    let count = operands.len();
+                    if count == 0 && !storage {
+                        return Err(Error::from("clause term outside the scalar subset"));
+                    }
+                    // Move each operand once. Every temporary is replaced
+                    // before its parent reaches bindings; an error discards
+                    // the unfinished tree.
+                    for operand in operands.into_iter().rev() {
+                        pending.push(Pending::Visit(std::mem::replace(
+                            operand,
+                            ScalarTerm::Boolean(false),
+                        )));
+                    }
+                    pending.insert(first, Pending::Complete(term, count));
+                    continue;
+                }
+            },
+        };
+        completed.push(resolved);
+    }
+    if completed.len() != 1 {
+        return Err(Error::from("clause substitution did not produce one term"));
+    }
+    completed
+        .pop()
+        .ok_or(Error::from("clause substitution did not produce one term"))
+}
+
+/// One mathematical-integer term of a clause under substitution. An embedded
+/// name is replaced by what `bindings` says it stands for, embedded again:
+/// the value keeps its carrier, and a literal actual is the mathematical
+/// integer it denotes (`IntegerMathTerm::embed`). The arithmetic around it is
+/// over unbounded integers and is kept as written
+/// (mathematical_values.md: "These terms denote unbounded mathematical
+/// integers and cannot overflow").
+pub(super) fn bound_mathematical<Error: From<&'static str>>(
+    term: &IntegerMathTerm,
+    bindings: &mut dyn ClauseBindings<Error = Error>,
+    computation_names: &[(ScalarTerm, ScalarTerm)],
+) -> Result<IntegerMathTerm, Error> {
+    let embedded = |term: ScalarTerm| {
+        IntegerMathTerm::embed(term)
+            .ok_or(Error::from("clause embeds a term that is not an integer"))
+    };
+    enum Pending {
+        Visit(IntegerMathTerm),
+        Complete(IntegerMathTerm, usize),
+    }
+    let mut pending = vec![Pending::Visit(term.clone())];
+    let mut completed = Vec::new();
+    while let Some(step) = pending.pop() {
+        let resolved = match step {
+            Pending::Complete(mut term, count) => {
+                if completed.len() < count {
+                    return Err(Error::from("mathematical clause lost a resolved operand"));
+                }
+                for operand in term.operands_mut().into_iter().rev() {
+                    *operand = completed
+                        .pop()
+                        .ok_or(Error::from("mathematical clause lost a resolved operand"))?;
+                }
+                term
+            }
+            Pending::Visit(term) => match term {
+                IntegerMathTerm::IntegerLiteral(_) => term,
+                IntegerMathTerm::MathValue { source_type, value } => {
+                    embedded(bindings.value(value, ScalarType::Integer(source_type))?)?
+                }
+                IntegerMathTerm::Embed(scalar) => {
+                    embedded(bound_term(&scalar, bindings, computation_names)?)?
+                }
+                mut term => {
+                    // Clone the tree once, then move every owned operand once.
+                    // Re-cloning each mathematical subtree grows with depth.
+                    let first = pending.len();
+                    let operands = term.operands_mut();
+                    let count = operands.len();
+                    for operand in operands.into_iter().rev() {
+                        pending.push(Pending::Visit(std::mem::replace(
+                            operand,
+                            IntegerMathTerm::literal(semantic_vocabulary::IntegerValue::Unsigned(
+                                0,
+                            )),
+                        )));
+                    }
+                    pending.insert(first, Pending::Complete(term, count));
+                    continue;
+                }
+            },
+        };
+        completed.push(resolved);
+    }
+    if completed.len() != 1 {
+        return Err(Error::from("mathematical clause did not produce one term"));
+    }
+    completed
+        .pop()
+        .ok_or(Error::from("mathematical clause did not produce one term"))
+}
+
+/// When two Boolean predicates agree, either both are true or both are
+/// false. After the reader has bound each case test to its observation,
+/// that proposition is the equality of the two observed Booleans.
+pub(super) fn equal_observations(alternatives: &[Proposition]) -> Option<Proposition> {
+    let [
+        Proposition::Conjunction(first),
+        Proposition::Conjunction(second),
+    ] = alternatives
+    else {
+        return None;
+    };
+    fn positive_term(proposition: &Proposition) -> Option<&ScalarTerm> {
+        let Proposition::Equal(left, right) = proposition else {
+            return None;
+        };
+        match (left, right) {
+            (value, ScalarTerm::Boolean(true)) | (ScalarTerm::Boolean(true), value)
+                if value.scalar_type() == ScalarType::Boolean =>
+            {
+                Some(value)
+            }
+            _ => None,
+        }
+    }
+    for (positive, negative) in [(first, second), (second, first)] {
+        let ([left, right], [negative_left, negative_right]) =
+            (positive.as_slice(), negative.as_slice())
+        else {
+            continue;
+        };
+        let negates = |negative: &Proposition, positive: &Proposition| {
+            matches!(negative, Proposition::Implication { premise, conclusion }
+                if premise.as_ref() == positive && conclusion.as_ref() == &Proposition::Falsehood)
+        };
+        if (negates(negative_left, left) && negates(negative_right, right))
+            || (negates(negative_left, right) && negates(negative_right, left))
+        {
+            return Some(Proposition::Equal(
+                positive_term(left)?.clone(),
+                positive_term(right)?.clone(),
+            ));
+        }
+    }
+    None
+}
+
+/// A conjunction (`conjunction`) or disjunction under substitution. The
+/// deciding constant is `Falsehood` for a conjunction and `Truth` for a
+/// disjunction: one part equal to it decides the whole, and then a part
+/// that could not be stated does not matter. The other constant is the
+/// connective's unit and is dropped.
+pub(super) fn connective<Error: From<&'static str>>(
+    parts: &[Proposition],
+    bindings: &mut dyn ClauseBindings<Error = Error>,
+    computation_names: &[(ScalarTerm, ScalarTerm)],
+    conjunction: bool,
+) -> Result<Proposition, Error> {
+    let (deciding, unit) = if conjunction {
+        (Proposition::Falsehood, Proposition::Truth)
+    } else {
+        (Proposition::Truth, Proposition::Falsehood)
+    };
+    let mut kept = Vec::with_capacity(parts.len());
+    let mut unstated = None;
+    let mut decided = false;
+    for part in parts {
+        match substitute_clause_with_computation_names(part, bindings, computation_names) {
+            Ok(part) if part == deciding => {
+                if !bindings.requires_complete_terms() {
+                    return Ok(deciding);
+                }
+                decided = true;
+            }
+            Ok(part) if part == unit => {}
+            Ok(part) => kept.push(part),
+            Err(unbound) => unstated = unstated.or(Some(unbound)),
+        }
+    }
+    if let Some(unbound) = unstated {
+        return Err(unbound);
+    }
+    if decided {
+        return Ok(deciding);
+    }
+    Ok(match kept.len() {
+        0 => unit,
+        1 => kept.remove(0),
+        _ if conjunction => Proposition::Conjunction(kept),
+        _ if let Some(equal) = equal_observations(&kept) => equal,
+        _ => Proposition::Disjunction(kept),
+    })
+}

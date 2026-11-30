@@ -1,0 +1,282 @@
+//! Sufficient-goal clause substitution and alternative goal observation helpers.
+
+use super::*;
+
+/// State a sufficient condition for a goal when one observation has several
+/// possible reaching values. Every alternative must satisfy the whole atom.
+/// Conjunctions split independently. A disjunction first keeps any whole-goal
+/// substitution, then may require one branch for every alternative. An atom
+/// with two uncertain observations still refuses instead of enumerating a
+/// product. Implication weakens its premise and strengthens its conclusion.
+/// This is never an assumption or an equality with the current cell.
+pub fn substitute_sufficient_clause<Error: From<&'static str>>(
+    proposition: &Proposition,
+    bindings: &mut dyn ClauseBindings<Error = Error>,
+) -> Result<Proposition, Error> {
+    if let Proposition::Conjunction(parts) = proposition {
+        let mut goals = Vec::with_capacity(parts.len());
+        for part in parts {
+            match substitute_sufficient_clause(part, bindings)? {
+                Proposition::Truth => {}
+                Proposition::Falsehood => return Ok(Proposition::Falsehood),
+                Proposition::Conjunction(parts) => goals.extend(parts),
+                goal => goals.push(goal),
+            }
+        }
+        goals.sort();
+        goals.dedup();
+        return Ok(match goals.len() {
+            0 => Proposition::Truth,
+            1 => goals.pop().expect("one goal"),
+            _ => Proposition::Conjunction(goals),
+        });
+    }
+    match substitute_observed_goal(proposition, bindings, GoalApproximation::Sufficient) {
+        Ok(goal) => Ok(goal),
+        Err(_error)
+            if matches!(
+                proposition,
+                Proposition::Disjunction(_) | Proposition::Implication { .. }
+            ) =>
+        {
+            // Uniform branches can prove a disjunction. Implication instead
+            // weakens its premise and strengthens its conclusion. Keep the
+            // whole-goal attempt first so one observation retains correlation.
+            substitute_goal_parts(proposition, bindings, GoalApproximation::Sufficient)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Only a sufficient condition is returned as a goal. A necessary condition
+/// stays inside an implication's premise: whenever the original premise holds,
+/// this weaker premise holds too. It is never published as known truth.
+#[derive(Clone, Copy)]
+enum GoalApproximation {
+    Sufficient,
+    Necessary,
+}
+
+impl GoalApproximation {
+    fn opposite(self) -> Self {
+        match self {
+            Self::Sufficient => Self::Necessary,
+            Self::Necessary => Self::Sufficient,
+        }
+    }
+}
+
+/// After a whole compound fails, visit its Boolean structure once. Retrying
+/// each nested disjunction whole would repeatedly traverse the same subtree.
+fn substitute_goal_parts<Error: From<&'static str>>(
+    proposition: &Proposition,
+    bindings: &mut dyn ClauseBindings<Error = Error>,
+    approximation: GoalApproximation,
+) -> Result<Proposition, Error> {
+    match proposition {
+        Proposition::Conjunction(parts) => parts
+            .iter()
+            .map(|part| substitute_goal_parts(part, bindings, approximation))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Proposition::Conjunction),
+        Proposition::Disjunction(parts) => parts
+            .iter()
+            .map(|part| substitute_goal_parts(part, bindings, approximation))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Proposition::Disjunction),
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => Ok(Proposition::Implication {
+            premise: Box::new(substitute_goal_parts(
+                premise,
+                bindings,
+                approximation.opposite(),
+            )?),
+            conclusion: Box::new(substitute_goal_parts(conclusion, bindings, approximation)?),
+        }),
+        _ => substitute_observed_goal(proposition, bindings, approximation),
+    }
+}
+
+fn substitute_observed_goal<Error: From<&'static str>>(
+    proposition: &Proposition,
+    bindings: &mut dyn ClauseBindings<Error = Error>,
+    approximation: GoalApproximation,
+) -> Result<Proposition, Error> {
+    if let Ok(exact) = substitute_clause(proposition, bindings) {
+        return Ok(exact);
+    }
+    let mut alternatives = GoalAlternatives {
+        bindings,
+        observation: None,
+        selected: 0,
+    };
+    let first = substitute_clause(proposition, &mut alternatives)?;
+    let count = alternatives
+        .observation
+        .as_ref()
+        .map_or(1, |(_, values)| values.len());
+    let mut goals = vec![first];
+    for selected in 1..count {
+        alternatives.selected = selected;
+        goals.push(substitute_clause(proposition, &mut alternatives)?);
+    }
+    goals.sort();
+    goals.dedup();
+    Ok(match goals.len() {
+        1 => goals.pop().expect("one alternative"),
+        _ => match approximation {
+            GoalApproximation::Sufficient => Proposition::Conjunction(goals),
+            GoalApproximation::Necessary => Proposition::Disjunction(goals),
+        },
+    })
+}
+
+#[derive(PartialEq, Eq)]
+enum GoalObservation {
+    Value(ValueId, ScalarType),
+    Field(
+        ContentPlaceVersion,
+        PlaceId,
+        Vec<CanonicalStructuralPathSegment>,
+        ScalarType,
+    ),
+    StructuralRead(PlaceId, Vec<ScalarReadProjection>, ScalarType),
+}
+
+struct GoalAlternatives<'a, Error> {
+    bindings: &'a mut dyn ClauseBindings<Error = Error>,
+    observation: Option<(GoalObservation, Vec<ScalarTerm>)>,
+    selected: usize,
+}
+
+impl<Error: From<&'static str>> GoalAlternatives<'_, Error> {
+    fn select(
+        &mut self,
+        key: GoalObservation,
+        scalar_type: ScalarType,
+        mut values: Vec<ScalarTerm>,
+    ) -> Result<ScalarTerm, Error> {
+        if values.is_empty()
+            || values
+                .iter()
+                .any(|value| value.scalar_type() != scalar_type)
+        {
+            return Err(Error::from(
+                "a scalar observation has no typed reaching alternatives",
+            ));
+        }
+        values.sort();
+        values.dedup();
+        if values.len() == 1 {
+            return Ok(values.pop().expect("one value"));
+        }
+        if self.observation.is_some() {
+            return Err(Error::from(
+                "a goal relates multiple uncertain storage observations",
+            ));
+        }
+        let result = values[self.selected].clone();
+        self.observation = Some((key, values));
+        Ok(result)
+    }
+}
+
+impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
+    type Error = Error;
+
+    fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Error> {
+        let key = GoalObservation::Value(id, scalar_type);
+        if let Some((saved, values)) = &self.observation
+            && saved == &key
+        {
+            return Ok(values[self.selected].clone());
+        }
+        let values = self.bindings.value_alternatives(id, scalar_type)?;
+        self.select(key, scalar_type, values)
+    }
+
+    fn field(
+        &mut self,
+        version: ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, Error> {
+        let key = GoalObservation::Field(version, root, path.to_vec(), scalar_type);
+        if let Some((saved, values)) = &self.observation
+            && saved == &key
+        {
+            return Ok(values[self.selected].clone());
+        }
+        let values = self
+            .bindings
+            .field_alternatives(version, root, path, scalar_type)?;
+        self.select(key, scalar_type, values)
+    }
+
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Error> {
+        let key = GoalObservation::StructuralRead(root, path.to_vec(), ty);
+        if let Some((saved, values)) = &self.observation
+            && saved == &key
+        {
+            return Ok(values[self.selected].clone());
+        }
+        let values = self.bindings.structural_read_alternatives(root, path, ty)?;
+        self.select(key, ty, values)
+    }
+
+    fn extent(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: semantic_vocabulary::IntegerType,
+    ) -> Result<ScalarTerm, Error> {
+        self.bindings.extent(root, path, scalar_type)
+    }
+
+    fn byte_predicate(
+        &mut self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<ScalarTerm, Error> {
+        self.bindings.byte_predicate(predicate, root, path)
+    }
+
+    fn case(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Result<CaseAnswer, Error> {
+        self.bindings.case(root, path, case)
+    }
+
+    fn case_predicate(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Result<Proposition, Error> {
+        self.bindings.case_predicate(root, path, case)
+    }
+
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Error> {
+        self.bindings.validate_float_meaning_source(source)
+    }
+
+    fn requires_complete_terms(&self) -> bool {
+        self.bindings.requires_complete_terms()
+    }
+
+    fn computed(&mut self, term: ScalarTerm) -> Result<ScalarTerm, Error> {
+        self.bindings.computed(term)
+    }
+}
