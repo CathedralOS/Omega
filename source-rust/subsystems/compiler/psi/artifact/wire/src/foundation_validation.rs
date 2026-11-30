@@ -4,26 +4,27 @@ Receiving structural-foundation validator (`validate_structural_foundation`) run
 operations, and reference-origin families before re-encoding comparison.
 */
 
-pub(crate) mod call_foundations;
-mod callable_contracts;
-/// A declared case field exists only on routes that establish its case.
-/// Reopen that proof before releasing a descriptor or observing an empty value.
-mod case_path_foundations;
-pub(crate) mod declaration_foundations;
-pub(crate) mod installed_interrupts;
-pub(crate) mod machine_foundations;
-pub(crate) mod native_layouts;
-mod operation_validation;
-pub(crate) mod proof_scope;
-pub(crate) mod scalar_applications;
-pub(crate) mod scalar_boundary_contracts;
-pub(crate) mod scalar_fields;
-pub(crate) mod scalar_observations;
-pub(crate) mod scalar_qualifications;
-pub(crate) mod storage_foundations;
-pub(crate) mod structural_type_foundations;
-pub(crate) mod target_layouts;
-mod task_activation;
+pub(crate) mod calls;
+pub(crate) mod declarations;
+pub(crate) mod machines;
+pub(crate) mod scalars;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use calls::{
+    call_foundations, callable_contracts, installed_interrupts, task_activation,
+};
+pub(crate) use declarations::{
+    declaration_foundations, native_layouts, proof_scope, structural_type_foundations,
+    target_layouts, unoptimized_behavior,
+};
+pub(crate) use machines::{
+    case_path_foundations, machine_foundations, operation_validation, storage_foundations,
+};
+pub(crate) use scalars::{
+    scalar_applications, scalar_boundary_contracts, scalar_fields, scalar_observations,
+    scalar_qualifications, value_foundations,
+};
 
 use self::callable_contracts::{
     declaration_identity_references, validate_callable_contracts, validate_callable_scalar_types,
@@ -37,8 +38,6 @@ use self::operation_validation::{
 pub(crate) use self::operation_validation::{
     operation_foundation_error, validate_reference_origin_family, validate_structural_path,
 };
-pub(crate) mod unoptimized_behavior;
-pub(crate) mod value_foundations;
 
 use super::wire::strictly_increasing;
 use crate::codec_error::{CodecError, malformed};
@@ -184,9 +183,6 @@ fn proof_values(machine: &TerminalMachine) -> impl Iterator<Item = &ValueDeclara
                 .flat_map(|block| &block.erased_scalar_formals),
         )
 }
-
-#[cfg(test)]
-mod declaration_observation_tests;
 
 pub(crate) fn validate_storage_foundation(module: &TerminalModule) -> Result<(), CodecError> {
     require_unique_nonempty_identities(
@@ -742,12 +738,3 @@ fn require_unique_nonempty_identities(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod callback_registrar_owner_tests;
-
-#[cfg(test)]
-mod installed_interrupt_owner_tests;
-
-#[cfg(test)]
-mod owned_replacement_tests;

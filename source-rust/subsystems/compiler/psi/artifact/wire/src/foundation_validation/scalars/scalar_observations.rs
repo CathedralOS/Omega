@@ -1,0 +1,438 @@
+use crate::codec_error::{CodecError, malformed};
+use semantic_vocabulary::{
+    IntegerSign, IntegerType, PlaceId, Proposition, ScalarReadProjection, ScalarTerm, ScalarType,
+    StructuralTypeId, ValueId,
+};
+use terminal_psi::{
+    ArrayExtent, BoundaryMachineDeclaration, StructuralAccess, StructuralTypeShape,
+    TerminalMachine, TerminalModule,
+};
+use terminal_semantics::{canonical_structural_path_tip, structural_read_scalar_type};
+
+pub(crate) fn machine(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    machine: &TerminalMachine,
+) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let root = |place| {
+        let parameter = machine
+            .structural_parameters
+            .iter()
+            .chain(machine.blocks.iter().flat_map(|b| &b.structural_parameters))
+            .find(|p| p.place == place);
+        if parameter.is_some_and(|p| p.access == StructuralAccess::WriteOnlyBorrow) {
+            return None;
+        }
+        super::super::structural_place_type(machine, place).or_else(|| match &machine.result {
+            terminal_psi::TerminalMachineResult::Structural(r) if r.place == place => {
+                Some(r.structural_type)
+            }
+            _ => None,
+        })
+    };
+    let value = |id| {
+        super::super::declared_scalar_type(machine, id).or_else(|| {
+            machine
+                .contract
+                .erased_scalar_formals
+                .iter()
+                .chain(machine.blocks.iter().flat_map(|b| &b.erased_scalar_formals))
+                .find(|v| v.id == id)
+                .map(|v| v.scalar_type)
+        })
+    };
+    // Callable clauses use their formal namespace, including bodyless declarations.
+    for invariant in module
+        .proofs
+        .scalar_block_invariants
+        .iter()
+        .filter(|row| row.machine == machine.id)
+    {
+        validate(
+            analyses,
+            Some(machine.id),
+            &invariant.predicate,
+            &root,
+            &value,
+        )?;
+    }
+    for operation in machine.operations() {
+        use terminal_psi::OperationKind;
+        let (arguments, routes): (&[ScalarTerm], &[terminal_psi::CrashRouteBucket]) =
+            match &operation.kind {
+                OperationKind::Call {
+                    erased_arguments,
+                    crash_continuations,
+                    ..
+                }
+                | OperationKind::CallUnit {
+                    erased_arguments,
+                    crash_continuations,
+                    ..
+                }
+                | OperationKind::CallDynamic {
+                    erased_arguments,
+                    crash_continuations,
+                    ..
+                }
+                | OperationKind::CallMachine {
+                    erased_arguments,
+                    crash_continuations,
+                    ..
+                }
+                | OperationKind::CallStructuralScalar {
+                    erased_arguments,
+                    crash_continuations,
+                    ..
+                }
+                | OperationKind::CallStructuralWithScalarArguments {
+                    erased_arguments,
+                    crash_continuations,
+                    ..
+                } => (erased_arguments, crash_continuations),
+                OperationKind::CallStructural {
+                    crash_continuations,
+                    ..
+                } => (&[], crash_continuations),
+                _ => (&[], &[]),
+            };
+        validate_terms(
+            module,
+            arguments.iter().map(|term| (term, false)).collect(),
+            &root,
+            &value,
+        )?;
+        for route in routes.iter().flat_map(|row| &row.alternatives) {
+            if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
+                validate(
+                    analyses,
+                    Some(machine.id),
+                    predicate.proposition(),
+                    &root,
+                    &value,
+                )?;
+            }
+        }
+    }
+    for block in &machine.blocks {
+        use terminal_psi::Terminator;
+        if let Some(invocation) = block.terminator.module_invocation() {
+            validate_terms(
+                module,
+                invocation
+                    .erased_arguments
+                    .iter()
+                    .map(|term| (term, false))
+                    .collect(),
+                &root,
+                &value,
+            )?;
+            for route in invocation
+                .crash_continuations
+                .iter()
+                .flat_map(|row| &row.alternatives)
+            {
+                if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
+                    validate(
+                        analyses,
+                        Some(machine.id),
+                        predicate.proposition(),
+                        &root,
+                        &value,
+                    )?;
+                }
+            }
+        }
+        let arguments = match &block.terminator {
+            Terminator::Jump {
+                erased_arguments, ..
+            } => erased_arguments.iter().collect(),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => when_true
+                .erased_arguments
+                .iter()
+                .chain(&when_false.erased_arguments)
+                .collect(),
+            Terminator::Crash { site_guard, .. } => {
+                for predicate in site_guard {
+                    validate(
+                        analyses,
+                        Some(machine.id),
+                        predicate.proposition(),
+                        &root,
+                        &value,
+                    )?;
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
+        validate_terms(
+            module,
+            arguments.into_iter().map(|term| (term, false)).collect(),
+            &root,
+            &value,
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn boundary(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    boundary: &BoundaryMachineDeclaration,
+) -> Result<(), CodecError> {
+    let input_place = |place| {
+        boundary
+            .structural_parameters
+            .iter()
+            .find(|p| p.place == place && p.access != StructuralAccess::WriteOnlyBorrow)
+            .map(|p| p.structural_type)
+    };
+    let input_value = |id: ValueId| {
+        let position = usize::try_from(id.get()).ok()?.checked_sub(1)?;
+        boundary.scalar_parameters.get(position).copied()
+    };
+    for proposition in boundary.scalar_requires.iter().chain(
+        boundary
+            .crash_routes
+            .iter()
+            .flat_map(|row| &row.alternatives)
+            .filter_map(|guard| match guard {
+                terminal_psi::CrashRouteGuard::Predicate(p) => Some(p.proposition()),
+                _ => None,
+            }),
+    ) {
+        validate(analyses, None, proposition, &input_place, &input_value)?;
+    }
+    let structural_result = boundary.structural_contract_result();
+    let scalar_result = boundary.scalar_contract_result();
+    for guarantee in &boundary.scalar_ensures {
+        validate(
+            analyses,
+            None,
+            guarantee,
+            &|place| {
+                input_place(place).or_else(|| {
+                    structural_result
+                        .filter(|(result, _)| *result == place)
+                        .map(|(_, ty)| ty)
+                })
+            },
+            &|id| {
+                input_value(id).or_else(|| {
+                    scalar_result
+                        .as_ref()
+                        .filter(|result| result.id == id)
+                        .map(|result| result.scalar_type)
+                })
+            },
+        )?;
+    }
+    Ok(())
+}
+
+pub(in crate::foundation_validation) fn validate(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    owner: Option<semantic_vocabulary::MachineId>,
+    proposition: &Proposition,
+    root_type: &impl Fn(PlaceId) -> Option<StructuralTypeId>,
+    value_type: &impl Fn(ValueId) -> Option<ScalarType>,
+) -> Result<(), CodecError> {
+    let module = analyses.module();
+    let mut propositions = vec![proposition];
+    let mut scalars = Vec::new();
+    while let Some(proposition) = propositions.pop() {
+        match proposition {
+            semantic_vocabulary::integer_math_comparison_operands!(left, right) => {
+                let mut pending = vec![left, right];
+                while let Some(term) = pending.pop() {
+                    if let semantic_vocabulary::IntegerMathTerm::Embed(term) = term {
+                        scalars.push((term.as_ref(), false));
+                    } else {
+                        pending.extend(term.operands());
+                    }
+                }
+            }
+            Proposition::DeclarationIdentity(clause) => {
+                use semantic_vocabulary::{ClauseCarrier, ClauseOperand};
+                if !clause.is_portable() || clause.validate().is_err() {
+                    return malformed("unpublished declaration Identity in a portable proposition");
+                }
+                scalars.extend(clause.float_sources().map(|source| (source, false)));
+                for value in &clause.values {
+                    match (value.carrier, &value.operand) {
+                        (ClauseCarrier::Structural(carrier), ClauseOperand::Input(subject)) => {
+                            let Some(root) = root_type(subject.root()) else {
+                                return malformed("Identity input has no readable declared root");
+                            };
+                            let Some(endpoint) = canonical_structural_path_tip(
+                                module.types.structural_types.iter(),
+                                root,
+                                subject.path(),
+                            ) else {
+                                return malformed("Identity input has no exact declared endpoint");
+                            };
+                            if endpoint.id != carrier
+                                || !matches!(
+                                    endpoint.shape,
+                                    terminal_psi::StructuralTypeShape::Record { .. }
+                                        | terminal_psi::StructuralTypeShape::Sum { .. }
+                                        | terminal_psi::StructuralTypeShape::Mixed { .. }
+                                        | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                                )
+                            {
+                                return malformed(
+                                    "Identity input disagrees with its exact data carrier",
+                                );
+                            }
+                        }
+                        (
+                            carrier,
+                            ClauseOperand::Application {
+                                declaration,
+                                arguments,
+                            },
+                        ) => {
+                            terminal_semantics::closed_conformances::validate_clause_application(
+                                analyses,
+                                owner,
+                                *declaration,
+                                arguments,
+                                &clause.values,
+                                carrier,
+                            )
+                            .map_err(CodecError::MalformedStructuralFoundation)?;
+                        }
+                        (_, ClauseOperand::Scalar(term)) => scalars.push((term, false)),
+                        // Its rows passed their catalog checks when the
+                        // Identity validated; its sources are checked below.
+                        (ClauseCarrier::FloatMeaning(_), ClauseOperand::FloatMeaning(_)) => {}
+                        _ => {
+                            return malformed(
+                                "unpublished declaration Identity in a portable proposition",
+                            );
+                        }
+                    }
+                }
+            }
+            Proposition::FloatIntegerConversion(clause) => {
+                scalars.push((&clause.source, false));
+                scalars.push((&clause.result, false));
+            }
+            Proposition::IeeeFloatIntegerExact { source, .. }
+            | Proposition::IntegerIeeeFloatExact { source, .. } => scalars.push((source, false)),
+            Proposition::Equal(a, b)
+            | Proposition::LessThan(a, b)
+            | Proposition::LessOrEqual(a, b)
+            | Proposition::ScalarIeeeFloatComparison {
+                left: a, right: b, ..
+            } => {
+                scalars.push((a, false));
+                scalars.push((b, false));
+            }
+            Proposition::Conjunction(items) | Proposition::Disjunction(items) => {
+                propositions.extend(items)
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                propositions.push(premise);
+                propositions.push(conclusion);
+            }
+            _ => {}
+        }
+    }
+    validate_terms(module, scalars, root_type, value_type)
+}
+
+fn validate_terms(
+    module: &TerminalModule,
+    mut scalars: Vec<(&ScalarTerm, bool)>,
+    root_type: &impl Fn(PlaceId) -> Option<StructuralTypeId>,
+    value_type: &impl Fn(ValueId) -> Option<ScalarType>,
+) -> Result<(), CodecError> {
+    while let Some((term, selector)) = scalars.pop() {
+        if let ScalarTerm::Application {
+            application,
+            scalar_type,
+        } = term
+            && module
+                .scalars
+                .scalar_applications
+                .declaration(*application)
+                .and_then(|declaration| declaration.scalar_type())
+                != Some(*scalar_type)
+        {
+            return malformed("scalar application term has no exact catalog carrier");
+        }
+        if let ScalarTerm::BooleanField { root, path, .. }
+        | ScalarTerm::IntegerField { root, path, .. }
+        | ScalarTerm::IeeeFloatField { root, path, .. }
+        | ScalarTerm::ViewExtent { root, path, .. } = term
+        {
+            let Some(root) = root_type(*root) else {
+                return malformed("scalar field predicate has no readable declared root");
+            };
+            let types = &module.types.structural_types;
+            let mut projections = path
+                .iter()
+                .cloned()
+                .map(ScalarReadProjection::from)
+                .collect::<Vec<_>>();
+            let mut closed_array_extent = false;
+            if matches!(term, ScalarTerm::ViewExtent { .. }) {
+                closed_array_extent = matches!(
+                    canonical_structural_path_tip(types.iter(), root, path).map(|row| &row.shape),
+                    Some(StructuralTypeShape::FixedArray {
+                        length: ArrayExtent::Literal(_),
+                        ..
+                    })
+                );
+                projections.push(ScalarReadProjection::Extent);
+            }
+            let actual = if closed_array_extent {
+                IntegerType::new(IntegerSign::Unsigned, 64)
+                    .ok()
+                    .map(ScalarType::Integer)
+            } else {
+                structural_read_scalar_type(types.iter(), root, &projections)
+            };
+            if actual != Some(term.scalar_type()) {
+                return malformed(
+                    "scalar field predicate disagrees with its declaration path or scalar carrier",
+                );
+            }
+        }
+        if let ScalarTerm::StructuralRead {
+            root,
+            path,
+            scalar_type,
+        } = term
+        {
+            let Some(root) = root_type(*root) else {
+                return malformed("structural read predicate has no readable declared root");
+            };
+            if structural_read_scalar_type(module.types.structural_types.iter(), root, path)
+                != Some(*scalar_type)
+            {
+                return malformed(
+                    "structural read predicate disagrees with its declaration path or scalar carrier",
+                );
+            }
+            scalars.extend(term.operands().into_iter().map(|term| (term, true)));
+        } else {
+            if selector
+                && let ScalarTerm::Value { id, scalar_type } = term
+                && value_type(*id) != Some(*scalar_type)
+            {
+                return malformed("structural read selector has no exact scalar declaration");
+            }
+            scalars.extend(term.operands().into_iter().map(|term| (term, selector)));
+        }
+    }
+    Ok(())
+}

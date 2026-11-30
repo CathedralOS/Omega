@@ -73,8 +73,8 @@
 1 source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/installation/access_lifecycles.rs
 1 source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/allocation.rs
 2 source-rust/subsystems/compiler/psi/artifact/publication/machine_provenance.rs
+1 source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/term_wire.rs
 2 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/term_wire.rs
 2 source-rust/subsystems/compiler/psi/execution-inputs/providers/selections.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/admission/evidence.rs
 2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation.rs

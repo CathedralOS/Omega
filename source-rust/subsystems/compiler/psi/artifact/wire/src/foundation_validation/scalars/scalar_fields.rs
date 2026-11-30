@@ -1,0 +1,226 @@
+use super::super::{CodecError, TerminalMachine, TerminalModule, malformed};
+use semantic_vocabulary::{ScalarDomainId, ScalarQualificationSetId, StructuralFieldId, ValueId};
+use terminal_psi::{
+    OperationKind, RecordFieldValue, StructuralFieldDeclaration, StructuralTypeShape,
+};
+fn fields(module: &TerminalModule) -> impl Iterator<Item = &StructuralFieldDeclaration> {
+    module
+        .types
+        .structural_types
+        .iter()
+        .flat_map(|owner| owner.shape.fields())
+}
+
+fn domains(
+    module: &TerminalModule,
+    set: ScalarQualificationSetId,
+) -> Result<&[ScalarDomainId], CodecError> {
+    super::super::qualification_domains(module, set).ok_or(
+        CodecError::MalformedStructuralFoundation(
+            "stored scalar names an absent qualification set",
+        ),
+    )
+}
+
+fn required(
+    module: &TerminalModule,
+    field: StructuralFieldId,
+) -> Result<&[ScalarDomainId], CodecError> {
+    module
+        .types
+        .scalar_qualifications
+        .fields
+        .iter()
+        .find(|row| row.field == field)
+        .map_or(Ok(&[][..]), |row| {
+            domains(module, row.value_type.qualifications)
+        })
+}
+
+fn validate_write(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    field: StructuralFieldId,
+    value: ValueId,
+) -> Result<(), CodecError> {
+    let required = required(module, field)?;
+    if required.is_empty() {
+        return Ok(());
+    }
+    let value = super::super::values(machine)
+        .find(|row| row.id == value)
+        .ok_or(CodecError::MalformedStructuralFoundation(
+            "scalar field write lost its exact SSA source",
+        ))?;
+    let actual = domains(module, value.qualifications)?;
+    if required.iter().any(|domain| !actual.contains(domain)) {
+        return malformed("scalar field write lacks its required domain identity");
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_primitive_reference_presentation(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    place: semantic_vocabulary::PlaceId,
+    path: &[terminal_psi::StructuralPathSegment],
+    access: terminal_psi::StructuralAccess,
+) -> Result<(), CodecError> {
+    if access == terminal_psi::StructuralAccess::SharedBorrow {
+        return Ok(());
+    }
+    if let Some(field) = storage_field(module, machine, place, path)?
+        && !required(module, field)?.is_empty()
+    {
+        return malformed("primitive reference loses scalar field membership");
+    }
+    Ok(())
+}
+
+fn storage_field(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    place: semantic_vocabulary::PlaceId,
+    path: &[terminal_psi::StructuralPathSegment],
+) -> Result<Option<StructuralFieldId>, CodecError> {
+    let root = super::super::structural_place_type(machine, place).ok_or(
+        CodecError::MalformedStructuralFoundation("scalar storage reference lost its declaration"),
+    )?;
+    Ok(terminal_semantics::runtime_structural_field(
+        module.types.structural_types.iter(),
+        root,
+        path,
+    )
+    .map(|field| field.id))
+}
+
+pub(crate) fn validate_storage_interpretation(
+    module: &TerminalModule,
+    source: semantic_vocabulary::StructuralTypeId,
+    reference: semantic_vocabulary::StructuralTypeId,
+    access: terminal_psi::StructuralAccess,
+) -> Result<(), CodecError> {
+    let Some(StructuralTypeShape::Reference { referent, .. }) =
+        module.structural_type(reference).map(|row| &row.shape)
+    else {
+        return malformed("scalar field storage interpretation lost its reference type");
+    };
+    let read_only = access == terminal_psi::StructuralAccess::SharedBorrow
+        && terminal_semantics::shared_mutation(
+            module.types.structural_types.iter(),
+            *referent,
+            &[],
+        ) == terminal_semantics::SharedMutation::None;
+    if contains_membership(module, *referent)? || !read_only && contains_membership(module, source)?
+    {
+        return malformed("storage reinterpretation lacks scalar field membership correspondence");
+    }
+    Ok(())
+}
+
+fn contains_membership(
+    module: &TerminalModule,
+    root: semantic_vocabulary::StructuralTypeId,
+) -> Result<bool, CodecError> {
+    let mut pending = vec![root];
+    let mut visited = Vec::new();
+    while let Some(current) = pending.pop() {
+        if visited.contains(&current) {
+            continue;
+        }
+        visited.push(current);
+        let declaration =
+            module
+                .structural_type(current)
+                .ok_or(CodecError::MalformedStructuralFoundation(
+                    "scalar field storage interpretation lost a stored type",
+                ))?;
+        let (fields, cases) = match &declaration.shape {
+            StructuralTypeShape::Record { fields, .. } => (fields.as_slice(), &[][..]),
+            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases.as_slice()),
+            StructuralTypeShape::Sum { cases } => (&[][..], cases.as_slice()),
+            StructuralTypeShape::FixedArray { element, length } => {
+                if length.literal() != Some(0) {
+                    pending.push(*element);
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        for field in fields
+            .iter()
+            .chain(cases.iter().flat_map(|case| &case.fields))
+            .filter(|field| !field.relevance.is_erased())
+        {
+            if !required(module, field.id)?.is_empty() {
+                return Ok(true);
+            }
+            if let terminal_psi::StructuralFieldType::Structural(child) = field.field_type {
+                pending.push(child);
+            }
+        }
+    }
+    Ok(false)
+}
+
+pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
+    // The shared scalar qualification check already compares each read
+    // with its complete field or primitive array element declaration.
+    for row in &module.types.scalar_qualifications.fields {
+        let mut matching = fields(module).filter(|field| field.id == row.field);
+        let first = matching
+            .next()
+            .ok_or(CodecError::MalformedStructuralFoundation(
+                "scalar field membership lost its declaration",
+            ))?;
+        for field in std::iter::once(first).chain(matching) {
+            if field.relevance.is_erased()
+                || matches!(
+                    field.field_type,
+                    terminal_psi::StructuralFieldType::Atomic(_)
+                        | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+                )
+                || field.field_type.scalar_type() != Some(row.value_type.scalar_type)
+                || row.value_type.qualifications.is_empty()
+            {
+                return malformed("scalar field membership changes its declared carrier");
+            }
+        }
+        for domain in domains(module, row.value_type.qualifications)? {
+            if super::super::scalar_domain(module, *domain)
+                .is_none_or(|entry| entry.carrier != row.value_type.scalar_type)
+            {
+                return malformed("scalar field membership has a different domain carrier");
+            }
+        }
+    }
+    for machine in &module.machines {
+        for operation in machine.operations() {
+            match &operation.kind {
+                OperationKind::EstablishRecord { fields }
+                | OperationKind::EstablishStructuralCase { fields, .. } => {
+                    for field in fields {
+                        if let RecordFieldValue::Scalar { value, .. } = field.value {
+                            validate_write(module, machine, field.field, value)?;
+                        }
+                    }
+                }
+                OperationKind::StructuralScalarFieldStore { field, value, .. } => {
+                    validate_write(module, machine, *field, *value)?;
+                }
+                OperationKind::WriteOnlyPrimitiveStore {
+                    destination,
+                    path,
+                    value,
+                    ..
+                } => {
+                    if let Some(field) = storage_field(module, machine, *destination, path)? {
+                        validate_write(module, machine, field, *value)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
