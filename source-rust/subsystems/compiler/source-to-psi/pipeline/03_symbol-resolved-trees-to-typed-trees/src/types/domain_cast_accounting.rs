@@ -40,7 +40,6 @@ use numerics::arithmetic::ArithmeticDomain;
 use symbols::SymbolHandle;
 
 #[cfg(test)]
-#[path = "domain_cast_accounting_tests.rs"]
 mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

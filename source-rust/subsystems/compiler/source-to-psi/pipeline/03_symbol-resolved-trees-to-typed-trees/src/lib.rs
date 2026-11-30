@@ -63,10 +63,6 @@ fn try_resolve_fixture(
     })
 }
 
-#[cfg(test)]
-#[path = "../tests/unit/data_application_tests.rs"]
-mod data_application_tests;
-
 // An incomplete typing check refuses at the point where its required
 // declaration, type, or occurrence cannot be established.
 fn unavailable_judgment(construct: &str) -> diagnostics::Diagnostic {
@@ -102,40 +98,9 @@ mod types {
 mod lowerer;
 
 #[cfg(test)]
-#[path = "../tests/unit/ranking_defaults_tests.rs"]
-mod ranking_defaults_tests;
-
+mod tests;
 #[cfg(test)]
-#[path = "../tests/unit/qualified_operator_home_tests.rs"]
-mod qualified_operator_home_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/operand_owner_tests.rs"]
-mod operand_owner_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/undeclared_type_name_tests.rs"]
-mod undeclared_type_name_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/installed_interrupt_tests.rs"]
-mod installed_interrupt_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/bodyless_headers_tests.rs"]
-mod bodyless_headers_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/applied_service_tests.rs"]
-mod applied_service_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/relation_family_tests.rs"]
-mod relation_family_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/cohort_equivalence_tests.rs"]
-mod cohort_equivalence_tests;
+use tests::qualified_operator_home_tests;
 
 pub(crate) use declarations::contracts_and_signatures::{contracts, signatures};
 
