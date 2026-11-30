@@ -1,11 +1,8 @@
 //! Direct lowering of controlled fixtures without a published deployment selection.
 #[cfg(test)]
 use super::ArtifactLoweringError;
-use super::admit_providers::artifact_lowering_error;
-use super::{
-    AdmittedNativeRealization, NativeAdmissionRequest, VerifiedNativeArtifactInput,
-    admit_prepared_native_realization,
-};
+use super::admit_providers::{admit_prepared_native_realization, artifact_lowering_error};
+use super::{AdmittedNativeRealization, NativeAdmissionRequest, VerifiedNativeArtifactInput};
 pub use crate::admit_providers::prepare_native_providers;
 pub use crate::selected_execution::lower_native_execution;
 pub use crate::selected_input::NativeExecutionSelection;

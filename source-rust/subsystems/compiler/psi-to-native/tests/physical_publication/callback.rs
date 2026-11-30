@@ -434,7 +434,7 @@ fn check_callback_publication(retain_body_source: bool) {
     use crate::driver::image::plan_callables::inspect_private_body_demand;
     use artifact_lowering::test_support::NativeExecutionSelection;
     use artifact_lowering::{
-        NativeAdmissionRequest, VerifiedNativeArtifactInput, admit_prepared_native_realization,
+        NativeAdmissionRequest, NativeRealizationAdmission, VerifiedNativeArtifactInput, lower,
     };
     use provider_admission::{
         ProviderAdmissionRequest, current_terminal_authority_policy,
@@ -510,8 +510,12 @@ fn check_callback_publication(retain_body_source: bool) {
             &selection,
         )
         .expect("prepare real callback occurrence closure");
-        admit_prepared_native_realization(input, artifact, &request)
-            .expect("admit callback registrar with exact selected foreign contract")
+        lower(NativeRealizationAdmission {
+            input,
+            artifact,
+            request: &request,
+        })
+        .expect("admit callback registrar with exact selected foreign contract")
     };
     if !retain_body_source {
         let substituted = build_providers::selections::SelectedProviderPlanFacts::default();
@@ -722,8 +726,12 @@ fn check_callback_publication(retain_body_source: bool) {
         &selection,
     )
     .expect("prepare callback body under the same retained program");
-    let admitted = admit_prepared_native_realization(input, artifact, &body_request)
-        .expect("admit actual callback body");
+    let admitted = lower(NativeRealizationAdmission {
+        input,
+        artifact,
+        request: &body_request,
+    })
+    .expect("admit actual callback body");
     let mut planned_entry = None;
     let (body, _) = super::emit_body_inspecting_physical(
         admitted,

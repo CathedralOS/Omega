@@ -1,6 +1,5 @@
 //! Plan every reachable private native body before physical resource planning begins.
 use crate::driver::compile_body::NativeBodyPlanningError;
-use artifact_lowering::admit_prepared_native_realization;
 use diagnostics::Diagnostic;
 use provider_admission::realization_error;
 use provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal;
@@ -356,17 +355,22 @@ fn plan_callback_target(
             artifact,
             entry: admission.entry,
         })?;
-    let (input, boundary_coverage) = artifact_lowering::lower_native_callable(
-        callable,
-        request
-            .scalar_applications
-            .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
-    )?;
+    let (input, boundary_coverage) =
+        artifact_lowering::lower(artifact_lowering::NativeCallableLowering {
+            callable,
+            scalars: request
+                .scalar_applications
+                .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
+        })?;
     let admission = artifact_lowering::NativeAdmissionRequest {
         boundary_application_coverage: Some(&boundary_coverage),
         ..admission
     };
-    let admitted = admit_prepared_native_realization(input, artifact, &admission)?;
+    let admitted = artifact_lowering::lower(artifact_lowering::NativeRealizationAdmission {
+        input,
+        artifact,
+        request: &admission,
+    })?;
     plan_callable(
         admitted,
         admission,
