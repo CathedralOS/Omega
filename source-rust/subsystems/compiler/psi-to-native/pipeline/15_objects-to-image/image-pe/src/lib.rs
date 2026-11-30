@@ -1,3 +1,10 @@
+//! Emit 64-bit PE32+ executables and shared component DLLs from a [`FinalImage`].
+//!
+//! Internal PE modules stay private:
+//! ```compile_fail,E0603
+//! use image_pe::unwind_records;
+//! ```
+
 /*
 We emit 64-bit PE32+ executables (`emit_pe_executable`) and shared component
 DLLs (`emit_pe_shared_component`) for Windows x86-64 and Windows ARM64 from
@@ -83,12 +90,13 @@ mod imports;
 mod sections;
 mod shared_component;
 mod unwind;
-pub mod unwind_records;
+mod unwind_records;
 
 pub use shared_component::{
     PeComponentExport, PeSharedComponentEmissionError, PeSharedComponentImage,
     emit_pe_shared_component,
 };
+pub use unwind_records::{PeFunctionFrame, read_pe_function_frames};
 
 use constants::{IMAGE_BASE, TEXT_RVA};
 use headers::{PeHeaderInput, write_dos_header, write_pe_headers, write_section_header};
