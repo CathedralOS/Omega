@@ -254,7 +254,6 @@ pub(crate) fn prepare_physical_body(
 }
 
 pub(crate) struct EncodedBody {
-    fixed_activations: Vec<encoded_body::entries::IssuedFixedActivationCall>,
     program: native_encoding::EncodedFunctionBody<
         machine_code::layout::EncodedBodyPublication<installation_binding::BoundBodyPublication>,
     >,
@@ -271,7 +270,6 @@ impl EncodedBody {
 }
 
 pub(crate) struct LaidOutBody {
-    fixed_activations: Vec<encoded_body::entries::IssuedFixedActivationCall>,
     originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
     placed: function_layout::FunctionPlacement<
         machine_code::layout::EncodedBodyPublication<installation_binding::BoundBodyPublication>,
@@ -284,35 +282,6 @@ pub(crate) fn encode_physical_body(
 ) -> Result<EncodedBody, BodyEmissionError> {
     let BoundPhysicalBody { stage, originals } = prepared;
     observation.enter(NativePipelineStage::SelectedFormEncoding);
-    let mut fixed_activations: Vec<encoded_body::entries::IssuedFixedActivationCall> = Vec::new();
-    let frame = &stage.program().frame;
-    for call in frame
-        .instructions
-        .functions
-        .iter()
-        .flat_map(|function| &function.normalized_foreign_calls)
-    {
-        let binding = &call.call.binding;
-        if binding.fixed_activation().is_some()
-            && !fixed_activations
-                .iter()
-                .any(|issued| issued.binding() == binding)
-        {
-            let failure =
-                |reason| BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(reason)]);
-            let plan = entry_planning::fixed_activation::plan_call(
-                frame,
-                stage.installations().for_entry_planning(),
-                binding,
-            )
-            .map_err(failure)?;
-            fixed_activations.push(
-                native_encoding::fixed_activation::encode_call(&plan).map_err(|_| {
-                    failure("could not encode the checked fixed activation routine")
-                })?,
-            );
-        }
-    }
     let program = observation
         .timings
         .measure(
@@ -331,26 +300,19 @@ pub(crate) fn encode_physical_body(
                     FunctionRelativeOptimizationRealizationError::FrameProtocol(error),
                 )
             }
-            native_encoding::FunctionBodyEncodingError::WindowsInternet(reason) => {
+            native_encoding::FunctionBodyEncodingError::WindowsInternet(reason)
+            | native_encoding::FunctionBodyEncodingError::FixedActivation(reason) => {
                 BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(reason)])
             }
         })?;
-    Ok(EncodedBody {
-        program,
-        originals,
-        fixed_activations,
-    })
+    Ok(EncodedBody { program, originals })
 }
 
 pub(crate) fn layout_encoded_body(
     encoded: EncodedBody,
     observation: &NativePipelineObservation,
 ) -> Result<LaidOutBody, BodyEmissionError> {
-    let EncodedBody {
-        program,
-        originals,
-        fixed_activations,
-    } = encoded;
+    let EncodedBody { program, originals } = encoded;
     observation.enter(NativePipelineStage::ResolvedLayout);
     let originals = originals.map(|earlier| (earlier, program.current().clone()));
     let placement::LayoutResolution {
@@ -412,7 +374,6 @@ pub(crate) fn layout_encoded_body(
             }
         })?;
     Ok(LaidOutBody {
-        fixed_activations,
         originals: retained,
         placed,
     })
@@ -425,8 +386,7 @@ pub(crate) struct BodyObject {
 
 pub(crate) fn construct_body_object(body: LaidOutBody) -> Result<BodyObject, BodyEmissionError> {
     let issued =
-        object_file::publish_function_object_with_activations(body.placed, body.fixed_activations)
-            .map_err(object_publication_error)?;
+        object_file::publish_function_object(body.placed).map_err(object_publication_error)?;
     let projection =
         native_artifact::emit_fragment_object(issued).map_err(BodyEmissionError::Object)?;
     Ok(BodyObject {

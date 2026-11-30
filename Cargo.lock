@@ -1510,7 +1510,6 @@ dependencies = [
  "component-description",
  "declaration-scope",
  "diagnostics",
- "encoded-body",
  "encoding-admission",
  "entry-planning",
  "function-identity",
@@ -1791,7 +1790,6 @@ name = "object-file"
 version = "0.1.0"
 dependencies = [
  "calling-conventions",
- "encoded-body",
  "function-identity",
  "machine-code",
  "native-object",
@@ -2067,6 +2065,7 @@ dependencies = [
 name = "placed-body"
 version = "0.1.0"
 dependencies = [
+ "encoded-body",
  "machine-code",
  "optimization-core",
  "placed-body-issuer",
@@ -2744,6 +2743,7 @@ dependencies = [
 name = "resolved-layout"
 version = "0.1.0"
 dependencies = [
+ "encoded-body",
  "function-identity",
  "machine-code",
  "physical-recipes",

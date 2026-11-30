@@ -148,6 +148,29 @@ pub fn bind_function_body(
 ) -> Result<BoundFunctionBody, &'static str> {
     let (program, facts, resources) = body.into_parts();
     let installations = Arc::new(bind_frame(&program.frame, resources, handlers, root)?);
+    let mut fixed_activations: Vec<
+        bound_framed_machine::entries::BoundFixedActivationCall<crate::PhysicalRecipeOrigin>,
+    > = Vec::new();
+    for call in program
+        .frame
+        .instructions
+        .functions
+        .iter()
+        .flat_map(|function| &function.normalized_foreign_calls)
+    {
+        let binding = &call.call.binding;
+        if binding.fixed_activation().is_some()
+            && !fixed_activations
+                .iter()
+                .any(|planned| &planned.parts().call().binding == binding)
+        {
+            fixed_activations.push(crate::fixed_activation::plan_call(
+                &program.frame,
+                installations.for_entry_planning(),
+                binding,
+            )?);
+        }
+    }
     let publication = facts.map_facts(|facts| {
         Arc::new(BoundBodyContracts {
             facts,
@@ -169,6 +192,7 @@ pub fn bind_function_body(
         installation_binding_issuer::BINDER,
         program,
         installations,
+        fixed_activations,
         requirements,
     ))
 }

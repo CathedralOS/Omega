@@ -160,6 +160,7 @@ impl StagedOptimizedRelocationFreeObjectContainer {
                 != placed.placed_body().has_installed_branch_checks()
             || self.publication.contracts != placed.contracts().body.facts
             || self.publication.text != placed.shared_text_section()
+            || self.publication.fixed_activations != placed.shared_fixed_activations()
         {
             return Err(RelocationFreeObjectContainerError::PublicationMismatch);
         }

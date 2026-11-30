@@ -1535,7 +1535,11 @@ mod tests {
                 linear_pipeline::NATIVE_STAGES[1],
                 false,
             ),
-            (linear_pipeline::NATIVE_STAGES[3], linear_pipeline::NATIVE_STAGES[2], true),
+            (
+                linear_pipeline::NATIVE_STAGES[3],
+                linear_pipeline::NATIVE_STAGES[2],
+                false,
+            ),
             (
                 linear_pipeline::NATIVE_STAGES[4],
                 linear_pipeline::NATIVE_STAGES[1],
