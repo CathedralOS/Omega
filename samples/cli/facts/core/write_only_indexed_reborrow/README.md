@@ -2,7 +2,7 @@
 
 Fact: indexed write-only reborrows update the original selected cells to -43 and 9 while preserving padding 11 and 23.
 
-Parent: **STRUCTURAL-BORROW-IDENTITY** in [TASKS.md](../../../../../TASKS.md).
+Governing spec: [ownership](../../../../../wiki/spec/language/ownership.md).
 This row establishes original caller storage through named write-only descriptor
 chains and indexed call preparation. It does not close the parent's remaining
 generic fixed-array views, reference-recast qualification, or hosted matrix.

@@ -2,7 +2,7 @@
 
 A nested scalar array construction [a, b] flattens fixed-array rows into row-major element reads of their storage, preserving each row's element values across all nine places.
 
-Owning Task: `STRUCTURAL-BORROW-IDENTITY` / `GENERIC-FIXED-ARRAY-VIEWS` ([TASKS.md](../../../../../TASKS.md))
+Governing spec: [ownership](../../../../../wiki/spec/language/ownership.md).
 Reserved Claim Ticket: `bbdfef14137f4cb4bf31bccde1f6de91`
 
 ## Requirements and Evidence

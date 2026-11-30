@@ -1,6 +1,6 @@
 # Selected scalar initialization
 
-Owning requirement: **TERMINAL-SLICE-VIEW-VOCABULARY**, specifically construction of nonempty restricted scalar arrays and primitive locals when zero does not satisfy their declared predicate. This row establishes a closed non-interval initializer predicate through the existing source-to-Terminal-to-native path.
+Governing requirement: slice-view vocabulary, specifically construction of nonempty restricted scalar arrays and primitive locals when zero does not satisfy their declared predicate. This row establishes a closed non-interval initializer predicate through the existing source-to-Terminal-to-native path.
 
 An explicitly initialized `[i32 in Selected; 2]` retains the nonzero disjunctive domain **1 or 38**, and indexing its second element observes **38**.
 
@@ -53,7 +53,7 @@ Every twin rejects with:
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `TERMINAL-SLICE-VIEW-VOCABULARY` (`TASKS.md`).
+- **Governing spec:** [ownership](../../../../../wiki/spec/language/ownership.md).
 - **Requirement established:** Construction of nonempty restricted scalar arrays and primitive locals when zero does not satisfy their declared predicate; establishing a closed non-interval disjunctive initializer domain (`Selected: value == 1 || value == 38`) through the full source-to-Terminal-to-native execution path with differential agreement between native and Terminal Psi execution across all hosted targets.
 - **Authority:** [Domains](wiki/spec/language/domains.md) and [Default domains and zero initialization](wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization).
 
@@ -70,7 +70,7 @@ Full 8-layer specification and lowering evidence:
 
 ## What remains open
 
-Remaining parent acceptance under `TERMINAL-SLICE-VIEW-VOCABULARY`: non-interval refined scalar parameter/state-arrival contracts, narrowed record-element view default-domain restoration, cyclic Unit-graph view forwarding, and the parent's remaining consuming scalar/record view combinations. This bounded row does not close the parent capability or the full multi-host release matrix.
+Remaining parent acceptance under slice-view vocabulary: non-interval refined scalar parameter/state-arrival contracts, narrowed record-element view default-domain restoration, cyclic Unit-graph view forwarding, and the parent's remaining consuming scalar/record view combinations. This bounded row does not close the parent capability or the full multi-host release matrix.
 
 ## Run records
 

@@ -52,7 +52,7 @@ omega --check samples/cli/facts/slice_view_element_read_bound/<place>/invalid/ma
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `TERMINAL-SLICE-VIEW-VOCABULARY` ([`TASKS.md`](../../../../../TASKS.md)).
+- **Governing spec:** [ownership](../../../../../wiki/spec/language/ownership.md).
 - **Requirement established:** End-to-end nine-place slice view (`@[u64]`) extent guarding, safe indexed element reading, exact subtraction underflow prevention, and native realization agreement.
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

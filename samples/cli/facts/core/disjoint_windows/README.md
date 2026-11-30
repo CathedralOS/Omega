@@ -41,7 +41,7 @@ projects all verify that disjointness with exit 0.
 
 ## Requirements and Evidence
 
-Owning task: **BORROW-PROOF-CONVERGENCE** (`TASKS.md`) under
+Governing spec: [ownership](../../../../../wiki/spec/language/ownership.md) under
 [borrowed range access and endpoints](../../../../../wiki/spec/language/expressions.md#borrowed-range-access),
 [collection bounds](../../../../../wiki/spec/language/numeric_values.md#collection-bounds),
 [borrow authority](../../../../../wiki/spec/language/ownership.md#borrows-and-aliases), and

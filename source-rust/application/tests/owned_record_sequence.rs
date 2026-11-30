@@ -97,18 +97,8 @@ fn an_insufficient_live_length_guard_still_refuses_the_second_element() {
 }
 
 #[test]
-fn lending_an_owned_sequence_with_borrowed_elements_preserves_nested_views_on_psi() {
-    let project = fixture("run", "owned_sequence_borrowed_element_views");
-    let scratch = TemporaryDirectory::create("owned-sequence-views", false).unwrap();
-    std::fs::copy(project.join("main.omg"), scratch.path().join("main.omg")).unwrap();
-    let output = project::omega(scratch.path(), &["run", "main.omg"]);
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    assert!(output.status.success(), "{report}");
-    assert!(report.contains("Psi exit 0"), "{report}");
+fn lending_an_owned_sequence_with_borrowed_elements_preserves_nested_views() {
+    assert_both("owned_sequence_borrowed_element_views");
 }
 
 #[test]

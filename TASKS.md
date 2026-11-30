@@ -198,8 +198,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## P3 - Terminal Psi, proofs, and observation
 
-- **STRUCTURAL-BORROW-IDENTITY.** (covers **WRITE-ONLY-BORROW**, **PLACED-ACCESS-NATIVE-OPS**, **GENERIC-FIXED-ARRAY-VIEWS**, **BORROW-PROOF-CONVERGENCE**, **TERMINAL-SLICE-VIEW-VOCABULARY**) Lower owned-sequence `@[T]` views (`establishment.rs`) and copies of references out of element views (`references/copies.rs`) in `psi-to-native` so `owned_sequence_borrowed_element_views` agrees natively with Psi.
-
 <a id="normalized-abi-lowering"></a>
 
 - **NORMALIZED-ABI-LOWERING.** (covers **OPAQUE-BY-VALUE-BOUNDARY-ABI**, **FOREIGN-RETAINED-ARGUMENT-BACKING**) Complete [calling plans](wiki/spec/build/calling_plans.md) and [outbound custody](wiki/spec/build/foreign_storage.md#outbound-custody).

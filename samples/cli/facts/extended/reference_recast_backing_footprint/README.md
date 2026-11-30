@@ -54,7 +54,7 @@ Owning task: **REFERENCE-LOCAL-BINDING-ROUTES** in [TASKS.md](../../../../../TAS
 This row targets the admitted recast producer's original backing, exact
 formation and full referent footprint through reads, calls and state forwarding.
 It also exercises the original-storage obligation of
-**STRUCTURAL-BORROW-IDENTITY**; it does not close every producer or host there.
+structural borrow identity; it does not close every producer or host there.
 
 1. **Establishment:** the fixed four-byte backing, literal start 1 and two-byte,
    alignment-1 record justify the complete region. Shared representation

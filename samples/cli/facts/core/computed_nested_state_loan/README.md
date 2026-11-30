@@ -2,7 +2,7 @@
 
 A computed nested leaf loan captures each selector once before the later argument and preserves caller storage through a state transfer.
 
-Parent: **PLACED-ACCESS-NATIVE-OPS**. This row establishes exact-once evaluation of a computed nested borrowed argument on a nested-machine edge when selector contracts fix its coordinates. Broader indexed access and foreign-host acceptance remain open.
+Governing spec: [ownership](../../../../../wiki/spec/language/ownership.md). This row establishes exact-once evaluation of a computed nested borrowed argument on a nested-machine edge when selector contracts fix its coordinates. Broader indexed access and foreign-host acceptance remain open.
 
 The root loans `rows[choose_row(cursor)].data[choose_column(cursor)]` into `apply`, followed by `replacement(cursor)`. The selectors promise 2 and 1 and increment a counter. `apply` stores 42 through the loan. Exit 0 requires the selected caller cell to be 42, its neighbor zero, its tag 7, and the counter 3. All nine places retain the same selector contracts, extents (3 rows, 2 columns), and operation; they additionally require effect trace 123 and preserve an initialized adjacent cell. The match variant executes both Boolean arms.
 

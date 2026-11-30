@@ -6,6 +6,7 @@ pub struct ProjectedCollection<'types> {
     pub elements: Vec<RuntimeElement>,
     pub pointer_slots: Vec<PointerSlot>,
     pub byte_size: u32,
+    pub owned_sequence: Option<calling_conventions::terminal_layout::OwnedSequenceLayout>,
 }
 
 pub fn projected_collection<'types>(
@@ -27,16 +28,41 @@ pub fn projected_collection<'types>(
         declarations,
         |root| {
             let shape = &find_structural_type(declarations, root)?.shape;
+            let owned_sequence =
+                if matches!(shape, StructuralTypeShape::ElementView { access: None, .. })
+                    && formal.is_some_and(|formal| {
+                        formal.access == terminal_psi::StructuralAccess::Owned
+                    })
+                {
+                    Some(declarations.owned_sequence(root).ok()?)
+                } else {
+                    None
+                };
             let storage = declarations
                 .formal_storage_shape(root, formal?.access)
                 .ok()?;
-            Some((std::borrow::Cow::Borrowed(shape), storage.byte_size))
+            Some((
+                std::borrow::Cow::Borrowed(shape),
+                storage.byte_size,
+                owned_sequence,
+            ))
         },
         |root, path| {
             reference_geometry(root, path, declarations, |root, path| {
                 let (storage, offset, elements) =
                     project_storage(root, path.iter().map(Projection::from), declarations)?;
                 let shape = collection_shape(&storage, declarations)?;
+                let owned_sequence = if matches!(
+                    &*shape,
+                    StructuralTypeShape::ElementView { access: None, .. }
+                ) {
+                    let StructuralFieldType::Structural(identity) = &*storage else {
+                        return None;
+                    };
+                    Some(declarations.owned_sequence(*identity).ok()?)
+                } else {
+                    None
+                };
                 let size = match path.last() {
                     Some(StructuralPathSegment::Field(_)) => {
                         let field = terminal_semantics::runtime_structural_field(
@@ -51,22 +77,24 @@ pub fn projected_collection<'types>(
                     }
                     _ => field_shape(&storage, declarations, root)?.byte_size,
                 };
-                Some(((shape, size), offset, elements))
+                Some(((shape, size, owned_sequence), offset, elements))
             })
         },
     )?;
-    let (shape, byte_size) = geometry.selected;
+    let (shape, byte_size, owned_sequence) = geometry.selected;
     geometry.readable.then_some(ProjectedCollection {
         shape,
         offset: geometry.byte_offset,
         elements: geometry.elements,
         pointer_slots: geometry.pointer_slots,
         byte_size,
+        owned_sequence,
     })
 }
 
 pub struct CollectionViewGeometry {
     pub offset: u32,
+    pub live_length_header: u32,
     pub elements: Vec<RuntimeElement>,
     pub pointer_slots: Vec<PointerSlot>,
     pub extent: terminal_semantics::CollectionExtent,
@@ -200,13 +228,30 @@ pub fn collection_view_region_geometry(
     let mut representation_source_stride = None;
     let mut length_scale = 1;
     let (backing, representation) = match geometry {
-        terminal_semantics::ElementViewRegionGeometry::WholeCollection(backing) => (backing, None),
+        terminal_semantics::ElementViewRegionGeometry::WholeCollection(backing) => {
+            if let Some(owned) = collection.owned_sequence {
+                (
+                    terminal_semantics::CollectionBacking {
+                        extent: terminal_semantics::CollectionExtent::LiveLength {
+                            capacity: owned.capacity,
+                        },
+                        storage: terminal_semantics::CollectionStorage::Inline,
+                    },
+                    None,
+                )
+            } else {
+                (backing, None)
+            }
+        }
         terminal_semantics::ElementViewRegionGeometry::WholeRepresentation {
             backing,
             source: source_layout,
             target: target_layout,
         } => {
-            if byte_window.is_some() || argument.access != StructuralAccess::SharedBorrow {
+            if collection.owned_sequence.is_some()
+                || byte_window.is_some()
+                || argument.access != StructuralAccess::SharedBorrow
+            {
                 return None;
             }
             length_scale = whole_representation_length_scale(
@@ -269,6 +314,15 @@ pub fn collection_view_region_geometry(
         shape(element, declarations)?.byte_size,
         shape(element, declarations)?.alignment,
     )?;
+    if collection
+        .owned_sequence
+        .is_some_and(|owned| owned.stride != element_stride)
+    {
+        return None;
+    }
+    let live_length_header = collection
+        .owned_sequence
+        .map_or(8, |owned| owned.elements_offset);
     if let Some(layout) = &representation
         && (layout.size != u64::from(element_stride)
             || layout.alignment != u64::from(shape(element, declarations)?.alignment)
@@ -292,7 +346,7 @@ pub fn collection_view_region_geometry(
         }
         (Some(_), _) => return None,
         (None, terminal_semantics::CollectionExtent::LiveLength { capacity }) => (
-            8,
+            live_length_header,
             capacity,
             terminal_semantics::CollectionExtent::LiveLength { capacity },
         ),
@@ -336,6 +390,7 @@ pub fn collection_view_region_geometry(
     }
     Some(CollectionViewGeometry {
         offset,
+        live_length_header,
         elements,
         pointer_slots: collection.pointer_slots,
         extent,

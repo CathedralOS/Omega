@@ -81,7 +81,7 @@ for the root and its twin at `ff5d57b7c845`.
 ## Requirements and evidence
 
 - **Owning contract:** [structural access](../../../../../wiki/spec/terminal-psi/structural_access.md)
-- **Parent outcome:** PLACED-ACCESS-NATIVE-OPS. This witness discharges
+- **Governing spec:** [ownership](../../../../../wiki/spec/language/ownership.md). This witness discharges
   source-to-native indexed access through borrowed caller storage for this
   double-index read-modify-write. It does not close the rest of that item.
 
@@ -126,7 +126,7 @@ for the root and its twin at `ff5d57b7c845`.
 
 This revision has matching-host runtime evidence for `linux_x86_64` only.
 The earlier macOS measurements above are historical; this cloud run did not
-execute `windows_x86_64`, `macos_arm64`, or `linux_arm64` images. The rest of PLACED-ACCESS-NATIVE-OPS — placed
+execute `windows_x86_64`, `macos_arm64`, or `linux_arm64` images. The rest of placed-access native ops — placed
 MMIO access and the wider address-composition frontier — is not established
 here.
 

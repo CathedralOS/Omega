@@ -111,7 +111,7 @@ the record above is the measurement that supersedes them.
 
 - **Parent outcome:** `MATCH-SELECTIVE-LOWERING` (`TASKS.md`), whose remaining
   borrowed-join acceptance names exactly this witness: "Still missing:
-  write-only joins (**WRITE-ONLY-BORROW**), case/reference/descriptor-bearing
+  write-only joins (write-only borrows), case/reference/descriptor-bearing
   referents, runtime-sized element-view selections, ranges, computed roots, and
   join-place reads/projections." The exact requirement this row establishes:
   a borrowed match join records its selected place, and a later projection
