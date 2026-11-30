@@ -995,6 +995,7 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
         | ExpressionKind::NativeBorrow { operand, .. }
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Establish { operand, .. }
+        | ExpressionKind::RequireValueIndices { operand, .. }
         | ExpressionKind::CollectionView { base: operand, .. }
         | ExpressionKind::CollectionFixedArray { base: operand, .. }
         | ExpressionKind::StorageLocation { place: operand, .. }

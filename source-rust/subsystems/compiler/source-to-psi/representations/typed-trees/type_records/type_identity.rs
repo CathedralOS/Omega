@@ -10657,6 +10657,14 @@ impl TypedTrees {
         expected == identity(actual, &[]) && !invalid.get()
     }
 
+    pub fn independent_value_index(
+        &self,
+        owner: SymbolHandle,
+        parameter: &data::TypeParameter,
+    ) -> bool {
+        storage_identity::independent_value_index(self, owner, parameter)
+    }
+
     pub fn scoped_type_identity(
         &self,
         request: TypeIdentityRequest<'_>,
@@ -10666,6 +10674,25 @@ impl TypedTrees {
             request,
             SubstitutionSemantics::Transitive,
             scope_starts,
+        )
+    }
+
+    pub fn scoped_storage_type_identity(
+        &self,
+        request: TypeIdentityRequest<'_>,
+        scope_starts: &[usize],
+    ) -> NormalizedTypeIdentity {
+        normalize_type_identity(
+            self,
+            request.type_reference,
+            &TypeIdentityContext {
+                storage_value_indices: true,
+                binders: request.binders,
+                substitutions: request.substitutions,
+                substitution_scope_starts: scope_starts,
+                qualification: request.qualification,
+                ..TypeIdentityContext::default()
+            },
         )
     }
 

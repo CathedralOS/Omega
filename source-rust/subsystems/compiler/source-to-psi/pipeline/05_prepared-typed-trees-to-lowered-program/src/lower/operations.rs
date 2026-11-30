@@ -696,6 +696,9 @@ impl Lowering<'_> {
                 )
                 .map(|value| Reached::Value(Value::Scalar(value)))
             }
+            ExpressionKind::RequireValueIndices { .. } => {
+                Err(self.internal("a value-index check has a scalar type"))
+            }
             ExpressionKind::Establish {
                 operand,
                 clauses,

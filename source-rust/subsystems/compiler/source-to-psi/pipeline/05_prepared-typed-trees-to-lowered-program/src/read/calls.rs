@@ -5156,6 +5156,7 @@ impl Touches<'_> {
             | ExpressionKind::Cast(operand)
             | ExpressionKind::Requalify(operand)
             | ExpressionKind::Establish { operand, .. }
+            | ExpressionKind::RequireValueIndices { operand, .. }
             | ExpressionKind::CollectionView { base: operand, .. }
             | ExpressionKind::CollectionFixedArray { base: operand, .. }
             | ExpressionKind::StorageLocation { place: operand, .. }

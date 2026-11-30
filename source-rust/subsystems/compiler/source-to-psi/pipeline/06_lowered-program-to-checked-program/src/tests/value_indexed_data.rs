@@ -117,3 +117,177 @@ fn a_computed_static_argument_evaluates_for_a_generic_call_and_index() {
         "domain or precondition unproved"
     );
 }
+
+#[test]
+fn runtime_value_arguments_enforce_bounds_at_construction_writes_calls_and_returns() {
+    let header = "data Index<Limit: u32> [copy] requires value < Limit {\n\
+                      value: u32;\n\
+                  }\n";
+    // Positive: runtime limit establishes value < Limit and exposes it on reads.
+    assert_eq!(
+        verdict(&format!(
+            "{header}\
+             machine probe(limit: u32) -> u32 requires limit >= 9 && limit <= 10 ensures result < limit {{\n\
+                 let indexed: Index<limit> = Index {{ value: 8u32 }};\n\
+                 indexed.value\n\
+             }}\n\
+             machine main() {{ _ = probe(9u32); _ = probe(10u32); }}\n"
+        )),
+        "accepted"
+    );
+    // Negative twin: value 10 violates value < Limit when limit <= 10.
+    assert_eq!(
+        verdict(&format!(
+            "{header}\
+             machine probe(limit: u32) -> u32 requires limit >= 9 && limit <= 10 {{\n\
+                 let indexed: Index<limit> = Index {{ value: 10u32 }};\n\
+                 indexed.value\n\
+             }}\n\
+             machine main() {{ _ = probe(9u32); }}\n"
+        )),
+        "data domain unproved"
+    );
+    // Negative twin: public unconstrained limit cannot prove value < Limit.
+    assert_eq!(
+        verdict(&format!(
+            "{header}\
+             public machine probe(limit: u32) -> u32 {{\n\
+                 let indexed: Index<limit> = Index {{ value: 8u32 }};\n\
+                 indexed.value\n\
+             }}\n\
+             machine main() {{ _ = probe(9u32); }}\n"
+        )),
+        "data domain unproved"
+    );
+    // Field writes on mutable Index<limit>: in-range accepted, out-of-range rejected.
+    assert_eq!(
+        verdict(&format!(
+            "{header}\
+             machine write_ok(limit: u32) -> u32 requires limit >= 9 && limit <= 10 {{\n\
+                 let mutable indexed: Index<limit> = Index {{ value: 8u32 }};\n\
+                 indexed.value = 7u32;\n\
+                 indexed.value\n\
+             }}\n\
+             machine main() {{ _ = write_ok(9u32); }}\n"
+        )),
+        "accepted"
+    );
+    assert_eq!(
+        verdict(&format!(
+            "{header}\
+             machine write_bad(limit: u32) -> u32 requires limit >= 9 && limit <= 10 {{\n\
+                 let mutable indexed: Index<limit> = Index {{ value: 8u32 }};\n\
+                 indexed.value = 10u32;\n\
+                 indexed.value\n\
+             }}\n\
+             machine main() {{ _ = write_bad(9u32); }}\n"
+        )),
+        "data domain unproved"
+    );
+    // Calls and returns with runtime-indexed records.
+    let call_and_return = |extra_req: &str| {
+        format!(
+            "{header}\
+             machine make_index(limit: u32) -> Index<limit> requires limit >= 9 {{\n\
+                 Index {{ value: 8u32 }}\n\
+             }}\n\
+             machine read_index(limit: u32, idx: Index<limit>) -> u32 ensures result < limit {{\n\
+                 idx.value\n\
+             }}\n\
+             machine check(a: u32, b: u32) -> u32 requires a >= 9 && b >= 9{extra_req} {{\n\
+                 let idx: Index<a> = make_index(a);\n\
+                 read_index(b, idx)\n\
+             }}\n\
+             machine main() {{ _ = check(9u32, 9u32); }}\n"
+        )
+    };
+    assert_eq!(verdict(&call_and_return(" && a == b")), "accepted");
+    // Without proving a == b, passing Index<a> where Index<b> is expected must be rejected.
+    let mismatch_call = judge_build(&build(&call_and_return("")));
+    assert!(
+        matches!(mismatch_call, Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()),
+        "passing Index<a> to Index<b> without a == b must reject, got: {mismatch_call:?}"
+    );
+    // Local rebinding Index<a> -> Index<b>: accepted when a == b is proved, rejected otherwise.
+    let rebind = |extra_req: &str| {
+        format!(
+            "{header}\
+             machine check(a: u32, b: u32) -> u32 requires a >= 9 && b >= 9{extra_req} {{\n\
+                 let x: Index<a> = Index {{ value: 8u32 }};\n\
+                 let y: Index<b> = x;\n\
+                 y.value\n\
+             }}\n\
+             machine main() {{ _ = check(9u32, 9u32); }}\n"
+        )
+    };
+    assert_eq!(verdict(&rebind(" && a == b")), "accepted");
+    let mismatch_rebind = judge_build(&build(&rebind("")));
+    assert!(
+        matches!(mismatch_rebind, Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()),
+        "rebinding Index<a> to Index<b> without a == b must reject, got: {mismatch_rebind:?}"
+    );
+    // Whole-record reassignment of mutable Index<a> with Index<b>: accepted iff a == b.
+    let reassign = |extra_req: &str| {
+        format!(
+            "{header}\
+             machine check(a: u32, b: u32) -> u32 requires a >= 9 && b >= 9{extra_req} {{\n\
+                 let mutable x: Index<a> = Index {{ value: 8u32 }};\n\
+                 let y: Index<b> = Index {{ value: 7u32 }};\n\
+                 x = y;\n\
+                 x.value\n\
+             }}\n\
+             machine main() {{ _ = check(9u32, 9u32); }}\n"
+        )
+    };
+    assert_eq!(verdict(&reassign(" && a == b")), "accepted");
+    let mismatch_reassign = judge_build(&build(&reassign("")));
+    assert!(
+        matches!(mismatch_reassign, Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()),
+        "reassigning mutable Index<a> with Index<b> without a == b must reject, got: {mismatch_reassign:?}"
+    );
+    // Later mutation of `limit` must NOT retag an already constructed Index<limit>.
+    let mutated_limit = format!(
+        "{header}\
+         machine main() -> u32 {{\n\
+             let mutable limit: u32 = 10u32;\n\
+             let mutable idx: Index<limit> = Index {{ value: 8u32 }};\n\
+             limit = 20u32;\n\
+             idx.value = 15u32;\n\
+             idx.value\n\
+         }}\n"
+    );
+    assert_eq!(verdict(&mutated_limit), "data domain unproved");
+    // Static Index<5> interoperates with runtime read_index(5, idx) and rejects read_index(6, idx).
+    let static_to_runtime = |arg: u32| {
+        format!(
+            "{header}\
+             machine read_index(limit: u32, idx: Index<limit>) -> u32 ensures result < limit {{\n\
+                 idx.value\n\
+             }}\n\
+             machine main() -> u32 {{\n\
+                 let idx: Index<5> = Index {{ value: 3u32 }};\n\
+                 read_index({arg}u32, idx)\n\
+             }}\n"
+        )
+    };
+    assert_eq!(verdict(&static_to_runtime(5)), "accepted");
+    let wrong_static_call = judge_build(&build(&static_to_runtime(6)));
+    assert!(
+        matches!(wrong_static_call, Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()),
+        "passing Index<5> to read_index(6, idx) must reject, got: {wrong_static_call:?}"
+    );
+    // A `const` binder still rejects a runtime argument.
+    let const_binder_runtime = "data Fixed<const Limit: u32> [copy] requires value < Limit {\n\
+                                    value: u32;\n\
+                                }\n\
+                                machine probe(limit: u32) -> u32 requires limit >= 9 && limit <= 10 {\n\
+                                    let indexed: Fixed<limit> = Fixed { value: 8u32 };\n\
+                                    indexed.value\n\
+                                }\n\
+                                machine main() { _ = probe(9u32); }\n";
+    let const_refusal = judge_build(&build(const_binder_runtime));
+    assert!(
+        !matches!(const_refusal, Ok(RouteVerdict::Accepted(_))),
+        "const binder must reject runtime argument, got: {const_refusal:?}"
+    );
+}

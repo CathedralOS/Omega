@@ -1923,6 +1923,7 @@ fn same_under_captures(
                 | ExpressionKind::Cast(_)
                 | ExpressionKind::Requalify(_)
                 | ExpressionKind::Establish { .. }
+                | ExpressionKind::RequireValueIndices { .. }
                 | ExpressionKind::ShortCircuit { .. }
                 | ExpressionKind::Call { .. }
                 // Each evaluation forms its own loan and temporary home.

@@ -208,6 +208,52 @@ fn check_record_operations(
     Ok(())
 }
 
+/// A runtime-capable `Value` binder (`data Index<Limit: u32>`) whose value
+/// does not enter any field type or array extent shares one physical record
+/// storage (`Index<()>`), carrying the bound value in an erased scalar field.
+/// `const` binders remain static specialization keys.
+pub(super) fn is_erased_value_index(
+    typed: &crate::source_state::TypedTrees,
+    template: &DataDefinition,
+    parameter: &crate::source_state::data::TypeParameter,
+) -> bool {
+    use crate::source_state::data::{DataMember, TypeParameterKind};
+    use crate::source_state::types::PrimitiveType;
+    let TypeParameterKind::Value { type_reference } = parameter.kind else {
+        return false;
+    };
+    typed
+        .data_members(template)
+        .iter()
+        .all(|member| matches!(member, DataMember::Field(_)))
+        && typed.independent_value_index(template.symbol, parameter)
+        && matches!(
+            typed.primitive_type_reference(type_reference),
+            Some(PrimitiveType::Integer(_) | PrimitiveType::Bool)
+        )
+}
+
+fn is_runtime_value_argument(
+    typed: &crate::source_state::TypedTrees,
+    scope: &std::sync::Arc<crate::source_state::SourceTypeScope>,
+    argument: TypeReferenceHandle,
+) -> bool {
+    let Ok(supplied) = scope.supplied_type_reference(typed, argument) else {
+        return false;
+    };
+    match typed
+        .type_reference_table
+        .type_reference(supplied.reference)
+    {
+        TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => matches!(
+            typed.symbols.get(*symbol).kind,
+            symbols::SymbolKind::Parameter | symbols::SymbolKind::Local
+        ),
+        TypeReferenceNode::ConstExpression(_) => true,
+        _ => false,
+    }
+}
+
 pub(super) fn source_application(
     typed: &crate::source_state::TypedTrees,
     data: &DataDefinition,
@@ -407,6 +453,7 @@ fn checked_source_application(
                     },
                 )?;
             }
+            let mut runtime_value_argument = false;
             match &parameter.kind {
                 TypeParameterKind::Type => {}
                 // A static machine argument selects one declared machine with
@@ -493,6 +540,7 @@ fn checked_source_application(
                         substitutions.push((parameter.symbol, *argument));
                         continue;
                     }
+                    let erased_index = is_erased_value_index(typed, template, parameter);
                     let carrier = match typed.type_reference_table.type_reference(type_reference) {
                         TypeReferenceNode::Named { symbol, .. } => {
                             match typed.symbols.builtin_type_atom(*symbol) {
@@ -510,10 +558,16 @@ fn checked_source_application(
                                     unavailable("record const argument has no integer carrier")
                                 })?;
                         if !scope.integer_argument_matches(typed, *argument, expected) {
-                            return Err(unavailable(
-                                "record const argument does not inhabit its declared carrier",
-                            ));
+                            if erased_index && is_runtime_value_argument(typed, &scope, *argument) {
+                                runtime_value_argument = true;
+                            } else {
+                                return Err(unavailable(
+                                    "record const argument does not inhabit its declared carrier",
+                                ));
+                            }
                         }
+                    } else if erased_index && is_runtime_value_argument(typed, &scope, *argument) {
+                        runtime_value_argument = true;
                     } else {
                         if !crate::source_state::canonical_const_carrier_is_supported(
                             typed,
@@ -567,7 +621,8 @@ fn checked_source_application(
                     ));
                 }
             }
-            if !crate::source_state::domain::index_argument_is_closed(typed, *argument)
+            if !runtime_value_argument
+                && !crate::source_state::domain::index_argument_is_closed(typed, *argument)
                 && !scope.admits_argument(typed, *argument)
             {
                 let mut refusal = unavailable("record application with an unresolved argument");
@@ -579,7 +634,8 @@ fn checked_source_application(
                 ));
                 return Err(refusal);
             }
-            if scope.region_free_type_identity(typed, *argument).is_none()
+            if !runtime_value_argument
+                && scope.region_free_type_identity(typed, *argument).is_none()
                 && !(borrowed_storage && retained_regions(typed, &scope, *argument).is_some())
             {
                 return Err(unavailable(
@@ -746,7 +802,7 @@ pub(super) fn same_application(
     right: &SourceTypeApplication,
 ) -> bool {
     ((left.reference == right.reference && std::sync::Arc::ptr_eq(&left.scope, &right.scope))
-        || left.type_identity(typed) == right.type_identity(typed))
+        || left.storage_type_identity(typed) == right.storage_type_identity(typed))
         && same_substitutions(typed, left, right)
 }
 
@@ -786,6 +842,14 @@ fn same_substitutions(
                                 && std::sync::Arc::ptr_eq(&left.scope, &right.scope))
                                 || left.scope.type_identity(typed, *left_argument)
                                     == right.scope.type_identity(typed, *right_argument)
+                        }
+                        // Independent runtime-capable value indices share one
+                        // storage record; their exact bound values travel as
+                        // erased fields and checked obligations.
+                        TypeParameterKind::Value { .. }
+                            if is_erased_value_index(typed, template, parameter) =>
+                        {
+                            true
                         }
                         // Both source applications already checked this binder's
                         // carrier. Compare its value as an index, so evaluating a

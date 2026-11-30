@@ -206,6 +206,36 @@ impl Program<'_> {
                 if !value.diverges() && !self.agrees(value.result, Some(value_type)) {
                     return Err(assigned(self, &value, value_type));
                 }
+                let value = if !value.diverges()
+                    && let ValueType::Record(record, _, _) = value_type
+                {
+                    let indices = self.record_value_indices(id, record)?;
+                    if indices.is_empty() {
+                        value
+                    } else {
+                        let result = value.result;
+                        let value_source = value.source;
+                        crate::Expression {
+                            call_context: None,
+                            kind: ExpressionKind::RequireValueIndices {
+                                operand: Box::new(value),
+                                indices: indices
+                                    .into_iter()
+                                    .map(|(_, field, _)| {
+                                        (
+                                            field,
+                                            crate::body::ValueIndexExpectation::SameAsSlot(slot),
+                                        )
+                                    })
+                                    .collect(),
+                            },
+                            result,
+                            source: value_source,
+                        }
+                    }
+                } else {
+                    value
+                };
                 self.authorized(id, value_type, Access::Replace)?;
                 // A record local, a homed scalar and a borrowed formal all
                 // name storage that loans may still observe. Replace there
@@ -609,6 +639,32 @@ impl Program<'_> {
         // A bottom initializer produces no value, but the declared local
         // keeps its annotation for source checking after the call. Keep
         // existing inferred regions when the ordinary carriers already agree.
+        let value = if declared.is_some() && !value.diverges() {
+            let literal_from_same =
+                match self.typed.expression_table.expression(local.initial_value) {
+                    ExpressionNode::StructLiteral(literal) => {
+                        let chosen = if literal.application_type.is_valid() {
+                            literal.application_type
+                        } else {
+                            self.typed
+                                .expression_table
+                                .constructed_value_type_reference(local.initial_value)
+                        };
+                        chosen.is_valid()
+                            && (chosen == local.type_reference
+                                || self.typed.normalized_type_identity(chosen)
+                                    == self.typed.normalized_type_identity(local.type_reference))
+                    }
+                    _ => false,
+                };
+            if literal_from_same {
+                value
+            } else {
+                self.require_value_indices(id, slots, value, local.type_reference)?
+            }
+        } else {
+            value
+        };
         let value_type = declared
             .filter(|declared| declared.erased() != value_type.erased())
             .unwrap_or(value_type);
