@@ -1,6 +1,6 @@
+pub(crate) use super::scalar_graph;
 pub(crate) use crate::input::BoundExecutionPlan;
 pub(crate) use crate::instruction_selection::selection::model::SelectedInstructionError;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_scalar_graph as scalar_graph;
 pub(crate) use selected_instructions::{SelectedInstructionPlan, SelectedSelectionConstraints};
 
 pub(crate) use crate::instruction_selection::selection::constraints::require_key_rows;

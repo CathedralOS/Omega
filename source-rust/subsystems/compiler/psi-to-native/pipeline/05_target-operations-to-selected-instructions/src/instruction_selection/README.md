@@ -195,9 +195,9 @@ offsets; they need no primitive leaves and do not imply element construction
 works. Replay derives the full layout and argument/result ABI again.
 
 Primitive arrays share that aggregate storage and call/return path, without a
-sum tag. [Array input](selection/inputs.rs) rebuilds the declared
+sum tag. [Array input](selection/inputs/mod.rs) rebuilds the declared
 dimensions and leaf carrier, and constructor selection writes each row-major
-leaf at its exact width. [Aggregate results](selection/inputs.rs) joins
+leaf at its exact width. [Aggregate results](selection/inputs/mod.rs) joins
 array and sum homes to their retained calling plans. Replay checks every
 store, result fragment and the single constructor work charge.
 
@@ -476,7 +476,7 @@ stack-slot spacing and alignment. Signed narrow stack loads are sign-extended
 after the raw load; unsigned and Boolean loads already zero-extend. Register
 parameters and ordinary scalar call results likewise normalize the whole GPR
 from their fixed-width type before comparisons or forwarding.
-[`selection/call_abi.rs`](selection/call_abi.rs) picks the width and
+[`selection/call_abi/mod.rs`](selection/call_abi/mod.rs) picks the width and
 signedness, and entry and call replay require that exact operation. This
 cleans up bits the ABI leaves unspecified; it changes neither the source type
 nor the value and charges no extra Psi work. Already-admitted exact casts normalize their destination carrier without changing proof or

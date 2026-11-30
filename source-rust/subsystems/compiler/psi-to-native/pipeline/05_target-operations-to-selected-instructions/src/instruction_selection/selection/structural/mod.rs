@@ -29,27 +29,49 @@ pub(crate) use semantic_vocabulary::{
 };
 pub(crate) use terminal_psi::StructuralAccess;
 
+pub(crate) mod access_lifecycles;
+pub(crate) mod aggregates;
 pub(crate) mod block_views;
 pub(crate) mod entry;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_access_lifecycles as access_lifecycles;
+pub(crate) mod interrupts;
+pub(crate) mod references;
+pub(crate) mod scalars;
+pub(crate) mod storage;
+pub(crate) mod views_and_bytes;
+
+pub(crate) use aggregates::{
+    case_membership, indirect_results, leaf_copy, record, scalar_array, scalar_case,
+    structural_array, zero_fill, zeroed,
+};
 pub(crate) use block_views::block_entry;
+pub(crate) use case_membership::observe;
+pub(crate) use descriptor_tables::emit as descriptor_tables;
 pub(crate) use entry::entry;
-pub(crate) mod atomic_outcome;
-pub(crate) mod run_partition;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_concatenation;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_copy;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_field_read;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_field_store;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_view_field_store;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_views;
-pub(crate) mod descriptor_operands;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_interrupts::interrupt_installation;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_interrupts::interrupt_installation_calls;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_interrupts::interrupt_installation_guards;
-pub(crate) mod leaf_copy;
-pub(crate) mod literals;
-pub(crate) mod local_storage;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_interrupts::static_interrupts;
+pub(crate) use interrupts::{
+    interrupt_installation, interrupt_installation_calls, interrupt_installation_guards,
+    static_interrupts,
+};
+pub(crate) use local_storage::{
+    byte_field_argument, descriptor as stage_descriptor, fixed_array_argument,
+};
+pub(crate) use primitive_locals::{global_descriptor_table, read};
+pub(crate) use references::{descriptor_operands, descriptor_tables, reference, runtime_address};
+pub(crate) use scalars::{
+    atomic_outcome, encoded_scalar, fragmented_scalar, ieee_float_classify, packed_integer,
+    scalar_store,
+};
+pub(crate) use storage::{
+    activation_storage, local_storage, native_code_layout, primitive_locals, run_partition,
+    structural_local,
+};
+pub(crate) use views_and_bytes::{
+    byte_concatenation, byte_copy, byte_field_read, byte_field_store, byte_view_field_store,
+    byte_views, element_establishment, element_view_write, element_views, literals, subslice,
+};
+
+pub(crate) use byte_field_read::read_byte as byte_field_read;
+pub(crate) use byte_views::{byte_equal, byte_observation, byte_predicate};
+pub(crate) use element_views::element_observation;
 
 pub(crate) fn establish_atomic_outcome(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -61,40 +83,6 @@ pub(crate) fn establish_atomic_outcome(
 ) -> Result<(), SelectedInstructionError> {
     atomic_outcome::establish(source, row, builder, observed, expected, scalar)
 }
-pub(crate) mod activation_storage;
-pub(crate) mod native_code_layout;
-pub(crate) use local_storage::{byte_field_argument, fixed_array_argument};
-pub(crate) mod case_membership;
-pub(crate) mod descriptor_tables;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::element_establishment;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::element_view_write;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::element_views;
-pub(crate) mod primitive_locals;
-pub(crate) use case_membership::observe;
-pub(crate) use descriptor_tables::emit as descriptor_tables;
-pub(crate) mod indirect_results;
-pub(crate) mod record;
-pub(crate) mod reference;
-pub(crate) use local_storage::descriptor as stage_descriptor;
-pub(crate) mod ieee_float_classify;
-pub(crate) mod packed_integer;
-pub(crate) mod scalar_array;
-pub(crate) mod scalar_case;
-
-pub(crate) mod structural_array;
-pub(crate) mod structural_local;
-pub(crate) mod zero_fill;
-pub(crate) mod zeroed;
-pub(crate) use primitive_locals::{global_descriptor_table, read};
-pub(crate) mod encoded_scalar;
-pub(crate) mod fragmented_scalar;
-pub(crate) mod runtime_address;
-pub(crate) mod scalar_store;
-pub(crate) mod subslice;
-
-pub(crate) use byte_field_read::read_byte as byte_field_read;
-pub(crate) use byte_views::{byte_equal, byte_observation, byte_predicate};
-pub(crate) use element_views::element_observation;
 
 #[derive(Default)]
 pub(crate) struct Transport {
@@ -308,7 +296,7 @@ pub(crate) fn operation(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     builder: &mut Builder<'_>,
 ) -> Result<bool, SelectedInstructionError> {
-    use crate::instruction_selection::selection_scalar_graph::{normalized_foreign, unit_call};
+    use crate::instruction_selection::selection::scalar_graph::{normalized_foreign, unit_call};
     use LegalizedScalarInstructionKind as Kind;
     match &row.kind {
         Kind::InstallStaticInterrupt { .. } => {
@@ -453,7 +441,7 @@ pub(crate) fn obligation_provenance(
 }
 /// Store the scalar's exact byte extent, including unrounded three- through seven-byte words.
 #[allow(clippy::too_many_arguments)]
-fn store_scalar_to_place(
+pub(in crate::instruction_selection::selection::structural) fn store_scalar_to_place(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
     place: PlaceId,
