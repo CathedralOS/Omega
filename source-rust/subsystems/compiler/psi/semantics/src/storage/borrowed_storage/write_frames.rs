@@ -249,91 +249,165 @@ fn derive_write_frames(
         }
     }
 
-    let mut frontier: Vec<usize> = (0..scc_count)
+    let initial_ready: Vec<usize> = (0..scc_count)
         .filter(|&scc_id| remaining_callees[scc_id] == 0)
         .collect();
-    let mut waves: Vec<Vec<usize>> = Vec::new();
-    while !frontier.is_empty() {
-        let mut next = Vec::new();
-        for &scc_id in &frontier {
-            for &caller_scc in &scc_callers[scc_id] {
-                remaining_callees[caller_scc] -= 1;
-                if remaining_callees[caller_scc] == 0 {
-                    next.push(caller_scc);
-                }
-            }
-        }
-        waves.push(frontier);
-        frontier = next;
-    }
+    let remaining: Vec<std::sync::atomic::AtomicUsize> = remaining_callees
+        .into_iter()
+        .map(std::sync::atomic::AtomicUsize::new)
+        .collect();
 
     let type_index = crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(
         &module.types.structural_types,
     );
-    let mut completed = vec![None; module.machines.len() + 1];
-    for wave in waves {
-        use rayon::prelude::*;
-        let eval_scc = |analysis: &mut DescriptorAnalysis<'_>, scc_id: usize| {
-            let members = &sccs[scc_id];
+    let slice_rows = DescriptorAnalysis::index_rows(&graph);
+    let completed: Vec<std::sync::OnceLock<Option<std::sync::Arc<_>>>> =
+        (0..=module.machines.len())
+            .map(|_| std::sync::OnceLock::new())
+            .collect();
+    let scc_results: Vec<
+        std::sync::OnceLock<
+            Result<Vec<(MachineId, Option<terminal_psi::PublishedWriteFrame>)>, WriteFrameError>,
+        >,
+    > = (0..scc_count).map(|_| std::sync::OnceLock::new()).collect();
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_scc_chain<'scope>(
+        scope: &rayon::Scope<'scope>,
+        start_scc: usize,
+        module: &'scope terminal_psi::TerminalModule,
+        include: &'scope (dyn Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
+        type_index: &'scope crate::descriptor_lifetimes::locations::StructuralTypeIndex<'scope>,
+        graph: &'scope [DescriptorMachine],
+        slice_rows: &'scope crate::descriptors::replay::engine::SliceRowsById<'scope>,
+        completed: &'scope [std::sync::OnceLock<
+            Option<std::sync::Arc<crate::descriptors::replay::engine::Summary>>,
+        >],
+        sccs: &'scope [Vec<usize>],
+        scc_callers: &'scope [Vec<usize>],
+        remaining: &'scope [std::sync::atomic::AtomicUsize],
+        scc_results: &'scope [std::sync::OnceLock<
+            Result<Vec<(MachineId, Option<terminal_psi::PublishedWriteFrame>)>, WriteFrameError>,
+        >],
+    ) {
+        let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots_precomputed(
+            &module.types.structural_types,
+            type_index,
+            graph,
+            slice_rows,
+            completed,
+        );
+        let mut current = start_scc;
+        loop {
+            let members = &sccs[current];
             let mut out = Vec::with_capacity(members.len());
+            let mut err = None;
             for &slot in members {
                 let body = &graph[slot];
-                let machine = frame_owner(module, body.id)?;
+                let machine = match frame_owner(module, body.id) {
+                    Ok(machine) => machine,
+                    Err(error) => {
+                        err = Some(error);
+                        break;
+                    }
+                };
                 let want_frame = include(machine);
                 let frame = if want_frame {
-                    Some(
-                        machine_write_frame(machine, analysis)
-                            .map_err(|detail| WriteFrameError::at(machine.id, detail))?,
-                    )
+                    match machine_write_frame(machine, &mut analysis) {
+                        Ok(frame) => Some(frame),
+                        Err(detail) => {
+                            err = Some(WriteFrameError::at(machine.id, detail));
+                            break;
+                        }
+                    }
                 } else {
-                    analysis
-                        .prepare_write_frame_only(machine.id)
-                        .map_err(|detail| WriteFrameError::at(machine.id, detail))?;
+                    if let Err(detail) = analysis.prepare_write_frame_only(machine.id) {
+                        err = Some(WriteFrameError::at(machine.id, detail));
+                        break;
+                    }
                     None
                 };
-                let summary = analysis.summary_for(machine.id);
+                if let Some(summary) = analysis.summary_for(machine.id)
+                    && let Some(slot) = completed.get(machine.id.get() as usize)
+                {
+                    let _ = slot.set(summary);
+                }
                 analysis.release_storage_snapshots();
-                out.push((machine.id, frame, summary));
+                out.push((machine.id, frame));
             }
-            Ok::<_, WriteFrameError>(out)
-        };
-        let results: Vec<_> = if wave.len() >= 2 {
-            wave.into_par_iter()
-                .with_max_len(1)
-                .map_init(
-                    || {
-                        DescriptorAnalysis::with_borrowed_storage_slots_precomputed(
-                            &module.types.structural_types,
-                            &type_index,
-                            &graph,
-                            &completed,
-                        )
-                    },
-                    |analysis, scc_id| eval_scc(analysis, scc_id),
-                )
-                .collect()
-        } else {
-            let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots_precomputed(
-                &module.types.structural_types,
-                &type_index,
-                &graph,
-                &completed,
-            );
-            wave.into_iter()
-                .map(|scc_id| eval_scc(&mut analysis, scc_id))
-                .collect()
-        };
-        for scc_results in results {
-            for (id, frame, summary) in scc_results? {
+            let _ = scc_results[current].set(match err {
+                Some(error) => Err(error),
+                None => Ok(out),
+            });
+            let mut next_inline = None;
+            for &caller_scc in &scc_callers[current] {
+                if remaining[caller_scc].fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
+                    if next_inline.is_none() {
+                        next_inline = Some(caller_scc);
+                    } else {
+                        scope.spawn(move |s| {
+                            run_scc_chain(
+                                s,
+                                caller_scc,
+                                module,
+                                include,
+                                type_index,
+                                graph,
+                                slice_rows,
+                                completed,
+                                sccs,
+                                scc_callers,
+                                remaining,
+                                scc_results,
+                            );
+                        });
+                    }
+                }
+            }
+            match next_inline {
+                Some(next) => current = next,
+                None => break,
+            }
+        }
+    }
+
+    let type_index_ref = &type_index;
+    let graph_ref: &[DescriptorMachine] = &graph;
+    let slice_rows_ref = &slice_rows;
+    let completed_ref: &[_] = &completed;
+    let sccs_ref: &[_] = &sccs;
+    let scc_callers_ref: &[_] = &scc_callers;
+    let remaining_ref: &[_] = &remaining;
+    let scc_results_ref: &[_] = &scc_results;
+
+    rayon::scope(|scope| {
+        for scc_id in initial_ready {
+            scope.spawn(move |s| {
+                run_scc_chain(
+                    s,
+                    scc_id,
+                    module,
+                    include,
+                    type_index_ref,
+                    graph_ref,
+                    slice_rows_ref,
+                    completed_ref,
+                    sccs_ref,
+                    scc_callers_ref,
+                    remaining_ref,
+                    scc_results_ref,
+                );
+            });
+        }
+    });
+
+    for cell in scc_results {
+        if let Some(scc_result) = cell.into_inner() {
+            for (id, frame) in scc_result? {
                 if let Some(frame) = frame {
                     *frames.get_mut(id).ok_or_else(|| {
                         WriteFrameError::at(id, "write-frame owner disappeared")
                     })? = frame;
-                }
-                if let Some(summary) = summary
-                    && let Some(slot) = completed.get_mut(id.get() as usize)
-                {
-                    *slot = Some(summary);
                 }
             }
         }

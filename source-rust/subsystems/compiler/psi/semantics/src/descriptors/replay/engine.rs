@@ -122,14 +122,14 @@ impl<'a> std::ops::Deref for ReplayTypeIndex<'a> {
 /// `Replay::machine` binary-searches instead of scanning every row. Rows a
 /// bundle shares already resolve through its sorted machine lookup and get
 /// no copy here.
-struct SliceRowsById<'a> {
+pub(crate) struct SliceRowsById<'a> {
     /// Sorted by identity. A repeated identity keeps every row, so a lookup
     /// sees the repeat and refuses it as the linear scan did.
     rows: Box<[(MachineId, &'a DescriptorMachine)]>,
 }
 
 impl<'a> SliceRowsById<'a> {
-    fn new(rows: &'a [DescriptorMachine]) -> Self {
+    pub(crate) fn new(rows: &'a [DescriptorMachine]) -> Self {
         let mut rows: Box<[_]> = rows.iter().map(|row| (row.id, row)).collect();
         rows.sort_unstable_by_key(|(identity, _)| *identity);
         Self { rows }
@@ -145,6 +145,20 @@ impl<'a> SliceRowsById<'a> {
                 Some(*row)
             }
             _ => None,
+        }
+    }
+}
+
+enum ReplaySliceRows<'a> {
+    Owned(SliceRowsById<'a>),
+    Borrowed(&'a SliceRowsById<'a>),
+}
+
+impl<'a> ReplaySliceRows<'a> {
+    fn unique(&self, identity: MachineId) -> Option<&'a DescriptorMachine> {
+        match self {
+            Self::Owned(rows) => rows.unique(identity),
+            Self::Borrowed(rows) => rows.unique(identity),
         }
     }
 }
@@ -169,15 +183,15 @@ pub(crate) struct Replay<'a> {
     call_inputs: Option<CallInputs<'a>>,
     pub(crate) machines: crate::module_analyses::DescriptorRowView<'a>,
     /// Present when `machines` is a caller's slice.
-    slice_rows: Option<SliceRowsById<'a>>,
+    slice_rows: Option<ReplaySliceRows<'a>>,
     /// Summaries are shared, not copied: a summary hit, an adoption from
     /// `ModuleSummaries` and a publication each clone only the `Arc`. Adding
     /// a storage frame later copies the summary first if anything else
     /// still holds it (`Arc::make_mut`).
     pub(crate) summaries: BTreeMap<MachineId, Option<Arc<Summary>>>,
     /// Completed summaries (with write frames attached) from earlier
-    /// bottom-up waves in `derive_write_frames`, indexed by `MachineId::get()`.
-    pub(crate) precomputed: Option<&'a [Option<Option<Arc<Summary>>>]>,
+    /// bottom-up DAG nodes in `derive_write_frames`, indexed by `MachineId::get()`.
+    pub(crate) precomputed: Option<&'a [std::sync::OnceLock<Option<Arc<Summary>>>]>,
     pub(crate) snapshots: BTreeMap<MachineId, PreparedStateCache>,
     /// Completed summaries this module's other analyses may already hold.
     pub(crate) shared: Option<&'a super::module_summaries::ModuleSummaries<'a>>,
@@ -308,6 +322,28 @@ impl<'a> Replay<'a> {
         )
     }
 
+    pub(crate) fn with_type_index_and_rows(
+        types: &'a [StructuralTypeDeclaration],
+        type_index: &'a descriptor_lifetimes::locations::StructuralTypeIndex<'a>,
+        machines: crate::module_analyses::DescriptorRowView<'a>,
+        slice_rows: &'a SliceRowsById<'a>,
+        slot_kind: DescriptorSlotKind,
+    ) -> Self {
+        Self {
+            types,
+            type_index: ReplayTypeIndex::Borrowed(type_index),
+            slot_kind,
+            call_inputs: None,
+            slice_rows: Some(ReplaySliceRows::Borrowed(slice_rows)),
+            machines,
+            summaries: BTreeMap::new(),
+            precomputed: None,
+            snapshots: BTreeMap::new(),
+            shared: None,
+            requested: Vec::new(),
+        }
+    }
+
     fn over(
         types: &'a [StructuralTypeDeclaration],
         type_index: ReplayTypeIndex<'a>,
@@ -319,7 +355,9 @@ impl<'a> Replay<'a> {
             type_index,
             slot_kind,
             call_inputs: None,
-            slice_rows: machines.as_slice().map(SliceRowsById::new),
+            slice_rows: machines
+                .as_slice()
+                .map(|rows| ReplaySliceRows::Owned(SliceRowsById::new(rows))),
             machines,
             summaries: BTreeMap::new(),
             precomputed: None,
