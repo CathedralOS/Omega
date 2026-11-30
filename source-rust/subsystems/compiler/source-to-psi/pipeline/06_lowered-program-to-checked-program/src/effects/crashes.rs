@@ -372,9 +372,55 @@ pub(crate) fn infer(
         return Ok(());
     }
     let callers = IncomingCalls::index(scope.source());
-    for id in order {
-        let incoming = terminal_check_tables::row(&callers, id, id, Construct::Machine)?;
-        narrow_machine(scope, id, incoming, unreached, inhabitation, activity)?;
+    let mut next = 0;
+    while next < order.len() {
+        let (reusable, invalidated) = scope.take_reusable_analyses();
+        let mut pending_reusable = Some((reusable, invalidated));
+        let analyses = std::sync::OnceLock::new();
+        let mut published = None;
+        let mut failed = None;
+        while next < order.len() {
+            let id = order[next];
+            next += 1;
+            let incoming = match terminal_check_tables::row(&callers, id, id, Construct::Machine) {
+                Ok(incoming) => incoming,
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            };
+            match narrow_machine(
+                scope,
+                &analyses,
+                &mut pending_reusable,
+                id,
+                incoming,
+                unreached,
+                inhabitation,
+                activity,
+            ) {
+                Ok(Some(routes)) => {
+                    published = Some((id, routes, incoming));
+                    break;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
+        }
+        if let Some(Ok(analyses)) = analyses.into_inner() {
+            scope.put_reusable_analyses(analyses.into_reusable());
+        } else if let Some((reusable, invalidated)) = pending_reusable {
+            scope.restore_reusable_analyses(reusable, invalidated);
+        }
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        if let Some((id, routes, incoming)) = published {
+            scope.publish_crash_routes(id, routes, incoming, activity)?;
+        }
     }
     Ok(())
 }
@@ -574,14 +620,20 @@ fn site_call_continuations(
     }
 }
 
-fn narrow_machine(
-    scope: &mut crate::ReplayScope<'_>,
+#[allow(clippy::too_many_arguments)]
+fn narrow_machine<'module>(
+    scope: &'module crate::ReplayScope<'_>,
+    analyses: &std::sync::OnceLock<crate::InferenceAnalyses<'module>>,
+    pending_reusable: &mut Option<(
+        Option<terminal_semantics::ReusableModuleAnalyses>,
+        Vec<usize>,
+    )>,
     id: MachineId,
     incoming: &IncomingCalls,
     unreached: &mut crate::Unreached,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     activity: &mut crate::ProofSearchActivity,
-) -> Checked<()> {
+) -> Checked<Option<Vec<CrashRouteBucket>>> {
     use terminal_check_tables::obligations::ObligationKind;
     use terminal_psi::CrashPredicateTerm;
 
@@ -592,10 +644,10 @@ fn narrow_machine(
         || lowered.contract.crash_routes.is_empty()
         || lowered.blocks.is_empty()
     {
-        return Ok(());
+        return Ok(None);
     }
     let Ok(entry_context) = lowered.entry_proposition_context() else {
-        return Ok(());
+        return Ok(None);
     };
 
     let original =
@@ -603,7 +655,15 @@ fn narrow_machine(
     let mut scratch = original.clone();
     let (_, narrowed) = crate::with_prepared_machine(
         scope.formed(),
-        None,
+        Some(analyses.get_or_init(|| {
+            let (reusable, invalidated) = pending_reusable.take().unwrap_or((None, Vec::new()));
+            crate::ReplayScope::build_analyses(
+                module,
+                &elaboration.nominal_calls,
+                reusable,
+                &invalidated,
+            )
+        })),
         id,
         &mut scratch,
         inhabitation,
@@ -753,10 +813,7 @@ fn narrow_machine(
             Ok(Some(candidate_routes))
         },
     )?;
-    match narrowed {
-        Some(routes) => scope.publish_crash_routes(id, routes, incoming, activity),
-        None => Ok(()),
-    }
+    Ok(narrowed)
 }
 
 pub(crate) fn publish(
