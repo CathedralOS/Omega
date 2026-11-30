@@ -7,8 +7,8 @@ use native_behavior_exclusions::CanonicalBehaviorExclusionSet;
 use psi_authorization::AuthorizedTerminalArtifact;
 use semantic_vocabulary::BoundaryMachineId;
 use terminal_interpreter::{
-    TerminalInstance, TerminalInstantiation, TerminalProgram, TerminalRuntimeSupplies,
-    TerminalRuntimeSupplyRequest,
+    TerminalInstance, TerminalInstantiation, TerminalProgram, TerminalProviderBacking,
+    TerminalRuntimeSupplies, TerminalRuntimeSupplyRequest,
 };
 use terminal_psi::{TargetMachineCallable, TerminalIdentityIndex};
 
@@ -16,14 +16,163 @@ use terminal_psi::{TargetMachineCallable, TerminalIdentityIndex};
 /// obligations. Loading a new one does not change an existing installation.
 pub struct OwnedPsiProvider {
     receiver: terminal_psi::TerminalPsiIdentity,
+    schema_declaration: TerminalIdentityIndex,
+    schema_application: TerminalIdentityIndex,
     program: TerminalProgram<'static>,
     members: Vec<InstalledMember>,
     exclusions: CanonicalBehaviorExclusionSet,
+    staged_backings: Vec<TerminalProviderBacking>,
+}
+
+/// Receipt returned when an [`OwnedPsiProvider`] is retired after its last
+/// loan and outstanding invocation session end.
+#[derive(Debug)]
+pub struct OwnedPsiProviderRetirement {
+    receiver: terminal_psi::TerminalPsiIdentity,
+    provider: terminal_psi::TerminalPsiIdentity,
+    retired_backings: Vec<Vec<u8>>,
+}
+
+impl OwnedPsiProviderRetirement {
+    pub const fn receiver(&self) -> terminal_psi::TerminalPsiIdentity {
+        self.receiver
+    }
+
+    pub const fn provider(&self) -> terminal_psi::TerminalPsiIdentity {
+        self.provider
+    }
+
+    pub fn retired_backings(&self) -> &[Vec<u8>] {
+        &self.retired_backings
+    }
+
+    pub fn into_retired_backings(self) -> Vec<Vec<u8>> {
+        self.retired_backings
+    }
 }
 
 struct InstalledMember {
     receiving: BoundaryMachineId,
     supplies: TerminalRuntimeSupplies,
+}
+
+/// Borrowed operation record projected from an installed [`OwnedPsiProvider`]
+/// via [`OwnedPsiProvider::get`].
+///
+/// Each projected [`PsiProviderMember`] retains the `'owner` loan on the
+/// installed provider even after the record itself is dropped or returned
+/// through a helper, preventing replacement or retirement while any projected
+/// member or started invocation remains live:
+///
+/// ```compile_fail,E0506
+/// use psi_authorization::AuthorizedTerminalArtifact;
+/// use semantic_vocabulary::BoundaryMachineId;
+/// use terminal_runtime::embedding::OwnedPsiProvider;
+///
+/// fn swap_after_record_drop(
+///     p: &mut OwnedPsiProvider,
+///     next: OwnedPsiProvider,
+///     app: &AuthorizedTerminalArtifact,
+///     id: BoundaryMachineId,
+/// ) {
+///     let ops = p.get(app).unwrap();
+///     let write = ops.member(id).unwrap();
+///     drop(ops);
+///     *p = next;
+///     let _ = write.start(Default::default());
+/// }
+/// ```
+///
+/// Retiring the provider while a projected member from `get` is still live is
+/// also rejected:
+///
+/// ```compile_fail,E0505
+/// use psi_authorization::AuthorizedTerminalArtifact;
+/// use semantic_vocabulary::BoundaryMachineId;
+/// use terminal_runtime::embedding::OwnedPsiProvider;
+///
+/// fn retire_while_member_live(
+///     p: OwnedPsiProvider,
+///     app: &AuthorizedTerminalArtifact,
+///     id: BoundaryMachineId,
+/// ) {
+///     let ops = p.get(app).unwrap();
+///     let write = ops.member(id).unwrap();
+///     let _ = p.retire();
+///     let _ = write.start(Default::default());
+/// }
+/// ```
+///
+/// An outstanding invocation session started from a projected member borrows
+/// the installation and blocks replacement until it finishes:
+///
+/// ```compile_fail,E0506
+/// use psi_authorization::AuthorizedTerminalArtifact;
+/// use semantic_vocabulary::BoundaryMachineId;
+/// use terminal_runtime::embedding::OwnedPsiProvider;
+///
+/// fn swap_with_outstanding_session(
+///     p: &mut OwnedPsiProvider,
+///     next: OwnedPsiProvider,
+///     app: &AuthorizedTerminalArtifact,
+///     id: BoundaryMachineId,
+/// ) {
+///     let ops = p.get(app).unwrap();
+///     let mut session = ops.member(id).unwrap().start(Default::default()).unwrap();
+///     *p = next;
+///     let _ = session.invoke(&mut terminal_work::WorkMeter::with_budget(10));
+/// }
+/// ```
+pub struct PsiProviderRecord<'owner> {
+    owner: &'owner OwnedPsiProvider,
+}
+
+impl<'owner> PsiProviderRecord<'owner> {
+    pub const fn schema_declaration(&self) -> TerminalIdentityIndex {
+        self.owner.schema_declaration
+    }
+
+    pub const fn schema_application(&self) -> TerminalIdentityIndex {
+        self.owner.schema_application
+    }
+
+    pub fn provider_identity(&self) -> terminal_psi::TerminalPsiIdentity {
+        self.owner.provider_identity()
+    }
+
+    pub fn len(&self) -> usize {
+        self.owner.members.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.owner.members.is_empty()
+    }
+
+    pub fn member(&self, requirement: BoundaryMachineId) -> Option<PsiProviderMember<'owner>> {
+        let i = self
+            .owner
+            .members
+            .binary_search_by_key(&requirement, |m| m.receiving)
+            .ok()?;
+        Some(PsiProviderMember {
+            owner: self.owner,
+            member: &self.owner.members[i],
+        })
+    }
+
+    pub fn members(
+        &self,
+    ) -> impl Iterator<Item = (BoundaryMachineId, PsiProviderMember<'owner>)> + '_ {
+        self.owner.members.iter().map(|member| {
+            (
+                member.receiving,
+                PsiProviderMember {
+                    owner: self.owner,
+                    member,
+                },
+            )
+        })
+    }
 }
 
 /// The member and any invocation started from it borrow the installed image.
@@ -203,10 +352,44 @@ impl OwnedPsiProvider {
         members.sort_unstable_by_key(|m| m.receiving);
         Ok(Self {
             receiver: receiver.artifact().view().identity(),
+            schema_declaration: declaration,
+            schema_application: application,
             program,
             members,
             exclusions: exclusions.clone(),
+            staged_backings: Vec::new(),
         })
+    }
+
+    /// Stage host-owned provider backings alongside a candidate load. On
+    /// failure, returns the refusal and every staged backing intact so the
+    /// caller can retire or reuse them explicitly.
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_staged(
+        receiver: &AuthorizedTerminalArtifact,
+        declaration: TerminalIdentityIndex,
+        application: TerminalIdentityIndex,
+        image: AuthorizedTerminalArtifact,
+        description: &[u8],
+        environment: TerminalRuntimeSupplyRequest<'_>,
+        exclusions: &CanonicalBehaviorExclusionSet,
+        staged_backings: Vec<TerminalProviderBacking>,
+    ) -> Result<Self, (String, Vec<TerminalProviderBacking>)> {
+        match Self::load_with_exclusions(
+            receiver,
+            declaration,
+            application,
+            image,
+            description,
+            environment,
+            exclusions,
+        ) {
+            Ok(mut installed) => {
+                installed.staged_backings = staged_backings;
+                Ok(installed)
+            }
+            Err(reason) => Err((reason, staged_backings)),
+        }
     }
 
     /// Load a replacement candidate under this accepted installation's
@@ -223,6 +406,9 @@ impl OwnedPsiProvider {
         if receiver.artifact().view().identity() != self.receiver {
             return Err("replacement receiver differs from the accepted installation".into());
         }
+        if declaration != self.schema_declaration || application != self.schema_application {
+            return Err("replacement requirement differs from the accepted provider record".into());
+        }
         Self::load_with_exclusions(
             receiver,
             declaration,
@@ -234,8 +420,91 @@ impl OwnedPsiProvider {
         )
     }
 
+    /// Stage a replacement candidate with host-owned provider backings under
+    /// this accepted installation's exclusion envelope. Refusal leaves `self`
+    /// intact and returns every staged backing for explicit retirement.
+    #[allow(clippy::too_many_arguments)]
+    pub fn replace_staged(
+        &self,
+        receiver: &AuthorizedTerminalArtifact,
+        declaration: TerminalIdentityIndex,
+        application: TerminalIdentityIndex,
+        image: AuthorizedTerminalArtifact,
+        description: &[u8],
+        environment: TerminalRuntimeSupplyRequest<'_>,
+        staged_backings: Vec<TerminalProviderBacking>,
+    ) -> Result<Self, (String, Vec<TerminalProviderBacking>)> {
+        if receiver.artifact().view().identity() != self.receiver {
+            return Err((
+                "replacement receiver differs from the accepted installation".into(),
+                staged_backings,
+            ));
+        }
+        if declaration != self.schema_declaration || application != self.schema_application {
+            return Err((
+                "replacement requirement differs from the accepted provider record".into(),
+                staged_backings,
+            ));
+        }
+        Self::load_staged(
+            receiver,
+            declaration,
+            application,
+            image,
+            description,
+            environment,
+            &self.exclusions,
+            staged_backings,
+        )
+    }
+
     pub const fn exclusions(&self) -> &CanonicalBehaviorExclusionSet {
         &self.exclusions
+    }
+
+    pub fn provider_identity(&self) -> terminal_psi::TerminalPsiIdentity {
+        self.program.terminal_psi()
+    }
+
+    pub const fn receiver_identity(&self) -> terminal_psi::TerminalPsiIdentity {
+        self.receiver
+    }
+
+    pub fn staged_backings(&self) -> &[TerminalProviderBacking] {
+        &self.staged_backings
+    }
+
+    /// Project the borrowed operation record (`@R`) bound at construction.
+    /// Rejects a receiver artifact other than the one this installation was
+    /// admitted against.
+    pub fn get(
+        &self,
+        receiver: &AuthorizedTerminalArtifact,
+    ) -> Result<PsiProviderRecord<'_>, String> {
+        if receiver.artifact().view().identity() != self.receiver {
+            return Err("receiver artifact differs from the admitted provider installation".into());
+        }
+        Ok(PsiProviderRecord { owner: self })
+    }
+
+    /// Retire this installed provider once every borrowed record, projected
+    /// member, and outstanding invocation session has ended, retiring any
+    /// staged provider backings under their once-only retirement contract.
+    pub fn retire(self) -> Result<OwnedPsiProviderRetirement, String> {
+        let provider = self.program.terminal_psi();
+        let receiver = self.receiver;
+        let mut retired_backings = Vec::with_capacity(self.staged_backings.len());
+        for backing in self.staged_backings {
+            let bytes = backing
+                .retire()
+                .map_err(|error| format!("retire staged provider backing: {error:?}"))?;
+            retired_backings.push(bytes);
+        }
+        Ok(OwnedPsiProviderRetirement {
+            receiver,
+            provider,
+            retired_backings,
+        })
     }
 
     fn install_entry(
@@ -280,17 +549,7 @@ impl OwnedPsiProvider {
         receiver: &AuthorizedTerminalArtifact,
         requirement: BoundaryMachineId,
     ) -> Option<PsiProviderMember<'_>> {
-        if receiver.artifact().view().identity() != self.receiver {
-            return None;
-        }
-        let i = self
-            .members
-            .binary_search_by_key(&requirement, |m| m.receiving)
-            .ok()?;
-        Some(PsiProviderMember {
-            owner: self,
-            member: &self.members[i],
-        })
+        self.get(receiver).ok()?.member(requirement)
     }
 }
 
