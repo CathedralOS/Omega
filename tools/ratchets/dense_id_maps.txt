@@ -70,13 +70,13 @@
 2 source-rust/subsystems/compiler/psi/semantics/src/structural/static_path.rs
 3 source-rust/subsystems/compiler/psi/semantics/src/substitution.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/synchronous_calls.rs
-4 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/declared_types.rs
+4 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/declared_types/static_operands.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/const_evaluation/arguments.rs
 8 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/const_evaluation/templates.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/discovery.rs
 6 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/eligibility.rs
 5 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/synthesis.rs
-2 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/uses.rs
+2 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/uses/expressions.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/trait_defaults.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/lowering/lowerer.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/names/declarations/top_level.rs

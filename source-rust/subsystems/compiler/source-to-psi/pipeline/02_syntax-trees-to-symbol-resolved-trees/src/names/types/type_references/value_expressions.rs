@@ -1,0 +1,1008 @@
+/*
+    Type-bound value expressions use their declaration's ordinary value namespace.
+    Type/domain names retain declaration lookup; index expressions must resolve
+    lexical subjects before a later phase can establish that their value is static.
+*/
+
+use crate::source_resolved::{
+    expression::ExpressionTable,
+    signature::StateParameter,
+    types::{FixedArrayLength, TypeConstraint, TypeReference},
+};
+use crate::source_symbols::SymbolTable;
+use arena::{Arena, Handle};
+use symbols::{SymbolHandle, SymbolKind};
+
+use crate::resolution::names::expressions::lexical_value_head;
+use crate::resolution::names::scopes::MachineScope;
+use crate::source_resolved::data::DataMember;
+use crate::source_resolved::name::DiagnosticName;
+
+/*
+    Constant and field types contain the same value expressions as parameter types.
+    Resolve them after declaration and type identities exist, before typing can
+    copy an unresolved call into a constant position. Data owns its generic and
+    field names but has no machine activation: no state parameters or locals are
+    in scope. Field references remain symbolic, not same-spelled global constants.
+*/
+pub(in crate::resolution::names) fn assign_declaration_type_value_expression_symbols(
+    program: &mut crate::source_resolved::SymbolResolvedTrees,
+    symbols: &SymbolTable,
+) {
+    let attached_machines = crate::resolution::names::scopes::attached_machines(program);
+    let binder_roles = crate::resolution::names::scopes::BinderRoles::of(program, symbols);
+    let declarations = &mut program.tables.declarations;
+    let applications = program
+        .roots
+        .data_definitions
+        .iter()
+        .filter_map(|declaration| {
+            declaration.cleanup_selection.as_ref().map(|selection| {
+                (
+                    declaration.symbol,
+                    declaration.type_parameters,
+                    selection.clone(),
+                )
+            })
+        })
+        .chain(
+            program
+                .roots
+                .domain_definitions
+                .iter()
+                .flat_map(|declaration| {
+                    declaration
+                        .cleanup_selection
+                        .iter()
+                        .chain(declaration.access_policy.iter())
+                        .map(move |selection| {
+                            (
+                                declaration.symbol,
+                                declaration.type_parameters,
+                                selection.clone(),
+                            )
+                        })
+                }),
+        )
+        .collect::<Vec<_>>();
+    for (owner, parameters, selection) in applications {
+        let scope = MachineScope {
+            symbol: owner,
+            lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
+            attached_machines: &attached_machines,
+            binder_roles: &binder_roles,
+            resolution_indexes: &program.resolution_indexes,
+            type_parameters: declarations.data_type_parameters.span_or_empty(parameters),
+            attached_data_symbol: SymbolHandle::invalid(),
+            inherited_data_members: None,
+            owned_data: &[],
+            prior_statements: &[],
+            contract_result_data: symbols::SymbolHandle::invalid(),
+            data_definitions: &program.roots.data_definitions,
+            type_aliases: &program.roots.type_aliases,
+            conformances: &program.roots.conformances,
+            traits: &program.roots.traits,
+            operand_owners: &program.tables.types.operand_lifetime_owners,
+            data_members: &declarations.data_members,
+            data_type_parameters: &declarations.data_type_parameters,
+            data_payload_fields: &declarations.data_payload_fields,
+            type_constraints: &program.tables.types.constraints,
+        };
+        crate::resolution::names::expressions::assign_static_arguments_type_symbols(
+            symbols,
+            &scope,
+            &[],
+            SymbolHandle::invalid(),
+            &mut program.tables.bodies.expressions,
+            &mut declarations.child_type_references,
+            std::slice::from_ref(&selection),
+        );
+    }
+    let mut resolve_trait_arguments = |owner, parameters, target, arguments| {
+        let scope = MachineScope {
+            symbol: owner,
+            lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
+            attached_machines: &attached_machines,
+            binder_roles: &binder_roles,
+            resolution_indexes: &program.resolution_indexes,
+            type_parameters: declarations.data_type_parameters.span_or_empty(parameters),
+            attached_data_symbol: SymbolHandle::invalid(),
+            inherited_data_members: None,
+            owned_data: &[],
+            prior_statements: &[],
+            contract_result_data: symbols::SymbolHandle::invalid(),
+            data_definitions: &program.roots.data_definitions,
+            type_aliases: &program.roots.type_aliases,
+            conformances: &program.roots.conformances,
+            traits: &program.roots.traits,
+            operand_owners: &program.tables.types.operand_lifetime_owners,
+            data_members: &declarations.data_members,
+            data_type_parameters: &declarations.data_type_parameters,
+            data_payload_fields: &declarations.data_payload_fields,
+            type_constraints: &program.tables.types.constraints,
+        };
+        assign_type_argument_value_expression_symbols(
+            symbols,
+            &scope,
+            target,
+            &mut program.tables.bodies.expressions,
+            &mut declarations.child_type_references,
+            arguments,
+        );
+    };
+    for conformance in program.roots.conformances.iter() {
+        resolve_trait_arguments(
+            conformance.symbol,
+            conformance.type_parameters,
+            conformance.trait_symbol,
+            conformance.arguments,
+        );
+    }
+    for declaration in program.roots.traits.iter() {
+        let parents = declarations
+            .trait_requirements
+            .span_or_empty(declaration.requires);
+        for parent in parents.iter().chain(declaration.refines.iter()) {
+            resolve_trait_arguments(
+                declaration.symbol,
+                declaration.type_parameters,
+                parent.symbol,
+                parent.arguments,
+            );
+        }
+    }
+    program
+        .roots
+        .const_declarations
+        .for_each_mut(|declaration| {
+            let scope = MachineScope {
+                symbol: declaration.symbol,
+                lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
+                attached_machines: &attached_machines,
+                binder_roles: &binder_roles,
+                resolution_indexes: &program.resolution_indexes,
+                type_parameters: &[],
+                attached_data_symbol: SymbolHandle::invalid(),
+                inherited_data_members: None,
+                owned_data: &[],
+                prior_statements: &[],
+                contract_result_data: symbols::SymbolHandle::invalid(),
+                data_definitions: &program.roots.data_definitions,
+                type_aliases: &program.roots.type_aliases,
+                conformances: &program.roots.conformances,
+                traits: &program.roots.traits,
+                operand_owners: &program.tables.types.operand_lifetime_owners,
+                data_members: &declarations.data_members,
+                data_type_parameters: &declarations.data_type_parameters,
+                data_payload_fields: &declarations.data_payload_fields,
+                type_constraints: &program.tables.types.constraints,
+            };
+            if let Some(declared_type) = &mut declaration.declared_type {
+                assign_type_value_expression_symbols(
+                    symbols,
+                    &scope,
+                    &[],
+                    SymbolHandle::invalid(),
+                    &mut program.tables.bodies.expressions,
+                    &mut declarations.child_type_references,
+                    declared_type,
+                );
+            }
+        });
+    let mut resolve_declaration_type = |owner, formals, reference: &mut TypeReference| {
+        let parameters = declarations.data_type_parameters.span_or_empty(formals);
+        let scope = MachineScope {
+            symbol: owner,
+            lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
+            attached_machines: &attached_machines,
+            binder_roles: &binder_roles,
+            resolution_indexes: &program.resolution_indexes,
+            type_parameters: parameters,
+            attached_data_symbol: SymbolHandle::invalid(),
+            inherited_data_members: None,
+            owned_data: &[],
+            prior_statements: &[],
+            contract_result_data: symbols::SymbolHandle::invalid(),
+            data_definitions: &program.roots.data_definitions,
+            type_aliases: &program.roots.type_aliases,
+            conformances: &program.roots.conformances,
+            traits: &program.roots.traits,
+            operand_owners: &program.tables.types.operand_lifetime_owners,
+            data_members: &declarations.data_members,
+            data_type_parameters: &declarations.data_type_parameters,
+            data_payload_fields: &declarations.data_payload_fields,
+            type_constraints: &program.tables.types.constraints,
+        };
+        assign_type_value_expression_symbols(
+            symbols,
+            &scope,
+            &[],
+            SymbolHandle::invalid(),
+            &mut program.tables.bodies.expressions,
+            &mut declarations.child_type_references,
+            reference,
+        );
+    };
+    let mut alias_expansions = Vec::new();
+    for alias in program.roots.type_aliases.iter() {
+        let mut expansion = alias.expansion.clone();
+        resolve_declaration_type(alias.symbol, alias.type_parameters, &mut expansion);
+        alias_expansions.push(expansion);
+    }
+    program.roots.domain_definitions.for_each_mut(|domain| {
+        resolve_declaration_type(
+            domain.symbol,
+            domain.type_parameters,
+            &mut domain.target_type,
+        );
+    });
+    let mut alias_expansions = alias_expansions.into_iter();
+    program.roots.type_aliases.for_each_mut(|alias| {
+        alias.expansion = alias_expansions.next().expect("unchanged alias roster");
+    });
+    let mut field_updates = Vec::new();
+    let mut payload_updates = Vec::new();
+    for definition in program.roots.data_definitions.iter() {
+        let members = declarations.data_members.span_or_empty(definition.members);
+        let mut scope = MachineScope {
+            symbol: definition.symbol,
+            lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
+            attached_machines: &attached_machines,
+            binder_roles: &binder_roles,
+            resolution_indexes: &program.resolution_indexes,
+            type_parameters: declarations
+                .data_type_parameters
+                .span_or_empty(definition.type_parameters),
+            attached_data_symbol: definition.symbol,
+            inherited_data_members: Some(members),
+            owned_data: &[],
+            prior_statements: &[],
+            contract_result_data: symbols::SymbolHandle::invalid(),
+            data_definitions: &program.roots.data_definitions,
+            type_aliases: &program.roots.type_aliases,
+            conformances: &program.roots.conformances,
+            traits: &program.roots.traits,
+            operand_owners: &program.tables.types.operand_lifetime_owners,
+            data_members: &declarations.data_members,
+            data_type_parameters: &declarations.data_type_parameters,
+            data_payload_fields: &declarations.data_payload_fields,
+            type_constraints: &program.tables.types.constraints,
+        };
+        for (member_offset, member) in members.iter().enumerate() {
+            let (fields, payload) = match member {
+                DataMember::Field(field) => {
+                    scope.symbol = definition.symbol;
+                    (std::slice::from_ref(field), None)
+                }
+                DataMember::Variant(variant) => {
+                    scope.symbol = variant.symbol;
+                    (
+                        declarations
+                            .data_payload_fields
+                            .span_or_empty(variant.payload),
+                        Some(variant.payload),
+                    )
+                }
+            };
+            for (field_offset, field) in fields.iter().enumerate() {
+                let mut reference = field.type_reference.clone();
+                assign_type_value_expression_symbols(
+                    symbols,
+                    &scope,
+                    &[],
+                    SymbolHandle::invalid(),
+                    &mut program.tables.bodies.expressions,
+                    &mut declarations.child_type_references,
+                    &mut reference,
+                );
+                if let Some(payload) = payload {
+                    payload_updates.push((payload.handle_at(field_offset as u32), reference));
+                } else {
+                    field_updates.push((
+                        definition.members.handle_at(member_offset as u32),
+                        reference,
+                    ));
+                }
+            }
+        }
+    }
+    for (handle, reference) in field_updates {
+        if let DataMember::Field(field) = declarations.data_members.get_mut(handle) {
+            field.type_reference = reference;
+        }
+    }
+    for (handle, reference) in payload_updates {
+        declarations
+            .data_payload_fields
+            .get_mut(handle)
+            .type_reference = reference;
+    }
+}
+
+/*
+    Bind value expressions in an argument list under its declaration owner.
+    Type-name binding alone does not select calls or values inside an argument.
+*/
+pub(in crate::resolution::names) fn assign_type_argument_value_expression_symbols(
+    symbols: &SymbolTable,
+    scope: &MachineScope<'_>,
+    target: SymbolHandle,
+    expressions: &mut ExpressionTable,
+    child_types: &mut crate::source_resolved::types::TypeReferenceArena,
+    arguments: arena::HandleSpan<TypeReference>,
+) {
+    for argument in arguments.handles() {
+        let mut reference = child_types.get(argument).clone();
+        assign_type_value_expression_symbols(
+            symbols,
+            scope,
+            &[],
+            SymbolHandle::invalid(),
+            expressions,
+            child_types,
+            &mut reference,
+        );
+        *child_types.get_mut(argument) = reference;
+    }
+    if target.is_valid()
+        && let Some(declaration) = scope.traits.iter().find(|row| row.symbol == target)
+    {
+        bind_named_slot_arguments(
+            symbols,
+            scope.symbol,
+            scope.type_parameters,
+            scope
+                .data_type_parameters
+                .span_or_empty(declaration.type_parameters),
+            child_types,
+            arguments,
+            |name| {
+                Some(super::assignment::resolve_value_in_type_symbol(
+                    symbols,
+                    scope.type_parameters,
+                    name,
+                ))
+            },
+        );
+    }
+}
+
+/*
+    A mathematical definition names its own value binders inside its
+    types: `let retain<Length: u64, Total: u64>(value: Vector<Length,
+    Total>)`. The type pass reads a bare name as a type, and a value
+    binder never hides one, so each argument the applied declaration takes
+    as a value is bound here to the definition's binder of that name.
+    `declared` gives the applied declaration's own parameters.
+*/
+pub(in crate::resolution::names) fn bind_binder_value_arguments(
+    symbols: &SymbolTable,
+    expressions: &mut ExpressionTable,
+    declared: &dyn Fn(SymbolHandle) -> Option<Vec<crate::source_resolved::data::TypeParameter>>,
+    child_types: &mut crate::source_resolved::types::TypeReferenceArena,
+    binders: &[crate::source_resolved::data::TypeParameter],
+    type_reference: &TypeReference,
+) {
+    let TypeReference::Generic(generic) = type_reference else {
+        return;
+    };
+    if crate::resolution::names::mathematical::bind_sort_level(
+        symbols,
+        child_types,
+        expressions,
+        binders,
+        type_reference,
+    ) {
+        return;
+    }
+    if let Some(parameters) = declared(generic.base_symbol) {
+        bind_named_slot_arguments(
+            symbols,
+            SymbolHandle::invalid(),
+            binders,
+            &parameters,
+            child_types,
+            generic.arguments,
+            |name| {
+                binders
+                    .iter()
+                    .find(|binder| {
+                        binder.name.as_str() == name.as_str()
+                            && super::assignment::introduces_value(&binder.kind)
+                    })
+                    .map(|binder| binder.symbol)
+            },
+        );
+    }
+    for handle in generic.arguments.handles() {
+        let nested = child_types.get(handle).clone();
+        bind_binder_value_arguments(
+            symbols,
+            expressions,
+            declared,
+            child_types,
+            binders,
+            &nested,
+        );
+    }
+}
+
+/// The selected declaration determines each non-type argument slot's role:
+/// values read through `value_lookup`, while callable and implementation
+/// slots read matching binders or declarations without letting types hide them.
+pub(in crate::resolution::names) fn bind_named_slot_arguments(
+    symbols: &SymbolTable,
+    scope_symbol: SymbolHandle,
+    local_type_parameters: &[crate::source_resolved::data::TypeParameter],
+    parameters: &[crate::source_resolved::data::TypeParameter],
+    child_types: &mut crate::source_resolved::types::TypeReferenceArena,
+    arguments: arena::HandleSpan<TypeReference>,
+    value_lookup: impl Fn(&DiagnosticName) -> Option<SymbolHandle>,
+) {
+    use crate::resolution::names::scopes::BinderRole;
+    for (formal, actual) in parameters.iter().zip(arguments.handles()) {
+        let TypeReference::Named { symbol, name, .. } = child_types.get_mut(actual) else {
+            continue;
+        };
+        match BinderRole::of(&formal.kind) {
+            BinderRole::Value => {
+                if let Some(selected) = value_lookup(name) {
+                    *symbol = selected;
+                }
+            }
+            role @ (BinderRole::Callable | BinderRole::Implementation) => {
+                let selected = resolve_non_value_slot_argument(
+                    symbols,
+                    scope_symbol,
+                    local_type_parameters,
+                    role,
+                    name,
+                );
+                if selected.is_valid() {
+                    *symbol = selected;
+                }
+            }
+            BinderRole::Type | BinderRole::Declaration => {}
+        }
+    }
+}
+
+pub(in crate::resolution::names) fn resolve_non_value_slot_argument(
+    symbols: &SymbolTable,
+    scope_symbol: SymbolHandle,
+    local_type_parameters: &[crate::source_resolved::data::TypeParameter],
+    role: crate::resolution::names::scopes::BinderRole,
+    name: &DiagnosticName,
+) -> SymbolHandle {
+    use crate::resolution::names::scopes::BinderRole;
+    use crate::source_resolved::data::TypeParameterKind;
+    let members = name
+        .as_str()
+        .split("::")
+        .map(|member| DiagnosticName::from_str(member, name.source_span()))
+        .collect::<Vec<_>>();
+    if let [single] = members.as_slice()
+        && let Some(binder) = local_type_parameters.iter().rev().find(|parameter| {
+            parameter.name.as_str() == single.as_str()
+                && match role {
+                    BinderRole::Callable => matches!(
+                        parameter.kind,
+                        TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. }
+                    ),
+                    BinderRole::Implementation => matches!(
+                        parameter.kind,
+                        TypeParameterKind::Implementation | TypeParameterKind::Const { .. }
+                    ),
+                    _ => false,
+                }
+        })
+    {
+        return binder.symbol;
+    }
+    crate::resolution::names::targets::resolve_static_machine_argument_symbol(
+        symbols,
+        scope_symbol,
+        &members,
+        role,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::resolution::names) fn assign_type_value_expression_symbols(
+    symbols: &SymbolTable,
+    machine: &MachineScope<'_>,
+    parameters: &[StateParameter],
+    state_symbol: SymbolHandle,
+    expressions: &mut ExpressionTable,
+    child_types: &mut crate::source_resolved::types::TypeReferenceArena,
+    type_reference: &mut TypeReference,
+) {
+    assign_type_value_expressions_with_declarations(
+        symbols,
+        machine,
+        parameters,
+        state_symbol,
+        expressions,
+        child_types,
+        type_reference,
+        &[],
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assign_type_value_expressions_with_declarations(
+    symbols: &SymbolTable,
+    machine: &MachineScope<'_>,
+    parameters: &[StateParameter],
+    state_symbol: SymbolHandle,
+    expressions: &mut ExpressionTable,
+    child_types: &mut crate::source_resolved::types::TypeReferenceArena,
+    type_reference: &mut TypeReference,
+    declaration_references: &[source_text::SourceSpan],
+) {
+    let owner = type_reference.supplied_operand_owner();
+    let supplied_scope = owner
+        .is_valid()
+        .then(|| machine.supplied_scope(owner))
+        .flatten();
+    if owner.is_valid() && supplied_scope.is_none() {
+        return;
+    }
+    let (machine, parameters, state_symbol) = supplied_scope
+        .as_ref()
+        .map_or((machine, parameters, state_symbol), |scope| {
+            (scope, &[][..], SymbolHandle::invalid())
+        });
+    if supplied_scope.is_some() {
+        super::assignment::assign_type_reference_with_definitions(
+            symbols,
+            child_types,
+            machine.type_constraints,
+            machine.type_parameters,
+            type_reference,
+            declaration_references,
+        );
+    }
+    if crate::resolution::names::mathematical::bind_sort_level(
+        symbols,
+        child_types,
+        expressions,
+        machine.type_parameters,
+        type_reference,
+    ) {
+        return;
+    }
+    let mut child = |handle: Handle<TypeReference>| {
+        let mut reference = child_types.get(handle).clone();
+        assign_type_value_expressions_with_declarations(
+            symbols,
+            machine,
+            parameters,
+            state_symbol,
+            expressions,
+            child_types,
+            &mut reference,
+            declaration_references,
+        );
+        *child_types.get_mut(handle) = reference;
+    };
+    match type_reference {
+        TypeReference::Reference(reference) => child(reference.referee),
+        TypeReference::FixedArray(array) => {
+            child(array.element_type);
+            if let FixedArrayLength::Expression(value) = array.length {
+                child(value);
+            }
+            if let FixedArrayLength::ConstParameter { symbol, name } = &mut array.length
+                && let Some(selected) = resolve_index_subject(symbols, machine, parameters, name)
+            {
+                *symbol = selected;
+            }
+        }
+        TypeReference::Slice(slice) => child(slice.element_type),
+        TypeReference::Generic(generic) => {
+            for argument in generic.arguments.handles() {
+                child(argument);
+            }
+            // Supplied operands bind only after the supplying scope has
+            // replaced the caller's scope above.
+            crate::resolution::constants::bind_receiving_application(
+                child_types,
+                generic.receiving_application,
+                &generic.base_name,
+                generic.base_symbol,
+                generic.arguments,
+            );
+            /*
+                An integer width is a const argument: like an array extent,
+                its name is a value read in the complete lexical scope, so a
+                runtime parameter hides a same-spelled constant and typing
+                refuses it as a runtime width.
+            */
+            if symbols.integer_family(generic.base_symbol).is_some() {
+                for argument in generic.arguments.handles() {
+                    if let TypeReference::Named { symbol, name, .. } = child_types.get_mut(argument)
+                        && let Some(selected) =
+                            resolve_index_subject(symbols, machine, parameters, name)
+                    {
+                        *symbol = selected;
+                    }
+                }
+                return;
+            }
+            // A value argument resolves in the caller's lexical scope.
+            // Its position comes from the exact nominal header, including
+            // when the receiver of a requirement call is a trait.
+            let owner = generic.base_symbol;
+            let header = match symbols.get(owner).kind {
+                SymbolKind::Data => machine
+                    .data_definitions
+                    .iter()
+                    .find(|data| data.symbol == owner)
+                    .map(|data| data.type_parameters),
+                SymbolKind::Trait => machine
+                    .traits
+                    .iter()
+                    .find(|declaration| declaration.symbol == owner)
+                    .map(|declaration| declaration.type_parameters),
+                SymbolKind::TypeAlias => {
+                    let mut aliases = machine
+                        .type_aliases
+                        .iter()
+                        .filter(|alias| alias.symbol == owner);
+                    match (aliases.next(), aliases.next()) {
+                        (Some(alias), None) => Some(alias.type_parameters),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if let Some(header) = header {
+                bind_named_slot_arguments(
+                    symbols,
+                    machine.symbol,
+                    machine.type_parameters,
+                    machine.data_type_parameters.span_or_empty(header),
+                    child_types,
+                    generic.arguments,
+                    |name| resolve_index_subject(symbols, machine, parameters, name),
+                );
+            }
+        }
+        TypeReference::Constrained(constrained) => {
+            child(constrained.base_type);
+            for constraint in machine
+                .type_constraints
+                .span_or_empty(constrained.constraints)
+            {
+                match constraint {
+                    TypeConstraint::Domain(domain) => {
+                        for handle in domain.arguments.handles() {
+                            let mut reference = child_types.get(handle).clone();
+                            assign_type_value_expressions_with_declarations(
+                                symbols,
+                                machine,
+                                parameters,
+                                state_symbol,
+                                expressions,
+                                child_types,
+                                &mut reference,
+                                declaration_references,
+                            );
+                            *child_types.get_mut(handle) = reference;
+                        }
+                        assign_domain_index_values(
+                            symbols,
+                            machine,
+                            parameters,
+                            &domain.name,
+                            domain.arguments,
+                            child_types,
+                            declaration_references,
+                        );
+                    }
+                    TypeConstraint::Named(_) | TypeConstraint::ArithmeticDomain(_) => {}
+                }
+            }
+        }
+        TypeReference::ConstExpression(expression) => {
+            if !expression.supplied_operand_owner.is_valid() && !expression.lexical_owner.is_valid()
+            {
+                expression.lexical_owner = machine.symbol;
+            }
+            crate::resolution::names::expressions::assign_expression_with_declaration_references(
+                symbols,
+                machine,
+                parameters,
+                state_symbol,
+                expressions,
+                child_types,
+                expression.expression,
+                declaration_references,
+            );
+        }
+        TypeReference::AliasUse {
+            expansion,
+            application,
+            definition_references,
+            ..
+        } => {
+            assign_type_value_expressions_with_declarations(
+                symbols,
+                machine,
+                parameters,
+                state_symbol,
+                expressions,
+                child_types,
+                application,
+                declaration_references,
+            );
+            let mut references = declaration_references.to_vec();
+            references.extend_from_slice(definition_references);
+            assign_type_value_expressions_with_declarations(
+                symbols,
+                machine,
+                parameters,
+                state_symbol,
+                expressions,
+                child_types,
+                expansion,
+                &references,
+            );
+        }
+        TypeReference::Named { .. } | TypeReference::Callable { .. } | TypeReference::Unit => {}
+    }
+}
+
+/*
+    A cast or static argument can refer to constraints in the program's
+    type table. Bind its type names and value expressions before replacing
+    the child reference.
+*/
+pub(in crate::resolution::names) fn reassign_type_reference_symbols_and_values(
+    symbols: &SymbolTable,
+    machine: &MachineScope<'_>,
+    parameters: &[StateParameter],
+    state_symbol: SymbolHandle,
+    expressions: &mut ExpressionTable,
+    child_types: &mut crate::source_resolved::types::TypeReferenceArena,
+    handle: Handle<TypeReference>,
+) {
+    let mut type_reference = child_types.get(handle).clone();
+    crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+        symbols,
+        child_types,
+        machine.type_constraints,
+        machine.type_parameters,
+        &mut type_reference,
+    );
+    assign_type_value_expression_symbols(
+        symbols,
+        machine,
+        parameters,
+        state_symbol,
+        expressions,
+        child_types,
+        &mut type_reference,
+    );
+    *child_types.get_mut(handle) = type_reference;
+}
+
+/*
+    Re-assign symbols on a cloned child type reference, then write it back —
+    the tail every symbol-only reassign site repeats.
+*/
+pub(in crate::resolution::names) fn reassign_type_reference_symbols(
+    symbols: &SymbolTable,
+    child_types: &mut crate::source_resolved::types::TypeReferenceArena,
+    type_constraints: &Arena<TypeConstraint>,
+    local_type_parameters: &[crate::source_resolved::data::TypeParameter],
+    handle: Handle<TypeReference>,
+) {
+    let mut type_reference = child_types.get(handle).clone();
+    crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+        symbols,
+        child_types,
+        type_constraints,
+        local_type_parameters,
+        &mut type_reference,
+    );
+    *child_types.get_mut(handle) = type_reference;
+}
+
+/// Resolve named const indices in the domain's own slots. Type indices and
+/// already normalized values retain the selections made for their roles.
+pub(in crate::resolution::names) fn assign_domain_index_values(
+    symbols: &SymbolTable,
+    machine: &MachineScope<'_>,
+    parameters: &[StateParameter],
+    domain_name: &DiagnosticName,
+    arguments: arena::HandleSpan<TypeReference>,
+    child_types: &mut crate::source_resolved::types::TypeReferenceArena,
+    declaration_references: &[source_text::SourceSpan],
+) {
+    if arguments.is_empty() {
+        return;
+    }
+    let crate::resolution::names::DomainMembership::Unique(domain) =
+        crate::resolution::names::membership_domain_lookup(
+            symbols,
+            domain_name.as_str(),
+            domain_name.source_span(),
+        )
+    else {
+        return;
+    };
+    let roles = machine.binder_roles.for_declaration(domain);
+    for (handle, role) in arguments.handles().zip(roles) {
+        let TypeReference::Named {
+            symbol,
+            name,
+            supplied_operand_owner,
+        } = child_types.get_mut(handle)
+        else {
+            continue;
+        };
+        if !name.is_source_backed() {
+            continue;
+        }
+        match role {
+            crate::resolution::names::scopes::BinderRole::Value => {
+                let selected = if declaration_references.contains(&name.source_span()) {
+                    Some(
+                        crate::resolution::names::lookup::top_level_symbol_for_source(
+                            symbols,
+                            SymbolKind::Const,
+                            name,
+                        ),
+                    )
+                } else if supplied_operand_owner.is_valid() {
+                    machine
+                        .supplied_scope(*supplied_operand_owner)
+                        .and_then(|scope| resolve_index_subject(symbols, &scope, &[], name))
+                } else {
+                    resolve_index_subject(symbols, machine, parameters, name)
+                };
+                if let Some(selected) = selected {
+                    *symbol = selected;
+                }
+            }
+            role @ (crate::resolution::names::scopes::BinderRole::Callable
+            | crate::resolution::names::scopes::BinderRole::Implementation) => {
+                let selected = if declaration_references.contains(&name.source_span()) {
+                    resolve_non_value_slot_argument(
+                        symbols,
+                        SymbolHandle::invalid(),
+                        &[],
+                        *role,
+                        name,
+                    )
+                } else if supplied_operand_owner.is_valid() {
+                    machine
+                        .supplied_scope(*supplied_operand_owner)
+                        .map(|scope| {
+                            resolve_non_value_slot_argument(
+                                symbols,
+                                scope.symbol,
+                                scope.type_parameters,
+                                *role,
+                                name,
+                            )
+                        })
+                        .unwrap_or_default()
+                } else {
+                    resolve_non_value_slot_argument(
+                        symbols,
+                        machine.symbol,
+                        machine.type_parameters,
+                        *role,
+                        name,
+                    )
+                };
+                if selected.is_valid() {
+                    *symbol = selected;
+                }
+            }
+            crate::resolution::names::scopes::BinderRole::Type
+            | crate::resolution::names::scopes::BinderRole::Declaration => {}
+        }
+    }
+}
+
+/*
+    Type-bound indices use the declaration's value scope. Active payload
+    binders precede enclosing generic names. A common descriptor synthesized
+    from a value binder keeps that binder identity for application substitution;
+    ordinary common fields still resolve through declaration lookup. Machine
+    parameters and preceding locals retain their normal frontier. Namespace-headed
+    paths select constants in the source's declaration scope: the preceding
+    type-name pass cannot bind a constant in a value slot. Other namespace
+    selections retain that pass's declaration identity.
+*/
+fn resolve_index_subject(
+    symbols: &SymbolTable,
+    machine: &MachineScope<'_>,
+    parameters: &[StateParameter],
+    name: &DiagnosticName,
+) -> Option<SymbolHandle> {
+    let members = name
+        .as_str()
+        .split("::")
+        .map(|member| DiagnosticName::from_str(member, name.source_span()))
+        .collect::<Vec<_>>();
+    let (head_name, suffix) = members.split_first()?;
+    let (_, declared) = crate::resolution::names::paths::resolve_state_scoped_members(
+        symbols,
+        machine.symbol,
+        SymbolHandle::invalid(),
+        std::slice::from_ref(head_name),
+        None,
+    );
+    let payload_subject = symbols.get(machine.symbol).kind == SymbolKind::Variant
+        && declared.is_valid()
+        && symbols.get(declared).kind == SymbolKind::Field
+        && symbols.get(declared).parent == machine.symbol;
+    let lexical = if payload_subject {
+        declared
+    } else {
+        let frontier =
+            lexical_value_head(machine, parameters, head_name.as_str(), !suffix.is_empty());
+        if frontier.is_valid() {
+            frontier
+        } else {
+            machine
+                .type_parameters
+                .iter()
+                .find(|parameter| parameter.name.as_str() == head_name.as_str())
+                .map(|parameter| parameter.symbol)
+                .unwrap_or_else(SymbolHandle::invalid)
+        }
+    };
+    if lexical.is_valid() {
+        return Some(
+            crate::resolution::names::paths::resolve_path_members_from_head(
+                symbols, lexical, suffix,
+            )
+            .last()
+            .copied()
+            .unwrap_or_else(SymbolHandle::invalid),
+        );
+    }
+    if suffix.is_empty() {
+        return Some(declared);
+    }
+    if declared.is_valid()
+        && !matches!(
+            symbols.get(declared).kind,
+            SymbolKind::Module
+                | SymbolKind::Data
+                | SymbolKind::Machine
+                | SymbolKind::Trait
+                | SymbolKind::BuiltinType
+        )
+    {
+        return Some(
+            crate::resolution::names::paths::resolve_path_members_from_head(
+                symbols, declared, suffix,
+            )
+            .last()
+            .copied()
+            .unwrap_or_else(SymbolHandle::invalid),
+        );
+    }
+    let selected = crate::resolution::names::targets::resolve_static_machine_argument_symbol(
+        symbols,
+        machine.symbol,
+        &members,
+        crate::resolution::names::scopes::BinderRole::Value,
+    );
+    (selected.is_valid()
+        && matches!(
+            symbols.get(selected).kind,
+            SymbolKind::Const | SymbolKind::Variant
+        ))
+    .then_some(selected)
+}
+
+#[cfg(test)]
+mod subject_binding_tests;
