@@ -1,0 +1,102 @@
+// Raw POSIX networking service (`libc.so.6` / `libSystem.B.dylib` family of
+// the platform-services split, `wiki/spec/build/platform_services.md`).
+//
+// Conventions:
+// - Descriptors are native `int` (`i32`); `0` is a valid descriptor, and
+//   negative returns carry negated `errno` (`-ECONNREFUSED`, etc.).
+// - Transfer calls return byte counts (`>= 0`) or negated `errno`.
+
+use network.omg as net;
+use {omega}/language/core/network_authority.omg as authority;
+
+public const POSIX_EINTR: i32        = 4;
+public const POSIX_EAGAIN: i32       = 11;
+public const POSIX_EACCES: i32       = 13;
+public const POSIX_EINVAL: i32       = 22;
+public const POSIX_EMSGSIZE: i32     = 90;
+public const POSIX_EOPNOTSUPP: i32   = 95;
+public const POSIX_EADDRINUSE: i32   = 98;
+public const POSIX_EADDRNOTAVAIL: i32 = 99;
+public const POSIX_ENETUNREACH: i32  = 101;
+public const POSIX_ECONNRESET: i32   = 104;
+public const POSIX_ENOTCONN: i32     = 107;
+public const POSIX_ETIMEDOUT: i32    = 110;
+public const POSIX_ECONNREFUSED: i32 = 111;
+public const POSIX_EHOSTUNREACH: i32 = 113;
+
+public boundary trait PosixNetworkHost {
+    machine socket_open(domain: i32, sock_type: i32, protocol: i32) -> i32
+    reaches |authority|::Network
+    crashes none;
+
+    machine connect_raw(fd: i32, sockaddr: @[u8]) -> i32
+    reaches |authority|::NetworkInitiateContact
+    blocks
+    crashes none;
+
+    machine bind_raw(fd: i32, sockaddr: @[u8]) -> i32
+    reaches |authority|::Network
+    crashes none;
+
+    machine listen_raw(fd: i32, backlog: i32) -> i32
+    reaches |authority|::NetworkServe
+    crashes none;
+
+    machine accept_raw(fd: i32, peer_out: @mutable [u8]) -> i32
+    reaches |authority|::NetworkServe
+    blocks
+    crashes none;
+
+    machine send_raw(fd: i32, bytes: @[u8], flags: i32) -> i64
+    reaches |authority|::NetworkSend
+    blocks
+    crashes none;
+
+    machine recv_raw(fd: i32, buffer: @mutable [u8], count: u64, flags: i32) -> i64
+    reaches |authority|::NetworkReceive
+    blocks
+    crashes none;
+
+    machine sendto_raw(fd: i32, bytes: @[u8], flags: i32, dest_addr: @[u8]) -> i64
+    reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
+    blocks
+    crashes none;
+
+    machine recvfrom_raw(fd: i32, buffer: @mutable [u8], count: u64, flags: i32, src_addr_out: @mutable [u8]) -> i64
+    reaches |authority|::NetworkReceive
+    blocks
+    crashes none;
+
+    machine getaddrinfo_raw(node: @[u8], service: @[u8], family: i32, out_addr: @mutable [u8]) -> i32
+    reaches |authority|::NetworkResolveName
+    blocks
+    crashes none;
+
+    machine shutdown_raw(fd: i32, how: i32) -> i32
+    reaches none
+    crashes none;
+
+    machine close_raw(fd: i32) -> i32
+    reaches none
+    crashes none;
+}
+
+public machine posix_errno_to_kind(neg_errno: i32) -> |net|::NetworkErrorKind {
+    transition neg_errno {
+        -4   -> |net|::NetworkErrorKind::Interrupted,
+        -11  -> |net|::NetworkErrorKind::WouldBlock,
+        -13  -> |net|::NetworkErrorKind::PermissionDenied,
+        -22  -> |net|::NetworkErrorKind::InvalidInput,
+        -90  -> |net|::NetworkErrorKind::BufferTooSmall,
+        -95  -> |net|::NetworkErrorKind::Unsupported,
+        -98  -> |net|::NetworkErrorKind::AddrInUse,
+        -99  -> |net|::NetworkErrorKind::AddrNotAvailable,
+        -101 -> |net|::NetworkErrorKind::Unreachable,
+        -104 -> |net|::NetworkErrorKind::Reset,
+        -107 -> |net|::NetworkErrorKind::Closed,
+        -110 -> |net|::NetworkErrorKind::TimedOut,
+        -111 -> |net|::NetworkErrorKind::Refused,
+        -113 -> |net|::NetworkErrorKind::Unreachable,
+        _ -> |net|::NetworkErrorKind::Other
+    }
+}

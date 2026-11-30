@@ -22,6 +22,7 @@ use m19_test.omg as m19_test;
 use m20_test.omg as m20_test;
 use m21_test.omg as m21_test;
 use m22_test.omg as m22_test;
+use m23_test.omg as m23_test;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
@@ -214,7 +215,7 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
     machine run_layer15(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) {
         |console|::Console::write_line("PASS [Layer 14 — m21_test.omg (Linear-Scan RegAlloc, Peepholes, Fused Cmp+Branch, RSL Self-Tail Loop, XMM/AArch64)]: 8/8 groups passed");
         transition |m22_test|::run_all_diag(ts, prog, ir, cs, out) {
-            0 -> all_pass(),
+            0 -> run_layer16(),
             1 -> fail("FAIL: Layer 15 (m22_test.omg G1)"),
             2 -> fail("FAIL: Layer 15 (m22_test.omg G2)"),
             3 -> fail("FAIL: Layer 15 (m22_test.omg G3)"),
@@ -226,9 +227,24 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
         }
     }
 
-    machine all_pass() {
+    machine run_layer16() {
         |console|::Console::write_line("PASS [Layer 15 — m22_test.omg (Target-Neutral Unwind/Debug Info, PE64/ELF64/Mach-O, RC-DIAGNOSTICS, Parallel Waves)]: 8/8 groups passed");
-        |console|::Console::write_line("ALL 15 MARK III LAYERS PASSED (219/219 groups).");
+        transition |m23_test|::run_all_diag() {
+            0 -> all_pass(),
+            1 -> fail("FAIL: Layer 16 (m23_test.omg G1)"),
+            2 -> fail("FAIL: Layer 16 (m23_test.omg G2)"),
+            3 -> fail("FAIL: Layer 16 (m23_test.omg G3)"),
+            4 -> fail("FAIL: Layer 16 (m23_test.omg G4)"),
+            5 -> fail("FAIL: Layer 16 (m23_test.omg G5)"),
+            6 -> fail("FAIL: Layer 16 (m23_test.omg G6)"),
+            7 -> fail("FAIL: Layer 16 (m23_test.omg G7)"),
+            _ -> fail("FAIL: Layer 16 (m23_test.omg G8)")
+        }
+    }
+
+    machine all_pass() {
+        |console|::Console::write_line("PASS [Layer 16 — m23_test.omg (System Network, Program Launch & Hardened Git Acquisition)]: 8/8 groups passed");
+        |console|::Console::write_line("ALL 16 MARK III LAYERS PASSED (227/227 groups).");
         |process_exit|::ProcessExit::exit_process(0);
     }
 
