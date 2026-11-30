@@ -103,7 +103,6 @@ pub(crate) fn lift_exact_integer_relation(
 pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTerm> {
     match term {
         // Total widening changes the carrier, but preserves the integer.
-        // Partial and wrapping conversions cannot use this identity.
         ScalarTerm::IntegerWiden {
             source_type,
             target_type,
@@ -112,6 +111,22 @@ pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTe
             && exact_ring_carrier(target_type)
             && source_type != target_type
             && source_type.can_widen_to(*target_type)
+            && operand.scalar_type() == ScalarType::Integer(*source_type) =>
+        {
+            lift_exact_integer_term(operand)
+        }
+        // An exact cast completes only when its operand is representable in
+        // `target_type` (Terminal semantics owes that range check at the
+        // operation or clause formation site), so when it completes it
+        // preserves the mathematical integer, just as exact arithmetic does.
+        ScalarTerm::IntegerExactCast {
+            source_type,
+            target_type,
+            operand,
+        } if exact_ring_carrier(source_type)
+            && exact_ring_carrier(target_type)
+            && source_type != target_type
+            && source_type.can_exact_cast_to(*target_type)
             && operand.scalar_type() == ScalarType::Integer(*source_type) =>
         {
             lift_exact_integer_term(operand)

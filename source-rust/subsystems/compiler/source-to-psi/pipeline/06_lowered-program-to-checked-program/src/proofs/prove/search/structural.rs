@@ -263,7 +263,12 @@ impl<'a> Prover<'a> {
                     ));
                 }
                 let strict = matches!(goal, Proposition::LessThan(..));
-                self.compare(left, right, strict)
+                self.compare(left, right, strict).or_else(|detail| {
+                    (!self.floor_only())
+                        .then(|| self.linear_order(goal))
+                        .flatten()
+                        .ok_or(detail)
+                })
             }
             Proposition::Equal(left, right) => {
                 if left == right {
@@ -330,7 +335,12 @@ impl<'a> Prover<'a> {
                 if let Some(proof) = self.translated_exact_math_order(goal, left, right) {
                     return Ok(proof);
                 }
-                self.arithmetic(left, right)
+                self.arithmetic(left, right).or_else(|detail| {
+                    (!self.floor_only())
+                        .then(|| self.linear_order(goal))
+                        .flatten()
+                        .ok_or(detail)
+                })
             }
             Proposition::IntegerMathEqual(left, right) => {
                 // An exact result equation makes the goal one transport
@@ -364,6 +374,11 @@ impl<'a> Prover<'a> {
                 .or_else(|| {
                     (!self.floor_only())
                         .then(|| self.strict_sum_bound(left, right))
+                        .flatten()
+                })
+                .or_else(|| {
+                    (!self.floor_only())
+                        .then(|| self.linear_order(goal))
                         .flatten()
                 })
                 .ok_or("mathematical strict order over open terms"),

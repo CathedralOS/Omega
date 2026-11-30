@@ -586,6 +586,91 @@ impl crate::Bindings for AtCall<'_, '_> {
             .observation_alternatives(&actual, scalar_type)
     }
 
+    fn structural_read_alternatives(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+        const MAX_FIXED_ARRAY_ALTERNATIVES: u64 = 64;
+        match self.structural_read(root, path, ty) {
+            Ok(value) => Ok(vec![value]),
+            Err(error @ crate::Unbound::Unproved(_)) => {
+                let Some(formal) = terminal_psi::StructuralParameterDeclaration::find_by_place(
+                    self.callee_formals,
+                    root,
+                ) else {
+                    return Err(error);
+                };
+                let Ok(actual) = self.readable_actual(formal).cloned() else {
+                    return Err(error);
+                };
+                let at = self
+                    .storage
+                    .block_point(self.block, self.up_to)
+                    .map_err(crate::Unbound::Refused)?;
+                let Ok(leaf) =
+                    indexed_place(self.storage, self.references, self.tables, actual, path, at)
+                else {
+                    return Err(error);
+                };
+                let mut runtime_positions =
+                    leaf.segments.iter().enumerate().filter_map(|(pos, seg)| {
+                        matches!(seg, Segment::RuntimeIndex { .. }).then_some(pos)
+                    });
+                let (Some(pos), None) = (runtime_positions.next(), runtime_positions.next()) else {
+                    return Err(error);
+                };
+                let prefix = Lineage {
+                    root: leaf.root,
+                    segments: leaf.segments[..pos].to_vec(),
+                };
+                let Shape::Typed(array_type) = self
+                    .storage
+                    .shape(&prefix, self.concerns)
+                    .map_err(crate::Unbound::Refused)?
+                else {
+                    return Err(error);
+                };
+                let StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                    ..
+                } = self
+                    .storage
+                    .declaration(array_type, self.concerns)
+                    .map_err(crate::Unbound::Refused)?
+                    .shape
+                else {
+                    return Err(error);
+                };
+                if length == 0 || length > MAX_FIXED_ARRAY_ALTERNATIVES {
+                    return Err(error);
+                }
+                let mut alternatives = Vec::new();
+                for index in 0..length {
+                    let mut segments = leaf.segments.clone();
+                    segments[pos] = Segment::FixedIndex(index);
+                    let cell = Lineage {
+                        root: leaf.root,
+                        segments,
+                    };
+                    match self.held_at(&cell).observation_alternatives(&cell, ty) {
+                        Ok(values) => alternatives.extend(values),
+                        Err(crate::Unbound::Unproved(_)) => return Err(error),
+                        Err(other) => return Err(other),
+                    }
+                }
+                alternatives.sort();
+                alternatives.dedup();
+                if alternatives.is_empty() {
+                    return Err(error);
+                }
+                Ok(alternatives)
+            }
+            Err(other) => Err(other),
+        }
+    }
+
     fn extent(
         &mut self,
         root: PlaceId,

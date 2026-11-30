@@ -141,6 +141,19 @@ pub trait ClauseBindings {
             .map(|value| vec![value])
     }
 
+    /// A conservative set of values a projected scalar read (such as a dynamic
+    /// index into a fixed-size array) may observe. Used only by goal
+    /// substitution, never for ordinary substitution or knowledge publication.
+    fn structural_read_alternatives(
+        &mut self,
+        root: PlaceId,
+        path: &[ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<Vec<ScalarTerm>, Self::Error> {
+        self.structural_read(root, path, ty)
+            .map(|value| vec![value])
+    }
+
     /// The current extent of this exact descriptor at the consumer's point.
     /// Consumers without its version-bound observation must refuse it.
     fn extent(
@@ -447,6 +460,7 @@ enum GoalObservation {
         Vec<CanonicalStructuralPathSegment>,
         ScalarType,
     ),
+    StructuralRead(PlaceId, Vec<ScalarReadProjection>, ScalarType),
 }
 
 struct GoalAlternatives<'a, Error> {
@@ -526,7 +540,14 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
         path: &[ScalarReadProjection],
         ty: ScalarType,
     ) -> Result<ScalarTerm, Error> {
-        self.bindings.structural_read(root, path, ty)
+        let key = GoalObservation::StructuralRead(root, path.to_vec(), ty);
+        if let Some((saved, values)) = &self.observation
+            && saved == &key
+        {
+            return Ok(values[self.selected].clone());
+        }
+        let values = self.bindings.structural_read_alternatives(root, path, ty)?;
+        self.select(key, ty, values)
     }
 
     fn extent(

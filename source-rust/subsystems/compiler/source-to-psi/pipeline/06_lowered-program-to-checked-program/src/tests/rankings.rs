@@ -1266,3 +1266,145 @@ terminates crashes none {
         observed_verdicts(&verdicts)
     );
 }
+
+#[test]
+fn nested_machine_signed_rank_and_indexed_array_call_requires() {
+    let signed_rank = r#"
+data Remaining { canary: u64; values: [u64; 2]; }
+machine rank(value: u64) -> i8
+terminates
+requires value <= 7
+ensures (result as i64) == 5i64 - (value as i64)
+crashes none
+{ (5i64 - (value as i64)) as i8 }
+measure Remaining::Complement(value: u64) -> i8 { rank(value) }
+machine input(amount: u64) -> Remaining
+ensures result.canary == 641 && result.values[0] == amount && result.values[1] == amount
+crashes none
+{ Remaining { canary: 641, values: [amount, amount] } }
+machine count(remaining: @mutable Remaining, slot: u64) -> u64
+terminates
+terminates by remaining.values[slot] -> Remaining::Complement in -128..=127
+requires slot < 2 && remaining.values[slot] >= 4 && remaining.values[slot] <= 7
+crashes none {
+    transition remaining.values[slot] < 7 {
+        true -> forward(remaining, slot),
+        false -> remaining.canary
+    }
+    machine forward(pending: @mutable Remaining, selected: u64) -> u64
+    terminates
+    terminates by pending.values[selected] -> Remaining::Complement in -128..=127
+    requires selected < 2 && pending.values[selected] >= 4 && pending.values[selected] < 7
+    crashes none {
+        pending.values[selected] = pending.values[selected] + 1;
+        transition { _ -> count(pending, selected) }
+    }
+}
+machine entry(active: bool, second: bool) -> u64 crashes none {
+    let amount: u64 = match active { true -> 4, false -> 7 };
+    let slot: u64 = match second { true -> 1, false -> 0 };
+    let mutable direct: Remaining = Remaining { canary: 641, values: [amount, amount] };
+    let a: u64 = count(@mutable direct, slot);
+    let mutable returned: Remaining = input(amount);
+    let b: u64 = count(@mutable returned, slot);
+    transition a == 641 && b == 641 { true -> 0, false -> 1 }
+}
+"#;
+    assert_all_accepted(signed_rank, "nested-machine signed rank with indexed array");
+    assert_rank_rejected(
+        &signed_rank.replace(
+            "pending.values[selected] = pending.values[selected] + 1;",
+            "pending.values[selected] = pending.values[selected] + 0;",
+        ),
+        "nested-machine signed rank non-descent",
+    );
+}
+
+#[test]
+fn boundary_provider_lexicographic_non_descent_rejects_without_foreign_identity() {
+    let invalid_target_body = r#"
+data Progress [copy] { outer: u64; inner: u64; canary: u64; }
+measure Progress::Steps lexicographic { outer, inner }
+machine count(counter: @mutable u64, progress: Progress) crashes Trap
+terminates
+terminates by progress -> Progress::Steps
+requires progress.outer <= 1 && progress.inner <= 2
+{
+    transition progress.inner > 0 {
+        true -> step(counter, progress),
+        false -> next_row(counter, progress)
+    }
+    machine step(counter: @mutable u64, progress: Progress) crashes Trap
+    terminates
+    terminates by progress -> Progress::Steps
+    requires progress.outer <= 1 && progress.inner > 0 && progress.inner <= 2
+    {
+        $counter = (($counter as u64 +Wrapping) + 1) as u64;
+        let next: Progress = Progress { outer: progress.outer, inner: progress.inner - 0, canary: progress.canary };
+        transition { _ -> count(counter, next) }
+    }
+    machine next_row(counter: @mutable u64, progress: Progress) crashes Trap
+    terminates
+    terminates by progress -> Progress::Steps
+    requires progress.outer <= 1 && progress.inner == 0
+    {
+        transition progress.outer > 0 {
+            true -> count(counter, Progress { outer: progress.outer - 1, inner: 2, canary: progress.canary }),
+            false -> done(progress.canary)
+        }
+    }
+    machine done(canary: u64) crashes Trap {
+        transition canary == 641 { true -> finish(), false -> bad() }
+    }
+    machine finish() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+boundary trait Hosted { machine perform(counter: @mutable u64, active: bool) reaches none crashes Trap; }
+HostedBody satisfies Hosted {
+    machine perform(counter: @mutable u64, active: bool) crashes Trap { let progress: Progress = match active { true -> Progress { outer: 1, inner: 2, canary: 641 }, false -> Progress { outer: 0, inner: 0, canary: 641 } }; count(counter, progress); }
+}
+machine entry() crashes Trap {
+    let mutable counter: u64 = 3;
+    Hosted::perform(@mutable counter, true);
+    let traversed: bool = counter == 7;
+    Hosted::perform(@mutable counter, false);
+    transition traversed && counter == 7 { true -> done(), false -> bad() }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let typed = crate::prepare_fixture(typed_with_ranking_catalog(invalid_target_body));
+    let entry = super::boundary_calls::entry(typed.trees());
+    let prepared = crate::lowering::prepare_compilation(
+        &typed,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[entry],
+            subjects: &[None],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect("fixture must lower");
+    if let terminal_check_tables::compilation::TerminalCompilation::Prepared(ref p) =
+        prepared.program
+    {
+        for (i, w) in p.witnesses.iter().enumerate() {
+            assert!(w.is_ok(), "witness[{i}] failed in Stage 05: {w:?}");
+        }
+    }
+    let verdicts = crate::judge_compilation(prepared.program);
+    assert!(
+        verdicts.iter().all(|verdict| !matches!(
+            verdict,
+            Err(crate::CompilationRefusal::Elaboration(refusal))
+                if refusal.reason == RefusalReason::ForeignIdentity
+        )),
+        "invalid boundary provider lexicographic rank must not fail with ForeignIdentity: {:?}",
+        observed_verdicts(&verdicts)
+    );
+}

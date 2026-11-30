@@ -542,6 +542,16 @@ impl Bindings for ErasedTerms<'_> {
         self.runtime.structural_read(root, path, scalar_type)
     }
 
+    fn structural_read_alternatives(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        scalar_type: ScalarType,
+    ) -> Result<Vec<ScalarTerm>, Unbound> {
+        self.runtime
+            .structural_read_alternatives(root, path, scalar_type)
+    }
+
     fn field_alternatives(
         &mut self,
         version: semantic_vocabulary::ContentPlaceVersion,

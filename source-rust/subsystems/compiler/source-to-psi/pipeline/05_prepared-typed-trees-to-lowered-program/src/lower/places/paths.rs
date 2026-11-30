@@ -241,6 +241,11 @@ impl<'a> Lowering<'a> {
             ValueType::Rigid(_) => Err(self.internal("a field of a rigid type")),
             ValueType::Scalar(scalar_type, _) => self.initial_content(place, scalar_type),
             ValueType::Record(record, _, _) => {
+                if let Some(ValueType::Scalar(scalar_type, _)) =
+                    self.records.primitive_value_type(record)
+                {
+                    return self.initial_content(place, scalar_type);
+                }
                 let data = self.record_type(record)?;
                 let subject = terminal_check_tables::program::self_place()
                     .ok_or_else(|| self.internal("data subject identity"))?;
