@@ -59,6 +59,28 @@ impl ProductOperandApplication {
                     .is_some_and(|closed| closed.template == head)))
         .then_some(head)
     }
+
+    /// A test requirement application supplies the declaring trait's static
+    /// arguments on its retained trait scope, while its operand selects the
+    /// requirement member itself.
+    pub fn selected_scope_head(&self, program: &TypedTrees) -> Option<SymbolHandle> {
+        let head = self.selected_head(program)?;
+        if self.role == Some(ProductOperandRole::TestRequirement) {
+            program
+                .trait_machine_signature(head)
+                .filter(|(owner, requirement)| {
+                    !owner.is_boundary
+                        && requirement.symbol == head
+                        && self
+                            .scope
+                            .scope(program)
+                            .is_some_and(|scope| scope.declaration.symbol == owner.symbol)
+                })
+                .map(|(owner, _)| owner.symbol)
+        } else {
+            Some(head)
+        }
+    }
 }
 
 impl TypedTrees {

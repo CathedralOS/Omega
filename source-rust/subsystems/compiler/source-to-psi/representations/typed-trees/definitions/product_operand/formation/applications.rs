@@ -866,7 +866,15 @@ pub(super) fn form(
         .static_machine_application_mut(supplying);
     retained.binding_declaration = declaration;
     retained.lexical_owner = author;
-    scope.retain_product_head(supplying, author, declaration);
+    let scope_head = if role == ProductOperandRole::TestRequirement {
+        program
+            .trait_machine_signature(declaration)
+            .map(|(owner, _)| owner.symbol)
+            .ok_or(unserved("a Product application with no declaring trait"))?
+    } else {
+        declaration
+    };
+    scope.retain_product_head(supplying, author, scope_head);
     if role == ProductOperandRole::BoundarySubject {
         prepare_boundary_requirements(program, &scope, author)?;
     }

@@ -466,6 +466,11 @@ fn formed_product_inputs(
                 .heads
                 .insert((selected.supplying_application, selected.owner, head));
         }
+        if let Some(scope_head) = selected.selected_scope_head(typed) {
+            inputs
+                .heads
+                .insert((selected.supplying_application, selected.owner, scope_head));
+        }
         let Some(application) = &selected.argument.application else {
             continue;
         };

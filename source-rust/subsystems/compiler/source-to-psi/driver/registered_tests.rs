@@ -174,6 +174,34 @@ pub(crate) fn satisfiers<'a>(
     })
 }
 
+fn display_group_argument(
+    typed: &TypedTrees,
+    reference: crate::source_state::types::TypeReferenceHandle,
+) -> String {
+    use crate::source_state::types::TypeReferenceNode;
+    match typed.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
+            typed.symbols.display_path(*symbol, "::")
+        }
+        TypeReferenceNode::Generic {
+            base_symbol,
+            arguments,
+            ..
+        } if base_symbol.is_valid() => {
+            let base = typed.symbols.display_path(*base_symbol, "::");
+            let args = typed
+                .type_reference_table
+                .type_reference_handles(*arguments)
+                .iter()
+                .map(|&arg| display_group_argument(typed, arg))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{base}<{args}>")
+        }
+        _ => typed.display_type_reference(reference),
+    }
+}
+
 pub struct RegisteredTests<'a> {
     target: &'a str,
     source: ProductSourceInputs<'a>,
@@ -236,7 +264,7 @@ impl<'a> RegisteredTests<'a> {
                 let arguments = application
                     .trait_arguments
                     .iter()
-                    .map(|&reference| typed.display_type_reference(reference))
+                    .map(|&reference| display_group_argument(typed, reference))
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!(
