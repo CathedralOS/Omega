@@ -1,0 +1,523 @@
+use super::*;
+
+impl<'t> Program<'t> {
+    /// A borrowed slice's location query selects its first live element.
+    pub(in crate::read) fn alignment_view_element(
+        &mut self,
+        id: MachineId,
+        record: semantic_vocabulary::StructuralTypeId,
+    ) -> Checked<Option<semantic_vocabulary::StructuralTypeId>> {
+        use crate::body::StorageShape;
+        use semantic_vocabulary::ScalarType;
+        use terminal_psi::ByteSequenceCarrier;
+        Ok(match self.data_type(id, record)?.shape {
+            StorageShape::ElementView { element, .. } => Some(element),
+            StorageShape::ByteSequence(
+                ByteSequenceCarrier::BorrowedView { .. } | ByteSequenceCarrier::BoundedView { .. },
+            ) => {
+                let byte = semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    8,
+                )
+                .expect("u8 is valid");
+                Some(self.plain_scalar_storage(id, ScalarType::Integer(byte))?)
+            }
+            _ => None,
+        })
+    }
+
+    /// Capture a live location once. Borrowed slices keep the first-element
+    /// obligation even when no scalar value is loaded from the element.
+    pub(super) fn storage_location(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        call: &TableCallExpression,
+        source: SourceOrigin,
+        query: terminal_psi::StorageLocationQuery,
+    ) -> Checked<Expression> {
+        use semantic_vocabulary::ScalarType;
+        use terminal_psi::StorageLocationQuery;
+        let invalid = || {
+            crate::reject(
+                id,
+                source,
+                match query {
+                    StorageLocationQuery::Address => {
+                        "address_of needs an ordinary reference to addressable storage"
+                    }
+                    StorageLocationQuery::Alignment => {
+                        "location alignment needs an accessible place, reference or nonempty borrowed slice"
+                    }
+                },
+            )
+        };
+        let [operand] = self
+            .typed
+            .expression_table
+            .expression_handles(call.arguments)
+        else {
+            return Err(invalid());
+        };
+        let mut place = self.expression(id, slots, *operand, None)?;
+        // A borrowed formal is represented directly by its lent place. A named
+        // or projected descriptor in value position already crosses Referent.
+        let mut reference = match &place.kind {
+            ExpressionKind::Slot(slot) => slots[*slot].borrowed.is_some(),
+            ExpressionKind::Referent(_) => matches!(
+                self.node(id, *operand)?,
+                ExpressionNode::Name(_) | ExpressionNode::Member(_) | ExpressionNode::Indexed(_)
+            ),
+            _ => false,
+        };
+        let mut first_element = None;
+        if let Some(ty @ ValueType::Record(record, _, _)) = place.result {
+            if !reference && let Some((referent, _)) = self.reference_referent(id, ty)? {
+                reference = true;
+                place = Expression {
+                    call_context: None,
+                    source: place.source,
+                    result: Some(referent),
+                    kind: ExpressionKind::Referent(Box::new(place)),
+                };
+            } else if query == StorageLocationQuery::Alignment {
+                first_element = self.alignment_view_element(id, record)?;
+            }
+        }
+        if query == StorageLocationQuery::Address && !reference {
+            return Err(invalid());
+        }
+        if first_element.is_none()
+            && !matches!(place.kind, ExpressionKind::Referent(_))
+            && !names_storage(&place)
+        {
+            return Err(invalid());
+        }
+        let home = match (&place.kind, place.result) {
+            (ExpressionKind::Slot(slot), Some(value @ ValueType::Scalar(scalar, _)))
+                if !slots[*slot].homed && slots[*slot].borrowed.is_none() =>
+            {
+                let plain = self.plain_scalar_reference(id, scalar)?;
+                let reference = if let Some(policy) = value.policy() {
+                    let carrier = self.typed.type_reference_symbol(plain);
+                    self.typed
+                        .type_reference_table
+                        .find_arithmetic_result_type_reference(
+                            carrier,
+                            crate::body::Policy::domain(Some(policy)),
+                        )
+                        .ok_or_else(invalid)?
+                } else {
+                    plain
+                };
+                let storage = self.storage_type(id, reference, value)?;
+                Some(self.data_type(id, storage)?.identity.clone())
+            }
+            _ => None,
+        };
+        let result = match query {
+            StorageLocationQuery::Address => {
+                semantic_vocabulary::IntegerType::supported_address_representation()
+            }
+            StorageLocationQuery::Alignment => semantic_vocabulary::IntegerType::new(
+                semantic_vocabulary::IntegerSign::Unsigned,
+                64,
+            )
+            .expect("u64 is valid"),
+        };
+        Ok(Expression {
+            call_context: None,
+            source,
+            result: Some(ValueType::plain(ScalarType::Integer(result))),
+            kind: ExpressionKind::StorageLocation {
+                query,
+                place: Box::new(place),
+                home,
+                first_element,
+            },
+        })
+    }
+
+    /// `size_of::<T>()` and `align_of::<T>()` (layouts/plans.md, "These forms
+    /// take data types") measure the operand's existing physical storage.
+    /// Records keep their selected layout; primitive carriers use their
+    /// registered builtin storage. Forming a qualified type for this query
+    /// establishes no value or permission. The selected target supplies the
+    /// actual measurement.
+    pub(in crate::read) fn layout_query(
+        &mut self,
+        id: MachineId,
+        call: &TableCallExpression,
+        query: &crate::source_state::expression::DataLayoutQueryRequest,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        use language_core::data_layout_queries::DataLayoutQueryKind;
+        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        let crate::source_state::expression::DataLayoutQueryRequest::Type { kind, operand } = query
+        else {
+            return unserved("alignment of a live storage location");
+        };
+        if !operand.type_reference.is_valid()
+            || !call.arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+            || call.receiver.is_valid()
+        {
+            return unserved("layout query without exactly one type operand");
+        }
+        let value = self.value_type(id, operand.type_reference)?;
+        let subject = match value {
+            ValueType::Record(subject, _, _) => subject,
+            ValueType::Scalar(..) => self.storage_type(id, operand.type_reference, value)?,
+            ValueType::Rigid(_) => {
+                return unserved("layout query with an unresolved storage carrier");
+            }
+        };
+        let measurement = match kind {
+            DataLayoutQueryKind::Size => terminal_psi::LayoutMeasurement::Size,
+            DataLayoutQueryKind::Alignment => terminal_psi::LayoutMeasurement::Alignment,
+        };
+        let scalar_type = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .map_err(|_| refuse_at(id, Unserved::Call("u64 carrier")))?,
+        );
+        let application = self
+            .scalar_applications
+            .layout(subject, measurement, scalar_type)
+            .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?;
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::ScalarApplication { application },
+            result: Some(ValueType::plain(scalar_type)),
+            source,
+        })
+    }
+
+    /// A sealed ordinary borrow returns the source's existing permission.
+    /// Its closed result belongs to the actual application, never to the
+    /// type a caller hopes to receive. Other interpretations still need
+    /// their evaluated policy, content, profile and resident correspondence.
+    pub(super) fn borrow_factory_call(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        call: &TableCallExpression,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        use crate::source_state::expression::AccessBorrowBacking;
+        use crate::source_state::types::TypeReferenceNode;
+
+        let typed = self.typed;
+        let Some(factory) = typed.access_borrow_factory(call.target_symbol).copied() else {
+            return Ok(None);
+        };
+        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
+        self.visible_to(id, factory.factory)?;
+        self.direct_selection(
+            id,
+            call.target_symbol,
+            call.authored_call_selection,
+            call.authored_call_binding,
+        )?;
+        let namespace = typed
+            .expression_table
+            .name_path_node(call.receiver)
+            .map_or_else(SymbolHandle::invalid, |path| path.symbol);
+        if (call.receiver.is_valid() && !self.names_requirement(call.target_symbol, namespace))
+            || call.build_selection.is_valid()
+            || call.static_requirement_dispatch.is_some()
+            || call.requirement_application.is_valid()
+            || call.exact_coercion_target.is_valid()
+            || call.static_machine_parameter.is_valid()
+            || !call.evidence_arguments.is_empty()
+            || call.quotient_operation.is_some()
+            || call.private_layout_operation.is_some()
+            || call.installed_interrupt_operation.is_some()
+            || call.layout_query.is_some()
+            || call.native_code_layout.is_some()
+            || call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(unavailable(
+                "sealed borrow has another call operation or value receiver",
+            ));
+        }
+        let signature = typed
+            .bodyless_callable_signature(call.authored_machine_application, call.target_symbol)
+            .map_err(unavailable)?
+            .ok_or_else(|| {
+                unavailable("sealed borrow has no prepared closed declaration contract")
+            })?;
+        if !self.owns_call_arguments(
+            id,
+            call.authored_machine_application,
+            factory.factory,
+            &call.machine_arguments,
+        ) {
+            return Err(unavailable(
+                "sealed borrow application belongs to another source call owner",
+            ));
+        }
+        if !signature.type_parameters.is_empty()
+            || !signature.conformance_bounds.is_empty()
+            || !signature.invokes.is_empty()
+            || signature.suspends
+            || signature.blocks
+            || signature.service_reach_is_installation_bound
+            || signature.service_reach_row != crate::source_tables::ServiceReachRowTable::EMPTY_ROW
+            || !signature.declares_no_crash_route
+            || signature.termination_guarantee
+                != source_declarations::TerminationGuarantee::NoGuarantee
+            || !typed
+                .service_reach_rows
+                .services(signature.service_reach_row)
+                .is_empty()
+        {
+            return Err(unavailable(
+                "sealed borrow needs its complete static or operational contract",
+            ));
+        }
+        let bound_type =
+            |parameter| self.bound_type_argument(call.authored_machine_application, parameter);
+        let source_type = bound_type(factory.source_parameter)
+            .ok_or_else(|| unavailable("sealed borrow lost its exact source type argument"))?;
+        let view_type = bound_type(factory.view_parameter)
+            .ok_or_else(|| unavailable("sealed borrow lost its complete view type argument"))?;
+        let Some([parameter]) = typed.state_signature_parameters(signature).as_array() else {
+            return Err(unavailable(
+                "sealed borrow closed declaration needs one source parameter",
+            ));
+        };
+        let TypeReferenceNode::Reference {
+            referee: declared_source,
+            access: source_access,
+            ..
+        } = typed
+            .type_reference_table
+            .type_reference(parameter.type_reference)
+        else {
+            return Err(unavailable(
+                "sealed borrow source parameter is not its declared reference",
+            ));
+        };
+        let TypeReferenceNode::Reference {
+            referee: declared_view,
+            access: result_access,
+            ..
+        } = typed
+            .type_reference_table
+            .type_reference(signature.return_type)
+        else {
+            return Err(unavailable(
+                "sealed borrow result is not its declared reference",
+            ));
+        };
+        let same_index = |scope: &crate::source_state::SourceTypeScope, reference, bound| {
+            scope
+                .index_identity(typed, reference)
+                .is_some_and(|identity| scope.index_identity(typed, bound) == Some(identity))
+        };
+        if !same_index(&self.source_scope, *declared_view, view_type)
+            || *source_access != factory.access
+            || *result_access != factory.access
+            || parameter.is_const
+            || parameter.relevance.is_erased()
+            || parameter.is_mutable != (factory.access == ReferenceAccess::Mutable)
+        {
+            return Err(unavailable(
+                "sealed borrow closed signature differs from its source and view binders",
+            ));
+        }
+        let [argument] = typed.expression_table.expression_handles(call.arguments) else {
+            return Err(unavailable(
+                "sealed borrow needs exactly one actual source argument",
+            ));
+        };
+        if let AccessBorrowBacking::Resident {
+            placement_parameter,
+            extent,
+            granted,
+            resident,
+        } = factory.backing
+        {
+            let placement = bound_type(placement_parameter)
+                .ok_or_else(|| unavailable("resident borrow lost its exact placement argument"))?;
+            let (expected, false, Some(loan)) = self.formal(id, parameter)? else {
+                return Err(unavailable(
+                    "resident backing is not a borrowed source parameter",
+                ));
+            };
+            let ValueType::Record(record, qualification, _) = expected else {
+                return Err(unavailable(
+                    "resident backing has no retained extent carrier",
+                ));
+            };
+            let domains = qualification.domains;
+            let instance = domains
+                .members()
+                .find(|domain| domain.declaration == resident);
+            let Some([declared_placement, declared_schema]) = instance
+                .and_then(|domain| typed.domain_arguments_for_instance(resident, domain.identity))
+            else {
+                return Err(unavailable(
+                    "resident borrow lost its closed domain arguments",
+                ));
+            };
+            let granted_instance = domains.members().find(|domain| {
+                domain.declaration == granted
+                    && typed
+                        .domain_definition(granted)
+                        .is_some_and(|definition| definition.semantic_id == domain.identity)
+            });
+            if self
+                .record_sources
+                .get(record)
+                .map(|source| source.declaration)
+                != Some(extent)
+                || qualification.policy.is_some()
+                || domains.members().count() != 2
+                || granted_instance.is_none()
+                || !same_index(&self.source_scope, *declared_placement, placement)
+                || !same_index(&self.source_scope, *declared_schema, source_type)
+            {
+                return Err(unavailable(
+                    "closed resident backing differs from its declared extent, placement or source schema",
+                ));
+            }
+
+            // Establish the ordinary input loan, including its invariant type
+            // arguments, before asking for evidence to interpret the content.
+            let (actual, _) = self.lent(id, slots, *argument, &loan, expected)?;
+            let carried = self.borrowed_argument_type(id, slots, &actual, expected, &loan)?;
+            if !self.same_type(carried, expected) {
+                return Err(self.mistyped(
+                    id,
+                    argument_source(&actual),
+                    crate::read::rejections::Destination::Parameter,
+                    Some(expected),
+                    carried,
+                    "resident loan and source parameter have different referent types",
+                ));
+            }
+            // A layout may change the view's representation. Its qualification
+            // must still include the domains of the original placement.
+            let placement = self.resident_index(id, source, placement, source_type)?;
+            let view_value = self.local_type(id, view_type)?;
+            let mut view = self.effective_qualification(view_value);
+            if let ValueType::Record(view_carrier, _, _) = view_value
+                && let Some(access_view) = self.access_view_for_carrier(view_carrier)
+                && let Some(domains) = view.domains.with(access_view.domain)
+            {
+                view.domains = domains;
+            }
+            if !placement.domains.is_subset_of(&view.domains) {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    format!(
+                        "the resident placement carries {}, but the requested view carries {}",
+                        self.domains_named(placement),
+                        self.domains_named(view),
+                    ),
+                ));
+            }
+            let ValueType::Record(view_carrier, _, _) = view_value else {
+                return Err(unavailable(
+                    "resident view needs evaluated layout, content, profile and policy custody",
+                ));
+            };
+            let Some(access_view) = self.access_view_for_carrier(view_carrier).cloned() else {
+                return Err(unavailable(
+                    "resident view needs evaluated layout, content, profile and policy custody",
+                ));
+            };
+            let source_value = self.local_type(id, source_type)?;
+            let ValueType::Record(source_record, _, _) = source_value else {
+                return Err(unavailable("resident source schema is not a record"));
+            };
+            if access_view.schema != source_record {
+                return Err(unavailable(
+                    "resident view schema disagrees with the resident content schema",
+                ));
+            }
+            let (base_field, length_field) = self.extent_geometry_fields(id, record)?;
+            let granted_domain = granted_instance.expect("checked above");
+            let resident_domain = instance.expect("checked above");
+            let ExpressionKind::Borrow { place, .. } = actual.kind else {
+                return Err(unavailable("resident loan is not a direct place borrow"));
+            };
+            let result = self.local_type(id, signature.return_type)?;
+            let regions = self.formed_loan_regions(id, slots, &place)?;
+            let result = crate::read::places::with_regions(result, regions);
+            return Ok(Some(Expression {
+                call_context: None,
+                result: Some(result),
+                kind: ExpressionKind::EstablishAccessReference {
+                    access: factory.access,
+                    place,
+                    resident: Some(crate::body::ReadResidentReference {
+                        extent_carrier: record,
+                        base: base_field,
+                        length: length_field,
+                        granted: granted_domain,
+                        resident: resident_domain,
+                    }),
+                },
+                source,
+            }));
+        }
+        // Ordinary identity views can return a loan only when no remaining
+        // contract needs evidence. A resident argument mismatch is an error
+        // even when the closed header also has predicate obligations.
+        if !signature.contracts.is_empty() {
+            return Err(unavailable(
+                "sealed borrow needs its complete static or operational contract",
+            ));
+        }
+        if !same_index(&self.source_scope, *declared_source, source_type) {
+            return Err(unavailable(
+                "sealed borrow closed source differs from its source binder",
+            ));
+        }
+        let source_value = self.local_type(id, source_type)?;
+        let view_value = self.local_type(id, view_type)?;
+        if let ValueType::Record(view_carrier, view_qual, _) = view_value
+            && let Some(access_view) = self.access_view_for_carrier(view_carrier).cloned()
+            && let ValueType::Record(source_record, source_qual, _) = source_value
+            && access_view.schema == source_record
+            && view_qual == Qualification::NONE
+            && source_qual == Qualification::NONE
+        {
+            let (expected, false, Some(loan)) = self.formal(id, parameter)? else {
+                return Err(unavailable(
+                    "placed RAM borrow is not a borrowed source parameter",
+                ));
+            };
+            let (actual, _) = self.lent(id, slots, *argument, &loan, expected)?;
+            let ExpressionKind::Borrow { place, .. } = actual.kind else {
+                return Err(unavailable("placed RAM loan is not a direct place borrow"));
+            };
+            let result = self.local_type(id, signature.return_type)?;
+            let regions = self.formed_loan_regions(id, slots, &place)?;
+            let result = crate::read::places::with_regions(result, regions);
+            return Ok(Some(Expression {
+                call_context: None,
+                result: Some(result),
+                kind: ExpressionKind::EstablishAccessReference {
+                    access: factory.access,
+                    place,
+                    resident: None,
+                },
+                source,
+            }));
+        }
+        if !self.same_type(Some(source_value), view_value) {
+            return Err(unavailable(
+                "a different qualified view needs evaluated policy, layout and backing correspondence",
+            ));
+        }
+        let result = self.local_type(id, signature.return_type)?;
+        Ok(Some(
+            self.borrow_value(id, slots, *argument, result, source)?,
+        ))
+    }
+}

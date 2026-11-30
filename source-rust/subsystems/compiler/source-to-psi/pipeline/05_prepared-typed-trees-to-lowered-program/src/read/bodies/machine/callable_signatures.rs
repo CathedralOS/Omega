@@ -1,0 +1,379 @@
+use super::*;
+
+impl<'t> Program<'t> {
+    /// Read the types, logical clauses and ceilings of a requirement.
+    /// Boundary publication retains its suspension and blocking flags on the
+    /// checked declaration, and an actual call still owes their proof. Other
+    /// consumers use the same operational ceilings on their callable contract.
+    pub(in crate::read) fn declared_requirement_signature(
+        &mut self,
+        id: MachineId,
+        requirement: &StateSignature,
+        arguments: &[semantic_vocabulary::ScalarTerm],
+    ) -> Checked<(Signature, MachineNames)> {
+        self.callable_signature(
+            id,
+            requirement,
+            RequirementValues::Bound(arguments),
+            Declarer::Requirement {
+                declares_no_crash_route: requirement.declares_no_crash_route,
+            },
+        )
+    }
+
+    pub(in crate::read) fn runtime_callable_signature(
+        &mut self,
+        id: MachineId,
+        signature: &'t StateSignature,
+    ) -> Checked<(Signature, MachineNames)> {
+        self.admitted_declarations.include(signature.symbol);
+        self.callable_signature(
+            id,
+            signature,
+            RequirementValues::Bound(&[]),
+            Declarer::RuntimeCallable {
+                declares_no_crash_route: signature.declares_no_crash_route,
+            },
+        )
+    }
+
+    /// Boundary omission rules belong to its published interface. Its
+    /// operational header is authenticated by the boundary reader.
+    pub(in crate::read) fn boundary_signature(
+        &mut self,
+        id: MachineId,
+        signature: &StateSignature,
+    ) -> Checked<(Signature, MachineNames)> {
+        self.callable_signature(
+            id,
+            signature,
+            RequirementValues::Bound(&[]),
+            Declarer::Boundary {
+                declares_no_crash_route: signature.declares_no_crash_route,
+            },
+        )
+    }
+
+    /// Type-check a requirement in its exact declaration or applied scope.
+    /// Abstract borrowed carriers stay logical and are never physical headers.
+    pub(in crate::read) fn static_requirement_signature(
+        &mut self,
+        id: MachineId,
+        signature: &StateSignature,
+        scope: crate::read::traits::RequirementTypeScope,
+        is_boundary: bool,
+        abstract_schema: bool,
+    ) -> Checked<Signature> {
+        if (!abstract_schema && !signature.type_parameters.is_empty())
+            || !signature.conformance_bounds.is_empty()
+            || (is_boundary && signature.is_default)
+            || !signature.native_callback_parameters.is_empty()
+        {
+            return Err(refuse_at(
+                id,
+                Unserved::Declaration(
+                    "static requirement with unrepresented binders, defaults or callbacks",
+                ),
+            ));
+        }
+        let reading_schema = std::mem::replace(&mut self.reading_schema, abstract_schema);
+        let binders = if abstract_schema {
+            match self.rigid_requirement_binders(id, signature) {
+                Ok(binders) => binders,
+                Err(error) => {
+                    self.reading_schema = reading_schema;
+                    return Err(error);
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        // The schema retains these binders as its own logical formals below.
+        // Reading that metadata must preserve the executable closure's scope;
+        // a standalone generic check form owns its binders in generic_trait.
+        let outer = std::mem::replace(&mut self.scope, scope.values);
+        let outer_source = std::mem::replace(&mut self.source_scope, scope.source);
+        let declared = if abstract_schema {
+            Declarer::Schema {
+                declares_no_crash_route: signature.declares_no_crash_route,
+                is_boundary,
+            }
+        } else if is_boundary {
+            Declarer::Boundary {
+                declares_no_crash_route: signature.declares_no_crash_route,
+            }
+        } else {
+            Declarer::Requirement {
+                declares_no_crash_route: signature.declares_no_crash_route,
+            }
+        };
+        let previous_elisions = self
+            .elided_lifetimes
+            .iter_mut()
+            .find(|(owner, _)| *owner == signature.symbol)
+            .map(|(_, count)| std::mem::replace(count, 0));
+        let elision = std::mem::replace(
+            &mut self.elision,
+            crate::read::regions::Elision::Inputs(signature.symbol),
+        );
+        let owner = std::mem::replace(&mut self.lifetime_owner, signature.symbol);
+        let result = self.contract(
+            id,
+            signature.symbol,
+            signature.parameters,
+            signature.return_type,
+            signature.contracts,
+            declared,
+            &binders,
+            &[],
+        );
+        self.lifetime_owner = owner;
+        self.elision = elision;
+        self.reading_schema = reading_schema;
+        self.scope = outer;
+        self.source_scope = outer_source;
+        if let Some((_, count)) = self
+            .elided_lifetimes
+            .iter_mut()
+            .find(|(owner, _)| *owner == signature.symbol)
+        {
+            *count = (*count).max(previous_elisions.unwrap_or(0));
+        }
+        let (mut lowered, _) = result?;
+        self.complete_callable_signature(id, signature, &mut lowered)?;
+        Ok(lowered)
+    }
+
+    /// Read a required callback header for refinement without registering an
+    /// abstract call target in the executable closure.
+    pub(in crate::read) fn callback_requirement_signature(
+        &mut self,
+        id: MachineId,
+        signature: &StateSignature,
+    ) -> Checked<Signature> {
+        self.applied_requirement_signature(id, signature, RequirementValues::Bound(&[]))
+            .map(|(signature, _)| signature)
+    }
+
+    pub(in crate::read) fn applied_requirement_signature(
+        &mut self,
+        id: MachineId,
+        requirement: &StateSignature,
+        arguments: RequirementValues<'_>,
+    ) -> Checked<(Signature, MachineNames)> {
+        self.callable_signature(
+            id,
+            requirement,
+            arguments,
+            Declarer::Requirement {
+                declares_no_crash_route: requirement.declares_no_crash_route,
+            },
+        )
+    }
+
+    /// Machine requirements and stored callable types share one signature
+    /// reader. Their different omission and borrowing rules stay explicit.
+    pub(super) fn callable_signature(
+        &mut self,
+        id: MachineId,
+        requirement: &StateSignature,
+        arguments: RequirementValues<'_>,
+        declared: Declarer,
+    ) -> Checked<(Signature, MachineNames)> {
+        // These are the declaration's parameters, not a new family whenever
+        // another call reads its header. Each invocation later substitutes
+        // them with its own actual regions (`call_of`).
+        let previous_elisions = self
+            .elided_lifetimes
+            .iter_mut()
+            .find(|(owner, _)| *owner == requirement.symbol)
+            .map(|(_, count)| std::mem::replace(count, 0));
+        let elision = std::mem::replace(
+            &mut self.elision,
+            crate::read::regions::Elision::Inputs(requirement.symbol),
+        );
+        let owner = std::mem::replace(&mut self.lifetime_owner, requirement.symbol);
+        let read = self.read_callable_signature(id, requirement, arguments, declared);
+        self.lifetime_owner = owner;
+        self.elision = elision;
+        if let Some((_, count)) = self
+            .elided_lifetimes
+            .iter_mut()
+            .find(|(owner, _)| *owner == requirement.symbol)
+        {
+            *count = (*count).max(previous_elisions.unwrap_or(0));
+        }
+        let (mut signature, names) = read?;
+        self.complete_callable_signature(id, requirement, &mut signature)?;
+        Ok((signature, names))
+    }
+
+    // Every bodyless signature uses its own invocation row. Omission closes
+    // that row to no synchronous entry; it does not request body inference.
+    pub(super) fn complete_callable_signature(
+        &mut self,
+        id: MachineId,
+        source: &StateSignature,
+        signature: &mut Signature,
+    ) -> Checked<()> {
+        signature.reaches = self.reach_ceiling(id, source.symbol, source.service_reach_row)?;
+        signature.invokes = self.entry_ceiling(
+            id,
+            self.typed.state_signature_invokes(source),
+            span(
+                |span| self.typed.state_parameters.span(span),
+                source.parameters,
+                id,
+                "callable parameter span",
+            )?,
+            true,
+        )?;
+        signature.operational = crate::body::OperationalCeilings {
+            suspension: Some(source.suspends),
+            blocking: Some(source.blocks),
+        };
+        signature.termination = self.requirement_termination(id, source)?;
+        self.retain_signature_view(source);
+        Ok(())
+    }
+
+    pub(super) fn retain_signature_view(&mut self, signature: &StateSignature) {
+        self.admitted_declarations.include(signature.symbol);
+        let owner = self.signature_view_owner.unwrap_or(signature.symbol);
+        if !self
+            .admitted_signature_views
+            .iter()
+            .zip(&self.admitted_signature_view_owners)
+            .any(|(retained, reader)| retained == signature && *reader == owner)
+        {
+            self.admitted_signature_views.push(signature.clone());
+            self.admitted_signature_view_owners.push(owner);
+        }
+    }
+
+    pub(super) fn read_callable_signature(
+        &mut self,
+        id: MachineId,
+        requirement: &StateSignature,
+        arguments: RequirementValues<'_>,
+        declared: Declarer,
+    ) -> Checked<(Signature, MachineNames)> {
+        self.served(id, requirement.symbol)?;
+        let unserved = |what| Err(refuse_at(id, Unserved::Machine(what)));
+        if let Some(closed) = self
+            .typed
+            .closed_requirement_application(requirement.symbol)
+        {
+            use crate::source_state::static_operand_binding::{Stop, type_argument_meets_bounds};
+            if closed.invocation_contract_parameters.len() != closed.local_arguments.len() {
+                return unserved("closed requirement lost one or more arguments");
+            }
+            for (parameter, actual) in closed
+                .invocation_contract_parameters
+                .iter()
+                .zip(closed.local_arguments.iter())
+            {
+                if parameter.bounds == crate::source_state::data::DataProperties::default() {
+                    continue;
+                }
+                let Some(reference) = actual.static_operand().filter(|_| {
+                    parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                }) else {
+                    return unserved(
+                        "a bounded requirement parameter needs a static type argument",
+                    );
+                };
+                type_argument_meets_bounds(self.typed, parameter, reference).map_err(|reason| {
+                    match reason {
+                        Stop::Rejected(detail) => {
+                            crate::reject(id, self.declared_at(requirement.symbol), detail)
+                        }
+                        Stop::Unserved(reason) => crate::read::unavailable(id, reason),
+                        Stop::Defect(reason) => crate::read::unavailable(id, reason),
+                    }
+                })?;
+            }
+        }
+        // Named lifetimes belong to this declaration just as elided inputs
+        // do. The shared contract reader retains their regions; each call
+        // instantiates them and signature refinement checks their relations.
+        // Reading that relation supplies neither backing nor a result loan.
+        if !requirement.conformance_bounds.is_empty() {
+            return Err(refuse_parameters(
+                id,
+                "requirement with conformance bounds",
+                requirement.name.as_str(),
+            ));
+        }
+        let (rigid, bound) = match arguments {
+            RequirementValues::Bound(arguments) => {
+                let binders = self.requirement_binders(id, requirement)?;
+                if binders.len() != arguments.len()
+                    || binders
+                        .iter()
+                        .zip(arguments)
+                        .any(|((_, scalar_type), value)| value.scalar_type() != *scalar_type)
+                {
+                    return unserved("value arguments that are not the requirement's parameters");
+                }
+                (
+                    Vec::new(),
+                    binders
+                        .iter()
+                        .map(|(symbol, _)| *symbol)
+                        .zip(arguments.iter().cloned())
+                        .collect::<Vec<_>>(),
+                )
+            }
+            RequirementValues::Rigid => {
+                (self.rigid_requirement_binders(id, requirement)?, Vec::new())
+            }
+        };
+        if !requirement.native_callback_parameters.is_empty()
+            || (requirement.is_default
+                && !self
+                    .typed
+                    .trait_machine_signature(requirement.symbol)
+                    .is_some_and(|(owner, _)| !owner.is_boundary))
+        {
+            return unserved("default or native-callback requirement");
+        }
+        // A rigid reading keeps each `const` binder as this machine's input,
+        // so a formal sized by one (`items: @[u8; Count]`) names that input.
+        let inputs = if rigid.is_empty() {
+            Vec::new()
+        } else {
+            self.requirement_const_inputs(id, requirement)?
+        };
+        // A free machine owns its effects and application. Its entry owns the
+        // reserved result in its clauses, just as for a machine with a body.
+        let clause_owner = match self.typed.machine_by_symbol(requirement.symbol) {
+            Some(machine) if machine.has_bodyless_signature() => {
+                let Some([entry]) = self.typed.machine_states(machine).as_array() else {
+                    return unserved("bodyless machine contract without its unique entry");
+                };
+                entry.symbol
+            }
+            _ => requirement.symbol,
+        };
+        let outer = std::mem::replace(&mut self.const_scope, inputs);
+        let read = self.contract(
+            id,
+            clause_owner,
+            requirement.parameters,
+            requirement.return_type,
+            requirement.contracts,
+            declared,
+            &rigid,
+            &bound,
+        );
+        self.const_scope = outer;
+        let (signature, mut names) = read?;
+        names.machine = requirement.name.as_str().to_owned();
+        names.declared = self
+            .typed
+            .symbols
+            .symbol_provenance_source_span(requirement.symbol);
+        Ok((signature, names))
+    }
+}
