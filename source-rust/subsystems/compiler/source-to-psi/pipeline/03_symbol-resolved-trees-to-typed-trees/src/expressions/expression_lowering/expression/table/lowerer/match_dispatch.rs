@@ -1,0 +1,271 @@
+use super::{Diagnostic, ExpressionTableLowerer, lower_name, resolved, typed};
+use crate::tables::expression_table;
+use arena::Handle;
+
+impl ExpressionTableLowerer<'_, '_> {
+    pub(crate) fn lower_match(
+        &mut self,
+        dispatch: resolved::expression::TableMatchExpression,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        let outer_captures = self.match_captures.len();
+        let lowered = (|| {
+            let mut captures = Vec::new();
+            for &authored in self.source.match_captures(dispatch) {
+                let subject = self.source.match_subject(authored).subject;
+                let value = self.lower_value(subject)?;
+                let capture = self.target().insert_match_subject(value);
+                captures.push((authored, subject, capture));
+            }
+            self.match_captures.extend(
+                captures
+                    .iter()
+                    .map(|&(authored, _, capture)| (authored, capture)),
+            );
+            let subjects = self
+                .target()
+                .insert_match_captures(captures.iter().map(|&(_, _, capture)| capture));
+            let mut arms = Vec::new();
+            for arm in self.source.match_arms(dispatch.arms) {
+                let components = self.source.match_patterns(arm.patterns);
+                if !components.is_empty() && components.len() != captures.len() {
+                    return Err(Diagnostic::error("resolved match row lost a subject"));
+                }
+                let mut patterns = Vec::with_capacity(components.len());
+                for (&component, &(_, subject, capture)) in components.iter().zip(&captures) {
+                    let pattern = match component {
+                        resolved::expression::MatchPattern::Value(value) => {
+                            typed::expression::MatchPattern::Value(self.lower_value(value)?)
+                        }
+                        resolved::expression::MatchPattern::Wildcard => {
+                            typed::expression::MatchPattern::Wildcard
+                        }
+                        resolved::expression::MatchPattern::Destructure(pattern)
+                            if pattern.subject_binding.is_valid() =>
+                        {
+                            // Uses of a whole-value binding already name this capture.
+                            // Binding the subject performs no run-time test.
+                            typed::expression::MatchPattern::Wildcard
+                        }
+                        resolved::expression::MatchPattern::Destructure(pattern) => {
+                            typed::expression::MatchPattern::Destructure(
+                                self.lower_destructure_pattern(pattern, subject, capture, None)?,
+                            )
+                        }
+                    };
+                    patterns.push(pattern);
+                }
+                arms.push(typed::expression::TableMatchArm {
+                    patterns: self.target().insert_match_patterns(patterns),
+                    guard: self.lower_value(arm.guard)?,
+                    value: self.lower(arm.value)?,
+                    source_span: arm.source_span,
+                });
+            }
+            let arms = self.target().insert_match_arms(arms);
+            Ok(self
+                .target()
+                .insert(typed::expression::ExpressionNode::Match(
+                    typed::expression::TableMatchExpression { subjects, arms },
+                )))
+        })();
+        self.match_captures.truncate(outer_captures);
+        lowered
+    }
+
+    fn lower_destructure_pattern(
+        &mut self,
+        pattern: resolved::expression::TableDestructurePattern,
+        subject: resolved::expression::ExpressionHandle,
+        capture: Handle<typed::expression::CompletedValueCapture>,
+        completed_subject: Option<typed::expression::ExpressionHandle>,
+    ) -> Result<typed::expression::TableDestructurePattern, Diagnostic> {
+        let program = self.program.ok_or_else(|| {
+            Diagnostic::error(
+                "structural match predicates require their resolved declaration context",
+            )
+        })?;
+        if !pattern.condition.is_valid() {
+            return Err(Diagnostic::error(
+                "structural match has no resolved executable predicate",
+            ));
+        }
+        let application_type =
+            self.lower_application_type(pattern.application_type, pattern.head)?;
+        let head = self.lower_value(pattern.head)?;
+        let mut fields = Vec::new();
+        let written = self.source.match_fields(pattern.fields);
+        // A positional pattern's rows name no field. The
+        // subject's record gives each place its field here.
+        // The arm keeps its own `has_rest`, so a field only
+        // `..` covers gets no row.
+        let record = self.types_at(program, subject).record(subject)?;
+        let placed =
+            crate::patterns::data_patterns::field_rows(self.source, subject, written, record)?;
+        let written = if placed.is_some() { &[][..] } else { written };
+        for row in placed
+            .into_iter()
+            .flat_map(|placed| placed.fields)
+            .filter(|row| row.written)
+        {
+            use typed::expression::MatchFieldAction;
+            let action = match &row.action {
+                resolved::expression::MatchFieldAction::Bind(binding) => {
+                    MatchFieldAction::Bind(lower_name(binding))
+                }
+                resolved::expression::MatchFieldAction::Equal(value) => {
+                    MatchFieldAction::Equal(self.lower_value(*value)?)
+                }
+                resolved::expression::MatchFieldAction::Waive => MatchFieldAction::Waive,
+            };
+            fields.push(typed::expression::TableMatchField {
+                component: language_core::PatternComponent::Fields,
+                member: lower_name(&row.field.name),
+                field_symbol: row.field.symbol,
+                action,
+            });
+        }
+        for field in written {
+            use typed::expression::MatchFieldAction;
+            let action = match &field.action {
+                resolved::expression::MatchFieldAction::Bind(binding) => {
+                    MatchFieldAction::Bind(lower_name(binding))
+                }
+                resolved::expression::MatchFieldAction::Equal(value) => {
+                    MatchFieldAction::Equal(self.lower_value(*value)?)
+                }
+                resolved::expression::MatchFieldAction::Waive => MatchFieldAction::Waive,
+            };
+            fields.push(typed::expression::TableMatchField {
+                component: field.component,
+                member: lower_name(&field.member),
+                field_symbol: field.field_symbol,
+                action,
+            });
+        }
+        let guard = self.lower_value(pattern.guard)?;
+        let predicate = self.lower_value(pattern.condition)?;
+        use typed::expression::{
+            BinaryOperator, ExpressionNode, TableBinaryExpression, TableSavedSubject,
+        };
+        let saved = completed_subject.unwrap_or_else(|| {
+            self.target()
+                .insert(ExpressionNode::SavedSubject(TableSavedSubject {
+                    component: Default::default(),
+                    capture,
+                    pattern_head: head,
+                }))
+        });
+        let case = expression_table(self.target_trees)
+            .name_path_node(head)
+            .map(|name| name.symbol)
+            .filter(|symbol| {
+                symbol.is_valid()
+                    && program.symbols.get(*symbol).kind == symbols::SymbolKind::Variant
+            });
+        let condition = if case.is_some() {
+            let tag = self
+                .target()
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                    left: saved,
+                    operator: BinaryOperator::CaseMembership,
+                    right: head,
+                }));
+            self.target()
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                    left: tag,
+                    operator: BinaryOperator::And,
+                    right: predicate,
+                }))
+        } else {
+            predicate
+        };
+        let fields = self.target().insert_match_fields(fields);
+        let proof_selectors = self
+            .source
+            .match_proof_selectors(pattern.proof_selectors)
+            .iter()
+            .map(|selector| typed::statement::OutcomeProofSelector {
+                output_field: lower_name(&selector.output_field),
+                binding: lower_name(&selector.binding),
+            })
+            .collect::<Vec<_>>();
+        let proof_selectors = self.target().insert_match_proof_selectors(proof_selectors);
+        Ok(typed::expression::TableDestructurePattern {
+            application_type,
+            head,
+            fields,
+            has_rest: pattern.has_rest,
+            guard,
+            condition,
+            proof_selectors,
+        })
+    }
+
+    pub(crate) fn lower_transition_pattern(
+        &mut self,
+        retained: resolved::statement::TransitionPattern,
+    ) -> Result<typed::statement::TransitionPattern, Diagnostic> {
+        let subject = self.lower_value(retained.subject)?;
+        let pattern = self.lower_destructure_pattern(
+            retained.pattern,
+            retained.subject,
+            Handle::invalid(),
+            Some(subject),
+        )?;
+        Ok(typed::statement::TransitionPattern {
+            is_structural: retained.is_structural,
+            subject,
+            pattern,
+        })
+    }
+
+    pub(crate) fn lower_saved_subject(
+        &mut self,
+        saved: resolved::expression::TableSavedSubject,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        let definition = self.source.match_subject(saved.capture);
+        if definition.purpose == resolved::expression::SubjectCapturePurpose::Transition {
+            // This is an alias of the dispatch's already completed local, not
+            // another expression-match capture or an additional evaluation.
+            let subject = self.lower_value(definition.subject)?;
+            if saved.component == language_core::PatternComponent::Fields {
+                return Ok(subject);
+            }
+            if !matches!(
+                self.target().expression(subject),
+                typed::expression::ExpressionNode::Name(_)
+            ) {
+                return Err(Diagnostic::error(
+                    "transition case component lost its completed subject local",
+                ));
+            }
+            let copy = self.target().insert_copy(subject);
+            self.target().set_pattern_component(copy, saved.component);
+            return Ok(copy);
+        }
+        let capture = self
+            .match_captures
+            .iter()
+            .rev()
+            .find_map(|(source, target)| (*source == saved.capture).then_some(*target))
+            .ok_or_else(|| {
+                Diagnostic::error("saved subject has no enclosing typed match capture")
+            })?;
+        let pattern_head = self.lower_value(saved.pattern_head)?;
+        Ok(self
+            .target()
+            .insert(typed::expression::ExpressionNode::SavedSubject(
+                typed::expression::TableSavedSubject {
+                    component: saved.component,
+                    capture,
+                    pattern_head,
+                },
+            )))
+    }
+}
