@@ -978,6 +978,10 @@ pub(crate) struct Prover<'a> {
     /// A branch already assumes one alternative of each cut on this path.
     /// Splitting that exact predicate again supplies no new information.
     active_cuts: Vec<ActiveCut>,
+    /// Number of `active_cuts` inherited when this `Prover` was constructed.
+    /// `failed_goals` is only consulted/populated while `active_cuts.len()`
+    /// equals this baseline (never during `split_with_scope`'s temporary push).
+    initial_active_cuts: usize,
     /// An auxiliary sign query can revisit its parent through contradiction
     /// search. The same goal under these unchanged premises supplies no proof.
     active_goals: Vec<Proposition>,
@@ -1559,6 +1563,7 @@ impl<'a> Prover<'a> {
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
             case_combinations_exhausted: false,
             active_cuts: Vec::new(),
+            initial_active_cuts: 0,
             active_goals: Vec::new(),
             active_goal_hit_depth: usize::MAX,
             failed_goals: std::collections::BTreeMap::new(),
@@ -2111,7 +2116,7 @@ impl<'a> Prover<'a> {
             self.step_limit = budget;
         }
         if !top_level
-            && self.active_cuts.is_empty()
+            && self.active_cuts.len() == self.initial_active_cuts
             && let Some(&reason) =
                 self.failed_goals
                     .get(&(self.case_split, self.refuting, goal.clone()))
@@ -2131,7 +2136,7 @@ impl<'a> Prover<'a> {
         let inner_hit_depth = self.active_goal_hit_depth;
         self.active_goal_hit_depth = saved_hit_depth.min(inner_hit_depth);
         if let Err(reason) = result
-            && self.active_cuts.is_empty()
+            && self.active_cuts.len() == self.initial_active_cuts
             && !self.steps_exhausted
             && !self.case_combinations_exhausted
             && inner_hit_depth >= depth
@@ -2859,6 +2864,7 @@ impl<'a> Prover<'a> {
         // The parent resumes after this branch. Nested cuts are popped by
         // split on both a successful proof and a failed alternative.
         branch.active_cuts = std::mem::take(&mut self.active_cuts);
+        branch.initial_active_cuts = branch.active_cuts.len();
         let proof = branch.prove(goal);
         self.active_cuts = branch.active_cuts;
         self.remaining_case_combinations = branch.remaining_case_combinations;

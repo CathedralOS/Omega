@@ -1622,9 +1622,217 @@ pub(crate) fn check<'a>(
         let changes = &weakened[changed_since..];
         let mut failed = Vec::new();
         let mut will_weaken: Vec<BlockId> = Vec::new();
-        for (slot, &(index, obligation, edge, point)) in machine.plan.obligations.iter().enumerate()
-        {
-            if !changes.is_empty() || !will_weaken.is_empty() {
+        let try_parallel = worker_budget::current_workers() > 1
+            && activity.has_constant_search_budget()
+            && machine.plan.obligations.len() >= 16;
+        let mut parallel_groups: Vec<(
+            BlockId,
+            bool,
+            Vec<(
+                usize,
+                usize,
+                ObligationId,
+                EdgeId,
+                ProgramPoint,
+                Proposition,
+            )>,
+        )> = Vec::new();
+        let mut parallel_count = 0usize;
+        let mut sequential_slots = Vec::new();
+        if try_parallel {
+            for (slot, &(index, obligation, edge, point)) in
+                machine.plan.obligations.iter().enumerate()
+            {
+                let (target, _, _) = machine
+                    .storage
+                    .arrival(edge, Construct::Obligation(obligation))?;
+                if !changes.is_empty() {
+                    let mut affected = changes.contains(&target);
+                    for &block in changes {
+                        if affected {
+                            break;
+                        }
+                        affected = machine
+                            .graph
+                            .dominates(ProgramPoint::BlockEntry(block), point)?;
+                    }
+                    if !affected {
+                        continue;
+                    }
+                }
+                let kind = ObligationKind::ArrivalInvariant { edge };
+                let formed = goal(
+                    machine.module,
+                    machine.lowered,
+                    (machine.storage, references),
+                    machine.id,
+                    obligation,
+                    &kind,
+                    tables,
+                    machine.types,
+                    machine.ranking_bindings,
+                );
+                match formed {
+                    Ok(prop) if !matches!(prop, Proposition::DeclarationIdentity(ref clause) if !clause.is_float_meaning()) =>
+                    {
+                        parallel_count += 1;
+                        if let Some(group) =
+                            parallel_groups.iter_mut().find(|(t, _, _)| *t == target)
+                        {
+                            group.2.push((slot, index, obligation, edge, point, prop));
+                        } else {
+                            let can_weaken = predicate_row(tables, target).is_some_and(|row| {
+                                let required = declared
+                                    .iter()
+                                    .find(|(block, _)| *block == target)
+                                    .map_or(&Proposition::Truth, |(_, predicate)| predicate);
+                                tables
+                                    .knowledge
+                                    .get(row)
+                                    .and_then(|entry| tables.propositions.get(entry.proposition))
+                                    .is_some_and(|current| current != *required)
+                            });
+                            parallel_groups.push((
+                                target,
+                                can_weaken,
+                                vec![(slot, index, obligation, edge, point, prop)],
+                            ));
+                        }
+                    }
+                    other => {
+                        sequential_slots.push((slot, index, obligation, edge, point, Some(other)));
+                    }
+                }
+            }
+            if parallel_count < 16 || parallel_groups.len() < 2 {
+                // Below parallel threshold: hand all collected items to sequential path.
+                for (_, _, items) in parallel_groups.drain(..) {
+                    for (slot, index, obligation, edge, point, prop) in items {
+                        sequential_slots.push((
+                            slot,
+                            index,
+                            obligation,
+                            edge,
+                            point,
+                            Some(Ok(prop)),
+                        ));
+                    }
+                }
+                sequential_slots.sort_unstable_by_key(|(slot, ..)| *slot);
+            }
+        } else {
+            for (slot, &(index, obligation, edge, point)) in
+                machine.plan.obligations.iter().enumerate()
+            {
+                sequential_slots.push((slot, index, obligation, edge, point, None));
+            }
+        }
+        if !parallel_groups.is_empty() {
+            use rayon::prelude::*;
+            let record_counterexamples = counterexamples.is_some();
+            let context = machine.context;
+            let graph = machine.graph;
+            let id = machine.id;
+            let unreached = machine.unreached;
+            let verified_arrivals = &machine.plan.verified_arrivals;
+            let tables_ref: &MachineTables = tables;
+            let mut group_results: Vec<_> = parallel_groups
+                .into_par_iter()
+                .with_max_len(1)
+                .map_init(
+                    || crate::KnowledgeIndex::new(graph, tables_ref),
+                    |knowledge, (target, can_weaken, items)| {
+                        let mut local_activity = activity.continuation();
+                        let mut local_ce = Vec::new();
+                        let mut verdicts = Vec::with_capacity(items.len());
+                        for (slot, index, obligation, edge, point, prop) in items {
+                            let verdict = match knowledge {
+                                Ok(knowledge) => crate::decide_indexed_cached(
+                                    context,
+                                    graph,
+                                    tables_ref,
+                                    knowledge,
+                                    id,
+                                    obligation,
+                                    point,
+                                    prop,
+                                    unreached,
+                                    verified_arrivals,
+                                    slot,
+                                    &mut local_activity,
+                                    record_counterexamples.then_some(&mut local_ce),
+                                )
+                                .map(Discharged::Certificate),
+                                Err(refused) => Err(refused.clone()),
+                            };
+                            let err = verdict.is_err();
+                            verdicts.push((slot, index, obligation, edge, verdict));
+                            if err && can_weaken {
+                                break;
+                            }
+                        }
+                        (target, verdicts, local_activity, local_ce)
+                    },
+                )
+                .collect();
+            for (_, _, local_activity, _) in &mut group_results {
+                activity.record_continuation_work(local_activity);
+            }
+            for (target, verdicts, local_activity, local_ce) in group_results {
+                activity.finish_continuation(local_activity);
+                if let Some(ce_out) = counterexamples.as_deref_mut() {
+                    ce_out.extend(local_ce);
+                }
+                for (slot, index, obligation, _edge, verdict) in verdicts {
+                    let refuse = |detail: &str| {
+                        refusal(
+                            RefusalReason::ForeignIdentity,
+                            machine.id,
+                            Construct::Obligation(obligation),
+                            detail,
+                        )
+                    };
+                    slot_proved[slot] = verdict.is_ok();
+                    if verdict.is_err()
+                        && let Some(row) = predicate_row(tables, target)
+                        && !failed.contains(&(target, row))
+                    {
+                        let required = declared
+                            .iter()
+                            .find(|(block, _)| *block == target)
+                            .map_or(&Proposition::Truth, |(_, predicate)| predicate);
+                        if tables
+                            .knowledge
+                            .get(row)
+                            .and_then(|entry| tables.propositions.get(entry.proposition))
+                            .is_some_and(|current| current != *required)
+                        {
+                            will_weaken.push(target);
+                        }
+                        failed.push((target, row));
+                    }
+                    if let Some(verdicts_out) = decided.as_deref_mut() {
+                        *verdicts_out.get_mut(index).ok_or_else(|| {
+                            refuse("the obligation is past the end of the verdicts")
+                        })? = Some(verdict);
+                    } else if let Some(saved) = &mut saved_verdicts {
+                        match verdict {
+                            Ok(discharged @ Discharged::Certificate(_)) => {
+                                saved[slot] = Some((index, discharged));
+                            }
+                            Err(_) => {
+                                saved[slot] = None;
+                            }
+                            Ok(_) => {
+                                saved_verdicts = None;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (slot, index, obligation, edge, point, precomputed_goal) in sequential_slots {
+            if precomputed_goal.is_none() && (!changes.is_empty() || !will_weaken.is_empty()) {
                 let (target, _, _) = machine
                     .storage
                     .arrival(edge, Construct::Obligation(obligation))?;
@@ -1649,20 +1857,30 @@ pub(crate) fn check<'a>(
                         continue;
                     }
                 }
+            } else if precomputed_goal.is_some() && !will_weaken.is_empty() {
+                let (target, _, _) = machine
+                    .storage
+                    .arrival(edge, Construct::Obligation(obligation))?;
+                if will_weaken.contains(&target) {
+                    continue;
+                }
             }
             let kind = ObligationKind::ArrivalInvariant { edge };
-            let verdict = goal(
-                machine.module,
-                machine.lowered,
-                (machine.storage, references),
-                machine.id,
-                obligation,
-                &kind,
-                tables,
-                machine.types,
-                machine.ranking_bindings,
-            )
-            .and_then(|goal| {
+            let formed = match precomputed_goal {
+                Some(formed) => formed,
+                None => goal(
+                    machine.module,
+                    machine.lowered,
+                    (machine.storage, references),
+                    machine.id,
+                    obligation,
+                    &kind,
+                    tables,
+                    machine.types,
+                    machine.ranking_bindings,
+                ),
+            };
+            let verdict = formed.and_then(|goal| {
                 let mut certify = |goal| {
                     let knowledge = match &mut knowledge {
                         Some(index) => index,
