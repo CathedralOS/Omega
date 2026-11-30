@@ -753,7 +753,10 @@ pub(in crate::planning::package_review) fn validate_body_effect_inventory(
             .any(|operation| {
                 matches!(
                     operation.kind,
-                    terminal_psi::OperationKind::RegisterAccess { .. }
+                    terminal_psi::OperationKind::RegisterAccess {
+                        service: Some(_),
+                        ..
+                    }
                 )
             })
     {

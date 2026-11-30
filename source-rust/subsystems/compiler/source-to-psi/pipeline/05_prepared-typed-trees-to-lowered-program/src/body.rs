@@ -1098,13 +1098,15 @@ pub enum Statement {
         label: String,
         source: SourceOrigin,
     },
-    /// Inline checked assembly CFG (`asm { ... }`). Block `requires` and
-    /// `ensures` propositions use `scalar_clause_slots` (`ValueId(k + 1)`) and
-    /// `structural_clause_slots` (`PlaceId(k + 1)`).
+    /// Checked assembly CFG (`asm { ... }` or general `asm machine`). Block
+    /// `requires` and `ensures` propositions use `scalar_clause_slots`
+    /// (`ValueId(k + 1)`) and `structural_clause_slots` (`PlaceId(k + 1)`).
     AssemblyGraph {
         scratch_slots: Vec<usize>,
+        hardware_registers: Vec<(usize, language_core::inline_assembly::AsmRegisterView)>,
         scalar_clause_slots: Vec<usize>,
         structural_clause_slots: Vec<usize>,
+        result_type: Option<ValueType>,
         blocks: Vec<AssemblyGraphBlock>,
         source: SourceOrigin,
     },
@@ -1240,6 +1242,7 @@ pub enum AssemblyGraphExit {
         target: usize,
         when_set: bool,
     },
+    Return,
 }
 
 #[derive(Debug, Clone, PartialEq)]

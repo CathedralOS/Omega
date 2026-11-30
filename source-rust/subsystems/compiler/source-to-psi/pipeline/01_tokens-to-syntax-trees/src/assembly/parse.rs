@@ -19,7 +19,7 @@ pub(crate) fn parse_asm_block_statement_handles<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     start: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
-    let (contract, input) = parse_asm_contract(syntax, start.take_contextual("asm")?)?;
+    let (contract, input) = parse_asm_contract(syntax, start.take_contextual("asm")?, false)?;
     let mut input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
     let mut blocks = Vec::new();
     loop {
@@ -90,7 +90,7 @@ pub(crate) fn parse_asm_block_statement_handles<'tokens, 'source>(
                     .take_contextual("asm")?
                     .take_keyword(KeywordKind::Machine, "machine")?;
                 let (name, rest) = rest.take_identifier()?;
-                let (nested_contract, rest) = parse_asm_contract(syntax, rest)?;
+                let (nested_contract, rest) = parse_asm_contract(syntax, rest, false)?;
                 input = parse_machine_block(
                     syntax,
                     rest,
@@ -133,6 +133,7 @@ fn store(
             requires: contract.requires.into(),
             ensures: contract.ensures.into(),
             clobbers: contract.clobbers.map(Into::into),
+            registers: contract.registers.into(),
             blocks: blocks.into(),
         });
     let statement = syntax
@@ -147,7 +148,7 @@ pub(crate) fn parse_machine_body<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     start: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, syntax_trees::item::MachineBody> {
-    let (contract, input) = parse_asm_contract(syntax, start)?;
+    let (contract, input) = parse_asm_contract(syntax, start, true)?;
     let mut blocks = Vec::new();
     let rest = parse_machine_block(syntax, input, &mut blocks, None, None, Default::default())?;
     Ok((
@@ -225,7 +226,7 @@ fn parse_machine_block<'tokens, 'source>(
             .take_contextual("asm")?
             .take_keyword(KeywordKind::Machine, "machine")?;
         let (name, rest) = rest.take_identifier()?;
-        let (contract, rest) = parse_asm_contract(syntax, rest)?;
+        let (contract, rest) = parse_asm_contract(syntax, rest, false)?;
         input = parse_machine_block(syntax, rest, blocks, Some(index), Some(name), contract)?;
     }
     input.take_punctuation(PunctuationKind::RightBrace, "}")
@@ -305,11 +306,13 @@ struct ParsedAsmContract {
     requires: Vec<ExpressionHandle>,
     ensures: Vec<ExpressionHandle>,
     clobbers: Option<Vec<Identifier>>,
+    registers: Vec<(Identifier, ExpressionHandle)>,
 }
 
 fn parse_asm_contract<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
+    allow_registers: bool,
 ) -> ParseResult<'tokens, 'source, ParsedAsmContract> {
     let mut input = input;
     let mut contract = ParsedAsmContract::default();
@@ -337,13 +340,49 @@ fn parse_asm_contract<'tokens, 'source>(
             }
             continue;
         }
+        if input.at_contextual("registers") {
+            if !allow_registers {
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidAssembly,
+                    "assembly `registers` initialization is only permitted on an independently entered `asm machine`",
+                ));
+            }
+            if !contract.registers.is_empty() {
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidAssembly,
+                    "an asm machine may declare `registers` only once",
+                ));
+            }
+            input = input.take_contextual("registers")?;
+            loop {
+                let (register, rest) = input.take_identifier()?;
+                let rest = rest.take_punctuation(PunctuationKind::Equal, "=")?;
+                let (expression, rest) =
+                    parse_expression_handle_without_struct_literals(syntax_trees, rest)?;
+                contract.registers.push((register, expression));
+                input = rest;
+                if !input.at_punctuation(PunctuationKind::Comma) {
+                    break;
+                }
+                input = input.take_punctuation(PunctuationKind::Comma, ",")?;
+            }
+            if input.at_punctuation(PunctuationKind::Semicolon) {
+                input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+            }
+            continue;
+        }
         if !input.at_contextual("clobbers") {
-            return Err(input.expected_one_of_here(&[
-                "`clobbers <registers>`",
-                "`requires`",
-                "`ensures`",
-                "`{`",
-            ]));
+            return Err(input.expected_one_of_here(if allow_registers {
+                &[
+                    "`registers <reg> = <expr>`",
+                    "`clobbers <registers>`",
+                    "`requires`",
+                    "`ensures`",
+                    "`{`",
+                ]
+            } else {
+                &["`clobbers <registers>`", "`requires`", "`ensures`", "`{`"]
+            }));
         }
         if contract.clobbers.is_some() {
             return Err(input.error_here_with_kind(
@@ -362,6 +401,7 @@ fn parse_asm_contract<'tokens, 'source>(
                 && !input.at_contextual("requires")
                 && !input.at_contextual("ensures")
                 && !input.at_contextual("clobbers")
+                && !input.at_contextual("registers")
             {
                 let (register, rest) = input.take_identifier()?;
                 declared.push(register);

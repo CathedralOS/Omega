@@ -75,6 +75,7 @@ pub enum AsmInstructionShape {
     SubtractThreeOperand, // AArch64 SUBS over W-registers; establishes NZCV.
     Add,                  // Modular 32-bit x86 addition; establishes arithmetic flags.
     Compare,              // Compare modeled u32 registers or fitting immediate.
+    Test, // Bitwise AND of modeled 32-bit x86 register and register/immediate; establishes flags.
     JumpZeroFlag { when_set: bool },
     Halt,
     PortOut,
@@ -920,6 +921,11 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
         "cmp" => Contract(AsmInstructionContract {
             flags_data_flow: AsmFlagsDataFlow::ArithmeticResult,
             ..AsmInstructionContract::without_side_effects(AsmInstructionShape::Compare, Any)
+        }),
+        "test" => Contract(AsmInstructionContract {
+            flags_data_flow: AsmFlagsDataFlow::ArithmeticResult,
+            clobbers: &["rflags"],
+            ..AsmInstructionContract::without_side_effects(AsmInstructionShape::Test, X86_64)
         }),
         "b" => Contract(AsmInstructionContract::without_side_effects(
             AsmInstructionShape::JumpState,

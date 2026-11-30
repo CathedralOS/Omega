@@ -65,7 +65,12 @@ pub(crate) fn parse_machine<'tokens, 'source>(
              `satisfies Trait::machine via Binding::Case(...)`",
         ));
     }
-    let (clauses, next) = parse_machine_clauses(syntax_trees, next, type_parameters)?;
+    let (clauses, next) = parse_machine_clauses(
+        syntax_trees,
+        next,
+        type_parameters,
+        matches!(language, BodyLanguage::Assembly),
+    )?;
     validate_machine_parameter_contracts(syntax_trees, type_parameters, next)?;
     let conformance_bounds = generic_parameters.conformance_bounds;
     input = next;

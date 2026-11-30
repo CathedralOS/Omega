@@ -97,6 +97,67 @@ fn expand(
         .collect();
     let mut flags = flags::HardwareFlags::default();
     let mut realized_clobbers = std::collections::BTreeSet::new();
+    let mut entry_register_inits = Vec::new();
+    let mut entry_register_writes = Vec::new();
+    if !contract.registers.is_empty() {
+        if !contract.is_machine_body {
+            return Err(error(
+                span,
+                ResolutionRefusalKind::InvalidAssemblyOperand,
+                "assembly `registers` initialization is only permitted on an independently entered `asm machine`",
+            ));
+        }
+        let mut bound_registers = std::collections::BTreeSet::new();
+        for (binding_index, (register, expression)) in contract.registers.iter().enumerate() {
+            let reg_name = register.as_str(source);
+            let Some((_, register_target, clobber)) = scratch_register(reg_name) else {
+                return Err(error(
+                    register.source_span(),
+                    ResolutionRefusalKind::InvalidAssemblyOperand,
+                    format!(
+                        "assembly `registers` binding `{reg_name}` requires a modeled 32-bit working register"
+                    ),
+                ));
+            };
+            if !bound_registers.insert(reg_name) {
+                return Err(error(
+                    register.source_span(),
+                    ResolutionRefusalKind::InvalidAssemblyOperand,
+                    format!("assembly `registers` binds `{reg_name}` more than once"),
+                ));
+            }
+            target_requirement =
+                target_requirement
+                    .intersect(register_target)
+                    .ok_or_else(|| {
+                        error(
+                            register.source_span(),
+                            ResolutionRefusalKind::InvalidAssemblyOperand,
+                            "assembly `registers` bindings require incompatible targets",
+                        )
+                    })?;
+            realized_clobbers.insert(clobber);
+            let copied_value = syntax_trees.copy_expression_from(source, *expression);
+            let temp_name = format!("asm#reg_init#{scope}#{binding_index}");
+            let temp_type = generated_statements::unsigned_type(syntax_trees);
+            entry_register_inits.push(syntax_trees.statements.insert(StatementNode::LocalData(
+                syntax_trees::statement::TableLocalData {
+                    role: Default::default(),
+                    name: Identifier::generated(&temp_name),
+                    type_reference: temp_type,
+                    initial_value: copied_value,
+                    is_mutable: false,
+                    relevance: Default::default(),
+                    pattern_fields: Default::default(),
+                },
+            )));
+            let target = generated_statements::name(syntax_trees, reg_name);
+            let value = generated_statements::name(syntax_trees, &temp_name);
+            entry_register_writes.push(syntax_trees.statements.insert(StatementNode::Assignment(
+                syntax_trees::statement::TableAssignment { target, value },
+            )));
+        }
+    }
     // Whether every instruction only moves or computes typed Omega places.
     let mut place_forms_only = true;
 
@@ -123,6 +184,11 @@ fn expand(
                 .iter()
                 .map(|&value| syntax_trees.copy_expression_from(source, value))
                 .collect(),
+            instructions: if index == 0 {
+                std::mem::take(&mut entry_register_writes)
+            } else {
+                Vec::new()
+            },
             ..Default::default()
         };
         for instruction in &authored.instructions {
@@ -163,13 +229,6 @@ fn expand(
                 } = source.expressions.expression(*operand)
                 && let [label] = source.expressions.identifier_path_members(*members)
             {
-                if contract.is_machine_body {
-                    return Err(error(
-                        site,
-                        ResolutionRefusalKind::InvalidAssemblyControlFlow,
-                        "an explicit assembly jump needs a checked branch layout and incoming register states",
-                    ));
-                }
                 let label = label.clone();
                 target_requirement =
                     target_requirement.intersect(entry.target).ok_or_else(|| {
@@ -190,15 +249,6 @@ fn expand(
             let mut instruction = instruction.clone();
             syntax_trees.copy_assembly_operands_from(source, &mut instruction.operands);
             let instruction = prepare_instruction(syntax_trees, &instruction)?;
-            if contract.is_machine_body
-                && instruction.contract.shape != AsmInstructionShape::RegisterMove
-            {
-                return Err(error(
-                    site,
-                    ResolutionRefusalKind::UnsupportedAssemblyInstruction,
-                    "the instruction's state changes are not yet represented in a checked assembly machine",
-                ));
-            }
             place_forms_only &= matches!(
                 instruction.contract.shape,
                 AsmInstructionShape::RegisterMove
@@ -288,10 +338,9 @@ fn expand(
             }
         }
         if contract.is_machine_body
-            && matches!(
-                block.exit,
-                AssemblyExit::Fallthrough | AssemblyExit::ZeroFlag(..)
-            )
+            && (matches!(block.exit, AssemblyExit::Fallthrough)
+                || (matches!(block.exit, AssemblyExit::ZeroFlag(..))
+                    && authored.adjacent.is_none()))
         {
             return Err(error(
                 span,
@@ -476,7 +525,8 @@ fn expand(
     let statement = syntax_trees
         .statements
         .insert(StatementNode::Assembly(graph));
-    let mut statements = bindings;
+    let mut statements = entry_register_inits;
+    statements.extend(bindings);
     statements.push(statement);
     Ok((statements, target_requirement))
 }

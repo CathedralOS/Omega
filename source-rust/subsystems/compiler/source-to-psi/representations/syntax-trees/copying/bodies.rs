@@ -291,6 +291,7 @@ impl SyntaxCopy<'_> {
             .requires
             .iter_mut()
             .chain(assembly.ensures.iter_mut())
+            .chain(assembly.registers.iter_mut().map(|(_, value)| value))
         {
             *expression = self.copy_expression_handle(other, *expression);
         }

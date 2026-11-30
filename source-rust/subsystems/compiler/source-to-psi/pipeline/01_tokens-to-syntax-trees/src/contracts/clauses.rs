@@ -49,6 +49,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
     type_parameters: HandleSpan<syntax_trees::item::TypeParameter>,
+    allow_assembly_body_clauses: bool,
 ) -> ParseResult<'tokens, 'source, MachineClauses> {
     let mut terminates_guarantee = false;
     let mut ranking_subjects = HandleSpan::empty();
@@ -73,6 +74,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
     while !input.at_punctuation(PunctuationKind::LeftBrace)
         && !input.at_punctuation(PunctuationKind::Semicolon)
+        && !(allow_assembly_body_clauses
+            && (input.at_contextual("registers") || input.at_contextual("clobbers")))
     {
         if input.at_contextual("requires")
             && input
@@ -148,7 +151,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
         if input.at_contextual("invokes") {
             input = input.take_contextual("invokes")?;
-            let (binding, after_binding) = crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
+            let (binding, after_binding) =
+                crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
             invokes.push(binding);
             input = after_binding;
             continue;
@@ -280,16 +284,18 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                 reject_ambiguous_outcome_specific_ensures(input)?;
             }
             let (binding, fact_input) = input.take_optional_label()?;
-            let (facts, rest) =
-                crate::contracts::facts::parse_required_proof_facts_until(
-                    syntax_trees,
-                    fact_input,
-                    |input| {
-                        input.at_punctuation(PunctuationKind::LeftBrace)
-                            || machine_contract_fact_boundary(input)
-                    },
-                    true,
-                )?;
+            let (facts, rest) = crate::contracts::facts::parse_required_proof_facts_until(
+                syntax_trees,
+                fact_input,
+                |input| {
+                    input.at_punctuation(PunctuationKind::LeftBrace)
+                        || machine_contract_fact_boundary(input)
+                        || (allow_assembly_body_clauses
+                            && (input.at_contextual("registers")
+                                || input.at_contextual("clobbers")))
+                },
+                true,
+            )?;
             if binding.is_some() && facts.count() != 1 {
                 return Err(fact_input.error_here(
                     "a named requires or ensures clause must contain exactly one proposition",
@@ -352,8 +358,11 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             service_reach_keyword_source_spans,
             service_reach_is_installation_bound,
             service_reaches: syntax_trees
-                .type_references.insert_type_reference_handles(service_reaches),
-            invokes: syntax_trees.type_references.insert_type_reference_handles(invokes),
+                .type_references
+                .insert_type_reference_handles(service_reaches),
+            invokes: syntax_trees
+                .type_references
+                .insert_type_reference_handles(invokes),
             suspends_keyword_source_spans,
             blocks_keyword_source_spans,
             suspends,
