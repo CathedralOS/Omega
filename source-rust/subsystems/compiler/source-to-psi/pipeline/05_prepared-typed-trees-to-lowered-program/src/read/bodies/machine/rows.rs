@@ -17,6 +17,12 @@ impl<'t> Program<'t> {
         let id = self.next_identity()?;
         self.machine_rows.push(ReservedMachineRow::default());
         self.symbols.push(symbol);
+        if symbol.is_valid() {
+            self.machines_by_symbol
+                .entry(symbol.arena_index() as usize)
+                .or_default()
+                .push(id);
+        }
         self.signatures.push(crate::body::Signature::unread());
         Ok(id)
     }
@@ -242,18 +248,24 @@ impl<'t> Program<'t> {
         }
         // An already discovered body keeps its existing machine identity.
         // A row whose signature is not read yet is not one.
-        for position in 1..=self.symbols.len() as u64 {
-            let id = MachineId::new(position).expect("positions start at 1");
-            if self.implementation_body != Some(id)
-                && self.symbols.get(id) == Some(&symbol)
-                && self.row_is_read(id)
-                && (!self.open_type_template(declared)
-                    || self
-                        .applied
-                        .iter()
-                        .any(|(read, _, caller)| *read == id && caller.is_none()))
-            {
-                return Ok(id);
+        if symbol.is_valid()
+            && let Some(candidates) = self
+                .machines_by_symbol
+                .get(&(symbol.arena_index() as usize))
+        {
+            let is_open_template = self.open_type_template(declared);
+            for &id in candidates {
+                if self.implementation_body != Some(id)
+                    && self.symbols.get(id) == Some(&symbol)
+                    && self.row_is_read(id)
+                    && (!is_open_template
+                        || self
+                            .applied
+                            .iter()
+                            .any(|(read, _, caller)| *read == id && caller.is_none()))
+                {
+                    return Ok(id);
+                }
             }
         }
         // Storage metadata may refer back to a previously checked predicate

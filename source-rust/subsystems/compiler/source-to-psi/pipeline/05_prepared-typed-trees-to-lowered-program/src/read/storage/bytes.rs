@@ -897,13 +897,10 @@ impl Program<'_> {
         carrier: ByteSequenceCarrier,
         authored: Option<(String, TypeReferenceHandle, SymbolHandle)>,
     ) -> StructuralTypeId {
-        let known = self.records.iter().find_map(|(row, record)| {
-            let structural = self
-                .record_sources
-                .get(row)
-                .is_some_and(|source| !source.declaration.is_valid());
-            (structural && record.shape == StorageShape::ByteSequence(carrier)).then_some(row)
-        });
+        let known = self
+            .byte_sequence_records
+            .iter()
+            .find_map(|&(known_carrier, row)| (known_carrier == carrier).then_some(row));
         if let Some(row) = known
             && (authored.is_none()
                 || self

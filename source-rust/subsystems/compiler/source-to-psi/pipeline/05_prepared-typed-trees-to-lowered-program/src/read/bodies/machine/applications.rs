@@ -58,11 +58,17 @@ impl<'t> Program<'t> {
         }
         if bound.is_some() {
             if matches!(reading, Reading::Provider)
-                && let Some((known, _)) = self.symbols.iter().find(|(known, source)| {
-                    Some(*known) != self.implementation_body
-                        && **source == symbol
-                        && self.row_is_read(*known)
-                })
+                && symbol.is_valid()
+                && let Some(&known) = self
+                    .machines_by_symbol
+                    .get(&(symbol.arena_index() as usize))
+                    .and_then(|candidates| {
+                        candidates.iter().find(|&&known| {
+                            Some(known) != self.implementation_body
+                                && self.symbols.get(known) == Some(&symbol)
+                                && self.row_is_read(known)
+                        })
+                    })
             {
                 return Ok(known);
             }
