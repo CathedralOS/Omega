@@ -449,7 +449,8 @@ impl Operand {
 
     /// Nested type and callable arguments stay open with their enclosing binders.
     pub fn is_open(&self, program: &TypedTrees) -> bool {
-        self.argument.application.is_some()
+        (self.argument.application.is_some()
+            && !closed_implementation_application(program, &self.argument))
             || !crate::source_state::domain::static_argument_is_closed(program, &self.argument)
     }
 
@@ -625,6 +626,29 @@ fn named_callable(program: &TypedTrees, argument: &StaticMachineArgument) -> Ser
 /// constructor argument creates no additional identity", so two names that
 /// construct one value are one argument, and the application is keyed by the
 /// first declaration constructing it (`implementation_value_head`).
+fn closed_implementation_application(
+    program: &TypedTrees,
+    argument: &StaticMachineArgument,
+) -> bool {
+    let Some(application) = &argument.application else {
+        return false;
+    };
+    if application.member.is_valid()
+        || argument.evidence_projection.is_some()
+        || argument.const_literal.is_some()
+        || !argument.symbol.is_valid()
+        || !program.symbols.symbols().nodes().is_valid(argument.symbol)
+    {
+        return false;
+    }
+    let Some(named) = program.conformance_by_symbol(argument.symbol) else {
+        return false;
+    };
+    program.implementation_is_closed_value(argument.symbol)
+        && application.lifetime_arguments.len() == named.lifetime_parameters.len()
+        && application.arguments.len() == program.conformance_type_parameters(named).len()
+}
+
 fn named_implementation(
     program: &mut TypedTrees,
     parameter: SymbolHandle,
@@ -632,7 +656,8 @@ fn named_implementation(
     earlier: &[Operand],
 ) -> Served<SymbolHandle> {
     let symbol = argument.symbol;
-    if !only_a_name(program, argument)
+    let closed_applied = closed_implementation_application(program, argument);
+    if (!only_a_name(program, argument) && !closed_applied)
         || argument.const_literal.is_some()
         || !symbol.is_valid()
         || !program.symbols.symbols().nodes().is_valid(symbol)
@@ -668,8 +693,9 @@ fn named_implementation(
             let plain = named.trait_symbol == bound.trait_symbol
                 && bound.lifetime_arguments.is_empty()
                 && named.trait_lifetime_arguments.is_empty()
-                && named.lifetime_parameters.is_empty()
-                && program.conformance_type_parameters(&named).is_empty()
+                && (closed_applied
+                    || (named.lifetime_parameters.is_empty()
+                        && program.conformance_type_parameters(&named).is_empty()))
                 && written.len() == bound.arguments.len()
                 && bound_arguments_match(program, owner, &bound.arguments, &written, earlier)?;
             if !plain {
@@ -741,7 +767,8 @@ fn named_static_record(
     supplying_owner: SymbolHandle,
     earlier: &[Operand],
 ) -> Served<StaticRecordSelection> {
-    if !only_a_name(program, argument)
+    let closed_applied = closed_implementation_application(program, argument);
+    if (!only_a_name(program, argument) && !closed_applied)
         || argument.const_literal.is_some()
         || !program.symbols.symbols().nodes().is_valid(argument.symbol)
     {

@@ -81,18 +81,25 @@ pub struct Conformance {
     What distinguishes the value a named implementation constructs
     (conformances.md, "Resulting-value identity"): the schema application
     and the selected operations, never the constructor's name or a binder
-    the schema application does not use. The default keeps the declaration
-    as its own representative with every binder relevant, which is the
-    answer for an implementation that owns a member: an inline or default
-    body is a new machine over the whole telescope.
+    the schema application does not use. Selection rows and instantiated
+    trait defaults depend only on the schema application and selected
+    operations; an inline body declares a new machine over the whole
+    telescope, so it keeps its own default identity with every binder
+    relevant.
 */
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct ImplementationValueIdentity {
     /* The first declaration constructing this same value; invalid means this one. */
     pub representative: SymbolHandle,
+    /* True when every row is a Reference or TraitDefault and the schema shape is closed. */
+    pub canonicalized: bool,
     /* One flag per binder: set when the schema application does not mention it. */
     pub unused_lifetimes: Vec<bool>,
     pub unused_parameters: Vec<bool>,
+    /* For each canonical relevant binder slot (in schema first-appearance order),
+    the ordinal of this conformance's own binder that supplies it. */
+    pub canonical_lifetime_order: Vec<u32>,
+    pub canonical_parameter_order: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]

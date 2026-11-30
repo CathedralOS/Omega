@@ -468,11 +468,17 @@ impl crate::source_state::TypedTrees {
         use application_identity::const_value::CanonicalConstValue;
         use application_identity::const_value::DecodedCanonicalConstValue;
 
+        let symbol = if context.identifies_constructed_values() {
+            self.implementation_value_head(symbol)
+        } else {
+            symbol
+        };
         let selected = self
             .conformance_by_symbol(symbol)
             .ok_or("a canonical operation record has no named value")?;
-        if !selected.lifetime_parameters.is_empty()
-            || !self.conformance_type_parameters(selected).is_empty()
+        if !self.implementation_is_closed_value(symbol)
+            && (!selected.lifetime_parameters.is_empty()
+                || !self.conformance_type_parameters(selected).is_empty())
         {
             return Err("a canonical operation record needs its complete closed application");
         }

@@ -313,8 +313,9 @@ impl TypedTrees {
         let selected = self
             .conformance_by_symbol(symbol)
             .ok_or_else(|| "a static record operand has no named record declaration".to_owned())?;
-        if !selected.lifetime_parameters.is_empty()
-            || !self.conformance_type_parameters(selected).is_empty()
+        if !self.implementation_is_closed_value(symbol)
+            && (!selected.lifetime_parameters.is_empty()
+                || !self.conformance_type_parameters(selected).is_empty())
         {
             return Err("a static record operand needs its complete closed application".into());
         }
