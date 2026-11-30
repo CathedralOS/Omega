@@ -13,11 +13,7 @@ use optimization_core::{OptimizationWorkBudget, PostTerminalOptimizationSelectio
 use selected_rewrites::SelectedInstructionOptimizationError;
 use target_lowering::{NativeBodyPlan, OptimizedTargetLoweringRequest};
 
-#[derive(Debug)]
-pub enum NativeBodyPlanningError {
-    AbstractInput(target_lowering::AbstractInputError),
-    Target(target_lowering::LoweringError),
-}
+pub use target_lowering::NativeBodyPlanningError;
 
 /// Stage 02's abstract program goes straight to target lowering: the receiving
 /// native lowerer runs no Psi passes (`wiki/spec/terminal-psi/product.md#optimization-ordering`).
@@ -30,34 +26,18 @@ pub fn plan_native_body(
     retain_original: bool,
 ) -> Result<NativeBodyPlan, NativeBodyPlanningError> {
     observation.enter(NativePipelineStage::AbstractToTarget);
-    let body = observation
-        .timings
-        .measure(
-            StageMeta::new(
-                "Native 04 abstract admission",
-                "AbstractOperations",
-                "AdmittedBody",
-            ),
-            || {
-                target_lowering::admit_abstract_body(
-                    input.into_optimization_input(),
-                    selections.selections(),
-                    budget,
-                )
-            },
-        )
-        .map_err(NativeBodyPlanningError::AbstractInput)?;
-    observation
-        .timings
-        .measure(
-            StageMeta::new(
-                "Native 04 target lowering",
-                "AdmittedBody",
-                "TargetOperations",
-            ),
-            || target_lowering::lower_native_body(body, target, retain_original),
-        )
-        .map_err(NativeBodyPlanningError::Target)
+    observation.timings.measure(
+        StageMeta::new("Native 04", "AbstractOperations", "TargetOperations"),
+        || {
+            target_lowering::lower_abstract_body(
+                input.into_optimization_input(),
+                selections.selections(),
+                budget,
+                target,
+                retain_original,
+            )
+        },
+    )
 }
 
 struct PhysicalPlanningOriginals {
@@ -211,23 +191,6 @@ pub(crate) fn prepare_physical_body(
             || machine::stage_optimized_post_allocation_machine_plan(&allocation.program),
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::PostAllocationMachine)?;
-    let frame = observation
-        .timings
-        .measure(
-            StageMeta::new("Native 09 frame", "PostAllocationMachine", "FramedMachine"),
-            || frame_planning::plan_function_frame(machine.program),
-        )
-        .map_err(|error| match error {
-            frame_planning::PhysicalFrameError::CalleeSaveStorage(error) => {
-                FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error)
-            }
-            frame_planning::PhysicalFrameError::FrameLayout(error) => {
-                FunctionRelativeOptimizationRealizationError::FrameLayout(error)
-            }
-            frame_planning::PhysicalFrameError::FrameProtocol(error) => {
-                FunctionRelativeOptimizationRealizationError::FrameProtocol(error)
-            }
-        })?;
     let originals = match (machine.replay, allocation.replay) {
         (Some(machine), Some(allocation)) => Some(PhysicalPlanningOriginals {
             selected_optimization,
@@ -246,10 +209,23 @@ pub(crate) fn prepare_physical_body(
     let stage = observation
         .timings
         .measure(
-            StageMeta::new("Native 09 entry", "FramedMachine", "PreparedBody"),
-            || entry_planning::imports::plan_function_body(frame),
+            StageMeta::new("Native 09", "PostAllocationMachine", "PreparedBody"),
+            || entry_planning::imports::plan_function_body(machine.program),
         )
-        .map_err(body_error)?;
+        .map_err(|error| match error {
+            entry_planning::imports::BodyPreparationError::Frame(error) => match error {
+                frame_planning::PhysicalFrameError::CalleeSaveStorage(error) => {
+                    FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error).into()
+                }
+                frame_planning::PhysicalFrameError::FrameLayout(error) => {
+                    FunctionRelativeOptimizationRealizationError::FrameLayout(error).into()
+                }
+                frame_planning::PhysicalFrameError::FrameProtocol(error) => {
+                    FunctionRelativeOptimizationRealizationError::FrameProtocol(error).into()
+                }
+            },
+            entry_planning::imports::BodyPreparationError::Imports(reason) => body_error(reason),
+        })?;
     Ok(PreparedPhysicalBody { stage, originals })
 }
 
@@ -396,7 +372,7 @@ pub(crate) fn construct_body_object(body: LaidOutBody) -> Result<BodyObject, Bod
 }
 
 fn object_publication_error(
-    error: object_file::RelocationFreeObjectContainerError,
+    error: published_object::RelocationFreeObjectContainerError,
 ) -> BodyEmissionError {
     BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(format!(
         "native artifact fragment object placement failed: {error}"

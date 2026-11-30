@@ -168,9 +168,10 @@ fn assemble_object(
 #[cfg(test)]
 mod tests {
     use super::construct_relocation_free_object_from_text;
-    use crate::{
-        ObjectLocalSymbolId, PlacedFunctionFragment, RelocationFreeTextSectionPlacement,
-        TextSectionPlacementPolicy, TextSectionRelocationRequirements,
+    use crate::ObjectLocalSymbolId;
+    use machine_code::{
+        PlacedFunctionFragment, RelocationFreeTextSectionPlacement, TextSectionPlacementPolicy,
+        TextSectionRelocationRequirements,
     };
     use optimization_core::OptimizationSelectionIdentity;
     use semantic_vocabulary::{MachineId, WorkScheduleIdentity};

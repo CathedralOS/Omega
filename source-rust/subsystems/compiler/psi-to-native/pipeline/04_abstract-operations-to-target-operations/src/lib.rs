@@ -10,8 +10,31 @@ mod preparation;
 mod target_lowering;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
-pub use abstract_input::{AbstractInputError, admit_abstract_body};
-pub use target_lowering::{LoweringError, OptimizedTargetLoweringRequest, lower_native_body};
+pub use abstract_input::AbstractInputError;
+pub use target_lowering::{LoweringError, OptimizedTargetLoweringRequest};
+
+#[derive(Debug)]
+pub enum NativeBodyPlanningError {
+    AbstractInput(AbstractInputError),
+    Target(LoweringError),
+}
+
+/// Admit Stage 02's verified abstract program, lower it to target operations,
+/// and publish the sealed `NativeBodyPlan` for instruction selection.
+pub fn lower_abstract_body(
+    input: verified_optimization_input::VerifiedPsiOptimizationInput,
+    selections: &optimization_core::OptimizationSelections,
+    budget_per_pass: optimization_core::OptimizationWorkBudget,
+    request: OptimizedTargetLoweringRequest<'_>,
+    retain_original: bool,
+) -> Result<NativeBodyPlan, NativeBodyPlanningError> {
+    let (optimized, lowering_facts) =
+        abstract_input::admit_abstract_body(input, selections, budget_per_pass)
+            .map_err(NativeBodyPlanningError::AbstractInput)?;
+    target_lowering::lower_native_body(optimized, lowering_facts, request, retain_original)
+        .map_err(NativeBodyPlanningError::Target)
+}
+
 pub mod replay {
     pub use crate::preparation::{
         TargetOperationAuditError, verify_execution_plan,
