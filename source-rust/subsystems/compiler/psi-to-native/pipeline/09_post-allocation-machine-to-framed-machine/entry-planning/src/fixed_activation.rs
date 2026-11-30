@@ -9,10 +9,9 @@ use calling_conventions::{
 };
 use frame_planning::stack_demand::plan_physical_stack_program_for_entry;
 use machine_code::physical_stack::derive_physical_stack_demand;
-use target::NativeTarget;
 pub use wrapper::plan_call;
 
-use physical_recipes::fixed_activation::{CONTROL_BYTES, FixedTransfer, FixedTransferPlan};
+use physical_recipes::fixed_activation::{FixedControlLayout, FixedTransfer, FixedTransferPlan};
 const WORD: u32 = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,14 +51,23 @@ impl FixedActivationLayout {
         {
             return Err("fixed activation entry belongs to another physical worker");
         }
-        if frame.instructions.target != NativeTarget::linux_x64()
-            || call.policy != CallingPolicy::SystemVAMD64
+        let target = frame.instructions.target;
+        let expected_policy = CallingPolicy::native_for_target(target);
+        let expected_shadow = match expected_policy {
+            CallingPolicy::MicrosoftX64 => 32,
+            _ => 0,
+        };
+        if !matches!(
+            target.architecture,
+            target::Architecture::X86_64 | target::Architecture::Aarch64
+        ) || call.policy != expected_policy
             || call.entry_control != EntryControl::CallReturn
             || call.stack_alignment != 16
-            || call.shadow_bytes != 0
+            || call.shadow_bytes != expected_shadow
         {
             return Err("fixed activation has no stack-transfer layout for this target entry");
         }
+        let control = FixedControlLayout::for_target(target);
         let argument = match call.parameters.as_slice() {
             [] => None, // An erased job needs no payload home.
             [argument] => Some(argument),
@@ -88,7 +96,13 @@ impl FixedActivationLayout {
             .into_iter()
             .map(|_| abi.scalar_parameters.first().map(|value| value.scalar_type))
             .collect();
-        let homes = Self::pack(argument, result, 0, u64::from(call.stack_alignment))?;
+        let homes = Self::pack(
+            control.control_bytes,
+            argument,
+            result,
+            0,
+            u64::from(call.stack_alignment),
+        )?;
         let argument_offset = u32::try_from(homes.argument_offset)
             .map_err(|_| "fixed argument address exceeds target displacement")?;
         let result_offset = u32::try_from(homes.result_offset)
@@ -116,10 +130,19 @@ impl FixedActivationLayout {
         // A callee-saved register can be reused inside an ordinary machine.
         // Park reads this private owner at the call, so verify the actual worker
         // code after register allocation, including every callable descendant.
-        let owner_register = target_x86_64::validated_x86_64_physical_register_model()
-            .model()
-            .view_named("r12")
-            .ok_or("fixed activation has no execution owner register")?;
+        let owner_register = match target.architecture {
+            target::Architecture::X86_64 => {
+                target_x86_64::validated_x86_64_physical_register_model()
+                    .model()
+                    .view_named("r12")
+            }
+            target::Architecture::Aarch64 => {
+                target_aarch64::validated_aarch64_physical_register_model()
+                    .model()
+                    .view_named("x19")
+            }
+        }
+        .ok_or("fixed activation has no execution owner register")?;
         for machine in frame
             .instructions
             .machine
@@ -136,19 +159,32 @@ impl FixedActivationLayout {
                 return Err("fixed worker modifies its live execution owner register");
             }
         }
+        let linkage_overhead = match target.architecture {
+            // The step calls the job adapter, which calls the selected entry.
+            target::Architecture::X86_64 => 2 * u64::from(WORD) + u64::from(call.shadow_bytes),
+            // AArch64 `bl` uses x30 rather than pushing return addresses; keep a 16B
+            // cushion for the job adapter's saved link register if any.
+            target::Architecture::Aarch64 => 2 * u64::from(WORD),
+        };
         let stack = body
             .ceiling_bytes()
             .ok_or("fixed activation needs a bounded worker call graph")?
             .checked_add(bridge_bytes)
-            // The step calls the job adapter, which calls the selected entry.
-            .and_then(|n| n.checked_add(u64::from(marshal.frame_bytes) + 2 * u64::from(WORD)))
+            .and_then(|n| n.checked_add(u64::from(marshal.frame_bytes) + linkage_overhead))
             .ok_or("fixed activation entry stack size overflows")?;
         let stack_alignment =
             u64::from(body.stack_alignment()).max(u64::from(call.stack_alignment));
-        let layout = Self::pack(argument, result, stack, stack_alignment)?;
+        let layout = Self::pack(
+            control.control_bytes,
+            argument,
+            result,
+            stack,
+            stack_alignment,
+        )?;
         let displacement = i32::try_from(layout.stack_top)
             .map_err(|_| "fixed worker stack exceeds the target displacement range")?;
         let transfer = FixedTransfer {
+            target,
             psi: frame.instructions.psi,
             worker: entry.context.entry,
             stack_top: displacement as u32,
@@ -163,13 +199,14 @@ impl FixedActivationLayout {
     }
 
     fn pack(
+        control_bytes: u32,
         argument: Option<ValueShape>,
         result: Option<ValueShape>,
         stack: u64,
         stack_alignment: u64,
     ) -> Result<Self, &'static str> {
-        let mut end = u64::from(CONTROL_BYTES);
-        let mut alignment = u64::from(WORD);
+        let mut end = u64::from(control_bytes);
+        let mut alignment = u64::from(16u32);
         let mut reserve = |bytes: u64, align: u64| -> Result<u64, &'static str> {
             if !align.is_power_of_two() {
                 return Err("fixed activation home has invalid alignment");

@@ -375,7 +375,10 @@ impl NormalizedForeignCallBinding {
     pub fn native_binding_receipt(&self) -> Option<[u8; 32]> {
         match &self.mechanism {
             NormalizedForeignCallMechanism::BuildImport { receipt, .. }
-            | NormalizedForeignCallMechanism::Table { source: TableBindingSource::BuildBinding { receipt, .. }, .. } => Some(*receipt),
+            | NormalizedForeignCallMechanism::Table {
+                source: TableBindingSource::BuildBinding { receipt, .. },
+                ..
+            } => Some(*receipt),
             NormalizedForeignCallMechanism::SystemCall(binding) => match binding.execution {
                 NormalizedForeignExecution::NativeBinding(receipt) => Some(receipt),
                 _ => None,
@@ -488,8 +491,8 @@ impl NormalizedForeignCallBinding {
 
     pub fn native_target(&self) -> Option<target::NativeTarget> {
         match &self.mechanism {
-            NormalizedForeignCallMechanism::FixedActivation(_) => {
-                Some(target::NativeTarget::linux_x64())
+            NormalizedForeignCallMechanism::FixedActivation(call) => {
+                Some(call.target.native_target())
             }
             NormalizedForeignCallMechanism::Import { locator, .. }
             | NormalizedForeignCallMechanism::BuildImport { locator, .. } => {
@@ -524,7 +527,12 @@ impl NormalizedForeignCallBinding {
             ..
         }
         | NormalizedForeignCallMechanism::Table {
-            source: TableBindingSource::BuildBinding { requirement_identity, .. }, ..
+            source:
+                TableBindingSource::BuildBinding {
+                    requirement_identity,
+                    ..
+                },
+            ..
         } = &self.mechanism
         {
             return Some(requirement_identity);
@@ -554,7 +562,7 @@ impl NormalizedForeignCallBinding {
         let call = &self.boundary_entry_plan.call;
         match &self.mechanism {
             NormalizedForeignCallMechanism::FixedActivation(_) => {
-                call.policy == CallingPolicy::SystemVAMD64
+                call.policy == CallingPolicy::native_for_target(target)
                     && call.entry_control == EntryControl::CallReturn
             }
             NormalizedForeignCallMechanism::CompilerImport {
@@ -595,9 +603,20 @@ impl NormalizedForeignCallBinding {
                     && call.entry_control == EntryControl::CallReturn
             }
             NormalizedForeignCallMechanism::Table {
-                target, source: TableBindingSource::BuildBinding { stack, receipt, requirement_identity }, ..
+                target,
+                source:
+                    TableBindingSource::BuildBinding {
+                        stack,
+                        receipt,
+                        requirement_identity,
+                    },
+                ..
             } if !stack.permits(*target, receipt)
-                || *receipt == [0;32] || requirement_identity.is_empty() => false,
+                || *receipt == [0; 32]
+                || requirement_identity.is_empty() =>
+            {
+                false
+            }
             NormalizedForeignCallMechanism::Import { .. }
             | NormalizedForeignCallMechanism::Table { .. } => {
                 call.policy == CallingPolicy::native_for_target(target)

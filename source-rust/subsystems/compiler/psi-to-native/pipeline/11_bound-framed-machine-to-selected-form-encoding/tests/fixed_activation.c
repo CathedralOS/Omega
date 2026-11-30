@@ -10,7 +10,10 @@ typedef struct {
     uint32_t seed, starts, cleanups, result;
 } Job;
 
-enum { JOB_OFFSET = 256, CONTINUE = 1, STOP = 2 };
+#ifndef JOB_OFFSET
+#define JOB_OFFSET 256
+#endif
+enum { CONTINUE = 1, STOP = 2 };
 typedef struct {
     alignas(16) unsigned char control[JOB_OFFSET];
     Job work;

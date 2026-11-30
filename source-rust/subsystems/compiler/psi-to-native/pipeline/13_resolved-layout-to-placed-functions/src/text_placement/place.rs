@@ -485,7 +485,7 @@ pub(super) fn resolve_foreign(
     if (invocation_site.operation().is_none() && !fixup.callbacks.is_empty())
         || (fixup.state
             == FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
-            && (architecture != Architecture::X86_64 || !fixup.callbacks.is_empty()))
+            && !fixup.callbacks.is_empty())
         || fixup.opcode_function_offset < instruction_offset
         || fixup.addend != 0
     {
