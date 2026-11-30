@@ -1,0 +1,629 @@
+use crate::source_state::domain::ProofFact;
+use crate::source_state::expression::ExpressionHandle;
+use crate::source_state::statement::*;
+use crate::source_state::{TypedTreeTables, remapped};
+use arena::{Handle, HandleSpan};
+impl TypedTreeTables {
+    pub fn copy_statement_nodes_with_type_expressions(
+        &mut self,
+        source_tables: &crate::source_state::TypedTreeTables,
+        statements: HandleSpan<StatementNode>,
+        expressions: &mut Vec<crate::source_state::types::TypeExpressionCopy>,
+    ) -> HandleSpan<StatementNode> {
+        let source = &source_tables.statement_table;
+        let mut copied = Vec::new();
+        let mut assembly_blocks = Vec::new();
+        let mut operand_captures = Vec::new();
+
+        for (source_handle, statement) in statements.handles().zip(source.statements(statements)) {
+            let statement = match statement {
+                StatementNode::Assembly(AssemblyControlPoint::Entry(handle)) => {
+                    let target = self.statement_table.copy_assembly_from(source, *handle);
+                    let primitives: Vec<_> = source
+                        .expression_handles(source.assembly(*handle).primitives)
+                        .iter()
+                        .map(|expression| {
+                            self.expression_table
+                                .copy_from(&source_tables.expression_table, *expression)
+                        })
+                        .collect();
+                    let primitives = self.statement_table.insert_expression_handles(primitives);
+                    self.statement_table.assembly_mut(target).primitives = primitives;
+                    let mut scratch = self.statement_table.assembly(target).scratch;
+                    for expression in &mut scratch {
+                        if expression.is_valid() {
+                            *expression = self
+                                .expression_table
+                                .copy_from(&source_tables.expression_table, *expression);
+                        }
+                    }
+                    self.statement_table.assembly_mut(target).scratch = scratch;
+                    assembly_blocks.extend(
+                        source
+                            .assembly(*handle)
+                            .blocks
+                            .handles()
+                            .zip(self.statement_table.assembly(target).blocks.handles()),
+                    );
+                    StatementNode::Assembly(AssemblyControlPoint::Entry(target))
+                }
+                StatementNode::Assembly(AssemblyControlPoint::Label(handle)) => {
+                    let target = assembly_blocks
+                        .iter()
+                        .find(|(source, _)| source == handle)
+                        .map(|(_, target)| *target)
+                        .expect("assembly window copying includes its owning header");
+                    StatementNode::Assembly(AssemblyControlPoint::Label(target))
+                }
+                StatementNode::AssemblyFact(fact) => {
+                    StatementNode::AssemblyFact(TableAssemblyFact {
+                        kind: fact.kind,
+                        fact: self.copy_proof_fact_from(source_tables, fact.fact),
+                    })
+                }
+                StatementNode::Assignment(assignment) => {
+                    StatementNode::Assignment(TableAssignment {
+                        target: self
+                            .expression_table
+                            .copy_from(&source_tables.expression_table, assignment.target),
+                        value: self
+                            .expression_table
+                            .copy_from(&source_tables.expression_table, assignment.value),
+                    })
+                }
+                StatementNode::Call(call) => {
+                    let receiver = self
+                        .statement_table
+                        .name_path_members
+                        .insert_many(source.name_path_members(call.receiver).iter().cloned());
+                    let (arguments, captures, authored_machine_application) =
+                        self.expression_table.copy_call_operands_from(
+                            &source_tables.expression_table,
+                            source.expression_handles(call.arguments),
+                            call.authored_machine_application,
+                        );
+                    let arguments = self.statement_table.insert_expression_handles(
+                        self.expression_table.expression_handles(arguments).to_vec(),
+                    );
+                    operand_captures.push((copied.len(), source_handle, captures));
+                    let reflected_field_origin =
+                        call.reflected_field_origin.as_ref().map(|origin| {
+                            let query = self
+                                .copy_statement_nodes_with_type_expressions(
+                                    source_tables,
+                                    HandleSpan::from_parts(origin.query, 1),
+                                    expressions,
+                                )
+                                .start();
+                            let callback = self.expression_table.copy_static_argument_from(
+                                &source_tables.expression_table,
+                                &origin.callback,
+                            );
+                            ReflectedFieldCallOrigin { query, callback }
+                        });
+                    let mut installed_interrupt_operation =
+                        call.installed_interrupt_operation.clone();
+                    if let Some(request) = &mut installed_interrupt_operation {
+                        request.prepared = None;
+                        request.registrar = self.expression_table.copy_static_argument_from(
+                            &source_tables.expression_table,
+                            &request.registrar,
+                        );
+                        request.timer_slot = self.expression_table.copy_static_argument_from(
+                            &source_tables.expression_table,
+                            &request.timer_slot,
+                        );
+                    }
+                    let runtime_call = call.runtime_call.as_ref().map(|binding| {
+                        self.copy_runtime_callable_binding_from(source_tables, binding, expressions)
+                    });
+                    StatementNode::Call(TableCall {
+                        runtime_call,
+                        unresolved_name: call.unresolved_name,
+                        installed_interrupt_operation,
+                        authored_machine_application,
+                        static_machine_parameter: call.static_machine_parameter,
+                        receiver_root_symbol: call.receiver_root_symbol,
+                        receiver_symbol: call.receiver_symbol,
+                        target_symbol: call.target_symbol,
+                        receiver,
+                        target: call.target.clone(),
+                        static_requirement_dispatch: call.static_requirement_dispatch.clone(),
+                        machine_arguments: call
+                            .machine_arguments
+                            .iter()
+                            .map(|argument| {
+                                self.expression_table.copy_static_argument_from(
+                                    &source_tables.expression_table,
+                                    argument,
+                                )
+                            })
+                            .collect(),
+                        arguments,
+                        evidence_arguments: call.evidence_arguments.clone(),
+                        operational_acknowledgement: call.operational_acknowledgement,
+                        discards_result: call.discards_result,
+                        source_span: call.source_span,
+                        authored_call_selection: call.authored_call_selection,
+                        reflected_field_origin,
+                    })
+                }
+                StatementNode::Evaluate {
+                    expression,
+                    discards_result,
+                } => StatementNode::Evaluate {
+                    expression: self
+                        .expression_table
+                        .copy_from(&source_tables.expression_table, *expression),
+                    discards_result: *discards_result,
+                },
+                StatementNode::Expression(expression) => StatementNode::Expression(
+                    self.expression_table
+                        .copy_from(&source_tables.expression_table, *expression),
+                ),
+                StatementNode::LocalData(local) => {
+                    let type_reference = local.type_reference.is_valid().then(|| {
+                        self.copy_type_reference_with_expressions(
+                            source_tables,
+                            local.type_reference,
+                            expressions,
+                        )
+                    });
+                    let initial_value = local.initial_value.is_valid().then(|| {
+                        self.expression_table
+                            .copy_from(&source_tables.expression_table, local.initial_value)
+                    });
+                    let reflected_query_origin = local.reflected_query_origin.map(|query| {
+                        self.copy_statement_nodes_with_type_expressions(
+                            source_tables,
+                            HandleSpan::from_parts(query, 1),
+                            expressions,
+                        )
+                        .start()
+                    });
+                    StatementNode::LocalData(TableLocalData {
+                        role: local.role,
+                        symbol: local.symbol,
+                        name: local.name.clone(),
+                        type_reference: type_reference.unwrap_or_else(
+                            crate::source_state::types::TypeReferenceHandle::invalid,
+                        ),
+                        initial_value: initial_value.unwrap_or_else(ExpressionHandle::invalid),
+                        is_mutable: local.is_mutable,
+                        type_is_inferred: local.type_is_inferred,
+                        is_operand_capture: local.is_operand_capture,
+                        relevance: local.relevance,
+                        reflected_query_origin,
+                        pattern_fields: self.expression_table.copy_pattern_fields_from(
+                            &source_tables.expression_table,
+                            local.pattern_fields,
+                        ),
+                        pattern_subject: local.pattern_subject,
+                    })
+                }
+                StatementNode::Transition(transition) => {
+                    let target = self.statement_table.copy_transition_target_deep_from(
+                        source,
+                        &source_tables.expression_table,
+                        &mut self.expression_table,
+                        transition.target,
+                    );
+                    let continuation = self.statement_table.copy_transition_target_deep_from(
+                        source,
+                        &source_tables.expression_table,
+                        &mut self.expression_table,
+                        transition.continuation,
+                    );
+                    let guard = match transition.guard {
+                        TransitionGuardNode::Always => TransitionGuardNode::Always,
+                        TransitionGuardNode::When(guard) => TransitionGuardNode::When(
+                            self.expression_table
+                                .copy_from(&source_tables.expression_table, guard),
+                        ),
+                    };
+                    let patterns = source
+                        .transition_patterns(transition.patterns)
+                        .iter()
+                        .map(|pattern| {
+                            self.expression_table.copy_transition_pattern_from(
+                                &source_tables.expression_table,
+                                *pattern,
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    let patterns = self.statement_table.insert_transition_patterns(patterns);
+                    StatementNode::Transition(TableTransition {
+                        patterns,
+                        target,
+                        continuation,
+                        guard,
+                        has_row_guard: transition.has_row_guard,
+                        subject_count: transition.subject_count,
+                        ends_dispatch: transition.ends_dispatch,
+                        proof_selectors: self.statement_table.outcome_proof_selectors.insert_many(
+                            source
+                                .outcome_proof_selectors(transition.proof_selectors)
+                                .iter()
+                                .cloned(),
+                        ),
+                        exit: transition.exit,
+                        source_span: transition.source_span,
+                    })
+                }
+            };
+            copied.push(statement);
+        }
+
+        let copied = self.statement_table.insert_statements(copied);
+        let handles = copied.handles().collect::<Vec<_>>();
+        for (position, source, captures) in operand_captures {
+            self.expression_table.rebind_statement_operand_captures(
+                &captures,
+                source,
+                handles[position],
+            );
+        }
+        // A copied block value still names the source's
+        // statements; give it a copy of its own.
+        for handle in handles {
+            let statement = self.statement_table.statement(handle).clone();
+            for block in self.statement_blocks(&statement) {
+                let crate::source_state::expression::ExpressionNode::Block(found) =
+                    *self.expression_table.expression(block)
+                else {
+                    continue;
+                };
+                let statements = self.copy_statement_nodes_with_type_expressions(
+                    source_tables,
+                    found.statements,
+                    expressions,
+                );
+                if let crate::source_state::expression::ExpressionNode::Block(current) =
+                    self.expression_table.expression_mut(block)
+                {
+                    current.statements = statements;
+                }
+            }
+        }
+        copied
+    }
+    pub fn remap_statement_symbols<'scope>(
+        &mut self,
+        statements: HandleSpan<StatementNode>,
+        symbols: impl Into<crate::source_state::SymbolRebinding<'scope>>,
+    ) {
+        let symbols = symbols.into();
+        let statement_handles: Vec<_> = statements.handles().collect();
+        for handle in statement_handles {
+            let statement = self.statement_table.statement(handle).clone();
+            match statement {
+                StatementNode::Assembly(AssemblyControlPoint::Entry(graph)) => {
+                    let primitives = self
+                        .statement_table
+                        .expression_handles(self.statement_table.assembly(graph).primitives)
+                        .to_vec();
+                    for expression in primitives {
+                        self.expression_table.remap_symbols_in(expression, symbols);
+                    }
+                    for expression in self.statement_table.assembly(graph).scratch {
+                        if expression.is_valid() {
+                            self.expression_table.remap_symbols_in(expression, symbols);
+                        }
+                    }
+                }
+                StatementNode::Assembly(AssemblyControlPoint::Label(_)) => {}
+                StatementNode::AssemblyFact(fact) => {
+                    self.remap_proof_fact_symbols(fact.fact, symbols);
+                }
+                StatementNode::Assignment(assignment) => {
+                    self.expression_table
+                        .remap_symbols_in(assignment.target, symbols);
+                    self.expression_table
+                        .remap_symbols_in(assignment.value, symbols);
+                }
+                StatementNode::Call(call) => {
+                    if let Some(binding) = &call.runtime_call {
+                        self.remap_runtime_callable_binding_symbols_in(binding, symbols);
+                    }
+                    let reflected_field_origin = call.reflected_field_origin.map(|mut origin| {
+                        self.remap_statement_symbols(
+                            HandleSpan::from_parts(origin.query, 1),
+                            symbols,
+                        );
+                        self.expression_table.remap_static_argument_symbols(
+                            &mut origin.callback,
+                            symbols.authored(),
+                        );
+                        origin
+                    });
+                    self.expression_table
+                        .remap_static_application(call.authored_machine_application, symbols);
+                    for argument in self
+                        .statement_table
+                        .expression_handles(call.arguments)
+                        .to_vec()
+                    {
+                        self.expression_table.remap_symbols_in(argument, symbols);
+                    }
+                    let StatementNode::Call(current) = self
+                        .statement_table
+                        .binding_statements_mut()
+                        .get_mut(handle)
+                    else {
+                        unreachable!();
+                    };
+                    current.receiver_symbol = remapped(current.receiver_symbol, symbols);
+                    current.receiver_root_symbol = remapped(current.receiver_root_symbol, symbols);
+                    current.target_symbol = remapped(current.target_symbol, symbols);
+                    let mut request = current.installed_interrupt_operation.take();
+                    if let Some(request) = &mut request {
+                        request.prepared = None;
+                        request.registrar_trait = remapped(request.registrar_trait, symbols);
+                        self.expression_table.remap_static_argument_symbols(
+                            &mut request.registrar,
+                            symbols.execution(),
+                        );
+                        self.expression_table.remap_static_argument_symbols(
+                            &mut request.timer_slot,
+                            symbols.execution(),
+                        );
+                    }
+                    let mut arguments = std::mem::take(&mut current.machine_arguments);
+                    for argument in &mut arguments {
+                        self.expression_table
+                            .remap_static_argument_symbols(argument, symbols.execution());
+                    }
+                    let StatementNode::Call(current) = self
+                        .statement_table
+                        .binding_statements_mut()
+                        .get_mut(handle)
+                    else {
+                        unreachable!();
+                    };
+                    current.machine_arguments = arguments;
+                    current.installed_interrupt_operation = request;
+                    current.reflected_field_origin = reflected_field_origin;
+                }
+                StatementNode::Expression(expression)
+                | StatementNode::Evaluate { expression, .. } => {
+                    self.expression_table.remap_symbols_in(expression, symbols);
+                }
+                StatementNode::LocalData(local) => {
+                    if let Some(query) = local.reflected_query_origin {
+                        self.remap_statement_symbols(HandleSpan::from_parts(query, 1), symbols);
+                    }
+                    self.remap_type_reference_symbols_in(local.type_reference, symbols);
+                    self.expression_table
+                        .remap_symbols_in(local.initial_value, symbols);
+                    // A resolved record pattern names its record
+                    // and fields by symbol, as an arm's pattern does.
+                    for row in local.pattern_fields.handles() {
+                        let row = self.expression_table.match_field_mut(row);
+                        if row.field_symbol.is_valid() {
+                            row.field_symbol = remapped(row.field_symbol, symbols);
+                        }
+                    }
+                    let StatementNode::LocalData(current) = self
+                        .statement_table
+                        .binding_statements_mut()
+                        .get_mut(handle)
+                    else {
+                        unreachable!();
+                    };
+                    current.symbol = remapped(current.symbol, symbols);
+                    if current.pattern_subject.is_valid() {
+                        current.pattern_subject = remapped(current.pattern_subject, symbols);
+                    }
+                }
+                StatementNode::Transition(transition) => {
+                    for retained in self
+                        .statement_table
+                        .transition_patterns(transition.patterns)
+                        .to_vec()
+                    {
+                        self.expression_table
+                            .remap_symbols_in(retained.subject, symbols);
+                        for expression in [
+                            retained.pattern.head,
+                            retained.pattern.guard,
+                            retained.pattern.condition,
+                        ] {
+                            self.expression_table.remap_symbols_in(expression, symbols);
+                        }
+                        for handle in retained.pattern.fields.handles() {
+                            let field = self.expression_table.match_fields(retained.pattern.fields)
+                                [(handle.arena_index()
+                                    - retained.pattern.fields.start().arena_index())
+                                    as usize]
+                                .clone();
+                            if let crate::source_state::expression::MatchFieldAction::Equal(value) =
+                                field.action
+                            {
+                                self.expression_table.remap_symbols_in(value, symbols);
+                            }
+                            self.expression_table.match_field_mut(handle).field_symbol =
+                                remapped(field.field_symbol, symbols);
+                        }
+                    }
+
+                    self.statement_table.remap_transition_target_symbols(
+                        transition.target,
+                        &mut self.expression_table,
+                        symbols,
+                    );
+                    self.statement_table.remap_transition_target_symbols(
+                        transition.continuation,
+                        &mut self.expression_table,
+                        symbols,
+                    );
+                    if let TransitionGuardNode::When(guard) = transition.guard {
+                        self.expression_table.remap_symbols_in(guard, symbols);
+                    }
+                }
+            }
+            let statement = self.statement_table.statement(handle).clone();
+            for block in self.statement_blocks(&statement) {
+                if let crate::source_state::expression::ExpressionNode::Block(found) =
+                    *self.expression_table.expression(block)
+                {
+                    self.remap_statement_symbols(found.statements, symbols);
+                }
+            }
+        }
+    }
+    pub fn expression_roots(
+        &self,
+        statement: &StatementNode,
+    ) -> Vec<(StatementRootRole, ExpressionHandle)> {
+        use StatementRootRole as Role;
+        let mut roots = Vec::new();
+        match statement {
+            StatementNode::Assembly(_) => {}
+            StatementNode::AssemblyFact(fact) => roots.extend(
+                self.proof_fact_expression_roots(fact.fact)
+                    .into_iter()
+                    .map(|expression| (Role::AssemblyFact, expression)),
+            ),
+            StatementNode::Assignment(assignment) => {
+                roots.push((Role::AssignmentTarget, assignment.target));
+                roots.push((Role::AssignmentValue, assignment.value));
+            }
+            StatementNode::Call(call) => {
+                if let Some(binding) = call.runtime_call {
+                    roots.push((Role::CallCallee, binding.callee));
+                }
+                roots.extend(
+                    self.statement_table
+                        .expression_handles(call.arguments)
+                        .iter()
+                        .map(|argument| (Role::CallArgument, *argument)),
+                );
+            }
+            StatementNode::Expression(expression) | StatementNode::Evaluate { expression, .. } => {
+                roots.push((Role::Expression, *expression))
+            }
+            StatementNode::LocalData(local) => {
+                if local.role != language_core::LocalBindingRole::AtomicObservedResult {
+                    roots.push((Role::LocalInitializer, local.initial_value));
+                }
+            }
+            StatementNode::Transition(transition) => {
+                if let TransitionGuardNode::When(guard) = transition.guard {
+                    roots.push((Role::TransitionGuard, guard));
+                }
+                for target in [transition.target, transition.continuation] {
+                    if !self.statement_table.transition_target_is_valid(target) {
+                        continue;
+                    }
+                    match self.statement_table.transition_target(target) {
+                        TransitionTargetNode::Named { arguments, .. } => roots.extend(
+                            self.statement_table
+                                .expression_handles(*arguments)
+                                .iter()
+                                .map(|argument| (Role::TransitionArgument, *argument)),
+                        ),
+                        TransitionTargetNode::Value(value) => {
+                            roots.push((Role::TransitionValue, *value));
+                        }
+                        TransitionTargetNode::Terminal => {}
+                    }
+                }
+            }
+        }
+        roots
+    }
+    pub fn proof_fact_expression_roots(&self, handle: Handle<ProofFact>) -> Vec<ExpressionHandle> {
+        match self.proof_facts.get(handle) {
+            ProofFact::Expression(expression) => vec![*expression],
+            ProofFact::Membership(membership) => vec![membership.value],
+            ProofFact::Proposition(application) => self
+                .expression_table
+                .expression_handles(application.arguments)
+                .to_vec(),
+        }
+    }
+    fn copy_proof_fact_from(
+        &mut self,
+        source: &TypedTreeTables,
+        handle: Handle<ProofFact>,
+    ) -> Handle<ProofFact> {
+        let mut fact = source.proof_facts.get(handle).clone();
+        match &mut fact {
+            ProofFact::Expression(expression) => {
+                *expression = self
+                    .expression_table
+                    .copy_from(&source.expression_table, *expression)
+            }
+            ProofFact::Membership(membership) => {
+                membership.value = self
+                    .expression_table
+                    .copy_from(&source.expression_table, membership.value);
+                membership.domain = self.domain_path_members.insert_many(
+                    source
+                        .domain_path_members
+                        .span_or_empty(membership.domain)
+                        .iter()
+                        .cloned(),
+                );
+                let arguments = source
+                    .type_reference_table
+                    .type_reference_handles(membership.domain_arguments)
+                    .iter()
+                    .map(|argument| self.copy_type_reference_from(source, *argument))
+                    .collect::<Vec<_>>();
+                membership.domain_arguments = self
+                    .type_reference_table
+                    .insert_type_reference_handles(arguments);
+            }
+            ProofFact::Proposition(application) => {
+                let arguments = source
+                    .expression_table
+                    .expression_handles(application.arguments)
+                    .iter()
+                    .map(|argument| {
+                        self.expression_table
+                            .copy_from(&source.expression_table, *argument)
+                    })
+                    .collect::<Vec<_>>();
+                application.arguments = self.expression_table.insert_expression_handles(arguments);
+            }
+        }
+        let copied = self.proof_facts.insert(fact);
+        let source_index = crate::source_state::proof_fact_source_span_index(handle);
+        if let Some(Some(span)) = source.proof_fact_source_spans.get(source_index) {
+            let index = crate::source_state::proof_fact_source_span_index(copied);
+            self.proof_fact_source_spans
+                .resize(self.proof_fact_source_spans.len().max(index + 1), None);
+            self.proof_fact_source_spans[index] = Some(*span);
+        }
+        copied
+    }
+    fn remap_proof_fact_symbols(
+        &mut self,
+        handle: Handle<ProofFact>,
+        symbols: crate::source_state::SymbolRebinding<'_>,
+    ) {
+        for expression in self.proof_fact_expression_roots(handle) {
+            self.expression_table.remap_symbols_in(expression, symbols);
+        }
+        match self.proof_facts.get_mut(handle) {
+            ProofFact::Expression(_) => {}
+            ProofFact::Membership(membership) => {
+                membership.domain_symbol = remapped(membership.domain_symbol, symbols);
+                for argument in self
+                    .type_reference_table
+                    .type_reference_handles(membership.domain_arguments)
+                    .to_vec()
+                {
+                    self.remap_type_reference_symbols_in(argument, symbols);
+                }
+            }
+            ProofFact::Proposition(application) => {
+                application.proposition = remapped(application.proposition, symbols);
+                for argument in &mut application.binder_arguments {
+                    argument.symbol = remapped(argument.symbol, symbols.authored());
+                }
+            }
+        }
+    }
+}
