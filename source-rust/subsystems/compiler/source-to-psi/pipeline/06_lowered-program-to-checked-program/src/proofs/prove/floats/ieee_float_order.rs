@@ -188,14 +188,6 @@ impl Prover<'_> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        // The fixed fact roster is indexed and each format's graph prepared
-        // once; all complement and literal-cycle queries reuse those indexes.
-        let exact: BTreeMap<_, _> = self
-            .facts
-            .iter()
-            .enumerate()
-            .map(|(index, fact)| (fact.proposition(), index))
-            .collect();
         let formats: BTreeSet<_> = self
             .facts
             .iter()
@@ -207,6 +199,17 @@ impl Prover<'_> {
                 },
                 _ => None,
             })
+            .collect();
+        if formats.is_empty() {
+            return None;
+        }
+        // The fixed fact roster is indexed and each format's graph prepared
+        // once; all complement and literal-cycle queries reuse those indexes.
+        let exact: BTreeMap<_, _> = self
+            .facts
+            .iter()
+            .enumerate()
+            .map(|(index, fact)| (fact.proposition(), index))
             .collect();
         let graphs: BTreeMap<_, _> = formats
             .into_iter()

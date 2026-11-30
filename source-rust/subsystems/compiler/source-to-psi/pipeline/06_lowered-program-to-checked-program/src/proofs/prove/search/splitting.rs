@@ -30,11 +30,35 @@ impl<'a> Prover<'a> {
         if std::mem::replace(&mut self.refuting, true) {
             return None;
         }
+        if !local_only && let Some(cached) = &self.contradiction_result {
+            self.refuting = false;
+            return cached.as_deref().map(|absurd| {
+                if *goal == Proposition::Falsehood {
+                    absurd.clone()
+                } else {
+                    ex_falso(absurd.clone(), goal)
+                }
+            });
+        }
         #[cfg(test)]
         {
             self.activity.contradiction_searches += 1;
         }
-        let absurd = self.contradiction(goal, local_only);
+        let absurd = if local_only {
+            self.contradiction(goal, true)
+        } else {
+            let found = self.contradiction(&Proposition::Falsehood, false);
+            if !self.steps_exhausted {
+                self.contradiction_result = Some(found.as_ref().map(|node| Box::new(node.clone())));
+            }
+            found.map(|node| {
+                if *goal == Proposition::Falsehood {
+                    node
+                } else {
+                    ex_falso(node, goal)
+                }
+            })
+        };
         self.refuting = false;
         absurd
     }
@@ -56,6 +80,9 @@ impl<'a> Prover<'a> {
         // Keep orders, literal equalities and guards in the same order.
         let mut local_has_order = false;
         for index in 0..self.facts.len() {
+            if self.steps_exhausted {
+                return None;
+            }
             let fact = &self.facts[index];
             if local_only && !self.is_local_fact(fact) {
                 continue;
@@ -88,6 +115,9 @@ impl<'a> Prover<'a> {
         // An equality with a literal supplies both directions. Either can
         // contradict another bound, so try each before the next equality.
         for index in 0..self.facts.len() {
+            if self.steps_exhausted {
+                return None;
+            }
             let fact = &self.facts[index];
             if local_only && !self.is_local_fact(fact) {
                 continue;
@@ -123,6 +153,9 @@ impl<'a> Prover<'a> {
             }
         }
         for index in 0..self.facts.len() {
+            if self.steps_exhausted {
+                return None;
+            }
             let fact = &self.facts[index];
             if local_only && !self.is_local_fact(fact) {
                 continue;
