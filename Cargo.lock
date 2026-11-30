@@ -969,6 +969,7 @@ dependencies = [
  "machine-code",
  "native-object",
  "target",
+ "wire",
 ]
 
 [[package]]
@@ -1047,6 +1048,7 @@ dependencies = [
  "native-object",
  "runtime-abi",
  "target",
+ "wire",
 ]
 
 [[package]]
