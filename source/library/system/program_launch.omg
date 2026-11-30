@@ -1,0 +1,433 @@
+// Portable program launch types, grant table, subset delegation, and
+// `ProgramLauncher` boundary trait (`wiki/spec/build/program_launch.md`).
+//
+// `RunResult::NotRun` is case 0 (ZII-valid default), so untouched result
+// storage records no attempt. Every normal return from `ProgramLauncher`
+// establishes `!(result in RunResult::NotRun)`.
+
+use {omega}/language/core/program_launch.omg as authority;
+
+public const LAUNCH_MAX_GRANTS: u64          = 16;
+public const LAUNCH_MAX_PATH: u64            = 128;
+public const LAUNCH_MAX_PATHS_PER_GRANT: u64 = 8;
+public const LAUNCH_DEFAULT_TIMEOUT_MS: u64  = 30000;
+public const LAUNCH_NOT_FOUND: u64           = 18446744073709551615;
+
+public data RunResult [copy] {
+    case NotRun;
+    case Exited(status: u32);
+    case StartFailed;
+    case AbnormalExit;
+    case TimedOut;
+}
+
+public data CapturedRunResult [copy] {
+    outcome: RunResult;
+    stdout_len: u64;
+    stderr_len: u64;
+    stdout_truncated: bool;
+    stderr_truncated: bool;
+}
+
+public data GrantPath [copy] {
+    bytes: [u8; 128];
+    len: u64;
+}
+
+public data ProgramGrant [copy] {
+    logical_path: GrantPath;
+    executable_path: GrantPath;
+    read_paths: [GrantPath; 8];
+    read_count: u64;
+    write_paths: [GrantPath; 8];
+    write_count: u64;
+    timeout_ms: u64;
+    active: bool;
+}
+
+public data LaunchTable {
+    grants: [ProgramGrant; 16];
+    count: u64;
+}
+
+// Direct executable launch boundary (never shell / `.bat` / `.cmd` dispatch).
+public boundary trait ProgramLauncher {
+    machine launch_program(logical_path: @[u8], arguments: @[@[u8]], timeout_ms: u64) -> RunResult
+    reaches |authority|::ProgramLaunch
+    blocks
+    crashes none
+    ensures !(result in RunResult::NotRun);
+
+    machine launch_captured(
+        logical_path: @[u8],
+        arguments: @[@[u8]],
+        timeout_ms: u64,
+        stdout_buf: @mutable [u8],
+        stderr_buf: @mutable [u8]
+    ) -> CapturedRunResult
+    reaches |authority|::ProgramLaunch
+    blocks
+    crashes none
+    ensures !(result.outcome in RunResult::NotRun);
+}
+
+// --- Pure grant-table and validation machines ---
+
+// Logical launch paths must be non-empty, start with `/`, fit `LAUNCH_MAX_PATH`,
+// and contain neither NUL bytes nor `..` segments.
+public machine validate_logical_path(path: @[u8]) -> bool {
+    transition path.length > 0 && path.length <= LAUNCH_MAX_PATH {
+        true -> check_lead(path),
+        _ -> false
+    }
+    machine check_lead(p: @[u8]) -> bool
+    requires p.length > 0 {
+        transition p[0] == 47 {
+            true -> scan(p, 0),
+            _ -> false
+        }
+    }
+    machine scan(p: @[u8], i: u64) -> bool {
+        transition i < p.length {
+            true -> step(p, i),
+            _ -> true
+        }
+    }
+    machine step(p: @[u8], i: u64) -> bool
+    requires i < p.length {
+        let c: u8 = p[i];
+        let bad_nul: bool = c == 0;
+        let bad_bs: bool = c == 92;
+        let bad_dotdot: bool = c == 46 && i + 1 < p.length && p[i + 1] == 46;
+        transition bad_nul || bad_bs || bad_dotdot {
+            true -> false,
+            _ -> scan(p, i + 1)
+        }
+    }
+}
+
+// Bound executable paths must be non-empty, NUL-free, and fit `LAUNCH_MAX_PATH`.
+public machine validate_executable_path(path: @[u8]) -> bool {
+    transition path.length > 0 && path.length <= LAUNCH_MAX_PATH {
+        true -> scan(path, 0),
+        _ -> false
+    }
+    machine scan(p: @[u8], i: u64) -> bool {
+        transition i < p.length {
+            true -> step(p, i),
+            _ -> true
+        }
+    }
+    machine step(p: @[u8], i: u64) -> bool
+    requires i < p.length {
+        transition p[i] == 0 {
+            true -> false,
+            _ -> scan(p, i + 1)
+        }
+    }
+}
+
+// Launch arguments may be empty and may contain spaces, but never NUL bytes.
+public machine validate_launch_arg(arg: @[u8]) -> bool {
+    scan(arg, 0)
+    machine scan(a: @[u8], i: u64) -> bool {
+        transition i < a.length {
+            true -> step(a, i),
+            _ -> true
+        }
+    }
+    machine step(a: @[u8], i: u64) -> bool
+    requires i < a.length {
+        transition a[i] == 0 {
+            true -> false,
+            _ -> scan(a, i + 1)
+        }
+    }
+}
+
+machine copy_to_grant_path(src: @[u8], dst: @mutable GrantPath) -> bool {
+    transition src.length <= LAUNCH_MAX_PATH {
+        true -> do_copy(src, dst, 0),
+        _ -> false
+    }
+    machine do_copy(src: @[u8], dst: @mutable GrantPath, i: u64) -> bool
+    requires src.length <= LAUNCH_MAX_PATH {
+        transition i < src.length {
+            true -> step(src, dst, i),
+            _ -> finish(dst, src.length)
+        }
+    }
+    machine step(src: @[u8], dst: @mutable GrantPath, i: u64) -> bool
+    requires src.length <= LAUNCH_MAX_PATH, i < src.length {
+        dst.bytes[i] = src[i];
+        transition { _ -> do_copy(src, dst, i + 1) }
+    }
+    machine finish(dst: @mutable GrantPath, n: u64) -> bool {
+        dst.len = n;
+        true
+    }
+}
+
+machine grant_path_equals(gp: @GrantPath, s: @[u8]) -> bool {
+    transition gp.len == s.length && gp.len <= LAUNCH_MAX_PATH {
+        true -> walk(gp, s, 0),
+        _ -> false
+    }
+    machine walk(gp: @GrantPath, s: @[u8], i: u64) -> bool
+    requires gp.len == s.length, gp.len <= LAUNCH_MAX_PATH {
+        transition i < gp.len {
+            true -> step(gp, s, i),
+            _ -> true
+        }
+    }
+    machine step(gp: @GrantPath, s: @[u8], i: u64) -> bool
+    requires gp.len == s.length, gp.len <= LAUNCH_MAX_PATH, i < gp.len {
+        transition gp.bytes[i] == s[i] {
+            true -> walk(gp, s, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine lookup_grant(table: @LaunchTable, logical_path: @[u8]) -> u64 {
+    walk(table, logical_path, 0)
+    machine walk(table: @LaunchTable, logical_path: @[u8], i: u64) -> u64 {
+        transition i < table.count && i < LAUNCH_MAX_GRANTS {
+            true -> step(table, logical_path, i),
+            _ -> LAUNCH_NOT_FOUND
+        }
+    }
+    machine step(table: @LaunchTable, logical_path: @[u8], i: u64) -> u64
+    requires i < LAUNCH_MAX_GRANTS {
+        transition table.grants[i].active && grant_path_equals(@table.grants[i].logical_path, logical_path) {
+            true -> i,
+            _ -> walk(table, logical_path, i + 1)
+        }
+    }
+}
+
+// Register a new program grant. Rejects invalid paths, non-positive timeout,
+// duplicate logical paths, or a full table.
+public machine register_grant(
+    table: @mutable LaunchTable,
+    logical_path: @[u8],
+    executable_path: @[u8],
+    timeout_ms: u64
+) -> bool {
+    let paths_ok: bool = validate_logical_path(logical_path) && validate_executable_path(executable_path);
+    let existing: u64 = lookup_grant(table, logical_path);
+    let slot: u64 = table.count;
+    transition paths_ok && timeout_ms > 0 && existing == LAUNCH_NOT_FOUND && slot < LAUNCH_MAX_GRANTS {
+        true -> insert(table, logical_path, executable_path, timeout_ms, slot),
+        _ -> false
+    }
+    machine insert(table: @mutable LaunchTable, logical_path: @[u8], executable_path: @[u8], timeout_ms: u64, slot: u64) -> bool
+    requires slot < LAUNCH_MAX_GRANTS {
+        let mut_lp_ok: bool = copy_to_grant_path(logical_path, @mutable table.grants[slot].logical_path);
+        let mut_ex_ok: bool = copy_to_grant_path(executable_path, @mutable table.grants[slot].executable_path);
+        table.grants[slot].read_count = 0;
+        table.grants[slot].write_count = 0;
+        table.grants[slot].timeout_ms = timeout_ms;
+        table.grants[slot].active = mut_lp_ok && mut_ex_ok;
+        table.count = slot + 1;
+        mut_lp_ok && mut_ex_ok
+    }
+}
+
+public machine add_read_grant(table: @mutable LaunchTable, logical_path: @[u8], read_path: @[u8]) -> bool {
+    let idx: u64 = lookup_grant(table, logical_path);
+    transition idx < table.count && idx < LAUNCH_MAX_GRANTS && validate_logical_path(read_path) {
+        true -> append_read(table, idx, read_path),
+        _ -> false
+    }
+    machine append_read(table: @mutable LaunchTable, idx: u64, read_path: @[u8]) -> bool
+    requires idx < LAUNCH_MAX_GRANTS {
+        let rc: u64 = table.grants[idx].read_count;
+        transition rc < LAUNCH_MAX_PATHS_PER_GRANT {
+            true -> write_slot(table, idx, rc, read_path),
+            _ -> false
+        }
+    }
+    machine write_slot(table: @mutable LaunchTable, idx: u64, rc: u64, read_path: @[u8]) -> bool
+    requires idx < LAUNCH_MAX_GRANTS, rc < LAUNCH_MAX_PATHS_PER_GRANT {
+        let ok: bool = copy_to_grant_path(read_path, @mutable table.grants[idx].read_paths[rc]);
+        table.grants[idx].read_count = rc + 1;
+        ok
+    }
+}
+
+public machine add_write_grant(table: @mutable LaunchTable, logical_path: @[u8], write_path: @[u8]) -> bool {
+    let idx: u64 = lookup_grant(table, logical_path);
+    transition idx < table.count && idx < LAUNCH_MAX_GRANTS && validate_logical_path(write_path) {
+        true -> append_write(table, idx, write_path),
+        _ -> false
+    }
+    machine append_write(table: @mutable LaunchTable, idx: u64, write_path: @[u8]) -> bool
+    requires idx < LAUNCH_MAX_GRANTS {
+        let wc: u64 = table.grants[idx].write_count;
+        transition wc < LAUNCH_MAX_PATHS_PER_GRANT {
+            true -> write_slot(table, idx, wc, write_path),
+            _ -> false
+        }
+    }
+    machine write_slot(table: @mutable LaunchTable, idx: u64, wc: u64, write_path: @[u8]) -> bool
+    requires idx < LAUNCH_MAX_GRANTS, wc < LAUNCH_MAX_PATHS_PER_GRANT {
+        let ok: bool = copy_to_grant_path(write_path, @mutable table.grants[idx].write_paths[wc]);
+        table.grants[idx].write_count = wc + 1;
+        ok
+    }
+}
+
+public machine path_has_dir_prefix(path: @[u8], pref: @[u8]) -> bool {
+    transition pref.length > 0 && pref.length <= path.length {
+        true -> walk(path, pref, 0),
+        _ -> false
+    }
+    machine walk(path: @[u8], pref: @[u8], i: u64) -> bool
+    requires pref.length <= path.length {
+        transition i < pref.length {
+            true -> step(path, pref, i),
+            _ -> check_boundary(path, pref.length)
+        }
+    }
+    machine step(path: @[u8], pref: @[u8], i: u64) -> bool
+    requires pref.length <= path.length, i < pref.length {
+        transition path[i] == pref[i] {
+            true -> walk(path, pref, i + 1),
+            _ -> false
+        }
+    }
+    machine check_boundary(path: @[u8], plen: u64) -> bool
+    requires plen <= path.length {
+        transition plen == path.length {
+            true -> true,
+            _ -> (path[plen] == 47)
+        }
+    }
+}
+
+machine build_remapped_path(logical_path: @[u8], remap_from: @[u8], remap_to: @[u8], out: @mutable GrantPath) -> bool {
+    transition remap_from.length > 0 && remap_from.length <= logical_path.length && path_has_dir_prefix(logical_path, remap_from) {
+        true -> apply_remap(logical_path, remap_from.length, remap_to, out),
+        _ -> copy_to_grant_path(logical_path, out)
+    }
+    machine apply_remap(logical_path: @[u8], from_len: u64, remap_to: @[u8], out: @mutable GrantPath) -> bool
+    requires from_len <= logical_path.length {
+        let suffix_len: u64 = logical_path.length - from_len;
+        transition remap_to.length <= LAUNCH_MAX_PATH && suffix_len <= LAUNCH_MAX_PATH - remap_to.length {
+            true -> copy_to(logical_path, from_len, remap_to, out, 0, suffix_len),
+            _ -> false
+        }
+    }
+    machine copy_to(logical_path: @[u8], from_len: u64, remap_to: @[u8], out: @mutable GrantPath, i: u64, suffix_len: u64) -> bool
+    requires from_len <= logical_path.length, remap_to.length <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - remap_to.length, suffix_len <= logical_path.length - from_len {
+        transition i < remap_to.length {
+            true -> step_to(logical_path, from_len, remap_to, out, i, suffix_len),
+            _ -> copy_suf(logical_path, from_len, remap_to.length, out, 0, suffix_len)
+        }
+    }
+    machine step_to(logical_path: @[u8], from_len: u64, remap_to: @[u8], out: @mutable GrantPath, i: u64, suffix_len: u64) -> bool
+    requires from_len <= logical_path.length, remap_to.length <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - remap_to.length, suffix_len <= logical_path.length - from_len, i < remap_to.length {
+        out.bytes[i] = remap_to[i];
+        transition { _ -> copy_to(logical_path, from_len, remap_to, out, i + 1, suffix_len) }
+    }
+    machine copy_suf(logical_path: @[u8], from_len: u64, base: u64, out: @mutable GrantPath, j: u64, suffix_len: u64) -> bool
+    requires from_len <= logical_path.length, base <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - base, suffix_len <= logical_path.length - from_len {
+        transition j < suffix_len {
+            true -> step_suf(logical_path, from_len, base, out, j, suffix_len),
+            _ -> finish(out, base + suffix_len)
+        }
+    }
+    machine step_suf(logical_path: @[u8], from_len: u64, base: u64, out: @mutable GrantPath, j: u64, suffix_len: u64) -> bool
+    requires from_len <= logical_path.length, base <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - base, suffix_len <= logical_path.length - from_len, j < suffix_len {
+        out.bytes[base + j] = logical_path[from_len + j];
+        transition { _ -> copy_suf(logical_path, from_len, base, out, j + 1, suffix_len) }
+    }
+    machine finish(out: @mutable GrantPath, total: u64) -> bool {
+        out.len = total;
+        true
+    }
+}
+
+// Delegate one grant from `parent` into `child`, applying optional directory
+// remapping (`remap_from` -> `remap_to`) and enforcing that `child_timeout_ms`
+// is positive and does not exceed the parent's timeout ceiling.
+public machine delegate_subset(
+    parent: @LaunchTable,
+    child: @mutable LaunchTable,
+    logical_path: @[u8],
+    remap_from: @[u8],
+    remap_to: @[u8],
+    child_timeout_ms: u64
+) -> bool {
+    let pidx: u64 = lookup_grant(parent, logical_path);
+    transition pidx < parent.count && pidx < LAUNCH_MAX_GRANTS && child_timeout_ms > 0 && child.count < LAUNCH_MAX_GRANTS {
+        true -> check_ceiling(parent, child, pidx, logical_path, remap_from, remap_to, child_timeout_ms),
+        _ -> false
+    }
+    machine check_ceiling(
+        parent: @LaunchTable,
+        child: @mutable LaunchTable,
+        pidx: u64,
+        logical_path: @[u8],
+        remap_from: @[u8],
+        remap_to: @[u8],
+        child_timeout_ms: u64
+    ) -> bool
+    requires pidx < LAUNCH_MAX_GRANTS, child.count < LAUNCH_MAX_GRANTS {
+        let cslot: u64 = child.count;
+        transition child_timeout_ms <= parent.grants[pidx].timeout_ms {
+            true -> insert_child(parent, child, pidx, logical_path, remap_from, remap_to, child_timeout_ms, cslot),
+            _ -> false
+        }
+    }
+    machine insert_child(
+        parent: @LaunchTable,
+        child: @mutable LaunchTable,
+        pidx: u64,
+        logical_path: @[u8],
+        remap_from: @[u8],
+        remap_to: @[u8],
+        child_timeout_ms: u64,
+        cslot: u64
+    ) -> bool
+    requires pidx < LAUNCH_MAX_GRANTS, cslot < LAUNCH_MAX_GRANTS {
+        let mutable remapped: GrantPath;
+        let ok_map: bool = build_remapped_path(logical_path, remap_from, remap_to, @mutable remapped);
+        transition ok_map && remapped.len <= LAUNCH_MAX_PATH && validate_logical_path(@remapped.bytes[0..remapped.len]) {
+            true -> check_dup(parent, child, pidx, remapped, child_timeout_ms, cslot),
+            _ -> false
+        }
+    }
+    machine check_dup(
+        parent: @LaunchTable,
+        child: @mutable LaunchTable,
+        pidx: u64,
+        remapped: GrantPath,
+        child_timeout_ms: u64,
+        cslot: u64
+    ) -> bool
+    requires pidx < LAUNCH_MAX_GRANTS, cslot < LAUNCH_MAX_GRANTS, remapped.len <= LAUNCH_MAX_PATH {
+        let dup: u64 = lookup_grant(child, @remapped.bytes[0..remapped.len]);
+        transition dup == LAUNCH_NOT_FOUND {
+            true -> commit(parent, child, pidx, remapped, child_timeout_ms, cslot),
+            _ -> false
+        }
+    }
+    machine commit(
+        parent: @LaunchTable,
+        child: @mutable LaunchTable,
+        pidx: u64,
+        remapped: GrantPath,
+        child_timeout_ms: u64,
+        cslot: u64
+    ) -> bool
+    requires pidx < LAUNCH_MAX_GRANTS, cslot < LAUNCH_MAX_GRANTS {
+        child.grants[cslot] = parent.grants[pidx];
+        child.grants[cslot].logical_path = remapped;
+        child.grants[cslot].timeout_ms = child_timeout_ms;
+        child.grants[cslot].active = true;
+        child.count = cslot + 1;
+        true
+    }
+}

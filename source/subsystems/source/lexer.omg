@@ -142,6 +142,9 @@ public const TOK_PCT_BANG: u16 = 100;  // %!
 public const TOK_SHL_BANG: u16 = 101;  // <<!
 public const TOK_SHR_BANG: u16 = 102;  // >>!
 public const TOK_TERMINATES: u16 = 103; // `terminates` (clause)
+public const TOK_SOME: u16 = 104;       // `some` (existential package witness binder, M16)
+public const TOK_ASM: u16 = 105;        // `asm` (checked asm machine / inline asm block, M18)
+public const TOK_CLOBBERS: u16 = 106;   // `clobbers` (asm clobber specification clause, M18)
 
 // --- Primary data structures ---
 
@@ -925,6 +928,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
     machine kw3(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
     requires start < 1000000000, start + 2 <= src.length {
         transition b0 {
+            97  -> match b1 == 115 && start + 3 <= src.length && src[start + 2] == 109 { true -> TOK_ASM, _ -> TOK_IDENT },
             108 -> match b1 == 101 && start + 3 <= src.length && src[start + 2] == 116 { true -> TOK_LET, _ -> TOK_IDENT },
             117 -> match b1 == 115 && start + 3 <= src.length && src[start + 2] == 101 { true -> TOK_USE, _ -> TOK_IDENT },
             _   -> TOK_IDENT
@@ -937,6 +941,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
             116 -> match b1 == 114 && start + 4 <= src.length && src[start + 2] == 117 && src[start + 3] == 101 { true -> TOK_TRUE, _ -> TOK_IDENT },
             99  -> match b1 == 97  && start + 4 <= src.length && src[start + 2] == 115 && src[start + 3] == 101 { true -> TOK_CASE, _ -> TOK_IDENT },
             109 -> match b1 == 111 && start + 4 <= src.length && src[start + 2] == 118 && src[start + 3] == 101 { true -> TOK_MOVE, _ -> TOK_IDENT },
+            115 -> match b1 == 111 && start + 4 <= src.length && src[start + 2] == 109 && src[start + 3] == 101 { true -> TOK_SOME, _ -> TOK_IDENT },
             _   -> TOK_IDENT
         }
     }
@@ -992,6 +997,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
     machine kw8(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
     requires start < 1000000000, start + 2 <= src.length {
         transition b0 {
+            99  -> match b1 == 108 && start + 8 <= src.length && src[start + 2] == 111 && src[start + 3] == 98  && src[start + 4] == 98  && src[start + 5] == 101 && src[start + 6] == 114 && src[start + 7] == 115 { true -> TOK_CLOBBERS, _ -> TOK_IDENT },
             114 -> match b1 == 101 && start + 8 <= src.length && src[start + 2] == 113 && src[start + 3] == 117 && src[start + 4] == 105 && src[start + 5] == 114 && src[start + 6] == 101 && src[start + 7] == 115 { true -> TOK_REQUIRES, _ -> TOK_IDENT },
             98  -> match b1 == 111 && start + 8 <= src.length && src[start + 2] == 117 && src[start + 3] == 110 && src[start + 4] == 100 && src[start + 5] == 97  && src[start + 6] == 114 && src[start + 7] == 121 { true -> TOK_BOUNDARY, _ -> TOK_IDENT },
             115 -> match b1 == 117 && start + 8 <= src.length && src[start + 2] == 115 && src[start + 3] == 112 && src[start + 4] == 101 && src[start + 5] == 110 && src[start + 6] == 100 && src[start + 7] == 115 { true -> TOK_SUSPENDS, _ -> TOK_IDENT },

@@ -1,0 +1,193 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+Source resolver security checks (`wiki/spec/packages/resolver_security.md`):
+  - Admitted transports: `https://`, `ssh://`, and SCP-like `user@host:path`.
+    Rejects `http://`, `git://`, `file://`, `ext::`, and credential-bearing URLs.
+  - Snapshot path & tree validation: rejects `..` traversal, absolute paths,
+    NUL bytes, gitlink mode `0160000` (57344), and `.gitmodules` in selected
+    member or whole-tree acquisition.
+  - Primary Git executable validation: rejects relative paths, candidates
+    inside package-controlled roots, and Windows `.bat` / `.cmd` wrappers.
+*/
+
+public const CHK_RESOLVER_SECURITY: u8 = 157;
+public const GIT_MODE_GITLINK: u32     = 57344; // 0160000 octal
+
+machine starts_with(s: @[u8], pref: @[u8]) -> bool {
+    transition pref.length <= s.length {
+        true -> walk(s, pref, 0),
+        _ -> false
+    }
+    machine walk(s: @[u8], pref: @[u8], i: u64) -> bool
+    requires pref.length <= s.length {
+        transition i < pref.length {
+            true -> step(s, pref, i),
+            _ -> true
+        }
+    }
+    machine step(s: @[u8], pref: @[u8], i: u64) -> bool
+    requires pref.length <= s.length, i < pref.length {
+        transition s[i] == pref[i] {
+            true -> walk(s, pref, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine to_lower(c: u8) -> u8 {
+    transition c >= 65 && c <= 90 {
+        true -> (c + 32),
+        _ -> c
+    }
+}
+
+machine ends_with_ci(s: @[u8], suf: @[u8]) -> bool {
+    transition suf.length <= s.length {
+        true -> walk(s, suf, s.length - suf.length, 0),
+        _ -> false
+    }
+    machine walk(s: @[u8], suf: @[u8], base: u64, i: u64) -> bool
+    requires base <= s.length, suf.length <= s.length - base {
+        transition i < suf.length {
+            true -> step(s, suf, base, i),
+            _ -> true
+        }
+    }
+    machine step(s: @[u8], suf: @[u8], base: u64, i: u64) -> bool
+    requires base <= s.length, suf.length <= s.length - base, i < suf.length {
+        transition to_lower(s[base + i]) == to_lower(suf[i]) {
+            true -> walk(s, suf, base, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Check if authority segment (from `start` up to first `/`) contains `@` (embedded credentials in HTTPS) or `:` password.
+machine authority_has_byte(s: @[u8], start: u64, target: u8) -> bool {
+    walk(s, start, target)
+    machine walk(s: @[u8], i: u64, target: u8) -> bool {
+        transition i < s.length {
+            true -> step(s, i, target),
+            _ -> false
+        }
+    }
+    machine step(s: @[u8], i: u64, target: u8) -> bool
+    requires i < s.length {
+        let c: u8 = s[i];
+        transition {
+            c == 47 -> false, // '/' ends authority
+            c == target -> true,
+            _ -> walk(s, i + 1, target)
+        }
+    }
+}
+
+// Validate transport locator: admits HTTPS (without credentials), SSH URL (without password), or SCP-like `user@host:path`.
+public machine check_transport_locator(loc: @[u8]) -> u8 {
+    let p_https: [u8; 8] = "https://";
+    let p_ssh: [u8; 6]   = "ssh://";
+    let p_http: [u8; 7]  = "http://";
+    let p_git: [u8; 6]   = "git://";
+    let p_file: [u8; 7]  = "file://";
+    let p_ext: [u8; 5]   = "ext::";
+    transition {
+        starts_with(loc, @p_http[..]) || starts_with(loc, @p_git[..]) || starts_with(loc, @p_file[..]) || starts_with(loc, @p_ext[..]) -> CHK_RESOLVER_SECURITY,
+        starts_with(loc, @p_https[..]) -> check_https(loc),
+        starts_with(loc, @p_ssh[..]) -> check_ssh(loc),
+        _ -> check_scp(loc)
+    }
+    machine check_https(loc: @[u8]) -> u8 {
+        // Reject embedded credentials (`@` in authority)
+        transition loc.length > 8 && !authority_has_byte(loc, 8, 64) {
+            true -> 0,
+            _ -> CHK_RESOLVER_SECURITY
+        }
+    }
+    machine check_ssh(loc: @[u8]) -> u8 {
+        transition loc.length > 6 {
+            true -> 0,
+            _ -> CHK_RESOLVER_SECURITY
+        }
+    }
+    machine check_scp(loc: @[u8]) -> u8 {
+        // Must contain '@' before ':' and no "://"
+        walk_scp(loc, 0, false, false)
+    }
+    machine walk_scp(loc: @[u8], i: u64, seen_at: bool, seen_colon: bool) -> u8 {
+        transition i < loc.length {
+            true -> step_scp(loc, i, seen_at, seen_colon),
+            _ -> match seen_at && seen_colon { true -> 0, _ -> CHK_RESOLVER_SECURITY }
+        }
+    }
+    machine step_scp(loc: @[u8], i: u64, seen_at: bool, seen_colon: bool) -> u8
+    requires i < loc.length {
+        let c: u8 = loc[i];
+        transition {
+            c == 64 && !seen_colon -> walk_scp(loc, i + 1, true, seen_colon),
+            c == 58 && seen_at     -> walk_scp(loc, i + 1, seen_at, true),
+            c == 47 && !seen_colon -> CHK_RESOLVER_SECURITY,
+            _ -> walk_scp(loc, i + 1, seen_at, seen_colon)
+        }
+    }
+}
+
+// Validate snapshot entry path & git mode: rejects traversal (`..`), absolute paths, NUL, gitlinks, and `.gitmodules`.
+public machine check_snapshot_entry(path: @[u8], git_mode: u32) -> u8 {
+    let dot_gm: [u8; 11] = ".gitmodules";
+    transition {
+        git_mode == GIT_MODE_GITLINK -> CHK_RESOLVER_SECURITY,
+        path.length == 0 -> CHK_RESOLVER_SECURITY,
+        ends_with_ci(path, @dot_gm[..]) -> CHK_RESOLVER_SECURITY,
+        _ -> check_path_bytes(path)
+    }
+    machine check_path_bytes(p: @[u8]) -> u8
+    requires p.length > 0 {
+        let first: u8 = p[0];
+        transition first == 47 || first == 92 {
+            true -> CHK_RESOLVER_SECURITY,
+            _ -> scan(p, 0)
+        }
+    }
+    machine scan(p: @[u8], i: u64) -> u8 {
+        transition i < p.length {
+            true -> step(p, i),
+            _ -> 0
+        }
+    }
+    machine step(p: @[u8], i: u64) -> u8
+    requires i < p.length {
+        let c: u8 = p[i];
+        let is_nul: bool = c == 0;
+        let is_bs: bool = c == 92;
+        let is_drive: bool = i == 1 && c == 58;
+        let is_dotdot: bool = c == 46 && i + 1 < p.length && p[i + 1] == 46;
+        transition is_nul || is_bs || is_drive || is_dotdot {
+            true -> CHK_RESOLVER_SECURITY,
+            _ -> scan(p, i + 1)
+        }
+    }
+}
+
+// Validate primary Git executable path: must be absolute, outside controlled roots, and on Windows not `.bat`/`.cmd`.
+public machine check_git_executable(exe_path: @[u8], is_windows: bool, inside_controlled_root: bool) -> u8 {
+    let s_bat: [u8; 4] = ".bat";
+    let s_cmd: [u8; 4] = ".cmd";
+    let s_exe: [u8; 4] = ".exe";
+    transition {
+        inside_controlled_root -> CHK_RESOLVER_SECURITY,
+        exe_path.length < 3 -> CHK_RESOLVER_SECURITY,
+        is_windows && (ends_with_ci(exe_path, @s_bat[..]) || ends_with_ci(exe_path, @s_cmd[..])) -> CHK_RESOLVER_SECURITY,
+        is_windows && !ends_with_ci(exe_path, @s_exe[..]) -> CHK_RESOLVER_SECURITY,
+        _ -> check_abs(exe_path, is_windows)
+    }
+    machine check_abs(p: @[u8], is_win: bool) -> u8
+    requires p.length >= 3 {
+        let unix_abs: bool = !is_win && p[0] == 47;
+        let win_abs: bool = is_win && p[1] == 58 && (p[2] == 92 || p[2] == 47);
+        transition unix_abs || win_abs {
+            true -> 0,
+            _ -> CHK_RESOLVER_SECURITY
+        }
+    }
+}

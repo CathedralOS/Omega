@@ -42,11 +42,13 @@ Windows x86-64.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
 use emit.omg as emit;
+use unwind_debug.omg as ud;
 
 public const PE64_IMAGE_SIZE: u64 = 66560;
 
@@ -627,4 +629,496 @@ public machine lifecycle_example() -> bool {
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     compile_program_to_pe64(@src[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out, @mutable img)
         && img.ok && img.len == 66560 && img.bytes[0] == 77 && img.bytes[1] == 90
+}
+
+// --- M18 UEFI PE32+ EFI Application Emitter (`Subsystem = 10`, zero `.idata`, `.reloc`, >= 128 KiB stack) ---
+
+public machine emit_uefi_pe64(code: @|emit|::OutputBuffer, stack_bytes: u64, img: @mutable Pe64Image) -> bool {
+    reset_pe64(img);
+    transition code.ok && code.len <= 65536 && stack_bytes >= 131072 {
+        true -> build_efi(code, stack_bytes, img),
+        _ -> false
+    }
+    machine build_efi(code: @|emit|::OutputBuffer, stack_bytes: u64, img: @mutable Pe64Image) -> bool
+    requires code.len <= 65536 {
+        // DOS + PE\0\0 + COFF (AMD64, 2 sections: .text & .reloc, Characteristics = 0x22)
+        put_u8(img, 0, 77); put_u8(img, 1, 90); put_u32(img, 60, 128);
+        put_u8(img, 128, 80); put_u8(img, 129, 69);
+        put_u16(img, 132, 34404); put_u16(img, 134, 2); put_u16(img, 148, 240); put_u16(img, 150, 34);
+        // PE32+ Optional Header: Subsystem = 10 (IMAGE_SUBSYSTEM_EFI_APPLICATION), zero Import/IAT dirs
+        put_u16(img, 152, 523);
+        put_u32(img, 156, 65536);
+        put_u32(img, 160, 512);
+        put_u32(img, 168, 4096);         // AddressOfEntryPoint = 0x1000
+        put_u32(img, 172, 4096);         // BaseOfCode = 0x1000
+        put_u64(img, 176, 5368709120);   // ImageBase = 0x140000000
+        put_u32(img, 184, 4096);         // SectionAlignment = 0x1000
+        put_u32(img, 188, 512);          // FileAlignment = 0x200
+        put_u32(img, 208, 73728);        // SizeOfImage = 0x12000 (hdr 0x1000 + .text 0x10000 + .reloc 0x1000)
+        put_u32(img, 212, 512);          // SizeOfHeaders
+        put_u16(img, 220, 10);           // Subsystem = 10 (EFI Application!)
+        put_u16(img, 222, 320);          // DllCharacteristics = DYNAMIC_BASE | NX_COMPAT
+        put_u64(img, 224, stack_bytes);  // SizeOfStackReserve >= 128 KiB
+        put_u64(img, 232, 131072);       // SizeOfStackCommit = 128 KiB
+        put_u64(img, 240, 0);            // SizeOfHeapReserve = 0 (no host OS heap)
+        put_u64(img, 248, 0);
+        put_u32(img, 260, 16);
+        // DataDirectory[1] (Import Table) = (0, 0) & DataDirectory[12] (IAT) = (0, 0) (zero .idata!)
+        put_u32(img, 272, 0); put_u32(img, 276, 0);
+        put_u32(img, 360, 0); put_u32(img, 364, 0);
+        // DataDirectory[5] (Base Relocation Table) = RVA 0x11000 (69632), size 12
+        put_u32(img, 304, 69632); put_u32(img, 308, 12);
+        // Section 1: ".text"
+        let s_text: [u8; 5] = ".text"; copy_slice(img, 392, @s_text[..]);
+        put_u32(img, 400, 65536); put_u32(img, 404, 4096); put_u32(img, 408, 65536); put_u32(img, 412, 512); put_u32(img, 428, 1610612768);
+        // Section 2: ".reloc"
+        let s_reloc: [u8; 6] = ".reloc"; copy_slice(img, 432, @s_reloc[..]);
+        put_u32(img, 440, 512); put_u32(img, 444, 69632); put_u32(img, 448, 512); put_u32(img, 452, 66048); put_u32(img, 468, 1107296320);
+        // Copy code bytes at file offset 512:
+        copy_code(code, img, 0);
+        // Minimal valid .reloc block at 66048 (PageRVA = 0x1000, BlockSize = 12, pad entry = 0):
+        put_u32(img, 66048, 4096); put_u32(img, 66052, 12); put_u32(img, 66056, 0);
+        img.dirty_code_end = 512 + code.len;
+        img.len = PE64_IMAGE_SIZE;
+        img.ok = true;
+        true
+    }
+    machine copy_code(code: @|emit|::OutputBuffer, img: @mutable Pe64Image, i: u64)
+    requires code.len <= 65536 {
+        transition i < code.len && i < 65536 {
+            true -> step_cc(code, img, i),
+            _ -> {}
+        }
+    }
+    machine step_cc(code: @|emit|::OutputBuffer, img: @mutable Pe64Image, i: u64)
+    requires code.len <= 65536, i < 65536 {
+        img.bytes[512 + i] = code.bytes[i];
+        transition { _ -> copy_code(code, img, i + 1) }
+    }
+}
+
+// --- M20 Dynamic Multi-Sector PE32+ Emitter (>64 KiB .text, .rdata, TimeDateStamp = 0) ---
+
+public data Pe64DynamicLayout [copy] {
+    text_rva: u32;
+    text_vsize: u32;
+    text_raw: u32;
+    text_file: u32;
+    rdata_rva: u32;
+    rdata_vsize: u32;
+    rdata_raw: u32;
+    rdata_file: u32;
+    idata_rva: u32;
+    idata_file: u32;
+    bss_rva: u32;
+    bss_vsize: u32;
+    size_of_image: u32;
+    total_file_bytes: u64;
+    ok: bool;
+}
+
+machine pe_align_512(val: u64) -> u64
+requires val <= 134217728
+ensures result <= 134218240 {
+    let rem: u64 = val & 511;
+    match rem == 0 {
+        true -> val,
+        _ -> val + (512 - rem)
+    }
+}
+
+machine pe_align_4096(val: u64) -> u64
+requires val <= 134217728
+ensures result <= 134221824 {
+    let rem: u64 = val & 4095;
+    match rem == 0 {
+        true -> val,
+        _ -> val + (4096 - rem)
+    }
+}
+
+public machine compute_pe64_dynamic_layout(code_len: u64, rdata_len: u64, bss_len: u64) -> Pe64DynamicLayout {
+    transition code_len > 0 && code_len <= 67108864 && rdata_len <= 67108864 && bss_len <= 67108864 {
+        true -> build_lay(code_len, rdata_len, bss_len),
+        _ -> Pe64DynamicLayout {
+            text_rva: 0, text_vsize: 0, text_raw: 0, text_file: 0,
+            rdata_rva: 0, rdata_vsize: 0, rdata_raw: 0, rdata_file: 0,
+            idata_rva: 0, idata_file: 0, bss_rva: 0, bss_vsize: 0,
+            size_of_image: 0, total_file_bytes: 0, ok: false
+        }
+    }
+    machine build_lay(code_len: u64, rdata_len: u64, bss_len: u64) -> Pe64DynamicLayout
+    requires code_len > 0, code_len <= 67108864, rdata_len <= 67108864, bss_len <= 67108864 {
+        let text_used: u64 = 18 + code_len;
+        let t_raw: u64 = pe_align_512(text_used);
+        let t_vsize: u64 = pe_align_4096(text_used);
+        let r_used: u64 = match rdata_len > 0 { true -> rdata_len, _ -> 1 };
+        let r_raw: u64 = pe_align_512(r_used);
+        let r_vsize: u64 = pe_align_4096(r_used);
+        let b_used: u64 = match bss_len > 0 { true -> bss_len, _ -> 4096 };
+        let b_vsize: u64 = pe_align_4096(b_used);
+        let t_rva: u64 = 4096;
+        let t_file: u64 = 1024;
+        let r_rva: u64 = t_rva + t_vsize;
+        let r_file: u64 = t_file + t_raw;
+        let i_rva: u64 = r_rva + r_vsize;
+        let i_file: u64 = r_file + r_raw;
+        let b_rva: u64 = i_rva + 4096;
+        let soi: u64 = b_rva + b_vsize;
+        let total_f: u64 = i_file + 512;
+        Pe64DynamicLayout {
+            text_rva: t_rva as u32,
+            text_vsize: t_vsize as u32,
+            text_raw: t_raw as u32,
+            text_file: t_file as u32,
+            rdata_rva: r_rva as u32,
+            rdata_vsize: r_vsize as u32,
+            rdata_raw: r_raw as u32,
+            rdata_file: r_file as u32,
+            idata_rva: i_rva as u32,
+            idata_file: i_file as u32,
+            bss_rva: b_rva as u32,
+            bss_vsize: b_vsize as u32,
+            size_of_image: soi as u32,
+            total_file_bytes: total_f,
+            ok: true
+        }
+    }
+}
+
+// Emit a deterministic 4-section PE32+ image (.text, .rdata, .idata, .bss) into `ImageView`
+// with dynamic RVAs (>64 KiB .text supported) and TimeDateStamp = 0.
+public machine emit_pe64_dynamic(
+    code: @[u8],
+    code_len: u64,
+    main_off: u64,
+    rdata: @[u8],
+    rdata_len: u64,
+    bss_len: u64,
+    img: @mutable |slab|::ImageView,
+    img_bytes: @mutable [u8]
+) -> Pe64DynamicLayout {
+    let lay: Pe64DynamicLayout = compute_pe64_dynamic_layout(code_len, rdata_len, bss_len);
+    transition lay.ok && code_len <= 67108864 && code_len <= code.length && rdata_len <= rdata.length && main_off < code_len && lay.idata_rva <= 4000000000 && lay.rdata_raw <= 4000000000 && lay.total_file_bytes <= img.cap && lay.total_file_bytes <= img_bytes.length {
+        true -> emit_all(lay, code, code_len, main_off, rdata, rdata_len, img, img_bytes),
+        _ -> fail_dyn(img)
+    }
+    machine fail_dyn(img: @mutable |slab|::ImageView) -> Pe64DynamicLayout {
+        img.ok = false;
+        img.len = 0;
+        img.err_code = |slab|::SLAB_ERR_CAPACITY;
+        Pe64DynamicLayout {
+            text_rva: 0, text_vsize: 0, text_raw: 0, text_file: 0,
+            rdata_rva: 0, rdata_vsize: 0, rdata_raw: 0, rdata_file: 0,
+            idata_rva: 0, idata_file: 0, bss_rva: 0, bss_vsize: 0,
+            size_of_image: 0, total_file_bytes: 0, ok: false
+        }
+    }
+    machine emit_all(
+        lay: Pe64DynamicLayout,
+        code: @[u8], code_len: u64, main_off: u64,
+        rdata: @[u8], rdata_len: u64,
+        img: @mutable |slab|::ImageView, img_bytes: @mutable [u8]
+    ) -> Pe64DynamicLayout
+    requires code_len <= 67108864, main_off <= 67108864, lay.idata_rva <= 4000000000, lay.rdata_raw <= 4000000000 {
+        // Zero headers, padding, and .idata (skipping the overwritten code[0..code_len] region)
+        // so dirty backing slabs never leak non-determinism while avoiding double-writing .text!
+        let code_start: u64 = (lay.text_file as u64) + 18;
+        let code_end: u64 = code_start + code_len;
+        let z_ok: bool = |slab|::img_view_zero_range(img, img_bytes, 0, code_start)
+            && |slab|::img_view_zero_range(img, img_bytes, code_end, lay.total_file_bytes);
+        let h_ok: bool = z_ok && write_dyn_headers(lay, img, img_bytes);
+        let s_ok: bool = h_ok && write_dyn_start(lay, main_off, img, img_bytes);
+        let c_ok: bool = s_ok && |slab|::img_view_copy_slice(img, img_bytes, (lay.text_file as u64) + 18, code, code_len);
+        let r_ok: bool = c_ok && match rdata_len > 0 {
+            true -> |slab|::img_view_copy_slice(img, img_bytes, lay.rdata_file as u64, rdata, rdata_len),
+            _ -> true
+        };
+        let i_ok: bool = r_ok && write_dyn_idata(lay, img, img_bytes);
+        transition i_ok {
+            true -> finish_dyn(lay, img),
+            _ -> fail_dyn(img)
+        }
+    }
+    machine finish_dyn(lay: Pe64DynamicLayout, img: @mutable |slab|::ImageView) -> Pe64DynamicLayout {
+        img.len = lay.total_file_bytes;
+        img.ok = true;
+        lay
+    }
+    machine write_dyn_headers(lay: Pe64DynamicLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires lay.idata_rva <= 4000000000, lay.rdata_raw <= 4000000000 {
+        let s_text: [u8; 5]  = ".text";
+        let s_rdata: [u8; 6] = ".rdata";
+        let s_idata: [u8; 6] = ".idata";
+        let s_bss: [u8; 4]   = ".bss";
+        let iat_rva: u32 = lay.idata_rva + 56; // 0x38
+        // DOS + PE\0\0 + COFF (TimeDateStamp at 136 = 0 for deterministic builds!)
+        |slab|::img_view_put_u8(img, b, 0, 77)
+            && |slab|::img_view_put_u8(img, b, 1, 90)
+            && |slab|::img_view_put_u32_le(img, b, 60, 128)
+            && |slab|::img_view_put_u8(img, b, 128, 80)
+            && |slab|::img_view_put_u8(img, b, 129, 69)
+            && |slab|::img_view_put_u16_le(img, b, 132, 34404)
+            && |slab|::img_view_put_u16_le(img, b, 134, 4)    // NumberOfSections = 4
+            && |slab|::img_view_put_u32_le(img, b, 136, 0)    // TimeDateStamp = 0 (deterministic)
+            && |slab|::img_view_put_u16_le(img, b, 148, 240)  // SizeOfOptionalHeader
+            && |slab|::img_view_put_u16_le(img, b, 150, 34)   // Characteristics
+            // Optional Header (PE32+ = 0x20B)
+            && |slab|::img_view_put_u16_le(img, b, 152, 523)
+            && |slab|::img_view_put_u32_le(img, b, 156, lay.text_raw)
+            && |slab|::img_view_put_u32_le(img, b, 160, lay.rdata_raw + 512)
+            && |slab|::img_view_put_u32_le(img, b, 164, lay.bss_vsize)
+            && |slab|::img_view_put_u32_le(img, b, 168, lay.text_rva)
+            && |slab|::img_view_put_u32_le(img, b, 172, lay.text_rva)
+            && |slab|::img_view_put_u64_le(img, b, 176, 5368709120)
+            && |slab|::img_view_put_u32_le(img, b, 184, 4096)
+            && |slab|::img_view_put_u32_le(img, b, 188, 512)
+            && |slab|::img_view_put_u16_le(img, b, 192, 6)
+            && |slab|::img_view_put_u16_le(img, b, 200, 6)
+            && |slab|::img_view_put_u32_le(img, b, 208, lay.size_of_image)
+            && |slab|::img_view_put_u32_le(img, b, 212, 1024)
+            && |slab|::img_view_put_u16_le(img, b, 220, 3)
+            && |slab|::img_view_put_u16_le(img, b, 222, 33120)
+            && |slab|::img_view_put_u64_le(img, b, 224, 1048576)
+            && |slab|::img_view_put_u64_le(img, b, 232, 65536)
+            && |slab|::img_view_put_u64_le(img, b, 240, 1048576)
+            && |slab|::img_view_put_u64_le(img, b, 248, 4096)
+            && |slab|::img_view_put_u32_le(img, b, 260, 16)
+            // DataDirectory[1] (Import Table) & DataDirectory[12] (IAT)
+            && |slab|::img_view_put_u32_le(img, b, 272, lay.idata_rva)
+            && |slab|::img_view_put_u32_le(img, b, 276, 40)
+            && |slab|::img_view_put_u32_le(img, b, 360, iat_rva)
+            && |slab|::img_view_put_u32_le(img, b, 364, 16)
+            // Section 1: .text (offset 392)
+            && |slab|::img_view_copy_slice(img, b, 392, @s_text[..], 5)
+            && |slab|::img_view_put_u32_le(img, b, 400, lay.text_vsize)
+            && |slab|::img_view_put_u32_le(img, b, 404, lay.text_rva)
+            && |slab|::img_view_put_u32_le(img, b, 408, lay.text_raw)
+            && |slab|::img_view_put_u32_le(img, b, 412, lay.text_file)
+            && |slab|::img_view_put_u32_le(img, b, 428, 1610612768)
+            // Section 2: .rdata (offset 432)
+            && |slab|::img_view_copy_slice(img, b, 432, @s_rdata[..], 6)
+            && |slab|::img_view_put_u32_le(img, b, 440, lay.rdata_vsize)
+            && |slab|::img_view_put_u32_le(img, b, 444, lay.rdata_rva)
+            && |slab|::img_view_put_u32_le(img, b, 448, lay.rdata_raw)
+            && |slab|::img_view_put_u32_le(img, b, 452, lay.rdata_file)
+            && |slab|::img_view_put_u32_le(img, b, 468, 1073741888) // CNT_INITIALIZED_DATA | MEM_READ
+            // Section 3: .idata (offset 472)
+            && |slab|::img_view_copy_slice(img, b, 472, @s_idata[..], 6)
+            && |slab|::img_view_put_u32_le(img, b, 480, 512)
+            && |slab|::img_view_put_u32_le(img, b, 484, lay.idata_rva)
+            && |slab|::img_view_put_u32_le(img, b, 488, 512)
+            && |slab|::img_view_put_u32_le(img, b, 492, lay.idata_file)
+            && |slab|::img_view_put_u32_le(img, b, 508, 3221225536)
+            // Section 4: .bss (offset 512)
+            && |slab|::img_view_copy_slice(img, b, 512, @s_bss[..], 4)
+            && |slab|::img_view_put_u32_le(img, b, 520, lay.bss_vsize)
+            && |slab|::img_view_put_u32_le(img, b, 524, lay.bss_rva)
+            && |slab|::img_view_put_u32_le(img, b, 528, 0)
+            && |slab|::img_view_put_u32_le(img, b, 532, 0)
+            && |slab|::img_view_put_u32_le(img, b, 548, 3221225600)
+    }
+    machine write_dyn_start(lay: Pe64DynamicLayout, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires main_off <= 67108864, lay.idata_rva <= 4000000000 {
+        let base: u64 = lay.text_file as u64;
+        // 18-byte _start at RVA 0x1000:
+        //   0..4:   48 83 EC 28        sub rsp, 40
+        //   4..9:   E8 <rel32>         call main (rel = 9 + main_off)
+        //   9..11:  89 C1              mov ecx, eax
+        //  11..17:  FF 15 <disp32>     call [rip + (iat_rva - (0x1000 + 17))]
+        //  17..18:  CC                 int3
+        let iat_rva: u64 = (lay.idata_rva as u64) + 56;
+        let next_rip: u64 = (lay.text_rva as u64) + 17;
+        let disp: u32 = match iat_rva >= next_rip && iat_rva - next_rip <= 4294967295 { true -> (iat_rva - next_rip) as u32, _ -> 0 };
+        |slab|::img_view_put_u8(img, b, base, 72)
+            && |slab|::img_view_put_u8(img, b, base + 1, 131)
+            && |slab|::img_view_put_u8(img, b, base + 2, 236)
+            && |slab|::img_view_put_u8(img, b, base + 3, 40)
+            && |slab|::img_view_put_u8(img, b, base + 4, 232)
+            && |slab|::img_view_put_u32_le(img, b, base + 5, (9 + main_off) as u32)
+            && |slab|::img_view_put_u8(img, b, base + 9, 137)
+            && |slab|::img_view_put_u8(img, b, base + 10, 193)
+            && |slab|::img_view_put_u8(img, b, base + 11, 255)
+            && |slab|::img_view_put_u8(img, b, base + 12, 21)
+            && |slab|::img_view_put_u32_le(img, b, base + 13, disp)
+            && |slab|::img_view_put_u8(img, b, base + 17, 204)
+    }
+    machine write_dyn_idata(lay: Pe64DynamicLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires lay.idata_rva <= 4000000000 {
+        let f: u64 = lay.idata_file as u64;
+        let r: u32 = lay.idata_rva;
+        let dll: [u8; 12] = "KERNEL32.dll";
+        let fn_exit: [u8; 11] = "ExitProcess";
+        // Import Directory Entry (0x00..0x14): ILT = r+40, Name = r+72, IAT = r+56
+        |slab|::img_view_put_u32_le(img, b, f, r + 40)
+            && |slab|::img_view_put_u32_le(img, b, f + 12, r + 72)
+            && |slab|::img_view_put_u32_le(img, b, f + 16, r + 56)
+            // ILT[0] & IAT[0] -> Hint/Name at r + 88
+            && |slab|::img_view_put_u64_le(img, b, f + 40, (r + 88) as u64)
+            && |slab|::img_view_put_u64_le(img, b, f + 56, (r + 88) as u64)
+            && |slab|::img_view_copy_slice(img, b, f + 72, @dll[..], 12)
+            && |slab|::img_view_copy_slice(img, b, f + 90, @fn_exit[..], 11)
+    }
+}
+
+// --- M22 PE64 Debug & Unwind Emitter (`emit_pe64_debug`) ---
+// Emits a 5-section PE32+ image (`SizeOfHeaders = 1024`) inside `Pe64Image`:
+//   - Headers: 0x0000..0x0400 (1024 B)
+//   - `.text`: 0x0400..0xFC00 (63,488 B, RVA 0x1000)
+//   - `.idata`: 0xFC00..0xFE00 (512 B, RVA 0x11000)
+//   - `.pdata`: 0xFE00..0x10000 (512 B, RVA 0x12000) — 12B RUNTIME_FUNCTION entries
+//   - `.xdata`: 0x10000..0x10400 (1024 B, RVA 0x13000) — UNWIND_INFO v1 + CodeView "RSDS"/DEBUG_S_LINES
+//   - `.bss`: RVA 0x14000 (64 KiB, virtual only)
+// Sets DataDirectory[3] (Exception Table) and DataDirectory[6] (Debug Directory).
+
+public machine emit_pe64_debug(
+    out: @|emit|::OutputBuffer,
+    main_decl_id: u64,
+    ut: @|ud|::UnwindTable,
+    lm: @|ud|::LineMapTable,
+    pdb_name: @[u8],
+    img: @mutable Pe64Image
+) -> bool {
+    reset_pe64(img);
+    transition out.ok && out.len > 0 && out.len <= 63152 && main_decl_id > 0 && main_decl_id < 512 {
+        true -> check_main(out, main_decl_id, ut, lm, pdb_name, img),
+        _ -> false
+    }
+
+    machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
+    requires out.len <= 63152, did < 512 {
+        transition out.decl_emitted[did] == 1 {
+            true -> check_off(out, out.decl_offsets[did], ut, lm, pdb_name, img),
+            _ -> false
+        }
+    }
+
+    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
+    requires out.len <= 63152 {
+        transition main_off < out.len {
+            true -> build_debug_img(out, main_off, ut, lm, pdb_name, img),
+            _ -> false
+        }
+    }
+
+    machine build_debug_img(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
+    requires out.len <= 63152, main_off < out.len {
+        img.dirty_code_end = PE64_IMAGE_SIZE;
+        // 1. Write .pdata (0xFE00..0x10000, RVA 0x12000) & .xdata (0x10000..0x10200, RVA 0x13000):
+        //    User code begins at file offset 0x400 + 18 = 0x412 (RVA 0x1012 = 4114).
+        let pdata_bytes: u64 = |ud|::write_pe64_x64_pdata_xdata(
+            ut,
+            4114,          // code_rva_base = 0x1012
+            77824,         // xdata_rva_base = 0x13000
+            @mutable img.bytes[..],
+            65024,         // pdata_off = 0xFE00
+            65536,         // pdata_cap = 0x10000
+            65536,         // xdata_off = 0x10000
+            66048          // xdata_cap = 0x10200
+        );
+        // 2. Write CodeView IMAGE_DEBUG_DIRECTORY + "RSDS" + DEBUG_S_LINES at 0x10200..0x10400 (RVA 0x13200):
+        let cv_bytes: u64 = |ud|::write_pe_codeview_debug(
+            lm,
+            78336,         // debug_rva = 0x13200
+            66048,         // debug_file_off = 0x10200
+            pdb_name,
+            @mutable img.bytes[..],
+            66048,
+            66560
+        );
+        transition pdata_bytes > 0 && pdata_bytes <= 512 && cv_bytes > 28 {
+            true -> finish_pe_debug(out, main_off, pdata_bytes as u32, img),
+            _ -> false
+        }
+    }
+
+    machine finish_pe_debug(out: @|emit|::OutputBuffer, main_off: u64, pdata_sz: u32, img: @mutable Pe64Image) -> bool
+    requires out.len <= 63152, main_off < out.len {
+        write_debug_headers(img, pdata_sz);
+        write_debug_idata(img);
+        // 18-byte `_start` at file offset 0x400 (1024, RVA 0x1000):
+        //   0..4:   48 83 EC 28        sub rsp, 40
+        //   4..9:   E8 <rel32>         call main (rel = 9 + main_off)
+        //   9..11:  89 C1              mov ecx, eax
+        //  11..17:  FF 15 <disp32>     call [rip + (0x11058 - 0x1011)]
+        //  17..18:  CC                 int3
+        put_u8(img, 1024, 72); put_u8(img, 1025, 131); put_u8(img, 1026, 236); put_u8(img, 1027, 40);
+        put_u8(img, 1028, 232);
+        put_u32(img, 1029, (9 + main_off) as u32);
+        put_u8(img, 1033, 137); put_u8(img, 1034, 193);
+        put_u8(img, 1035, 255); put_u8(img, 1036, 21);
+        put_u32(img, 1037, 65607); // 0x11058 - 0x1011 = 69720 - 4113
+        put_u8(img, 1041, 204);
+        copy_code_dbg(img, out, 0);
+        img.len = PE64_IMAGE_SIZE;
+        img.ok = true;
+        true
+    }
+
+    machine copy_code_dbg(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 63152 {
+        transition i < out.len && i < 63152 {
+            true -> step_c(img, out, i),
+            _ -> {}
+        }
+        machine step_c(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+        requires out.len <= 63152, i < 63152 {
+            img.bytes[1042 + i] = out.bytes[i];
+            transition { _ -> copy_code_dbg(img, out, i + 1) }
+        }
+    }
+
+    machine write_debug_headers(img: @mutable Pe64Image, pdata_sz: u32) {
+        put_u8(img, 0, 77); put_u8(img, 1, 90); put_u32(img, 60, 128);
+        put_u8(img, 128, 80); put_u8(img, 129, 69);
+        put_u16(img, 132, 34404); put_u16(img, 134, 5); put_u16(img, 148, 240); put_u16(img, 150, 34);
+        put_u16(img, 152, 523);
+        put_u32(img, 156, 63488);        // SizeOfCode
+        put_u32(img, 160, 2048);         // SizeOfInitializedData (.idata + .pdata + .xdata)
+        put_u32(img, 164, 65536);        // SizeOfUninitializedData (.bss)
+        put_u32(img, 168, 4096);         // AddressOfEntryPoint = 0x1000
+        put_u32(img, 172, 4096);         // BaseOfCode = 0x1000
+        put_u64(img, 176, 5368709120);   // ImageBase = 0x140000000
+        put_u32(img, 184, 4096);         // SectionAlignment = 0x1000
+        put_u32(img, 188, 512);          // FileAlignment = 0x200
+        put_u16(img, 192, 6); put_u16(img, 200, 6);
+        put_u32(img, 208, 147456);       // SizeOfImage = 0x24000
+        put_u32(img, 212, 1024);         // SizeOfHeaders = 1024 (0x400)
+        put_u16(img, 220, 3); put_u16(img, 222, 33120);
+        put_u64(img, 224, 1048576); put_u64(img, 232, 65536);
+        put_u64(img, 240, 1048576); put_u64(img, 248, 4096);
+        put_u32(img, 260, 16);
+
+        // DataDirectory[1] (Import) RVA 0x11000, [3] (Exception .pdata) RVA 0x12000, [6] (Debug) RVA 0x13200, [12] (IAT) RVA 0x11058:
+        put_u32(img, 272, 69632); put_u32(img, 276, 40);
+        put_u32(img, 288, 73728); put_u32(img, 292, pdata_sz);
+        put_u32(img, 312, 78336); put_u32(img, 316, 28);
+        put_u32(img, 360, 69720); put_u32(img, 364, 16);
+
+        // Section 1: ".text" (offset 392)
+        let s_text: [u8; 5] = ".text"; copy_slice(img, 392, @s_text[..]);
+        put_u32(img, 400, 63488); put_u32(img, 404, 4096); put_u32(img, 408, 63488); put_u32(img, 412, 1024); put_u32(img, 428, 1610612768);
+        // Section 2: ".idata" (offset 432)
+        let s_idata: [u8; 6] = ".idata"; copy_slice(img, 432, @s_idata[..]);
+        put_u32(img, 440, 512); put_u32(img, 444, 69632); put_u32(img, 448, 512); put_u32(img, 452, 64512); put_u32(img, 468, 3221225536);
+        // Section 3: ".pdata" (offset 472) — RVA 0x12000, file 0xFE00 (65024), IMAGE_SCN_CNT_INITIALIZED_DATA | MEM_READ (0x40000040)
+        let s_pdata: [u8; 6] = ".pdata"; copy_slice(img, 472, @s_pdata[..]);
+        put_u32(img, 480, pdata_sz); put_u32(img, 484, 73728); put_u32(img, 488, 512); put_u32(img, 492, 65024); put_u32(img, 508, 1073741888);
+        // Section 4: ".xdata" (offset 512) — RVA 0x13000, file 0x10000 (65536)
+        let s_xdata: [u8; 6] = ".xdata"; copy_slice(img, 512, @s_xdata[..]);
+        put_u32(img, 520, 1024); put_u32(img, 524, 77824); put_u32(img, 528, 1024); put_u32(img, 532, 65536); put_u32(img, 548, 1073741888);
+        // Section 5: ".bss" (offset 552) — RVA 0x14000 (81920)
+        let s_bss: [u8; 4] = ".bss"; copy_slice(img, 552, @s_bss[..]);
+        put_u32(img, 560, 65536); put_u32(img, 564, 81920); put_u32(img, 568, 0); put_u32(img, 572, 0); put_u32(img, 588, 3221225600);
+    }
+
+    machine write_debug_idata(img: @mutable Pe64Image) {
+        // File offset 64512 (0xFC00), RVA 69632 (0x11000)
+        put_u32(img, 64512, 69672); // ILT = 0x11028
+        put_u32(img, 64524, 69768); // Name = 0x11088
+        put_u32(img, 64528, 69720); // IAT = 0x11058
+        put_u64(img, 64552, 69784); put_u64(img, 64600, 69784); // ExitProcess
+        let dll_name: [u8; 12] = "KERNEL32.dll"; copy_slice(img, 64648, @dll_name[..]);
+        let fn0: [u8; 11] = "ExitProcess"; copy_slice(img, 64666, @fn0[..]);
+    }
 }

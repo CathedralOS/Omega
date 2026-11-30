@@ -1,0 +1,589 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+This file implements MARK III Layer 12 (`m19_test.omg`): 12 focused positive +
+negative twin test groups validating Milestone 19 (Package Manager
+`omega_package_manager`, Build Ecosystem & Advanced Proofs):
+  1. `PackageKeyIdentity` SHA-256 test vectors (`compiler_request.md`) & 6 lineage families.
+  2. v4 LF lockfile parser/validator, stale-input check, control-state exclusion, assumed-binding reject.
+  3. Requester-local dep graph, diamond dedup, conflict/cycle rejection, staged reach ceiling & carried-type boundaries.
+  4. Resolver security (transports, traversal, gitlink, Windows `.bat`) & 14-service critical review transaction.
+  5. Requirement-based test groups & `omega build --compare-tests` (Native vs Psi agreement).
+  6. Component attenuation, linear W^X executable installation state machine, macOS GUI bundle identifier match.
+  7. Program launch delegation, two-axis 16-bit `PhysicalAuthorityClass` containment, `Network` + 5 child services.
+  8. `scoped_execution`, `configuration` (`index_expansion_terms`, 64 KiB ELF `PT_LOAD`/`PT_INTERP`), OCREQ v1 / OCOUT.
+  9. Pre-opt `behavior_exclusions`, `optimizations` empty-default + `--disable-optimization` rollback, `boundary_shapes`.
+ 10. Quotients (`MereEquivalence`/`IsMere`, opacity, `lift`/`define` congruence, `DecidesEquivalence`).
+ 11. Exhaustive `ProofRuleFoundation` classicality audit (zero `Classical` rules), scoped contradiction elimination, kernel metatheory.
+ 12. `psi-execution-admission` (`Trusted`/`Untrusted`/`Inspect`), pre-opt history retention, `structural_predicates` canonical `Equatable`.
+
+Stack discipline: `LockState`, `DepGraph`, `ReviewTxn`, `TestGroupTable`,
+`PsiModule`, `PsiBuffer`, and `MachO64Arm64Image` are allocated ONLY inside
+their leaf test group machines so frames never nest simultaneously under
+Windows' 1 MiB stack limit.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_source_to_psi}/index.omg as index;
+use {compiler_source_to_psi}/check.omg as chk;
+use {omega_interpreter}/psi_wire.omg as psi;
+use {compiler_psi_to_native}/elf64.omg as elf64;
+use {compiler_psi_to_native}/elf64_arm64.omg as elf64_a64;
+use {compiler_psi_to_native}/macho64_arm64.omg as macho;
+use {omega_package_manager}/package_key.omg as pkey;
+use {omega_package_manager}/lockfile.omg as lock;
+use {omega_package_manager}/graph.omg as graph;
+use {omega_package_manager}/security.omg as sec;
+use {omega_package_manager}/review.omg as rev;
+use cli.omg as cli;
+
+// --- Compact IR helper for Pass 3 M19 opcode twins ---
+
+machine begin_m19_ir(ir: @mutable |fir|::FlatIR) -> bool {
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 1;
+    ir.ret_type = |fir|::TY_UNIT;
+    ir.ok = true;
+    |fir|::open_block(ir, 0) > 0
+}
+
+machine finish_m19_ir(ir: @mutable |fir|::FlatIR) -> bool {
+    let r: u64 = |fir|::push_inst(ir, |fir|::Inst {
+        op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0
+    }, 0);
+    r > 0 && |fir|::close_block(ir, r, 0)
+}
+
+machine push_m19_op(ir: @mutable |fir|::FlatIR, op: u8, arg0: u64, arg1: u64, imm: u64) -> bool {
+    |fir|::push_inst(ir, |fir|::Inst {
+        op: op, type_id: |fir|::TY_UNIT, dst: 0, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0
+    }, 0) > 0
+}
+
+// --- Group 1: `PackageKeyIdentity` SHA-256 vectors (`compiler_request.md`) & 6 lineage families ---
+
+machine g1_package_key() -> bool {
+    let name: [u8; 7] = "program";
+    let gh_owner: [u8; 7] = "example";
+    let gh_repo: [u8; 3] = "pkg";
+    let want_gh: [u8; 64] = "b920e334cbd47dbd1b5f883a6a80e552c59a182564933336e8b1ffb401fdd14d";
+    let k_gh: |pkey|::PackageKeyIdentity = |pkey|::compute_key_github(@name[..], @gh_owner[..], @gh_repo[..]);
+    let ok_gh: bool = k_gh.ok && |pkey|::digest_matches_hex(k_gh.digest, @want_gh[..]);
+
+    let git_user: [u8; 3] = "git";
+    let git_host: [u8; 11] = "git.example";
+    let git_path: [u8; 7] = "org/pkg";
+    let want_git: [u8; 64] = "1611dce5bd070c631c3f213ed3ee32d6b539291c8c3299c05a3f0ec1260dc21e";
+    let k_git: |pkey|::PackageKeyIdentity = |pkey|::compute_key_git(
+        @name[..], |pkey|::GIT_TRANS_SSH_URL, true, @git_user[..], @git_host[..], true, 2222, @git_path[..]
+    );
+    let ok_git: bool = k_git.ok && |pkey|::digest_matches_hex(k_git.digest, @want_git[..]);
+
+    // Other 4 families (GitLab, Workspace, ExternalLocal, Bundled) produce distinct valid digests:
+    let gl_path: [u8; 11] = "group/mydep";
+    let k_gl: |pkey|::PackageKeyIdentity = |pkey|::compute_key_gitlab(@name[..], @gl_path[..]);
+    let mut_d: [u8; 32] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+    let p_ws: [u8; 6] = "crates";
+    let k_ws: |pkey|::PackageKeyIdentity = |pkey|::compute_key_digest_path(@name[..], |pkey|::LIN_WORKSPACE, @mut_d[..], @p_ws[..]);
+    let k_ex: |pkey|::PackageKeyIdentity = |pkey|::compute_key_digest_path(@name[..], |pkey|::LIN_EXTERNAL_LOCAL, @mut_d[..], @p_ws[..]);
+    let k_bu: |pkey|::PackageKeyIdentity = |pkey|::compute_key_digest_path(@name[..], |pkey|::LIN_BUNDLED, @mut_d[..], @p_ws[..]);
+    let ok_fams: bool = k_gl.ok && k_ws.ok && k_ex.ok && k_bu.ok && !|pkey|::digest_eq(k_ws.digest, k_ex.digest) && !|pkey|::digest_eq(k_ex.digest, k_bu.digest);
+
+    // Wire lineage validation: valid GitLab [tag=1, len=2, 'a', 'b'] vs trailing byte vs unknown tag 9:
+    let wire_ok: [u8; 7]    = [1, 2, 0, 0, 0, 97, 98];
+    let wire_trail: [u8; 8] = [1, 2, 0, 0, 0, 97, 98, 99];
+    let wire_bad: [u8; 7]   = [9, 2, 0, 0, 0, 97, 98];
+    let ok_wire: bool = |pkey|::validate_lineage_wire(@wire_ok[..]) == 0
+        && |pkey|::validate_lineage_wire(@wire_trail[..]) == |pkey|::CHK_PKG_KEY_INVALID
+        && |pkey|::validate_lineage_wire(@wire_bad[..]) == |pkey|::CHK_PKG_KEY_INVALID;
+
+    ok_gh && ok_git && ok_fams && ok_wire
+}
+
+// --- Group 2: v4 LF lockfile, stale-input check, control-state exclusion, assumed-binding reject ---
+
+machine g2_lockfile() -> bool {
+    let mutable ls: |lock|::LockState;
+    let good_v4: [u8; 25] = "version = 4\nroot = \"app\"\n";
+    let bad_v3: [u8; 25]  = "version = 3\nroot = \"app\"\n";
+    let bad_crlf: [u8; 13] = [118, 101, 114, 115, 105, 111, 110, 32, 61, 32, 52, 13, 10];
+    let bad_assumed: [u8; 32] = "version = 4\nassumed_binding = 1\n";
+
+    let ok_v4: bool = |lock|::parse_lockfile_v4(@good_v4[..], @mutable ls)
+        && |lock|::register_lock_pkg(@mutable ls, 1001, 2002, 3003, 16)
+        && |lock|::verify_lock_inputs(@ls, 1001, 2002, 3003, 16) == 0
+        // Stale source hash, stale compiler hash, and missing target section all refuse (never fallback to unlocked):
+        && |lock|::verify_lock_inputs(@ls, 1001, 9999, 3003, 16) == |lock|::CHK_LOCK_STALE_INPUT
+        && |lock|::verify_lock_inputs(@ls, 1001, 2002, 9999, 16) == |lock|::CHK_LOCK_STALE_INPUT
+        && |lock|::verify_lock_inputs(@ls, 1001, 2002, 3003, 2)  == |lock|::CHK_LOCK_STALE_INPUT;
+
+    let neg_v3: bool = !|lock|::parse_lockfile_v4(@bad_v3[..], @mutable ls) && ls.err_code == |lock|::CHK_LOCK_VERSION_INVALID;
+    let neg_crlf: bool = !|lock|::parse_lockfile_v4(@bad_crlf[..], @mutable ls) && ls.err_code == |lock|::CHK_LOCK_VERSION_INVALID;
+    let neg_assumed: bool = !|lock|::parse_lockfile_v4(@bad_assumed[..], @mutable ls) && ls.err_code == |lock|::CHK_LOCK_ASSUMED_BINDING;
+
+    // Control-state exclusion: root `omega.lock` / `OMEGA.LOCK` excluded, nested `sub/omega.lock` kept, symlink rejected:
+    let p_root: [u8; 10]   = "omega.lock";
+    let p_upper: [u8; 10]  = "OMEGA.LOCK";
+    let p_nested: [u8; 14] = "sub/omega.lock";
+    let ok_ctrl: bool = |lock|::is_excluded_control_file(@p_root[..])
+        && |lock|::is_excluded_control_file(@p_upper[..])
+        && !|lock|::is_excluded_control_file(@p_nested[..])
+        && |lock|::check_control_symlink(true, @p_root[..]) == |lock|::CHK_LOCK_CONTROL_STATE
+        && |lock|::check_control_symlink(true, @p_nested[..]) == 0;
+
+    ok_v4 && neg_v3 && neg_crlf && neg_assumed && ok_ctrl
+}
+
+// --- Group 3: Dep graph, diamond dedup, conflict/cycle reject, staged reach & carried-type boundaries ---
+
+machine g3_dep_graph() -> bool {
+    let mutable g: |graph|::DepGraph;
+    |graph|::reset_dep_graph(@mutable g);
+    // Positive diamond: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3 (same key+res deduplicates to node 3):
+    let n0: u8 = |graph|::add_or_dedup_node(@mutable g, 10, 100, 1, 500);
+    let n1: u8 = |graph|::add_or_dedup_node(@mutable g, 20, 200, 1, 501);
+    let n2: u8 = |graph|::add_or_dedup_node(@mutable g, 30, 300, 1, 502);
+    let n3a: u8 = |graph|::add_or_dedup_node(@mutable g, 40, 400, 1, 503);
+    let n3b: u8 = |graph|::add_or_dedup_node(@mutable g, 40, 400, 1, 503);
+    let ok_pos: bool = n0 == 0 && n1 == 1 && n2 == 2 && n3a == 3 && n3b == 3 && g.node_count == 4
+        && |graph|::add_dep_edge(@mutable g, 0, 1, |graph|::SCOPE_PRODUCT, 11, 3, 501)
+        && |graph|::add_dep_edge(@mutable g, 0, 2, |graph|::SCOPE_PRODUCT, 12, 3, 502)
+        && |graph|::add_dep_edge(@mutable g, 1, 3, |graph|::SCOPE_PRODUCT, 13, 3, 503)
+        && |graph|::add_dep_edge(@mutable g, 2, 3, |graph|::SCOPE_PRODUCT, 14, 3, 503)
+        && |graph|::validate_dep_graph(@mutable g, 7) == 0;
+
+    // Negative 1: diamond conflict (same key 40, different resolution 999):
+    let n_bad: u8 = |graph|::add_or_dedup_node(@mutable g, 40, 999, 1, 503);
+    let neg_conflict: bool = n_bad == 255 && g.err_code == |graph|::CHK_GRAPH_CONFLICT;
+
+    // Negative 2: cycle (0 -> 1 -> 0):
+    |graph|::reset_dep_graph(@mutable g);
+    _ = |graph|::add_or_dedup_node(@mutable g, 10, 100, 0, 0);
+    _ = |graph|::add_or_dedup_node(@mutable g, 20, 200, 0, 0);
+    _ = |graph|::add_dep_edge(@mutable g, 0, 1, |graph|::SCOPE_PRODUCT, 1, 7, 0);
+    _ = |graph|::add_dep_edge(@mutable g, 1, 0, |graph|::SCOPE_PRODUCT, 2, 7, 0);
+    let neg_cycle: bool = |graph|::validate_dep_graph(@mutable g, 7) == |graph|::CHK_GRAPH_CYCLE;
+
+    // Negative 3: staged reach ceiling violation (root ceiling 1, edge grants 3, dep reaches 2 -> attenuated ceiling is 1):
+    |graph|::reset_dep_graph(@mutable g);
+    _ = |graph|::add_or_dedup_node(@mutable g, 10, 100, 0, 0);
+    _ = |graph|::add_or_dedup_node(@mutable g, 20, 200, 2, 501);
+    _ = |graph|::add_dep_edge(@mutable g, 0, 1, |graph|::SCOPE_BUILD, 1, 3, 501);
+    let neg_reach: bool = |graph|::validate_dep_graph(@mutable g, 1) == |graph|::CHK_GRAPH_REACH_CEILING;
+
+    // Negative 4: carried-type boundary mismatch:
+    |graph|::reset_dep_graph(@mutable g);
+    _ = |graph|::add_or_dedup_node(@mutable g, 10, 100, 0, 0);
+    _ = |graph|::add_or_dedup_node(@mutable g, 20, 200, 0, 501);
+    _ = |graph|::add_dep_edge(@mutable g, 0, 1, |graph|::SCOPE_PRODUCT, 1, 7, 999);
+    let neg_carried: bool = |graph|::validate_dep_graph(@mutable g, 7) == |graph|::CHK_GRAPH_CARRIED_TYPE;
+
+    ok_pos && neg_conflict && neg_cycle && neg_reach && neg_carried
+}
+
+// --- Group 4: Resolver security & 14-service critical review transaction ---
+
+machine g4_security_and_review() -> bool {
+    let u_https: [u8; 30] = "https://github.com/example/pkg";
+    let u_ssh: [u8; 34]   = "ssh://git@git.example:2222/org/pkg";
+    let u_scp: [u8; 26]   = "git@github.com:example/pkg";
+    let u_http: [u8; 29]  = "http://github.com/example/pkg";
+    let u_cred: [u8; 34]  = "https://tok@github.com/example/pkg";
+    let u_file: [u8; 16]  = "file:///tmp/repo";
+    let ok_trans: bool = |sec|::check_transport_locator(@u_https[..]) == 0
+        && |sec|::check_transport_locator(@u_ssh[..]) == 0
+        && |sec|::check_transport_locator(@u_scp[..]) == 0
+        && |sec|::check_transport_locator(@u_http[..]) == |sec|::CHK_RESOLVER_SECURITY
+        && |sec|::check_transport_locator(@u_cred[..]) == |sec|::CHK_RESOLVER_SECURITY
+        && |sec|::check_transport_locator(@u_file[..]) == |sec|::CHK_RESOLVER_SECURITY;
+
+    let p_ok: [u8; 12]   = "src/main.omg";
+    let p_trav: [u8; 14] = "../etc/passwd!";
+    let p_gm: [u8; 11]   = ".gitmodules";
+    let ok_snap: bool = |sec|::check_snapshot_entry(@p_ok[..], 33188) == 0
+        && |sec|::check_snapshot_entry(@p_trav[..], 33188) == |sec|::CHK_RESOLVER_SECURITY
+        && |sec|::check_snapshot_entry(@p_ok[..], |sec|::GIT_MODE_GITLINK) == |sec|::CHK_RESOLVER_SECURITY
+        && |sec|::check_snapshot_entry(@p_gm[..], 33188) == |sec|::CHK_RESOLVER_SECURITY;
+
+    let exe_ok: [u8; 24]  = "C:\\Program Files\\git.exe";
+    let exe_bat: [u8; 16] = "C:\\tools\\git.bat";
+    let ok_exe: bool = |sec|::check_git_executable(@exe_ok[..], true, false) == 0
+        && |sec|::check_git_executable(@exe_bat[..], true, false) == |sec|::CHK_RESOLVER_SECURITY
+        && |sec|::check_git_executable(@exe_ok[..], true, true) == |sec|::CHK_RESOLVER_SECURITY;
+
+    // Review transaction: pending blocks pre-execution, custom audit service union, accept enables exact req, reject blocks:
+    let mutable txn: |rev|::ReviewTxn;
+    |rev|::begin_review_txn(@mutable txn, 0);
+    let custom_motor: u64 = 32768; // bit 15
+    |rev|::audit_add_custom_service(@mutable txn, custom_motor);
+    |rev|::project_audit_findings(@mutable txn, |rev|::CRIT_NETWORK | custom_motor, 1);
+    let pre_blocked: bool = |rev|::can_execute_build_action(@txn, 1) == |rev|::CHK_REVIEW_PRE_EXEC
+        && txn.critical_findings_mask == (|rev|::CRIT_NETWORK | custom_motor);
+    let acc_ok: bool = |rev|::review_accept(@mutable txn) == 0
+        && |rev|::can_execute_build_action(@txn, 1) == 0
+        && |rev|::can_execute_build_action(@txn, 2) == |rev|::CHK_REVIEW_PRE_EXEC
+        && |rev|::review_reject(@mutable txn) == |rev|::CHK_REVIEW_PRE_EXEC; // cannot re-transition after accept
+
+    ok_trans && ok_snap && ok_exe && pre_blocked && acc_ok
+}
+
+// --- Group 5: Requirement-based test groups & `omega build --compare-tests` ---
+
+machine g5_test_groups_and_compare() -> bool {
+    let mutable tg: |cli|::TestGroupTable;
+    |cli|::reset_test_groups(@mutable tg);
+    let ok_reg: bool = |cli|::register_test_group(@mutable tg, 1001, true) == 0
+        && |cli|::register_test_group(@mutable tg, 1002, false) == 0
+        && tg.count == 2
+        && tg.private_fs[0] == 1
+        // Duplicate requirement registration rejects:
+        && |cli|::register_test_group(@mutable tg, 1001, false) == |arena|::CHK_TEST_COMPARE_MISMATCH;
+
+    let run_a: |cli|::TestEngineRun = |cli|::TestEngineRun { completed: true, exit_code: 0, stdout_hash: 4242, stderr_hash: 0 };
+    let run_b: |cli|::TestEngineRun = |cli|::TestEngineRun { completed: true, exit_code: 0, stdout_hash: 4242, stderr_hash: 0 };
+    let run_diff: |cli|::TestEngineRun = |cli|::TestEngineRun { completed: true, exit_code: 0, stdout_hash: 9999, stderr_hash: 0 };
+    let run_inc: |cli|::TestEngineRun  = |cli|::TestEngineRun { completed: false, exit_code: 0, stdout_hash: 4242, stderr_hash: 0 };
+    let ok_cmp: bool = |cli|::compare_native_psi_test(run_a, run_b) == 0
+        && |cli|::compare_native_psi_test(run_a, run_diff) == |arena|::CHK_TEST_COMPARE_MISMATCH
+        && |cli|::compare_native_psi_test(run_a, run_inc) == |arena|::CHK_TEST_COMPARE_MISMATCH;
+
+    ok_reg && ok_cmp
+}
+
+// --- Group 6: Component attenuation, linear W^X placement state machine & macOS GUI bundle ---
+
+machine g6_component_wx_macos() -> bool {
+    let ok_att: bool = |cli|::attenuate_component_ceiling(7, 15) == 7
+        && |cli|::attenuate_component_ceiling(7, 3) == 3;
+
+    // Linear W^X placement lifecycle: UNINIT -> ALLOC_W -> MATERIALIZED -> FROZEN_R -> VALIDATED -> INSTALLED_RX -> RETIRED
+    let p0: |cli|::WxPlacement = |cli|::WxPlacement { state: |cli|::WX_UNINIT, provider_mode: |cli|::WX_PROV_HW_ENFORCED, bytes_hash: 0, spent: 0 };
+    let p1: |cli|::WxPlacement = |cli|::wx_transition(p0, |cli|::WX_ALLOC_W, 0);
+    let p2: |cli|::WxPlacement = |cli|::wx_transition(p1, |cli|::WX_MATERIALIZED, 0);
+    let p3: |cli|::WxPlacement = |cli|::wx_transition(p2, |cli|::WX_FROZEN_R, 0);
+    let p4: |cli|::WxPlacement = |cli|::wx_transition(p3, |cli|::WX_VALIDATED, 7777);
+    let p5: |cli|::WxPlacement = |cli|::wx_transition(p4, |cli|::WX_INSTALLED_RX, 7777);
+    let p6: |cli|::WxPlacement = |cli|::wx_transition(p5, |cli|::WX_RETIRED, 7777);
+    // Negative: skipping freeze/validate, tampered bytes hash, or Unsupported provider all reject (state == 255):
+    let bad_skip: |cli|::WxPlacement = |cli|::wx_transition(p2, |cli|::WX_INSTALLED_RX, 7777);
+    let bad_hash: |cli|::WxPlacement = |cli|::wx_transition(p4, |cli|::WX_INSTALLED_RX, 8888);
+    let unsup0: |cli|::WxPlacement   = |cli|::WxPlacement { state: |cli|::WX_UNINIT, provider_mode: |cli|::WX_PROV_UNSUPPORTED, bytes_hash: 0, spent: 0 };
+    let bad_unsup: |cli|::WxPlacement = |cli|::wx_transition(unsup0, |cli|::WX_ALLOC_W, 0);
+    let ok_wx: bool = p6.state == |cli|::WX_RETIRED && p5.spent == 1
+        && bad_skip.state == 255 && bad_hash.state == 255 && bad_unsup.state == 255;
+
+    // macOS GUI bundle identifier validation & Info.plist / CS_CodeDirectory match:
+    let bid_ok: [u8; 18]   = "com.omega.window-1";
+    let bid_bad: [u8; 11]  = "com..bad.id";
+    let bid_diff: [u8; 18] = "com.omega.window-2";
+    let bid_emp: [u8; 0]   = [];
+    let ok_mac: bool = |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_GUI, @bid_ok[..], @bid_ok[..], @bid_ok[..]) == 0
+        && |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_GUI, @bid_bad[..], @bid_bad[..], @bid_bad[..]) == |macho|::CHK_MACOS_BUNDLE_ID
+        && |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_GUI, @bid_ok[..], @bid_ok[..], @bid_diff[..]) == |macho|::CHK_MACOS_BUNDLE_ID
+        && |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_GUI, @bid_emp[..], @bid_emp[..], @bid_emp[..]) == |macho|::CHK_MACOS_BUNDLE_ID
+        && |macho|::verify_macos_gui_bundle(|macho|::SUBSYS_CONSOLE, @bid_emp[..], @bid_emp[..], @bid_emp[..]) == 0;
+
+    ok_att && ok_wx && ok_mac
+}
+
+// --- Group 7: Program launch delegation, two-axis 16-bit PhysicalAuthorityClass, Network + 5 children ---
+
+machine g7_launch_phys_network(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    let g_ok: |cli|::LaunchGrant  = |cli|::LaunchGrant { explicitly_delegated: true, allowed_exe_hash: 5555 };
+    let g_def: |cli|::LaunchGrant = |cli|::LaunchGrant { explicitly_delegated: false, allowed_exe_hash: 5555 };
+    let ok_launch: bool = |cli|::check_program_launch(g_ok, 5555) == 0
+        && |cli|::check_program_launch(g_ok, 9999) == |arena|::CHK_PHYS_AUTHORITY
+        && |cli|::check_program_launch(g_def, 5555) == |arena|::CHK_PHYS_AUTHORITY;
+
+    // Two-axis 16-bit containment (direct + Pass 3 OP_PHYS_AUTH_CHK):
+    let loopback_ex: u16 = |cli|::PHYS_HOST_NET_STACK;
+    let remote_ex: u16   = |cli|::PHYS_HOST_NET_STACK | |cli|::PHYS_OFF_NET_TX;
+    let ok_phys: bool = |cli|::check_two_axis_containment(loopback_ex, |cli|::PHYS_HOST_NET_STACK, true) == 0
+        && |cli|::check_two_axis_containment(remote_ex, |cli|::PHYS_HOST_NET_STACK, true) == |arena|::CHK_PHYS_AUTHORITY
+        && |cli|::check_two_axis_containment(0, 65535, false) == |arena|::CHK_PHYS_AUTHORITY;
+
+    // Pass 3 OP_PHYS_AUTH_CHK positive & negative twins:
+    let p3_pos: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_PHYS_AUTH_CHK, loopback_ex as u64, (|cli|::PHYS_HOST_NET_STACK | |cli|::PHYS_PROC_OUT) as u64, 1)
+        && finish_m19_ir(ir)
+        && |chk|::check_machine(prog, ir, cs);
+    let p3_neg: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_PHYS_AUTH_CHK, remote_ex as u64, |cli|::PHYS_HOST_NET_STACK as u64, 1)
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_PHYS_AUTHORITY;
+
+    // Network + 5 children closure:
+    let closed_send: u64 = |cli|::close_network_reach(|cli|::SVC_NET_SEND);
+    let closed_zero: u64 = |cli|::close_network_reach(0);
+    let ok_net: bool = closed_send == (|cli|::SVC_NET_SEND | |cli|::SVC_NETWORK) && closed_zero == 0;
+
+    ok_launch && ok_phys && p3_pos && p3_neg && ok_net
+}
+
+// --- Group 8: Scoped execution, configuration (`index_expansion_terms`, 64 KiB ELF), OCREQ v1 / OCOUT ---
+
+machine g8_scoped_config_ocreq() -> bool {
+    let sc_ok: |cli|::ScopedExecConfig  = |cli|::ScopedExecConfig { required_output: true, artifact_only: true, live_host_requested: false };
+    let sc_bad: |cli|::ScopedExecConfig = |cli|::ScopedExecConfig { required_output: true, artifact_only: true, live_host_requested: true };
+    let ok_sc: bool = |cli|::validate_scoped_exec(sc_ok) == 0
+        && |cli|::validate_scoped_exec(sc_bad) == |arena|::CHK_PHYS_AUTHORITY;
+
+    let ok_cfg: bool = |cli|::validate_index_expansion_terms(|cli|::DEFAULT_INDEX_EXPANSION_TERMS, true, 64) == 0
+        && |cli|::validate_index_expansion_terms(128, true, 64) == 0
+        && |cli|::validate_index_expansion_terms(0, true, 64) == |arena|::CHK_OPT_INVALID
+        && |cli|::validate_index_expansion_terms(128, false, 64) == |arena|::CHK_OPT_INVALID;
+
+    let interp_x64: [u8; 27] = "/lib64/ld-linux-x86-64.so.2";
+    let interp_a64: [u8; 26] = "/lib/ld-linux-aarch64.so.1";
+    let interp_bad: [u8; 8]  = "/bin/sh!";
+    let ok_elf: bool = |elf64|::validate_elf_load_align_64k(65536)
+        && !|elf64|::validate_elf_load_align_64k(4096)
+        && |elf64|::validate_elf_pt_interp(@interp_x64[..])
+        && !|elf64|::validate_elf_pt_interp(@interp_bad[..])
+        && |elf64_a64|::validate_elf_arm64_load_align_64k(65536)
+        && |elf64_a64|::validate_elf_arm64_pt_interp(@interp_a64[..]);
+
+    // OCREQ v1 outer 16-byte framing: magic "OCREQ\x01\x00\x00" + subject_len=2 + invoc_len=2 + 4 payload bytes:
+    let f_ok: [u8; 20]    = [79, 67, 82, 69, 81, 1, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4];
+    let f_bad_m: [u8; 20] = [79, 67, 82, 69, 81, 2, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4];
+    let f_bad_l: [u8; 20] = [79, 67, 82, 69, 81, 1, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 1, 2, 3, 4];
+    let ok_ocreq: bool = |cli|::validate_ocreq_v1_frame(@f_ok[..]) == 0
+        && |cli|::validate_ocreq_v1_frame(@f_bad_m[..]) == |arena|::CHK_OCREQ_FRAMING
+        && |cli|::validate_ocreq_v1_frame(@f_bad_l[..]) == |arena|::CHK_OCREQ_FRAMING
+        && |cli|::OCOUT_COMPLETE == 1 && |cli|::OCOUT_REJECT == 2 && |cli|::OCOUT_INCOMPLETE == 3 && |cli|::OCOUT_INTERNAL_FAILURE == 4;
+
+    ok_sc && ok_cfg && ok_elf && ok_ocreq
+}
+
+// --- Group 9: Pre-opt behavior exclusions, opt rollback & boundary shapes ---
+
+machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    |arena|::reset_program(prog);
+    // Slot 1: clean pre-opt summary (no Trap, no Console, history retained).
+    // Slot 2: pre-opt had Trap (even if post-opt pruned it), history retained.
+    // Slot 3: missing pre-opt history (history_retained = 0) -> fails closed!
+    let s1: u64 = |index|::register_preopt_summary(prog, 1, 0, 0, 0, 0, 1);
+    let s2: u64 = |index|::register_preopt_summary(prog, 2, |arena|::CRASH_TRAP, 0, 0, 1, 1);
+    let s3: u64 = |index|::register_preopt_summary(prog, 3, 0, 0, 0, 0, 0);
+
+    let excl_pos: bool = s1 == 1 && begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_BEHAVIOR_EXCL_CHK, s1, |arena|::CRASH_TRAP as u64, 0)
+        && finish_m19_ir(ir)
+        && |chk|::check_machine(prog, ir, cs);
+    let excl_neg_trap: bool = s2 == 2 && begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_BEHAVIOR_EXCL_CHK, s2, |arena|::CRASH_TRAP as u64, 0)
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_BEHAVIOR_EXCLUDED;
+    let excl_neg_hist: bool = s3 == 3 && begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_BEHAVIOR_EXCL_CHK, s3, 0, 0)
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_BEHAVIOR_EXCLUDED;
+
+    // Optimizations empty-default + `--disable-optimization` rollback + unknown pass refusal:
+    let opt0: |cli|::OptSelection = |cli|::OptSelection { enabled_mask: 0, rollback_mask: 0, ok: true };
+    let opt1: |cli|::OptSelection = |cli|::opt_select_enable(opt0, 1);
+    let opt_rb: |cli|::OptSelection = |cli|::opt_disable_all(opt1);
+    let opt_bad: |cli|::OptSelection = |cli|::opt_select_enable(opt0, 1024);
+    let ok_opt: bool = opt0.enabled_mask == 0 && opt1.ok && opt1.enabled_mask == 1
+        && opt_rb.ok && opt_rb.enabled_mask == 0 && opt_rb.rollback_mask == 1
+        && !opt_bad.ok;
+
+    // Boundary shapes: fixed record & Darwin arm64 IntegerAggregate ok; all-erased & bare slice rejected:
+    let sh_pos: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_BOUNDARY_SHAPE_CHK, |fir|::BSHAPE_DARWIN_INT_AGG, 2, 1)
+        && finish_m19_ir(ir)
+        && |chk|::check_machine(prog, ir, cs);
+    let sh_neg_erased: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_BOUNDARY_SHAPE_CHK, |fir|::BSHAPE_ALL_ERASED, 0, 0)
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_BOUNDARY_SHAPE;
+    let sh_neg_slice: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_BOUNDARY_SHAPE_CHK, |fir|::BSHAPE_BARE_SLICE, 1, 0)
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_BOUNDARY_SHAPE;
+
+    excl_pos && excl_neg_trap && excl_neg_hist && ok_opt && sh_pos && sh_neg_erased && sh_neg_slice
+}
+
+// --- Group 10: Quotients (`MereEquivalence`/`IsMere`, opacity, `lift`/`define`, `DecidesEquivalence`) ---
+
+machine g10_quotients(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    |arena|::reset_program(prog);
+    let fl_full: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_IS_MERE | |arena|::QUOTF_OPAQUE | |arena|::QUOTF_DECIDES_EQ;
+    let fl_nomere: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_OPAQUE;
+    let fl_nodec: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_IS_MERE | |arena|::QUOTF_OPAQUE;
+    let q_ok: u64     = |index|::register_quotient_decl(prog, 1, 2, fl_full, 12345);
+    let q_nomere: u64 = |index|::register_quotient_decl(prog, 3, 2, fl_nomere, 12346);
+    let q_nodec: u64  = |index|::register_quotient_decl(prog, 4, 2, fl_nodec, 12347);
+
+    // Positive: project + lift with congruence + decides_eq:
+    let pos: bool = q_ok == 1 && begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_QUOTIENT_PROJECT, q_ok, 1, 0)
+        && push_m19_op(ir, |fir|::OP_QUOTIENT_LIFT, q_ok, 1, 3) // is_define=1, decides_eq=1, opaque_breach=0
+        && finish_m19_ir(ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    // Negative 1: missing IsMere on project:
+    let neg_mere: bool = q_nomere == 2 && begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_QUOTIENT_PROJECT, q_nomere, 1, 0)
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_QUOTIENT_INVALID;
+
+    // Negative 2: opacity breach on lift:
+    let neg_opaque: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_QUOTIENT_LIFT, q_ok, 1, 4) // opaque_breach = 1
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_QUOTIENT_INVALID;
+
+    // Negative 3: missing congruence proof on lift:
+    let neg_cong: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_QUOTIENT_LIFT, q_ok, 0, 1) // cong_proved = 0
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_QUOTIENT_INVALID;
+
+    // Negative 4: requesting DecidesEquivalence without conformance:
+    let neg_dec: bool = q_nodec == 3 && begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_QUOTIENT_LIFT, q_nodec, 1, 2) // decides_eq = 1
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_QUOTIENT_INVALID;
+
+    pos && neg_mere && neg_opaque && neg_cong && neg_dec
+}
+
+// --- Group 11: Classicality audit (zero Classical rules), scoped contradiction elim & kernel metatheory ---
+
+machine g11_classicality_and_kernel(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    |arena|::reset_program(prog);
+    // Exhaustive audit of all 32 certificate rules:
+    let ok_audit: bool = |chk|::audit_all_proof_rules_constructive()
+        && |chk|::classify_proof_rule(2) == |fir|::PROOF_FOUND_TRUSTED
+        && |chk|::classify_proof_rule(99) == |fir|::PROOF_FOUND_CLASSICAL;
+
+    // Positive: provisional tag 28 under marker 9 (admitted) + scoped contradiction elim + kernel sig/convert:
+    let pos: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_PROOF_RULE_CHECK, 28, 1, |fir|::PROOF_SYSTEM_MARKER_V9)
+        && push_m19_op(ir, |fir|::OP_CONTRA_ELIM, 1, 7, 0)
+        && push_m19_op(ir, |fir|::OP_KERNEL_SIG_CHECK, 5, 3, 257) // ref 3 < decl 5, strict_pos=1, assum bit 1
+        && push_m19_op(ir, |fir|::OP_KERNEL_CONVERT, 50, 100, 1)
+        && finish_m19_ir(ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && cs.classicality_ok == 1
+        && cs.cert_assumption_mask == 1
+        && cs.proof_steps_used == 50;
+
+    // Negative 1: forbidden classical rule tag 99:
+    let neg_class: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_PROOF_RULE_CHECK, 99, 1, |fir|::PROOF_SYSTEM_MARKER_V9)
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_CLASSICAL_RULE;
+
+    // Negative 2: contradiction elimination escaping local scope:
+    let neg_contra: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_CONTRA_ELIM, 1, 7, 1) // escapes_scope = 1
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_CLASSICAL_RULE;
+
+    // Negative 3: kernel prefix-order violation (ref_decl 5 >= decl 5):
+    let neg_pref: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_KERNEL_SIG_CHECK, 5, 5, 1)
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_KERNEL_PREFIX_ORDER;
+
+    // Negative 4: non-strictly-positive inductive constructor:
+    let neg_pos: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_KERNEL_SIG_CHECK, 5, 2, 0) // strict_pos = 0
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_KERNEL_STRICT_POS;
+
+    // Negative 5: budgeted conversion exceeds StepCeiling -> Incomplete:
+    let neg_bud: bool = begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_KERNEL_CONVERT, 150, 100, 0)
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_KERNEL_STEP_CEILING;
+
+    ok_audit && pos && neg_class && neg_contra && neg_pref && neg_pos && neg_bud
+}
+
+// --- Group 12: `psi-execution-admission`, pre-opt history retention & `structural_predicates` ---
+
+machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    |arena|::reset_program(prog);
+    // `psi-execution-admission` matrix:
+    let ok_admit: bool = |psi|::admit_psi_execution(|psi|::PSI_ADMIT_TRUSTED, |psi|::PSI_USE_NATIVE, true, true)
+        && !|psi|::admit_psi_execution(|psi|::PSI_ADMIT_TRUSTED, |psi|::PSI_USE_NATIVE, false, true)
+        && |psi|::admit_psi_execution(|psi|::PSI_ADMIT_UNTRUSTED, |psi|::PSI_USE_INTERPRET, false, false)
+        && !|psi|::admit_psi_execution(|psi|::PSI_ADMIT_UNTRUSTED, |psi|::PSI_USE_NATIVE, true, true)
+        && |psi|::admit_psi_execution(|psi|::PSI_ADMIT_INSPECT, |psi|::PSI_USE_INSPECT, false, false)
+        && !|psi|::admit_psi_execution(|psi|::PSI_ADMIT_INSPECT, |psi|::PSI_USE_INTERPRET, true, true);
+
+    // Pre-opt history retention:
+    let ok_hist: bool = |psi|::psi_verify_preopt_history(true, 7, 3)
+        && !|psi|::psi_verify_preopt_history(false, 7, 3)
+        && !|psi|::psi_verify_preopt_history(true, 3, 7);
+
+    // Structural predicates canonical `Equatable` expansion (Psi + Pass 3):
+    let fl_ok: u8 = |arena|::SPREDF_CANON_ORDER | |arena|::SPREDF_NO_DUP | |arena|::SPREDF_HAS_IEEE | |arena|::SPREDF_IEEE_EXACT;
+    let fl_bad_ieee: u8 = |arena|::SPREDF_CANON_ORDER | |arena|::SPREDF_NO_DUP | |arena|::SPREDF_HAS_IEEE;
+    let sp_rec: u64 = |index|::register_struct_pred(prog, 1, |arena|::SPRED_SHAPE_RECORD, 2, 2, fl_ok);
+    let sp_erased: u64 = |index|::register_struct_pred(prog, 2, |arena|::SPRED_SHAPE_ALL_ERASED, 1, 0, fl_ok);
+    let sp_ieee_bad: u64 = |index|::register_struct_pred(prog, 3, |arena|::SPRED_SHAPE_RECORD, 1, 1, fl_bad_ieee);
+
+    let ok_sp_psi: bool = |psi|::psi_validate_struct_pred_canon(|arena|::SPRED_SHAPE_ZERO_REC, true, true, false, false)
+        && !|psi|::psi_validate_struct_pred_canon(|arena|::SPRED_SHAPE_ALL_ERASED, true, true, false, false)
+        && !|psi|::psi_validate_struct_pred_canon(|arena|::SPRED_SHAPE_RECORD, false, true, false, false);
+
+    let p3_pos: bool = sp_rec == 1 && begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_STRUCT_PRED_EQ, sp_rec, 0, |arena|::SPRED_SHAPE_RECORD as u64)
+        && finish_m19_ir(ir)
+        && |chk|::check_machine(prog, ir, cs);
+    let p3_neg_erased: bool = sp_erased == 2 && begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_STRUCT_PRED_EQ, sp_erased, 0, |arena|::SPRED_SHAPE_ALL_ERASED as u64)
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_STRUCT_PRED_CANON;
+    let p3_neg_ieee: bool = sp_ieee_bad == 3 && begin_m19_ir(ir)
+        && push_m19_op(ir, |fir|::OP_STRUCT_PRED_EQ, sp_ieee_bad, 0, |arena|::SPRED_SHAPE_RECORD as u64)
+        && finish_m19_ir(ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_STRUCT_PRED_CANON;
+
+    ok_admit && ok_hist && ok_sp_psi && p3_pos && p3_neg_erased && p3_neg_ieee
+}
+
+// Returns 0 if all 12 Layer 12 groups pass, or 1..=12 naming the first failing group.
+public machine run_all_diag(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u64 {
+    transition {
+        !g1_package_key()                              -> 1,
+        !g2_lockfile()                                 -> 2,
+        !g3_dep_graph()                                -> 3,
+        !g4_security_and_review()                      -> 4,
+        !g5_test_groups_and_compare()                  -> 5,
+        !g6_component_wx_macos()                       -> 6,
+        !g7_launch_phys_network(prog, ir, cs)          -> 7,
+        !g8_scoped_config_ocreq()                      -> 8,
+        !g9_exclusions_opt_shapes(prog, ir, cs)        -> 9,
+        !g10_quotients(prog, ir, cs)                   -> 10,
+        !g11_classicality_and_kernel(prog, ir, cs)     -> 11,
+        !g12_psi_admission_and_struct_pred(prog, ir, cs) -> 12,
+        _ -> 0
+    }
+}

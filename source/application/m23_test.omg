@@ -1,0 +1,566 @@
+// Support file: Layer 16 (M23 — System Library Networking, Program Launch & Hardened Git Acquisition).
+// 8 positive/negative twin groups. All large structs & buffers live strictly in leaf machines.
+
+use {system}/network.omg as net;
+use {system}/windows_network_host.omg as wnet;
+use {system}/posix_network_host.omg as pnet;
+use {system}/program_launch.omg as plaunch;
+use {omega_package_manager}/package_key.omg as pkey;
+use {omega_package_manager}/fetch_git.omg as fgit;
+
+// Helper to copy a byte slice into a fixed buffer and return its length.
+machine copy_bytes_256(src: @[u8], dst: @mutable [u8; 256]) -> u64 {
+    transition src.length <= 256 {
+        true -> walk(src, dst, 0),
+        _ -> 0
+    }
+    machine walk(src: @[u8], dst: @mutable [u8; 256], i: u64) -> u64
+    requires src.length <= 256 {
+        transition i < src.length {
+            true -> step(src, dst, i),
+            _ -> src.length
+        }
+    }
+    machine step(src: @[u8], dst: @mutable [u8; 256], i: u64) -> u64
+    requires src.length <= 256, i < src.length {
+        dst[i] = src[i];
+        transition { _ -> walk(src, dst, i + 1) }
+    }
+}
+
+machine copy_bytes_64(src: @[u8], dst: @mutable [u8; 64]) -> u64 {
+    transition src.length <= 64 {
+        true -> walk(src, dst, 0),
+        _ -> 0
+    }
+    machine walk(src: @[u8], dst: @mutable [u8; 64], i: u64) -> u64
+    requires src.length <= 64 {
+        transition i < src.length {
+            true -> step(src, dst, i),
+            _ -> src.length
+        }
+    }
+    machine step(src: @[u8], dst: @mutable [u8; 64], i: u64) -> u64
+    requires src.length <= 64, i < src.length {
+        dst[i] = src[i];
+        transition { _ -> walk(src, dst, i + 1) }
+    }
+}
+
+machine append_bytes_512(dst: @mutable [u8; 512], pos: u64, src: @[u8]) -> u64 {
+    transition pos <= 512 && src.length <= 512 - pos {
+        true -> walk(dst, pos, src, 0),
+        _ -> pos
+    }
+    machine walk(dst: @mutable [u8; 512], pos: u64, src: @[u8], i: u64) -> u64
+    requires pos <= 512, src.length <= 512 - pos {
+        transition i < src.length {
+            true -> step(dst, pos, src, i),
+            _ -> (pos + src.length)
+        }
+    }
+    machine step(dst: @mutable [u8; 512], pos: u64, src: @[u8], i: u64) -> u64
+    requires pos <= 512, src.length <= 512 - pos, i < src.length {
+        dst[pos + i] = src[i];
+        transition { _ -> walk(dst, pos, src, i + 1) }
+    }
+}
+
+machine append_byte_512(dst: @mutable [u8; 512], pos: u64, b: u8) -> u64 {
+    transition pos < 512 {
+        true -> put(dst, pos, b),
+        _ -> pos
+    }
+    machine put(dst: @mutable [u8; 512], pos: u64, b: u8) -> u64
+    requires pos < 512 {
+        dst[pos] = b;
+        pos + 1
+    }
+}
+
+// Append one NUL-terminated `ls-tree -r -z` record: "<mode> <type> <oid>\t<path>\0"
+machine append_ls_tree_rec(
+    dst: @mutable [u8; 512],
+    pos: u64,
+    mode_s: @[u8],
+    typ_s: @[u8],
+    oid_s: @[u8],
+    path_s: @[u8]
+) -> u64 {
+    let p1: u64 = append_bytes_512(dst, pos, mode_s);
+    let p2: u64 = append_byte_512(dst, p1, 32);
+    let p3: u64 = append_bytes_512(dst, p2, typ_s);
+    let p4: u64 = append_byte_512(dst, p3, 32);
+    let p5: u64 = append_bytes_512(dst, p4, oid_s);
+    let p6: u64 = append_byte_512(dst, p5, 9);
+    let p7: u64 = append_bytes_512(dst, p6, path_s);
+    append_byte_512(dst, p7, 0)
+}
+
+// --- G1: Portable `network.omg` ZII shapes, endpoints & linear handle custody ---
+
+machine test_g1_network_zii_shapes() -> bool {
+    let z_flow: |net|::FlowOutcome;
+    let z_list: |net|::ListenerOutcome;
+    let z_dgram: |net|::DatagramSocketOutcome;
+    let z_xfer: |net|::TransferOutcome;
+    let z_drecv: |net|::DatagramReceiveOutcome;
+    let z_unit: |net|::NetworkUnitOutcome;
+    let z_res: |net|::ResolveOutcome;
+    let z_addr: |net|::EndpointAddress;
+    let z_sock: |net|::SocketHandle;
+
+    let z_flow_ok: bool = match z_flow { |net|::FlowOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
+    let z_list_ok: bool = match z_list { |net|::ListenerOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
+    let z_dgram_ok: bool = match z_dgram { |net|::DatagramSocketOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
+    let z_xfer_ok: bool = match z_xfer { |net|::TransferOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
+    let z_drecv_ok: bool = match z_drecv { |net|::DatagramReceiveOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
+    let z_unit_ok: bool = match z_unit { |net|::NetworkUnitOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
+    let z_res_ok: bool = match z_res { |net|::ResolveOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
+
+    // Positive: IPv4 and IPv6 loopback endpoints & non-zero socket handle
+    let ep4: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 8080);
+    let ep6: |net|::EndpointAddress = |net|::ipv6_loopback(443);
+    let open_sock: |net|::SocketHandle = |net|::socket_handle_open(42);
+    let pos_ok: bool = |net|::endpoint_is_specified(@ep4)
+        && |net|::endpoint_is_loopback(@ep4)
+        && ep4.port == 8080
+        && |net|::endpoint_is_specified(@ep6)
+        && |net|::endpoint_is_loopback(@ep6)
+        && ep6.port == 443
+        && |net|::socket_is_open(@open_sock);
+
+    // Negative twin: zero-init endpoint is Unspecified / non-loopback; zero handle is absent; non-loopback IPv4
+    let pub4: |net|::EndpointAddress = |net|::ipv4_endpoint(10, 0, 0, 1, 80);
+    let neg_ok: bool = !|net|::endpoint_is_specified(@z_addr)
+        && !|net|::endpoint_is_loopback(@z_addr)
+        && !|net|::endpoint_is_loopback(@pub4)
+        && !|net|::socket_is_open(@z_sock);
+
+    z_flow_ok && z_list_ok && z_dgram_ok && z_xfer_ok && z_drecv_ok && z_unit_ok && z_res_ok && pos_ok && neg_ok
+}
+
+// --- G2: Windows & POSIX raw network error maps + hostname validation ---
+
+machine test_g2_network_host_maps_and_hostnames() -> bool {
+    // Positive: exact Win32 WSA & POSIX errno mappings
+    let w_ref: bool = |wnet|::windows_wsa_error_to_kind(|wnet|::WSA_ECONNREFUSED) in |net|::NetworkErrorKind::Refused;
+    let w_tmo: bool = |wnet|::windows_wsa_error_to_kind(|wnet|::WSA_ETIMEDOUT) in |net|::NetworkErrorKind::TimedOut;
+    let w_wb: bool  = |wnet|::windows_wsa_error_to_kind(|wnet|::WSA_EWOULDBLOCK) in |net|::NetworkErrorKind::WouldBlock;
+    let w_dns: bool = |wnet|::windows_wsa_error_to_kind(|wnet|::WSA_HOST_NOT_FOUND) in |net|::NetworkErrorKind::NameResolutionFailed;
+    let p_ref: bool = |pnet|::posix_errno_to_kind(-111) in |net|::NetworkErrorKind::Refused;
+    let p_tmo: bool = |pnet|::posix_errno_to_kind(-110) in |net|::NetworkErrorKind::TimedOut;
+    let p_wb: bool  = |pnet|::posix_errno_to_kind(-11) in |net|::NetworkErrorKind::WouldBlock;
+    let p_rst: bool = |pnet|::posix_errno_to_kind(-104) in |net|::NetworkErrorKind::Reset;
+
+    let h_ok1: [u8; 10] = "github.com";
+    let h_ok2: [u8; 18] = "git-01.example.org";
+    let h_pos: bool = |net|::is_valid_hostname(@h_ok1[..]) && |net|::is_valid_hostname(@h_ok2[..]);
+
+    // Negative twin: unknown codes -> Other; empty, space, or NUL hostnames rejected
+    let w_unk: bool = |wnet|::windows_wsa_error_to_kind(99999) in |net|::NetworkErrorKind::Other;
+    let p_unk: bool = |pnet|::posix_errno_to_kind(-999) in |net|::NetworkErrorKind::Other;
+    let h_empty: [u8; 0] = "";
+    let h_space: [u8; 8] = "bad host";
+    let mutable h_nul: [u8; 5] = "a.com";
+    h_nul[1] = 0;
+    let h_neg: bool = !|net|::is_valid_hostname(@h_empty[..])
+        && !|net|::is_valid_hostname(@h_space[..])
+        && !|net|::is_valid_hostname(@h_nul[..]);
+
+    w_ref && w_tmo && w_wb && w_dns && p_ref && p_tmo && p_wb && p_rst && h_pos && w_unk && p_unk && h_neg
+}
+
+// --- G3: Program Launch ZII `RunResult`, `LaunchTable` grants & arg validation ---
+
+machine test_g3_program_launch_grants() -> bool {
+    let z_res: |plaunch|::RunResult;
+    let z_cap: |plaunch|::CapturedRunResult;
+    let exited0: |plaunch|::RunResult = |plaunch|::RunResult::Exited { status: 0 };
+    let zii_ok: bool = (z_res in |plaunch|::RunResult::NotRun)
+        && (z_cap.outcome in |plaunch|::RunResult::NotRun)
+        && !(exited0 in |plaunch|::RunResult::NotRun);
+
+    let mutable tbl: |plaunch|::LaunchTable;
+    let lp1: [u8; 13] = "/tools/packer";
+    let ex1: [u8; 15] = "/usr/bin/packer";
+    let lp2: [u8; 13] = "/tools/shader";
+    let ex2: [u8; 15] = "/usr/bin/shader";
+    let rp1: [u8; 11] = "/assets/tex";
+    let wp1: [u8; 10] = "/out/packs";
+
+    // Positive: register two grants, attach read/write paths, lookup succeeds, empty & spaced args valid
+    let r1: bool = |plaunch|::register_grant(@mutable tbl, @lp1[..], @ex1[..], 5000);
+    let r2: bool = |plaunch|::register_grant(@mutable tbl, @lp2[..], @ex2[..], 10000);
+    let ar: bool = |plaunch|::add_read_grant(@mutable tbl, @lp1[..], @rp1[..]);
+    let aw: bool = |plaunch|::add_write_grant(@mutable tbl, @lp1[..], @wp1[..]);
+    let idx1: u64 = |plaunch|::lookup_grant(@tbl, @lp1[..]);
+    let idx2: u64 = |plaunch|::lookup_grant(@tbl, @lp2[..]);
+
+    let arg_empty: [u8; 0] = "";
+    let arg_space: [u8; 11] = "hello world";
+    let args_pos: bool = |plaunch|::validate_launch_arg(@arg_empty[..]) && |plaunch|::validate_launch_arg(@arg_space[..]);
+
+    // Negative twin: duplicate logical path, relative path, traversal path, zero timeout, missing lookup, NUL arg
+    let dup_rej: bool = !|plaunch|::register_grant(@mutable tbl, @lp1[..], @ex1[..], 5000);
+    let rel_p: [u8; 12] = "tools/packer";
+    let trav_p: [u8; 17] = "/tools/../bin/sh0";
+    let lp3: [u8; 10] = "/tools/new";
+    let rel_rej: bool = !|plaunch|::register_grant(@mutable tbl, @rel_p[..], @ex1[..], 1000);
+    let trav_rej: bool = !|plaunch|::register_grant(@mutable tbl, @trav_p[..], @ex1[..], 1000);
+    let ztmo_rej: bool = !|plaunch|::register_grant(@mutable tbl, @lp3[..], @ex1[..], 0);
+    let miss_p: [u8; 14] = "/tools/missing";
+    let miss_ok: bool = |plaunch|::lookup_grant(@tbl, @miss_p[..]) == |plaunch|::LAUNCH_NOT_FOUND;
+    let mutable arg_nul: [u8; 4] = "ab!d";
+    arg_nul[2] = 0;
+    let arg_neg: bool = !|plaunch|::validate_launch_arg(@arg_nul[..]);
+
+    zii_ok && r1 && r2 && ar && aw
+        && idx1 == 0 && idx2 == 1 && tbl.count == 2
+        && tbl.grants[0].read_count == 1 && tbl.grants[0].write_count == 1
+        && args_pos && dup_rej && rel_rej && trav_rej && ztmo_rej && miss_ok && arg_neg
+}
+
+// --- G4: Program Launch subset delegation & directory remapping ---
+
+machine test_g4_program_launch_delegation_remap() -> bool {
+    let mutable parent: |plaunch|::LaunchTable;
+    let mutable child: |plaunch|::LaunchTable;
+
+    let lp1: [u8; 13] = "/tools/packer";
+    let ex1: [u8; 15] = "/usr/bin/packer";
+    let lp2: [u8; 13] = "/tools/shader";
+    let ex2: [u8; 15] = "/usr/bin/shader";
+    let rp1: [u8; 11] = "/assets/tex";
+    let wp1: [u8; 10] = "/out/packs";
+
+    let p1: bool = |plaunch|::register_grant(@mutable parent, @lp1[..], @ex1[..], 5000);
+    let p2: bool = |plaunch|::register_grant(@mutable parent, @lp2[..], @ex2[..], 10000);
+    let pr: bool = |plaunch|::add_read_grant(@mutable parent, @lp1[..], @rp1[..]);
+    let pw: bool = |plaunch|::add_write_grant(@mutable parent, @lp1[..], @wp1[..]);
+
+    // Positive: delegate only `/tools/packer` with `/tools` -> `/sdk` remap and tighter 3000ms ceiling
+    let r_from: [u8; 6] = "/tools";
+    let r_to: [u8; 4]   = "/sdk";
+    let d_ok: bool = |plaunch|::delegate_subset(@parent, @mutable child, @lp1[..], @r_from[..], @r_to[..], 3000);
+    let remapped_lp: [u8; 11] = "/sdk/packer";
+    let ungranted_lp: [u8; 11] = "/sdk/shader";
+    let c_idx: u64 = |plaunch|::lookup_grant(@child, @remapped_lp[..]);
+    let c_no_orig: bool = |plaunch|::lookup_grant(@child, @lp1[..]) == |plaunch|::LAUNCH_NOT_FOUND;
+    let c_no_shader: bool = |plaunch|::lookup_grant(@child, @ungranted_lp[..]) == |plaunch|::LAUNCH_NOT_FOUND;
+
+    // Negative twin: unheld grant rejected, timeout escalation (> parent) rejected, 0 timeout rejected, duplicate rejected
+    let unheld: [u8; 13] = "/tools/linker";
+    let neg_unheld: bool = !|plaunch|::delegate_subset(@parent, @mutable child, @unheld[..], @r_from[..], @r_to[..], 1000);
+    let neg_escalate: bool = !|plaunch|::delegate_subset(@parent, @mutable child, @lp2[..], @r_from[..], @r_to[..], 20000);
+    let neg_zero: bool = !|plaunch|::delegate_subset(@parent, @mutable child, @lp2[..], @r_from[..], @r_to[..], 0);
+    let neg_dup: bool = !|plaunch|::delegate_subset(@parent, @mutable child, @lp1[..], @r_from[..], @r_to[..], 2000);
+
+    p1 && p2 && pr && pw && d_ok
+        && child.count == 1 && c_idx == 0
+        && child.grants[0].timeout_ms == 3000
+        && child.grants[0].read_count == 1
+        && child.grants[0].write_count == 1
+        && c_no_orig && c_no_shader
+        && neg_unheld && neg_escalate && neg_zero && neg_dup
+}
+
+// --- G5: Live Git acquisition pre-launch fail-closed validation ---
+
+machine test_g5_git_prelaunch_validation() -> bool {
+    let mutable req: |fgit|::GitAcquireRequest;
+    let url_https: [u8; 33] = "https://github.com/omega/core.git";
+    let url_ssh: [u8; 35]   = "ssh://git@github.com/omega/core.git";
+    let url_scp: [u8; 29]   = "git@github.com:omega/core.git";
+    let exe_unix: [u8; 12]  = "/usr/bin/git";
+    let exe_win: [u8; 32]   = "C:\\Program Files\\Git\\cmd\\git.exe";
+    let sha1_ok: [u8; 40]   = "0123456789abcdef0123456789abcdef01234567";
+    let sha256_ok: [u8; 64] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    // Positive 1: HTTPS + Unix git + 40-char SHA-1
+    req.locator_len = copy_bytes_256(@url_https[..], @mutable req.locator);
+    req.git_exe_len = copy_bytes_256(@exe_unix[..], @mutable req.git_exe);
+    req.commit_len  = copy_bytes_64(@sha1_ok[..], @mutable req.commit_hex);
+    req.is_windows = false;
+    req.inside_controlled_root = false;
+    req.offline = false;
+    let pos1: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_OK;
+
+    // Positive 2: SSH URL + Windows git.exe + 64-char SHA-256
+    req.locator_len = copy_bytes_256(@url_ssh[..], @mutable req.locator);
+    req.git_exe_len = copy_bytes_256(@exe_win[..], @mutable req.git_exe);
+    req.commit_len  = copy_bytes_64(@sha256_ok[..], @mutable req.commit_hex);
+    req.is_windows = true;
+    let pos2: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_OK;
+
+    // Positive 3: SCP-like locator
+    req.locator_len = copy_bytes_256(@url_scp[..], @mutable req.locator);
+    let pos3: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_OK;
+
+    // Negative 1: offline refusal
+    req.offline = true;
+    let neg_off: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_ERR_OFFLINE;
+    req.offline = false;
+
+    // Negative 2: forbidden transports (`http://`, `file://`, `ext::`, credentialed `https://`)
+    let url_http: [u8; 28] = "http://github.com/o/core.git";
+    let url_file: [u8; 16] = "file:///tmp/repo";
+    let url_ext: [u8; 14]  = "ext::sh -c id!";
+    let url_cred: [u8; 34] = "https://tok:sec@github.com/o/c.git";
+    req.locator_len = copy_bytes_256(@url_http[..], @mutable req.locator);
+    let neg_http: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_ERR_TRANSPORT;
+    req.locator_len = copy_bytes_256(@url_file[..], @mutable req.locator);
+    let neg_file: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_ERR_TRANSPORT;
+    req.locator_len = copy_bytes_256(@url_ext[..], @mutable req.locator);
+    let neg_ext: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_ERR_TRANSPORT;
+    req.locator_len = copy_bytes_256(@url_cred[..], @mutable req.locator);
+    let neg_cred: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_ERR_TRANSPORT;
+
+    // Negative 3: Windows `.bat` wrapper & package-controlled root git executable
+    req.locator_len = copy_bytes_256(@url_https[..], @mutable req.locator);
+    let exe_bat: [u8; 14] = "C:\\git\\git.bat";
+    req.git_exe_len = copy_bytes_256(@exe_bat[..], @mutable req.git_exe);
+    let neg_bat: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_ERR_EXECUTABLE;
+    req.git_exe_len = copy_bytes_256(@exe_win[..], @mutable req.git_exe);
+    req.inside_controlled_root = true;
+    let neg_ctrl: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_ERR_EXECUTABLE;
+    req.inside_controlled_root = false;
+
+    // Negative 4: malformed commit IDs (uppercase, 39-char, leading `-` option injection)
+    let bad_upper: [u8; 40] = "0123456789ABCDEF0123456789abcdef01234567";
+    let bad_short: [u8; 39] = "0123456789abcdef0123456789abcdef0123456";
+    let bad_dash: [u8; 40]  = "-123456789abcdef0123456789abcdef01234567";
+    req.commit_len = copy_bytes_64(@bad_upper[..], @mutable req.commit_hex);
+    let neg_up: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_ERR_COMMIT_ID;
+    req.commit_len = copy_bytes_64(@bad_short[..], @mutable req.commit_hex);
+    let neg_sh: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_ERR_COMMIT_ID;
+    req.commit_len = copy_bytes_64(@bad_dash[..], @mutable req.commit_hex);
+    let neg_ds: bool = |fgit|::validate_acquire_request(@req) == |fgit|::GIT_ACQ_ERR_COMMIT_ID;
+
+    pos1 && pos2 && pos3
+        && neg_off && neg_http && neg_file && neg_ext && neg_cred
+        && neg_bat && neg_ctrl && neg_up && neg_sh && neg_ds
+}
+
+// --- G6: Canonical hardened `-c` flag array builder ---
+
+machine test_g6_git_hardened_args() -> bool {
+    let mutable args: |fgit|::HardenedGitArgs;
+    let built: bool = |fgit|::build_hardened_git_args(@mutable args);
+
+    let dc: [u8; 2]  = "-c";
+    let c0: [u8; 24] = "core.hooksPath=/dev/null";
+    let c1: [u8; 20] = "protocol.allow=never";
+    let c2: [u8; 27] = "protocol.https.allow=always";
+    let c3: [u8; 25] = "protocol.ssh.allow=always";
+    let c4: [u8; 25] = "protocol.file.allow=never";
+    let c5: [u8; 24] = "protocol.ext.allow=never";
+    let c6: [u8; 26] = "http.followRedirects=false";
+    let c7: [u8; 23] = "submodule.recurse=false";
+    let c8: [u8; 25] = "transfer.fsckObjects=true";
+    let c9: [u8; 28] = "credential.interactive=never";
+
+    let pos_ok: bool = built
+        && args.count == 20
+        && |fgit|::hardened_arg_equals(@args, 0, @dc[..])
+        && |fgit|::hardened_arg_equals(@args, 1, @c0[..])
+        && |fgit|::hardened_arg_equals(@args, 3, @c1[..])
+        && |fgit|::hardened_arg_equals(@args, 5, @c2[..])
+        && |fgit|::hardened_arg_equals(@args, 7, @c3[..])
+        && |fgit|::hardened_arg_equals(@args, 9, @c4[..])
+        && |fgit|::hardened_arg_equals(@args, 11, @c5[..])
+        && |fgit|::hardened_arg_equals(@args, 13, @c6[..])
+        && |fgit|::hardened_arg_equals(@args, 15, @c7[..])
+        && |fgit|::hardened_arg_equals(@args, 17, @c8[..])
+        && |fgit|::hardened_arg_equals(@args, 18, @dc[..])
+        && |fgit|::hardened_arg_equals(@args, 19, @c9[..]);
+
+    // Negative twin: wrong value & out-of-bounds index return false
+    let bad_file: [u8; 26] = "protocol.file.allow=always";
+    let neg_ok: bool = !|fgit|::hardened_arg_equals(@args, 9, @bad_file[..])
+        && !|fgit|::hardened_arg_equals(@args, 20, @dc[..]);
+
+    pos_ok && neg_ok
+}
+
+// --- G7: NUL-delimited `ls-tree -r -z` parser, member isolation & ceilings ---
+
+machine test_g7_git_ls_tree_parser_and_member_isolation() -> bool {
+    let oid1: [u8; 40] = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+    let oid2: [u8; 40] = "1111111111111111111111111111111111111111";
+    let m_blob: [u8; 6] = "100644";
+    let m_gitl: [u8; 6] = "160000";
+    let t_blob: [u8; 4] = "blob";
+    let t_comm: [u8; 6] = "commit";
+
+    let z_res: |fgit|::ResolvedGitSource;
+
+    // Case 1: Clean whole-tree
+    let mutable buf1: [u8; 512];
+    let p_a: [u8; 9]  = "build.omg";
+    let p_b: [u8; 12] = "src/main.omg";
+    let l1a: u64 = append_ls_tree_rec(@mutable buf1, 0, @m_blob[..], @t_blob[..], @oid1[..], @p_a[..]);
+    let l1b: u64 = append_ls_tree_rec(@mutable buf1, l1a, @m_blob[..], @t_blob[..], @oid2[..], @p_b[..]);
+    let empty_mem: [u8; 0] = "";
+    let r_clean: |fgit|::ResolvedGitSource = match l1b <= 512 {
+        true -> |fgit|::parse_and_validate_ls_tree(@buf1[0..l1b], @empty_mem[..], 16, 8, 4096, 100),
+        _ -> z_res
+    };
+    let pos_clean: bool = r_clean.ok && r_clean.entry_count == 2 && r_clean.selected_count == 2 && r_clean.max_depth_seen == 2 && r_clean.inert_gitlink_count == 0;
+
+    // Case 2: Tree with sibling `.gitmodules` + `160000` gitlink outside `pkgs/a`
+    let mutable buf2: [u8; 512];
+    let pm1: [u8; 16] = "pkgs/a/build.omg";
+    let pm2: [u8; 18] = "pkgs/a/src/lib.omg";
+    let p_gm: [u8; 11] = ".gitmodules";
+    let p_sub: [u8; 7] = "sub/mod";
+    let l2a: u64 = append_ls_tree_rec(@mutable buf2, 0, @m_blob[..], @t_blob[..], @oid1[..], @pm1[..]);
+    let l2b: u64 = append_ls_tree_rec(@mutable buf2, l2a, @m_blob[..], @t_blob[..], @oid2[..], @pm2[..]);
+    let l2c: u64 = append_ls_tree_rec(@mutable buf2, l2b, @m_blob[..], @t_blob[..], @oid1[..], @p_gm[..]);
+    let l2d: u64 = append_ls_tree_rec(@mutable buf2, l2c, @m_gitl[..], @t_comm[..], @oid2[..], @p_sub[..]);
+
+    // Positive: named-member `pkgs/a` succeeds while sibling gitlink stays inert
+    let mem_a: [u8; 6] = "pkgs/a";
+    let r_mem: |fgit|::ResolvedGitSource = match l2d <= 512 {
+        true -> |fgit|::parse_and_validate_ls_tree(@buf2[0..l2d], @mem_a[..], 16, 8, 4096, 100),
+        _ -> z_res
+    };
+    let pos_mem: bool = r_mem.ok && r_mem.entry_count == 4 && r_mem.selected_count == 2 && r_mem.inert_gitlink_count == 1;
+
+    // Negative 1: whole-tree acquisition rejects the same tree with GIT_ACQ_ERR_TREE_SECURITY
+    let r_whole_rej: |fgit|::ResolvedGitSource = match l2d <= 512 {
+        true -> |fgit|::parse_and_validate_ls_tree(@buf2[0..l2d], @empty_mem[..], 16, 8, 4096, 100),
+        _ -> z_res
+    };
+    let neg_whole: bool = !r_whole_rej.ok && r_whole_rej.err_code == |fgit|::GIT_ACQ_ERR_TREE_SECURITY;
+
+    // Negative 2: gitlink inside selected member `sub` rejected
+    let mem_sub: [u8; 3] = "sub";
+    let r_sub_rej: |fgit|::ResolvedGitSource = match l2d <= 512 {
+        true -> |fgit|::parse_and_validate_ls_tree(@buf2[0..l2d], @mem_sub[..], 16, 8, 4096, 100),
+        _ -> z_res
+    };
+    let neg_sub: bool = !r_sub_rej.ok && r_sub_rej.err_code == |fgit|::GIT_ACQ_ERR_TREE_SECURITY;
+
+    // Negative 3: path escape `../evil.omg` rejected even outside member
+    let mutable buf3: [u8; 512];
+    let p_esc: [u8; 11] = "../evil.omg";
+    let l3: u64 = append_ls_tree_rec(@mutable buf3, 0, @m_blob[..], @t_blob[..], @oid1[..], @p_esc[..]);
+    let r_esc: |fgit|::ResolvedGitSource = match l3 <= 512 {
+        true -> |fgit|::parse_and_validate_ls_tree(@buf3[0..l3], @mem_a[..], 16, 8, 4096, 100),
+        _ -> z_res
+    };
+    let neg_esc: bool = !r_esc.ok && r_esc.err_code == |fgit|::GIT_ACQ_ERR_TREE_SECURITY;
+
+    // Negative 4: ceiling violation (max_entries = 1 on 2-entry tree, and max_bytes = 150 on 200B tree)
+    let r_ceil_e: |fgit|::ResolvedGitSource = match l1b <= 512 {
+        true -> |fgit|::parse_and_validate_ls_tree(@buf1[0..l1b], @empty_mem[..], 1, 8, 4096, 100),
+        _ -> z_res
+    };
+    let r_ceil_b: |fgit|::ResolvedGitSource = match l1b <= 512 {
+        true -> |fgit|::parse_and_validate_ls_tree(@buf1[0..l1b], @empty_mem[..], 16, 8, 150, 100),
+        _ -> z_res
+    };
+    let neg_ceil: bool = !r_ceil_e.ok && r_ceil_e.err_code == |fgit|::GIT_ACQ_ERR_CEILING
+        && !r_ceil_b.ok && r_ceil_b.err_code == |fgit|::GIT_ACQ_ERR_CEILING;
+
+    // Negative 5: missing member
+    let mem_miss: [u8; 12] = "pkgs/missing";
+    let r_miss: |fgit|::ResolvedGitSource = match l1b <= 512 {
+        true -> |fgit|::parse_and_validate_ls_tree(@buf1[0..l1b], @mem_miss[..], 16, 8, 4096, 100),
+        _ -> z_res
+    };
+    let neg_miss: bool = !r_miss.ok && r_miss.err_code == |fgit|::GIT_ACQ_ERR_MEMBER_MISSING;
+
+    pos_clean && pos_mem && neg_whole && neg_sub && neg_esc && neg_ceil && neg_miss
+}
+
+// --- G8: Canonical SHA-256 `"omega-source-content-v1"` content capture ---
+
+machine test_g8_git_canonical_content_hash() -> bool {
+    let p1: [u8; 9]  = "build.omg";
+    let b1: [u8; 15] = "machine build{}";
+    let p2: [u8; 12] = "src/main.omg";
+    let b2: [u8; 14] = "machine main{}";
+    let b2_mod: [u8; 14] = "machine maiN{}";
+
+    let mutable ctx1: |pkey|::Sha256Ctx;
+    |fgit|::content_hash_init(@mutable ctx1);
+    |fgit|::content_hash_add_entry(@mutable ctx1, @p1[..], 33188, @b1[..]);
+    |fgit|::content_hash_add_entry(@mutable ctx1, @p2[..], 33188, @b2[..]);
+    let d1: |pkey|::Digest32 = |fgit|::content_hash_finish(@mutable ctx1);
+
+    // Positive: identical inputs produce identical non-zero digest
+    let mutable ctx2: |pkey|::Sha256Ctx;
+    |fgit|::content_hash_init(@mutable ctx2);
+    |fgit|::content_hash_add_entry(@mutable ctx2, @p1[..], 33188, @b1[..]);
+    |fgit|::content_hash_add_entry(@mutable ctx2, @p2[..], 33188, @b2[..]);
+    let d2: |pkey|::Digest32 = |fgit|::content_hash_finish(@mutable ctx2);
+    let zero_d: |pkey|::Digest32;
+    let pos_ok: bool = |pkey|::digest_eq(d1, d2) && !|pkey|::digest_eq(d1, zero_d);
+
+    // Negative 1: changing mode (0100644 -> 0100755 = 33261) changes digest
+    let mutable ctx3: |pkey|::Sha256Ctx;
+    |fgit|::content_hash_init(@mutable ctx3);
+    |fgit|::content_hash_add_entry(@mutable ctx3, @p1[..], 33188, @b1[..]);
+    |fgit|::content_hash_add_entry(@mutable ctx3, @p2[..], 33261, @b2[..]);
+    let d3: |pkey|::Digest32 = |fgit|::content_hash_finish(@mutable ctx3);
+
+    // Negative 2: changing 1 payload byte changes digest
+    let mutable ctx4: |pkey|::Sha256Ctx;
+    |fgit|::content_hash_init(@mutable ctx4);
+    |fgit|::content_hash_add_entry(@mutable ctx4, @p1[..], 33188, @b1[..]);
+    |fgit|::content_hash_add_entry(@mutable ctx4, @p2[..], 33188, @b2_mod[..]);
+    let d4: |pkey|::Digest32 = |fgit|::content_hash_finish(@mutable ctx4);
+
+    pos_ok && !|pkey|::digest_eq(d1, d3) && !|pkey|::digest_eq(d1, d4)
+}
+
+public machine run_all_diag() -> u64 {
+    transition test_g1_network_zii_shapes() {
+        true -> step2(),
+        _ -> 1
+    }
+    machine step2() -> u64 {
+        transition test_g2_network_host_maps_and_hostnames() {
+            true -> step3(),
+            _ -> 2
+        }
+    }
+    machine step3() -> u64 {
+        transition test_g3_program_launch_grants() {
+            true -> step4(),
+            _ -> 3
+        }
+    }
+    machine step4() -> u64 {
+        transition test_g4_program_launch_delegation_remap() {
+            true -> step5(),
+            _ -> 4
+        }
+    }
+    machine step5() -> u64 {
+        transition test_g5_git_prelaunch_validation() {
+            true -> step6(),
+            _ -> 5
+        }
+    }
+    machine step6() -> u64 {
+        transition test_g6_git_hardened_args() {
+            true -> step7(),
+            _ -> 6
+        }
+    }
+    machine step7() -> u64 {
+        transition test_g7_git_ls_tree_parser_and_member_isolation() {
+            true -> step8(),
+            _ -> 7
+        }
+    }
+    machine step8() -> u64 {
+        transition test_g8_git_canonical_content_hash() {
+            true -> 0,
+            _ -> 8
+        }
+    }
+}

@@ -33,6 +33,10 @@ use {compiler_source_to_psi}/check.omg as chk;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as a64;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {omega}/language/core/filesystem_authority.omg as fsauth;
+use diagnostics.omg as diag;
 
 // --- Hosted Targets & Build Error Codes ---
 
@@ -665,6 +669,802 @@ public machine cli_build_emit_code(
         };
         transition ok {
             true -> main_id,
+            _ -> 0
+        }
+    }
+}
+
+// --- M19 Build Ecosystem: Test Groups & Native/Psi Comparison (`wiki/spec/build/testing.md`) ---
+
+public data TestGroupTable {
+    dirty: u8;
+    count: u64;                      // 0..=15
+    req_hash: [u64; 16];             // Exact registered trait machine requirement hash
+    disabled: [u8; 16];              // 0 = enabled (default), 1 = disabled
+    private_fs: [u8; 16];            // 1 = group.inputs.private_filesystem = true
+    global_disabled: u8;             // builder.tests.disabled (default 0)
+    err_code: u8;
+    ok: bool;
+}
+
+public machine reset_test_groups(tg: @mutable TestGroupTable) {
+    match tg.dirty != 0 {
+        true -> clear_rows(tg, 0),
+        _ -> {}
+    };
+    tg.dirty = 0;
+    tg.count = 0;
+    tg.global_disabled = 0;
+    tg.err_code = 0;
+    tg.ok = true;
+
+    machine clear_rows(tg: @mutable TestGroupTable, i: u64) {
+        transition i < 16 {
+            true -> step_c(tg, i),
+            _ -> {}
+        }
+    }
+    machine step_c(tg: @mutable TestGroupTable, i: u64)
+    requires i < 16 {
+        tg.req_hash[i] = 0;
+        tg.disabled[i] = 0;
+        tg.private_fs[i] = 0;
+        transition { _ -> clear_rows(tg, i + 1) }
+    }
+}
+
+// Register an exact requirement test group; duplicate registration of the same requirement rejects.
+public machine register_test_group(tg: @mutable TestGroupTable, req_hash: u64, private_fs: bool) -> u8 {
+    tg.dirty = 1;
+    transition req_hash == 0 || tg.count >= 16 {
+        true -> fail_tg(tg),
+        _ -> check_dup(tg, req_hash, private_fs, 0)
+    }
+    machine check_dup(tg: @mutable TestGroupTable, rh: u64, pfs: bool, i: u64) -> u8 {
+        transition i < tg.count && i < 16 {
+            true -> step_d(tg, rh, pfs, i),
+            _ -> append(tg, rh, pfs)
+        }
+    }
+    machine step_d(tg: @mutable TestGroupTable, rh: u64, pfs: bool, i: u64) -> u8
+    requires i < 16 {
+        transition tg.req_hash[i] == rh {
+            true -> fail_tg(tg),
+            _ -> check_dup(tg, rh, pfs, i + 1)
+        }
+    }
+    machine append(tg: @mutable TestGroupTable, rh: u64, pfs: bool) -> u8 {
+        let idx: u64 = tg.count;
+        transition idx < 16 {
+            true -> write_row(tg, idx, rh, pfs),
+            _ -> fail_tg(tg)
+        }
+    }
+    machine write_row(tg: @mutable TestGroupTable, idx: u64, rh: u64, pfs: bool) -> u8
+    requires idx < 16 {
+        tg.req_hash[idx] = rh;
+        tg.disabled[idx] = 0;
+        tg.private_fs[idx] = match pfs { true -> 1, _ -> 0 };
+        tg.count = idx + 1;
+        0
+    }
+    machine fail_tg(tg: @mutable TestGroupTable) -> u8 {
+        tg.err_code = |arena|::CHK_TEST_COMPARE_MISMATCH;
+        tg.ok = false;
+        |arena|::CHK_TEST_COMPARE_MISMATCH
+    }
+}
+
+public data TestEngineRun [copy] {
+    completed: bool;
+    exit_code: u64;
+    stdout_hash: u64;
+    stderr_hash: u64;
+}
+
+// `omega build --compare-tests`: requires both engines to complete and agree on exit code, stdout, and stderr.
+public machine compare_native_psi_test(native_run: TestEngineRun, psi_run: TestEngineRun) -> u8 {
+    let ok: bool = native_run.completed
+        && psi_run.completed
+        && native_run.exit_code == psi_run.exit_code
+        && native_run.stdout_hash == psi_run.stdout_hash
+        && native_run.stderr_hash == psi_run.stderr_hash;
+    transition ok {
+        true -> 0,
+        _ -> |arena|::CHK_TEST_COMPARE_MISMATCH
+    }
+}
+
+// --- M19 Component Publication Attenuation & Linear W^X Executable Installation ---
+
+public machine attenuate_component_ceiling(parent_ceiling: u64, requested_ceiling: u64) -> u64 {
+    parent_ceiling & requested_ceiling
+}
+
+public const WX_UNINIT: u8       = 0;
+public const WX_ALLOC_W: u8      = 1; // Writable, non-executable
+public const WX_MATERIALIZED: u8 = 2; // Sections/relocations written
+public const WX_FROZEN_R: u8     = 3; // Readable, non-executable
+public const WX_VALIDATED: u8    = 4; // Exact final bytes & footprint validated
+public const WX_INSTALLED_RX: u8 = 5; // Readable + executable, visibility completed
+public const WX_RETIRED: u8      = 6; // Quiescent, execute removed, retired
+
+public const WX_PROV_UNSUPPORTED: u8     = 0;
+public const WX_PROV_HW_ENFORCED: u8     = 1;
+public const WX_PROV_CONVENTION_ONLY: u8 = 2;
+
+public data WxPlacement [copy] {
+    state: u8;        // WX_*
+    provider_mode: u8;// WX_PROV_*
+    bytes_hash: u64;  // Bound final-bytes digest
+    spent: u8;        // 1 if validated placement already consumed by install
+}
+
+public machine wx_transition(p: WxPlacement, next_state: u8, bytes_hash: u64) -> WxPlacement {
+    let valid_prov: bool = p.provider_mode == WX_PROV_HW_ENFORCED || p.provider_mode == WX_PROV_CONVENTION_ONLY;
+    let legal_step: bool = valid_prov && (
+        (p.state == WX_UNINIT && next_state == WX_ALLOC_W)
+        || (p.state == WX_ALLOC_W && next_state == WX_MATERIALIZED)
+        || (p.state == WX_MATERIALIZED && next_state == WX_FROZEN_R)
+        || (p.state == WX_FROZEN_R && next_state == WX_VALIDATED)
+        || (p.state == WX_VALIDATED && next_state == WX_INSTALLED_RX && p.spent == 0 && p.bytes_hash == bytes_hash)
+        || (p.state == WX_INSTALLED_RX && next_state == WX_RETIRED)
+    );
+    transition legal_step {
+        true -> WxPlacement {
+            state: next_state,
+            provider_mode: p.provider_mode,
+            bytes_hash: match next_state == WX_VALIDATED { true -> bytes_hash, _ -> p.bytes_hash },
+            spent: match next_state == WX_INSTALLED_RX { true -> 1, _ -> p.spent }
+        },
+        _ -> WxPlacement { state: 255, provider_mode: p.provider_mode, bytes_hash: p.bytes_hash, spent: p.spent }
+    }
+}
+
+// --- M19 Program Launch, Two-Axis 16-bit PhysicalAuthorityClass, & Network + 5 Children ---
+
+public const PHYS_FS_READ: u16        = 1;     // bit 0
+public const PHYS_FS_WRITE: u16       = 2;     // bit 1
+public const PHYS_FS_META_Q: u16      = 4;     // bit 2
+public const PHYS_DIR_ENUM: u16       = 8;     // bit 3
+public const PHYS_FS_NS_MUT: u16      = 16;    // bit 4
+public const PHYS_FS_META_MUT: u16    = 32;    // bit 5
+public const PHYS_PROC_OUT: u16       = 64;    // bit 6
+public const PHYS_PROC_EXIT: u16      = 128;   // bit 7
+public const PHYS_MACH_CTL: u16       = 256;   // bit 8
+public const PHYS_PORT_IO: u16        = 512;   // bit 9
+public const PHYS_IRQ_CTL: u16        = 1024;  // bit 10
+public const PHYS_IRQ_ENTRY: u16      = 2048;  // bit 11
+public const PHYS_ROOT_MEM: u16       = 4096;  // bit 12
+public const PHYS_PROC_IN: u16        = 8192;  // bit 13
+public const PHYS_HOST_NET_STACK: u16 = 16384; // bit 14
+public const PHYS_OFF_NET_TX: u16     = 32768; // bit 15
+
+// Two-axis containment: every demanded leaf must be explicitly classified AND exercised subset-of permitted.
+public machine check_two_axis_containment(exercised: u16, permitted: u16, is_classified: bool) -> u8 {
+    transition is_classified && ((exercised & (~permitted)) == 0) {
+        true -> 0,
+        _ -> |arena|::CHK_PHYS_AUTHORITY
+    }
+}
+
+public const SVC_NETWORK: u64          = 1;  // Parent Network service
+public const SVC_NET_RESOLVE: u64      = 2;  // NetworkResolveName
+public const SVC_NET_INITIATE: u64     = 4;  // NetworkInitiateContact
+public const SVC_NET_SERVE: u64        = 8;  // NetworkServe
+public const SVC_NET_SEND: u64         = 16; // NetworkSend
+public const SVC_NET_RECV: u64         = 32; // NetworkReceive
+public const SVC_NET_CHILDREN_MASK: u64 = 62;
+
+// Reaching any of the 5 Network child services implies reaching parent `Network`.
+public machine close_network_reach(raw_reach: u64) -> u64 {
+    match (raw_reach & SVC_NET_CHILDREN_MASK) != 0 {
+        true -> (raw_reach | SVC_NETWORK),
+        _ -> raw_reach
+    }
+}
+
+public data LaunchGrant [copy] {
+    explicitly_delegated: bool;
+    allowed_exe_hash: u64;
+}
+
+public machine check_program_launch(grant: LaunchGrant, target_exe_hash: u64) -> u8 {
+    transition grant.explicitly_delegated && grant.allowed_exe_hash != 0 && grant.allowed_exe_hash == target_exe_hash {
+        true -> 0,
+        _ -> |arena|::CHK_PHYS_AUTHORITY
+    }
+}
+
+// --- M19 Scoped Execution, Configuration (`index_expansion_terms`), OCREQ v1 / OCOUT, & Optimizations ---
+
+public data ScopedExecConfig [copy] {
+    required_output: bool;
+    artifact_only: bool;
+    live_host_requested: bool;
+}
+
+public machine validate_scoped_exec(cfg: ScopedExecConfig) -> u8 {
+    // `artifact_only` forbids live host execution; `required_output` must be satisfied.
+    transition cfg.artifact_only && cfg.live_host_requested {
+        true -> |arena|::CHK_PHYS_AUTHORITY,
+        _ -> 0
+    }
+}
+
+public const DEFAULT_INDEX_EXPANSION_TERMS: u64 = 64;
+
+// `builder.proof.index_expansion_terms`: positive u64 (default 64); zero rejects; only root may raise.
+public machine validate_index_expansion_terms(terms: u64, is_root: bool, root_grant: u64) -> u8 {
+    transition {
+        terms == 0 -> |arena|::CHK_OPT_INVALID,
+        !is_root && terms > root_grant -> |arena|::CHK_OPT_INVALID,
+        _ -> 0
+    }
+}
+
+public const OCOUT_COMPLETE: u8         = 1;
+public const OCOUT_REJECT: u8           = 2;
+public const OCOUT_INCOMPLETE: u8       = 3;
+public const OCOUT_INTERNAL_FAILURE: u8 = 4;
+
+// Validate OCREQ v1 outer 16-byte header (`4F 43 52 45 51 01 00 00` + u32 LE subject_len + u32 LE invoc_len).
+public machine validate_ocreq_v1_frame(frame: @[u8]) -> u8 {
+    transition frame.length >= 16 {
+        true -> check_hdr(frame),
+        _ -> |arena|::CHK_OCREQ_FRAMING
+    }
+    machine check_hdr(f: @[u8]) -> u8
+    requires f.length >= 16 {
+        let magic_ok: bool = f[0] == 79 && f[1] == 67 && f[2] == 82 && f[3] == 69
+            && f[4] == 81 && f[5] == 1 && f[6] == 0 && f[7] == 0;
+        let subj_len: u64 = (f[8] as u64) | ((f[9] as u64) << 8) | ((f[10] as u64) << 16) | ((f[11] as u64) << 24);
+        let inv_len: u64  = (f[12] as u64) | ((f[13] as u64) << 8) | ((f[14] as u64) << 16) | ((f[15] as u64) << 24);
+        let bounds_ok: bool = subj_len <= 2147483647 && inv_len <= 2147483647
+            && subj_len <= f.length - 16 && inv_len == (f.length - 16) - subj_len;
+        transition magic_ok && bounds_ok {
+            true -> 0,
+            _ -> |arena|::CHK_OCREQ_FRAMING
+        }
+    }
+}
+
+// Empty-by-default optimization selection + `--disable-optimization` rollback (`wiki/spec/build/optimizations.md`).
+public const OPT_KNOWN_MASK: u32 = 15; // bits 0..3 known passes
+
+public data OptSelection [copy] {
+    enabled_mask: u32;  // 0 by default (identity execution)
+    rollback_mask: u32; // Provenance of `--disable-optimization`
+    ok: bool;
+}
+
+public machine opt_select_enable(sel: OptSelection, pass_bit: u32) -> OptSelection {
+    let valid: bool = pass_bit != 0 && ((pass_bit & (~OPT_KNOWN_MASK)) == 0);
+    transition valid {
+        true -> OptSelection { enabled_mask: sel.enabled_mask | pass_bit, rollback_mask: sel.rollback_mask, ok: sel.ok },
+        _ -> OptSelection { enabled_mask: sel.enabled_mask, rollback_mask: sel.rollback_mask, ok: false }
+    }
+}
+
+public machine opt_disable_all(sel: OptSelection) -> OptSelection {
+    OptSelection { enabled_mask: 0, rollback_mask: sel.rollback_mask | sel.enabled_mask, ok: sel.ok }
+}
+
+// --- M20 Recursive `build.omg` Dependency Parser, Kahn Topological DAG & Host Filesystem Helpers ---
+
+public const DEP_SRC_NONE: u8    = 0;
+public const DEP_SRC_PATH: u8    = 1;
+public const DEP_SRC_BUNDLED: u8 = 2;
+
+public data BuildDepEntry [copy] {
+    kind: u8;
+    loc_start: u64;
+    loc_len: u64;
+}
+
+public data BuildDepList {
+    count: u64;
+    entries: [BuildDepEntry; 16];
+    err_code: u8;
+    ok: bool;
+}
+
+public machine reset_build_dep_list(dl: @mutable BuildDepList) {
+    dl.count = 0;
+    dl.err_code = 0;
+    dl.ok = false;
+}
+
+// Parse `Source::Path { location: "..." }` and `Source::Bundled { name: "..." }` entries from a lexed `build.omg`.
+public machine parse_build_dependencies(src: @[u8], ts: @|lex|::TokenStream, out: @mutable BuildDepList) -> bool {
+    reset_build_dep_list(out);
+    transition ts.ok && ts.count <= 4095 {
+        true -> walk(src, ts, 1, out),
+        _ -> false
+    }
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable BuildDepList) -> bool {
+        transition i <= ts.count && i < 4095 {
+            true -> step(src, ts, i, out),
+            _ -> mark_ok(out)
+        }
+    }
+    machine mark_ok(out: @mutable BuildDepList) -> bool {
+        out.ok = true;
+        true
+    }
+    machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable BuildDepList) -> bool
+    requires i < 4095 {
+        let s_source: [u8; 6] = "Source";
+        let tok: |lex|::Token = ts.tokens[i];
+        transition tok.kind == |lex|::TOK_IDENT && span_eq(src, tok.start, tok.len, @s_source[..]) && i + 7 <= ts.count && i < 4088 {
+            true -> check_variant(src, ts, i, out),
+            _ -> walk(src, ts, i + 1, out)
+        }
+    }
+    machine check_variant(src: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable BuildDepList) -> bool
+    requires i < 4088 {
+        let s_path: [u8; 4] = "Path";
+        let s_bund: [u8; 7] = "Bundled";
+        let c2: |lex|::Token = ts.tokens[i + 1];
+        let vtok: |lex|::Token = ts.tokens[i + 2];
+        let lb: |lex|::Token = ts.tokens[i + 3];
+        let col: |lex|::Token = ts.tokens[i + 5];
+        let stok: |lex|::Token = ts.tokens[i + 6];
+        let is_path: bool = c2.kind == |lex|::TOK_COLON2 && vtok.kind == |lex|::TOK_IDENT && span_eq(src, vtok.start, vtok.len, @s_path[..]);
+        let is_bund: bool = c2.kind == |lex|::TOK_COLON2 && vtok.kind == |lex|::TOK_IDENT && span_eq(src, vtok.start, vtok.len, @s_bund[..]);
+        let shape_ok: bool = lb.kind == |lex|::TOK_LBRACE && col.kind == |lex|::TOK_COLON && stok.kind == |lex|::TOK_STRING;
+        transition {
+            is_path && shape_ok && stok.len >= 2 && stok.start < 18446744073709551615 -> push_dep(src, ts, i + 7, DEP_SRC_PATH, stok.start + 1, stok.len - 2, out),
+            is_bund && shape_ok && stok.len >= 2 && stok.start < 18446744073709551615 -> push_dep(src, ts, i + 7, DEP_SRC_BUNDLED, stok.start + 1, stok.len - 2, out),
+            _ -> walk(src, ts, i + 1, out)
+        }
+    }
+    machine push_dep(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, kind: u8, st: u64, ln: u64, out: @mutable BuildDepList) -> bool {
+        transition out.count < 16 {
+            true -> do_push(src, ts, next_i, kind, st, ln, out),
+            _ -> fail_dep(out)
+        }
+    }
+    machine do_push(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, kind: u8, st: u64, ln: u64, out: @mutable BuildDepList) -> bool
+    requires out.count < 16 {
+        let idx: u64 = out.count;
+        out.entries[idx] = BuildDepEntry { kind: kind, loc_start: st, loc_len: ln };
+        out.count = idx + 1;
+        walk(src, ts, next_i, out)
+    }
+    machine fail_dep(out: @mutable BuildDepList) -> bool {
+        out.err_code = |arena|::CHK_SLAB_CAPACITY;
+        out.ok = false;
+        false
+    }
+}
+
+// --- Deterministic Kahn Topological Sort for Multi-Package Workspace DAG ---
+
+public data BuildDag {
+    node_count: u64;        // Packages 0..node_count-1 (<= 16)
+    edge_pkg: [u8; 64];     // Dependent package
+    edge_dep: [u8; 64];     // Prerequisite dependency (must build before edge_pkg)
+    edge_count: u64;        // <= 64
+    topo_order: [u8; 16];   // Deterministic topological build order (prerequisites first)
+    topo_count: u64;
+    err_code: u8;
+    ok: bool;
+}
+
+public machine build_dag_init(dag: @mutable BuildDag, node_count: u64) -> bool {
+    dag.node_count = match node_count <= 16 { true -> node_count, _ -> 0 };
+    dag.edge_count = 0;
+    dag.topo_count = 0;
+    dag.err_code = 0;
+    dag.ok = node_count > 0 && node_count <= 16;
+    dag.ok
+}
+
+// Record that `pkg` depends on `dep` (so `dep` must appear before `pkg` in `topo_order`).
+public machine build_dag_add_dep(dag: @mutable BuildDag, pkg: u8, dep: u8) -> bool {
+    transition dag.ok && dag.edge_count < 64 && (pkg as u64) < dag.node_count && (dep as u64) < dag.node_count {
+        true -> do_edge(dag, pkg, dep),
+        _ -> fail_e(dag)
+    }
+    machine do_edge(dag: @mutable BuildDag, pkg: u8, dep: u8) -> bool
+    requires dag.edge_count < 64 {
+        let idx: u64 = dag.edge_count;
+        dag.edge_pkg[idx] = pkg;
+        dag.edge_dep[idx] = dep;
+        dag.edge_count = idx + 1;
+        true
+    }
+    machine fail_e(dag: @mutable BuildDag) -> bool {
+        dag.ok = false;
+        dag.err_code = |arena|::CHK_SLAB_CAPACITY;
+        false
+    }
+}
+
+// Deterministic Kahn sort (always picks lowest ready package ID). Fails closed with `CHK_BUILD_DEP_CYCLE` on cycles.
+public machine build_dag_kahn_sort(dag: @mutable BuildDag) -> u8 {
+    let mutable indeg: [u8; 16];
+    let mutable emitted: [u8; 16];
+    dag.topo_count = 0;
+    dag.err_code = 0;
+    transition dag.ok && dag.node_count > 0 && dag.node_count <= 16 {
+        true -> count_indeg(dag, @mutable indeg, @mutable emitted, 0),
+        _ -> fail_cyc(dag)
+    }
+    machine count_indeg(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], e: u64) -> u8 {
+        transition e < dag.edge_count && e < 64 {
+            true -> step_in(dag, indeg, emitted, e),
+            _ -> round(dag, indeg, emitted, 0)
+        }
+    }
+    machine step_in(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], e: u64) -> u8
+    requires e < 64 {
+        let p: u64 = dag.edge_pkg[e] as u64;
+        transition p < 16 {
+            true -> inc_in(dag, indeg, emitted, e, p),
+            _ -> fail_cyc(dag)
+        }
+    }
+    machine inc_in(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], e: u64, p: u64) -> u8
+    requires e < 64, p < 16 {
+        let cur: u8 = indeg[p];
+        transition cur < 255 {
+            true -> write_in(dag, indeg, emitted, e, p, cur),
+            _ -> fail_cyc(dag)
+        }
+    }
+    machine write_in(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], e: u64, p: u64, cur: u8) -> u8
+    requires e < 64, p < 16, cur < 255 {
+        indeg[p] = cur + 1;
+        transition { _ -> count_indeg(dag, indeg, emitted, e + 1) }
+    }
+    machine round(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64) -> u8 {
+        transition placed < dag.node_count && placed < 16 {
+            true -> pick_ready(dag, indeg, emitted, placed, 0),
+            _ -> mark_sorted(dag)
+        }
+    }
+    machine pick_ready(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, n: u64) -> u8
+    requires placed < 16 {
+        transition n < dag.node_count && n < 16 {
+            true -> check_ready(dag, indeg, emitted, placed, n),
+            _ -> fail_cyc(dag) // No ready node remaining => dependency cycle!
+        }
+    }
+    machine check_ready(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, n: u64) -> u8
+    requires placed < 16, n < 16 {
+        transition emitted[n] == 0 && indeg[n] == 0 {
+            true -> emit_node(dag, indeg, emitted, placed, n),
+            _ -> pick_ready(dag, indeg, emitted, placed, n + 1)
+        }
+    }
+    machine emit_node(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, n: u64) -> u8
+    requires placed < 16, n < 16 {
+        emitted[n] = 1;
+        dag.topo_order[placed] = n as u8;
+        dag.topo_count = placed + 1;
+        relax_edges(dag, indeg, emitted, placed, n as u8, 0)
+    }
+    machine relax_edges(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, done_dep: u8, e: u64) -> u8
+    requires placed < 16 {
+        transition e < dag.edge_count && e < 64 {
+            true -> check_relax(dag, indeg, emitted, placed, done_dep, e),
+            _ -> round(dag, indeg, emitted, placed + 1)
+        }
+    }
+    machine check_relax(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, done_dep: u8, e: u64) -> u8
+    requires e < 64, placed < 16 {
+        let p: u64 = dag.edge_pkg[e] as u64;
+        transition dag.edge_dep[e] == done_dep && p < 16 {
+            true -> dec_in(dag, indeg, emitted, placed, done_dep, e, p),
+            _ -> relax_edges(dag, indeg, emitted, placed, done_dep, e + 1)
+        }
+    }
+    machine dec_in(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, done_dep: u8, e: u64, p: u64) -> u8
+    requires e < 64, placed < 16, p < 16 {
+        let cur: u8 = indeg[p];
+        transition cur > 0 {
+            true -> write_dec(dag, indeg, emitted, placed, done_dep, e, p, cur),
+            _ -> relax_edges(dag, indeg, emitted, placed, done_dep, e + 1)
+        }
+    }
+    machine write_dec(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, done_dep: u8, e: u64, p: u64, cur: u8) -> u8
+    requires e < 64, placed < 16, p < 16, cur > 0 {
+        indeg[p] = cur - 1;
+        transition { _ -> relax_edges(dag, indeg, emitted, placed, done_dep, e + 1) }
+    }
+    machine mark_sorted(dag: @mutable BuildDag) -> u8 {
+        dag.ok = true;
+        0
+    }
+    machine fail_cyc(dag: @mutable BuildDag) -> u8 {
+        dag.ok = false;
+        dag.err_code = |arena|::CHK_BUILD_DEP_CYCLE;
+        |arena|::CHK_BUILD_DEP_CYCLE
+    }
+}
+
+// --- Validated Host Filesystem Path Check & `{system}/filesystem.omg` CLI Read/Write Helpers ---
+
+// Fail-closed host path validation: rejects empty path, NUL bytes (0), or `..` traversal components.
+public machine validate_host_path(path: @[u8]) -> u8 {
+    transition path.length > 0 && path.length <= 4096 {
+        true -> walk(path, 0),
+        _ -> |arena|::CHK_HOST_IO_PATH
+    }
+    machine walk(path: @[u8], i: u64) -> u8
+    requires path.length <= 4096 {
+        transition i < path.length {
+            true -> step(path, i),
+            _ -> 0
+        }
+    }
+    machine step(path: @[u8], i: u64) -> u8
+    requires path.length <= 4096, i < path.length {
+        let b: u8 = path[i];
+        let is_nul: bool = b == 0;
+        let is_dotdot: bool = b == 46 && i + 1 < path.length && path[i + 1] == 46;
+        transition is_nul || is_dotdot {
+            true -> |arena|::CHK_HOST_IO_PATH,
+            _ -> walk(path, i + 1)
+        }
+    }
+}
+
+public machine cli_host_read_file(path: @[u8] in |fshost|::Path, buffer: @mutable [u8], max_bytes: u64) -> |fs|::IoResult
+blocks
+reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation {
+    block |fs|::Filesystem::read_all(path, buffer, max_bytes)
+}
+
+public machine cli_host_write_file(path: @[u8] in |fshost|::Path, bytes: @[u8]) -> |fs|::UnitResult
+blocks
+reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation {
+    block |fs|::Filesystem::write_all(path, bytes)
+}
+
+// --- M22 Diagnostic-Wired CLI Check (`cli_check_source_diag`) ---
+
+public machine cli_check_source_diag(
+    file_name: @[u8],
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    diag_out: @mutable |diag|::DiagBuffer
+) -> bool {
+    diag_out.len = 0;
+    diag_out.ok = false;
+    transition cli_check_source(src, ts, prog, ir, cs) {
+        true -> true,
+        _ -> render_err(file_name, src, ts, prog, ir, cs, diag_out)
+    }
+    machine render_err(
+        file_name: @[u8],
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|chk|::CheckState,
+        diag_out: @mutable |diag|::DiagBuffer
+    ) -> bool {
+        let code: u8 = match cs.err_kind != 0 {
+            true -> cs.err_kind,
+            _ -> match ir.err_kind != 0 {
+                true -> ir.err_kind,
+                _ -> match prog.err_kind != 0 { true -> prog.err_kind, _ -> 6 }
+            }
+        };
+        let pos: u64 = match cs.err_kind != 0 {
+            true -> cs.err_pos,
+            _ -> match ir.err_kind != 0 {
+                true -> ir.err_pos,
+                _ -> match !prog.ok {
+                    true -> prog.err_pos,
+                    _ -> match !ts.ok { true -> ts.err_pos, _ -> 0 }
+                }
+            }
+        };
+        let _ok: bool = |diag|::format_diagnostic(file_name, src, pos, 1, code, diag_out);
+        false
+    }
+}
+
+// --- M22 Parallel Package Wave Scheduler (`PackageJobQueue` + `WorkerExecutor`) ---
+
+public const MAX_PKG_JOBS: u64 = 64;
+
+public const JOB_PENDING: u8 = 0;
+public const JOB_DONE: u8    = 1;
+public const JOB_FAILED: u8  = 2;
+
+public const WAVE_READY: u8     = 1;
+public const WAVE_COMPLETE: u8  = 2;
+public const WAVE_CYCLE_ERR: u8 = 3;
+
+public data PackageJobQueue {
+    dirty: u8;
+    count: u64;
+    pkg_id: [u32; 64];
+    dep_mask: [u64; 64]; // Bit `k` set => job `k` must finish before this job
+    state: [u8; 64];     // JOB_PENDING / JOB_DONE / JOB_FAILED
+    done_mask: u64;      // Bitmask of completed jobs
+    ok: bool;
+}
+
+public data WaveBatch [copy] {
+    status: u8;          // WAVE_READY / WAVE_COMPLETE / WAVE_CYCLE_ERR
+    count: u64;          // Number of ready jobs in this wave
+    jobs: [u8; 64];      // Ready job indices in deterministic order
+    wave_mask: u64;      // Bitmask of jobs in this wave
+}
+
+public machine reset_job_queue(q: @mutable PackageJobQueue) {
+    let was_dirty: bool = q.dirty != 0;
+    let lim: u64 = q.count;
+    q.dirty = 0;
+    q.count = 0;
+    q.done_mask = 0;
+    q.ok = true;
+    match was_dirty {
+        true -> zero_jobs(q, 0, lim),
+        _ -> {}
+    };
+
+    machine zero_jobs(q: @mutable PackageJobQueue, i: u64, lim: u64) {
+        transition i < lim && i < 64 {
+            true -> step_z(q, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_z(q: @mutable PackageJobQueue, i: u64, lim: u64)
+    requires i < 64 {
+        q.pkg_id[i] = 0;
+        q.dep_mask[i] = 0;
+        q.state[i] = 0;
+        transition { _ -> zero_jobs(q, i + 1, lim) }
+    }
+}
+
+public machine enqueue_pkg_job(q: @mutable PackageJobQueue, pkg_id: u32, dep_mask: u64) -> bool {
+    let idx: u64 = q.count;
+    transition idx < 64 {
+        true -> wr_job(q, idx, pkg_id, dep_mask),
+        _ -> fail_q(q)
+    }
+    machine wr_job(q: @mutable PackageJobQueue, idx: u64, pkg_id: u32, dep_mask: u64) -> bool
+    requires idx < 64 {
+        q.dirty = 1;
+        q.pkg_id[idx] = pkg_id;
+        q.dep_mask[idx] = dep_mask;
+        q.state[idx] = JOB_PENDING;
+        q.count = idx + 1;
+        q.ok = true;
+        true
+    }
+    machine fail_q(q: @mutable PackageJobQueue) -> bool {
+        q.ok = false;
+        false
+    }
+}
+
+public machine job_bit(idx: u64) -> u64 {
+    transition idx < 64 {
+        true -> (1u64 << (idx as u64)),
+        _ -> 0
+    }
+}
+
+// Compute the next maximally-parallel ready wave. Rejects cycles with `WAVE_CYCLE_ERR`.
+public machine schedule_next_wave(q: @PackageJobQueue) -> WaveBatch {
+    let mutable batch: WaveBatch;
+    batch.status = WAVE_COMPLETE;
+    batch.count = 0;
+    batch.wave_mask = 0;
+    let pending: u64 = scan(q, @mutable batch, 0, 0);
+    batch.status = match batch.count > 0 {
+        true -> WAVE_READY,
+        _ -> match pending > 0 { true -> WAVE_CYCLE_ERR, _ -> WAVE_COMPLETE }
+    };
+    batch
+
+    machine scan(q: @PackageJobQueue, batch: @mutable WaveBatch, i: u64, pending: u64) -> u64 {
+        transition i < q.count && i < 64 {
+            true -> step(q, batch, i, pending),
+            _ -> pending
+        }
+    }
+    machine step(q: @PackageJobQueue, batch: @mutable WaveBatch, i: u64, pending: u64) -> u64
+    requires i < 64 {
+        let is_pend: bool = q.state[i] == JOB_PENDING;
+        let next_pend: u64 = match is_pend && pending < 64 { true -> pending + 1, _ -> pending };
+        let ready: bool = is_pend && ((q.dep_mask[i] & (~q.done_mask)) == 0);
+        match ready {
+            true -> push_ready(batch, i),
+            _ -> {}
+        };
+        transition { _ -> scan(q, batch, i + 1, next_pend) }
+    }
+    machine push_ready(batch: @mutable WaveBatch, i: u64)
+    requires i < 64 {
+        let c: u64 = batch.count;
+        match c < 64 {
+            true -> wr_r(batch, c, i),
+            _ -> {}
+        };
+    }
+    machine wr_r(batch: @mutable WaveBatch, c: u64, i: u64)
+    requires c < 64, i < 64 {
+        batch.jobs[c] = i as u8;
+        batch.count = c + 1;
+        batch.wave_mask = batch.wave_mask | job_bit(i);
+    }
+}
+
+public machine mark_wave_complete(q: @mutable PackageJobQueue, wave_mask: u64) {
+    q.done_mask = q.done_mask | wave_mask;
+    walk(q, wave_mask, 0);
+    machine walk(q: @mutable PackageJobQueue, mask: u64, i: u64) {
+        transition i < q.count && i < 64 {
+            true -> step(q, mask, i),
+            _ -> {}
+        }
+    }
+    machine step(q: @mutable PackageJobQueue, mask: u64, i: u64)
+    requires i < 64 {
+        match (mask & job_bit(i)) != 0 {
+            true -> { q.state[i] = JOB_DONE; },
+            _ -> {}
+        };
+        transition { _ -> walk(q, mask, i + 1) }
+    }
+}
+
+// Pluggable executor trait: SequentialExecutor today, zero-change ThreadPoolExecutor
+// drop-in once `{system}` exposes OS threads.
+public trait WorkerExecutor {
+    machine execute_wave(q: @mutable PackageJobQueue, batch: @WaveBatch) -> u64;
+}
+
+public SequentialExecutor satisfies WorkerExecutor {
+    machine execute_wave(q: @mutable PackageJobQueue, batch: @WaveBatch) -> u64 {
+        transition batch.status == WAVE_READY {
+            true -> do_seq(q, batch),
+            _ -> 0
+        }
+        machine do_seq(q: @mutable PackageJobQueue, batch: @WaveBatch) -> u64 {
+            mark_wave_complete(q, batch.wave_mask);
+            batch.count
+        }
+    }
+}
+
+// Run all waves to completion using `SequentialExecutor` (satisfies `WorkerExecutor`).
+// Returns wave count (>0) on success, 0 on cycle.
+public machine run_package_waves(q: @mutable PackageJobQueue) -> u64 {
+    walk(q, 0)
+    machine walk(q: @mutable PackageJobQueue, waves: u64) -> u64 {
+        transition waves < 64 {
+            true -> step(q, waves),
+            _ -> 0
+        }
+    }
+    machine step(q: @mutable PackageJobQueue, waves: u64) -> u64
+    requires waves < 64 {
+        let batch: WaveBatch = schedule_next_wave(q);
+        transition batch.status {
+            1 -> run_one(q, @batch, waves), // WAVE_READY
+            2 -> waves,                     // WAVE_COMPLETE
+            _ -> 0                          // WAVE_CYCLE_ERR
+        }
+    }
+    machine run_one(q: @mutable PackageJobQueue, batch: @WaveBatch, waves: u64) -> u64
+    requires waves < 64 {
+        let ran: u64 = SequentialExecutor::execute_wave(q, batch);
+        transition ran > 0 {
+            true -> walk(q, waves + 1),
             _ -> 0
         }
     }

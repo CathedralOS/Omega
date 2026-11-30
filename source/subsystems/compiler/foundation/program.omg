@@ -47,6 +47,8 @@ public const DECL_CALLABLE_ALIAS: u8 = 10;  // `data H = machine(...) requires .
 // Proof-specific decl flags (stored in ProgramArena.decl_proof_flags[]):
 public const FLAG_IS_THEOREM: u8 = 16;      // Fact-only proof machine (0 emitted bytes)
 public const FLAG_IS_AXIOM: u8 = 32;        // `boundary let` assumption (noncomputable)
+public const FLAG_ASM_BODY: u8 = 64;        // Checked `asm machine` body (M18)
+public const FLAG_OPAQUE_INERT: u8 = 128;   // `Opaque` representation proved transitively Inert (M18)
 
 // Binding erasure flags (stored in ProgramArena.param_flags[] / member_flags[]):
 public const PARAM_ERASED: u8 = 1;
@@ -92,6 +94,8 @@ public const GPARAM_CONST: u8 = 3;      // `const N: u64`
 public const GPARAM_TRAIT_IMPL: u8 = 4; // `const Order: Trait<T>`
 public const GPARAM_BOUNDARY: u8 = 5;   // Boundary-slot static impl view (`WallClock` -> `const C: ClockOps<NoState>`)
 public const GPARAM_CALLABLE: u8 = 6;   // Universal hypothesis generic param (`Step: CallableAlias`)
+public const GPARAM_SOME: u8 = 7;       // Existential package witness binder (`some S`, M16)
+public const GPARAM_RUNTIME_VAL: u8 = 8; // Runtime-capable value binder (`count: u64`, M16)
 
 public const BOUND_NONE: u8 = 0;
 public const BOUND_COPY: u8 = 1;
@@ -162,6 +166,103 @@ public const CHK_SIMD_LANE_OOB: u8        = 85;
 public const CHK_SIMD_SHAPE_MISMATCH: u8  = 86;
 public const CHK_SIMD_ALIGN: u8           = 87;
 public const CHK_SIMD_ACCESS_BOUNDS: u8   = 88;
+// M16 Machine values, some packages, dispatch, eval, reflect, dependent values, constants & addresses (90..=109):
+public const CHK_CALLABLE_OPEN_RUNTIME: u8    = 90;
+public const CHK_CALLABLE_REFINE: u8          = 91;
+public const CHK_CALLABLE_UNCLOSED: u8        = 92;
+public const CHK_SOME_NON_UNIFORM: u8         = 93;
+public const CHK_SOME_EXPLICIT_ARG: u8        = 94;
+public const CHK_SOME_WITNESS_MISMATCH: u8    = 95;
+public const CHK_SOME_WITNESS_ESCAPE: u8      = 96;
+public const CHK_SOME_STALE_OPENING: u8       = 97;
+public const CHK_CONST_NON_HERMETIC: u8       = 98;
+public const CHK_CONST_OVER_BUDGET: u8        = 99;
+public const CHK_CONST_NON_COPY: u8           = 100;
+public const CHK_CONST_NOT_MATERIALIZABLE: u8 = 101;
+public const CHK_REFLECT_BAD_SELECTOR: u8     = 102;
+public const CHK_REFLECT_VISIBILITY: u8       = 103;
+public const CHK_WITNESS_LOAN_MUTATED: u8     = 104;
+public const CHK_LENDER_DOMAIN_UNRESTORED: u8 = 105;
+public const CHK_ADDR_PROOF_ONLY: u8          = 106;
+public const CHK_ALIGN_EMPTY_SLICE: u8        = 107;
+public const CHK_ADDR_BOUND_OVERFLOW: u8      = 108;
+public const CHK_CODE_LAYOUT_CONST: u8        = 109;
+// M17 Async suspension runtime & advanced resources (110..=125):
+public const CHK_SUSP_LOAN_INVALID: u8        = 110;
+public const CHK_SUSP_AFFINITY_VIOLATION: u8  = 111;
+public const CHK_CARRY_FORBIDDEN: u8          = 112;
+public const CHK_TASK_AUTHORITY: u8           = 113;
+public const CHK_TASK_PLAN_MISMATCH: u8       = 114;
+public const CHK_ACT_CLAIM_ORDER: u8          = 115;
+public const CHK_ACT_CLAIM_BOUND: u8          = 116;
+public const CHK_RUN_CUSTODY: u8              = 117;
+public const CHK_DMA_CONFINEMENT: u8          = 118;
+public const CHK_DMA_ORDERING_ROLE: u8        = 119;
+public const CHK_CONTENT_PROJECTION: u8       = 120;
+public const CHK_CONTENT_CONSERVATION: u8     = 121;
+public const CHK_GROWTH_UNBOUNDED: u8         = 122;
+public const CHK_INPUT_INVALID_RESULT: u8     = 123;
+public const CHK_ENTRY_STACK_INVALID: u8      = 124;
+public const CHK_ENTRY_STACK_WCSU: u8         = 125;
+// M18 Inline assembly, bare-metal, UEFI & FFI / foreign ecosystem (126..=147):
+public const CHK_ASM_UNKNOWN_OP: u8           = 126;
+public const CHK_ASM_CLOBBER_MISMATCH: u8     = 127;
+public const CHK_ASM_REG_INIT: u8             = 128;
+public const CHK_ASM_FP_CONTROL: u8           = 129;
+public const CHK_HW_MAT_SPLIT: u8             = 130;
+public const CHK_HW_VALIDATOR_IMPURE: u8      = 131;
+public const CHK_IRQ_MASK_AUTHORITY: u8       = 132;
+public const CHK_IRQ_ACK_CUSTODY: u8          = 133;
+public const CHK_UEFI_IMAGE_INVALID: u8       = 134;
+public const CHK_FOREIGN_RETIRED_VIA: u8      = 135;
+public const CHK_FOREIGN_BIND_INVALID: u8     = 136;
+public const CHK_FOREIGN_PTR_DEREF: u8        = 137;
+public const CHK_OPAQUE_UNBOUND: u8           = 138;
+public const CHK_OPAQUE_NOT_INERT: u8         = 139;
+public const CHK_CALLBACK_SLOT_INVALID: u8    = 140;
+public const CHK_CALLBACK_INVOKE_CYCLE: u8    = 141;
+public const CHK_ASSUMED_CONTRACT_REMOVED: u8 = 142;
+public const CHK_EXT_ROOT_DUPLICATE: u8       = 143;
+public const CHK_EXT_ROOT_FENCE: u8           = 144;
+public const CHK_AP_LIFECYCLE: u8             = 145;
+public const CHK_STATE_PLAN_FOOTPRINT: u8     = 146;
+public const CHK_STATE_PLAN_CLOBBER: u8       = 147;
+// M19 Package manager, build ecosystem & advanced proofs diagnostic codes (148..=173):
+public const CHK_PKG_KEY_INVALID: u8          = 148;
+public const CHK_LOCK_VERSION_INVALID: u8     = 149;
+public const CHK_LOCK_STALE_INPUT: u8         = 150;
+public const CHK_LOCK_ASSUMED_BINDING: u8     = 151;
+public const CHK_LOCK_CONTROL_STATE: u8       = 152;
+public const CHK_GRAPH_CYCLE: u8              = 153;
+public const CHK_GRAPH_CONFLICT: u8           = 154;
+public const CHK_GRAPH_REACH_CEILING: u8      = 155;
+public const CHK_GRAPH_CARRIED_TYPE: u8       = 156;
+public const CHK_RESOLVER_SECURITY: u8        = 157;
+public const CHK_REVIEW_PRE_EXEC: u8          = 158;
+public const CHK_TEST_COMPARE_MISMATCH: u8    = 159;
+public const CHK_WX_PLACEMENT: u8             = 160;
+public const CHK_MACOS_BUNDLE_ID: u8          = 161;
+public const CHK_PHYS_AUTHORITY: u8           = 162;
+public const CHK_OCREQ_FRAMING: u8            = 163;
+public const CHK_BEHAVIOR_EXCLUDED: u8        = 164;
+public const CHK_OPT_INVALID: u8              = 165;
+public const CHK_BOUNDARY_SHAPE: u8           = 166;
+public const CHK_QUOTIENT_INVALID: u8         = 167;
+public const CHK_CLASSICAL_RULE: u8           = 168;
+public const CHK_KERNEL_PREFIX_ORDER: u8      = 169;
+public const CHK_KERNEL_STRICT_POS: u8        = 170;
+public const CHK_KERNEL_STEP_CEILING: u8      = 171;
+public const CHK_PSI_ADMISSION: u8            = 172;
+public const CHK_STRUCT_PRED_CANON: u8        = 173;
+// M20 100M LOC scaling, modular .psi summaries & self-hosting diagnostic codes (174..=181):
+public const CHK_SLAB_CAPACITY: u8            = 174;
+public const CHK_SLAB_CONSERVATION: u8        = 175;
+public const CHK_PSI_SUMMARY_ABI: u8          = 176;
+public const CHK_PSI_SUMMARY_HASH: u8         = 177;
+public const CHK_PSI_LINK_UNRESOLVED: u8      = 178;
+public const CHK_IMAGE_SECTION_OVERFLOW: u8   = 179;
+public const CHK_BUILD_DEP_CYCLE: u8          = 180;
+public const CHK_HOST_IO_PATH: u8             = 181;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
 
@@ -353,6 +454,11 @@ public const TYK_PARAM_REF: u8 = 8;   // Generic param ref (decl_id = owner Decl
 public const TYK_GENERIC_APP: u8 = 9; // Uninstantiated template app (decl_id = template DeclId, elem_ty = arg_slice_id)
 public const TYK_LAYOUT_STORAGE: u8 = 10; // LayoutStorage<T, Policy>: elem_ty = T, decl_id = plan_id
 public const TYK_SIMD: u8 = 11;           // Fixed-width Simd<T, N>: elem_ty = lane scalar TypeId, array_len = N (M15)
+public const TYK_CALLABLE: u8 = 12;       // Structural callable alias descriptor (8B code address, M16)
+public const TYK_WITNESS: u8 = 13;        // Opened existential `some` witness abstract type (M16)
+public const TYK_REFLECT_DESC: u8 = 14;   // Reflection/layout descriptor (FieldInfo/CallableInfo/ParameterInfo/TypeKey/CodeLayout, M16)
+public const TYK_OPAQUE: u8 = 15;         // Foreign opaque representation carrier (M18)
+public const TYK_PTR: u8 = 16;            // Inert typed foreign pointer `Ptr<T>` (M18)
 
 public const TYF_SIGNED: u8 = 1;
 public const TYF_WRAP: u8 = 2;
@@ -410,6 +516,266 @@ public data LayoutPlanTable {
     member_has_stable_id: [u8; 512]; // 1 if MemberId declared #N
     decl_layout_plan: [u16; 512];    // Associated plan_id (0 = home layout)
     decl_explicit_align: [u64; 512]; // Explicit alignment (0 = natural)
+}
+
+// --- M16 Callable, Some, ConstEval & WriteFrame flat 1D SoA tables (~16.8 KiB total, dirty-gated O(1) reset) ---
+
+public const CALLF_IS_CALLABLE: u8  = 1;
+public const CALLF_OPEN_REACHES: u8 = 2; // Omitted `reaches` clause (open contract; rejected in runtime positions)
+public const CALLF_OPEN_CRASHES: u8 = 4; // Omitted `crashes` clause (open contract; rejected in runtime positions)
+public const CALLF_TERMINATES: u8   = 8; // Explicit `terminates` clause
+public const CALLF_FINITE_FAM: u8   = 16; // Explicitly finite value-family roster
+
+public data CallableTable {
+    dirty: u8;               // 1 if any callable alias metadata was written (O(1) fast-path skip)
+    flags: [u8; 512];        // CALLF_* bitmask per DeclId
+    ret_ty: [u16; 512];      // Resolved return TypeId per DeclId
+    family_count: [u8; 512]; // Finite value-family tuple count (0 if ordinary callable)
+}
+
+public const SOMEF_UNIFORM_OK: u8     = 1;
+public const SOMEF_OWNING_LINEAR: u8  = 2;
+public const SOMEF_NON_UNIFORM: u8    = 4;
+
+public data SomeTable {
+    dirty: u8;                      // 1 if any `some` package declaration was recorded
+    some_count: [u8; 512];          // Number of `some` binders on DECL_DATA
+    some_flags: [u8; 512];          // SOMEF_* bitmask
+    some_gparam_idx: [u8; 512];     // 1-based index of first GPARAM_SOME on Decl
+    witness_field_mask: [u64; 512]; // Bitmask of fields depending on a `some` witness
+}
+
+public const CONSTF_EVALUATED: u8      = 1;
+public const CONSTF_MATERIALIZABLE: u8 = 2;
+public const CONSTF_NON_HERMETIC: u8   = 4;
+public const CONSTF_OVER_BUDGET: u8    = 8;
+
+public data ConstEvalTable {
+    dirty: u8;               // 1 if any M16 const metadata/eval was recorded
+    owner_decl: [u16; 512];  // Owning DECL_DATA DeclId for type-scoped `const Type::NAME` (0 = package-scoped)
+    eval_flags: [u8; 512];   // CONSTF_* bitmask
+    const_ty: [u16; 512];    // Resolved TypeId of const
+    const_work: [u32; 512];  // Deterministic work steps used by hermetic evaluator
+}
+
+public const WFRAMEF_PUBLISHED: u8 = 1;
+public const WFRAMEF_HAS_MUT: u8   = 2;
+
+public data WriteFrameTable {
+    dirty: u8;                     // 1 if any machine write frame was published
+    param_write_mask: [u64; 512];  // Published per-machine parameter/field write bitmask
+    frame_flags: [u8; 512];        // WFRAMEF_* bitmask
+}
+
+// --- M17 dirty-gated SoA tables (ActivationPlanTable, ContentSchemaTable, EntryStackTable) ---
+
+public const ACT_PLAN_NONE: u8  = 0;
+public const ACT_PLAN_FIXED: u8 = 1;
+public const ACT_PLAN_SPLIT: u8 = 2;
+
+public const ACTF_HAS_AUTHORITY: u8     = 1;
+public const ACTF_IS_TRY_START: u8      = 2;
+public const ACTF_SUSPENDS_FALSE_CS: u8 = 4;
+public const ACTF_AFFINITY_PINNED: u8   = 8;
+
+public data ActivationPlanTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    worker_decl: [u16; 64];          // Worker machine DeclId
+    storage_plan: [u8; 64];          // ACT_PLAN_FIXED(1) / ACT_PLAN_SPLIT(2)
+    flags: [u8; 64];                 // ACTF_*
+    retained_bytes: [u32; 64];       // Retained backing demand
+    exec_bytes: [u32; 64];           // Execution backing demand (0 for Fixed)
+    wcsu_bytes: [u32; 64];           // Total WCSU including active activation claims
+    claim_bound_bytes: [u32; 64];    // Peak simultaneously live activation claim bounds
+    crossing_count: [u16; 64];       // Canonical suspension crossing count
+}
+
+public const ALG_NONE: u8             = 0;
+public const ALG_INTERVAL_SET: u8     = 1;
+public const ALG_COUNTED_QUANTITY: u8 = 2;
+
+public const CONTF_OWNER_MATCH: u8 = 1;
+public const CONTF_PURE: u8        = 2;
+public const CONTF_TRANSLATED: u8  = 4;
+
+public data ContentSchemaTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    owner_decl: [u16; 64];           // Owning qualification / data DeclId
+    proj_decl: [u16; 64];            // Projecting machine DeclId
+    algebra_kind: [u8; 64];          // ALG_*
+    flags: [u8; 64];                 // CONTF_*
+    space_hash: [u64; 64];           // Canonical CoordinateSpace / Unit identity hash
+    field_a: [u16; 64];              // Start / magnitude field index
+    field_b: [u16; 64];              // Length / end field index
+}
+
+public const NEST_MASKED: u8           = 0;
+public const NEST_NESTABLE: u8         = 1;
+public const NEST_PROVIDER_DEFINED: u8 = 2;
+
+public const EPOCH_NONE: u8  = 0;
+public const EPOCH_ENTER: u8 = 1;
+public const EPOCH_BODY: u8  = 2;
+public const EPOCH_EXIT: u8  = 3;
+
+public const EDOM_UNRESOLVED: u8       = 0;
+public const EDOM_INTERRUPTED: u8      = 1;
+public const EDOM_PROVISIONED_BASE: u8 = 2;
+
+public const ESTK_OPAQUE_COMPLETE: u8 = 1;
+public const ESTK_UNRESOLVED_DOM: u8  = 2;
+
+public data EntryStackTable {
+    dirty: u8;
+    realization_count: u64;          // 1..=31 (slot 0 sentinel)
+    epoch_count: u64;                // 1..=63 (slot 0 sentinel)
+    entry_decl: [u16; 32];
+    first_epoch: [u16; 32];
+    num_epochs: [u8; 32];
+    nest_kind: [u8; 32];             // NEST_*
+    nest_max_depth: [u16; 32];       // Nestable(max_depth): 0 rejects!
+    body_wcsu: [u32; 32];
+    composed_wcsu: [u32; 32];
+    flags: [u8; 32];                 // ESTK_*
+    epoch_stage: [u8; 64];           // EPOCH_*
+    epoch_domain: [u8; 64];          // EDOM_*
+    epoch_nest_allow: [u8; 64];      // NEST_*
+    epoch_occ_bytes: [u32; 64];
+    epoch_other_bytes: [u32; 64];
+}
+
+// --- M18 dirty-gated SoA tables (ForeignBindTable, OpaqueTable, CallbackTable, ExternalRootTable) ---
+
+public const FBIND_NONE: u8       = 0;
+public const FBIND_DLL_IMPORT: u8 = 1;
+public const FBIND_SYSCALL: u8    = 2;
+public const FBIND_FN_FIELD: u8   = 3;
+
+public const FBF_NEEDS_FP_ENVELOPE: u8 = 1;
+public const FBF_LIFETIME_PART_OK: u8  = 2;
+public const FBF_FIELD_REFLECT_OK: u8  = 4;
+public const FBF_SYSCALL_DIRECT: u8    = 8;
+
+public data ForeignBindTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    decl_id: [u16; 64];
+    kind: [u8; 64];                  // FBIND_*
+    flags: [u8; 64];                 // FBF_*
+    abi_id: [u8; 64];
+    sym_hash: [u64; 64];
+    lib_hash: [u64; 64];
+    param_mask: [u64; 64];           // Canonical requirement lifetime partition mask
+    field_offset: [u32; 64];         // FunctionFieldBinding offset
+}
+
+public const OPAQUE_UNBOUND: u8  = 0;
+public const OPAQUE_SELECTED: u8 = 1;
+
+public const OPQ_INERT_PROVED: u8  = 1;
+public const OPQ_BY_VALUE_USED: u8 = 2;
+public const OPQ_REF_ONLY: u8      = 4;
+
+public data OpaqueTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    decl_id: [u16; 64];
+    state: [u8; 64];                 // OPAQUE_*
+    flags: [u8; 64];                 // OPQ_*
+    byte_size: [u32; 64];
+    align: [u16; 64];
+    conf_hash: [u64; 64];
+}
+
+public const CBF_CITED: u8         = 1;
+public const CBF_THUNK_EMITTED: u8 = 2;
+public const CBF_DIRECT_SYNC: u8   = 4;
+
+public data CallbackTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    slot_decl: [u16; 64];
+    target_decl: [u16; 64];
+    record_decl: [u16; 64];
+    flags: [u8; 64];                 // CBF_*
+    invokes_mask: [u64; 64];         // Direct synchronous invokes edges bitmask
+    thunk_rva: [u32; 64];
+    req_hash: [u64; 64];
+}
+
+public const EROOT_NONE: u8      = 0;
+public const EROOT_IRQ_TABLE: u8 = 1;
+public const EROOT_CALLBACK: u8  = 2;
+public const EROOT_AP_ENTRY: u8  = 3;
+public const EROOT_UEFI: u8      = 4;
+
+public const AP_NONE: u8     = 0;
+public const AP_ADMITTED: u8 = 1;
+public const AP_INVOKED: u8  = 2;
+public const AP_STARTED: u8  = 3;
+public const AP_SETTLED: u8  = 4;
+
+public data ExternalRootTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    owner_decl: [u16; 64];
+    install_op: [u16; 64];
+    kind: [u8; 64];                  // EROOT_*
+    ap_state: [u8; 64];              // AP_*
+    installed: [u8; 64];
+    target_hash: [u64; 64];
+    stack_bytes: [u32; 64];
+}
+
+// --- M19 dirty-gated SoA tables (QuotientTable, PreOptSummary, StructPredTable) ---
+
+public const QUOTF_MERE_EQ: u8    = 1;  // Selected MereEquivalence<C, rel> conformance
+public const QUOTF_IS_MERE: u8    = 2;  // Relation proved MereRelation (IsMere)
+public const QUOTF_OPAQUE: u8     = 4;  // Mathematical carrier is opaque (no direct rep access)
+public const QUOTF_DECIDES_EQ: u8 = 8;  // Selected DecidesEquivalence<C, rel> executable witness
+public const QUOTF_CONG_OK: u8    = 16; // Lift/define congruence proof checked
+
+public data QuotientTable {
+    dirty: u8;
+    count: u64;                 // 1..=15 (slot 0 sentinel)
+    decl_id: [u16; 16];
+    carrier_decl: [u16; 16];
+    flags: [u8; 16];            // QUOTF_*
+    rel_hash: [u64; 16];
+}
+
+public data PreOptSummary {
+    dirty: u8;
+    count: u64;                 // 1..=15 (slot 0 sentinel)
+    decl_id: [u16; 16];
+    crash_mask: [u8; 16];       // Pre-opt crash causes (CRASH_TRAP | CRASH_ABORT)
+    svc_mask: [u64; 16];        // Pre-opt abstract service contributions
+    phys_mask: [u16; 16];       // Pre-opt 16-bit PhysicalAuthorityClass mask
+    opt_enabled_mask: [u32; 16];
+    history_retained: [u8; 16]; // 1 if pre-opt history retained in Psi
+}
+
+public const SPRED_SHAPE_RECORD: u8      = 1;
+public const SPRED_SHAPE_ZERO_REC: u8    = 2; // Truly zero-member record -> true
+public const SPRED_SHAPE_ALL_ERASED: u8  = 3; // All-erased record (NOT zero-member!)
+public const SPRED_SHAPE_SUM_NOPAY: u8   = 4; // Payload-less sum
+public const SPRED_SHAPE_SUM_PAY: u8     = 5; // Payload-bearing sum
+
+public const SPREDF_CANON_ORDER: u8 = 1;
+public const SPREDF_NO_DUP: u8      = 2;
+public const SPREDF_HAS_IEEE: u8    = 4;
+public const SPREDF_IEEE_EXACT: u8  = 8; // Preserves NaN non-reflexivity & signed-zero equality
+
+public data StructPredTable {
+    dirty: u8;
+    count: u64;                 // 1..=15 (slot 0 sentinel)
+    decl_id: [u16; 16];
+    shape_kind: [u8; 16];       // SPRED_SHAPE_*
+    field_count: [u8; 16];
+    relevant_count: [u8; 16];
+    flags: [u8; 16];            // SPREDF_*
 }
 
 public data TypeEntry [copy] {
@@ -622,7 +988,7 @@ public data ProgramArena {
     import_count: u64;         // Always <= 127.
     decls: [Decl; 512];        // :ProgramSentinelZero — live entries 1..=decl_count.
     decl_count: u64;           // Always <= 511.
-    decl_buckets: [u16; 1024]; // Open-addressed FNV-1a hash table keyed by (name, parent_decl); 0 = empty.
+    decl_buckets: [u32; 1024]; // Open-addressed FNV-1a hash table keyed by (name, parent_decl); 0 = empty (M20 widened to u32).
     dirty_buckets: [u16; 512]; // Indices written into decl_buckets[] for O(active) reset_program.
     dirty_bucket_count: u64;   // Always <= 512.
     params: [Param; 1024];     // :ProgramSentinelZero — live entries 1..=param_count.
@@ -666,6 +1032,20 @@ public data ProgramArena {
     access_policies: AccessPolicyTable; // Flat 1D SoA M12 domain access policies (O(active) reset).
     work: WorkTable;           // Flat 1D SoA M12 Schedule-1 logical_work & WCSU table (O(active) reset).
     layout_plans: LayoutPlanTable; // Flat 1D SoA M13 layout plans & stable #N identities (O(active) reset).
+    callables: CallableTable;      // Flat 1D SoA M16 callable alias contracts (dirty-gated O(1) reset).
+    some_tbl: SomeTable;           // Flat 1D SoA M16 `some` package descriptors (dirty-gated O(1) reset).
+    const_eval: ConstEvalTable;    // Flat 1D SoA M16 const evaluation & type-scoped owners (dirty-gated O(1) reset).
+    write_frames: WriteFrameTable; // Flat 1D SoA M16 published parameter write frames (dirty-gated O(1) reset).
+    act_plans: ActivationPlanTable; // Flat 1D SoA M17 activation storage plans (dirty-gated O(1) reset).
+    content_schemas: ContentSchemaTable; // Flat 1D SoA M17 Content<Owner, A> schemas (dirty-gated O(1) reset).
+    entry_stacks: EntryStackTable; // Flat 1D SoA M17 multi-epoch EntryStack realizations (dirty-gated O(1) reset).
+    foreign_binds: ForeignBindTable; // Flat 1D SoA M18 Build-owned foreign bindings (dirty-gated O(1) reset).
+    opaques: OpaqueTable;          // Flat 1D SoA M18 Opaque representations (dirty-gated O(1) reset).
+    callbacks: CallbackTable;      // Flat 1D SoA M18 private callback slots & thunks (dirty-gated O(1) reset).
+    ext_roots: ExternalRootTable;  // Flat 1D SoA M18 unified external root ledger & AP states (dirty-gated O(1) reset).
+    quotients: QuotientTable;      // Flat 1D SoA M19 quotient types & equivalence conformances (dirty-gated O(1) reset).
+    preopt: PreOptSummary;         // Flat 1D SoA M19 pre-opt behavior exclusion summaries (dirty-gated O(1) reset).
+    struct_preds: StructPredTable; // Flat 1D SoA M19 structural predicate & Equatable expansions (dirty-gated O(1) reset).
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
@@ -689,6 +1069,9 @@ public data ProviderTable {
     admitted_unsafe_mask: u64;// Exact child atoms admitted via Build::enable_unsafe::<Atom> (0 = deny-all)
     edge_unsafe_mask: [u64; 64]; // Per-dependency-edge unsafe reach ceiling (0 = deny all)
     wcsu_limit_bytes: u64;    // Provisioned root stack ceiling in bytes (0 = report-only)
+    task_runtime_plan_mask: u8; // M17: bit 0 = supports Fixed, bit 1 = supports Split
+    task_runtime_authority_domain: u16; // M17: authorized runtime domain bit/id
+    task_runtime_wcsu_limit: u64; // M17: provisioned task stack ceiling (0 = use wcsu_limit_bytes)
     active_edge: u64;         // Active dependency edge index (0 = root product; 1..63 = edge ceiling)
     edge_dirty: u8;           // 1 if any edge_unsafe_mask slot was written
     entry_decl: u64;          // Selected ProgramEntry DECL_MACHINE DeclId
@@ -867,7 +1250,7 @@ public machine index_decl(src: @[u8], prog: @mutable ProgramArena, did: u64) -> 
     }
     machine write_b(prog: @mutable ProgramArena, did: u64, slot: u64) -> bool
     requires did < 512, slot < 1024 {
-        prog.decl_buckets[slot] = did as u16;
+        prog.decl_buckets[slot] = did as u32;
         let dc: u64 = prog.dirty_bucket_count;
         match dc < 512 {
             true -> { prog.dirty_buckets[dc] = slot as u16; prog.dirty_bucket_count = dc + 1; },
@@ -945,7 +1328,12 @@ public machine seed_builtin_types(prog: @mutable ProgramArena) {
     prog.types[24] = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_ADDRESS
     prog.types[25] = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_F32
     prog.types[26] = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_F64
-    prog.type_count = 26;
+    prog.types[27] = TypeEntry { kind: TYK_REFLECT_DESC, flags: 0,    layout_flags: np,     copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_FIELD_INFO
+    prog.types[28] = TypeEntry { kind: TYK_REFLECT_DESC, flags: 0,    layout_flags: np,     copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_CALLABLE_INFO
+    prog.types[29] = TypeEntry { kind: TYK_REFLECT_DESC, flags: 0,    layout_flags: np,     copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_PARAM_INFO
+    prog.types[30] = TypeEntry { kind: TYK_REFLECT_DESC, flags: 0,    layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_TYPE_KEY
+    prog.types[31] = TypeEntry { kind: TYK_REFLECT_DESC, flags: 0,    layout_flags: np,     copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_CODE_LAYOUT
+    prog.type_count = 31;
 }
 
 machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
@@ -961,7 +1349,7 @@ machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
 
 // Intern a structural TypeEntry into prog.types[1..=255] (2-state scan).
 public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16 {
-    transition prog.type_count < 26 {
+    transition prog.type_count < 31 {
         true -> seed_then_find(prog, entry),
         _ -> walk(prog, entry, 1)
     }
@@ -1591,6 +1979,618 @@ public machine lookup_layout_plan(lp: @LayoutPlanTable, target_decl: u16, policy
     }
 }
 
+public machine reset_callables(ct: @mutable CallableTable, prev_decls: u64) {
+    let was_dirty: u8 = ct.dirty;
+    ct.dirty = 0;
+    match was_dirty != 0 {
+        true -> clear_c(ct, 1, prev_decls),
+        _ -> {}
+    };
+    machine clear_c(ct: @mutable CallableTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_c(ct, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_c(ct: @mutable CallableTable, i: u64, lim: u64)
+    requires i < 512 {
+        ct.flags[i] = 0;
+        ct.ret_ty[i] = 0;
+        ct.family_count[i] = 0;
+        transition { _ -> clear_c(ct, i + 1, lim) }
+    }
+}
+
+public machine reset_some_table(st: @mutable SomeTable, prev_decls: u64) {
+    let was_dirty: u8 = st.dirty;
+    st.dirty = 0;
+    match was_dirty != 0 {
+        true -> clear_s(st, 1, prev_decls),
+        _ -> {}
+    };
+    machine clear_s(st: @mutable SomeTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_s(st, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_s(st: @mutable SomeTable, i: u64, lim: u64)
+    requires i < 512 {
+        st.some_count[i] = 0;
+        st.some_flags[i] = 0;
+        st.some_gparam_idx[i] = 0;
+        st.witness_field_mask[i] = 0;
+        transition { _ -> clear_s(st, i + 1, lim) }
+    }
+}
+
+public machine reset_const_eval(ce: @mutable ConstEvalTable, prev_decls: u64) {
+    let was_dirty: u8 = ce.dirty;
+    ce.dirty = 0;
+    match was_dirty != 0 {
+        true -> clear_ce(ce, 1, prev_decls),
+        _ -> {}
+    };
+    machine clear_ce(ce: @mutable ConstEvalTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_ce(ce, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_ce(ce: @mutable ConstEvalTable, i: u64, lim: u64)
+    requires i < 512 {
+        ce.owner_decl[i] = 0;
+        ce.eval_flags[i] = 0;
+        ce.const_ty[i] = 0;
+        ce.const_work[i] = 0;
+        transition { _ -> clear_ce(ce, i + 1, lim) }
+    }
+}
+
+public machine reset_write_frames(wf: @mutable WriteFrameTable, prev_decls: u64) {
+    let was_dirty: u8 = wf.dirty;
+    wf.dirty = 0;
+    match was_dirty != 0 {
+        true -> clear_wf(wf, 1, prev_decls),
+        _ -> {}
+    };
+    machine clear_wf(wf: @mutable WriteFrameTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_wf(wf, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_wf(wf: @mutable WriteFrameTable, i: u64, lim: u64)
+    requires i < 512 {
+        wf.param_write_mask[i] = 0;
+        wf.frame_flags[i] = 0;
+        transition { _ -> clear_wf(wf, i + 1, lim) }
+    }
+}
+
+public machine reset_act_plans(t: @mutable ActivationPlanTable) {
+    let was_dirty: u8 = t.dirty;
+    let prev: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was_dirty != 0 {
+        true -> clear_ap(t, 1, prev),
+        _ -> {}
+    };
+    machine clear_ap(t: @mutable ActivationPlanTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 {
+            true -> step_ap(t, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_ap(t: @mutable ActivationPlanTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.worker_decl[i] = 0;
+        t.storage_plan[i] = 0;
+        t.flags[i] = 0;
+        t.retained_bytes[i] = 0;
+        t.exec_bytes[i] = 0;
+        t.wcsu_bytes[i] = 0;
+        t.claim_bound_bytes[i] = 0;
+        t.crossing_count[i] = 0;
+        transition { _ -> clear_ap(t, i + 1, lim) }
+    }
+}
+
+public machine reset_content_schemas(t: @mutable ContentSchemaTable) {
+    let was_dirty: u8 = t.dirty;
+    let prev: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was_dirty != 0 {
+        true -> clear_cs(t, 1, prev),
+        _ -> {}
+    };
+    machine clear_cs(t: @mutable ContentSchemaTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 {
+            true -> step_cs(t, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_cs(t: @mutable ContentSchemaTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.owner_decl[i] = 0;
+        t.proj_decl[i] = 0;
+        t.algebra_kind[i] = 0;
+        t.flags[i] = 0;
+        t.space_hash[i] = 0;
+        t.field_a[i] = 0;
+        t.field_b[i] = 0;
+        transition { _ -> clear_cs(t, i + 1, lim) }
+    }
+}
+
+public machine reset_entry_stacks(t: @mutable EntryStackTable) {
+    let was_dirty: u8 = t.dirty;
+    let prev_r: u64 = t.realization_count;
+    let prev_e: u64 = t.epoch_count;
+    t.dirty = 0;
+    t.realization_count = 0;
+    t.epoch_count = 0;
+    match was_dirty != 0 {
+        true -> clear_all(t, prev_r, prev_e),
+        _ -> {}
+    };
+    machine clear_all(t: @mutable EntryStackTable, pr: u64, pe: u64) {
+        clear_r(t, 1, pr);
+        clear_e(t, 1, pe);
+    }
+    machine clear_r(t: @mutable EntryStackTable, i: u64, lim: u64) {
+        transition i <= lim && i < 32 {
+            true -> step_r(t, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_r(t: @mutable EntryStackTable, i: u64, lim: u64)
+    requires i < 32 {
+        t.entry_decl[i] = 0;
+        t.first_epoch[i] = 0;
+        t.num_epochs[i] = 0;
+        t.nest_kind[i] = 0;
+        t.nest_max_depth[i] = 0;
+        t.body_wcsu[i] = 0;
+        t.composed_wcsu[i] = 0;
+        t.flags[i] = 0;
+        transition { _ -> clear_r(t, i + 1, lim) }
+    }
+    machine clear_e(t: @mutable EntryStackTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 {
+            true -> step_e(t, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_e(t: @mutable EntryStackTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.epoch_stage[i] = 0;
+        t.epoch_domain[i] = 0;
+        t.epoch_nest_allow[i] = 0;
+        t.epoch_occ_bytes[i] = 0;
+        t.epoch_other_bytes[i] = 0;
+        transition { _ -> clear_e(t, i + 1, lim) }
+    }
+}
+
+public machine push_act_plan(
+    prog: @mutable ProgramArena,
+    worker_decl: u16,
+    storage_plan: u8,
+    flags: u8,
+    retained_bytes: u32,
+    exec_bytes: u32,
+    wcsu_bytes: u32
+) -> u64 {
+    transition prog.act_plans.count < 63 {
+        true -> write_ap(prog, worker_decl, storage_plan, flags, retained_bytes, exec_bytes, wcsu_bytes),
+        _ -> 0
+    }
+    machine write_ap(prog: @mutable ProgramArena, wd: u16, sp: u8, fl: u8, rb: u32, eb: u32, wb: u32) -> u64
+    requires prog.act_plans.count < 63 {
+        let next: u64 = prog.act_plans.count + 1;
+        prog.act_plans.dirty = 1;
+        prog.act_plans.worker_decl[next] = wd;
+        prog.act_plans.storage_plan[next] = sp;
+        prog.act_plans.flags[next] = fl;
+        prog.act_plans.retained_bytes[next] = rb;
+        prog.act_plans.exec_bytes[next] = eb;
+        prog.act_plans.wcsu_bytes[next] = wb;
+        prog.act_plans.claim_bound_bytes[next] = 0;
+        prog.act_plans.crossing_count[next] = 0;
+        prog.act_plans.count = next;
+        next
+    }
+}
+
+public machine push_content_schema(
+    prog: @mutable ProgramArena,
+    owner_decl: u16,
+    proj_decl: u16,
+    algebra_kind: u8,
+    flags: u8,
+    space_hash: u64,
+    field_a: u16,
+    field_b: u16
+) -> u64 {
+    transition prog.content_schemas.count < 63 {
+        true -> write_cs(prog, owner_decl, proj_decl, algebra_kind, flags, space_hash, field_a, field_b),
+        _ -> 0
+    }
+    machine write_cs(prog: @mutable ProgramArena, od: u16, pd: u16, ak: u8, fl: u8, sh: u64, fa: u16, fb: u16) -> u64
+    requires prog.content_schemas.count < 63 {
+        let next: u64 = prog.content_schemas.count + 1;
+        prog.content_schemas.dirty = 1;
+        prog.content_schemas.owner_decl[next] = od;
+        prog.content_schemas.proj_decl[next] = pd;
+        prog.content_schemas.algebra_kind[next] = ak;
+        prog.content_schemas.flags[next] = fl;
+        prog.content_schemas.space_hash[next] = sh;
+        prog.content_schemas.field_a[next] = fa;
+        prog.content_schemas.field_b[next] = fb;
+        prog.content_schemas.count = next;
+        next
+    }
+}
+
+public machine push_entry_stack_realization(
+    prog: @mutable ProgramArena,
+    entry_decl: u16,
+    first_epoch: u16,
+    num_epochs: u8,
+    nest_kind: u8,
+    nest_max_depth: u16,
+    body_wcsu: u32,
+    flags: u8
+) -> u64 {
+    transition prog.entry_stacks.realization_count < 31 {
+        true -> write_r(prog, entry_decl, first_epoch, num_epochs, nest_kind, nest_max_depth, body_wcsu, flags),
+        _ -> 0
+    }
+    machine write_r(prog: @mutable ProgramArena, ed: u16, fe: u16, ne: u8, nk: u8, nmd: u16, bw: u32, fl: u8) -> u64
+    requires prog.entry_stacks.realization_count < 31 {
+        let next: u64 = prog.entry_stacks.realization_count + 1;
+        prog.entry_stacks.dirty = 1;
+        prog.entry_stacks.entry_decl[next] = ed;
+        prog.entry_stacks.first_epoch[next] = fe;
+        prog.entry_stacks.num_epochs[next] = ne;
+        prog.entry_stacks.nest_kind[next] = nk;
+        prog.entry_stacks.nest_max_depth[next] = nmd;
+        prog.entry_stacks.body_wcsu[next] = bw;
+        prog.entry_stacks.composed_wcsu[next] = 0;
+        prog.entry_stacks.flags[next] = fl;
+        prog.entry_stacks.realization_count = next;
+        next
+    }
+}
+
+public machine push_entry_stack_epoch(
+    prog: @mutable ProgramArena,
+    stage: u8,
+    dom: u8,
+    nest_allow: u8,
+    occ_bytes: u32,
+    other_bytes: u32
+) -> u64 {
+    transition prog.entry_stacks.epoch_count < 63 {
+        true -> write_e(prog, stage, dom, nest_allow, occ_bytes, other_bytes),
+        _ -> 0
+    }
+    machine write_e(prog: @mutable ProgramArena, st: u8, dm: u8, na: u8, ob: u32, otb: u32) -> u64
+    requires prog.entry_stacks.epoch_count < 63 {
+        let next: u64 = prog.entry_stacks.epoch_count + 1;
+        prog.entry_stacks.dirty = 1;
+        prog.entry_stacks.epoch_stage[next] = st;
+        prog.entry_stacks.epoch_domain[next] = dm;
+        prog.entry_stacks.epoch_nest_allow[next] = na;
+        prog.entry_stacks.epoch_occ_bytes[next] = ob;
+        prog.entry_stacks.epoch_other_bytes[next] = otb;
+        prog.entry_stacks.epoch_count = next;
+        next
+    }
+}
+
+// --- M18 dirty-gated table reset & push helpers ---
+
+machine reset_foreign_binds(t: @mutable ForeignBindTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_fb(t, 1, lim), _ -> {} };
+    machine clear_fb(t: @mutable ForeignBindTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 { true -> step_fb(t, i, lim), _ -> {} }
+    }
+    machine step_fb(t: @mutable ForeignBindTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.decl_id[i] = 0; t.kind[i] = 0; t.flags[i] = 0; t.abi_id[i] = 0;
+        t.sym_hash[i] = 0; t.lib_hash[i] = 0; t.param_mask[i] = 0; t.field_offset[i] = 0;
+        transition { _ -> clear_fb(t, i + 1, lim) }
+    }
+}
+
+machine reset_opaques(t: @mutable OpaqueTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_op(t, 1, lim), _ -> {} };
+    machine clear_op(t: @mutable OpaqueTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 { true -> step_op(t, i, lim), _ -> {} }
+    }
+    machine step_op(t: @mutable OpaqueTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.decl_id[i] = 0; t.state[i] = 0; t.flags[i] = 0;
+        t.byte_size[i] = 0; t.align[i] = 0; t.conf_hash[i] = 0;
+        transition { _ -> clear_op(t, i + 1, lim) }
+    }
+}
+
+machine reset_callbacks(t: @mutable CallbackTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_cb(t, 1, lim), _ -> {} };
+    machine clear_cb(t: @mutable CallbackTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 { true -> step_cb(t, i, lim), _ -> {} }
+    }
+    machine step_cb(t: @mutable CallbackTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.slot_decl[i] = 0; t.target_decl[i] = 0; t.record_decl[i] = 0;
+        t.flags[i] = 0; t.invokes_mask[i] = 0; t.thunk_rva[i] = 0; t.req_hash[i] = 0;
+        transition { _ -> clear_cb(t, i + 1, lim) }
+    }
+}
+
+machine reset_ext_roots(t: @mutable ExternalRootTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_er(t, 1, lim), _ -> {} };
+    machine clear_er(t: @mutable ExternalRootTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 { true -> step_er(t, i, lim), _ -> {} }
+    }
+    machine step_er(t: @mutable ExternalRootTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.owner_decl[i] = 0; t.install_op[i] = 0; t.kind[i] = 0;
+        t.ap_state[i] = 0; t.installed[i] = 0; t.target_hash[i] = 0; t.stack_bytes[i] = 0;
+        transition { _ -> clear_er(t, i + 1, lim) }
+    }
+}
+
+public machine push_foreign_bind(
+    prog: @mutable ProgramArena,
+    decl_id: u16,
+    kind: u8,
+    flags: u8,
+    abi_id: u8,
+    sym_hash: u64,
+    lib_hash: u64,
+    param_mask: u64,
+    field_offset: u32
+) -> u64 {
+    transition prog.foreign_binds.count < 63 {
+        true -> write_fb(prog, decl_id, kind, flags, abi_id, sym_hash, lib_hash, param_mask, field_offset),
+        _ -> 0
+    }
+    machine write_fb(prog: @mutable ProgramArena, d: u16, k: u8, fl: u8, abi: u8, sh: u64, lh: u64, pm: u64, fo: u32) -> u64
+    requires prog.foreign_binds.count < 63 {
+        let next: u64 = prog.foreign_binds.count + 1;
+        prog.foreign_binds.dirty = 1;
+        prog.foreign_binds.decl_id[next] = d;
+        prog.foreign_binds.kind[next] = k;
+        prog.foreign_binds.flags[next] = fl;
+        prog.foreign_binds.abi_id[next] = abi;
+        prog.foreign_binds.sym_hash[next] = sh;
+        prog.foreign_binds.lib_hash[next] = lh;
+        prog.foreign_binds.param_mask[next] = pm;
+        prog.foreign_binds.field_offset[next] = fo;
+        prog.foreign_binds.count = next;
+        next
+    }
+}
+
+public machine push_opaque_repr(
+    prog: @mutable ProgramArena,
+    decl_id: u16,
+    state: u8,
+    flags: u8,
+    byte_size: u32,
+    align: u16,
+    conf_hash: u64
+) -> u64 {
+    transition prog.opaques.count < 63 {
+        true -> write_op(prog, decl_id, state, flags, byte_size, align, conf_hash),
+        _ -> 0
+    }
+    machine write_op(prog: @mutable ProgramArena, d: u16, st: u8, fl: u8, bs: u32, al: u16, ch: u64) -> u64
+    requires prog.opaques.count < 63 {
+        let next: u64 = prog.opaques.count + 1;
+        prog.opaques.dirty = 1;
+        prog.opaques.decl_id[next] = d;
+        prog.opaques.state[next] = st;
+        prog.opaques.flags[next] = fl;
+        prog.opaques.byte_size[next] = bs;
+        prog.opaques.align[next] = al;
+        prog.opaques.conf_hash[next] = ch;
+        prog.opaques.count = next;
+        next
+    }
+}
+
+public machine push_callback_slot(
+    prog: @mutable ProgramArena,
+    slot_decl: u16,
+    target_decl: u16,
+    record_decl: u16,
+    flags: u8,
+    invokes_mask: u64,
+    thunk_rva: u32,
+    req_hash: u64
+) -> u64 {
+    transition prog.callbacks.count < 63 {
+        true -> write_cb(prog, slot_decl, target_decl, record_decl, flags, invokes_mask, thunk_rva, req_hash),
+        _ -> 0
+    }
+    machine write_cb(prog: @mutable ProgramArena, sd: u16, td: u16, rd: u16, fl: u8, im: u64, tr: u32, rh: u64) -> u64
+    requires prog.callbacks.count < 63 {
+        let next: u64 = prog.callbacks.count + 1;
+        prog.callbacks.dirty = 1;
+        prog.callbacks.slot_decl[next] = sd;
+        prog.callbacks.target_decl[next] = td;
+        prog.callbacks.record_decl[next] = rd;
+        prog.callbacks.flags[next] = fl;
+        prog.callbacks.invokes_mask[next] = im;
+        prog.callbacks.thunk_rva[next] = tr;
+        prog.callbacks.req_hash[next] = rh;
+        prog.callbacks.count = next;
+        next
+    }
+}
+
+public machine push_ext_root(
+    prog: @mutable ProgramArena,
+    owner_decl: u16,
+    install_op: u16,
+    kind: u8,
+    ap_state: u8,
+    installed: u8,
+    target_hash: u64,
+    stack_bytes: u32
+) -> u64 {
+    transition prog.ext_roots.count < 63 {
+        true -> write_er(prog, owner_decl, install_op, kind, ap_state, installed, target_hash, stack_bytes),
+        _ -> 0
+    }
+    machine write_er(prog: @mutable ProgramArena, od: u16, io: u16, k: u8, aps: u8, ins: u8, th: u64, sb: u32) -> u64
+    requires prog.ext_roots.count < 63 {
+        let next: u64 = prog.ext_roots.count + 1;
+        prog.ext_roots.dirty = 1;
+        prog.ext_roots.owner_decl[next] = od;
+        prog.ext_roots.install_op[next] = io;
+        prog.ext_roots.kind[next] = k;
+        prog.ext_roots.ap_state[next] = aps;
+        prog.ext_roots.installed[next] = ins;
+        prog.ext_roots.target_hash[next] = th;
+        prog.ext_roots.stack_bytes[next] = sb;
+        prog.ext_roots.count = next;
+        next
+    }
+}
+
+// --- M19 dirty-gated table reset & push helpers ---
+
+machine reset_quotients(t: @mutable QuotientTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_q(t, 1, lim), _ -> {} };
+    machine clear_q(t: @mutable QuotientTable, i: u64, lim: u64) {
+        transition i <= lim && i < 16 { true -> step_q(t, i, lim), _ -> {} }
+    }
+    machine step_q(t: @mutable QuotientTable, i: u64, lim: u64)
+    requires i < 16 {
+        t.decl_id[i] = 0; t.carrier_decl[i] = 0; t.flags[i] = 0; t.rel_hash[i] = 0;
+        transition { _ -> clear_q(t, i + 1, lim) }
+    }
+}
+
+machine reset_preopt(t: @mutable PreOptSummary) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_p(t, 1, lim), _ -> {} };
+    machine clear_p(t: @mutable PreOptSummary, i: u64, lim: u64) {
+        transition i <= lim && i < 16 { true -> step_p(t, i, lim), _ -> {} }
+    }
+    machine step_p(t: @mutable PreOptSummary, i: u64, lim: u64)
+    requires i < 16 {
+        t.decl_id[i] = 0; t.crash_mask[i] = 0; t.svc_mask[i] = 0;
+        t.phys_mask[i] = 0; t.opt_enabled_mask[i] = 0; t.history_retained[i] = 0;
+        transition { _ -> clear_p(t, i + 1, lim) }
+    }
+}
+
+machine reset_struct_preds(t: @mutable StructPredTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_sp(t, 1, lim), _ -> {} };
+    machine clear_sp(t: @mutable StructPredTable, i: u64, lim: u64) {
+        transition i <= lim && i < 16 { true -> step_sp(t, i, lim), _ -> {} }
+    }
+    machine step_sp(t: @mutable StructPredTable, i: u64, lim: u64)
+    requires i < 16 {
+        t.decl_id[i] = 0; t.shape_kind[i] = 0; t.field_count[i] = 0;
+        t.relevant_count[i] = 0; t.flags[i] = 0;
+        transition { _ -> clear_sp(t, i + 1, lim) }
+    }
+}
+
+public machine push_quotient(prog: @mutable ProgramArena, decl_id: u16, carrier_decl: u16, flags: u8, rel_hash: u64) -> u64 {
+    transition prog.quotients.count < 15 {
+        true -> write_q(prog, decl_id, carrier_decl, flags, rel_hash),
+        _ -> 0
+    }
+    machine write_q(prog: @mutable ProgramArena, did: u16, cid: u16, fl: u8, rh: u64) -> u64
+    requires prog.quotients.count < 15 {
+        let next: u64 = prog.quotients.count + 1;
+        prog.quotients.dirty = 1;
+        prog.quotients.decl_id[next] = did;
+        prog.quotients.carrier_decl[next] = cid;
+        prog.quotients.flags[next] = fl;
+        prog.quotients.rel_hash[next] = rh;
+        prog.quotients.count = next;
+        next
+    }
+}
+
+public machine push_preopt_summary(prog: @mutable ProgramArena, decl_id: u16, crash_mask: u8, svc_mask: u64, phys_mask: u16, opt_enabled: u32, hist_ret: u8) -> u64 {
+    transition prog.preopt.count < 15 {
+        true -> write_po(prog, decl_id, crash_mask, svc_mask, phys_mask, opt_enabled, hist_ret),
+        _ -> 0
+    }
+    machine write_po(prog: @mutable ProgramArena, did: u16, cm: u8, sm: u64, pm: u16, oe: u32, hr: u8) -> u64
+    requires prog.preopt.count < 15 {
+        let next: u64 = prog.preopt.count + 1;
+        prog.preopt.dirty = 1;
+        prog.preopt.decl_id[next] = did;
+        prog.preopt.crash_mask[next] = cm;
+        prog.preopt.svc_mask[next] = sm;
+        prog.preopt.phys_mask[next] = pm;
+        prog.preopt.opt_enabled_mask[next] = oe;
+        prog.preopt.history_retained[next] = hr;
+        prog.preopt.count = next;
+        next
+    }
+}
+
+public machine push_struct_pred(prog: @mutable ProgramArena, decl_id: u16, shape_kind: u8, field_count: u8, rel_count: u8, flags: u8) -> u64 {
+    transition prog.struct_preds.count < 15 {
+        true -> write_sp(prog, decl_id, shape_kind, field_count, rel_count, flags),
+        _ -> 0
+    }
+    machine write_sp(prog: @mutable ProgramArena, did: u16, sk: u8, fc: u8, rc: u8, fl: u8) -> u64
+    requires prog.struct_preds.count < 15 {
+        let next: u64 = prog.struct_preds.count + 1;
+        prog.struct_preds.dirty = 1;
+        prog.struct_preds.decl_id[next] = did;
+        prog.struct_preds.shape_kind[next] = sk;
+        prog.struct_preds.field_count[next] = fc;
+        prog.struct_preds.relevant_count[next] = rc;
+        prog.struct_preds.flags[next] = fl;
+        prog.struct_preds.count = next;
+        next
+    }
+}
+
 public machine reset_program(prog: @mutable ProgramArena) {
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_decls: u64 = prog.decl_count;
@@ -1618,8 +2618,8 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.extent_granted_bit = 0;
     prog.finite_domain_bit = DOM_BIT_FINITE;
     prog.dirty_bucket_count = 0;
-    match prog.type_count >= 26 {
-        true -> { prog.type_count = 26; },
+    match prog.type_count >= 31 {
+        true -> { prog.type_count = 31; },
         _ -> seed_builtin_types(prog)
     };
     match prog.domain_count >= 3 {
@@ -1634,6 +2634,20 @@ public machine reset_program(prog: @mutable ProgramArena) {
     reset_access_policies(@mutable prog.access_policies, prev_doms);
     reset_work(@mutable prog.work, prev_decls);
     reset_layout_plans(@mutable prog.layout_plans, prev_decls, prev_members);
+    reset_callables(@mutable prog.callables, prev_decls);
+    reset_some_table(@mutable prog.some_tbl, prev_decls);
+    reset_const_eval(@mutable prog.const_eval, prev_decls);
+    reset_write_frames(@mutable prog.write_frames, prev_decls);
+    reset_act_plans(@mutable prog.act_plans);
+    reset_content_schemas(@mutable prog.content_schemas);
+    reset_entry_stacks(@mutable prog.entry_stacks);
+    reset_foreign_binds(@mutable prog.foreign_binds);
+    reset_opaques(@mutable prog.opaques);
+    reset_callbacks(@mutable prog.callbacks);
+    reset_ext_roots(@mutable prog.ext_roots);
+    reset_quotients(@mutable prog.quotients);
+    reset_preopt(@mutable prog.preopt);
+    reset_struct_preds(@mutable prog.struct_preds);
     clear_dirty(prog, 0, dbc);
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) {

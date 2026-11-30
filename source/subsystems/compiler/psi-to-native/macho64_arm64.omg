@@ -26,6 +26,7 @@ Exact Layout (16 KiB = 0x4000 aligned):
 
 use emit.omg as emit;
 use emit_arm64.omg as a64;
+use unwind_debug.omg as ud;
 
 public const MACHO64_MAX_IMAGE: u64    = 81920;
 public const MACHO64_MAX_CODE: u64     = 49136; // 0x10000 - 0x4010
@@ -247,26 +248,27 @@ requires page_off <= 61440, dst_off <= 81888 {
     }
     machine step_blk(img: @MachO64Arm64Image, st: @mutable Sha256State, base: u64, blk: u64)
     requires base <= 61440, blk < 64 {
-        load_w16(img, st, base + blk * 64, 0);
+        load_w16(img, st, base + blk * 64);
         sha256_compress(st);
         transition { _ -> hash_blocks(img, st, base, blk + 1) }
     }
-    machine load_w16(img: @MachO64Arm64Image, st: @mutable Sha256State, off: u64, j: u64)
-    requires off <= 65472 {
-        transition j < 16 {
-            true -> step_l(img, st, off, j),
-            _ -> {}
-        }
-    }
-    machine step_l(img: @MachO64Arm64Image, st: @mutable Sha256State, off: u64, j: u64)
-    requires off <= 65472, j < 16 {
-        let p: u64 = off + j * 4;
-        let v: u32 = ((img.bytes[p] as u32) << 24)
+    machine rd_be(img: @MachO64Arm64Image, p: u64) -> u32
+    requires p <= 65532 {
+        ((img.bytes[p] as u32) << 24)
             | ((img.bytes[p + 1] as u32) << 16)
             | ((img.bytes[p + 2] as u32) << 8)
-            | (img.bytes[p + 3] as u32);
-        st.w[j] = v;
-        transition { _ -> load_w16(img, st, off, j + 1) }
+            | (img.bytes[p + 3] as u32)
+    }
+    machine load_w16(img: @MachO64Arm64Image, st: @mutable Sha256State, off: u64)
+    requires off <= 65472 {
+        st.w[0]  = rd_be(img, off);      st.w[1]  = rd_be(img, off + 4);
+        st.w[2]  = rd_be(img, off + 8);  st.w[3]  = rd_be(img, off + 12);
+        st.w[4]  = rd_be(img, off + 16); st.w[5]  = rd_be(img, off + 20);
+        st.w[6]  = rd_be(img, off + 24); st.w[7]  = rd_be(img, off + 28);
+        st.w[8]  = rd_be(img, off + 32); st.w[9]  = rd_be(img, off + 36);
+        st.w[10] = rd_be(img, off + 40); st.w[11] = rd_be(img, off + 44);
+        st.w[12] = rd_be(img, off + 48); st.w[13] = rd_be(img, off + 52);
+        st.w[14] = rd_be(img, off + 56); st.w[15] = rd_be(img, off + 60);
     }
 }
 
@@ -457,5 +459,367 @@ public machine emit_macho64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64,
         img.len = total;
         img.ok = true;
         true
+    }
+}
+
+// --- M19 macOS GUI Application Bundle (`builder.identifier`, `Info.plist`, `CS_CodeDirectory`) ---
+
+public const SUBSYS_CONSOLE: u8      = 1;
+public const SUBSYS_GUI: u8          = 2;
+public const CHK_MACOS_BUNDLE_ID: u8 = 161;
+
+machine is_bundle_id_char(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45
+}
+
+// Validate `builder.identifier`: nonempty ASCII in `A-Z a-z 0-9 . -` with no empty `.`-separated segment.
+public machine validate_macos_bundle_id(id: @[u8]) -> bool {
+    transition id.length > 0 {
+        true -> walk(id, 0, true),
+        _ -> false
+    }
+    machine walk(id: @[u8], i: u64, seg_start: bool) -> bool {
+        transition i < id.length {
+            true -> step(id, i, seg_start),
+            _ -> !seg_start
+        }
+    }
+    machine step(id: @[u8], i: u64, seg_start: bool) -> bool
+    requires i < id.length {
+        let c: u8 = id[i];
+        transition {
+            c == 46 && seg_start -> false, // leading '.' or '..' empty segment
+            c == 46 -> walk(id, i + 1, true),
+            is_bundle_id_char(c) -> walk(id, i + 1, false),
+            _ -> false
+        }
+    }
+}
+
+machine slices_eq_macho(a: @[u8], b: @[u8]) -> bool {
+    transition a.length == b.length {
+        true -> walk(a, b, 0),
+        _ -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length {
+        transition i < a.length {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length, i < a.length {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Fail-closed macOS GUI bundle consistency check (`wiki/spec/build/macos_application.md`).
+// GUI apps require a valid `builder.identifier` that matches `Info.plist` (`CFBundleIdentifier`)
+// and `CS_CodeDirectory` signing identity identically. Console apps allow empty identifier.
+public machine verify_macos_gui_bundle(
+    subsystem: u8,
+    builder_id: @[u8],
+    plist_id: @[u8],
+    codedir_id: @[u8]
+) -> u8 {
+    transition subsystem == SUBSYS_GUI {
+        true -> check_gui(builder_id, plist_id, codedir_id),
+        _ -> 0
+    }
+    machine check_gui(bid: @[u8], pid: @[u8], cid: @[u8]) -> u8 {
+        let valid: bool = validate_macos_bundle_id(bid)
+            && slices_eq_macho(bid, pid)
+            && slices_eq_macho(bid, cid);
+        transition valid {
+            true -> 0,
+            _ -> CHK_MACOS_BUNDLE_ID
+        }
+    }
+}
+
+// --- M22 Mach-O ARM64 Debug & Unwind Emitter (`emit_macho64_arm64_debug`) ---
+// Emits 9-command Mach-O 64-bit ARM64 binary with:
+//   - `__TEXT,__text` (@ 0x4000) & `__TEXT,__eh_frame` (@ 0xC000, nsects=2)
+//   - `__DWARF,__debug_line` (@ 0xE000, nsects=1)
+//   - `LC_CODE_SIGNATURE` (@ 0x10000) hashing every active 4 KiB page (headers,
+//     __text, __eh_frame, __debug_line) and using zero-page SHA-256 for untouched pages.
+
+public machine emit_macho64_arm64_debug(
+    out: @|emit|::OutputBuffer,
+    main_decl_id: u64,
+    ut: @|ud|::UnwindTable,
+    lm: @|ud|::LineMapTable,
+    src_name: @[u8],
+    img: @mutable MachO64Arm64Image
+) -> bool {
+    reset_macho64_arm64(img);
+    transition out.ok && out.len > 0 && out.len <= 32752 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
+        true -> check_main(out, main_decl_id, ut, lm, src_name, img),
+        _ -> false
+    }
+
+    machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable MachO64Arm64Image) -> bool
+    requires out.len <= 32752, did < 512 {
+        transition out.decl_emitted[did] == 1 {
+            true -> check_off(out, out.decl_offsets[did], ut, lm, src_name, img),
+            _ -> false
+        }
+    }
+
+    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable MachO64Arm64Image) -> bool
+    requires out.len <= 32752 {
+        transition main_off < out.len && (main_off & 3) == 0 {
+            true -> build_dbg(out, main_off, ut, lm, src_name, img),
+            _ -> false
+        }
+    }
+
+    machine build_dbg(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable MachO64Arm64Image) -> bool
+    requires out.len <= 32752, main_off < out.len {
+        let total: u64 = MACHO_SIG_OFFSET + MACHO_SIG_SIZE; // 66168
+        img.dirty_end = total;
+        // Emit __TEXT,__eh_frame at 0xC000..0xE000 (49152..57344), vaddr 0x10000C000 (4295016448):
+        // User code starts at 0x4010 (vaddr 0x100004010 = 4294983696).
+        let eh_len: u64 = |ud|::write_dwarf_eh_frame(
+            ut, |ud|::ARCH_DWARF_A64, 4294983696, 4295016448, @mutable img.bytes[..], 49152, 57344
+        );
+        // Emit __DWARF,__debug_line at 0xE000..0x10000 (57344..65536):
+        let dl_len: u64 = |ud|::write_dwarf_debug_line(
+            lm, 4294983696, src_name, @mutable img.bytes[..], 57344, 65536
+        );
+        transition eh_len > 0 && eh_len <= 8192 && dl_len > 0 && dl_len <= 8192 {
+            true -> finish_dbg(out, main_off, eh_len, dl_len, total, img),
+            _ -> false
+        }
+    }
+
+    machine finish_dbg(out: @|emit|::OutputBuffer, main_off: u64, eh_len: u64, dl_len: u64, total: u64, img: @mutable MachO64Arm64Image) -> bool
+    requires out.len <= 32752, main_off < out.len, eh_len <= 8192, dl_len <= 8192 {
+        write_dbg_headers(img, out.len, eh_len, dl_len);
+        let bl_delta: u32 = ((12 + main_off) >> 2) as u32;
+        put_u32_le(img, 16384, |a64|::enc_stp_fp_lr_pre());
+        put_u32_le(img, 16388, |a64|::enc_bl(bl_delta));
+        put_u32_le(img, 16392, |a64|::enc_ldp_fp_lr_post());
+        put_u32_le(img, 16396, |a64|::enc_ret());
+        copy_code_macho(img, out, 0);
+        write_code_sig_debug(img, 16400 + out.len, 49152 + eh_len, 57344 + dl_len);
+        img.len = total;
+        img.ok = true;
+        true
+    }
+
+    machine write_dbg_headers(img: @mutable MachO64Arm64Image, code_len: u64, eh_len: u64, dl_len: u64) {
+        // mach_header_64 (0..32): ncmds = 9, sizeofcmds = 728
+        put_u32_le(img, 0, MACHO_MAGIC_64);
+        put_u32_le(img, 4, CPU_TYPE_ARM64);
+        put_u32_le(img, 8, 0);
+        put_u32_le(img, 12, 2);
+        put_u32_le(img, 16, 9);
+        put_u32_le(img, 20, 728);
+        put_u32_le(img, 24, 2097285);
+        put_u32_le(img, 28, 0);
+
+        // 1. __PAGEZERO (32..104, 72 B)
+        put_u32_le(img, 32, 25); put_u32_le(img, 36, 72);
+        let s_pz: [u8; 10] = "__PAGEZERO"; copy_str(img, 40, @s_pz[..]);
+        put_u64_le(img, 56, 0); put_u64_le(img, 64, 4294967296);
+
+        // 2. __TEXT + 2 sections (__text, __eh_frame) (104..336, 232 B)
+        put_u32_le(img, 104, 25); put_u32_le(img, 108, 232);
+        let s_tx: [u8; 6] = "__TEXT"; copy_str(img, 112, @s_tx[..]);
+        put_u64_le(img, 128, 4294967296); put_u64_le(img, 136, 65536);
+        put_u64_le(img, 144, 0);          put_u64_le(img, 152, 65536);
+        put_u32_le(img, 160, 7);          put_u32_le(img, 164, 5);
+        put_u32_le(img, 168, 2);          // nsects = 2
+        // section_64 __text (176..256)
+        let s_sec: [u8; 6] = "__text"; copy_str(img, 176, @s_sec[..]);
+        copy_str(img, 192, @s_tx[..]);
+        put_u64_le(img, 208, 4294983680);
+        put_u64_le(img, 216, match code_len <= 32752 { true -> 16 + code_len, _ -> 16 });
+        put_u32_le(img, 224, 16384); put_u32_le(img, 228, 2); put_u32_le(img, 240, 2147484672);
+        // section_64 __eh_frame (256..336)
+        let s_eh: [u8; 10] = "__eh_frame"; copy_str(img, 256, @s_eh[..]);
+        copy_str(img, 272, @s_tx[..]);
+        put_u64_le(img, 288, 4295016448); // 0x10000C000
+        put_u64_le(img, 296, eh_len);
+        put_u32_le(img, 304, 49152);      // 0xC000
+        put_u32_le(img, 308, 3);          // align = 8
+
+        // 3. __DATA (336..408, 72 B)
+        put_u32_le(img, 336, 25); put_u32_le(img, 340, 72);
+        let s_da: [u8; 6] = "__DATA"; copy_str(img, 344, @s_da[..]);
+        put_u64_le(img, 360, 4295032832); put_u64_le(img, 368, 16384);
+        put_u64_le(img, 376, 65536);      put_u64_le(img, 384, 0);
+        put_u32_le(img, 392, 3);          put_u32_le(img, 396, 3);
+
+        // 4. __LINKEDIT (408..480, 72 B)
+        put_u32_le(img, 408, 25); put_u32_le(img, 412, 72);
+        let s_le: [u8; 10] = "__LINKEDIT"; copy_str(img, 416, @s_le[..]);
+        put_u64_le(img, 432, 4295049216); put_u64_le(img, 440, 16384);
+        put_u64_le(img, 448, MACHO_SIG_OFFSET); put_u64_le(img, 456, MACHO_SIG_SIZE);
+        put_u32_le(img, 464, 1); put_u32_le(img, 468, 1);
+
+        // 5. __DWARF + 1 section __debug_line (480..632, 152 B)
+        put_u32_le(img, 480, 25); put_u32_le(img, 484, 152);
+        let s_dw: [u8; 7] = "__DWARF"; copy_str(img, 488, @s_dw[..]);
+        put_u64_le(img, 504, 4295065600); // 0x100018000
+        put_u64_le(img, 512, 16384);
+        put_u64_le(img, 520, 57344);      // 0xE000
+        put_u64_le(img, 528, dl_len);
+        put_u32_le(img, 536, 1); put_u32_le(img, 540, 1);
+        put_u32_le(img, 544, 1);          // nsects = 1
+        // section_64 __debug_line (552..632)
+        let s_dl: [u8; 12] = "__debug_line"; copy_str(img, 552, @s_dl[..]);
+        copy_str(img, 568, @s_dw[..]);
+        put_u64_le(img, 584, 4295065600);
+        put_u64_le(img, 592, dl_len);
+        put_u32_le(img, 600, 57344);      // 0xE000
+        put_u32_le(img, 604, 0);
+
+        // 6. LC_LOAD_DYLINKER (632..664, 32 B)
+        put_u32_le(img, 632, 14); put_u32_le(img, 636, 32); put_u32_le(img, 640, 12);
+        let s_dyld: [u8; 13] = "/usr/lib/dyld"; copy_str(img, 644, @s_dyld[..]);
+
+        // 7. LC_LOAD_DYLIB (664..720, 56 B)
+        put_u32_le(img, 664, 12); put_u32_le(img, 668, 56); put_u32_le(img, 672, 24);
+        put_u32_le(img, 676, 2);  put_u32_le(img, 680, 65536); put_u32_le(img, 684, 65536);
+        let s_lib: [u8; 26] = "/usr/lib/libSystem.B.dylib"; copy_str(img, 688, @s_lib[..]);
+
+        // 8. LC_MAIN (720..744, 24 B)
+        put_u32_le(img, 720, 2147483688); put_u32_le(img, 724, 24);
+        put_u64_le(img, 728, 16384);      put_u64_le(img, 736, 0);
+
+        // 9. LC_CODE_SIGNATURE (744..760, 16 B)
+        put_u32_le(img, 744, 29); put_u32_le(img, 748, 16);
+        put_u32_le(img, 752, MACHO_SIG_OFFSET as u32);
+        put_u32_le(img, 756, MACHO_SIG_SIZE as u32);
+    }
+
+    machine write_code_sig_debug(img: @mutable MachO64Arm64Image, code_end: u64, eh_end: u64, dl_end: u64) {
+        let base: u64 = MACHO_SIG_OFFSET;
+        put_u32_be(img, base,      4208856256);
+        put_u32_be(img, base + 4,  MACHO_SIG_SIZE as u32);
+        put_u32_be(img, base + 8,  1);
+        put_u32_be(img, base + 12, 0);
+        put_u32_be(img, base + 16, 20);
+        let cd: u64 = base + 20;
+        put_u32_be(img, cd,      4208856066);
+        put_u32_be(img, cd + 4,  612);
+        put_u32_be(img, cd + 8,  132096);
+        put_u32_be(img, cd + 12, 131074);
+        put_u32_be(img, cd + 16, 100);
+        put_u32_be(img, cd + 20, 88);
+        put_u32_be(img, cd + 24, 0);
+        put_u32_be(img, cd + 28, 16);
+        put_u32_be(img, cd + 32, 65536);
+        img.bytes[cd + 36] = 32;
+        img.bytes[cd + 37] = 2;
+        img.bytes[cd + 38] = 0;
+        img.bytes[cd + 39] = 12;
+        put_u64_be(img, cd + 64, 0);
+        put_u64_be(img, cd + 72, 65536);
+        put_u64_be(img, cd + 80, 1);
+        let ident: [u8; 11] = "omega-arm64";
+        copy_str(img, cd + 88, @ident[..]);
+        hash_pages(img, code_end, eh_end, dl_end, 0);
+    }
+
+    machine hash_pages(img: @mutable MachO64Arm64Image, code_end: u64, eh_end: u64, dl_end: u64, p: u64) {
+        transition p < 16 {
+            true -> step_p(img, code_end, eh_end, dl_end, p),
+            _ -> {}
+        }
+    }
+
+    machine step_p(img: @mutable MachO64Arm64Image, code_end: u64, eh_end: u64, dl_end: u64, p: u64)
+    requires p < 16 {
+        let p_off: u64 = p * 4096;
+        let active: bool = p == 0
+            || (p >= 4 && p < 12 && p_off < code_end)
+            || (p >= 12 && p < 14 && p_off < eh_end)
+            || (p >= 14 && p < 16 && p_off < dl_end);
+        let dst: u64 = 65656 + p * 32;
+        match active {
+            true -> sha256_page(img, p_off, dst),
+            _ -> write_zero_page_sha256(img, dst)
+        };
+        transition { _ -> hash_pages(img, code_end, eh_end, dl_end, p + 1) }
+    }
+}
+
+// Verify one 4 KiB page's SHA-256 against the stored CS_CodeDirectory slot (fail-closed tamper check).
+public machine verify_macho64_page_sig(img: @MachO64Arm64Image, page_idx: u64) -> bool {
+    transition img.ok && page_idx < 16 {
+        true -> check_p(img, page_idx),
+        _ -> false
+    }
+    machine check_p(img: @MachO64Arm64Image, p: u64) -> bool
+    requires p < 16 {
+        let mutable st: Sha256State;
+        st.h[0] = 1779033703; st.h[1] = 3144134277; st.h[2] = 1013904242; st.h[3] = 2773480762;
+        st.h[4] = 1359893119; st.h[5] = 2600822924; st.h[6] = 528734635;  st.h[7] = 1541459225;
+        hash_b(img, @mutable st, p * 4096, 0);
+        st.w[0] = 2147483648;
+        zero_p(@mutable st, 1);
+        st.w[15] = 32768;
+        sha256_compress(@mutable st);
+        let sig_off: u64 = 65656 + p * 32;
+        cmp_words(img, @st, sig_off, 0)
+    }
+    machine zero_p(st: @mutable Sha256State, i: u64) {
+        transition i < 15 { true -> step_z(st, i), _ -> {} }
+    }
+    machine step_z(st: @mutable Sha256State, i: u64)
+    requires i < 15 {
+        st.w[i] = 0;
+        transition { _ -> zero_p(st, i + 1) }
+    }
+    machine hash_b(img: @MachO64Arm64Image, st: @mutable Sha256State, base: u64, blk: u64)
+    requires base <= 61440 {
+        transition blk < 64 { true -> step_b(img, st, base, blk), _ -> {} }
+    }
+    machine step_b(img: @MachO64Arm64Image, st: @mutable Sha256State, base: u64, blk: u64)
+    requires base <= 61440, blk < 64 {
+        load_w(img, st, base + blk * 64);
+        sha256_compress(st);
+        transition { _ -> hash_b(img, st, base, blk + 1) }
+    }
+    machine rd_be_v(img: @MachO64Arm64Image, p: u64) -> u32
+    requires p <= 65532 {
+        ((img.bytes[p] as u32) << 24)
+            | ((img.bytes[p + 1] as u32) << 16)
+            | ((img.bytes[p + 2] as u32) << 8)
+            | (img.bytes[p + 3] as u32)
+    }
+    machine load_w(img: @MachO64Arm64Image, st: @mutable Sha256State, off: u64)
+    requires off <= 65472 {
+        st.w[0]  = rd_be_v(img, off);      st.w[1]  = rd_be_v(img, off + 4);
+        st.w[2]  = rd_be_v(img, off + 8);  st.w[3]  = rd_be_v(img, off + 12);
+        st.w[4]  = rd_be_v(img, off + 16); st.w[5]  = rd_be_v(img, off + 20);
+        st.w[6]  = rd_be_v(img, off + 24); st.w[7]  = rd_be_v(img, off + 28);
+        st.w[8]  = rd_be_v(img, off + 32); st.w[9]  = rd_be_v(img, off + 36);
+        st.w[10] = rd_be_v(img, off + 40); st.w[11] = rd_be_v(img, off + 44);
+        st.w[12] = rd_be_v(img, off + 48); st.w[13] = rd_be_v(img, off + 52);
+        st.w[14] = rd_be_v(img, off + 56); st.w[15] = rd_be_v(img, off + 60);
+    }
+    machine cmp_words(img: @MachO64Arm64Image, st: @Sha256State, sig_off: u64, i: u64) -> bool
+    requires sig_off <= 81888 {
+        transition i < 8 { true -> step_c(img, st, sig_off, i), _ -> true }
+    }
+    machine step_c(img: @MachO64Arm64Image, st: @Sha256State, sig_off: u64, i: u64) -> bool
+    requires sig_off <= 81888, i < 8 {
+        let p: u64 = sig_off + i * 4;
+        let stored: u32 = ((img.bytes[p] as u32) << 24)
+            | ((img.bytes[p + 1] as u32) << 16)
+            | ((img.bytes[p + 2] as u32) << 8)
+            | (img.bytes[p + 3] as u32);
+        transition stored == st.h[i] {
+            true -> cmp_words(img, st, sig_off, i + 1),
+            _ -> false
+        }
     }
 }

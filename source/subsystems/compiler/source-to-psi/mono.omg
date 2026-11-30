@@ -372,7 +372,7 @@ public machine count_non_lt_gparams(prog: @|arena|::ProgramArena, did: u64) -> u
     machine step(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64, slot: u64, cnt: u64) -> u64
     requires fg <= 256, gc <= 256, fg + gc <= 256, k < 256, slot < 256, cnt < 16 {
         let gp: |arena|::GenericParam = prog.gparams[slot];
-        let inc: u64 = match gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE { true -> 1, _ -> 0 };
+        let inc: u64 = match gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE && gp.kind != |arena|::GPARAM_SOME { true -> 1, _ -> 0 };
         walk(prog, fg, gc, k + 1, cnt + inc)
     }
 }
@@ -1397,10 +1397,30 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
     machine do_plain_decl(src: @[u8], prog: @|arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, s: u64, l: u64) {
         let aid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_ALIAS, false, s, l);
         let did: u64 = match aid == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, s, l), _ -> 0 };
+        let cdid: u64 = match aid == 0 && did == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_CALLABLE_ALIAS, false, s, l), _ -> 0 };
+        let rtid: u16 = match aid == 0 && did == 0 && cdid == 0 { true -> match_m16_desc_ty(src, s, l), _ -> 0 };
         transition {
             aid > 0 && aid < 512 -> expand_plain_al(prog, mono, stk, aid, s),
             did > 0 && did < 512 -> use_plain_d(prog, mono, stk, did, s),
+            cdid > 0 && cdid < 512 -> tws_set_val(stk, ResolvedType { type_id: |fir|::TY_CALLABLE_BASE + (cdid as u16), elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true }),
+            rtid != 0 -> tws_set_val(stk, ResolvedType { type_id: rtid, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true }),
             _ -> tws_fail(mono, stk, 0, s)
+        }
+    }
+
+    machine match_m16_desc_ty(src: @[u8], s: u64, l: u64) -> u16 {
+        let k_fi: [u8; 9] = "FieldInfo";
+        let k_ci: [u8; 12] = "CallableInfo";
+        let k_pi: [u8; 13] = "ParameterInfo";
+        let k_tk: [u8; 7] = "TypeKey";
+        let k_cl: [u8; 10] = "CodeLayout";
+        transition {
+            span_eq_lit(src, s, l, @k_fi[..]) -> |fir|::TY_FIELD_INFO,
+            span_eq_lit(src, s, l, @k_ci[..]) -> |fir|::TY_CALLABLE_INFO,
+            span_eq_lit(src, s, l, @k_pi[..]) -> |fir|::TY_PARAM_INFO,
+            span_eq_lit(src, s, l, @k_tk[..]) -> |fir|::TY_TYPE_KEY,
+            span_eq_lit(src, s, l, @k_cl[..]) -> |fir|::TY_CODE_LAYOUT,
+            _ -> 0
         }
     }
 
@@ -1432,7 +1452,8 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
     machine use_plain_d(prog: @|arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, did: u64, pos: u64)
     requires did < 512 {
         let d: |arena|::Decl = prog.decls[did];
-        transition (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 {
+        let is_some_only: bool = prog.some_tbl.some_count[did] > 0 && count_non_lt_gparams(prog, did) == 0;
+        transition (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && !is_some_only {
             true -> tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, pos),
             _ -> tws_set_val(stk, ResolvedType { type_id: |fir|::TY_DATA_BASE + (did as u16), elem_type: 0, array_len: 0, copy_kind: d.copy_kind, ok: true })
         }

@@ -1154,42 +1154,36 @@ fn summarize<'module>(
                 }
                 if let Some(facts) = common_structural
                     && !facts.is_empty()
-                    && let Ok(canonical_facts) = facts
-                        .into_iter()
-                        .map(|fact| entry_inputs::canonical(fact, id))
-                        .collect::<Checked<Vec<_>>>()
+                    && let Ok(summary) = entry_inputs::canonical(joins::connective(facts, true), id)
+                    && !matches!(summary, Proposition::Truth | Proposition::Falsehood)
+                    && !lowered
+                        .contract
+                        .ensures
+                        .iter()
+                        .any(|clause| clause.proposition == summary)
                 {
-                    let summary = joins::connective(canonical_facts, true);
-                    if !matches!(summary, Proposition::Truth | Proposition::Falsehood)
-                        && !lowered
-                            .contract
-                            .ensures
-                            .iter()
-                            .any(|clause| clause.proposition == summary)
-                    {
-                        let mut exit_goals = Vec::with_capacity(exits.len());
-                        let mut all_bound = true;
-                        for (edge, _) in &exits {
-                            let Ok(mut returned) = machine.storage.at_return(
-                                machine.references,
-                                scratch,
-                                *edge,
-                                Construct::Edge(*edge),
-                            ) else {
+                    let mut exit_goals = Vec::with_capacity(exits.len());
+                    let mut all_bound = true;
+                    for (edge, _) in &exits {
+                        let Ok(mut returned) = machine.storage.at_return(
+                            machine.references,
+                            scratch,
+                            *edge,
+                            Construct::Edge(*edge),
+                        ) else {
+                            all_bound = false;
+                            break;
+                        };
+                        match crate::substitute_goal(&summary, &mut returned) {
+                            Ok(goal) => exit_goals.push((*edge, goal)),
+                            Err(_) => {
                                 all_bound = false;
                                 break;
-                            };
-                            match crate::substitute_goal(&summary, &mut returned) {
-                                Ok(goal) => exit_goals.push((*edge, goal)),
-                                Err(_) => {
-                                    all_bound = false;
-                                    break;
-                                }
                             }
                         }
-                        if all_bound {
-                            structural_candidate = Some((summary, exit_goals));
-                        }
+                    }
+                    if all_bound {
+                        structural_candidate = Some((summary, exit_goals));
                     }
                 }
             }

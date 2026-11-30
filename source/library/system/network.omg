@@ -1,0 +1,277 @@
+// Portable networking shapes, linear custody carriers, and `NetworkService`
+// boundary trait (`wiki/spec/build/platform_services.md#network-reach`).
+//
+// All portable inputs, handles, and outcomes are zero-initialization-valid
+// (ZII): zero handles mean absent, zero `AddressFamily` is `Unspecified`, and
+// the zero case of every outcome is `Error(NetworkErrorKind::Other)` so
+// untouched storage fails closed.
+
+use {omega}/language/core/network_authority.omg as authority;
+
+public data NetworkErrorKind [copy] {
+    case Other;
+    case Refused;
+    case Reset;
+    case TimedOut;
+    case Unreachable;
+    case AddrInUse;
+    case AddrNotAvailable;
+    case NameResolutionFailed;
+    case WouldBlock;
+    case Interrupted;
+    case PermissionDenied;
+    case InvalidInput;
+    case Unsupported;
+    case Closed;
+    case BufferTooSmall;
+}
+
+public data AddressFamily [copy] {
+    case Unspecified;
+    case Ipv4;
+    case Ipv6;
+}
+
+// Portable network endpoint address. For `Ipv4`, octets[0..4] hold the four
+// IPv4 octets in network byte order and octets[4..16] are zero. For `Ipv6`,
+// octets[0..16] hold the 16 IPv6 octets in network byte order and `scope_id`
+// carries the interface scope when non-zero.
+public data EndpointAddress [copy] {
+    family: AddressFamily;
+    octets: [u8; 16];
+    port: u16;
+    scope_id: u32;
+}
+
+// Linear custody carriers: zero `handle` means absent (no `-1` sentinel in
+// portable data). Omitting `[copy]` ensures handles cannot be silently
+// duplicated.
+public data SocketHandle {
+    handle: u64;
+}
+
+public data ConnectedFlow {
+    socket: SocketHandle;
+    peer: EndpointAddress;
+}
+
+public data ListenerSocket {
+    socket: SocketHandle;
+    local: EndpointAddress;
+}
+
+public data DatagramSocket {
+    socket: SocketHandle;
+    local: EndpointAddress;
+    connected: bool;
+    peer: EndpointAddress;
+}
+
+// ZII-valid outcomes: case 0 is always `Error(kind: NetworkErrorKind)`.
+public data FlowOutcome {
+    case Error(kind: NetworkErrorKind);
+    case Ok(flow: ConnectedFlow);
+}
+
+public data ListenerOutcome {
+    case Error(kind: NetworkErrorKind);
+    case Ok(listener: ListenerSocket);
+}
+
+public data DatagramSocketOutcome {
+    case Error(kind: NetworkErrorKind);
+    case Ok(socket: DatagramSocket);
+}
+
+public data TransferOutcome [copy] {
+    case Error(kind: NetworkErrorKind);
+    case Ok(count: u64);
+}
+
+public data DatagramReceiveOutcome [copy] {
+    case Error(kind: NetworkErrorKind);
+    case Ok(count: u64, peer: EndpointAddress);
+}
+
+public data NetworkUnitOutcome [copy] {
+    case Error(kind: NetworkErrorKind);
+    case Ok;
+}
+
+public data ResolveOutcome [copy] {
+    case Error(kind: NetworkErrorKind);
+    case Ok(address: EndpointAddress);
+}
+
+// Portable network service slot with exact `platform_services.md` reach
+// separation. Unconnected UDP `send_datagram_to` requires both
+// `NetworkInitiateContact` and `NetworkSend`; closing a handle reaches `none`.
+public boundary trait NetworkService {
+    machine resolve_name(host: @[u8], port: u16, family: AddressFamily) -> ResolveOutcome
+    blocks
+    reaches |authority|::NetworkResolveName
+    crashes none;
+
+    machine connect_flow(peer: EndpointAddress) -> FlowOutcome
+    blocks
+    reaches |authority|::NetworkInitiateContact
+    crashes none;
+
+    machine bind_listener(local: EndpointAddress, backlog: u32) -> ListenerOutcome
+    blocks
+    reaches |authority|::NetworkServe
+    crashes none;
+
+    machine accept_flow(listener: @ListenerSocket) -> FlowOutcome
+    blocks
+    reaches |authority|::NetworkServe
+    crashes none;
+
+    machine send_flow(flow: @ConnectedFlow, bytes: @[u8]) -> TransferOutcome
+    blocks
+    reaches |authority|::NetworkSend
+    crashes none;
+
+    machine receive_flow(flow: @ConnectedFlow, buffer: @mutable [u8], count: u64) -> TransferOutcome
+    blocks
+    reaches |authority|::NetworkReceive
+    crashes none;
+
+    machine bind_datagram(local: EndpointAddress) -> DatagramSocketOutcome
+    blocks
+    reaches |authority|::Network
+    crashes none;
+
+    machine connect_datagram(socket: DatagramSocket, peer: EndpointAddress) -> DatagramSocketOutcome
+    blocks
+    reaches |authority|::NetworkInitiateContact
+    crashes none;
+
+    machine send_datagram(socket: @DatagramSocket, bytes: @[u8]) -> TransferOutcome
+    blocks
+    reaches |authority|::NetworkSend
+    crashes none;
+
+    machine send_datagram_to(socket: @DatagramSocket, peer: EndpointAddress, bytes: @[u8]) -> TransferOutcome
+    blocks
+    reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
+    crashes none;
+
+    machine receive_datagram(socket: @DatagramSocket, buffer: @mutable [u8], count: u64) -> DatagramReceiveOutcome
+    blocks
+    reaches |authority|::NetworkReceive
+    crashes none;
+
+    machine close_flow(flow: ConnectedFlow) -> NetworkUnitOutcome
+    reaches none
+    blocks
+    crashes none;
+
+    machine close_listener(listener: ListenerSocket) -> NetworkUnitOutcome
+    reaches none
+    blocks
+    crashes none;
+
+    machine close_datagram(socket: DatagramSocket) -> NetworkUnitOutcome
+    reaches none
+    blocks
+    crashes none;
+}
+
+// --- Pure portable constructors and validators ---
+
+public machine ipv4_endpoint(a: u8, b: u8, c: u8, d: u8, port: u16) -> EndpointAddress {
+    let mutable addr: EndpointAddress;
+    addr.family = AddressFamily::Ipv4;
+    addr.octets[0] = a;
+    addr.octets[1] = b;
+    addr.octets[2] = c;
+    addr.octets[3] = d;
+    addr.port = port;
+    addr.scope_id = 0;
+    addr
+}
+
+public machine ipv6_loopback(port: u16) -> EndpointAddress {
+    let mutable addr: EndpointAddress;
+    addr.family = AddressFamily::Ipv6;
+    addr.octets[15] = 1;
+    addr.port = port;
+    addr.scope_id = 0;
+    addr
+}
+
+public machine endpoint_is_specified(addr: @EndpointAddress) -> bool {
+    transition addr.family {
+        AddressFamily::Unspecified -> false,
+        _ -> true
+    }
+}
+
+public machine endpoint_is_loopback(addr: @EndpointAddress) -> bool {
+    transition addr.family {
+        AddressFamily::Ipv4 -> (addr.octets[0] == 127),
+        AddressFamily::Ipv6 -> check_v6_loopback(addr, 0),
+        _ -> false
+    }
+    machine check_v6_loopback(addr: @EndpointAddress, i: u64) -> bool {
+        transition i < 15 {
+            true -> step_v6(addr, i),
+            _ -> (addr.octets[15] == 1)
+        }
+    }
+    machine step_v6(addr: @EndpointAddress, i: u64) -> bool
+    requires i < 15 {
+        transition addr.octets[i] == 0 {
+            true -> check_v6_loopback(addr, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine socket_handle_open(raw: u64) -> SocketHandle {
+    SocketHandle { handle: raw }
+}
+
+public machine socket_is_open(sock: @SocketHandle) -> bool {
+    sock.handle != 0
+}
+
+public machine flow_is_open(flow: @ConnectedFlow) -> bool {
+    flow.socket.handle != 0
+}
+
+public machine listener_is_open(listener: @ListenerSocket) -> bool {
+    listener.socket.handle != 0
+}
+
+public machine datagram_is_open(sock: @DatagramSocket) -> bool {
+    sock.socket.handle != 0
+}
+
+// Validate a portable DNS hostname: non-empty, <= 253 bytes, ASCII printable
+// label characters only (no NUL, whitespace, or control bytes).
+public machine is_valid_hostname(host: @[u8]) -> bool {
+    transition host.length > 0 && host.length <= 253 {
+        true -> walk(host, 0),
+        _ -> false
+    }
+    machine walk(host: @[u8], i: u64) -> bool {
+        transition i < host.length {
+            true -> step(host, i),
+            _ -> true
+        }
+    }
+    machine step(host: @[u8], i: u64) -> bool
+    requires i < host.length {
+        let c: u8 = host[i];
+        let is_digit: bool = c >= 48 && c <= 57;
+        let is_upper: bool = c >= 65 && c <= 90;
+        let is_lower: bool = c >= 97 && c <= 122;
+        let is_punct: bool = c == 45 || c == 46 || c == 58; // '-', '.', ':'
+        transition is_digit || is_upper || is_lower || is_punct {
+            true -> walk(host, i + 1),
+            _ -> false
+        }
+    }
+}

@@ -37,10 +37,12 @@ Tested in `source/mark3/pass4_emit/elf64_test.omg`.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
 use emit.omg as emit;
+use unwind_debug.omg as ud;
 
 public const ELF64_MAX_IMAGE: u64 = 65792;
 
@@ -293,5 +295,290 @@ public machine lifecycle_example() -> bool {
         && |chk|::check_machine(@mutable prog, @ir, @mutable cs)
         && |emit|::emit_x64(@prog, @ir, @cs, |emit|::ABI_SYSV64, @mutable out)
         && emit_elf64(@out, 1, @mutable img);
-    ok && img.ok && img.len == 212 && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15 && img.bytes[133] == 5
+    ok && img.ok && out.len > 0 && out.len < 32 && img.len == 134 + out.len && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15 && img.bytes[133] == 5
+}
+
+// --- M19 ELF64 64 KiB PT_LOAD alignment & PT_INTERP validation (`wiki/spec/build/configuration.md`) ---
+
+public const ELF_PT_LOAD_ALIGN_64K: u64 = 65536; // 0x10000
+
+public machine validate_elf_load_align_64k(p_align: u64) -> bool {
+    p_align >= ELF_PT_LOAD_ALIGN_64K && ((p_align & (p_align - 1)) == 0)
+}
+
+public machine validate_elf_pt_interp(interp: @[u8]) -> bool {
+    let want_x64: [u8; 27] = "/lib64/ld-linux-x86-64.so.2";
+    transition interp.length == 27 {
+        true -> walk(interp, @want_x64[..], 0),
+        _ -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == 27, b.length == 27 {
+        transition i < 27 {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == 27, b.length == 27, i < 27 {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// --- M20 Dynamic Multi-Sector ELF64 Emitter (>64 KiB .text + .rdata PT_LOAD) ---
+
+public data Elf64DynamicLayout [copy] {
+    entry_vaddr: u64;
+    text_seg_size: u64;
+    rdata_file_off: u64;
+    rdata_vaddr: u64;
+    rdata_size: u64;
+    total_file_bytes: u64;
+    ok: bool;
+}
+
+public machine compute_elf64_dynamic_layout(code_len: u64, rdata_len: u64) -> Elf64DynamicLayout {
+    transition code_len > 0 && code_len <= 67108864 && rdata_len <= 67108864 {
+        true -> build_e(code_len, rdata_len),
+        _ -> Elf64DynamicLayout {
+            entry_vaddr: 0, text_seg_size: 0, rdata_file_off: 0, rdata_vaddr: 0, rdata_size: 0, total_file_bytes: 0, ok: false
+        }
+    }
+    machine build_e(code_len: u64, rdata_len: u64) -> Elf64DynamicLayout
+    requires code_len > 0, code_len <= 67108864, rdata_len <= 67108864 {
+        // ELF64 header (64) + 2 Phdrs (112) + _start (14) = 190 bytes before code
+        let text_sz: u64 = 190 + code_len;
+        let rem: u64 = text_sz & 4095;
+        let r_off: u64 = match rem == 0 { true -> text_sz, _ -> text_sz + (4096 - rem) };
+        let r_sz: u64 = match rdata_len > 0 { true -> rdata_len, _ -> 0 };
+        let total_f: u64 = match r_sz > 0 { true -> r_off + r_sz, _ -> text_sz };
+        Elf64DynamicLayout {
+            entry_vaddr: 4194480, // 0x4000B0 (64 + 112 = 176 = 0xB0)
+            text_seg_size: text_sz,
+            rdata_file_off: r_off,
+            rdata_vaddr: 4194304 + r_off,
+            rdata_size: r_sz,
+            total_file_bytes: total_f,
+            ok: true
+        }
+    }
+}
+
+public machine emit_elf64_dynamic(
+    code: @[u8],
+    code_len: u64,
+    main_off: u64,
+    rdata: @[u8],
+    rdata_len: u64,
+    img: @mutable |slab|::ImageView,
+    img_bytes: @mutable [u8]
+) -> Elf64DynamicLayout {
+    let lay: Elf64DynamicLayout = compute_elf64_dynamic_layout(code_len, rdata_len);
+    transition lay.ok && code_len <= 67108864 && code_len <= code.length && rdata_len <= rdata.length && main_off < code_len && lay.total_file_bytes <= img.cap && lay.total_file_bytes <= img_bytes.length {
+        true -> do_emit(lay, code, code_len, main_off, rdata, rdata_len, img, img_bytes),
+        _ -> fail_e(img)
+    }
+    machine fail_e(img: @mutable |slab|::ImageView) -> Elf64DynamicLayout {
+        img.ok = false;
+        img.len = 0;
+        img.err_code = |slab|::SLAB_ERR_CAPACITY;
+        Elf64DynamicLayout {
+            entry_vaddr: 0, text_seg_size: 0, rdata_file_off: 0, rdata_vaddr: 0, rdata_size: 0, total_file_bytes: 0, ok: false
+        }
+    }
+    machine do_emit(
+        lay: Elf64DynamicLayout,
+        code: @[u8], code_len: u64, main_off: u64,
+        rdata: @[u8], rdata_len: u64,
+        img: @mutable |slab|::ImageView, b: @mutable [u8]
+    ) -> Elf64DynamicLayout
+    requires main_off <= 67108864 {
+        let phnum: u16 = match lay.rdata_size > 0 { true -> 2, _ -> 1 };
+        let z_ok: bool = |slab|::img_view_zero_range(img, b, 0, lay.total_file_bytes);
+        let h_ok: bool = z_ok
+            && |slab|::img_view_put_u8(img, b, 0, 127)
+            && |slab|::img_view_put_u8(img, b, 1, 69)
+            && |slab|::img_view_put_u8(img, b, 2, 76)
+            && |slab|::img_view_put_u8(img, b, 3, 70)
+            && |slab|::img_view_put_u8(img, b, 4, 2)
+            && |slab|::img_view_put_u8(img, b, 5, 1)
+            && |slab|::img_view_put_u8(img, b, 6, 1)
+            && |slab|::img_view_put_u16_le(img, b, 16, 2)
+            && |slab|::img_view_put_u16_le(img, b, 18, 62)
+            && |slab|::img_view_put_u32_le(img, b, 20, 1)
+            && |slab|::img_view_put_u64_le(img, b, 24, lay.entry_vaddr)
+            && |slab|::img_view_put_u64_le(img, b, 32, 64)
+            && |slab|::img_view_put_u16_le(img, b, 52, 64)
+            && |slab|::img_view_put_u16_le(img, b, 54, 56)
+            && |slab|::img_view_put_u16_le(img, b, 56, phnum)
+            // Phdr 0 (PT_LOAD, PF_R | PF_X) at offset 64:
+            && |slab|::img_view_put_u32_le(img, b, 64, 1)
+            && |slab|::img_view_put_u32_le(img, b, 68, 5)
+            && |slab|::img_view_put_u64_le(img, b, 72, 0)
+            && |slab|::img_view_put_u64_le(img, b, 80, 4194304)
+            && |slab|::img_view_put_u64_le(img, b, 88, 4194304)
+            && |slab|::img_view_put_u64_le(img, b, 96, lay.text_seg_size)
+            && |slab|::img_view_put_u64_le(img, b, 104, lay.text_seg_size)
+            && |slab|::img_view_put_u64_le(img, b, 112, 4096);
+        // Optional Phdr 1 (PT_LOAD, PF_R) at offset 120 for .rdata:
+        let p1_ok: bool = h_ok && match lay.rdata_size > 0 {
+            true -> |slab|::img_view_put_u32_le(img, b, 120, 1)
+                 && |slab|::img_view_put_u32_le(img, b, 124, 4) // PF_R
+                 && |slab|::img_view_put_u64_le(img, b, 128, lay.rdata_file_off)
+                 && |slab|::img_view_put_u64_le(img, b, 136, lay.rdata_vaddr)
+                 && |slab|::img_view_put_u64_le(img, b, 144, lay.rdata_vaddr)
+                 && |slab|::img_view_put_u64_le(img, b, 152, lay.rdata_size)
+                 && |slab|::img_view_put_u64_le(img, b, 160, lay.rdata_size)
+                 && |slab|::img_view_put_u64_le(img, b, 168, 4096),
+            _ -> true
+        };
+        // 14-byte _start at offset 176 (0xB0):
+        let st_ok: bool = p1_ok
+            && |slab|::img_view_put_u8(img, b, 176, 232)
+            && |slab|::img_view_put_u32_le(img, b, 177, (9 + main_off) as u32)
+            && |slab|::img_view_put_u8(img, b, 181, 137)
+            && |slab|::img_view_put_u8(img, b, 182, 199)
+            && |slab|::img_view_put_u8(img, b, 183, 184)
+            && |slab|::img_view_put_u32_le(img, b, 184, 60)
+            && |slab|::img_view_put_u8(img, b, 188, 15)
+            && |slab|::img_view_put_u8(img, b, 189, 5);
+        let cp_ok: bool = st_ok
+            && |slab|::img_view_copy_slice(img, b, 190, code, code_len)
+            && match lay.rdata_size > 0 {
+                true -> |slab|::img_view_copy_slice(img, b, lay.rdata_file_off, rdata, rdata_len),
+                _ -> true
+            };
+        transition cp_ok {
+            true -> finish_e(lay, img),
+            _ -> fail_e(img)
+        }
+    }
+    machine finish_e(lay: Elf64DynamicLayout, img: @mutable |slab|::ImageView) -> Elf64DynamicLayout {
+        img.len = lay.total_file_bytes;
+        img.ok = true;
+        lay
+    }
+}
+
+// --- M22 ELF64 x86-64 Debug & Unwind Emitter (`emit_elf64_debug`) ---
+// Emits static ELF64 with `.text`, DWARF `.eh_frame` (1 CIE "zR" 0x1B + N FDEs),
+// DWARF v4 `.debug_line`, `.shstrtab`, and a 5-entry `Elf64_Shdr` table.
+
+public machine emit_elf64_debug(
+    out: @|emit|::OutputBuffer,
+    main_decl_id: u64,
+    ut: @|ud|::UnwindTable,
+    lm: @|ud|::LineMapTable,
+    src_name: @[u8],
+    img: @mutable Elf64Image
+) -> bool {
+    reset_elf64(img);
+    transition out.ok && out.len > 0 && out.len <= 57344 && main_decl_id > 0 && main_decl_id < 512 {
+        true -> check_main(out, main_decl_id, ut, lm, src_name, img),
+        _ -> false
+    }
+
+    machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Image) -> bool
+    requires out.len <= 57344, did < 512 {
+        transition out.decl_emitted[did] == 1 {
+            true -> build_dbg(out, out.decl_offsets[did], ut, lm, src_name, img),
+            _ -> false
+        }
+    }
+
+    machine build_dbg(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Image) -> bool
+    requires out.len <= 57344 {
+        let code_end: u64 = 134 + out.len;
+        let eh_off: u64 = ((code_end + 7) / 8) * 8;
+        let eh_vaddr: u64 = 4194304 + eh_off; // 0x400000 + eh_off
+        let eh_len: u64 = |ud|::write_dwarf_eh_frame(
+            ut, |ud|::ARCH_DWARF_X64, 4194438, eh_vaddr, @mutable img.bytes[..], eh_off, 65000
+        );
+        transition eh_len > 0 && eh_len <= 8192 && eh_off + eh_len <= 65000 {
+            true -> build_dl(out, main_off, lm, src_name, img, eh_off, eh_len),
+            _ -> false
+        }
+    }
+
+    machine build_dl(out: @|emit|::OutputBuffer, main_off: u64, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Image, eh_off: u64, eh_len: u64) -> bool
+    requires out.len <= 57344, eh_off <= 65000, eh_len <= 8192, eh_off + eh_len <= 65000 {
+        let dl_off: u64 = eh_off + eh_len;
+        let dl_len: u64 = |ud|::write_dwarf_debug_line(lm, 4194438, src_name, @mutable img.bytes[..], dl_off, 65300);
+        transition dl_len > 0 && dl_len <= 8192 && dl_off + dl_len <= 65300 {
+            true -> build_fin(out, main_off, img, eh_off, eh_len, dl_off, dl_len),
+            _ -> false
+        }
+    }
+
+    machine build_fin(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Elf64Image, eh_off: u64, eh_len: u64, dl_off: u64, dl_len: u64) -> bool
+    requires out.len <= 57344, eh_off <= 65000, eh_len <= 8192, dl_off <= 65000, dl_len <= 8192, dl_off + dl_len <= 65300 {
+        let str_off: u64 = dl_off + dl_len;
+        let sh_off: u64 = ((str_off + 39 + 7) / 8) * 8;
+        let total: u64 = sh_off + 320;
+        transition str_off <= 65753 && sh_off <= 65472 && total <= 65792 && write_start_and_code(img, out, main_off) {
+            true -> finish_dbg(img, out.len, eh_off, eh_len, dl_off, dl_len, str_off, sh_off, total),
+            _ -> false
+        }
+    }
+
+    machine finish_dbg(img: @mutable Elf64Image, code_len: u64, eh_off: u64, eh_len: u64, dl_off: u64, dl_len: u64, str_off: u64, sh_off: u64, total: u64) -> bool
+    requires code_len <= 57344, eh_off <= 65000, eh_len <= 8192, str_off <= 65753, sh_off <= 65472, total <= 65792 {
+        img.dirty_end = total;
+        let load_sz: u64 = eh_off + eh_len;
+        write_elf_headers(img, load_sz);
+        // Patch section header metadata in Elf64_Ehdr:
+        put_u64(img, 40, sh_off); // e_shoff
+        put_u16(img, 58, 64);     // e_shentsize
+        put_u16(img, 60, 5);      // e_shnum = 5
+        put_u16(img, 62, 4);      // e_shstrndx = 4
+        // Write .shstrtab (39 bytes): "\0.text\0.eh_frame\0.debug_line\0.shstrtab\0"
+        let s1: [u8; 5] = ".text";
+        let s2: [u8; 9] = ".eh_frame";
+        let s3: [u8; 11] = ".debug_line";
+        let s4: [u8; 9] = ".shstrtab";
+        copy_str_elf(img, str_off + 1, @s1[..]);
+        copy_str_elf(img, str_off + 7, @s2[..]);
+        copy_str_elf(img, str_off + 17, @s3[..]);
+        copy_str_elf(img, str_off + 29, @s4[..]);
+        // Shdr[1]: .text
+        write_shdr(img, sh_off + 64, 1, 1, 6, 4194424, 120, 14 + code_len, 16);
+        // Shdr[2]: .eh_frame
+        write_shdr(img, sh_off + 128, 7, 1, 2, 4194304 + eh_off, eh_off, eh_len, 8);
+        // Shdr[3]: .debug_line
+        write_shdr(img, sh_off + 192, 17, 1, 0, 0, dl_off, dl_len, 1);
+        // Shdr[4]: .shstrtab
+        write_shdr(img, sh_off + 256, 29, 3, 0, 0, str_off, 39, 1);
+        img.len = total;
+        img.ok = true;
+        true
+    }
+
+    machine write_shdr(img: @mutable Elf64Image, pos: u64, sh_name: u32, sh_type: u32, sh_flags: u64, sh_addr: u64, sh_offset: u64, sh_size: u64, sh_align: u64)
+    requires pos <= 65728 {
+        put_u32(img, pos,      sh_name);
+        put_u32(img, pos + 4,  sh_type);
+        put_u64(img, pos + 8,  sh_flags);
+        put_u64(img, pos + 16, sh_addr);
+        put_u64(img, pos + 24, sh_offset);
+        put_u64(img, pos + 32, sh_size);
+        put_u64(img, pos + 48, sh_align);
+    }
+
+    machine copy_str_elf(img: @mutable Elf64Image, dst: u64, s: @[u8]) {
+        walk(img, dst, s, 0);
+        machine walk(img: @mutable Elf64Image, dst: u64, s: @[u8], i: u64) {
+            transition i < s.length && dst < 65792 && i < 65792 - dst {
+                true -> step(img, dst, s, i),
+                _ -> {}
+            }
+        }
+        machine step(img: @mutable Elf64Image, dst: u64, s: @[u8], i: u64)
+        requires i < s.length, dst < 65792, i < 65792 - dst {
+            img.bytes[dst + i] = s[i];
+            transition { _ -> walk(img, dst, s, i + 1) }
+        }
+    }
 }

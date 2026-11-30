@@ -74,12 +74,21 @@ public const TY_SQUASH: u16 = 23;       // |proof|::Squash<T> (0 bytes, TYF_ERAS
 public const TY_ADDRESS: u16 = 24;      // Target address carrier `address` (8 bytes, align 8, COPY_COPY).
 public const TY_F32: u16 = 25;          // IEEE-754 binary32 float (4 bytes, align 4, COPY_COPY).
 public const TY_F64: u16 = 26;          // IEEE-754 binary64 float (8 bytes, align 8, COPY_COPY).
+public const TY_FIELD_INFO: u16 = 27;   // |reflect|::FieldInfo descriptor (8 bytes, COPY_COPY, M16).
+public const TY_CALLABLE_INFO: u16 = 28;// |reflect|::CallableInfo descriptor (8 bytes, COPY_COPY, M16).
+public const TY_PARAM_INFO: u16 = 29;   // |reflect|::ParameterInfo descriptor (8 bytes, COPY_COPY, M16).
+public const TY_TYPE_KEY: u16 = 30;     // |reflect|::TypeKey static canonical key (8 bytes, COPY_COPY, M16).
+public const TY_CODE_LAYOUT: u16 = 31;  // Native code_layout::<M>() late metadata (8 bytes, COPY_COPY, M16).
 public const TY_DATA_BASE: u16 = 100;   // User `data` decl_id (1..511) has TypeId = 100 + decl_id.
 public const TY_UINT_BASE: u16 = 1000;  // Width-indexed unsigned `u<N>` / `uN` (N not in {8,16,32,64}): 1000 + N.
 public const TY_SINT_BASE: u16 = 1100;  // Width-indexed signed `i<N>` / `iN` (N not in {8,16,32,64}): 1100 + N.
 public const TY_QUAL_BASE: u16 = 2000;  // Domain-qualified type `T in D1 & D2`: 2000 + qual_slot (1..=127).
 public const TY_LAYOUT_BASE: u16 = 3000; // LayoutStorage<T, Policy>: 3000 + prog.types[] TypeId (1..=255).
 public const TY_SIMD_BASE: u16 = 4000;   // Fixed-width Simd<T, N>: 4000 + prog.types[] TypeId (1..=255, M15).
+public const TY_CALLABLE_BASE: u16 = 5000; // Structural callable alias: 5000 + decl_id (1..=511, M16).
+public const TY_WITNESS_BASE: u16 = 6000;  // Opened existential `some` witness: 6000 + open_id (1..=255, M16).
+public const TY_PTR_BASE: u16 = 7000;      // Inert typed foreign pointer `Ptr<T>`: 7000 + elem_ty (M18).
+public const TY_OPAQUE_BASE: u16 = 8000;   // Foreign `Opaque` representation slot: 8000 + slot (1..=63, M18).
 
 public const ARITH_EXACT: u64 = 0; // Default Exact (static proof, zero runtime trap)
 public const ARITH_WRAP: u64 = 1;  // Wrapping (mod 2^W / count mod W)
@@ -192,6 +201,47 @@ public machine is_qual_type(ty: u16) -> bool {
 
 public machine is_layout_storage_type(ty: u16) -> bool {
     ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + 256
+}
+
+public machine is_callable_type(ty: u16) -> bool {
+    ty > TY_CALLABLE_BASE && ty < TY_CALLABLE_BASE + 512
+}
+
+public machine callable_decl_id(ty: u16) -> u64 {
+    transition ty > TY_CALLABLE_BASE && ty < TY_CALLABLE_BASE + 512 {
+        true -> (ty - TY_CALLABLE_BASE) as u64,
+        _ -> 0
+    }
+}
+
+public machine is_witness_type(ty: u16) -> bool {
+    ty > TY_WITNESS_BASE && ty < TY_WITNESS_BASE + 256
+}
+
+public machine witness_open_id(ty: u16) -> u64 {
+    transition ty > TY_WITNESS_BASE && ty < TY_WITNESS_BASE + 256 {
+        true -> (ty - TY_WITNESS_BASE) as u64,
+        _ -> 0
+    }
+}
+
+public machine is_reflect_desc_type(ty: u16) -> bool {
+    ty >= TY_FIELD_INFO && ty <= TY_CODE_LAYOUT
+}
+
+public machine is_ptr_type(ty: u16) -> bool {
+    ty > TY_PTR_BASE && ty < TY_OPAQUE_BASE
+}
+
+public machine is_opaque_type(ty: u16) -> bool {
+    ty > TY_OPAQUE_BASE && ty < TY_OPAQUE_BASE + 64
+}
+
+public machine opaque_slot_id(ty: u16) -> u64 {
+    transition ty > TY_OPAQUE_BASE && ty < TY_OPAQUE_BASE + 64 {
+        true -> (ty - TY_OPAQUE_BASE) as u64,
+        _ -> 0
+    }
 }
 
 public machine layout_storage_tid(ty: u16) -> u64 {
@@ -520,12 +570,18 @@ public machine scalar_byte_size(ty: u16) -> u64 {
         24 -> 8,
         25 -> 4,
         26 -> 8,
+        27 -> 8,
+        28 -> 8,
+        29 -> 8,
+        30 -> 8,
+        31 -> 8,
         _  -> byte_size_other(ty)
     }
     machine byte_size_other(ty: u16) -> u64 {
         let w: u64 = int_bit_width(ty);
-        transition w > 0 {
-            true -> |arena|::width_to_bytes(w),
+        transition {
+            is_callable_type(ty) || is_ptr_type(ty) -> 8,
+            w > 0 -> |arena|::width_to_bytes(w),
             _ -> 1
         }
     }
@@ -661,6 +717,172 @@ public const OP_SIMD_BINOP: u8 = 101;      // dst = ValId, arg0 = lhs, arg1 = rh
 public const OP_SIMD_UNOP: u8 = 102;       // dst = ValId, arg0 = src, imm = (SIMD_UN_* << 8) | param
 public const OP_SIMD_SHUFFLE: u8 = 103;    // dst = ValId, arg0 = lhs, arg1 = rhs, imm = packed 8x u8 lane indices in u64
 public const OP_SIMD_LANE: u8 = 104;       // dst = ValId, arg0 = vec, arg1 = scalar ValId (for insert) or 0, imm = (is_insert<<8)|lane_idx
+// M16 Machine values, some packages, dispatch, eval, reflection, dependent values & addresses (110..=120):
+public const OP_SELECT_MACHINE: u8 = 110;  // dst = ValId(TY_CALLABLE_BASE + alias_decl), arg0 = target machine DeclId, imm = alias_decl
+public const OP_CALL_INDIRECT: u8 = 111;   // dst = ValId (or 0), arg0 = callee ValId, arg1 = first_call_arg, imm = (alias_decl << 8) | arg_count
+public const OP_PACK_SOME: u8 = 112;       // dst = pkg PlaceId/ValId, arg0 = pkg_decl, arg1 = witness_ty, imm = first_call_arg
+public const OP_OPEN_SOME: u8 = 113;       // dst = ValId(TY_WITNESS_BASE + open_id), arg0 = subject PlaceId, arg1 = idx_val (0 if none), imm = pkg_decl
+public const OP_REFLECT_QUERY: u8 = 114;   // dst = ValId(TY_FIELD_INFO..TY_TYPE_KEY), arg0 = target_decl_or_ty, arg1 = member_or_param_idx, imm = REFLECT_Q_*
+public const OP_STORAGE_ADDR: u8 = 115;    // dst = ValId(TY_ADDRESS), arg0 = PlaceId, imm = subplace_off
+public const OP_MACHINE_ADDR: u8 = 116;    // dst = ValId(TY_ADDRESS), arg0 = target machine DeclId, imm = 0
+public const OP_CODE_LAYOUT: u8 = 117;     // dst = ValId(TY_CODE_LAYOUT), arg0 = target machine DeclId, imm = 0
+public const OP_ADDR_BOUND_CHK: u8 = 118;  // INST_ERASED: arg0 = base ValId, arg1 = len ValId, imm = address::Bound
+public const OP_WITNESS_LOAN: u8 = 119;    // INST_ERASED: arg0 = dep_borrow PlaceId, arg1 = witness PlaceId, imm = 0
+public const OP_FIXED_ARR_LEN: u8 = 120;   // dst = ValId(TY_U64), arg0 = arr PlaceId, imm = fixed_len
+// M17 Async suspension runtime & advanced resources (121..=138):
+public const OP_PARK: u8 = 121;            // dst = reply ValId, arg0 = crossing_id, arg1 = req ValId, imm = (plan<<8)|flags
+public const OP_TASK_START: u8 = 122;      // dst = Task Place/Val, arg0 = worker_decl, arg1 = auth Place/Val, imm = (is_try<<8)|plan
+public const OP_TASK_CONTROL: u8 = 123;    // dst = ValId, arg0 = task PlaceId, arg1 = 0, imm = 1(cancel)|2(finish)
+public const OP_ACT_OP: u8 = 124;          // dst = ValId, arg0 = act/entry, arg1 = arg/reply, imm = (tag<<8)|plan (tag 1 rejected!)
+public const OP_ACT_CLAIM: u8 = 125;       // dst = claim PlaceId, arg0 = committed ValId, arg1 = bound ValId|0, imm = static_bound
+public const OP_ACT_RELEASE: u8 = 126;     // arg0 = claim PlaceId, imm = static_bound
+public const OP_RUN_INIT: u8 = 127;        // dst = run PlaceId, arg0 = elem ValId, arg1 = backing PlaceId, imm = elem_stride
+public const OP_RUN_EXTRACT: u8 = 128;     // dst = elem ValId, arg0 = run PlaceId, arg1 = 0, imm = elem_stride
+public const OP_RUN_SPLIT: u8 = 129;       // dst = left PlaceId, arg0 = run PlaceId, arg1 = cut ValId, imm = (right_place<<8)|stride
+public const OP_RUN_MERGE: u8 = 130;       // dst = run PlaceId, arg0 = left PlaceId, arg1 = right PlaceId, imm = (adj_ok<<8)|stride
+public const OP_RUN_RELOCATE: u8 = 131;    // dst = run PlaceId, arg0 = src_run PlaceId, arg1 = dst_backing PlaceId, imm = stride
+public const OP_DMA_LOAN: u8 = 132;        // dst = loan ValId, arg0 = buf PlaceId, arg1 = receipt/loan, imm = (is_comp<<8)|(conf_ok<<4)|dir
+public const OP_DMA_BARRIER: u8 = 133;     // dst = event ValId, arg0 = target PlaceId, arg1 = prev_event, imm = DMA_ROLE_*
+public const OP_CONTENT_CHECK: u8 = 134;   // INST_ERASED: arg0 = schema_id, arg1 = first_call_arg, imm = (flags<<8)|alg_kind
+public const OP_CARRIER_GROW: u8 = 135;    // dst = ValId, arg0 = carrier PlaceId, arg1 = delta/hi ValId, imm = (GROW_*<<16)|cap
+public const OP_READ_LINE: u8 = 136;       // dst = res ValId, arg0 = dest PlaceId, arg1 = count ValId, imm = LINE_RES_*
+public const OP_ENTRY_STACK: u8 = 137;     // INST_ERASED: arg0 = realization_id, arg1 = wcsu_limit, imm = 0
+public const OP_CRITICAL_SECTION: u8 = 138;// arg0 = scope_id, imm = (is_exit<<8)|(suspends_false<<1)|affinity_req
+// M18 Inline assembly, bare-metal, UEFI & FFI / foreign ecosystem (140..=157):
+public const OP_ASM_BEGIN: u8 = 140;       // arg0 = decl_clobbers, arg1 = reg_init_mask, imm = flags
+public const OP_ASM_INST: u8 = 141;        // arg0 = ASM_OP_*, arg1 = actual_clobbers, imm = flags
+public const OP_ASM_TRANSITION: u8 = 142;  // arg0 = target_blk, arg1 = cur_blk, imm = (mxcsr_ok<<2)|(fallthrough_bad<<1)|adj_0b
+public const OP_ASM_END: u8 = 143;         // arg0 = exit_reg_mask, imm = returns_to_omega
+public const OP_HW_WRITE: u8 = 144;        // arg0 = table_id, arg1 = (is_checked_writer<<1)|direct_pub_bad
+public const OP_HW_VALIDATE: u8 = 145;     // arg0 = table_id, arg1 = reaches_mask, imm = crashes_mask
+public const OP_HW_INSTALL: u8 = 146;      // arg0 = table_id, arg1 = (provider_lidt<<2)|(pub_auth<<1)|consumer_val
+public const OP_IRQ_MASK: u8 = 147;        // dst = guard_id, arg0 = is_restore, arg1 = (forged_intr_bad<<1)|ctrl_auth
+public const OP_IRQ_ACK: u8 = 148;         // dst = ack_id, arg0 = is_complete, arg1 = handler_reaches, imm = is_fatal_never
+public const OP_UEFI_IMAGE: u8 = 149;      // arg0 = image_end, arg1 = init_storage_start, imm = (subsys<<32)|(idata<<16)|stack_kib
+public const OP_FOREIGN_CALL: u8 = 150;    // dst = ValId, arg0 = fbind_id, arg1 = flags
+public const OP_OPAQUE_USE: u8 = 151;      // arg0 = opaque_slot, arg1 = is_by_value (0=ref, 1=by_value)
+public const OP_CALLBACK_THUNK: u8 = 152;  // arg0 = cb_slot, arg1 = invoke_target_bit
+public const OP_EXT_ROOT_INSTALL: u8 = 153;// arg0 = root_slot, arg1 = (0=install, 1=interruption_fence)
+public const OP_AP_TRANSITION: u8 = 154;   // arg0 = root_slot, arg1 = from_state, imm = to_state
+public const OP_STATE_PLAN_CHK: u8 = 155;  // arg0 = actual_fp, arg1 = permitted_fp, imm = (clob<<32)|(unsaved<<16)|exit_ok
+public const OP_ASM_HALT: u8 = 156;        // imm = halt_code (modeled `hlt` -> PSI_OUTCOME_HALTED = 5)
+public const OP_PTR_MARSHAL: u8 = 157;     // dst = ValId, arg0 = ptr_place, arg1 = (0=ok,1=deref_bad,2=idx_bad,3=w_init,4=w_read_bad)
+// M19 Package manager, build ecosystem & advanced proofs opcodes (160..=169):
+public const OP_QUOTIENT_PROJECT: u8 = 160;  // arg0 = quotient_slot, arg1 = rep_val, imm = 0
+public const OP_QUOTIENT_LIFT: u8 = 161;     // arg0 = quotient_slot, arg1 = cong_proved(0/1), imm = (opaque_breach<<2)|(decides_eq<<1)|is_define
+public const OP_PROOF_RULE_CHECK: u8 = 162;  // arg0 = rule_tag, arg1 = provisional_admitted(0/1), imm = marker_version
+public const OP_CONTRA_ELIM: u8 = 163;       // arg0 = falsehood_proved(0/1), arg1 = local_scope_id, imm = escapes_scope(0/1)
+public const OP_KERNEL_SIG_CHECK: u8 = 164;  // arg0 = decl_idx, arg1 = ref_decl_idx, imm = (assumption_bit<<8)|strict_pos_ok(0/1)
+public const OP_KERNEL_CONVERT: u8 = 165;    // arg0 = steps_needed, arg1 = budget_override(0=default), imm = strict_sort(0/1)
+public const OP_STRUCT_PRED_EQ: u8 = 166;    // arg0 = struct_pred_slot, arg1 = flags, imm = shape_kind
+public const OP_BEHAVIOR_EXCL_CHK: u8 = 167; // arg0 = preopt_slot, arg1 = excl_crash_mask, imm = (excl_phys_mask<<16)|excl_svc_mask
+public const OP_BOUNDARY_SHAPE_CHK: u8 = 168;// arg0 = BSHAPE_*, arg1 = non_erased_fields, imm = (has_custom_abi<<1)|is_darwin_int_agg
+public const OP_PHYS_AUTH_CHK: u8 = 169;     // arg0 = exercised_mask, arg1 = permitted_mask, imm = is_classified(0/1)
+
+// M19 BoundarySignature shape kinds (`wiki/spec/build/boundary_shapes.md`):
+public const BSHAPE_SCALAR: u64          = 1;
+public const BSHAPE_FIXED_RECORD: u64    = 2;
+public const BSHAPE_FIXED_ARRAY: u64     = 3;
+public const BSHAPE_DARWIN_INT_AGG: u64  = 4;
+public const BSHAPE_BARE_SLICE: u64      = 5; // Rejected at default foreign leaf
+public const BSHAPE_ALL_ERASED: u64      = 6; // Rejected: no by-value ABI carrier
+public const BSHAPE_CASE_BEARING: u64    = 7; // Rejected without public ABI shape
+public const BSHAPE_CALLBACK_FPTR: u64   = 8;
+
+// M19 ProofRuleFoundation classification (`wiki/spec/proofs/classicality.md`):
+public const PROOF_FOUND_CONSTRUCTIVE: u8 = 1;
+public const PROOF_FOUND_DECIDABLE: u8    = 2;
+public const PROOF_FOUND_TRUSTED: u8      = 3;
+public const PROOF_FOUND_CLASSICAL: u8    = 4; // Reserved: zero admitted rules map here!
+public const PROOF_SYSTEM_MARKER_V9: u64  = 9;
+
+// M18 Closed checked-assembly instruction catalog (1..=20 valid; 0 or >20 rejected):
+public const ASM_OP_NOP: u64       = 1;
+public const ASM_OP_MOV_REG: u64   = 2;
+public const ASM_OP_ADD_REG: u64   = 3;
+public const ASM_OP_XOR_REG: u64   = 4;
+public const ASM_OP_LOAD_MEM: u64  = 5;
+public const ASM_OP_STORE_MEM: u64 = 6;
+public const ASM_OP_MFENCE: u64    = 7;
+public const ASM_OP_LFENCE: u64    = 8;
+public const ASM_OP_SFENCE: u64    = 9;
+public const ASM_OP_HLT: u64       = 10;
+public const ASM_OP_CLI: u64       = 11;
+public const ASM_OP_STI: u64       = 12;
+public const ASM_OP_IN_PORT: u64   = 13;
+public const ASM_OP_OUT_PORT: u64  = 14;
+public const ASM_OP_LIDT: u64      = 15;
+public const ASM_OP_LGDT: u64      = 16;
+public const ASM_OP_STMXCSR: u64   = 17;
+public const ASM_OP_LDMXCSR: u64   = 18;
+public const ASM_OP_WFI: u64       = 19;
+public const ASM_OP_DMB_SY: u64    = 20;
+// Rejected sentinel asm opcodes (> 20 -> CHK_ASM_UNKNOWN_OP):
+public const ASM_OP_RAW_BYTES: u64   = 90;
+public const ASM_OP_COLON_LABEL: u64 = 91;
+public const ASM_OP_IRETQ: u64       = 92; // Deriver-only
+public const ASM_OP_SYSRET: u64      = 93; // Deriver-only
+public const ASM_OP_INLINE_RET: u64  = 94; // Forbidden in inline asm
+
+// M18 Interrupt allowed reaches ceiling: MachineControl (1) | PortIo (2) = 3:
+public const IRQ_REACH_MACHINE_CONTROL: u64 = 1;
+public const IRQ_REACH_PORT_IO: u64         = 2;
+public const IRQ_ALLOWED_REACH_MASK: u64    = 3;
+
+// M17 imm & role constants:
+public const ACT_OP_PARK: u64       = 0;
+public const ACT_OP_UNASSIGNED: u64 = 1; // Always rejected (encoding.md)
+public const ACT_OP_PREPARE: u64    = 2;
+public const ACT_OP_STEP_FIXED: u64 = 3;
+public const ACT_OP_RESUME: u64     = 4;
+public const ACT_OP_STEP_SPLIT: u64 = 5;
+
+public const TASK_CTL_CANCEL: u64 = 1;
+public const TASK_CTL_FINISH: u64 = 2;
+
+public const CROSS_ADDR_EXPOSED: u8  = 1;
+public const CROSS_RETAINED_HOME: u8 = 2;
+public const CROSS_IN_CRIT_SEC: u8   = 4;
+public const CROSS_AFFINITY_OK: u8   = 8;
+
+public const DMA_DIR_READ: u64  = 1;
+public const DMA_DIR_WRITE: u64 = 2;
+public const DMA_DIR_BIDIR: u64 = 3;
+
+public const DMA_ROLE_PUBLICATION: u64  = 1;
+public const DMA_ROLE_CACHE_MAINT: u64  = 2;
+public const DMA_ROLE_NOTIFICATION: u64 = 3;
+public const DMA_ROLE_COMPLETION: u64   = 4;
+public const DMA_ROLE_ACQUISITION: u64  = 5;
+
+public const CONT_CHK_NESTED_SEP: u64     = 1;
+public const CONT_CHK_SPACE_MISMATCH: u64 = 2;
+public const CONT_CHK_CONSERVED_OK: u64   = 4;
+public const CONT_CHK_OLD_USED: u64       = 8;
+public const CONT_CHK_VERIFY_ARGS: u64    = 16;
+
+public const GROW_INIT_ZERO: u64         = 0;
+public const GROW_PUSH: u64              = 1;
+public const GROW_LOOP_APPEND: u64       = 2;
+public const GROW_UNCONSTRAINED_PROD: u64 = 3;
+public const GROW_BORROW_SLICE: u64      = 4;
+
+public const LINE_RES_INVALID: u64       = 0; // Never returned normally (bounded_input.md)
+public const LINE_RES_COMPLETE: u64      = 1;
+public const LINE_RES_EOF: u64           = 2;
+public const LINE_RES_FULL: u64          = 3;
+public const LINE_RES_ERROR: u64         = 4;
+public const LINE_RES_USE_UTF8: u64      = 5; // Assert UTF-8 valid on dest
+public const LINE_RES_VALIDATE_UTF8: u64 = 6; // Re-validate UTF-8 on dest
+
+// OP_REFLECT_QUERY imm codes:
+public const REFLECT_Q_SCHEMA: u64    = 1;
+public const REFLECT_Q_FIELDS: u64    = 2;
+public const REFLECT_Q_FIELD: u64     = 3;
+public const REFLECT_Q_CALLABLE: u64  = 4;
+public const REFLECT_Q_PARAMETER: u64 = 5;
+public const REFLECT_Q_TYPE_KEY: u64  = 6;
+public const REFLECT_Q_METADATA: u64  = 7;
 
 // OP_FCMP imm codes:
 public const FCMP_EQ: u64  = 0;
@@ -824,6 +1046,16 @@ public data Block [copy] {
     term_inst: u64;  // Terminating InstId (OP_RETURN, etc.).
 }
 
+public data SuspensionCrossing [copy] {
+    inst_id: u16;
+    plan: u8;          // ACT_PLAN_FIXED(1) / ACT_PLAN_SPLIT(2)
+    flags: u8;         // CROSS_*
+    live_loan_mask: u32;
+    live_claim_mask: u32;
+    req_tag: u32;
+    reply_tag: u32;
+}
+
 public data FlatIR {
     // Lowered representation for ONE machine (reset between machines):
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
@@ -844,6 +1076,21 @@ public data FlatIR {
     inst_count: u64;      // Always <= 511.
     erased_mode: u8;      // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
     has_borrow: u8;       // 1 if any borrow/reborrow/slice op was pushed (O(1) NLL gate in Pass 3).
+    has_m16_ops: u8;      // 1 if any M16 op (110..=120) was pushed (0 new arrays in FlatIR).
+    // M17 6 single-byte fast-path gate flags (Layers 1..9 pay 0 cycles):
+    has_suspend: u8;
+    has_act_claim: u8;
+    has_run_op: u8;
+    has_device_op: u8;
+    has_content_op: u8;
+    has_bounded_growth: u8;
+    // M18 single-byte fast-path gate flag (0 new arrays in FlatIR!):
+    has_m18_ops: u8;
+    // M19 single-byte fast-path gate flag (0 new arrays in FlatIR!):
+    has_m19_ops: u8;
+    // Compact 16-entry suspension crossing table (~320 B, O(1) reset):
+    crossings: [SuspensionCrossing; 16];
+    crossing_count: u8;
     blocks: [Block; 32];  // :IrSentinelZero — live entries 1..=block_count.
     block_count: u64;     // Always <= 31.
     cur_blk: u64;         // Active BlockId being appended to (0 if closed).
@@ -1070,6 +1317,16 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.inst_count = 0;
     ir.erased_mode = 0;
     ir.has_borrow = 0;
+    ir.has_m16_ops = 0;
+    ir.has_suspend = 0;
+    ir.has_act_claim = 0;
+    ir.has_run_op = 0;
+    ir.has_device_op = 0;
+    ir.has_content_op = 0;
+    ir.has_bounded_growth = 0;
+    ir.has_m18_ops = 0;
+    ir.has_m19_ops = 0;
+    ir.crossing_count = 0;
     ir.block_count = 0;
     ir.cur_blk = 0;
     ir.cur_blk_start = 0;
@@ -1263,11 +1520,59 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
             53 -> { ir.has_borrow = 1; },
             _  -> {}
         };
+        match ins.op >= OP_SELECT_MACHINE && ins.op <= OP_FIXED_ARR_LEN {
+            true -> { ir.has_m16_ops = 1; },
+            _ -> {}
+        };
+        match ins.op {
+            121 -> { ir.has_suspend = 1; },
+            122 -> { ir.has_suspend = 1; },
+            123 -> { ir.has_suspend = 1; },
+            124 -> { ir.has_suspend = 1; },
+            138 -> { ir.has_suspend = 1; },
+            125 -> { ir.has_act_claim = 1; },
+            126 -> { ir.has_act_claim = 1; },
+            127 -> { ir.has_run_op = 1; },
+            128 -> { ir.has_run_op = 1; },
+            129 -> { ir.has_run_op = 1; },
+            130 -> { ir.has_run_op = 1; },
+            131 -> { ir.has_run_op = 1; },
+            132 -> { ir.has_device_op = 1; },
+            133 -> { ir.has_device_op = 1; },
+            134 -> { ir.has_content_op = 1; },
+            137 -> { ir.has_content_op = 1; },
+            135 -> { ir.has_bounded_growth = 1; },
+            136 -> { ir.has_bounded_growth = 1; },
+            _   -> {}
+        };
+        match ins.op >= OP_ASM_BEGIN && ins.op <= OP_PTR_MARSHAL {
+            true -> { ir.has_m18_ops = 1; },
+            _ -> {}
+        };
+        match ins.op >= OP_QUOTIENT_PROJECT && ins.op <= OP_PHYS_AUTH_CHK {
+            true -> { ir.has_m19_ops = 1; },
+            _ -> {}
+        };
         next
     }
     machine fail_i(ir: @mutable FlatIR, pos: u64) -> u64 {
         _ = fail_ir(ir, pos);
         0
+    }
+}
+
+public machine push_crossing(ir: @mutable FlatIR, c: SuspensionCrossing) -> u64 {
+    let cur: u64 = ir.crossing_count as u64;
+    transition cur < 15 {
+        true -> write_cr(ir, c, cur),
+        _ -> 0
+    }
+    machine write_cr(ir: @mutable FlatIR, c: SuspensionCrossing, cur: u64) -> u64
+    requires cur < 15 {
+        let next: u64 = cur + 1;
+        ir.crossings[next] = c;
+        ir.crossing_count = next as u8;
+        next
     }
 }
 

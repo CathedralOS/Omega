@@ -1,0 +1,824 @@
+// Layer A: 25 active Term variants + slot-0 TERM_DUMMY sentinel, TermArena (16384 terms,
+// O(1) req_bind / has_lparam summaries, O(1) dirty-gated reset), structural equality,
+// free-variable query, and passive SignatureArena storage.
+
+use levels.omg as lvl;
+
+public const TERM_DUMMY: u32 = 0;
+public const MAX_TERMS: u32 = 16384;
+public const MAX_CONST_LEVELS: u32 = 4096;
+
+public const T_DUMMY: u8        = 0;
+public const T_VAR: u8          = 1;
+public const T_SORT: u8         = 2;
+public const T_PI: u8           = 3;
+public const T_LAMBDA: u8       = 4;
+public const T_APPLY: u8        = 5;
+public const T_SIGMA: u8        = 6;
+public const T_PAIR: u8         = 7;
+public const T_FST: u8          = 8;
+public const T_SND: u8          = 9;
+public const T_TWO: u8          = 10;
+public const T_TWO_ZERO: u8     = 11;
+public const T_TWO_ONE: u8      = 12;
+public const T_CASE_TWO: u8     = 13;
+public const T_ID: u8           = 14;
+public const T_REFL: u8         = 15;
+public const T_ID_ELIM: u8      = 16;
+public const T_EMPTY: u8        = 17;
+public const T_EMPTY_ELIM: u8   = 18;
+public const T_SQUASH: u8       = 19;
+public const T_SQUASH_INTRO: u8 = 20;
+public const T_SQUASH_ELIM: u8  = 21;
+public const T_BOX: u8          = 22;
+public const T_BOX_INTRO: u8    = 23;
+public const T_BOX_ELIM: u8     = 24;
+public const T_CONST: u8        = 25;
+
+public const SORT_TYPE: u32   = 0;
+public const SORT_STRICT: u32 = 1;
+
+public data SortVal [copy] {
+    level: u16;
+    is_strict: bool;
+}
+
+public machine sorts_equal(la: @|lvl|::LevelArena, a: SortVal, b: SortVal) -> bool {
+    transition a.is_strict == b.is_strict {
+        true -> |lvl|::levels_equal(la, a.level, b.level),
+        _ -> false
+    }
+}
+
+public data TermArena [copy] {
+    tag: [u8; 16384];
+    c0: [u32; 16384];
+    c1: [u32; 16384];
+    c2: [u32; 16384];
+    c3: [u32; 16384];
+    req_bind: [u16; 16384];
+    has_lparam: [u8; 16384];
+    const_levels: [u16; 4096];
+    const_levels_len: u32;
+    count: u32;
+    dirty: bool;
+}
+
+public machine term_arena_reset(ta: @mutable TermArena) {
+    transition ta.dirty || ta.count == 0 {
+        true -> do_reset(ta),
+        _ -> done()
+    }
+    machine do_reset(ta: @mutable TermArena) {
+        ta.tag[0] = T_DUMMY;
+        ta.c0[0] = 0;
+        ta.c1[0] = 0;
+        ta.c2[0] = 0;
+        ta.c3[0] = 0;
+        ta.req_bind[0] = 0;
+        ta.has_lparam[0] = 0;
+        init_vars(ta, 0);
+        ta.count = 17;
+        ta.const_levels_len = 0;
+        ta.dirty = false;
+    }
+    machine init_vars(ta: @mutable TermArena, i: u32) {
+        transition i < 16 {
+            true -> set_v(ta, i),
+            _ -> done()
+        }
+    }
+    machine set_v(ta: @mutable TermArena, i: u32)
+    requires i < 16 {
+        let slot: u32 = i + 1;
+        ta.tag[slot] = T_VAR;
+        ta.c0[slot] = i;
+        ta.c1[slot] = 0;
+        ta.c2[slot] = 0;
+        ta.c3[slot] = 0;
+        ta.req_bind[slot] = (i + 1) as u16;
+        ta.has_lparam[slot] = 0;
+        init_vars(ta, i + 1)
+    }
+    machine done() {}
+}
+
+public machine term_is_valid(ta: @TermArena, h: u32) -> bool {
+    h > 0 && h < ta.count && h < MAX_TERMS
+}
+
+public machine term_subterm_count(t: u8) -> u32 {
+    match t {
+        3  -> 2, // T_PI
+        4  -> 2, // T_LAMBDA
+        5  -> 2, // T_APPLY
+        6  -> 2, // T_SIGMA
+        7  -> 2, // T_PAIR
+        8  -> 1, // T_FST
+        9  -> 1, // T_SND
+        13 -> 4, // T_CASE_TWO
+        14 -> 3, // T_ID
+        15 -> 2, // T_REFL
+        16 -> 4, // T_ID_ELIM
+        18 -> 2, // T_EMPTY_ELIM
+        19 -> 1, // T_SQUASH
+        20 -> 2, // T_SQUASH_INTRO
+        21 -> 3, // T_SQUASH_ELIM
+        22 -> 1, // T_BOX
+        23 -> 2, // T_BOX_INTRO
+        24 -> 3, // T_BOX_ELIM
+        _  -> 0
+    }
+}
+
+public machine term_slot_binders(t: u8, slot: u32) -> u32 {
+    transition slot == 1 && (t == T_PI || t == T_LAMBDA || t == T_SIGMA) {
+        true -> 1,
+        _ -> 0
+    }
+}
+
+public machine term_get_child(ta: @TermArena, h: u32, slot: u32) -> u32 {
+    transition h < MAX_TERMS {
+        true -> pick(ta, h, slot),
+        _ -> TERM_DUMMY
+    }
+    machine pick(ta: @TermArena, h: u32, slot: u32) -> u32
+    requires h < 16384 {
+        match slot {
+            0 -> ta.c0[h],
+            1 -> ta.c1[h],
+            2 -> ta.c2[h],
+            3 -> ta.c3[h],
+            _ -> TERM_DUMMY
+        }
+    }
+}
+
+machine child_req_sub(ta: @TermArena, ch: u32, binders: u32) -> u16 {
+    transition ch < MAX_TERMS {
+        true -> do_sub(ta.req_bind[ch] as u32, binders),
+        _ -> 0
+    }
+    machine do_sub(r: u32, b: u32) -> u16 {
+        transition r > b && r <= 65535 {
+            true -> sub_it(r, b),
+            _ -> 0
+        }
+    }
+    machine sub_it(r: u32, b: u32) -> u16
+    requires r > b, r <= 65535 {
+        (r - b) as u16
+    }
+}
+
+machine child_has_lp(ta: @TermArena, ch: u32) -> u8 {
+    transition ch < MAX_TERMS {
+        true -> read_lp(ta, ch),
+        _ -> 0
+    }
+    machine read_lp(ta: @TermArena, ch: u32) -> u8
+    requires ch < 16384 {
+        ta.has_lparam[ch]
+    }
+}
+
+machine max_u16(a: u16, b: u16) -> u16 {
+    match a >= b { true -> a, _ -> b }
+}
+
+// Generic node insertion with O(1) req_bind and has_lparam summaries.
+public machine term_insert_node(
+    ta: @mutable TermArena,
+    t: u8,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32,
+    rb: u16,
+    lp: u8
+) -> u32 {
+    transition ta.count == 0 {
+        true -> init_and_ins(ta, t, a0, a1, a2, a3, rb, lp),
+        _ -> try_ins(ta, t, a0, a1, a2, a3, rb, lp)
+    }
+    machine init_and_ins(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8) -> u32 {
+        ta.tag[0] = T_DUMMY;
+        ta.count = 1;
+        try_ins(ta, t, a0, a1, a2, a3, rb, lp)
+    }
+    machine try_ins(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8) -> u32 {
+        let idx: u32 = ta.count;
+        transition idx < MAX_TERMS {
+            true -> do_ins(ta, idx, t, a0, a1, a2, a3, rb, lp),
+            _ -> TERM_DUMMY
+        }
+    }
+    machine do_ins(ta: @mutable TermArena, idx: u32, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8) -> u32
+    requires idx < 16384 {
+        ta.tag[idx] = t;
+        ta.c0[idx] = a0;
+        ta.c1[idx] = a1;
+        ta.c2[idx] = a2;
+        ta.c3[idx] = a3;
+        ta.req_bind[idx] = rb;
+        ta.has_lparam[idx] = lp;
+        ta.count = idx + 1;
+        ta.dirty = true;
+        idx
+    }
+}
+
+// Insert a term with up to 4 subterm children, computing req_bind and has_lparam automatically.
+public machine term_mk(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32) -> u32 {
+    let n: u32 = term_subterm_count(t);
+    let mutable rb: u16 = 0;
+    let mutable lp: u8 = 0;
+    transition n >= 1 {
+        true -> step0(ta, t, a0, a1, a2, a3, n),
+        _ -> term_insert_node(ta, t, a0, a1, a2, a3, 0, 0)
+    }
+    machine step0(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, n: u32) -> u32 {
+        let r0: u16 = child_req_sub(ta, a0, term_slot_binders(t, 0));
+        let l0: u8 = child_has_lp(ta, a0);
+        transition n >= 2 {
+            true -> step1(ta, t, a0, a1, a2, a3, n, r0, l0),
+            _ -> term_insert_node(ta, t, a0, a1, a2, a3, r0, l0)
+        }
+    }
+    machine step1(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, n: u32, rb: u16, lp: u8) -> u32 {
+        let r1: u16 = max_u16(rb, child_req_sub(ta, a1, term_slot_binders(t, 1)));
+        let l1: u8 = match lp != 0 || child_has_lp(ta, a1) != 0 { true -> 1, _ -> 0 };
+        transition n >= 3 {
+            true -> step2(ta, t, a0, a1, a2, a3, n, r1, l1),
+            _ -> term_insert_node(ta, t, a0, a1, a2, a3, r1, l1)
+        }
+    }
+    machine step2(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, n: u32, rb: u16, lp: u8) -> u32 {
+        let r2: u16 = max_u16(rb, child_req_sub(ta, a2, term_slot_binders(t, 2)));
+        let l2: u8 = match lp != 0 || child_has_lp(ta, a2) != 0 { true -> 1, _ -> 0 };
+        transition n >= 4 {
+            true -> step3(ta, t, a0, a1, a2, a3, r2, l2),
+            _ -> term_insert_node(ta, t, a0, a1, a2, a3, r2, l2)
+        }
+    }
+    machine step3(ta: @mutable TermArena, t: u8, a0: u32, a1: u32, a2: u32, a3: u32, rb: u16, lp: u8) -> u32 {
+        let r3: u16 = max_u16(rb, child_req_sub(ta, a3, term_slot_binders(t, 3)));
+        let l3: u8 = match lp != 0 || child_has_lp(ta, a3) != 0 { true -> 1, _ -> 0 };
+        term_insert_node(ta, t, a0, a1, a2, a3, r3, l3)
+    }
+}
+
+public machine term_var(ta: @mutable TermArena, idx: u32) -> u32 {
+    transition idx < 16 && ta.count >= 17 {
+        true -> (idx + 1),
+        _ -> alloc_var(ta, idx)
+    }
+    machine alloc_var(ta: @mutable TermArena, idx: u32) -> u32 {
+        let rb: u16 = match idx < 65534 { true -> (idx + 1) as u16, _ -> 65535 };
+        term_insert_node(ta, T_VAR, idx, 0, 0, 0, rb, 0)
+    }
+}
+
+public machine term_sort(la: @|lvl|::LevelArena, ta: @mutable TermArena, level: u16, is_strict: bool) -> u32 {
+    let lp: u8 = match |lvl|::level_param_arity(la, level) > 0 { true -> 1, _ -> 0 };
+    let sf: u32 = match is_strict { true -> SORT_STRICT, _ -> SORT_TYPE };
+    term_insert_node(ta, T_SORT, level as u32, sf, 0, 0, 0, lp)
+}
+
+public machine term_const(la: @|lvl|::LevelArena, ta: @mutable TermArena, decl: u32, lvls: @[u16]) -> u32 {
+    let start: u32 = ta.const_levels_len;
+    let n: u64 = lvls.length;
+    transition n <= 4096 && start <= 4096 {
+        true -> chk_fit(la, ta, decl, lvls, start, n as u32),
+        _ -> TERM_DUMMY
+    }
+    machine chk_fit(la: @|lvl|::LevelArena, ta: @mutable TermArena, decl: u32, lvls: @[u16], start: u32, n: u32) -> u32
+    requires n <= 4096, start <= 4096 {
+        transition start + n <= 4096 {
+            true -> copy_lvls(la, ta, decl, lvls, start, 0, n, 0),
+            _ -> TERM_DUMMY
+        }
+    }
+    machine copy_lvls(la: @|lvl|::LevelArena, ta: @mutable TermArena, decl: u32, lvls: @[u16], start: u32, i: u32, n: u32, lp: u8) -> u32
+    requires n <= 4096, start <= 4096, start + n <= 4096 {
+        transition i < n && (i as u64) < lvls.length {
+            true -> step_c(la, ta, decl, lvls, start, i, n, lp),
+            _ -> finish_c(ta, decl, start, n, lp)
+        }
+    }
+    machine step_c(la: @|lvl|::LevelArena, ta: @mutable TermArena, decl: u32, lvls: @[u16], start: u32, i: u32, n: u32, lp: u8) -> u32
+    requires n <= 4096, start <= 4096, start + n <= 4096, i < n, (i as u64) < lvls.length {
+        let lh: u16 = lvls[i as u64];
+        let pos: u32 = start + i;
+        transition pos < 4096 {
+            true -> write_c(la, ta, decl, lvls, start, i, n, lp, lh, pos),
+            _ -> TERM_DUMMY
+        }
+    }
+    machine write_c(la: @|lvl|::LevelArena, ta: @mutable TermArena, decl: u32, lvls: @[u16], start: u32, i: u32, n: u32, lp: u8, lh: u16, pos: u32) -> u32
+    requires n <= 4096, start <= 4096, start + n <= 4096, i < n, pos < 4096 {
+        ta.const_levels[pos] = lh;
+        let nlp: u8 = match lp != 0 || |lvl|::level_param_arity(la, lh) > 0 { true -> 1, _ -> 0 };
+        copy_lvls(la, ta, decl, lvls, start, i + 1, n, nlp)
+    }
+    machine finish_c(ta: @mutable TermArena, decl: u32, start: u32, n: u32, lp: u8) -> u32
+    requires n <= 4096, start <= 4096, start + n <= 4096 {
+        ta.const_levels_len = start + n;
+        term_insert_node(ta, T_CONST, decl, start, n, 0, 0, lp)
+    }
+}
+
+public machine term_const0(ta: @mutable TermArena, decl: u32) -> u32 {
+    term_insert_node(ta, T_CONST, decl, 0, 0, 0, 0, 0)
+}
+
+public machine term_pi(ta: @mutable TermArena, dom: u32, cod: u32) -> u32 { term_mk(ta, T_PI, dom, cod, 0, 0) }
+public machine term_lam(ta: @mutable TermArena, dom: u32, body: u32) -> u32 { term_mk(ta, T_LAMBDA, dom, body, 0, 0) }
+public machine term_app(ta: @mutable TermArena, f: u32, a: u32) -> u32 { term_mk(ta, T_APPLY, f, a, 0, 0) }
+public machine term_sigma(ta: @mutable TermArena, dom: u32, cod: u32) -> u32 { term_mk(ta, T_SIGMA, dom, cod, 0, 0) }
+public machine term_pair(ta: @mutable TermArena, fst: u32, snd: u32) -> u32 { term_mk(ta, T_PAIR, fst, snd, 0, 0) }
+public machine term_fst(ta: @mutable TermArena, p: u32) -> u32 { term_mk(ta, T_FST, p, 0, 0, 0) }
+public machine term_snd(ta: @mutable TermArena, p: u32) -> u32 { term_mk(ta, T_SND, p, 0, 0, 0) }
+public machine term_two(ta: @mutable TermArena) -> u32 { term_insert_node(ta, T_TWO, 0, 0, 0, 0, 0, 0) }
+public machine term_two_zero(ta: @mutable TermArena) -> u32 { term_insert_node(ta, T_TWO_ZERO, 0, 0, 0, 0, 0, 0) }
+public machine term_two_one(ta: @mutable TermArena) -> u32 { term_insert_node(ta, T_TWO_ONE, 0, 0, 0, 0, 0, 0) }
+public machine term_case_two(ta: @mutable TermArena, m: u32, z: u32, o: u32, s: u32) -> u32 { term_mk(ta, T_CASE_TWO, m, z, o, s) }
+public machine term_id(ta: @mutable TermArena, ty: u32, l: u32, r: u32) -> u32 { term_mk(ta, T_ID, ty, l, r, 0) }
+public machine term_refl(ta: @mutable TermArena, ty: u32, v: u32) -> u32 { term_mk(ta, T_REFL, ty, v, 0, 0) }
+public machine term_id_elim(ta: @mutable TermArena, m: u32, b: u32, e: u32, p: u32) -> u32 { term_mk(ta, T_ID_ELIM, m, b, e, p) }
+public machine term_empty(ta: @mutable TermArena) -> u32 { term_insert_node(ta, T_EMPTY, 0, 0, 0, 0, 0, 0) }
+public machine term_empty_elim(ta: @mutable TermArena, ty: u32, s: u32) -> u32 { term_mk(ta, T_EMPTY_ELIM, ty, s, 0, 0) }
+public machine term_squash(ta: @mutable TermArena, ty: u32) -> u32 { term_mk(ta, T_SQUASH, ty, 0, 0, 0) }
+public machine term_squash_intro(ta: @mutable TermArena, ty: u32, v: u32) -> u32 { term_mk(ta, T_SQUASH_INTRO, ty, v, 0, 0) }
+public machine term_squash_elim(ta: @mutable TermArena, prop: u32, f: u32, s: u32) -> u32 { term_mk(ta, T_SQUASH_ELIM, prop, f, s, 0) }
+public machine term_box(ta: @mutable TermArena, ty: u32) -> u32 { term_mk(ta, T_BOX, ty, 0, 0, 0) }
+public machine term_box_intro(ta: @mutable TermArena, ty: u32, v: u32) -> u32 { term_mk(ta, T_BOX_INTRO, ty, v, 0, 0) }
+public machine term_box_elim(ta: @mutable TermArena, m: u32, b: u32, s: u32) -> u32 { term_mk(ta, T_BOX_ELIM, m, b, s, 0) }
+
+public machine term_apply_args(ta: @mutable TermArena, func: u32, args: @[u32]) -> u32 {
+    walk(ta, func, args, 0)
+    machine walk(ta: @mutable TermArena, cur: u32, args: @[u32], i: u64) -> u32 {
+        transition i < args.length {
+            true -> step(ta, cur, args, i),
+            _ -> cur
+        }
+    }
+    machine step(ta: @mutable TermArena, cur: u32, args: @[u32], i: u64) -> u32
+    requires i < args.length {
+        let nxt: u32 = term_app(ta, cur, args[i]);
+        walk(ta, nxt, args, i + 1)
+    }
+}
+
+// Iterative structural equality on terms (compares levels semantically via levels_equal).
+public machine term_structurally_equal(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32) -> bool {
+    transition left == right {
+        true -> true,
+        _ -> chk_bounds(la, ta, left, right)
+    }
+    machine chk_bounds(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32) -> bool {
+        transition left < 16384 && right < 16384 {
+            true -> chk_tag(la, ta, left, right),
+            _ -> false
+        }
+    }
+    machine chk_tag(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32) -> bool
+    requires left < 16384, right < 16384 {
+        let lt: u8 = ta.tag[left];
+        transition lt == ta.tag[right] {
+            true -> fast_leaf(la, ta, left, right, lt),
+            _ -> false
+        }
+    }
+    machine fast_leaf(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32, t: u8) -> bool
+    requires left < 16384, right < 16384 {
+        transition t == T_VAR {
+            true -> eq_var(ta, left, right),
+            _ -> fast_unit(la, ta, left, right, t)
+        }
+    }
+    machine eq_var(ta: @TermArena, left: u32, right: u32) -> bool
+    requires left < 16384, right < 16384 {
+        ta.c0[left] == ta.c0[right]
+    }
+    machine fast_unit(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32, t: u8) -> bool
+    requires left < 16384, right < 16384 {
+        transition t == T_TWO || t == T_TWO_ZERO || t == T_TWO_ONE || t == T_EMPTY {
+            true -> true,
+            _ -> fast_sort(la, ta, left, right, t)
+        }
+    }
+    machine fast_sort(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32, t: u8) -> bool
+    requires left < 16384, right < 16384 {
+        transition t == T_SORT {
+            true -> eq_sort(la, ta, left, right),
+            _ -> run(la, ta, left, right)
+        }
+    }
+    machine eq_sort(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32) -> bool
+    requires left < 16384, right < 16384 {
+        let l0: u32 = ta.c0[left];
+        let r0: u32 = ta.c0[right];
+        transition ta.c1[left] == ta.c1[right] && l0 < 65536 && r0 < 65536 {
+            true -> eq_sort_lvl(la, l0, r0),
+            _ -> false
+        }
+    }
+    machine eq_sort_lvl(la: @|lvl|::LevelArena, l0: u32, r0: u32) -> bool
+    requires l0 < 65536, r0 < 65536 {
+        |lvl|::levels_equal(la, l0 as u16, r0 as u16)
+    }
+    machine run(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32) -> bool {
+        let mutable sl: [u32; 128];
+        let mutable sr: [u32; 128];
+        sl[0] = left;
+        sr[0] = right;
+        walk(la, ta, @mutable sl, @mutable sr, 1)
+    }
+    machine walk(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], sp: u32) -> bool {
+        transition sp > 0 && sp <= 128 {
+            true -> pop(la, ta, sl, sr, sp - 1),
+            _ -> true
+        }
+    }
+    machine pop(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32) -> bool
+    requires nsp < 128 {
+        let l: u32 = sl[nsp];
+        let r: u32 = sr[nsp];
+        transition l == r {
+            true -> walk(la, ta, sl, sr, nsp),
+            _ -> cmp_nodes(la, ta, sl, sr, nsp, l, r)
+        }
+    }
+    machine cmp_nodes(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32) -> bool
+    requires nsp < 128 {
+        transition l < MAX_TERMS && r < MAX_TERMS {
+            true -> cmp_tags(la, ta, sl, sr, nsp, l, r),
+            _ -> false
+        }
+    }
+    machine cmp_tags(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32) -> bool
+    requires nsp < 128, l < 16384, r < 16384 {
+        let tl: u8 = ta.tag[l];
+        let tr: u8 = ta.tag[r];
+        transition tl == tr && tl != T_DUMMY {
+            true -> cmp_payload(la, ta, sl, sr, nsp, l, r, tl),
+            _ -> false
+        }
+    }
+    machine cmp_payload(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32, t: u8) -> bool
+    requires nsp < 128, l < 16384, r < 16384 {
+        transition t == T_VAR {
+            true -> cmp_var(la, ta, sl, sr, nsp, ta.c0[l], ta.c0[r]),
+            _ -> cmp_sort_chk(la, ta, sl, sr, nsp, l, r, t)
+        }
+    }
+    machine cmp_var(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, a: u32, b: u32) -> bool {
+        transition a == b {
+            true -> walk(la, ta, sl, sr, nsp),
+            _ -> false
+        }
+    }
+    machine cmp_sort_chk(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32, t: u8) -> bool
+    requires nsp < 128, l < 16384, r < 16384 {
+        transition t == T_SORT {
+            true -> cmp_sort(la, ta, sl, sr, nsp, l, r),
+            _ -> cmp_const_chk(la, ta, sl, sr, nsp, l, r, t)
+        }
+    }
+    machine cmp_sort(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32) -> bool
+    requires l < 16384, r < 16384 {
+        let ll: u32 = ta.c0[l];
+        let rl: u32 = ta.c0[r];
+        transition ta.c1[l] == ta.c1[r] && ll < 512 && rl < 512 {
+            true -> cmp_sort_lvl(la, ta, sl, sr, nsp, ll, rl),
+            _ -> false
+        }
+    }
+    machine cmp_sort_lvl(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, ll: u32, rl: u32) -> bool
+    requires ll < 512, rl < 512 {
+        transition |lvl|::levels_equal(la, ll as u16, rl as u16) {
+            true -> walk(la, ta, sl, sr, nsp),
+            _ -> false
+        }
+    }
+    machine cmp_const_chk(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32, t: u8) -> bool
+    requires nsp < 128, l < 16384, r < 16384 {
+        transition t == T_CONST {
+            true -> cmp_const(la, ta, sl, sr, nsp, l, r),
+            _ -> push_children(la, ta, sl, sr, nsp, l, r, term_subterm_count(t))
+        }
+    }
+    machine cmp_const(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32) -> bool
+    requires l < 16384, r < 16384 {
+        let l0: u32 = ta.c0[l];
+        let r0: u32 = ta.c0[r];
+        let l2: u32 = ta.c2[l];
+        let r2: u32 = ta.c2[r];
+        transition l0 == r0 && l2 == r2 {
+            true -> cmp_const_lvls(la, ta, sl, sr, nsp, ta.c1[l], ta.c1[r], 0, ta.c2[l]),
+            _ -> false
+        }
+    }
+    machine cmp_const_lvls(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, ls: u32, rs: u32, i: u32, n: u32) -> bool {
+        transition i < n {
+            true -> cmp_one_lvl(la, ta, sl, sr, nsp, ls, rs, i, n),
+            _ -> walk(la, ta, sl, sr, nsp)
+        }
+    }
+    machine cmp_one_lvl(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, ls: u32, rs: u32, i: u32, n: u32) -> bool {
+        transition i < 4096 && ls < 4096 && rs < 4096 {
+            true -> chk_sum(la, ta, sl, sr, nsp, ls, rs, i, n),
+            _ -> false
+        }
+    }
+    machine chk_sum(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, ls: u32, rs: u32, i: u32, n: u32) -> bool
+    requires i < 4096, ls < 4096, rs < 4096 {
+        let li: u32 = ls + i;
+        let ri: u32 = rs + i;
+        transition li < 4096 && ri < 4096 {
+            true -> do_cmp_lvl(la, ta, sl, sr, nsp, ls, rs, i, n, li, ri),
+            _ -> false
+        }
+    }
+    machine do_cmp_lvl(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, ls: u32, rs: u32, i: u32, n: u32, li: u32, ri: u32) -> bool
+    requires i < 4096, li < 4096, ri < 4096 {
+        transition |lvl|::levels_equal(la, ta.const_levels[li], ta.const_levels[ri]) {
+            true -> cmp_const_lvls(la, ta, sl, sr, nsp, ls, rs, i + 1, n),
+            _ -> false
+        }
+    }
+    machine push_children(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32, n: u32) -> bool
+    requires nsp < 128 {
+        transition n == 0 {
+            true -> walk(la, ta, sl, sr, nsp),
+            _ -> push_loop(la, ta, sl, sr, nsp, l, r, 0, n)
+        }
+    }
+    machine push_loop(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], sp: u32, l: u32, r: u32, i: u32, n: u32) -> bool {
+        transition i < n {
+            true -> push_one(la, ta, sl, sr, sp, l, r, i, n),
+            _ -> walk(la, ta, sl, sr, sp)
+        }
+    }
+    machine push_one(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], sp: u32, l: u32, r: u32, i: u32, n: u32) -> bool {
+        transition sp < 128 && i < 4 {
+            true -> do_push(la, ta, sl, sr, sp, l, r, i, n),
+            _ -> false
+        }
+    }
+    machine do_push(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], sp: u32, l: u32, r: u32, i: u32, n: u32) -> bool
+    requires sp < 128, i < 4 {
+        sl[sp] = term_get_child(ta, l, i);
+        sr[sp] = term_get_child(ta, r, i);
+        push_loop(la, ta, sl, sr, sp + 1, l, r, i + 1, n)
+    }
+}
+
+// Fast O(1)-pruned free-variable occurrence check.
+public machine term_contains_free_var(ta: @TermArena, root: u32, index: u32) -> bool {
+    transition root < MAX_TERMS {
+        true -> fast_chk(ta, root, index),
+        _ -> false
+    }
+    machine fast_chk(ta: @TermArena, root: u32, index: u32) -> bool
+    requires root < 16384 {
+        transition (ta.req_bind[root] as u32) <= index {
+            true -> false,
+            _ -> run(ta, root, index)
+        }
+    }
+    machine run(ta: @TermArena, root: u32, index: u32) -> bool {
+        let mutable st: [u32; 128];
+        let mutable si: [u32; 128];
+        st[0] = root;
+        si[0] = index;
+        walk(ta, @mutable st, @mutable si, 1)
+    }
+    machine walk(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], sp: u32) -> bool {
+        transition sp > 0 && sp <= 128 {
+            true -> pop(ta, st, si, sp - 1),
+            _ -> false
+        }
+    }
+    machine pop(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], nsp: u32) -> bool
+    requires nsp < 128 {
+        let h: u32 = st[nsp];
+        let idx: u32 = si[nsp];
+        transition h < MAX_TERMS {
+            true -> inspect(ta, st, si, nsp, h, idx),
+            _ -> walk(ta, st, si, nsp)
+        }
+    }
+    machine inspect(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], nsp: u32, h: u32, idx: u32) -> bool
+    requires h < 16384 {
+        transition (ta.req_bind[h] as u32) <= idx {
+            true -> walk(ta, st, si, nsp),
+            _ -> check_tag(ta, st, si, nsp, h, idx, ta.tag[h])
+        }
+    }
+    machine check_tag(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], nsp: u32, h: u32, idx: u32, t: u8) -> bool
+    requires h < 16384 {
+        transition t == T_VAR {
+            true -> chk_eq(ta, st, si, nsp, ta.c0[h], idx),
+            _ -> push_ch(ta, st, si, nsp, h, idx, t, 0, term_subterm_count(t))
+        }
+    }
+    machine chk_eq(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], nsp: u32, pos: u32, idx: u32) -> bool {
+        transition pos == idx {
+            true -> true,
+            _ -> walk(ta, st, si, nsp)
+        }
+    }
+    machine push_ch(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], sp: u32, h: u32, idx: u32, t: u8, i: u32, n: u32) -> bool {
+        transition i < n && i < 4 && sp < 128 {
+            true -> do_push(ta, st, si, sp, h, idx, t, i, n),
+            _ -> walk(ta, st, si, sp)
+        }
+    }
+    machine do_push(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], sp: u32, h: u32, idx: u32, t: u8, i: u32, n: u32) -> bool
+    requires sp < 128, i < 4 {
+        let b: u32 = term_slot_binders(t, i);
+        let nidx: u32 = match idx <= 4294967295 - b { true -> idx + b, _ -> 4294967295 };
+        st[sp] = term_get_child(ta, h, i);
+        si[sp] = nidx;
+        push_ch(ta, st, si, sp + 1, h, idx, t, i + 1, n)
+    }
+}
+
+// --- Passive SignatureArena & Declaration Data Structures ---
+
+public const DECL_ORDINARY: u8    = 0;
+public const DECL_INDUCTIVE: u8   = 1;
+public const DECL_CONSTRUCTOR: u8 = 2;
+public const DECL_RECURSOR: u8    = 3;
+
+public const MAX_DECLS: u32       = 64;
+public const MAX_REC_RULES: u32   = 32;
+public const MAX_REC_FIELDS: u32  = 32;
+public const MAX_REC_BINDERS: u32 = 64;
+public const MAX_REC_INDICES: u32 = 64;
+
+public data Declaration [copy] {
+    level_arity: u8;
+    ty: u32;
+    body: u32; // 0 = None, >0 = Some(term)
+    kind: u8;
+    k_a: u16;  // Inductive: num_mutual; Ctor: inductive; Rec: inductive
+    k_b: u16;  // Inductive: mutual_index; Ctor: ctor_index
+    k_c: u16;  // Inductive: num_params
+    k_d: u16;  // Inductive: num_constructors
+}
+
+public machine decl_assumption(larity: u8, ty: u32) -> Declaration {
+    Declaration { level_arity: larity, ty: ty, body: 0, kind: DECL_ORDINARY, k_a: 0, k_b: 0, k_c: 0, k_d: 0 }
+}
+
+public machine decl_definition(larity: u8, ty: u32, body: u32) -> Declaration {
+    Declaration { level_arity: larity, ty: ty, body: body, kind: DECL_ORDINARY, k_a: 0, k_b: 0, k_c: 0, k_d: 0 }
+}
+
+public machine decl_inductive(larity: u8, num_mutual: u16, mutual_idx: u16, num_params: u16, num_ctors: u16, ty: u32) -> Declaration {
+    Declaration { level_arity: larity, ty: ty, body: 0, kind: DECL_INDUCTIVE, k_a: num_mutual, k_b: mutual_idx, k_c: num_params, k_d: num_ctors }
+}
+
+public machine decl_constructor(larity: u8, inductive: u16, ctor_idx: u16, ty: u32) -> Declaration {
+    Declaration { level_arity: larity, ty: ty, body: 0, kind: DECL_CONSTRUCTOR, k_a: inductive, k_b: ctor_idx, k_c: 0, k_d: 0 }
+}
+
+public machine decl_recursor(larity: u8, inductive: u16, ty: u32) -> Declaration {
+    Declaration { level_arity: larity, ty: ty, body: 0, kind: DECL_RECURSOR, k_a: inductive, k_b: 0, k_c: 0, k_d: 0 }
+}
+
+public data SignatureArena [copy] {
+    level_arity: [u8; 64];
+    ty: [u32; 64];
+    body: [u32; 64];
+    kind: [u8; 64];
+    k_a: [u16; 64];
+    k_b: [u16; 64];
+    k_c: [u16; 64];
+    k_d: [u16; 64];
+    count: u32;
+    dirty: bool;
+
+    // Admitted constructor table (indexed by decl index 0..63)
+    is_ctor: [u8; 64];
+    ctor_ind: [u16; 64];
+    ctor_idx: [u16; 64];
+    ctor_nparams: [u8; 64];
+    ctor_nfields: [u8; 64];
+
+    // Admitted recursor table (indexed by decl index 0..63)
+    is_rec: [u8; 64];
+    rec_ind: [u16; 64];
+    rec_base: [u16; 64];
+    rec_nmutual: [u8; 64];
+    rec_larity: [u8; 64];
+    rec_nparams: [u8; 64];
+    rec_nindices: [u8; 64];
+    rec_nminors: [u8; 64];
+    rec_rule_start: [u16; 64];
+
+    // Recursor rules & recursive field specs
+    rule_rf_start: [u16; 32];
+    rule_rf_len: [u8; 32];
+    rf_field_idx: [u8; 32];
+    rf_target_m: [u8; 32];
+    rf_bind_start: [u16; 32];
+    rf_bind_len: [u8; 32];
+    rf_idx_start: [u16; 32];
+    rf_idx_len: [u8; 32];
+    rf_binders: [u32; 64];
+    rf_indices: [u32; 64];
+    rules_len: u16;
+    rf_len: u16;
+    rf_bind_tot: u16;
+    rf_idx_tot: u16;
+}
+
+public machine sig_arena_reset(sa: @mutable SignatureArena) {
+    transition sa.dirty {
+        true -> do_reset(sa),
+        _ -> done()
+    }
+    machine do_reset(sa: @mutable SignatureArena) {
+        let n: u32 = sa.count;
+        clear_flags(sa, 0, n);
+        sa.count = 0;
+        sa.rules_len = 0;
+        sa.rf_len = 0;
+        sa.rf_bind_tot = 0;
+        sa.rf_idx_tot = 0;
+        sa.dirty = false;
+    }
+    machine clear_flags(sa: @mutable SignatureArena, i: u32, n: u32) {
+        transition i < n && i < 64 {
+            true -> clr_one(sa, i, n),
+            _ -> done()
+        }
+    }
+    machine clr_one(sa: @mutable SignatureArena, i: u32, n: u32)
+    requires i < 64 {
+        sa.is_ctor[i] = 0;
+        sa.is_rec[i] = 0;
+        clear_flags(sa, i + 1, n)
+    }
+    machine done() {}
+}
+
+public machine sig_push_decl(sa: @mutable SignatureArena, d: Declaration) -> u8 {
+    let idx: u32 = sa.count;
+    transition idx < MAX_DECLS {
+        true -> do_push(sa, idx, d),
+        _ -> |lvl|::ERR_ARENA_OVERFLOW
+    }
+    machine do_push(sa: @mutable SignatureArena, idx: u32, d: Declaration) -> u8
+    requires idx < 64 {
+        sa.level_arity[idx] = d.level_arity;
+        sa.ty[idx] = d.ty;
+        sa.body[idx] = d.body;
+        sa.kind[idx] = d.kind;
+        sa.k_a[idx] = d.k_a;
+        sa.k_b[idx] = d.k_b;
+        sa.k_c[idx] = d.k_c;
+        sa.k_d[idx] = d.k_d;
+        sa.is_ctor[idx] = 0;
+        sa.is_rec[idx] = 0;
+        sa.count = idx + 1;
+        sa.dirty = true;
+        |lvl|::ERR_OK
+    }
+}
+
+public machine sig_get_decl(sa: @SignatureArena, idx: u32) -> Declaration {
+    transition idx < sa.count && idx < MAX_DECLS {
+        true -> read_d(sa, idx),
+        _ -> Declaration { level_arity: 0, ty: 0, body: 0, kind: DECL_ORDINARY, k_a: 0, k_b: 0, k_c: 0, k_d: 0 }
+    }
+    machine read_d(sa: @SignatureArena, idx: u32) -> Declaration
+    requires idx < 64 {
+        Declaration {
+            level_arity: sa.level_arity[idx],
+            ty: sa.ty[idx],
+            body: sa.body[idx],
+            kind: sa.kind[idx],
+            k_a: sa.k_a[idx],
+            k_b: sa.k_b[idx],
+            k_c: sa.k_c[idx],
+            k_d: sa.k_d[idx]
+        }
+    }
+}
+
+public machine sig_rec_total_args(sa: @SignatureArena, idx: u32) -> u32 {
+    transition idx < sa.count && idx < MAX_DECLS {
+        true -> calc(sa, idx),
+        _ -> 0
+    }
+    machine calc(sa: @SignatureArena, idx: u32) -> u32
+    requires idx < 64 {
+        (sa.rec_nparams[idx] as u32) + (sa.rec_nmutual[idx] as u32) + (sa.rec_nminors[idx] as u32) + (sa.rec_nindices[idx] as u32) + 1
+    }
+}

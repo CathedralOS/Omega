@@ -22,6 +22,7 @@ at RVA 0x11000 / file 0x10200), targeting `IMAGE_FILE_MACHINE_ARM64 (0xAA64)`.
 
 use emit.omg as emit;
 use emit_arm64.omg as a64;
+use unwind_debug.omg as ud;
 
 public const PE64_ARM64_IMAGE_SIZE: u64 = 66560;
 public const PE64_ARM64_MAX_CODE: u64   = 65512; // 65536 - 24
@@ -222,5 +223,127 @@ public machine emit_pe64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64, im
         img.len = PE64_ARM64_IMAGE_SIZE;
         img.ok = true;
         true
+    }
+}
+
+// --- M22 PE64 ARM64 Debug & Unwind Emitter (`emit_pe64_arm64_debug`) ---
+// Emits 4-section Windows ARM64 PE32+ image (`SizeOfHeaders = 1024`) with
+// 8B ARM64 `RUNTIME_FUNCTION` `.pdata`, ARM64 `.xdata`, and CodeView `"RSDS"`.
+
+public machine emit_pe64_arm64_debug(
+    out: @|emit|::OutputBuffer,
+    main_decl_id: u64,
+    ut: @|ud|::UnwindTable,
+    lm: @|ud|::LineMapTable,
+    pdb_name: @[u8],
+    img: @mutable Pe64Arm64Image
+) -> bool {
+    reset_pe64_arm64(img);
+    transition out.ok && out.len > 0 && out.len <= 63464 && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < 512 {
+        true -> check_main(out, main_decl_id, ut, lm, pdb_name, img),
+        _ -> false
+    }
+
+    machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Arm64Image) -> bool
+    requires out.len <= 63464, did < 512 {
+        transition out.decl_emitted[did] == 1 {
+            true -> check_off(out, out.decl_offsets[did], ut, lm, pdb_name, img),
+            _ -> false
+        }
+    }
+
+    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Arm64Image) -> bool
+    requires out.len <= 63464 {
+        transition main_off < out.len && (main_off & 3) == 0 {
+            true -> build_img(out, main_off, ut, lm, pdb_name, img),
+            _ -> false
+        }
+    }
+
+    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Arm64Image) -> bool
+    requires out.len <= 63464, main_off < out.len {
+        img.dirty_end = PE64_ARM64_IMAGE_SIZE;
+        // User code starts at RVA 0x1018 (4120); .pdata @ 0xFE00 (RVA 0x12000); .xdata @ 0x10000 (RVA 0x13000):
+        let pdata_bytes: u64 = |ud|::write_pe64_arm64_pdata_xdata(
+            ut, 4120, 77824, @mutable img.bytes[..], 65024, 65536, 65536, 66048
+        );
+        let cv_bytes: u64 = |ud|::write_pe_codeview_debug(
+            lm, 78336, 66048, pdb_name, @mutable img.bytes[..], 66048, 66560
+        );
+        transition pdata_bytes > 0 && pdata_bytes <= 512 && cv_bytes > 28 {
+            true -> finish_img(out, main_off, pdata_bytes as u32, img),
+            _ -> false
+        }
+    }
+
+    machine finish_img(out: @|emit|::OutputBuffer, main_off: u64, pdata_sz: u32, img: @mutable Pe64Arm64Image) -> bool
+    requires out.len <= 63464, main_off < out.len {
+        write_hdrs(img, pdata_sz);
+        write_id(img);
+        let bl_delta: u32 = ((20 + main_off) >> 2) as u32;
+        put_u32(img, 1024, |a64|::enc_stp_fp_lr_pre());
+        put_u32(img, 1028, |a64|::enc_bl(bl_delta));
+        put_u32(img, 1032, |a64|::enc_adrp(|a64|::REG_X16, 16));
+        put_u32(img, 1036, |a64|::enc_ldr_uimm(|a64|::REG_X16, |a64|::REG_X16, 88));
+        put_u32(img, 1040, |a64|::enc_blr(|a64|::REG_X16));
+        put_u32(img, 1044, |a64|::enc_brk(0));
+        copy_code_dbg(img, out, 0);
+        img.len = PE64_ARM64_IMAGE_SIZE;
+        img.ok = true;
+        true
+    }
+
+    machine copy_code_dbg(img: @mutable Pe64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 63464 {
+        transition i < out.len && i < 63464 {
+            true -> step_c(img, out, i),
+            _ -> {}
+        }
+        machine step_c(img: @mutable Pe64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
+        requires out.len <= 63464, i < 63464 {
+            img.bytes[1048 + i] = out.bytes[i];
+            transition { _ -> copy_code_dbg(img, out, i + 1) }
+        }
+    }
+
+    machine write_hdrs(img: @mutable Pe64Arm64Image, pdata_sz: u32) {
+        put_u8(img, 0, 77); put_u8(img, 1, 90); put_u32(img, 60, 128);
+        put_u8(img, 128, 80); put_u8(img, 129, 69);
+        put_u16(img, 132, IMAGE_FILE_MACHINE_ARM64);
+        put_u16(img, 134, 4);                        // NumberOfSections = 4
+        put_u16(img, 148, 240); put_u16(img, 150, 34);
+        put_u16(img, 152, 523);
+        put_u32(img, 156, 63488); put_u32(img, 160, 2048);
+        put_u32(img, 168, 4096); put_u32(img, 172, 4096);
+        put_u64(img, 176, 5368709120);
+        put_u32(img, 184, 4096); put_u32(img, 188, 512);
+        put_u16(img, 192, 6); put_u16(img, 200, 6);
+        put_u32(img, 208, 81920);                    // SizeOfImage = 0x14000
+        put_u32(img, 212, 1024);                     // SizeOfHeaders = 1024
+        put_u16(img, 220, 3); put_u16(img, 222, 33120);
+        put_u64(img, 224, 1048576); put_u64(img, 232, 65536);
+        put_u64(img, 240, 1048576); put_u64(img, 248, 4096);
+        put_u32(img, 260, 16);
+        // DataDirectory[1] Import, [3] Exception (.pdata), [6] Debug, [12] IAT:
+        put_u32(img, 272, 69632); put_u32(img, 276, 40);
+        put_u32(img, 288, 73728); put_u32(img, 292, pdata_sz);
+        put_u32(img, 312, 78336); put_u32(img, 316, 28);
+        put_u32(img, 360, 69720); put_u32(img, 364, 32);
+
+        let s_text: [u8; 5] = ".text"; copy_slice(img, 392, @s_text[..]);
+        put_u32(img, 400, 63488); put_u32(img, 404, 4096); put_u32(img, 408, 63488); put_u32(img, 412, 1024); put_u32(img, 428, 1610612768);
+        let s_idata: [u8; 6] = ".idata"; copy_slice(img, 432, @s_idata[..]);
+        put_u32(img, 440, 512); put_u32(img, 444, 69632); put_u32(img, 448, 512); put_u32(img, 452, 64512); put_u32(img, 468, 3221225536);
+        let s_pdata: [u8; 6] = ".pdata"; copy_slice(img, 472, @s_pdata[..]);
+        put_u32(img, 480, pdata_sz); put_u32(img, 484, 73728); put_u32(img, 488, 512); put_u32(img, 492, 65024); put_u32(img, 508, 1073741888);
+        let s_xdata: [u8; 6] = ".xdata"; copy_slice(img, 512, @s_xdata[..]);
+        put_u32(img, 520, 1024); put_u32(img, 524, 77824); put_u32(img, 528, 1024); put_u32(img, 532, 65536); put_u32(img, 548, 1073741888);
+    }
+
+    machine write_id(img: @mutable Pe64Arm64Image) {
+        put_u32(img, 64512, 69672); put_u32(img, 64524, 69768); put_u32(img, 64528, 69720);
+        put_u64(img, 64552, 69784); put_u64(img, 64600, 69784);
+        let dll_name: [u8; 12] = "KERNEL32.dll"; copy_slice(img, 64648, @dll_name[..]);
+        let fn0: [u8; 11] = "ExitProcess"; copy_slice(img, 64666, @fn0[..]);
     }
 }
