@@ -40,7 +40,7 @@ use source_symbol_table::{source_inputs, source_symbols};
 #[cfg(test)]
 use symbol_resolved_trees_to_typed_trees as typing;
 #[cfg(test)]
-use syntax_trees_to_symbol_resolved_trees::resolution;
+use syntax_trees_to_symbol_resolved_trees as resolution;
 use typed_trees::source_state;
 #[cfg(test)]
 use typed_trees_to_prepared_typed_trees as preparation;
@@ -98,7 +98,7 @@ fn fixture_trees(
     let mut request = resolution::ResolutionRequest::new(syntax.unwrap());
     request.sources = Some(std::sync::Arc::new(sources));
     request.top_level_bindings = bindings(&ids);
-    let resolved = resolution::resolve(request).unwrap();
+    let resolved = resolution::test_support::resolve_complete(request).unwrap();
     (typing::lower_symbol_resolved_trees(&resolved).unwrap(), ids)
 }
 

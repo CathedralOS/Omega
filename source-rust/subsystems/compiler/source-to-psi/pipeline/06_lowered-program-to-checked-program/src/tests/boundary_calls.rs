@@ -42,13 +42,14 @@ fn try_typed_in_package(
         .tokenize()
         .unwrap();
     let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
-    let resolved = crate::resolution::resolve(crate::resolution::ResolutionRequest {
-        syntax,
-        sources: Some(Arc::new(sources)),
-        top_level_bindings: Vec::new(),
-        retained_base: None,
-    })
-    .unwrap();
+    let resolved =
+        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
+            syntax,
+            sources: Some(Arc::new(sources)),
+            top_level_bindings: Vec::new(),
+            retained_base: None,
+        })
+        .unwrap();
     crate::typing::lower_symbol_resolved_trees(&resolved)
 }
 
@@ -3660,7 +3661,7 @@ fn named_two_packages(public_map: bool) -> crate::source_state::TypedTrees {
             source_ids[0],
             "Inline",
         ));
-    let resolved = crate::resolution::resolve(request).unwrap();
+    let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
     crate::typing::lower_symbol_resolved_trees(&resolved).unwrap()
 }
 

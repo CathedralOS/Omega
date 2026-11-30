@@ -405,7 +405,7 @@ mod tests {
         let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
         let mut request = crate::resolution::ResolutionRequest::new(syntax);
         request.sources = Some(std::sync::Arc::new(sources));
-        let resolved = crate::resolution::resolve(request).unwrap();
+        let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
         let mut program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
         let handle = program
             .proof_facts

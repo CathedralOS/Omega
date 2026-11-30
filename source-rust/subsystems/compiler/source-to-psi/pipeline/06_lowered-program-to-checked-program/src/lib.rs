@@ -46,7 +46,7 @@ use source_symbol_table::{source_inputs, source_symbols};
 #[cfg(test)]
 use symbol_resolved_trees_to_typed_trees as typing;
 #[cfg(test)]
-use syntax_trees_to_symbol_resolved_trees::resolution;
+use syntax_trees_to_symbol_resolved_trees as resolution;
 #[cfg(test)]
 use typed_trees::source_state;
 #[cfg(test)]

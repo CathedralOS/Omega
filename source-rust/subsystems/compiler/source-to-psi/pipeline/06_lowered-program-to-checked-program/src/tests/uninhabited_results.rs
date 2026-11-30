@@ -1349,7 +1349,7 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
             main_id, handoff_id, "handoff",
         ),
     );
-    let resolved = crate::resolution::resolve(request).unwrap();
+    let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
     let typed = crate::typing::lower_symbol_resolved_trees(&resolved).unwrap();
     let judged = accepted_verdicts(program_from_typed(typed));
     assert_eq!(

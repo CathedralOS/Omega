@@ -245,7 +245,9 @@ public data BuildPlan<'storage> {
         let mut request =
             source_compiler::test_support::resolution::ResolutionRequest::new(syntax.into_trees());
         request.sources = Some(Arc::new(sources));
-        let resolved = source_compiler::test_support::resolution::resolve(request).unwrap();
+        let resolved =
+            source_compiler::test_support::resolution::test_support::resolve_complete(request)
+                .unwrap();
         source_compiler::test_support::typing::lower_symbol_resolved_trees(&resolved).unwrap()
     }
 

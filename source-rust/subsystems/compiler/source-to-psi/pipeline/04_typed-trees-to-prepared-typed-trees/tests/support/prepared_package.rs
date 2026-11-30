@@ -103,9 +103,9 @@ fn typed_with_imports(files: &[(&str, &str)], imports: &[(&str, &str, &str)]) ->
         }
     }
     let mut request = resolution::ResolutionRequest::new(syntax.expect("at least one file"));
-    request.top_level_bindings = resolution::fixture_file_bindings(&sources, imports);
+    request.top_level_bindings = resolution::test_support::fixture_file_bindings(&sources, imports);
     request.sources = Some(std::sync::Arc::new(sources));
-    let resolved = resolution::resolve(request)
+    let resolved = resolution::test_support::resolve_complete(request)
         .unwrap_or_else(|refusal| panic!("resolution refused: {refusal:?}"));
     typing::lower_symbol_resolved_trees(&resolved)
         .unwrap_or_else(|refusal| panic!("typing refused: {refusal:?}"))

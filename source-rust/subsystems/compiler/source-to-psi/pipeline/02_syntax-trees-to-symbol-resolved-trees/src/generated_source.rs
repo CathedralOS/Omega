@@ -25,7 +25,7 @@ pub struct ExtensionRequest {
     Append authored declarations to an already activated source base. Their
     implementations remain pending, exactly as in a fresh source request.
 */
-pub fn resolve_deferred_extension(
+pub(crate) fn resolve_deferred_extension(
     request: ExtensionRequest,
 ) -> Result<DeferredResolvedExtension, Vec<Diagnostic>> {
     let ExtensionRequest {
@@ -79,8 +79,8 @@ impl DeferredResolvedExtension {
 }
 
 /// Materialize the fixture's complete forest through ordinary body completion.
-#[cfg(any(test, feature = "test-support"))]
-pub fn resolve_extension(
+#[cfg(test)]
+pub(crate) fn resolve_extension(
     request: ExtensionRequest,
 ) -> Result<SeededSymbolResolvedTrees, Vec<Diagnostic>> {
     let extension = resolve_deferred_extension(request)?;

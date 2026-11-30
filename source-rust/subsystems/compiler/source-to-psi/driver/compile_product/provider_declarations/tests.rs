@@ -17,7 +17,7 @@ use source_provenance::DependencyScope;
 use std::sync::Arc;
 use symbol_resolved_trees_to_typed_trees as typing;
 use symbols::SymbolHandle;
-use syntax_trees_to_symbol_resolved_trees::resolution;
+use syntax_trees_to_symbol_resolved_trees as resolution;
 
 const PRELUDE: &str = r#"
 public data Build { marker: u64; }
@@ -197,7 +197,7 @@ impl Fixture {
                 ),
             );
         }
-        let resolved = resolution::resolve(request).unwrap();
+        let resolved = resolution::test_support::resolve_complete(request).unwrap();
         let typed = typing::lower_symbol_resolved_trees(&resolved).unwrap();
         let activation = typed
             .machines()

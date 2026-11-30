@@ -256,7 +256,7 @@ public machine build_selection_receiver<'a>(builder: @'a mutable Build) -> @'a m
                 }
             }
         }
-        let resolved = crate::test_support::resolution::resolve(
+        let resolved = crate::test_support::resolution::test_support::resolve_complete(
             crate::test_support::resolution::ResolutionRequest {
                 syntax: syntax.unwrap(),
                 sources: Some(Arc::new(sources)),

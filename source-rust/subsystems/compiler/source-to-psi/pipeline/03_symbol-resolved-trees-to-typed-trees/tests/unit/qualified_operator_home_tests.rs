@@ -219,13 +219,14 @@ pub(crate) fn packages(
     // source/alias association, alongside the authored `use` declaration.
     request.top_level_bindings = top_level_bindings;
     request.sources = Some(Arc::new(sources));
-    let resolved = crate::resolution::resolve(request).map_err(|errors| {
-        errors
-            .into_iter()
-            .map(|error| error.message)
-            .collect::<Vec<_>>()
-            .join("; ")
-    })?;
+    let resolved =
+        crate::resolution::test_support::resolve_complete(request).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| error.message)
+                .collect::<Vec<_>>()
+                .join("; ")
+        })?;
     crate::lower_symbol_resolved_trees(&resolved).map_err(|error| error.message)
 }
 
@@ -355,7 +356,7 @@ machine difference(time: @Time, earlier: Time) -> u64 in Wrapping {
 "#,
     ));
     let program = packages(&units, &[])
-    .expect("the actual Core converter and its authored imports type successfully");
+        .expect("the actual Core converter and its authored imports type successfully");
     let owner = program
         .machines()
         .iter()

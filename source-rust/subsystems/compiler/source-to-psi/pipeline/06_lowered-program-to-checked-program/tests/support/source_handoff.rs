@@ -145,10 +145,12 @@ impl Program {
         }
         let mut request = resolution::ResolutionRequest::new(syntax.expect("at least one file"));
         request.sources = Some(std::sync::Arc::new(sources));
-        let resolved = resolution::resolve(request).map_err(|refusal| EarlierRefusal {
-            stage: "resolution",
-            message: format!("{refusal:?}"),
-            at: String::new(),
+        let resolved = resolution::test_support::resolve_complete(request).map_err(|refusal| {
+            EarlierRefusal {
+                stage: "resolution",
+                message: format!("{refusal:?}"),
+                at: String::new(),
+            }
         })?;
         let typed = typing::lower_symbol_resolved_trees(&resolved).map_err(|diagnostic| {
             EarlierRefusal {

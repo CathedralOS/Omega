@@ -3,14 +3,14 @@
 //! source through the ordinary lexer, parser, resolver and typer, has the
 //! lowered-form checker judge it, and reads what production publishes.
 
-use source_provenance::DependencyScope;
-use source_compiler::representations::declaration_selection::BuildSelectionRequest;
-use source_compiler::representations::declaration_selection::RootBindingOperand;
-use source_compiler::CompileTimings;
 use checked_program_to_psi::{
     AcceptedTerminalSource, BuildCallSite, ProducedTerminalProgram, TerminalBuildBindingOperation,
     TerminalBuildQueryOperation, TerminalBuildRequestOperation, TerminalProductionCustody,
 };
+use source_compiler::CompileTimings;
+use source_compiler::representations::declaration_selection::BuildSelectionRequest;
+use source_compiler::representations::declaration_selection::RootBindingOperand;
+use source_provenance::DependencyScope;
 use std::sync::Arc;
 
 /// The part of the toolchain Build prelude these programs use, declared the
@@ -60,7 +60,10 @@ fn typed(build: &str) -> source_compiler::representations::source_state::TypedTr
     typed_with_prelude(build, PRELUDE)
 }
 
-fn typed_with_prelude(build: &str, prelude: &str) -> source_compiler::representations::source_state::TypedTrees {
+fn typed_with_prelude(
+    build: &str,
+    prelude: &str,
+) -> source_compiler::representations::source_state::TypedTrees {
     typed_with_external_binding(build, prelude, None)
 }
 
@@ -162,21 +165,26 @@ fn typed_with_core_sources(
         }
     }
     let syntax = syntax.unwrap();
-    let bindings = source_compiler::test_support::resolution::fixture_local_and_core_imports(
-        &syntax,
-        &sources,
-        std::path::Path::new("source/library/core"),
-    );
+    let bindings =
+        source_compiler::test_support::resolution::test_support::fixture_local_and_core_imports(
+            &syntax,
+            &sources,
+            std::path::Path::new("source/library/core"),
+        );
     let mut request = source_compiler::test_support::resolution::ResolutionRequest::new(syntax);
     request.sources = Some(Arc::new(sources));
     // The Build script sees the prelude's `Build` as the compiler binds it.
     request.top_level_bindings = bindings;
     request.top_level_bindings.push(
-        source_compiler::representations::source_symbols::SourceScopedTopLevelBinding::new(ids[0], ids[1], "Build"),
+        source_compiler::representations::source_symbols::SourceScopedTopLevelBinding::new(
+            ids[0], ids[1], "Build",
+        ),
     );
     request.top_level_bindings.push(
         source_compiler::representations::source_symbols::SourceScopedTopLevelBinding::new(
-            ids[0], ids[1], "BuildPlan",
+            ids[0],
+            ids[1],
+            "BuildPlan",
         ),
     );
     for (namespace, module) in [("Build", ids[2]), ("BuildDeclarations", ids[3])] {
@@ -186,7 +194,8 @@ fn typed_with_core_sources(
             ),
         );
     }
-    let resolved = source_compiler::test_support::resolution::resolve(request).unwrap();
+    let resolved =
+        source_compiler::test_support::resolution::test_support::resolve_complete(request).unwrap();
     source_compiler::test_support::typing::lower_symbol_resolved_trees(&resolved).unwrap()
 }
 
@@ -309,7 +318,8 @@ fn a_user_declared_build_type_cannot_receive_the_hosts_build() {
     let syntax = frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
     let mut request = source_compiler::test_support::resolution::ResolutionRequest::new(syntax);
     request.sources = Some(Arc::new(files));
-    let resolved = source_compiler::test_support::resolution::resolve(request).unwrap();
+    let resolved =
+        source_compiler::test_support::resolution::test_support::resolve_complete(request).unwrap();
     let typed =
         source_compiler::test_support::typing::lower_symbol_resolved_trees(&resolved).unwrap();
     let source = accepted_frontier(typed, terminal_codec::TerminalPublication::Invocation).unwrap();
@@ -731,9 +741,8 @@ fn published_native_locator(
         .iter()
         .find(|call| call.action == TerminalBuildBindingOperation::BindNative)
         .expect("the published native call keeps its source-issued row");
-    let Some(checked_program_to_psi::TerminalBuildBindingOperand::NativeLocator(
-        locator,
-    )) = &call.operand
+    let Some(checked_program_to_psi::TerminalBuildBindingOperand::NativeLocator(locator)) =
+        &call.operand
     else {
         panic!("the host needs the exact locator shape");
     };
@@ -1004,7 +1013,8 @@ machine build(builder: @mutable Build) { Probe::send::<u64>(9u64); Probe::send(1
         "explicit and inferred applications share one declaration"
     );
     let boundary = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .find(|boundary| {
             boundary.scalar_parameters
@@ -1059,7 +1069,8 @@ machine build(builder: @mutable Build) {
     let module = view.module();
     assert_eq!(module.interfaces.boundary_machines.len(), 2);
     let identities = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .map(|boundary| {
             module
@@ -1150,7 +1161,9 @@ machine build(builder: @mutable Build) {{ Probe::send(Bytes {{ bytes: "{bytes}" 
 
 #[test]
 fn a_case_value_pattern_cannot_discard_its_applied_type() {
-    use source_compiler::representations::source_state::expression::{ExpressionNode, MatchPattern};
+    use source_compiler::representations::source_state::expression::{
+        ExpressionNode, MatchPattern,
+    };
     use source_compiler::representations::source_state::types::TypeReferenceNode;
     let mut typed = typed_with_external_binding(
         "use {omega}/language/core/external_binding.omg as native;
@@ -1220,9 +1233,11 @@ machine build(builder: @mutable Build) { Build::bind_native::<Probe::poke>(build
             base_symbol: owner,
             base_name: type_name,
             arguments: Default::default(),
-            lifetime_arguments: vec![source_compiler::representations::source_state::name::Identifier::generated(
-                "foreign",
-            )],
+            lifetime_arguments: vec![
+                source_compiler::representations::source_state::name::Identifier::generated(
+                    "foreign",
+                ),
+            ],
         });
     let ExpressionNode::StructLiteral(literal) = typed.expression_table.expression_mut(head) else {
         unreachable!("the new case-value pattern is a literal")

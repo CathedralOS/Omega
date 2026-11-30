@@ -2208,7 +2208,7 @@ mod tests {
                 crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
             let mut request = crate::resolution::ResolutionRequest::new(syntax);
             request.sources = Some(std::sync::Arc::new(sources));
-            let resolved = crate::resolution::resolve(request).unwrap();
+            let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
             let typed = crate::prepare_fixture(
                 crate::typing::lower_symbol_resolved_trees(&resolved).unwrap(),
             );
@@ -2312,7 +2312,7 @@ mod tests {
                 crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
             let mut request = crate::resolution::ResolutionRequest::new(syntax);
             request.sources = Some(std::sync::Arc::new(sources));
-            let resolved = crate::resolution::resolve(request).unwrap();
+            let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
             let typed = crate::prepare_fixture(
                 crate::typing::lower_symbol_resolved_trees(&resolved).unwrap(),
             );

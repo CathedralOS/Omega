@@ -92,13 +92,13 @@ fn resolved_library_source(
         crate::test_support::frontend_fixture::parse(&mut syntax, id, &tokens)
             .map_err(|errors| format!("parse source {id:?}: {errors:?}"))?;
     }
-    let bindings = crate::test_support::resolution::fixture_local_and_core_imports(
+    let bindings = crate::test_support::resolution::test_support::fixture_local_and_core_imports(
         &syntax, &sources, &core_root,
     );
     let mut request = crate::test_support::resolution::ResolutionRequest::new(syntax);
     request.sources = Some(Arc::new(sources));
     request.top_level_bindings = bindings;
-    let resolved = crate::test_support::resolution::resolve(request)
+    let resolved = crate::test_support::resolution::test_support::resolve_complete(request)
         .map_err(|errors| format!("resolve actual allocation/core: {errors:?}"))?;
     Ok(resolved)
 }

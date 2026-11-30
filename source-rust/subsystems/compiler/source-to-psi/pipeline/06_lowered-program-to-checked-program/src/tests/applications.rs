@@ -74,20 +74,21 @@ machine entry() -> Applied {{
             .unwrap();
         crate::frontend_fixture::parse(&mut syntax, core, &tokens).unwrap();
     }
-    let resolved = crate::resolution::resolve(crate::resolution::ResolutionRequest {
-        syntax,
-        sources: Some(Arc::new(sources)),
-        top_level_bindings: core
-            .map(|core| {
-                crate::source_symbols::SourceScopedTopLevelBinding::file_import(
-                    source, core, "option",
-                )
-            })
-            .into_iter()
-            .collect(),
-        retained_base: None,
-    })
-    .unwrap();
+    let resolved =
+        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
+            syntax,
+            sources: Some(Arc::new(sources)),
+            top_level_bindings: core
+                .map(|core| {
+                    crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                        source, core, "option",
+                    )
+                })
+                .into_iter()
+                .collect(),
+            retained_base: None,
+        })
+        .unwrap();
     crate::typing::lower_symbol_resolved_trees(&resolved).unwrap()
 }
 
