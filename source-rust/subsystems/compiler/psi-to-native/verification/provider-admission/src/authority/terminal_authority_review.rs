@@ -88,6 +88,7 @@ pub(crate) enum PhysicalAuthorityUse {
     CheckedRegister {
         service: Option<semantic_vocabulary::ServiceId>,
         register_operation: terminal_psi::RegisterOperation,
+        port_value: Option<semantic_vocabulary::ValueId>,
         operation: semantic_vocabulary::OperationId,
     },
 }
@@ -121,6 +122,7 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
         } => PhysicalAuthorityUse::CheckedRegister {
             service: Some(*service),
             register_operation: terminal_psi::RegisterOperation::TaskRegisterActivate,
+            port_value: None,
             operation: *psi_operation,
         },
         AbstractOperation::ReadTaskRegister {
@@ -130,6 +132,7 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
         } => PhysicalAuthorityUse::CheckedRegister {
             service: Some(*service),
             register_operation: terminal_psi::RegisterOperation::TaskRegisterRead,
+            port_value: None,
             operation: *psi_operation,
         },
         AbstractOperation::ReloadSegmentDescriptors {
@@ -140,6 +143,7 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
         } => PhysicalAuthorityUse::CheckedRegister {
             service: Some(*service),
             register_operation: terminal_psi::RegisterOperation::SegmentReload(*kind),
+            port_value: None,
             operation: *psi_operation,
         },
         AbstractOperation::ReadSegmentSelector {
@@ -150,6 +154,7 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
         } => PhysicalAuthorityUse::CheckedRegister {
             service: Some(*service),
             register_operation: terminal_psi::RegisterOperation::SegmentRead(*register),
+            port_value: None,
             operation: *psi_operation,
         },
         AbstractOperation::GlobalDescriptorTable {
@@ -160,6 +165,7 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
         } => PhysicalAuthorityUse::CheckedRegister {
             service: Some(*service),
             register_operation: terminal_psi::RegisterOperation::GlobalDescriptorTable(*operation),
+            port_value: None,
             operation: *psi_operation,
         },
         AbstractOperation::RegisterAccess {
@@ -170,6 +176,10 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
         } => PhysicalAuthorityUse::CheckedRegister {
             service: *service,
             register_operation: event.operation(),
+            port_value: match event {
+                terminal_psi::RegisterAccessEvent::PortWrite { port, .. } => Some(*port),
+                _ => None,
+            },
             operation: *psi_operation,
         },
         AbstractOperation::AtomicEvent { .. }

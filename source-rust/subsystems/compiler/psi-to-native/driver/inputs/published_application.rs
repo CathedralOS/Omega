@@ -314,6 +314,8 @@ fn prepare_issued_program<Publisher>(
         policy_source,
         suppliers: components,
         permissions,
+        terminal_authority_policy: None,
+        terminal_authority_permission_policy: None,
         isolated_execution_grant,
         installation_assumptions,
     })

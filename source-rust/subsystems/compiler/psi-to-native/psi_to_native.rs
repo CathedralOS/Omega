@@ -51,11 +51,32 @@ pub struct NativeProgram {
     terminal: RetainedTerminalArtifact,
     suppliers: driver::inputs::components::VerifiedSuppliers,
     permissions: provider_admission::TerminalAuthorityPermissionPolicy,
+    terminal_authority_policy: Option<provider_admission::TerminalAuthorityPolicy>,
+    terminal_authority_permission_policy:
+        Option<provider_admission::TerminalAuthorityPermissionPolicy>,
     isolated_execution_grant: Option<provider_admission::IsolatedExecutionGrant>,
     installation_assumptions: Vec<installation_conditions::InstallationEnvironmentAssumption>,
 }
 
 impl NativeProgram {
+    /// Supply an explicit receiving mechanism-classification policy for this
+    /// realization (for example, classifying a device-backed port or table).
+    pub fn with_terminal_authority_policy(
+        mut self,
+        policy: provider_admission::TerminalAuthorityPolicy,
+    ) -> Self {
+        self.terminal_authority_policy = Some(policy);
+        self
+    }
+
+    /// Supply an explicit receiving permission policy for deployment admission.
+    pub fn with_terminal_authority_permission_policy(
+        mut self,
+        policy: provider_admission::TerminalAuthorityPermissionPolicy,
+    ) -> Self {
+        self.terminal_authority_permission_policy = Some(policy);
+        self
+    }
     pub fn check_target(&self) -> Result<(), Vec<Diagnostic>> {
         driver::inputs::check_target_inputs(&self.terminal, &mut Vec::new()).map(|_| ())
     }
@@ -137,6 +158,8 @@ impl NativeProgram {
             policy_source,
             suppliers,
             permissions,
+            terminal_authority_policy,
+            terminal_authority_permission_policy,
             isolated_execution_grant,
             installation_assumptions,
         } = self;
@@ -148,9 +171,10 @@ impl NativeProgram {
             installation_assumptions: &installation_assumptions,
             private_entry_ram,
             isolated_execution_grant: isolated_execution_grant.as_ref(),
-            terminal_authority_policy: current_terminal_authority_policy(),
+            terminal_authority_policy: terminal_authority_policy
+                .unwrap_or_else(current_terminal_authority_policy),
             accepted_package_terminal_authority_permission_policy: permissions,
-            terminal_authority_permission_policy: None,
+            terminal_authority_permission_policy,
             image_request: driver::request::image_request(terminal.native_realization_proposal())?,
             scalar_receipts: &mut receipts,
         };

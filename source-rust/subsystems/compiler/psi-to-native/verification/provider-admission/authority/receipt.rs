@@ -177,13 +177,13 @@ impl TerminalAuthorityClosureLeaf {
         service_identity: terminal_psi::TerminalIdentityIndex,
         mechanism: TerminalMechanismIdentity,
         origin: TerminalAuthorityClosureLeafOrigin,
-        exercised: TerminalAuthorityDisposition,
+        exercised: Option<TerminalAuthorityDisposition>,
     ) -> Result<Self, TerminalAuthorityClosureReviewBuildError> {
         let leaf = Self {
             custody: TerminalAuthorityClosureCustody::ProgramRoot { service_identity },
             mechanism,
             origin,
-            exercised: Some(exercised),
+            exercised,
             permitted: None,
         };
         leaf.validate()?;
@@ -234,9 +234,6 @@ impl TerminalAuthorityClosureLeaf {
         ) {
             if self.origin.checked_site().is_none() {
                 return Err(TerminalAuthorityClosureReviewBuildError::MechanismOriginMismatch);
-            }
-            if self.exercised.is_none() {
-                return Err(TerminalAuthorityClosureReviewBuildError::UnclassifiedAuthority);
             }
             if self.permitted.is_some() {
                 return Err(TerminalAuthorityClosureReviewBuildError::AdmissionAxisInconsistent);

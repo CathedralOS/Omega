@@ -170,7 +170,7 @@ pub enum TerminalAuthorityPolicyBuildError {
     UnsupportedSyscallTarget(TerminalMechanismIdentity),
     EmptyCheckedSyscallArgumentContract(TerminalMechanismIdentity),
     EmptyCheckedForeignArgumentContract(TerminalMechanismIdentity),
-    CheckedPortWriteRequiresExactPortIo(TerminalMechanismIdentity),
+    CheckedPortWriteRequiresPortIo(TerminalMechanismIdentity),
     DuplicateMechanism(TerminalMechanismIdentity),
 }
 
@@ -237,10 +237,13 @@ pub fn terminal_authority_policy_with_rows(
             TerminalMechanismIdentity::Syscall(_) => {}
             TerminalMechanismIdentity::CheckedPhysical(physical) => match physical.operation() {
                 CheckedPhysicalOperationIdentity::PortWrite { .. }
-                    if row.disposition.classes() != [TerminalAuthorityClass::PortIo] =>
+                    if !row
+                        .disposition
+                        .classes()
+                        .contains(&TerminalAuthorityClass::PortIo) =>
                 {
                     return Err(
-                        TerminalAuthorityPolicyBuildError::CheckedPortWriteRequiresExactPortIo(
+                        TerminalAuthorityPolicyBuildError::CheckedPortWriteRequiresPortIo(
                             row.mechanism,
                         ),
                     );
