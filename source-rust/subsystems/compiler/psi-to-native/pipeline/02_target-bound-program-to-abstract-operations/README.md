@@ -22,10 +22,11 @@ retires it.
 The build's starting function, implementations and callbacks are joined before
 lowering. The [shared input owner](../../representations/abstract-operations/verified-optimization-input/src/lib.rs)
 keeps that checked record with the lowered program, so later stages read it
-without depending on this stage. The [stage entry](src/lib.rs) exposes selected
-execution and callable lowering, provider preparation and entry admission.
-Callers obtain retained programs, proposals and entry settlements directly from
-the shared input owner.
+without depending on this stage. The [stage entry](src/lib.rs) exposes a single sealed `lower` entry point for
+root lowering (`NativeRootLowering`), callable lowering (`NativeCallableLowering`),
+realization admission (`NativeRealizationAdmission`), and executable entry
+admission (`ExecutableEntryAdmission`). Callers obtain retained programs,
+proposals and entry settlements directly from the shared input owner.
 
 - The [shared proposal owner](../../representations/target-bound-program/proposal/src/native_proposal.rs)
   checks the chosen target, program entry, provider rows and callback

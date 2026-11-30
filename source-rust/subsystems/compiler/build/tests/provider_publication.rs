@@ -861,7 +861,7 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
 #[test]
 fn root_and_private_callable_enforce_the_selected_process_exit() {
     use artifact_lowering::{
-        RetainedNativeProviderInputs, admit_prepared_native_realization, lower_native_callable,
+        NativeCallableLowering, NativeRealizationAdmission, RetainedNativeProviderInputs, lower,
         test_support::{lower_native_execution, prepare_native_providers},
     };
     use provider_realization::{CallableExecutionPreparation, ProgramExecutionPreparation, bind};
@@ -1000,9 +1000,13 @@ machine main() reaches |process_exit|::ProcessExit crashes none terminates {{ ex
     );
     let second_input =
         lower_native_execution(second_proposal, &second_execution, &[], None).unwrap();
-    let errors = admit_prepared_native_realization(second_input, second.artifact(), &base)
-        .err()
-        .expect("the same local process exit boundary cannot be replayed across Psi artifacts");
+    let errors = lower(NativeRealizationAdmission {
+        input: second_input,
+        artifact: second.artifact(),
+        request: &base,
+    })
+    .err()
+    .expect("the same local process exit boundary cannot be replayed across Psi artifacts");
     assert!(
         errors
             .iter()
@@ -1012,9 +1016,13 @@ machine main() reaches |process_exit|::ProcessExit crashes none terminates {{ ex
     let mut other_owner = base;
     other_owner.providers.selected_provider_plans = &changed;
     let root = lower_native_execution(proposal, &execution, &[], None).unwrap();
-    let errors = admit_prepared_native_realization(root, artifact, &other_owner)
-        .err()
-        .expect("the selected process exit cannot be admitted for another owner");
+    let errors = lower(NativeRealizationAdmission {
+        input: root,
+        artifact,
+        request: &other_owner,
+    })
+    .err()
+    .expect("the selected process exit cannot be admitted for another owner");
     assert!(
         errors
             .iter()
@@ -1038,7 +1046,11 @@ machine main() reaches |process_exit|::ProcessExit crashes none terminates {{ ex
                     entry,
                 })
                 .unwrap();
-                let (input, callable_coverage) = lower_native_callable(callable, None).unwrap();
+                let (input, callable_coverage) = lower(NativeCallableLowering {
+                    callable,
+                    scalars: None,
+                })
+                .unwrap();
                 coverage = callable_coverage;
                 request.entry = entry;
                 request.providers.program_provider_context = Some(root_context.as_ref().unwrap());
@@ -1047,7 +1059,11 @@ machine main() reaches |process_exit|::ProcessExit crashes none terminates {{ ex
             } else {
                 lower_native_execution(proposal, &execution, &[], None).unwrap()
             };
-            let result = admit_prepared_native_realization(input, artifact, &request);
+            let result = lower(NativeRealizationAdmission {
+                input,
+                artifact,
+                request: &request,
+            });
             if needs_exit && restricted {
                 let errors = result
                     .err()

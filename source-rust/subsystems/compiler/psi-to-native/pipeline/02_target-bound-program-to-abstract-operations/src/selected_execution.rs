@@ -4,12 +4,7 @@ use target_bound_program::{BoundNativeCallable, PreparedNativeExecution};
 use target_bound_proposal::TerminalNativeRealizationProposal;
 
 /// Lower one independently bound callable to abstract operations.
-///
-/// Only stage 01 imports the target-binding issuer.
-/// ```compile_fail,E0432
-/// use target_bound_program_issuer::BINDER;
-/// ```
-pub fn lower_native_callable(
+pub(crate) fn lower_native_callable(
     callable: BoundNativeCallable<'_, TerminalNativeRealizationProposal>,
     scalar_applications: Option<crate::NativeScalarApplications<'_>>,
 ) -> Result<
