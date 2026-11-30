@@ -107,34 +107,47 @@ fn function_abis(
     target: &TargetOperationPlan,
     types: &crate::preparation::native_geometry::ModuleTypes,
 ) -> Result<std::sync::Arc<[legalized_operations::LegalizedFunctionAbi]>, LegalizationError> {
-    let mut abis: Vec<_> = target
-        .functions
-        .iter()
-        .map(|function| {
-            let mut abi = legalized_operations::LegalizedFunctionAbi {
-                assembly_return: function.assembly_return,
-                assembly_register_versions: function.assembly_register_versions.clone(),
-                machine: function.machine,
-                call_plan: function.graph.call_plan.clone(),
-                entry_scalar_codecs: entry_scalar_codecs(function, types)?,
-                scalar_parameters: function.graph.scalar_parameters.clone(),
-                structural_parameters: function.graph.parameters.clone(),
-                scalar: function.scalar_abi.clone(),
-                mixed_structural_scalar: function.mixed_structural_scalar_abi.clone(),
-            };
-            for value in abi.scalar_values_mut() {
-                value.scalar_type = types
-                    .scalar(value.scalar_type)
-                    .ok_or(LegalizationError::InstructionMetadata {
-                        machine: Some(function.machine),
-                        operation: None,
-                        reason: "function ABI scalar is absent from the accepted closed types",
-                    })?
-                    .as_checking();
-            }
-            Ok(abi)
-        })
-        .collect::<Result<Vec<_>, LegalizationError>>()?;
+    let build_abi = |function: &target_operations::TargetFunction| -> Result<
+        legalized_operations::LegalizedFunctionAbi,
+        LegalizationError,
+    > {
+        let mut abi = legalized_operations::LegalizedFunctionAbi {
+            assembly_return: function.assembly_return,
+            assembly_register_versions: function.assembly_register_versions.clone(),
+            machine: function.machine,
+            call_plan: function.graph.call_plan.clone(),
+            entry_scalar_codecs: entry_scalar_codecs(function, types)?,
+            scalar_parameters: function.graph.scalar_parameters.clone(),
+            structural_parameters: function.graph.parameters.clone(),
+            scalar: function.scalar_abi.clone(),
+            mixed_structural_scalar: function.mixed_structural_scalar_abi.clone(),
+        };
+        for value in abi.scalar_values_mut() {
+            value.scalar_type = types
+                .scalar(value.scalar_type)
+                .ok_or(LegalizationError::InstructionMetadata {
+                    machine: Some(function.machine),
+                    operation: None,
+                    reason: "function ABI scalar is absent from the accepted closed types",
+                })?
+                .as_checking();
+        }
+        Ok(abi)
+    };
+    let mut abis: Vec<_> = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
+        use rayon::prelude::*;
+        target
+            .functions
+            .par_iter()
+            .map(build_abi)
+            .collect::<Result<Vec<_>, LegalizationError>>()?
+    } else {
+        target
+            .functions
+            .iter()
+            .map(build_abi)
+            .collect::<Result<Vec<_>, LegalizationError>>()?
+    };
     abis.sort_unstable_by_key(|row| row.machine);
     if abis
         .windows(2)
