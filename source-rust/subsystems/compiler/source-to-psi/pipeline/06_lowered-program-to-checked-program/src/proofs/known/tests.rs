@@ -474,7 +474,11 @@ fn branch_preparations_borrow_the_authored_disjunctions_and_nested_conjuncts() {
         &values,
         Some(&mut root),
     );
-    let mut branch = BranchPreparation::new(Some((&parent.facts, &root.prepared)));
+    let mut branch = BranchPreparation::new(Some((
+        &parent.facts,
+        &root.prepared,
+        parent.definitions.family(),
+    )));
     let selected = Proposition::Truth;
     let child = Known::prepare(
         &context,

@@ -393,16 +393,42 @@ fn needs_closed_normalization(proposition: &Proposition) -> bool {
     match proposition {
         Proposition::Equal(left, right) => {
             left.scalar_type() == ScalarType::Boolean
-                || left == right
+                || left > right
                 || (is_int_lit(left) && is_int_lit(right))
         }
         Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
             is_int_lit(left) && is_int_lit(right)
         }
-        Proposition::DeclarationIdentity(_)
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. } => true,
+        Proposition::DeclarationIdentity(_) => true,
+        Proposition::Conjunction(children) => {
+            children.len() < 2
+                || children.iter().any(|child| {
+                    matches!(
+                        child,
+                        Proposition::Truth | Proposition::Falsehood | Proposition::Conjunction(_)
+                    ) || needs_closed_normalization(child)
+                })
+                || children.windows(2).any(|pair| pair[0] >= pair[1])
+        }
+        Proposition::Disjunction(children) => {
+            children.len() < 2
+                || children.iter().any(|child| {
+                    matches!(
+                        child,
+                        Proposition::Truth | Proposition::Falsehood | Proposition::Disjunction(_)
+                    ) || needs_closed_normalization(child)
+                })
+                || children.windows(2).any(|pair| pair[0] >= pair[1])
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            (matches!(**conclusion, Proposition::Falsehood)
+                && matches!(**premise, Proposition::ScalarIeeeFloatComparison { .. }))
+                || needs_closed_normalization(premise)
+                || needs_closed_normalization(conclusion)
+        }
         _ => false,
     }
 }
@@ -655,10 +681,17 @@ impl<'source> Known<'source> {
             arrival_definitions: ValueRows::default(),
         };
         // Rows for the values these facts name; every other value of the
-        // namespace reads as undefined (`ValueRows`).
-        let mut defined =
-            ValueFamily::of(values, result.facts.iter().map(|fact| fact.proposition()))
-                .rows(None::<usize>);
+        // namespace reads as undefined (`ValueRows`). A branch reuses its
+        // parent's Arc-backed family directly (any newly introduced value falls
+        // through to `ValueRows::overflow`).
+        let mut defined = branch
+            .as_deref()
+            .and_then(BranchPreparation::parent_family)
+            .cloned()
+            .unwrap_or_else(|| {
+                ValueFamily::of(values, result.facts.iter().map(|fact| fact.proposition()))
+            })
+            .rows(None::<usize>);
         for (index, &fact) in result.equations.iter().enumerate() {
             let fact = &result.facts[fact];
             let Proposition::Equal(ScalarTerm::Value { id, .. }, rhs) = fact.proposition() else {
@@ -1121,7 +1154,21 @@ impl<'source> Known<'source> {
                 continue;
             }
             let transported = match inherited {
-                Some(result) => Cow::Borrowed(result),
+                Some(normalization::Inherited::Unchanged) => {
+                    fact.proposition().visit_value_ids(|id| {
+                        if defined.get(id) == Some(&None)
+                            && let Some(users) = users.get_mut(id)
+                            && users.last() != Some(&index)
+                        {
+                            users.push(index);
+                        }
+                    });
+                    if let Some(scope) = branch.as_deref_mut() {
+                        scope.record(index, index, &self.equations, &transport.selected);
+                    }
+                    continue;
+                }
+                Some(normalization::Inherited::Derived(result)) => Cow::Borrowed(result),
                 None => {
                     #[cfg(test)]
                     {
