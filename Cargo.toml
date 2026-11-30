@@ -130,6 +130,7 @@ members = [
     "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program",
     "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/execution-reach",
     "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/issuer",
+    "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/proposal",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes/published/issuer",

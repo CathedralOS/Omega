@@ -10,7 +10,7 @@ admitted `ValidatedNativeProgramEntrySettlement` before returning a
 use diagnostics::Diagnostic;
 
 use crate::native_artifact_error;
-use verified_optimization_input::ValidatedNativeProgramEntrySettlement;
+use target_bound_program::entry_settlement::ValidatedNativeProgramEntrySettlement;
 
 pub struct FragmentObjectPublicationRequest<'request> {
     pub runtime: Option<

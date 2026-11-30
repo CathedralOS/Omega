@@ -19,6 +19,7 @@ psi-entry-memory = { path = "../../../psi/execution-inputs/entry-memory" }
 runtime-abi = { path = "../../targets/runtime-abi" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 target = { path = "../../targets/target" }
+target-bound-proposal = { path = "../../representations/target-bound-program/proposal" }
 target-vocabulary = { path = "../../representations/target-operations/target-vocabulary" }
 terminal-codec = { path = "../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../psi" }

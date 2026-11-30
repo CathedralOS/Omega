@@ -12,6 +12,7 @@ rayon = "1.11"
 worker-budget = { path = "../../../foundation/worker-budget" }
 build-providers = { path = "../../../build/providers" }
 target-bound-program = { path = "../../representations/target-bound-program" }
+target-bound-proposal = { path = "../../representations/target-bound-program/proposal" }
 native-behavior-exclusions = { path = "../../verification/behavior-exclusions" }
 target-provider-admission = { path = "../../verification/target-providers" }
 provider-correspondence = { path = "../../verification/provider-correspondence" }

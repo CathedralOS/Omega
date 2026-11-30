@@ -584,7 +584,7 @@ pub(crate) fn assess_target_supply(
                 .provider_package
                 .and_then(|package| components.suppliers.get(&package))
                 .ok_or("independent provider has no separately verified supplier package")?;
-            plan.component = Some(verified_optimization_input::ComponentImport::admit(
+            plan.component = Some(target_bound_proposal::ComponentImport::admit(
                 components.receiver.view(),
                 Arc::clone(supplier),
                 &plan.declaration,

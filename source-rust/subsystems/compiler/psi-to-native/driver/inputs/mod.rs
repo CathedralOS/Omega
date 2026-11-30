@@ -10,7 +10,7 @@ use super::request::NativeCompileRequest;
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
 use provider_realization::native_execution::PreparedNativeExecution;
-use verified_optimization_input::{RetainedTerminalArtifact, TerminalNativeRealizationProposal};
+use target_bound_proposal::{RetainedTerminalArtifact, TerminalNativeRealizationProposal};
 
 pub(crate) struct PreparedNativeCompilation<'input> {
     pub(crate) retained: &'input RetainedTerminalArtifact,

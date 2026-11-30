@@ -1,7 +1,7 @@
 //! Prepare native execution from the host-admitted publication and its selected providers.
 use provider_admission::terminal_authority_permissions::admit_package_terminal_authority_permissions;
-use verified_optimization_input::settlement::boundary_application_settlement::BoundaryApplicationSettlement;
-use verified_optimization_input::{
+use target_bound_proposal::settlement::boundary_application_settlement::BoundaryApplicationSettlement;
+use target_bound_proposal::{
     NativeProgramEntrySettlement, RetainedTerminalArtifact, TerminalNativeProposalRequest,
 };
 mod program_entry;
@@ -118,7 +118,7 @@ fn prepare_published_application<Publisher>(
     let plans = entry
         .calling_plans()
         .ok_or_else(|| refuse("executable entry lost its paired arrival plans".into()))?;
-    let root = verified_optimization_input::NativeRootNomination::Program {
+    let root = target_bound_proposal::NativeRootNomination::Program {
         receipt: &receipt,
         bind_physical_adapter: entry.physical_adapter().is_some(),
         entry: NativeProgramEntrySettlement::new(
@@ -191,7 +191,7 @@ pub fn bind_component_export<Publisher>(
     project_root(
         execution,
         artifact,
-        verified_optimization_input::NativeRootNomination::Component(selected),
+        target_bound_proposal::NativeRootNomination::Component(selected),
         vec![root],
         settings,
         exclusions,
@@ -201,7 +201,7 @@ pub fn bind_component_export<Publisher>(
 fn project_root<Publisher>(
     execution: &PublishedSelection<Publisher, SelectedExecution>,
     artifact: &Arc<terminal_codec::CanonicalTerminalArtifact>,
-    root: verified_optimization_input::NativeRootNomination<'_>,
+    root: target_bound_proposal::NativeRootNomination<'_>,
     roots: Vec<terminal_psi::ProofDeclarationId>,
     settings: NativeApplicationSettings<'_>,
     exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
@@ -220,7 +220,7 @@ fn project_root<Publisher>(
         .map(|(_, import)| import.clone())
         .collect();
     let mut calling = realization.calling_applications().to_vec();
-    if let verified_optimization_input::NativeRootNomination::Component(export) = &root {
+    if let target_bound_proposal::NativeRootNomination::Component(export) = &root {
         add_component_calling(artifact, profile, export.provider_boundary(), &mut calling)?;
     }
     for import in &imports {

@@ -1,11 +1,12 @@
 //! Check the host provision roster against an admitted program and retain its runtime facts.
 
-use crate::{AdmittedRuntimeInput, NativeProgramEntrySettlement};
+use crate::AdmittedRuntimeInput;
 use calling_conventions::BoundaryCallingApplication;
 use psi_entry_memory::CheckedPrivateEntryRamRecipe;
 use psi_scalar_applications::AdmittedScalarApplications;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, ScalarType};
 use std::sync::Arc;
+use target_bound_program::entry_settlement::NativeProgramEntrySettlement;
 use target_provider_admission::TerminalTargetProviderProposal;
 use terminal_psi::{BoundaryMachineDeclaration, BoundaryParameterKind, TerminalPsiIdentity};
 
@@ -600,7 +601,10 @@ impl<A> NativeRuntimePlan<A> {
     }
 
     /// A physical adapter can have a different machine ID from the semantic entry.
-    pub fn matches_retained_program(&self, program: &crate::RetainedTerminalArtifact) -> bool {
+    pub fn matches_retained_program(
+        &self,
+        program: &target_bound_proposal::RetainedTerminalArtifact,
+    ) -> bool {
         let proposal = program.native_realization_proposal();
         let Some(entry) = proposal.program_entry() else {
             return false;

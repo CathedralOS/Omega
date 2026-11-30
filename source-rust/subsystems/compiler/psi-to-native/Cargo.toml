@@ -68,6 +68,7 @@ optimization-core = { path = "representations/optimization-records" }
 register-environment = { path = "targets/register-environment" }
 runtime-abi = { path = "targets/runtime-abi" }
 target = { path = "targets/target" }
+target-bound-proposal = { path = "representations/target-bound-program/proposal" }
 terminal-codec = { path = "../psi/artifact/codec" }
 terminal-psi = { path = "../psi" }
 terminal-semantics = { path = "../psi/semantics" }

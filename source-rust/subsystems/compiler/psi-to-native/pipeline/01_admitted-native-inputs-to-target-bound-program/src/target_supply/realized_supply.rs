@@ -13,7 +13,7 @@ use terminal_psi::TerminalModule;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ProviderPlanRealizationInput {
-    pub component: Option<verified_optimization_input::ComponentImport>,
+    pub component: Option<target_bound_proposal::ComponentImport>,
     pub composition_mode: semantic_vocabulary::source_selections::CompositionMode,
     pub schema_declaration: terminal_psi::TerminalIdentityIndex,
     pub schema_application: terminal_psi::TerminalIdentityIndex,
@@ -23,7 +23,7 @@ pub(super) struct ProviderPlanRealizationInput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PlanRealization {
-    component: Option<verified_optimization_input::ComponentImport>,
+    component: Option<target_bound_proposal::ComponentImport>,
     composition_mode: semantic_vocabulary::source_selections::CompositionMode,
     executions: Vec<Option<CompilerIntrinsicExecutionIdentity>>,
 }
@@ -533,7 +533,7 @@ impl SelectedProviderRealization {
             .zip(&mut derived.realizations)
         {
             if let Some(previous) = &row.component {
-                row.component = Some(verified_optimization_input::ComponentImport::admit(
+                row.component = Some(target_bound_proposal::ComponentImport::admit(
                     artifact,
                     Arc::clone(previous.component()),
                     plan,
@@ -572,7 +572,7 @@ impl SelectedProviderRealization {
     }
     pub fn component_imports(
         &self,
-    ) -> impl Iterator<Item = (&ProviderPlan, &verified_optimization_input::ComponentImport)> {
+    ) -> impl Iterator<Item = (&ProviderPlan, &target_bound_proposal::ComponentImport)> {
         self.provider_declarations()
             .iter()
             .zip(&self.realizations)

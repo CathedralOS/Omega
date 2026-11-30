@@ -16,13 +16,13 @@ pub type TerminalCallableRuntimeProvisions<A = Arc<image_emission::NativeForeign
 /// A retained Psi program with the runtime admitted for its selected entry.
 #[derive(Debug)]
 pub struct AdmittedRuntimeProgram {
-    terminal: verified_optimization_input::RetainedTerminalArtifact,
+    terminal: target_bound_proposal::RetainedTerminalArtifact,
     runtime: TerminalRuntimeProvisions,
 }
 
 impl AdmittedRuntimeProgram {
     pub fn finish(
-        terminal: verified_optimization_input::RetainedTerminalArtifact,
+        terminal: target_bound_proposal::RetainedTerminalArtifact,
         plan: verified_optimization_input::runtime_provisions::NativeRuntimePlan<
             published_object::ForeignAdapterObject,
         >,
@@ -43,7 +43,7 @@ impl AdmittedRuntimeProgram {
     pub fn into_parts(
         self,
     ) -> (
-        verified_optimization_input::RetainedTerminalArtifact,
+        target_bound_proposal::RetainedTerminalArtifact,
         TerminalRuntimeProvisions,
     ) {
         (self.terminal, self.runtime)

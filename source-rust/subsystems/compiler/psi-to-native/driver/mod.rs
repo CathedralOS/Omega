@@ -21,9 +21,9 @@ use native_artifact::FinishedNativeImage;
 use provider_admission::ExecutionEngine;
 use provider_realization::native_execution::PreparedNativeExecution;
 use published_object_verification::NativeStageReplay;
-use verified_optimization_input::RetainedTerminalArtifact;
-use verified_optimization_input::{
-    TerminalNativeRealizationProposal, ValidatedNativeProgramEntrySettlement,
+use target_bound_proposal::{
+    RetainedTerminalArtifact, TerminalNativeRealizationProposal,
+    ValidatedNativeProgramEntrySettlement,
 };
 
 pub(crate) fn compile(

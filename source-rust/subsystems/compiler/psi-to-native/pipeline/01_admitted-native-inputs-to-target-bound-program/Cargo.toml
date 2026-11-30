@@ -12,10 +12,10 @@ service-surface = { path = "../../../psi/interfaces/service-surface" }
 component-description = { path = "../../verification/component-description" }
 target-bound-program = { path = "../../representations/target-bound-program" }
 target-bound-program-issuer = { path = "../../representations/target-bound-program/issuer" }
+target-bound-proposal = { path = "../../representations/target-bound-program/proposal" }
 optimization-core = { path = "../../representations/optimization-records" }
 boundary-applications = { path = "../../representations/operation-evidence/boundary-applications" }
 native-execution-scope = { path = "execution-scope" }
-verified-optimization-input = { path = "../../representations/abstract-operations/verified-optimization-input" }
 native-binding-admission = { path = "../../verification/native-bindings" }
 direct-boundary-bindings = { path = "../../verification/provider-correspondence/direct-boundaries" }
 native-intrinsics = { path = "../../targets/intrinsics" }

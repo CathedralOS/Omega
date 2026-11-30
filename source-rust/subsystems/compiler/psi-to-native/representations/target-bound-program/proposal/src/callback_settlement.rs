@@ -120,7 +120,8 @@ mod placement {
     ) -> Result<Vec<NativeCallbackPlacement>, String> {
         let operations = CallbackTerminalOperations::new(
             module
-                .interfaces.callback_applications
+                .interfaces
+                .callback_applications
                 .iter()
                 .map(|application| (application.registrar_machine, application.registrar)),
             module.machines.iter().flat_map(|machine| {
@@ -551,7 +552,8 @@ mod registrar_imports {
             }),
         );
         let declarations = terminal_module
-            .interfaces.boundary_machines
+            .interfaces
+            .boundary_machines
             .iter()
             .map(|declaration| {
                 (

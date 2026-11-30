@@ -2,12 +2,13 @@
 //! Foreign ABI adapters use the target calling contract recorded with each admission.
 pub(crate) mod foreign_adapters;
 
+use target_bound_proposal::NativeProgramEntrySettlement;
+use verified_optimization_input::AdmittedRuntimeInput;
 use verified_optimization_input::runtime_provisions::AdmittedRuntimeForeignCall;
 pub use verified_optimization_input::runtime_provisions::{
     NativeBindingRuntimeInputs, NativeRuntimePlan, TerminalCallableRuntimeProvisions,
     TerminalRuntimeHostProvision, TerminalRuntimeHostProvisions,
 };
-use verified_optimization_input::{AdmittedRuntimeInput, NativeProgramEntrySettlement};
 
 /// An admitted auxiliary native root. Capturing runtime metadata records this
 /// request; the native compiler plans and encodes it before publishing provisions.

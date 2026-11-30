@@ -12,7 +12,7 @@ use native_artifact::{
 };
 use provider_admission::realization_error;
 use published_object_verification::NativeStageReplay;
-use verified_optimization_input::ValidatedNativeProgramEntrySettlement;
+use target_bound_proposal::ValidatedNativeProgramEntrySettlement;
 
 pub(crate) struct EmittedRealizationObject {
     pub stage_replay: NativeStageReplay,
