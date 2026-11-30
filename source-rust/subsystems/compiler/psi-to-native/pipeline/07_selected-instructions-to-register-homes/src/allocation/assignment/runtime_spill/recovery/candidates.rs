@@ -1,8 +1,10 @@
 //! Recovery candidate enumeration, transformation concatenation, and per-function interference indexing.
 
 use register_homes::PostAllocationSelectedTransformation;
+use register_model::RegisterOperandAccess;
 use selected_instructions::{
-    FunctionLiveRanges, SelectedInstructionPlan, VirtualRegisterId, VirtualRegisterOrigin,
+    FunctionLiveRanges, LiveRangeFragment, LiveRangePoint, SelectedBlockId, SelectedFunction,
+    SelectedInstructionPlan, VirtualRegisterId, VirtualRegisterOrigin, terminator_successors,
 };
 
 pub(crate) fn candidates(
@@ -70,10 +72,238 @@ pub(crate) struct BatchFunctionIndex {
     neighbor_offsets: Vec<u32>,
     neighbor_targets: Vec<VirtualRegisterId>,
     pub(super) live_points: Vec<u64>,
+    pub(super) loop_uses: Vec<u64>,
+}
+
+/// Weight of one register occurrence at loop nesting depth `depth`.
+/// Depth 0 (outside loops) is 0; depth 1 is 1; each deeper nesting level
+/// scales by 8x so inner-loop values are strongly protected over outer-loop values.
+#[inline]
+fn loop_depth_weight(depth: u32) -> u64 {
+    if depth == 0 {
+        0
+    } else {
+        1u64 << ((depth - 1).min(16) * 3)
+    }
+}
+
+/// Identifies blocks inside backward-branch intervals `[target..=source]` where
+/// `target <= source`, returning per-`SelectedBlockId` loop nesting depths.
+/// Multiple back-edges targeting the same header merge into one interval
+/// `[header..=max_latch]` so `continue` edges do not inflate nesting depth.
+pub(super) fn compute_loop_block_depths(
+    ranges: &FunctionLiveRanges,
+    body: Option<&SelectedFunction>,
+) -> Vec<u32> {
+    if let Some(body) = body {
+        let block_count = body.blocks.len();
+        if block_count == 0 {
+            return Vec::new();
+        }
+        let position = |id: SelectedBlockId| -> Option<usize> {
+            if body
+                .blocks
+                .get(id.0 as usize)
+                .is_some_and(|block| block.id == id)
+            {
+                Some(id.0 as usize)
+            } else {
+                body.block_index(id)
+            }
+        };
+        let mut max_latch = vec![u32::MAX; block_count];
+        let mut has_back_edge = false;
+        for src_pos in 0..block_count {
+            for successor in terminator_successors(&body.blocks[src_pos].terminator) {
+                if let Some(tgt_pos) = position(successor.block)
+                    && tgt_pos <= src_pos
+                {
+                    has_back_edge = true;
+                    let slot = &mut max_latch[tgt_pos];
+                    let src_u32 = src_pos as u32;
+                    if *slot == u32::MAX || src_u32 > *slot {
+                        *slot = src_u32;
+                    }
+                }
+            }
+        }
+        if !has_back_edge {
+            return Vec::new();
+        }
+        let mut diff = vec![0i32; block_count + 1];
+        for (header, &latch) in max_latch.iter().enumerate() {
+            if latch != u32::MAX {
+                diff[header] += 1;
+                diff[latch as usize + 1] -= 1;
+            }
+        }
+        let max_block_id = (0..block_count)
+            .map(|pos| body.blocks[pos].id.0 as usize)
+            .max()
+            .unwrap_or(0);
+        let mut depths = vec![0u32; max_block_id + 1];
+        let mut active = 0i32;
+        for pos in 0..block_count {
+            active += diff[pos];
+            if active > 0 {
+                depths[body.blocks[pos].id.0 as usize] = active as u32;
+            }
+        }
+        return depths;
+    }
+
+    // Fallback when only `FunctionLiveRanges` is available: infer back-edges
+    // from edge transfers and live-range edge connectors.
+    let mut max_block_id: Option<usize> = None;
+    let mut observe_back_edge = |source: SelectedBlockId, target: SelectedBlockId| {
+        if target.0 <= source.0 {
+            let hi = source.0 as usize;
+            max_block_id = Some(max_block_id.map_or(hi, |prev| prev.max(hi)));
+        }
+    };
+    for transfer in &ranges.edge_transfers {
+        observe_back_edge(transfer.source, transfer.target);
+    }
+    for range in &ranges.virtual_registers {
+        for connector in &range.edge_connectors {
+            observe_back_edge(connector.source, connector.target);
+        }
+    }
+    for unit in &ranges.architectural_units {
+        for connector in &unit.edge_connectors {
+            observe_back_edge(connector.source, connector.target);
+        }
+    }
+    let Some(max_id) = max_block_id else {
+        return Vec::new();
+    };
+    let mut max_latch = vec![u32::MAX; max_id + 1];
+    let mut record = |source: SelectedBlockId, target: SelectedBlockId| {
+        if target.0 <= source.0 {
+            let slot = &mut max_latch[target.0 as usize];
+            if *slot == u32::MAX || source.0 > *slot {
+                *slot = source.0;
+            }
+        }
+    };
+    for transfer in &ranges.edge_transfers {
+        record(transfer.source, transfer.target);
+    }
+    for range in &ranges.virtual_registers {
+        for connector in &range.edge_connectors {
+            record(connector.source, connector.target);
+        }
+    }
+    for unit in &ranges.architectural_units {
+        for connector in &unit.edge_connectors {
+            record(connector.source, connector.target);
+        }
+    }
+    let mut diff = vec![0i32; max_id + 2];
+    for (header, &latch) in max_latch.iter().enumerate() {
+        if latch != u32::MAX {
+            diff[header] += 1;
+            diff[latch as usize + 1] -= 1;
+        }
+    }
+    let mut depths = vec![0u32; max_id + 1];
+    let mut active = 0i32;
+    for id in 0..=max_id {
+        active += diff[id];
+        if active > 0 {
+            depths[id] = active as u32;
+        }
+    }
+    depths
+}
+
+/// Computes per-register depth-weighted occurrence counts inside loop blocks.
+/// Values live-through a loop with zero occurrences inside the loop score 0.
+pub(super) fn compute_loop_uses(
+    ranges: &FunctionLiveRanges,
+    body: Option<&SelectedFunction>,
+    max_reg_id: usize,
+) -> Vec<u64> {
+    let depths = compute_loop_block_depths(ranges, body);
+    if depths.is_empty() {
+        return Vec::new();
+    }
+    let mut loop_uses = vec![0u64; max_reg_id + 1];
+    let block_domains = &ranges.block_domains;
+    let domains_sorted = block_domains
+        .windows(2)
+        .all(|w| w[0].start <= w[1].start && w[0].end <= w[1].end);
+    let block_for_point =
+        |point: LiveRangePoint, fragments: &[LiveRangeFragment]| -> Option<SelectedBlockId> {
+            if !block_domains.is_empty() {
+                if domains_sorted {
+                    let idx = block_domains.partition_point(|d| d.end <= point);
+                    if let Some(d) = block_domains.get(idx)
+                        && d.start <= point
+                        && point < d.end
+                    {
+                        return Some(d.block);
+                    }
+                } else if let Some(d) = block_domains
+                    .iter()
+                    .find(|d| d.start <= point && point < d.end)
+                {
+                    return Some(d.block);
+                }
+            }
+            fragments
+                .iter()
+                .find(|f| f.start <= point && point < f.end)
+                .map(|f| f.block)
+        };
+    for range in &ranges.virtual_registers {
+        let reg_idx = range.virtual_register.0 as usize;
+        if reg_idx >= loop_uses.len() {
+            continue;
+        }
+        let mut total = 0u64;
+        for occ in &range.occurrences {
+            if let Some(block) = block_for_point(occ.point, &range.fragments) {
+                let depth = depths.get(block.0 as usize).copied().unwrap_or(0);
+                if depth > 0 {
+                    let access_cost = match occ.access {
+                        RegisterOperandAccess::UseDef => 2,
+                        _ => 1,
+                    };
+                    total =
+                        total.saturating_add(loop_depth_weight(depth).saturating_mul(access_cost));
+                }
+            }
+        }
+        loop_uses[reg_idx] = total;
+    }
+    for transfer in &ranges.edge_transfers {
+        let src_depth = depths.get(transfer.source.0 as usize).copied().unwrap_or(0);
+        if src_depth > 0
+            && let Some(slot) = loop_uses.get_mut(transfer.argument.0 as usize)
+        {
+            *slot = slot.saturating_add(loop_depth_weight(src_depth));
+        }
+        let tgt_depth = depths.get(transfer.target.0 as usize).copied().unwrap_or(0);
+        if tgt_depth > 0
+            && let Some(slot) = loop_uses.get_mut(transfer.parameter.0 as usize)
+        {
+            *slot = slot.saturating_add(loop_depth_weight(tgt_depth));
+        }
+    }
+    loop_uses
 }
 
 impl BatchFunctionIndex {
+    #[cfg(test)]
     pub(crate) fn new(ranges: &FunctionLiveRanges) -> Self {
+        Self::with_function(ranges, None)
+    }
+
+    pub(crate) fn with_function(
+        ranges: &FunctionLiveRanges,
+        body: Option<&SelectedFunction>,
+    ) -> Self {
         let components =
             crate::allocation::assignment::same_home::SameHomeComponents::from_ranges(ranges);
         let max_reg_id = ranges
@@ -85,6 +315,12 @@ impl BatchFunctionIndex {
                     .interference
                     .iter()
                     .flat_map(|p| [p.lower.0 as usize, p.higher.0 as usize]),
+            )
+            .chain(
+                ranges
+                    .edge_transfers
+                    .iter()
+                    .flat_map(|t| [t.argument.0 as usize, t.parameter.0 as usize]),
             )
             .max()
             .unwrap_or(0);
@@ -127,11 +363,13 @@ impl BatchFunctionIndex {
                 .sum();
             live_points[range.virtual_register.0 as usize] = points;
         }
+        let loop_uses = compute_loop_uses(ranges, body, max_reg_id);
         Self {
             components,
             neighbor_offsets,
             neighbor_targets,
             live_points,
+            loop_uses,
         }
     }
 

@@ -95,11 +95,17 @@ pub fn optimize_selected_instructions(
     if executed.next().is_some() {
         return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
     }
-    let legality = stage_optimized_allocation_legality(
-        ranges,
-        AllocatorAvailabilityRequirement::FramelessLeafCallerSavedViews,
-    )
-    .map_err(SelectedInstructionOptimizationError::Legality)?;
+    let availability = match phase {
+        OptimizationExecutionPhase::PreAllocation => {
+            AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews
+        }
+        OptimizationExecutionPhase::SelectedLowering => {
+            AllocatorAvailabilityRequirement::FramelessLeafCallerSavedViews
+        }
+        _ => return Err(SelectedInstructionOptimizationError::UnsupportedComposition),
+    };
+    let legality = stage_optimized_allocation_legality(ranges, availability)
+        .map_err(SelectedInstructionOptimizationError::Legality)?;
     let run = match phase {
         OptimizationExecutionPhase::SelectedLowering => CompletedRun::SelectedLowering(
             run_selected_lowering_optimizations(legality)

@@ -311,3 +311,274 @@ fn unplaced_component_precedes_neighbors_and_falls_back_after_retirement() {
         None
     );
 }
+
+#[test]
+fn loop_aware_ranking_spills_cold_outer_value_before_hot_loop_accumulator() {
+    use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{
+        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange,
+        VirtualOccurrence,
+    };
+    use semantic_vocabulary::BlockId;
+
+    // CFG: block 0 (preheader) -> block 1 (loop header) -> block 2 (loop latch) -> block 1 (back-edge)
+    //                                                    -> block 3 (exit)
+    let mut ranges = split_ranges(&[], &[], &[(1, 2), (1, 3)]);
+    ranges.block_domains = vec![
+        BlockPointDomain {
+            block: SelectedBlockId(0),
+            source_block: BlockId::new(1).unwrap(),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(10),
+        },
+        BlockPointDomain {
+            block: SelectedBlockId(1),
+            source_block: BlockId::new(2).unwrap(),
+            start: LiveRangePoint(10),
+            end: LiveRangePoint(60),
+        },
+        BlockPointDomain {
+            block: SelectedBlockId(2),
+            source_block: BlockId::new(3).unwrap(),
+            start: LiveRangePoint(60),
+            end: LiveRangePoint(100),
+        },
+        BlockPointDomain {
+            block: SelectedBlockId(3),
+            source_block: BlockId::new(4).unwrap(),
+            start: LiveRangePoint(100),
+            end: LiveRangePoint(110),
+        },
+    ];
+    let back_edge = LiveRangeEdgeConnector {
+        source: SelectedBlockId(2),
+        terminator: SelectedInstructionId(99),
+        polarity_ordinal: 0,
+        psi_edge: None,
+        target: SelectedBlockId(1),
+    };
+    let occ = |point: u32, access: RegisterOperandAccess| VirtualOccurrence {
+        position: LivenessPosition(point),
+        point: LiveRangePoint(point),
+        instruction: SelectedInstructionId(point),
+        operand: 0,
+        access,
+    };
+    // Reg 1: failed hot loop accumulator (used/defined inside loop, long live range).
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: VirtualRegisterId(1),
+        class: RegisterClassId(0),
+        occurrences: vec![
+            occ(12, RegisterOperandAccess::Use),
+            occ(20, RegisterOperandAccess::UseDef),
+            occ(70, RegisterOperandAccess::Use),
+        ],
+        fixed_constraints: Vec::new(),
+        fragments: vec![
+            LiveRangeFragment {
+                block: SelectedBlockId(1),
+                start: LiveRangePoint(10),
+                end: LiveRangePoint(60),
+            },
+            LiveRangeFragment {
+                block: SelectedBlockId(2),
+                start: LiveRangePoint(60),
+                end: LiveRangePoint(100),
+            },
+        ],
+        edge_connectors: vec![back_edge],
+    });
+    // Reg 2: loop-invariant value used once inside the loop.
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: VirtualRegisterId(2),
+        class: RegisterClassId(0),
+        occurrences: vec![
+            occ(2, RegisterOperandAccess::Def),
+            occ(15, RegisterOperandAccess::Use),
+        ],
+        fixed_constraints: Vec::new(),
+        fragments: vec![
+            LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(10),
+            },
+            LiveRangeFragment {
+                block: SelectedBlockId(1),
+                start: LiveRangePoint(10),
+                end: LiveRangePoint(60),
+            },
+        ],
+        edge_connectors: Vec::new(),
+    });
+    // Reg 3: cold outer value live-through the loop with ZERO uses inside the loop,
+    // and fewer total live points than Reg 1.
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: VirtualRegisterId(3),
+        class: RegisterClassId(0),
+        occurrences: vec![
+            occ(4, RegisterOperandAccess::Def),
+            occ(105, RegisterOperandAccess::Use),
+        ],
+        fixed_constraints: Vec::new(),
+        fragments: vec![
+            LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(4),
+                end: LiveRangePoint(10),
+            },
+            LiveRangeFragment {
+                block: SelectedBlockId(3),
+                start: LiveRangePoint(100),
+                end: LiveRangePoint(106),
+            },
+        ],
+        edge_connectors: Vec::new(),
+    });
+
+    let index = BatchFunctionIndex::new(&ranges);
+    let domains = [
+        FailedDomain::in_function(0, &ranges, VirtualRegisterId(1)),
+        FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1)),
+    ];
+    for domain in domains {
+        let mut roster = FunctionRoster::new(
+            0,
+            vec![
+                (0, VirtualRegisterId(1)),
+                (0, VirtualRegisterId(2)),
+                (0, VirtualRegisterId(3)),
+            ],
+        );
+        // 1st victim: cold outer Reg 3 (0 loop uses), NOT hot accumulator Reg 1.
+        assert_eq!(
+            select_roster_candidate(&pressure(0, 1), &roster, Some(&domain)),
+            Some((0, VirtualRegisterId(3)))
+        );
+        roster.remove_register(VirtualRegisterId(3));
+        // 2nd victim: loop-invariant Reg 2 (1 loop use) before accumulator Reg 1 (4 loop uses).
+        assert_eq!(
+            select_roster_candidate(&pressure(0, 1), &roster, Some(&domain)),
+            Some((0, VirtualRegisterId(2)))
+        );
+        roster.remove_register(VirtualRegisterId(2));
+        // 3rd victim: finally the hot accumulator Reg 1.
+        assert_eq!(
+            select_roster_candidate(&pressure(0, 1), &roster, Some(&domain)),
+            Some((0, VirtualRegisterId(1)))
+        );
+    }
+}
+
+#[test]
+fn nested_loop_depth_and_deterministic_vreg_tie_breaking() {
+    use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{
+        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange,
+        VirtualOccurrence,
+    };
+    use semantic_vocabulary::BlockId;
+
+    // Outer loop: blocks 1..=4 (with continue 2->1 and latch 4->1 — same header, depth 1).
+    // Inner loop: blocks 2..=3 (latch 3->2 — nested header, depth 2).
+    let mut ranges = split_ranges(&[], &[], &[(1, 2), (1, 3), (1, 4)]);
+    ranges.block_domains = (0..5)
+        .map(|b| BlockPointDomain {
+            block: SelectedBlockId(b),
+            source_block: BlockId::new(u64::from(b) + 1).unwrap(),
+            start: LiveRangePoint(b * 10),
+            end: LiveRangePoint((b + 1) * 10),
+        })
+        .collect();
+    let edge = |source: u32, target: u32| LiveRangeEdgeConnector {
+        source: SelectedBlockId(source),
+        terminator: SelectedInstructionId(source * 10 + 9),
+        polarity_ordinal: 0,
+        psi_edge: None,
+        target: SelectedBlockId(target),
+    };
+    let occ = |point: u32| VirtualOccurrence {
+        position: LivenessPosition(point),
+        point: LiveRangePoint(point),
+        instruction: SelectedInstructionId(point),
+        operand: 0,
+        access: RegisterOperandAccess::Use,
+    };
+    // Reg 1: inner-loop value (1 use in block 3 at depth 2 => weight 8).
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: VirtualRegisterId(1),
+        class: RegisterClassId(0),
+        occurrences: vec![occ(35)],
+        fixed_constraints: Vec::new(),
+        fragments: vec![LiveRangeFragment {
+            block: SelectedBlockId(3),
+            start: LiveRangePoint(30),
+            end: LiveRangePoint(40),
+        }],
+        edge_connectors: vec![edge(2, 1), edge(4, 1), edge(3, 2)],
+    });
+    // Reg 2: outer-loop value (3 uses in block 4 at depth 1 => weight 3 < 8).
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: VirtualRegisterId(2),
+        class: RegisterClassId(0),
+        occurrences: vec![occ(41), occ(42), occ(43)],
+        fixed_constraints: Vec::new(),
+        fragments: vec![LiveRangeFragment {
+            block: SelectedBlockId(4),
+            start: LiveRangePoint(40),
+            end: LiveRangePoint(50),
+        }],
+        edge_connectors: Vec::new(),
+    });
+    // Reg 3 & Reg 4: tied outer-loop values (both 1 use in block 4, same live points).
+    for reg in [4u32, 3u32] {
+        ranges.virtual_registers.push(VirtualLiveRange {
+            virtual_register: VirtualRegisterId(reg),
+            class: RegisterClassId(0),
+            occurrences: vec![occ(45)],
+            fixed_constraints: Vec::new(),
+            fragments: vec![LiveRangeFragment {
+                block: SelectedBlockId(4),
+                start: LiveRangePoint(40),
+                end: LiveRangePoint(50),
+            }],
+            edge_connectors: Vec::new(),
+        });
+    }
+
+    let index = BatchFunctionIndex::new(&ranges);
+    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1));
+    // Roster intentionally lists Reg 4 before Reg 3 to verify deterministic VirtualRegisterId tie-break.
+    let mut roster = FunctionRoster::new(
+        0,
+        vec![
+            (0, VirtualRegisterId(4)),
+            (0, VirtualRegisterId(3)),
+            (0, VirtualRegisterId(2)),
+            (0, VirtualRegisterId(1)),
+        ],
+    );
+    // Tied 1-use outer-loop candidates: VirtualRegisterId(3) beats VirtualRegisterId(4).
+    assert_eq!(
+        select_roster_candidate(&pressure(0, 1), &roster, Some(&domain)),
+        Some((0, VirtualRegisterId(3)))
+    );
+    roster.remove_register(VirtualRegisterId(3));
+    assert_eq!(
+        select_roster_candidate(&pressure(0, 1), &roster, Some(&domain)),
+        Some((0, VirtualRegisterId(4)))
+    );
+    roster.remove_register(VirtualRegisterId(4));
+    // 3-use outer-loop Reg 2 (weight 3) beats 1-use inner-loop Reg 1 (weight 8).
+    assert_eq!(
+        select_roster_candidate(&pressure(0, 1), &roster, Some(&domain)),
+        Some((0, VirtualRegisterId(2)))
+    );
+    roster.remove_register(VirtualRegisterId(2));
+    assert_eq!(
+        select_roster_candidate(&pressure(0, 1), &roster, Some(&domain)),
+        Some((0, VirtualRegisterId(1)))
+    );
+}
