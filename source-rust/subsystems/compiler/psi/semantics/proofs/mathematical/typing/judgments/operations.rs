@@ -1,0 +1,239 @@
+//! Single-step operation dispatch for iterative typing and conversion judgments.
+
+use super::*;
+
+pub(super) enum StepOutcome<'a> {
+    Value(JudgmentValue),
+    Next(Operation<'a>),
+}
+
+pub(super) fn step_operation<'a>(
+    arena: &mut TermArena,
+    context: &mut Context,
+    pending: &mut Vec<Pending<'a>>,
+    current: Operation<'a>,
+    budget: &mut Budget,
+) -> Result<StepOutcome<'a>, CoreError> {
+    let value = match current {
+        Operation::ReusedInference(ty) => JudgmentValue::Inferred(ty),
+        Operation::CheckConversion(query) => {
+            pending.push(Pending::ConversionType(query));
+            return Ok(StepOutcome::Next(Operation::Infer(query.shared_type)));
+        }
+        Operation::Convert(query) => {
+            if query.terms.left == query.terms.right {
+                JudgmentValue::Converted(true)
+            } else {
+                pending.push(Pending::ConversionScope {
+                    prefix: context.bindings.len(),
+                });
+                pending.push(Pending::Conversion(comparison::Work::SharedSort(query)));
+                return Ok(StepOutcome::Next(Operation::Infer(query.shared_type)));
+            }
+        }
+        Operation::Check { term, expected } => {
+            pending.push(Pending::CheckExpected { term, expected });
+            return Ok(StepOutcome::Next(Operation::Infer(expected)));
+        }
+        Operation::CheckFormed {
+            term,
+            expected,
+            sort,
+        } => {
+            pending.push(Pending::CheckScope {
+                prefix: context.bindings.len(),
+            });
+            if let Term::Pair { first, second } = arena.get(term) {
+                let head = weak_head_normalize(arena, context.signature(), expected, budget)?;
+                if let Term::Sigma { domain, codomain } = arena.get(head) {
+                    pending.push(Pending::CheckPairSecond {
+                        first,
+                        second,
+                        codomain,
+                        prefix: context.bindings.len(),
+                    });
+                    return Ok(StepOutcome::Next(Operation::CheckFormed {
+                        term: first,
+                        expected: domain,
+                        sort: None,
+                    }));
+                }
+            }
+            if let Term::Lambda { domain, body } = arena.get(term) {
+                let head = weak_head_normalize(arena, context.signature(), expected, budget)?;
+                if let Term::Pi {
+                    domain: expected_domain,
+                    codomain,
+                } = arena.get(head)
+                {
+                    pending.push(Pending::CheckLambdaDomain {
+                        domain,
+                        body,
+                        expected_domain,
+                        codomain,
+                    });
+                    return Ok(StepOutcome::Next(Operation::Infer(expected_domain)));
+                }
+            }
+            let Some(expected_sort) = sort else {
+                return Ok(StepOutcome::Next(Operation::Check { term, expected }));
+            };
+            let shared_type = arena.insert(Term::Sort(expected_sort));
+            pending.push(Pending::CheckActual {
+                expected,
+                shared_type,
+            });
+            return Ok(StepOutcome::Next(Operation::Infer(term)));
+        }
+        Operation::Infer(term) => JudgmentValue::Inferred(match *arena.node(term) {
+            Term::Pi { domain, codomain } => {
+                pending.push(Pending::FormationDomain {
+                    formation: Formation::Pi,
+                    domain,
+                    codomain,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(domain)));
+            }
+            Term::Sigma { domain, codomain } => {
+                pending.push(Pending::FormationDomain {
+                    formation: Formation::Sigma,
+                    domain,
+                    codomain,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(domain)));
+            }
+            Term::Squash { ty } => {
+                pending.push(Pending::Layer {
+                    layer: Layer::Squash,
+                    domain: ty,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(ty)));
+            }
+            Term::Box { ty } => {
+                pending.push(Pending::Layer {
+                    layer: Layer::Box,
+                    domain: ty,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(ty)));
+            }
+            Term::Lambda { domain, body } => {
+                pending.push(Pending::LambdaDomain { domain, body });
+                return Ok(StepOutcome::Next(Operation::Infer(domain)));
+            }
+            Term::Pair { first, second } => {
+                pending.push(Pending::PairFirst { second });
+                return Ok(StepOutcome::Next(Operation::Infer(first)));
+            }
+            Term::Apply { function, argument } => {
+                pending.push(Pending::ApplyFunction { function, argument });
+                return Ok(StepOutcome::Next(Operation::Infer(function)));
+            }
+            Term::Fst { pair } => {
+                pending.push(Pending::Projection {
+                    is_first: true,
+                    pair,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(pair)));
+            }
+            Term::Snd { pair } => {
+                pending.push(Pending::Projection {
+                    is_first: false,
+                    pair,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(pair)));
+            }
+            Term::Id { ty, left, right } => {
+                pending.push(Pending::IdentityDomain {
+                    ty,
+                    use_kind: IdentityUse::Formation { left, right },
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(ty)));
+            }
+            Term::Refl { ty, value } => {
+                pending.push(Pending::IdentityDomain {
+                    ty,
+                    use_kind: IdentityUse::Reflexivity { value },
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(ty)));
+            }
+            Term::SquashIntro { ty, value } => {
+                pending.push(Pending::LayerDomain {
+                    layer: Layer::Squash,
+                    ty,
+                    value,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(ty)));
+            }
+            Term::BoxIntro { ty, value } => {
+                pending.push(Pending::LayerDomain {
+                    layer: Layer::Box,
+                    ty,
+                    value,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(ty)));
+            }
+            Term::EmptyElim { ty, scrutinee } => {
+                pending.push(Pending::EmptyTarget { ty, scrutinee });
+                return Ok(StepOutcome::Next(Operation::Infer(ty)));
+            }
+            Term::CaseTwo {
+                motive,
+                zero_branch,
+                one_branch,
+                scrutinee,
+            } => {
+                let two = arena.insert(Term::Two);
+                pending.push(Pending::MotiveType {
+                    motive,
+                    scrutinee_type: two,
+                    use_kind: MotiveUse::Two {
+                        zero_branch,
+                        one_branch,
+                        scrutinee,
+                    },
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(motive)));
+            }
+            Term::BoxElim {
+                motive,
+                body,
+                scrutinee,
+            } => {
+                pending.push(Pending::BoxScrutinee {
+                    motive,
+                    body,
+                    scrutinee,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(scrutinee)));
+            }
+            Term::SquashElim {
+                proposition,
+                function,
+                scrutinee,
+            } => {
+                pending.push(Pending::SquashScrutinee {
+                    proposition,
+                    function,
+                    scrutinee,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(scrutinee)));
+            }
+            Term::IdElim {
+                motive,
+                base,
+                endpoint,
+                proof,
+            } => {
+                pending.push(Pending::IdentityProof {
+                    motive,
+                    base,
+                    endpoint,
+                    proof,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(proof)));
+            }
+            _ => infer_leaf_type(arena, context, term)?,
+        }),
+    };
+    Ok(StepOutcome::Value(value))
+}
