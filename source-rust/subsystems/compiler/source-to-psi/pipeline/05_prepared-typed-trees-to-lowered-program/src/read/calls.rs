@@ -98,7 +98,6 @@ fn argument_source(argument: &Expression) -> SourceOrigin {
 }
 
 mod native_borrows;
-mod run_partitions;
 
 impl<'t> Program<'t> {
     /// An applied signature can only describe the call that owns its source operands.
@@ -2589,9 +2588,6 @@ impl<'t> Program<'t> {
         if let Some(formed) = self.native_borrow(id, slots, &invocation, source)? {
             return Ok(CallBinding::Generic(formed));
         }
-        if let Some(partition) = self.run_partition(id, slots, &invocation, source)? {
-            return Ok(CallBinding::Generic(partition));
-        }
         self.requirement_callbacks(id, invocation.target, invocation.application)?;
         if let Some(application) = self.theorem_application(id, slots, call, invocation, source)? {
             return Ok(CallBinding::Generic(application));
@@ -2623,18 +2619,22 @@ impl<'t> Program<'t> {
         let packed_target = self
             .entered_machine(invocation.target)
             .unwrap_or(invocation.target);
-        if let Some((
-            language_core::sealed_intrinsics::CompilerPrimitive::PackedInteger(primitive),
-            _,
-        )) = self
+        if !self
             .typed
-            .compiler_primitive_schema(packed_target)
-            .map_err(|_| {
-                refuse_at(
-                    id,
-                    Unserved::Call("packed operation has no complete authenticated schema"),
-                )
-            })?
+            .sealed_callable(packed_target)
+            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+            && let Some((
+                language_core::sealed_intrinsics::CompilerPrimitive::PackedInteger(primitive),
+                _,
+            )) = self
+                .typed
+                .compiler_primitive_schema(packed_target)
+                .map_err(|_| {
+                    refuse_at(
+                        id,
+                        Unserved::Call("packed operation has no complete authenticated schema"),
+                    )
+                })?
         {
             if matches!(call, StaticArgumentCall::Statement(_))
                 || invocation.unsupported
@@ -5387,10 +5387,7 @@ impl Touches<'_> {
                 changes || *access != ReferenceAccess::Shared,
                 captures,
             ),
-            ExpressionKind::RunPartition {
-                operands: elements, ..
-            }
-            | ExpressionKind::PackedInteger {
+            ExpressionKind::PackedInteger {
                 operands: elements, ..
             }
             | ExpressionKind::Array { elements } => {

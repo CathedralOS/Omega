@@ -211,6 +211,7 @@ const fn compiler_builtin_execution_tag(execution: CompilerBuiltinExecution) -> 
         CompilerBuiltinExecution::AccessLifecycle { .. } => 253,
         CompilerBuiltinExecution::FixedActivation(_) => 248,
         CompilerBuiltinExecution::EmptyRunRelease => 249,
+        CompilerBuiltinExecution::RunPartition(_) => 247,
         CompilerBuiltinExecution::AccessorScalarAccess { .. } => 250,
         CompilerBuiltinExecution::ProgramImageRetainedSuffixStart => 251,
         CompilerBuiltinExecution::ProgramStorageEntry => 252,
@@ -253,6 +254,10 @@ fn hash_boundary_realization(
             digest.raw(&boundary.get().to_le_bytes());
         }
         BoundaryRealization::EmptyRunRelease => digest.byte(12),
+        BoundaryRealization::RunPartition(operation) => {
+            digest.byte(14);
+            digest.byte(*operation as u8);
+        }
         BoundaryRealization::ProgramImageRetainedSuffixStart => digest.byte(10),
         BoundaryRealization::AccessorScalarAccess(access) => {
             digest.byte(9);

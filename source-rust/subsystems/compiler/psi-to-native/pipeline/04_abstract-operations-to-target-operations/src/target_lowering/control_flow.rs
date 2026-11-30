@@ -627,6 +627,224 @@ mod run_custody {
             site,
         )
     }
+
+    fn run_field_offsets(
+        root_type: semantic_vocabulary::StructuralTypeId,
+        prefix: &[StructuralPathSegment],
+        run: terminal_semantics::RunDescriptorFields,
+        types: &calling_conventions::terminal_layout::StructuralLayouts<'_>,
+    ) -> Result<(u32, u32, u32), LoweringError> {
+        let (_, _, run_offset) = if prefix.is_empty() {
+            (
+                root_type,
+                crate::target_lowering::structural_layout::structural_shape(root_type, types)?,
+                0,
+            )
+        } else {
+            crate::target_lowering::structural_layout::resolve_structural_projection_path(
+                root_type, prefix, types,
+            )?
+        };
+        let mut storage_path = prefix.to_vec();
+        storage_path.push(StructuralPathSegment::Field(run.storage));
+        let (_, _, storage_offset) =
+            crate::target_lowering::structural_layout::resolve_structural_projection_path(
+                root_type,
+                &storage_path,
+                types,
+            )?;
+        let u64_scalar = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .map_err(|_| LoweringError::UnknownStructuralType(run.run_type))?,
+        );
+        let addr_scalar = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::address(64)
+                .map_err(|_| LoweringError::UnknownStructuralType(run.run_type))?,
+        );
+        let base_rel = crate::target_lowering::structural_layout::direct_scalar_field_offset(
+            run.extent_type,
+            run.base,
+            addr_scalar,
+            types,
+        )?;
+        let length_rel = crate::target_lowering::structural_layout::direct_scalar_field_offset(
+            run.extent_type,
+            run.length,
+            u64_scalar,
+            types,
+        )?;
+        let count_rel = crate::target_lowering::structural_layout::direct_scalar_field_offset(
+            run.run_type,
+            run.count,
+            u64_scalar,
+            types,
+        )?;
+        let base = storage_offset
+            .checked_add(base_rel)
+            .ok_or(LoweringError::UnknownStructuralType(run.run_type))?;
+        let length = storage_offset
+            .checked_add(length_rel)
+            .ok_or(LoweringError::UnknownStructuralType(run.run_type))?;
+        let count = run_offset
+            .checked_add(count_rel)
+            .ok_or(LoweringError::UnknownStructuralType(run.run_type))?;
+        Ok((base, length, count))
+    }
+
+    pub(crate) fn lower_partition(
+        operation: &AbstractOperation,
+        site: &mut RowSite<'_>,
+        declaration: &BoundaryMachineDeclaration,
+        settlement: &BoundarySettlementBinding,
+        partition: language_core::sealed_intrinsics::RunPartitionOperation,
+    ) -> Result<(), LoweringError> {
+        use language_core::sealed_intrinsics::RunPartitionOperation;
+        let AbstractOperation::BoundaryCall {
+            psi_operation,
+            boundary,
+            structural_arguments,
+            arguments,
+            result: AbstractBoundaryResult::Structural(result),
+            ..
+        } = operation
+        else {
+            return Err(LoweringError::unsupported_control_flow(
+                site.function.machine,
+            ));
+        };
+        let invalid = |reason| LoweringError::InvalidAccessLifecycle {
+            machine: site.function.machine,
+            operation: *psi_operation,
+            boundary: *boundary,
+            reason,
+        };
+        if settlement.execution
+            != BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::RunPartition(
+                partition,
+            ))
+        {
+            return Err(invalid("run partition changed its admitted execution"));
+        }
+        let result_shape = crate::target_lowering::structural_layout::structural_shape(
+            result.structural_type,
+            site.types,
+        )?;
+        match partition {
+            RunPartitionOperation::Split => {
+                let contract = terminal_semantics::run_split_contract(
+                    site.types.catalog().as_slice(),
+                    declaration,
+                )
+                .map_err(invalid)?;
+                let [source] = structural_arguments.as_slice() else {
+                    return Err(invalid("run split requires one owned run"));
+                };
+                let [cut_id] = arguments.as_slice() else {
+                    return Err(invalid("run split requires one u64 cut"));
+                };
+                if source.access != StructuralAccess::Owned
+                    || result.structural_type != contract.result.structural_type
+                    || result.multiplicity != contract.result.multiplicity
+                {
+                    return Err(invalid("run split changed its admitted invocation"));
+                }
+                let root_type = site
+                    .live
+                    .structural_observation_type(site.function, source.place)
+                    .ok_or_else(|| invalid("run split lost its source root"))?;
+                let (source_base_offset, source_length_offset, source_count_offset) =
+                    run_field_offsets(root_type, &source.path, contract.run, site.types)?;
+                let (left_base_offset, left_length_offset, left_count_offset) = run_field_offsets(
+                    result.structural_type,
+                    &[StructuralPathSegment::Field(contract.left)],
+                    contract.run,
+                    site.types,
+                )?;
+                let (right_base_offset, right_length_offset, right_count_offset) =
+                    run_field_offsets(
+                        result.structural_type,
+                        &[StructuralPathSegment::Field(contract.right)],
+                        contract.run,
+                        site.types,
+                    )?;
+                let cut = super::scalar_sources::source(*cut_id, site.function, site.live)?;
+                let result_home = site.establish_home(*psi_operation, result)?;
+                site.operations
+                    .push(target_operations::TargetUnitOperation::SplitRun {
+                        psi_operation: *psi_operation,
+                        result_home,
+                        source: source.clone(),
+                        cut,
+                        source_base_offset,
+                        source_length_offset,
+                        source_count_offset,
+                        left_base_offset,
+                        left_length_offset,
+                        left_count_offset,
+                        right_base_offset,
+                        right_length_offset,
+                        right_count_offset,
+                        result_byte_size: result_shape.byte_size,
+                        result_alignment: u32::from(result_shape.alignment),
+                    });
+                site.provenance.operations.push(*psi_operation);
+                Ok(())
+            }
+            RunPartitionOperation::Merge => {
+                let contract = terminal_semantics::run_merge_contract(
+                    site.types.catalog().as_slice(),
+                    declaration,
+                )
+                .map_err(invalid)?;
+                let [left, right] = structural_arguments.as_slice() else {
+                    return Err(invalid("run merge requires two owned runs"));
+                };
+                if !arguments.is_empty()
+                    || left.access != StructuralAccess::Owned
+                    || right.access != StructuralAccess::Owned
+                    || result.structural_type != contract.result.structural_type
+                    || result.multiplicity != contract.result.multiplicity
+                {
+                    return Err(invalid("run merge changed its admitted invocation"));
+                }
+                let left_root = site
+                    .live
+                    .structural_observation_type(site.function, left.place)
+                    .ok_or_else(|| invalid("run merge lost its left source root"))?;
+                let right_root = site
+                    .live
+                    .structural_observation_type(site.function, right.place)
+                    .ok_or_else(|| invalid("run merge lost its right source root"))?;
+                let (left_base_offset, left_length_offset, left_count_offset) =
+                    run_field_offsets(left_root, &left.path, contract.run, site.types)?;
+                let (right_base_offset, right_length_offset, right_count_offset) =
+                    run_field_offsets(right_root, &right.path, contract.run, site.types)?;
+                let (result_base_offset, result_length_offset, result_count_offset) =
+                    run_field_offsets(result.structural_type, &[], contract.run, site.types)?;
+                let result_home = site.establish_home(*psi_operation, result)?;
+                site.operations
+                    .push(target_operations::TargetUnitOperation::MergeRun {
+                        psi_operation: *psi_operation,
+                        result_home,
+                        left: left.clone(),
+                        right: right.clone(),
+                        left_base_offset,
+                        left_length_offset,
+                        left_count_offset,
+                        right_base_offset,
+                        right_length_offset,
+                        right_count_offset,
+                        result_base_offset,
+                        result_length_offset,
+                        result_count_offset,
+                        result_byte_size: result_shape.byte_size,
+                        result_alignment: u32::from(result_shape.alignment),
+                    });
+                site.provenance.operations.push(*psi_operation);
+                Ok(())
+            }
+        }
+    }
 }
 
 mod static_interrupts {
@@ -943,7 +1161,12 @@ mod structural_case {
             .position(|candidate| candidate.id == case)
             .and_then(|ordinal| u32::try_from(ordinal).ok())
             .ok_or_else(invalid)?;
-        Ok((tag_byte_offset, case_tag, projection.elements, pointer_slots))
+        Ok((
+            tag_byte_offset,
+            case_tag,
+            projection.elements,
+            pointer_slots,
+        ))
     }
 
     fn prepared_pointer_slots(
@@ -2267,9 +2490,7 @@ mod transfers {
     ) -> bool {
         let argument = &binding.argument;
         if argument.access != parameter.access
-            || !structural_storage_queries::address_joins::is_address_projection(
-                &argument.path,
-            )
+            || !structural_storage_queries::address_joins::is_address_projection(&argument.path)
         {
             return false;
         }

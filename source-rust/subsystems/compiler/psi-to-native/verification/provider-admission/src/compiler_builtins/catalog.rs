@@ -64,6 +64,9 @@ fn compiler_builtin_execution(
         CompilerIntrinsicExecutionIdentity::EmptyRunRelease => {
             Some(CompilerBuiltinExecution::EmptyRunRelease)
         }
+        CompilerIntrinsicExecutionIdentity::RunPartition(operation) => {
+            Some(CompilerBuiltinExecution::RunPartition(operation))
+        }
         CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart => {
             Some(CompilerBuiltinExecution::ProgramImageRetainedSuffixStart)
         }

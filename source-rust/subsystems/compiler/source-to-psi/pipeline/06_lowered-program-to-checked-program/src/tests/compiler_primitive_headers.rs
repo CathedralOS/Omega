@@ -167,54 +167,46 @@ machine main() {}
     ));
     let typed = prepared.trees();
     let machine = |name| super::build_purpose::symbol(typed, name);
-    let application = |declaration| {
+    let specialized = |operation| {
         typed
-            .expression_table
-            .static_machine_applications()
-            .find(|(_, row)| row.binding_declaration == declaration)
-            .expect("closed call to the real declaration")
-            .0
+            .machines()
+            .iter()
+            .find(|machine| {
+                typed.machine_type_parameters(machine).is_empty()
+                    && typed.sealed_callable(machine.symbol)
+                        == Some(
+                            language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                                language_core::sealed_intrinsics::CompilerPrimitive::RunPartition(
+                                    operation,
+                                ),
+                            ),
+                        )
+            })
+            .expect("specialized compiler-provided run partition machine")
     };
-    let split = machine("split");
-    let merge = machine("merge");
-    let split_call = application(split);
-    let merge_call = application(merge);
-    let signature = |call, declaration| {
-        typed
-            .bodyless_callable_signature(call, declaration)
-            .expect("registered declaration")
-            .expect("applied source signature")
-    };
-    let splitter = signature(split_call, split);
-    let merger = signature(merge_call, merge);
-    let run = typed.normalized_type_identity(merger.return_type);
+    let splitter = specialized(language_core::sealed_intrinsics::RunPartitionOperation::Split);
+    let merger = specialized(language_core::sealed_intrinsics::RunPartitionOperation::Merge);
+    let merger_entry = typed.machine_states(merger).first().unwrap();
+    let splitter_entry = typed.machine_states(splitter).first().unwrap();
+    let run = typed.normalized_type_identity(merger_entry.return_type);
     let carry = typed.machine_by_symbol(machine("carry")).unwrap();
     let entry = typed.machine_states(carry).first().unwrap();
     assert_eq!(
         run,
         typed.normalized_type_identity(typed.state_parameters(entry)[0].type_reference)
     );
-    for (header, live_inputs) in [(splitter, 1), (merger, 2)] {
-        assert!(header.type_parameters.is_empty());
-        assert!(!header.contracts.is_empty());
-        for formal in typed
-            .state_signature_parameters(header)
-            .iter()
-            .take(live_inputs)
-        {
+    for (decl, header, live_inputs) in [(splitter, splitter_entry, 1), (merger, merger_entry, 2)] {
+        assert!(typed.machine_type_parameters(decl).is_empty());
+        assert!(
+            !typed.machine_contracts(decl).is_empty() || !typed.state_contracts(header).is_empty()
+        );
+        for formal in typed.state_parameters(header).iter().take(live_inputs) {
             assert_eq!(typed.normalized_type_identity(formal.type_reference), run);
         }
     }
-    assert_ne!(typed.normalized_type_identity(splitter.return_type), run);
-    assert!(
-        typed
-            .bodyless_callable_signature(split_call, merge)
-            .is_err()
-    );
-    assert!(
-        typed
-            .bodyless_callable_signature(merge_call, split)
-            .is_err()
+    assert_ne!(
+        typed.normalized_type_identity(splitter_entry.return_type),
+        run
     );
 }
 

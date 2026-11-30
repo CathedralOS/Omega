@@ -66,7 +66,6 @@ pub use static_operand_identity::{
 };
 pub use typed_trees_methods::{ExactOwnerTypeIdentityRequest, TypeIdentityRequest};
 
-use applied_identities::normalized_domain_index;
 use typed_trees_methods::{callable_type_binders, signature_lifetime_binders};
 
 use crate::source_state::TypedTrees;

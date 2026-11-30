@@ -2,9 +2,11 @@
 #[path = "support/program.rs"]
 mod program;
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-#[path = "support/project.rs"]
-mod project;
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+use program::project;
 
 const DOMAINS: &str = r#"use {omega}/language/core/extent.omg as extent;
 use {omega}/language/core/layout.omg as layout;
@@ -287,7 +289,9 @@ fn run_parts_must_return_both_owned_subsequences() {
     let (output, report) = inspect(&source.replace("right: parts.right", "right: parts.left"));
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("a linear value is still held") || report.contains("already moved"),
+        report.contains("a linear value is still held")
+            || report.contains("already moved")
+            || report.contains("owned storage is used after its value was transferred or consumed"),
         "{report}"
     );
 }
@@ -315,7 +319,10 @@ fn partition_calls_require_live_custody_on_each_consumed_run() {
     }
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 #[test]
 fn merge_evaluates_its_first_nonreturning_operand_in_psi_and_native_code() {
     let source = format!(
@@ -330,24 +337,38 @@ machine main() reaches |process|::ProcessExit crashes Trap {{
     crash Trap;
 }}"#
     );
-    let build = r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as binding;
-use {omega}/language/core/process_exit.omg as process;
-machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Application { name: "partition_order" };
-    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind_native::<|process|::ProcessExit::exit_process>(plan, linux_x86_64,
-        |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    let (target, exit_binding) = (
+        "linux_x86_64",
+        r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned {
             object: "libc.so.6", symbol: "exit", version: "GLIBC_2.2.5"
-        } });
-}"#;
+        } }"#,
+    );
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let (target, exit_binding) = (
+        "macos_arm64",
+        r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol {
+            install_name: "libSystem.B.dylib", symbol: "_exit"
+        } }"#,
+    );
+    let build = format!(
+        r#"use main.omg as app;
+use {{omega}}/language/core/external_binding.omg as binding;
+use {{omega}}/language/core/process_exit.omg as process;
+machine build(plan: @mutable BuildPlan) {{
+    plan.product = BuildProduct::Application {{ name: "partition_order" }};
+    Build::bind(plan, {target}::ProgramEntry, |app|::main);
+    Build::bind_native::<|process|::ProcessExit::exit_process>(plan, {target},
+        {exit_binding});
+}}"#
+    );
     let directory = project::stage(
         "run-partition-order",
-        &[("build.omg", build), ("main.omg", &source)],
+        &[("build.omg", &build), ("main.omg", &source)],
     );
     let inputs = [
         "--target",
-        "linux_x86_64",
+        target,
         "--build-input",
         "build.omg",
         "--build-input",
@@ -358,6 +379,40 @@ machine build(plan: @mutable BuildPlan) {
     assert_eq!(interpreted.status.code(), Some(37), "{interpreted:?}");
     let native = project::build_and_run(directory.path(), &inputs);
     assert_eq!(native.status.code(), Some(37), "{native:?}");
+}
+
+#[test]
+fn split_and_merge_roundtrip_preserves_geometry_and_rejects_broken_contracts() {
+    let roundtrip = r#"
+data Cells = |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>;
+machine carry(input: Cells, cut: u64) -> Cells
+requires cut <= input.count
+ensures
+    result.count == input.count,
+    result.storage.base == input.storage.base,
+    result.storage.length == input.storage.length
+{
+    let parts: |run|::RunParts<WordPlacement, Word> = |run|::split::<WordPlacement, Word>(input, cut);
+    |run|::merge::<WordPlacement, Word>(parts.left, parts.right)
+}"#;
+    let (output, report) = inspect(roundtrip);
+    assert!(
+        output.status.success() && report.contains("psi selected_machine=carry"),
+        "{report}"
+    );
+
+    let (output, report) = inspect(&roundtrip.replace("requires cut <= input.count\n", ""));
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("cannot prove requires clause"), "{report}");
+
+    let bad_merge = r#"
+data Cells = |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>;
+machine carry(left: Cells, right: Cells) -> Cells {
+    |run|::merge::<WordPlacement, Word>(left, right)
+}"#;
+    let (output, report) = inspect(bad_merge);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("cannot prove requires clause"), "{report}");
 }
 
 #[test]

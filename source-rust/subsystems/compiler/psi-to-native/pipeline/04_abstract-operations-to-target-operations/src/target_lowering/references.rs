@@ -2028,18 +2028,18 @@ mod stored_calls {
                         let mut path = formal.path.clone();
                         path.push(StructuralPathSegment::Referent);
                         if !access_covers(supplied.access, formal.access)
-                        || !structural_storage_queries::address_joins::loan_access_permitted(
-                            types.values().copied(),
-                            parameter.structural_type,
-                            &path,
-                            formal.access,
-                            requested,
-                        )
-                    {
-                        return Err(invalid(
-                            "incoming reference exceeds its original access ceiling",
-                        ));
-                    }
+                            || !structural_storage_queries::address_joins::loan_access_permitted(
+                                types.values().copied(),
+                                parameter.structural_type,
+                                &path,
+                                formal.access,
+                                requested,
+                            )
+                        {
+                            return Err(invalid(
+                                "incoming reference exceeds its original access ceiling",
+                            ));
+                        }
                         let source = actual(formal)?;
                         let Some(leaf) = live.references.get(&source) else {
                             if source

@@ -830,9 +830,10 @@ pub(crate) mod structural_signature_wire {
         }
     }
 
-    use language_core::sealed_intrinsics::ActivationOperation;
+    use language_core::sealed_intrinsics::{ActivationOperation, RunPartitionOperation};
     wire_enum! {
         ActivationOp: ActivationOperation, "activation control operation" { 0 => Park, 2 => Prepare, 3 => StepFixed, 4 => Resume }
+        RunPartitionOp: RunPartitionOperation, "run partition operation" { 0 => Split, 1 => Merge }
         Execution: CheckedBoundaryExecution, "checked boundary execution" {
             0 => Provider,
             1 => AccessInitialize,
@@ -848,6 +849,7 @@ pub(crate) mod structural_signature_wire {
             11 => NumericPrimitive,
             12 => LayoutTargetFacts,
             13 => OwnedActivation(operation: ActivationOp),
+            14 => RunPartition(operation: RunPartitionOp),
         }
         Role: BoundaryDeclarationRole, "BoundaryDeclarationRole" { 0 => Callable, 1 => ContractEvidence }
         RequirementKind: BoundaryRequirementKind, "BoundaryRequirementKind" {
@@ -961,7 +963,31 @@ pub(crate) mod structural_signature_wire {
                 assert_eq!(Execution::read(&mut reader).unwrap(), value);
                 assert_eq!(reader.remaining(), 0);
             }
+            for (value, expected) in [
+                (
+                    CheckedBoundaryExecution::RunPartition(
+                        language_core::sealed_intrinsics::RunPartitionOperation::Split,
+                    ),
+                    [14_u8, 0],
+                ),
+                (
+                    CheckedBoundaryExecution::RunPartition(
+                        language_core::sealed_intrinsics::RunPartitionOperation::Merge,
+                    ),
+                    [14_u8, 1],
+                ),
+            ] {
+                let mut writer = Writer::default();
+                Execution::write(&mut writer, &value).unwrap();
+                let bytes = writer.finish();
+                assert_eq!(bytes, expected);
+                let mut reader = Reader::new(&bytes);
+                assert_eq!(Execution::read(&mut reader).unwrap(), value);
+                assert_eq!(reader.remaining(), 0);
+            }
             assert!(Execution::read(&mut Reader::new(&[])).is_err());
+            assert!(Execution::read(&mut Reader::new(&[14])).is_err());
+            assert!(Execution::read(&mut Reader::new(&[14, 2])).is_err());
             assert!(Execution::read(&mut Reader::new(&[255])).is_err());
         }
     }

@@ -1199,10 +1199,7 @@ fn expression_homes<'b>(
         | ExpressionKind::IsCase {
             subject: operand, ..
         } => expression_homes(operand, slots, homes),
-        ExpressionKind::RunPartition {
-            operands: elements, ..
-        }
-        | ExpressionKind::PackedInteger {
+        ExpressionKind::PackedInteger {
             operands: elements, ..
         }
         | ExpressionKind::Array { elements } => {
@@ -3666,11 +3663,6 @@ impl<'a> Lowering<'a> {
                     fresh: true,
                 }))
             }
-            ExpressionKind::RunPartition {
-                operation,
-                signature,
-                operands,
-            } => self.partition_run(*operation, signature, operands, expression.source),
             ExpressionKind::NativeBorrow {
                 operation: form,
                 operand,

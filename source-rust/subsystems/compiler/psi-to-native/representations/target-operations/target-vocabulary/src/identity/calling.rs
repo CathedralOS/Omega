@@ -310,6 +310,15 @@ pub fn encode_boundary_execution_identity(
         BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::EmptyRunRelease) => {
             bytes.push(9)
         }
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::RunPartition(
+            operation,
+        )) => {
+            bytes.push(13);
+            bytes.push(match operation {
+                language_core::sealed_intrinsics::RunPartitionOperation::Split => 0,
+                language_core::sealed_intrinsics::RunPartitionOperation::Merge => 1,
+            });
+        }
         BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::StaticInterrupt {
             boundary,
             operation,
@@ -391,6 +400,13 @@ pub fn encode_binding(bytes: &mut Vec<u8>, binding: &BoundarySettlementBinding) 
         }
         BoundarySettlementRealization::Builtin(realization) => match realization {
             BoundaryRealization::EmptyRunRelease => bytes.push(12),
+            BoundaryRealization::RunPartition(operation) => {
+                bytes.push(14);
+                bytes.push(match operation {
+                    language_core::sealed_intrinsics::RunPartitionOperation::Split => 0,
+                    language_core::sealed_intrinsics::RunPartitionOperation::Merge => 1,
+                });
+            }
             BoundaryRealization::StaticInterrupt {
                 boundary,
                 operation,

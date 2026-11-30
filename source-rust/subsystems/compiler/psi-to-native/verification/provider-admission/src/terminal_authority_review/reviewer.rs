@@ -102,6 +102,9 @@ impl<'a> Reviewer<'a> {
             Some(terminal_psi::CheckedBoundaryExecution::EmptyRunRelease) => {
                 Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::EmptyRunRelease)
             }
+            Some(terminal_psi::CheckedBoundaryExecution::RunPartition(operation)) => {
+                Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::RunPartition(operation))
+            }
             _ => lifecycle,
         };
         if let Some(intrinsic) = intrinsic {

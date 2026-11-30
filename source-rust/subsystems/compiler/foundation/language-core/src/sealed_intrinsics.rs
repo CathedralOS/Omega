@@ -76,7 +76,12 @@ pub enum SealedIntrinsic {
 impl SealedIntrinsic {
     /// These operations publish a closed copy of their authored bodyless header.
     pub fn specializes_bodyless_header(self) -> bool {
-        matches!(self, Self::OwnedActivation(_) | Self::EmptyRunRelease)
+        matches!(
+            self,
+            Self::OwnedActivation(_)
+                | Self::EmptyRunRelease
+                | Self::CompilerPrimitive(CompilerPrimitive::RunPartition(_))
+        )
     }
 }
 

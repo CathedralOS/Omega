@@ -150,6 +150,7 @@ impl Program<'_> {
                         machine.supply_mode,
                         source_declarations::MachineSupplyMode::Boundary
                             | source_declarations::MachineSupplyMode::ExternalRealization { .. }
+                            | source_declarations::MachineSupplyMode::CompilerProvided
                     )
             })
             .map_or(target, |machine| machine.symbol);

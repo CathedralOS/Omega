@@ -18,6 +18,7 @@ pub enum CompilerIntrinsicExecutionIdentity {
     ProgramStorageEntry,
     AccessLifecycle(terminal_psi::TerminalAccessLifecycleOperation),
     EmptyRunRelease,
+    RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
     AccessorScalarAccess {
         contract: [u8; 32],
         placement_commitment: [u8; 32],
@@ -202,6 +203,7 @@ enum IntrinsicTag {
     StaticInterrupt = 17,
     EmptyRunRelease = 18,
     FixedActivation = 19,
+    RunPartition = 20,
 }
 
 pub fn compiler_intrinsic_execution_identity_bytes(
@@ -231,6 +233,14 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         Execution::ProgramImageRetainedSuffixStart => IntrinsicTag::ProgramImageRetainedSuffixStart,
         Execution::ProgramStorageEntry => IntrinsicTag::ProgramStorageEntry,
         Execution::EmptyRunRelease => IntrinsicTag::EmptyRunRelease,
+        Execution::RunPartition(operation) => {
+            use language_core::sealed_intrinsics::RunPartitionOperation as Op;
+            bytes[1] = match operation {
+                Op::Split => 0,
+                Op::Merge => 1,
+            };
+            IntrinsicTag::RunPartition
+        }
         Execution::FixedActivation(operation) => {
             use language_core::sealed_intrinsics::ActivationOperation as Op;
             bytes[1] = match operation {

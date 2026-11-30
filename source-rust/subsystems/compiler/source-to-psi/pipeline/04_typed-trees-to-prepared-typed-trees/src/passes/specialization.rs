@@ -869,10 +869,13 @@ fn specialize_application(
         return Ok(None);
     }
     bind(program, application, &operands)?;
-    if program
-        .compiler_primitive_schema(callee)
-        .map_err(|_| unserved("compiler primitive has no complete authenticated schema"))?
-        .is_some()
+    if !program
+        .sealed_callable(callee)
+        .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+        && program
+            .compiler_primitive_schema(callee)
+            .map_err(|_| unserved("compiler primitive has no complete authenticated schema"))?
+            .is_some()
     {
         return Ok(None);
     }
@@ -1664,7 +1667,11 @@ fn copied_parts(
     // identifies the original declaration; invocation regions do not select a
     // separate executable body.
     let sealed_header = machine.has_bodyless_signature()
-        && machine.supply_mode == source_declarations::MachineSupplyMode::Boundary
+        && matches!(
+            machine.supply_mode,
+            source_declarations::MachineSupplyMode::Boundary
+                | source_declarations::MachineSupplyMode::CompilerProvided
+        )
         && program
             .sealed_callable(symbol)
             .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header());
@@ -1681,7 +1688,8 @@ fn copied_parts(
         && !machine.target_family_interface
         && !machine.structural_type_equations_pending
         && !machine.service_reach_is_installation_bound
-        && plan.checked_summary == source_declarations::TerminationGuarantee::NoGuarantee
+        && (sealed_header
+            || plan.checked_summary == source_declarations::TerminationGuarantee::NoGuarantee)
         && program.authored_service_reach_rows_for(symbol).all(|row| {
             !row.installation_bound
                 && row.targets.iter().all(|target| {

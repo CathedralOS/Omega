@@ -482,6 +482,7 @@ mod tests {
 pub enum CompilerBuiltinExecution {
     FixedActivation(crate::FixedActivationBinding),
     EmptyRunRelease,
+    RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
     StaticInterrupt {
         boundary: semantic_vocabulary::BoundaryMachineId,
         operation: language_core::static_interrupts::StaticInterruptOperation,

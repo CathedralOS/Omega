@@ -1047,10 +1047,7 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
             }
             expression(place, false, sites);
         }
-        ExpressionKind::RunPartition {
-            operands: elements, ..
-        }
-        | ExpressionKind::PackedInteger {
+        ExpressionKind::PackedInteger {
             operands: elements, ..
         }
         | ExpressionKind::Array { elements } => {

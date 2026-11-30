@@ -1910,7 +1910,6 @@ fn same_under_captures(
             | ExpressionKind::ByteLiteral(_)
         | ExpressionKind::StorageLocation { .. }
             | ExpressionKind::CollectionMeasure { .. }
-                | ExpressionKind::RunPartition { .. }
             | ExpressionKind::PackedInteger { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
                 | ExpressionKind::ByteElement { .. }

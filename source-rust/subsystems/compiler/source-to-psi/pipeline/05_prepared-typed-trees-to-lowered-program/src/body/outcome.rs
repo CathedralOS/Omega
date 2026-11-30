@@ -731,10 +731,7 @@ impl<'b> Walk<'b> {
                     expression.result,
                 ))
             }
-            ExpressionKind::RunPartition {
-                operands: elements, ..
-            }
-            | ExpressionKind::PackedInteger {
+            ExpressionKind::PackedInteger {
                 operands: elements, ..
             } => {
                 for element in elements {

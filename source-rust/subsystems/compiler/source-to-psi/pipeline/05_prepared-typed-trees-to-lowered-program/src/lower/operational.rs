@@ -220,10 +220,7 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
                 expression(machine, argument)?;
             }
         }
-        ExpressionKind::RunPartition {
-            operands: elements, ..
-        }
-        | ExpressionKind::PackedInteger {
+        ExpressionKind::PackedInteger {
             operands: elements, ..
         }
         | ExpressionKind::Array { elements } => {
