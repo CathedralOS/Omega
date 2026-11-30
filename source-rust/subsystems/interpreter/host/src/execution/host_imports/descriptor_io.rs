@@ -111,7 +111,10 @@ impl<'input> DescriptorIoImport<'input> {
             output,
         )?;
         if let Some(adapter) = &mut adapter
-            && matches!(adapter.contract.abi, DescriptorAbi::LinuxKernel)
+            && matches!(
+                adapter.contract.abi,
+                DescriptorAbi::LinuxKernel | DescriptorAbi::DarwinLibSystem
+            )
             && matches!(
                 adapter.contract.operation,
                 DescriptorOperation::Write | DescriptorOperation::Read
@@ -518,10 +521,12 @@ impl TerminalEffectHandler for DescriptorIoImport<'_> {
                 Ok(result)
             }
             DescriptorOperation::Read => {
-                let linux_file = matches!(self.contract.abi, DescriptorAbi::LinuxKernel)
-                    && self.linux_filesystem.as_ref().is_some_and(|filesystem| {
-                        *descriptor != 0 || !filesystem.models_standard(*descriptor)
-                    });
+                let linux_file = matches!(
+                    self.contract.abi,
+                    DescriptorAbi::LinuxKernel | DescriptorAbi::DarwinLibSystem
+                ) && self.linux_filesystem.as_ref().is_some_and(|filesystem| {
+                    *descriptor != 0 || !filesystem.models_standard(*descriptor)
+                });
                 if *descriptor != 0 && !linux_file {
                     if !matches!(self.contract.abi, DescriptorAbi::WindowsCrt) {
                         return Err(TerminalEffectRejection::new(

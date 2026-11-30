@@ -125,7 +125,13 @@ fn prepare_filesystem(
     if !inputs.private_filesystem {
         return Ok((TerminalFilesystemDelegation::StandardStreamsOnly, None));
     }
-    if matches!(profile, TargetProfile::LinuxX64 | TargetProfile::LinuxArm64) {
+    if matches!(
+        profile,
+        TargetProfile::LinuxX64
+            | TargetProfile::LinuxArm64
+            | TargetProfile::MacosArm64
+            | TargetProfile::MacosX64
+    ) {
         return Ok((
             TerminalFilesystemDelegation::Private {
                 initial_files: inputs.files.clone(),

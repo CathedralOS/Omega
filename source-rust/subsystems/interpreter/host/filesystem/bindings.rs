@@ -26,6 +26,7 @@ use super::{TerminalRuntimeError, matches_platform_c_symbol, native_provider::re
 use crate::execution::TerminalFilesystemDelegation;
 
 pub(super) mod linux;
+pub(super) mod private_posix;
 mod windows;
 pub(super) use linux::LinuxFilesystemWrite;
 pub(super) use windows::mapped::WindowsFilesystemImport;
@@ -53,6 +54,7 @@ pub(super) struct FilesystemContext {
 
 struct PrivateFilesystem {
     state: RefCell<native_provider_runtime::PrivateLinuxFilesystem>,
+    errno: Rc<std::cell::Cell<i32>>,
     output_paths: Vec<Vec<u8>>,
     capture_bytes: usize,
 }
@@ -217,6 +219,7 @@ impl FilesystemContext {
                 .map_err(TerminalRuntimeError::PrivateFilesystemSetup)?;
                 private = Some(Rc::new(PrivateFilesystem {
                     state: RefCell::new(state),
+                    errno: Rc::new(std::cell::Cell::new(0)),
                     output_paths,
                     capture_bytes,
                 }));
@@ -288,6 +291,10 @@ impl FilesystemContext {
         &self,
     ) -> Option<&RefCell<native_provider_runtime::PrivateLinuxFilesystem>> {
         self.private.as_ref().map(|private| &private.state)
+    }
+
+    pub(super) fn private_errno(&self) -> Option<&Rc<std::cell::Cell<i32>>> {
+        self.private.as_ref().map(|private| &private.errno)
     }
 
     pub(super) fn declared_files(&self) -> Result<crate::ObservedFiles, TerminalRuntimeError> {

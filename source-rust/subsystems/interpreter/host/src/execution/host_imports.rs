@@ -558,6 +558,13 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                 ));
+                bind_admitted!(filesystem::private_posix::PrivatePosixLibcImport::admit(
+                    &context.filesystem,
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
                 bind_admitted!(filesystem::WindowsFilesystemImport::admit(
                     &context.filesystem,
                     program,
