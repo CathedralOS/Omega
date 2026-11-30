@@ -3,6 +3,26 @@
 //! `function_fragments` relates those sections to instruction and stack evidence.
 //! `object` links private callback and component objects. `entries` binds physical,
 //! hosted and foreign shims. `image` writes the container and checks its bytes.
+//!
+//! Stage 15 reads `published-object` and `machine-code` directly without
+//! re-exporting their boundary or bridge types, and without linking Stage 14's
+//! issuer:
+//!
+//! ```compile_fail,E0432
+//! use published_object_issuer::OBJECT_PUBLISHER;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use image_emission::BoundaryExecutionRecord;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use image_emission::NativeEntryBridge;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use image_emission::NativeForeignBridge;
+//! ```
 
 #![forbid(unsafe_code)]
 
@@ -35,9 +55,7 @@ mod object;
 pub(crate) mod object_artifact;
 mod unwind_check;
 pub use entries::callable_entry_transport::{
-    CallableEntryTransport, EncodedPrivateEntry, NativeBodyCpuState, bind_private_function_entry,
-    observe_native_body_cpu_state, observe_native_constant_operand,
-    observe_native_function_cpu_state,
+    NativeBodyCpuState, bind_private_function_entry, observe_native_body_cpu_state,
 };
 pub use entries::foreign_adapter::{
     NativeForeignAdapterEmissionError, NativeForeignAdapterImage, emit_native_foreign_adapter,
@@ -45,11 +63,10 @@ pub use entries::foreign_adapter::{
 pub use entries::physical_entry::{
     EncodedPhysicalEntry, InstalledPhysicalCpuRequirement, PhysicalEntryBinding,
     PhysicalEntryPartitions, PhysicalEntryRequirements, PhysicalEntryStackRequirement,
-    PhysicalIncomingStackRequirement, bind_encoded_physical_entry,
+    bind_encoded_physical_entry,
 };
-pub use object::component_object::{
-    ComponentFunctionImage, component_export_symbol, prepare_component_function_image,
-};
+pub(crate) use object::component_object::component_export_symbol;
+pub use object::component_object::{ComponentFunctionImage, prepare_component_function_image};
 pub use object::component_shared_image::{
     ComponentSharedContainer, ComponentSharedImage, ComponentSharedImageEmissionError,
     emit_component_shared_image,
@@ -70,13 +87,13 @@ pub use function_fragments::replay::{FragmentReplay, PhysicalEncodingReadback};
 
 pub use object_artifact::replay::boundary::byte_sequence_custody::linux_write_line_custody_is_exact;
 pub use object_artifact::replay::boundary::completion_receipts::completion_receipts_have_exact_custody;
-pub(crate) use object_artifact::stack_demand::StackDemand;
-pub use object_artifact::stack_demand::{ObjectStackError, derive_stack_demand};
+pub(crate) use object_artifact::stack_demand::{
+    ObjectStackError, StackDemand, derive_stack_demand,
+};
 pub use object_artifact::{
     NativeInstructionSourceRows, ObjectArtifact, ObjectBoundarySettlement, ObjectCodeAttribution,
     ObjectForeignCall, ObjectFunction, ObjectScalarCallStack, ObjectUnitCallStack,
-    derive_normalized_foreign_call_custody, fragment_instruction_span, place_foreign_call,
-    resolve_instruction_sequence,
+    place_foreign_call,
 };
 pub(crate) use object_artifact::{
     ObjectCompilerPrivateFunction, ObjectPortEffect, ObjectScalarStack, ObjectUnitStack,
@@ -92,24 +109,11 @@ pub use image::final_image_validation::native_code_layouts::{
     LinkedNativeCodeLayout, LinkedNativeCodeRegion, inspect_native_code_layouts,
 };
 pub use image::image_output::{
-    ExecutableImage, ExecutableImageEmissionRequest, ImageApplicationMetadataError,
-    ObjectContainer, RequestedExecutableImage, can_emit_executable_image, emit_executable_image,
-    validate_direct_executable_image, validate_direct_executable_image_output,
+    ExecutableImage, ExecutableImageEmissionRequest, RequestedExecutableImage,
+    emit_executable_image, validate_direct_executable_image,
+    validate_direct_executable_image_output,
 };
 
-pub use machine_code::BoundaryExecutionRecord;
-
-pub use object_artifact::installed_stack::{
-    installed_interrupt_stack_requirement, require_installed_root_provision,
-};
+pub use object_artifact::installed_stack::require_installed_root_provision;
 
 mod object_input;
-
-/// Executable image bindings retain the exact origin of physical planning.
-/// Stage 15 reads `published-object` without linking stage 14's issuer:
-///
-/// ```compile_fail,E0432
-/// use published_object_issuer::OBJECT_PUBLISHER;
-/// ```
-pub type NativeEntryBridge = published_object::NativeEntryBridge;
-pub type NativeForeignBridge = published_object::NativeForeignBridge;

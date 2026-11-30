@@ -376,7 +376,7 @@ pub struct ObjectCompilerPrivateFunction {
     pub source_psi: TerminalPsiIdentity,
     pub function: ObjectPrivateFunctionEntry,
     pub body: std::sync::Arc<ObjectArtifact>,
-    pub entry_bridge: Option<crate::NativeEntryBridge>,
+    pub entry_bridge: Option<published_object::NativeEntryBridge>,
     pub entry_effects: calling_conventions::StateEffectsEvidence,
     pub inbound: calling_conventions::BoundaryEntryPlan,
     pub inbound_ordinals: Vec<u32>,
@@ -423,7 +423,7 @@ pub struct PrivateObjectSymbolBinding {
 pub struct PrivateFunctionObject {
     pub identity: function_identity::MachineFunctionIdentity,
     pub body: std::sync::Arc<ObjectArtifact>,
-    pub entry_bridge: Option<crate::NativeEntryBridge>,
+    pub entry_bridge: Option<published_object::NativeEntryBridge>,
     pub entry_effects: calling_conventions::StateEffectsEvidence,
     pub inbound: calling_conventions::BoundaryEntryPlan,
     pub inbound_ordinals: Vec<u32>,

@@ -266,7 +266,8 @@ fn derive_object_physical_evidence(
     }
 
     let boundary_identities = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .map(|boundary| {
             (

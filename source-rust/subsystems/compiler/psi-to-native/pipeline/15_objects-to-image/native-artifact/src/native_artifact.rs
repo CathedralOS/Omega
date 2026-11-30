@@ -23,16 +23,11 @@ use terminal_authority_receipts::{
 };
 use terminal_psi::{TerminalIdentityTable, TerminalModule};
 
-#[path = "dynamic_elf.rs"]
 mod dynamic_elf;
-#[path = "identity.rs"]
 mod identity;
-#[path = "mixed_structural_scalar.rs"]
 mod mixed_structural_scalar;
-#[path = "provider_execution.rs"]
 pub(crate) mod provider_execution;
 #[cfg(test)]
-#[path = "native_artifact_tests.rs"]
 mod tests;
 
 pub use crate::physical::NativePhysicalEvidenceDerivation;

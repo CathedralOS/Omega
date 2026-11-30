@@ -36,10 +36,12 @@ pub(super) fn replay_provider_executions(
                 "native binding cannot replace builtin settlement custody",
             ));
         }
-        let boundary =
-            find_boundary_machine(&module.interfaces.boundary_machines, installed.settlement.boundary)
-                .ok_or(ProviderExecutionReplayError::AbsentSettlementBoundary)?;
-        let image_emission::BoundaryExecutionRecord::AdmittedProvider(execution) =
+        let boundary = find_boundary_machine(
+            &module.interfaces.boundary_machines,
+            installed.settlement.boundary,
+        )
+        .ok_or(ProviderExecutionReplayError::AbsentSettlementBoundary)?;
+        let machine_code::BoundaryExecutionRecord::AdmittedProvider(execution) =
             installed.settlement.execution
         else {
             continue;

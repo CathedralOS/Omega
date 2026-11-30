@@ -1,0 +1,254 @@
+use super::{
+    BoundarySettlementRecord, ClaimId, CompletionClaimSource, CompletionCustodyError,
+    CompletionReceipt, ContentPlaceSegment, ContentPlaceVersion, StructuralArgument,
+    StructuralPathSegment, completion_receipts_have_exact_custody,
+    derive_completion_provider_custody, validate_completion_custody,
+};
+
+fn settlement(
+    arguments: Vec<StructuralArgument>,
+    completion_claim_sources: Vec<CompletionClaimSource>,
+    completion_receipts: Vec<CompletionReceipt>,
+) -> BoundarySettlementRecord {
+    let provider_execution =
+        machine_code::ProviderExecutionRecord::new(1, 2, 3, 4, 5).expect("provider execution");
+    let completion_provider_custody = derive_completion_provider_custody(
+        machine_code::BoundaryExecutionRecord::AdmittedProvider(provider_execution),
+        &completion_claim_sources,
+        &completion_receipts,
+    )
+    .unwrap_or_default();
+    BoundarySettlementRecord {
+        invocation_site: semantic_vocabulary::OperationId::new(1)
+            .expect("operation")
+            .into(),
+        boundary: semantic_vocabulary::BoundaryMachineId::new(1).expect("boundary"),
+        execution: machine_code::BoundaryExecutionRecord::AdmittedProvider(provider_execution),
+        realization: target_vocabulary::BoundaryRealization::MetadataOnlyPort(
+            target_vocabulary::MetadataOnlyPortRealization {
+                effect_operation: semantic_vocabulary::OperationId::new(2)
+                    .expect("effect operation"),
+                service: semantic_vocabulary::ServiceId::new(1).expect("service"),
+                port: 0x20,
+                value: 0x20,
+            },
+        ),
+        scalar_arguments: Vec::new(),
+        runtime_scalar_arguments: Vec::new(),
+        arguments,
+        byte_sequence_arguments: Vec::new(),
+        completion_claim_sources,
+        completion_receipts,
+        completion_provider_custody,
+        native_result: machine_code::BoundaryResultRecord::Unit,
+        operation_ordinal: 1,
+        code_offset: 0,
+        byte_count: 0,
+    }
+}
+
+fn receipt(claim: u64, argument_index: u32) -> CompletionReceipt {
+    CompletionReceipt {
+        claim: ClaimId::new(claim).expect("claim"),
+        argument_index,
+        path: Vec::new(),
+    }
+}
+
+fn argument(place: u64) -> StructuralArgument {
+    StructuralArgument {
+        access: terminal_psi::StructuralAccess::Owned,
+        place: semantic_vocabulary::PlaceId::new(place).expect("place"),
+        path: Vec::new(),
+    }
+}
+
+fn source(claim: u64, place: u64) -> CompletionClaimSource {
+    let claim = ClaimId::new(claim).expect("claim");
+    CompletionClaimSource {
+        claim,
+        entry: Some(terminal_psi::EntryClaim {
+            claim,
+            input: semantic_vocabulary::PlaceId::new(place).expect("place"),
+            path: Vec::new(),
+        }),
+        content: None,
+    }
+}
+
+#[test]
+fn exact_completion_receipt_custody_replays_the_claim_catalog() {
+    assert!(completion_receipts_have_exact_custody(
+        &Default::default(),
+        &[],
+        &[],
+        &[]
+    ));
+    assert!(completion_receipts_have_exact_custody(
+        &Default::default(),
+        &[argument(1)],
+        &[source(1, 1)],
+        &[receipt(1, 0)],
+    ));
+    assert!(completion_receipts_have_exact_custody(
+        &Default::default(),
+        &[argument(1), argument(2),],
+        &[source(1, 2), source(2, 1),],
+        &[receipt(1, 1), receipt(2, 0)]
+    ));
+
+    assert!(!completion_receipts_have_exact_custody(
+        &Default::default(),
+        &[argument(1), argument(2),],
+        &[source(1, 2), source(2, 1)],
+        &[receipt(2, 0), receipt(1, 1)]
+    ));
+    assert!(!completion_receipts_have_exact_custody(
+        &Default::default(),
+        &[argument(1), argument(2)],
+        &[source(1, 1)],
+        &[receipt(1, 0), receipt(1, 1)],
+    ));
+    assert!(!completion_receipts_have_exact_custody(
+        &Default::default(),
+        &[argument(1)],
+        &[source(1, 1)],
+        &[receipt(1, 0), receipt(1, 0)],
+    ));
+    assert!(!completion_receipts_have_exact_custody(
+        &Default::default(),
+        &[argument(1)],
+        &[source(1, 1)],
+        &[],
+    ));
+
+    let projected = StructuralArgument {
+        access: terminal_psi::StructuralAccess::Owned,
+        place: semantic_vocabulary::PlaceId::new(1).expect("place"),
+        path: vec![StructuralPathSegment::FixedIndex(2)],
+    };
+    let mut entry_projection = source(1, 1);
+    entry_projection.entry.as_mut().unwrap().path = vec![StructuralPathSegment::FixedIndex(1)];
+    assert!(!completion_receipts_have_exact_custody(
+        &Default::default(),
+        std::slice::from_ref(&projected),
+        &[entry_projection],
+        &[receipt(1, 0)],
+    ));
+    let claim = ClaimId::new(1).expect("claim");
+    let content_root = CompletionClaimSource {
+        claim,
+        entry: None,
+        content: Some(terminal_psi::ContentEntryClaim {
+            claim,
+            input: semantic_vocabulary::ContentStructuralPlace {
+                version: ContentPlaceVersion::Entry,
+                root: semantic_vocabulary::PlaceId::new(1).expect("place"),
+                segments: vec![ContentPlaceSegment::FixedIndex(1)],
+            },
+            projections: vec![terminal_psi::ClaimContentProjection {
+                projection: semantic_vocabulary::ContentProjectionIdentity {
+                    domain: semantic_vocabulary::ContentDomainId::new(1).expect("domain"),
+                    projection_report_fingerprint: 7,
+                },
+                algebra: semantic_vocabulary::ContentAlgebra {
+                    kind: semantic_vocabulary::ContentAlgebraKind::CountedQuantity,
+                    parameter: "Bytes".into(),
+                },
+            }],
+        }),
+    };
+    assert!(completion_receipts_have_exact_custody(
+        &Default::default(),
+        &[projected],
+        std::slice::from_ref(&content_root),
+        &[receipt(1, 0)],
+    ));
+
+    let mut combined = content_root;
+    combined.entry = Some(terminal_psi::EntryClaim {
+        claim,
+        input: semantic_vocabulary::PlaceId::new(1).expect("place"),
+        path: vec![StructuralPathSegment::FixedIndex(1)],
+    });
+    assert!(completion_receipts_have_exact_custody(
+        &Default::default(),
+        &[argument(1)],
+        std::slice::from_ref(&combined),
+        &[receipt(1, 0)],
+    ));
+    combined.content.as_mut().unwrap().input.segments[0] = ContentPlaceSegment::FixedIndex(2);
+    assert!(!completion_receipts_have_exact_custody(
+        &Default::default(),
+        &[argument(1)],
+        &[combined],
+        &[receipt(1, 0)],
+    ));
+}
+
+#[test]
+fn complete_custody_replay_preserves_validation_precedence() {
+    let valid = settlement(vec![argument(1)], vec![source(1, 1)], vec![receipt(1, 0)]);
+    assert_eq!(
+        validate_completion_custody(&valid, &Default::default()),
+        Ok(())
+    );
+
+    let mut invalid_argument = valid.clone();
+    invalid_argument.arguments[0].path = vec![StructuralPathSegment::Field(
+        terminal_psi::TerminalIdentityIndex(0),
+    )];
+    invalid_argument.completion_receipts[0].argument_index = 2;
+    assert_eq!(
+        validate_completion_custody(&invalid_argument, &Default::default()),
+        Err(CompletionCustodyError::ArgumentPath)
+    );
+
+    let mut invalid_index = valid.clone();
+    invalid_index.completion_receipts[0].argument_index = 2;
+    assert_eq!(
+        validate_completion_custody(&invalid_index, &Default::default()),
+        Err(CompletionCustodyError::ReceiptArgumentIndex)
+    );
+
+    let mut invalid_receipt = valid.clone();
+    invalid_receipt.completion_receipts[0].claim = ClaimId::new(2).expect("other claim");
+    assert_eq!(
+        validate_completion_custody(&invalid_receipt, &Default::default()),
+        Err(CompletionCustodyError::ReceiptCustody)
+    );
+
+    let mut invalid_provider = valid;
+    invalid_provider.completion_provider_custody[0]
+        .provider_execution
+        .provider_plan_report_identity = 9;
+    assert_eq!(
+        validate_completion_custody(&invalid_provider, &Default::default()),
+        Err(CompletionCustodyError::ProviderCustody)
+    );
+
+    let mut role_substitution = settlement(Vec::new(), Vec::new(), Vec::new());
+    role_substitution.execution = machine_code::BoundaryExecutionRecord::CompilerBuiltin(
+        target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
+    );
+    assert_eq!(
+        validate_completion_custody(&role_substitution, &Default::default()),
+        Err(CompletionCustodyError::ProviderCustody)
+    );
+
+    let mut provider_output = settlement(Vec::new(), Vec::new(), Vec::new());
+    provider_output.realization =
+        target_vocabulary::BoundaryRealization::HostedWriteByteI32(Default::default());
+    assert_eq!(
+        validate_completion_custody(&provider_output, &Default::default()),
+        Ok(())
+    );
+
+    let mut reverse_role_substitution = provider_output;
+    reverse_role_substitution.realization =
+        target_vocabulary::BoundaryRealization::HostedExitProcessI32(Default::default());
+    assert_eq!(
+        validate_completion_custody(&reverse_role_substitution, &Default::default()),
+        Err(CompletionCustodyError::ProviderCustody)
+    );
+}

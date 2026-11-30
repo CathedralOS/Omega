@@ -19,7 +19,6 @@ pub(crate) mod validation;
 pub use error::FunctionFragmentObjectArtifactError;
 pub(crate) use production::ProjectedObject;
 pub use production::prepare_object_for_image;
-pub(crate) use source::selected_constant_operand;
 pub(crate) use validation::validate_available as validate_available_object;
 
 use FunctionFragmentObjectArtifactError as Error;

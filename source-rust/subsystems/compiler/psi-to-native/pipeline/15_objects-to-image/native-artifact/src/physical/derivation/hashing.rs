@@ -876,85 +876,10 @@ pub(crate) fn physical_evidence_gap_identity(
 }
 
 #[cfg(test)]
-mod width_tests {
-    use super::*;
-    use semantic_vocabulary::{IntegerType, MachineId, ValueId, WidthParameter};
-
-    fn scalar_identity(integer: IntegerType) -> [u8; 32] {
-        let mut digest = crate::digest_encoder::DomainDigestEncoder::new(b"native-scalar-test");
-        hash_scalar_type(&mut digest, ScalarType::Integer(integer));
-        digest.finish()
-    }
-
-    #[test]
-    fn native_scalar_hash_preserves_legacy_bytes_and_rigid_width_scope() {
-        let fixed = IntegerType::new(IntegerSign::Unsigned, 13).unwrap();
-        let mut legacy = crate::digest_encoder::DomainDigestEncoder::new(b"native-scalar-test");
-        legacy.raw(&[2, 2, 13, 0, 1]);
-        assert_eq!(scalar_identity(fixed), legacy.finish());
-        let parameter = |owner, value| {
-            IntegerType::parameterized(
-                IntegerSign::Unsigned,
-                WidthParameter {
-                    owner: MachineId::new(owner).unwrap(),
-                    value: ValueId::new(value).unwrap(),
-                },
-            )
-        };
-        assert_ne!(
-            scalar_identity(parameter(1, 2)),
-            scalar_identity(parameter(2, 2))
-        );
-        assert_ne!(
-            scalar_identity(parameter(1, 2)),
-            scalar_identity(parameter(1, 3))
-        );
-        assert_ne!(scalar_identity(parameter(1, 2)), scalar_identity(fixed));
-    }
-}
+mod width_tests;
 
 #[cfg(test)]
-mod tag_tests {
-    use super::*;
-    use language_core::static_interrupts::StaticInterruptOperation;
-    use semantic_vocabulary::BoundaryMachineId;
-
-    // A static interrupt and an empty-run release are different settlements.
-    // Each needs its own leading tag, or the interrupt's trailing fields can
-    // be read as the release followed by the next record field.
-    #[test]
-    fn static_interrupt_and_empty_run_release_keep_distinct_tags() {
-        let boundary = BoundaryMachineId::new(9).expect("boundary");
-        let operation = StaticInterruptOperation::Install;
-
-        assert_ne!(
-            compiler_builtin_execution_tag(CompilerBuiltinExecution::StaticInterrupt {
-                boundary,
-                operation,
-            }),
-            compiler_builtin_execution_tag(CompilerBuiltinExecution::EmptyRunRelease)
-        );
-
-        let mut interrupt =
-            crate::digest_encoder::DomainDigestEncoder::new(b"realization-tag-test");
-        hash_boundary_realization(
-            &mut interrupt,
-            &BoundaryRealization::StaticInterrupt {
-                boundary,
-                operation,
-            },
-        );
-        let mut release_then_fields =
-            crate::digest_encoder::DomainDigestEncoder::new(b"realization-tag-test");
-        hash_boundary_realization(
-            &mut release_then_fields,
-            &BoundaryRealization::EmptyRunRelease,
-        );
-        release_then_fields.raw(&boundary.get().to_le_bytes());
-        release_then_fields.byte(operation.code());
-        assert_ne!(interrupt.finish(), release_then_fields.finish());
-    }
-}
+mod tag_tests;
 
 /// Hashes the selected normalized-foreign mechanism. Import and Component
 /// mechanisms return their same-stack contribution so each caller can append
