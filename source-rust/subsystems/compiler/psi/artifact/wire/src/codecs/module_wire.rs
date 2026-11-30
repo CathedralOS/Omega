@@ -233,7 +233,7 @@ module_wire_record! {
     scalar_block_invariants: List<scalar_block_invariant_wire::Invariant>,
     operation_crash_contracts: List<operation_crash_contract_wire::Contract>,
     declaration_contracts: List<super::super::contract_wire::Contract>,
-    machines: List<Machine>,
+    machines: ParallelMachines,
     target_layout_applications: List<target_layout_wire::Application>,
     native_layouts: native_layout_wire::Catalog,
     boundary_application_demands: List<BoundaryDemand>,
@@ -256,6 +256,39 @@ wire_record! {
     RootServiceReach: TerminalRootServiceReach {
         concrete: Ids,
         installation_dependencies: List<declaration_wire::ReachDependency>,
+    }
+}
+
+struct ParallelMachines;
+impl Field<Vec<terminal_psi::TerminalMachine>> for ParallelMachines {
+    fn write(
+        writer: &mut Writer,
+        values: &Vec<terminal_psi::TerminalMachine>,
+    ) -> Result<(), CodecError> {
+        if worker_budget::current_workers() > 1 && values.len() >= 2 {
+            use rayon::prelude::*;
+            writer.len("list", values.len())?;
+            let encoded: Vec<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes)> = values
+                .par_iter()
+                .map(|machine| {
+                    let mut local = Writer::default();
+                    Machine::write(&mut local, machine)?;
+                    Ok(local.finish_with_integer_types())
+                })
+                .collect::<Result<Vec<_>, CodecError>>()?;
+            let total_bytes: usize = encoded.iter().map(|(bytes, _)| bytes.len()).sum();
+            writer.reserve(total_bytes);
+            for (bytes, types) in encoded {
+                writer.append_encoded(&bytes, types);
+            }
+            Ok(())
+        } else {
+            List::<Machine>::write(writer, values)
+        }
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<Vec<terminal_psi::TerminalMachine>, CodecError> {
+        List::<Machine>::read(reader)
     }
 }
 

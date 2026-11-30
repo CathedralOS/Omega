@@ -3967,11 +3967,13 @@ dependencies = [
  "proof-applications",
  "psi-callable-encoding",
  "psi-declaration-encoding",
+ "rayon",
  "semantic-vocabulary",
  "service-surface",
  "terminal-psi",
  "terminal-semantics",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
