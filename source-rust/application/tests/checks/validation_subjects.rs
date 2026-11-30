@@ -200,7 +200,11 @@ fn an_explicit_inventory_leaves_a_nested_project_out_of_the_subject() {
 
     let whole = check(&root);
     assert!(!whole.success, "the whole directory includes the twin");
-    assert!(whole.stderr.contains("invalid_place/"), "{}", whole.stderr);
+    assert!(
+        whole.stderr.contains("invalid_place/") || whole.stderr.contains("invalid_place\\"),
+        "{}",
+        whole.stderr
+    );
 }
 
 #[test]
@@ -512,5 +516,199 @@ machine build(plan: @mutable BuildPlan) {
                 .contains("dependency `vendor` is unavailable in the product scope"),
         "{}",
         absent.stderr
+    );
+}
+
+#[test]
+fn generated_unused_declarations_are_checked_only_for_selected_subjects() {
+    let generator_build = r#"machine build(plan: @mutable BuildPlan) {
+    let api: BuildPath = BuildOutput::resolve(@plan.output, "api.omg");
+    let w1: i32 = BuildOutput::create(@mutable plan.output, api, 0);
+    _ = BuildOutput::write(@mutable plan.output, w1, "public machine count(value: u64) -> u64 { value }\n");
+    _ = BuildOutput::close(@mutable plan.output, w1);
+
+    let generated: BuildPath = BuildOutput::resolve(@plan.output, "generated.omg");
+    let w2: i32 = BuildOutput::create(@mutable plan.output, generated, 0);
+    _ = BuildOutput::write(@mutable plan.output, w2, "public machine unused_generated(count: u64) -> u64 { count + 1u64 }\n");
+    _ = BuildOutput::close(@mutable plan.output, w2);
+
+    let next: BuildPath = BuildOutput::resolve(@plan.output, "next.omg");
+    let w3: i32 = BuildOutput::create(@mutable plan.output, next, 0);
+    _ = BuildOutput::write(@mutable plan.output, w3, "machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: \"acceptance_vendor\" }; }\n");
+    _ = BuildOutput::close(@mutable plan.output, w3);
+
+    let directory: BuildPath = BuildOutput::resolve(@plan.output, "");
+    plan.package_root = BuildPackageRoot::Directory { path: directory };
+    plan.product = BuildProduct::InterpretedBuild { entry: "next.omg" };
+}
+"#;
+    let project = Project {
+        vendor_build: generator_build.to_owned(),
+        ..Project::valid()
+    };
+    let root = project.write("generated_unused_subject");
+
+    // As a dependency, the unimported generated file stays outside the consumer's subjects.
+    assert_accepted(&root);
+    // Checking the generating package itself fails on its unused invalid generated machine.
+    assert_refused_in(&root.join("../vendor"), "unused_generated");
+
+    // Selecting the dependency with Build::validate also checks its generated inventory.
+    let validating = APP_BUILD.replace(
+        "    Build::bind(",
+        "    Build::validate(builder, @vendor_registration);\n    Build::bind(",
+    );
+    std::fs::write(root.join("build.omg"), validating).unwrap();
+    assert_refused_in(&root, "unused_generated");
+}
+
+#[test]
+fn a_root_helper_may_validate_while_a_dependency_build_cannot_enlarge_consumer_subjects() {
+    let root = Project::valid().write("helper_and_transitive_isolation");
+    let leaf = root.join("../leaf");
+    std::fs::create_dir(&leaf).unwrap();
+    std::fs::write(
+        leaf.join("build.omg"),
+        "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"acceptance_leaf\" }; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        leaf.join("api.omg"),
+        "public machine leaf_count(value: u64) -> u64 { value }\n\
+         public machine unused_leaf(count: u64) -> u64 { count + 1u64 }\n",
+    )
+    .unwrap();
+
+    // `vendor` validates its direct dependency `leaf`. That widens `vendor`'s
+    // own check, never `app`'s subject set.
+    std::fs::write(
+        root.join("../vendor/build.omg"),
+        r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "acceptance_vendor" };
+    let mutable leaf_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../leaf" });
+    |dependency|::with_alias(@mutable leaf_dep, "leaf");
+    let leaf_reg: DependencyRegistration = Build::dependency(builder, leaf_dep);
+    Build::validate(builder, @leaf_reg);
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("../vendor/api.omg"),
+        "use {leaf}/api.omg as leaf;\n\
+         public machine count(value: u64) -> u64 { |leaf|::leaf_count(value) }\n",
+    )
+    .unwrap();
+
+    assert_refused_in(&root.join("../vendor"), "unused_leaf");
+    assert_accepted(&root);
+
+    // A root helper using the root's BuildPlan and registration can validate `vendor`
+    // without promoting transitive `leaf` into a full-package subject.
+    let helper_build = format!(
+        "{}\nmachine select_validation(plan: @mutable BuildPlan, dep: @DependencyRegistration) {{\n    Build::validate(plan, dep);\n}}\n",
+        APP_BUILD.replace(
+            "    Build::bind(",
+            "    select_validation(builder, @vendor_registration);\n    Build::bind(",
+        )
+    );
+    std::fs::write(root.join("build.omg"), helper_build).unwrap();
+    let checked = check(&root);
+    assert!(checked.success, "{}", checked.stderr);
+    assert!(
+        checked
+            .stdout
+            .contains("validated package acceptance_vendor (product, linux_x86_64)"),
+        "{}",
+        checked.stdout
+    );
+    assert!(
+        !checked.stdout.contains("validated package acceptance_leaf"),
+        "{}",
+        checked.stdout
+    );
+
+    // Adding an unused invalid machine to `vendor` itself fails through the root helper.
+    std::fs::write(
+        root.join("../vendor/unused.omg"),
+        "public machine unused_vendor(count: u64) -> u64 { count + 1u64 }\n",
+    )
+    .unwrap();
+    assert_refused_in(&root, "unused_vendor");
+}
+
+#[test]
+fn incoming_binding_checks_its_build_declarations_and_admission_checks_unused_dependency() {
+    let root = Project::valid().write("incoming_build_and_admission");
+    let tools = root.join("../build_tools");
+    std::fs::create_dir(&tools).unwrap();
+    let broken_tools_build = r#"machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Package { name: "build_tools" }; }
+machine unused_tool_build(count: u64) -> u64 { count + 1u64 }
+"#;
+    std::fs::write(tools.join("build.omg"), broken_tools_build).unwrap();
+    std::fs::write(
+        tools.join("api.omg"),
+        "public machine ok() -> u64 { 1u64 }\n",
+    )
+    .unwrap();
+
+    let prepare = r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    let mutable tool: DependencyDescription = |dependency|::from_source(Source::Path { location: "../build_tools" });
+    |dependency|::with_alias(@mutable tool, "tools");
+    _ = |dependency|::add(builder, tool);
+    builder.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
+}
+"#;
+    let configure_without_validate = r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    _ = |dependency|::input(builder, "tools");
+    builder.product = BuildProduct::Package { name: "consumer" };
+}
+"#;
+    let configure_with_validate = r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    let tools: PackageBinding = |dependency|::input(builder, "tools");
+    Build::validate(builder, @tools);
+    builder.product = BuildProduct::Package { name: "consumer" };
+}
+"#;
+    std::fs::write(root.join("build.omg"), prepare).unwrap();
+    std::fs::write(root.join("configure.omg"), configure_without_validate).unwrap();
+    std::fs::write(root.join("main.omg"), "public machine main() {}\n").unwrap();
+    assert_accepted(&root);
+
+    std::fs::write(root.join("configure.omg"), configure_with_validate).unwrap();
+    assert_refused_in(&root, "unused_tool_build");
+
+    // Package admission (`omega packages update`) validates the entire admitted
+    // dependency revision, including unused invalid declarations.
+    let admitted = Project {
+        vendor_main: format!(
+            "{VENDOR_MAIN}public machine unused_admitted(count: u64) -> u64 {{ count + 1u64 }}\n"
+        ),
+        ..Project::valid()
+    }
+    .write("admission_unused_invalid");
+    let refused = project::omega(
+        &admitted,
+        &[
+            "packages",
+            "update",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--dangerously-accept-all",
+        ],
+    );
+    let (ok, stderr) = project::status(&refused);
+    assert!(
+        !ok,
+        "package update must reject an unused invalid dependency declaration"
+    );
+    assert!(
+        stderr.contains(UNPROVED) && stderr.contains("unused_admitted"),
+        "{stderr}"
     );
 }
