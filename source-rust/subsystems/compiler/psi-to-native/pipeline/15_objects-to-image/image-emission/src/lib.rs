@@ -29,19 +29,7 @@
 mod callable_calls;
 pub mod callback_stack;
 
-mod codec_bytes {
-    pub(crate) use ::wire::codec_bytes::u32_at;
-
-    pub(crate) fn u16_at(bytes: &[u8], offset: usize) -> Option<u16> {
-        let end = offset.checked_add(2)?;
-        Some(u16::from_le_bytes(bytes.get(offset..end)?.try_into().ok()?))
-    }
-
-    pub(crate) fn u64_at(bytes: &[u8], offset: usize) -> Option<u64> {
-        let end = offset.checked_add(8)?;
-        Some(u64::from_le_bytes(bytes.get(offset..end)?.try_into().ok()?))
-    }
-}
+pub(crate) use ::wire::codec_bytes;
 
 mod companion_images;
 mod entries;

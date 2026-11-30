@@ -69,24 +69,16 @@ pub(crate) fn encode_terminal_allocator_availability_content(
         AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1 => bytes.push(0),
         AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 { views } => {
             bytes.push(1);
-            crate::codec_bytes::length(&mut bytes, views.len(), "allocator-availability identity");
+            crate::codec_bytes::push_count_u64(&mut bytes, views.len());
             for view in views {
                 crate::codec_bytes::push_encoded(&mut bytes, view.0.to_le_bytes());
             }
         }
     }
-    crate::codec_bytes::length(
-        &mut bytes,
-        plan.classes.len(),
-        "allocator-availability identity",
-    );
+    crate::codec_bytes::push_count_u64(&mut bytes, plan.classes.len());
     for row in &plan.classes {
         crate::codec_bytes::push_encoded(&mut bytes, row.class.0.to_le_bytes());
-        crate::codec_bytes::length(
-            &mut bytes,
-            row.unconstrained_views.len(),
-            "allocator-availability identity",
-        );
+        crate::codec_bytes::push_count_u64(&mut bytes, row.unconstrained_views.len());
         for view in &row.unconstrained_views {
             crate::codec_bytes::push_encoded(&mut bytes, view.0.to_le_bytes());
         }

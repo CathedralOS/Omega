@@ -16,6 +16,7 @@ native-object = { path = "../../../representations/object-file" }
 target = { path = "../../../targets/target" }
 
 machine-code = { path = "../../../representations/machine-code" }
+wire = { path = "../../../../../../foundation/wire" }
 
 [dev-dependencies]
 image = { path = "../image", features = ["test-support"] }

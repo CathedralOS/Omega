@@ -52,7 +52,7 @@ use image::{
 };
 
 mod bytes {
-    pub(crate) use image::codec_bytes::{write_u16, write_u32, write_u64};
+    pub(crate) use ::wire::codec_bytes::{write_u16, write_u32, write_u64};
 
     pub(crate) fn write_u16_at(bytes: &mut [u8], offset: usize, value: u16) {
         bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());

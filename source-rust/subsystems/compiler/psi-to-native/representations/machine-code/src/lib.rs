@@ -33,9 +33,7 @@ pub mod test_support;
 pub(crate) use ::wire::digest_encoder;
 pub(crate) use identity_encoding::encode_units;
 
-pub(crate) mod codec_bytes {
-    pub(crate) use ::wire::codec_bytes::push_encoded;
-}
+pub(crate) use ::wire::codec_bytes;
 
 #[doc(hidden)]
 pub use crate as machine_code;
