@@ -132,31 +132,47 @@ fn write_operation_evidence_seal_parts(
 /// The fingerprints bind recorded parts; they grant no truth or execution
 /// authority. This record does not change the semantic module's bytes.
 pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, CodecError> {
-    require_operation_evidence_integrity(evidence)?;
-    encode_operation_evidence_record(evidence)
-}
-
-fn require_operation_evidence_integrity(evidence: &EvidenceSeals) -> Result<(), CodecError> {
-    for seal in &evidence.seals {
-        if !seal.intact()? {
+    let encode_and_verify = |seal: &ObligationEvidenceSeal| -> Result<Vec<u8>, CodecError> {
+        let mut local = Writer::default();
+        write_operation_evidence_seal_parts(&mut local, seal)?;
+        let mut bytes = local.finish();
+        let mut digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
+        let length = u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+        digest.raw(&length.to_le_bytes());
+        digest.raw(&bytes);
+        if digest.finish() != seal.fingerprint {
             return Err(CodecError::MalformedMathematicalCertificate(
                 "operation evidence seal fingerprint mismatch",
             ));
         }
-    }
-    Ok(())
-}
-
-fn encode_operation_evidence_record(evidence: &EvidenceSeals) -> Result<Vec<u8>, CodecError> {
+        bytes.extend_from_slice(&seal.fingerprint);
+        Ok(bytes)
+    };
+    let encoded_seals: Vec<Vec<u8>> =
+        if worker_budget::current_workers() > 1 && evidence.seals.len() >= 16 {
+            use rayon::prelude::*;
+            evidence
+                .seals
+                .par_iter()
+                .map(encode_and_verify)
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            evidence
+                .seals
+                .iter()
+                .map(encode_and_verify)
+                .collect::<Result<Vec<_>, _>>()?
+        };
+    let total_payload: usize = encoded_seals.iter().map(Vec::len).sum();
     let mut writer = Writer::default();
+    writer.reserve(total_payload.saturating_add(64));
     writer.bytes(OPERATION_EVIDENCE_MAGIC);
     writer.u16(OPERATION_EVIDENCE_FORMAT_MARKER);
     writer.u16(evidence.module.vocabulary_marker.get());
     writer.bytes(evidence.module.program_fingerprint.as_bytes());
     writer.len("operation evidence seals", evidence.seals.len())?;
-    for seal in &evidence.seals {
-        write_operation_evidence_seal_parts(&mut writer, seal)?;
-        writer.bytes(&seal.fingerprint);
+    for chunk in &encoded_seals {
+        writer.bytes(chunk);
     }
     Ok(writer.finish())
 }
@@ -201,10 +217,9 @@ pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecErr
                 });
             }
             let evidence = EvidenceSeals { module, seals };
-            require_operation_evidence_integrity(&evidence)?;
             Ok(evidence)
         },
-        encode_operation_evidence_record,
+        encode_operation_evidence,
     )
 }
 
