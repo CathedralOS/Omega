@@ -13,18 +13,18 @@ use std::cmp::Ordering;
 use terminal_psi::OperationKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::synchronization) struct ScalarTest<T> {
+pub(in crate::storage::synchronization) struct ScalarTest<T> {
     left: T,
     right: T,
     order: Ordering,
     positive: bool,
 }
 
-pub(in crate::synchronization) type Selector = ScalarTest<Operand>;
-pub(in crate::synchronization) type Assumption = ScalarTest<ScalarFact>;
+pub(in crate::storage::synchronization) type Selector = ScalarTest<Operand>;
+pub(in crate::storage::synchronization) type Assumption = ScalarTest<ScalarFact>;
 
 impl<T: Copy> ScalarTest<T> {
-    pub(in crate::synchronization) fn map<U>(
+    pub(in crate::storage::synchronization) fn map<U>(
         self,
         mut bind: impl FnMut(T) -> Option<U>,
     ) -> Option<ScalarTest<U>> {
@@ -36,7 +36,7 @@ impl<T: Copy> ScalarTest<T> {
         })
     }
 
-    pub(in crate::synchronization) fn selected(mut self, answer: bool) -> Self {
+    pub(in crate::storage::synchronization) fn selected(mut self, answer: bool) -> Self {
         self.positive = self.positive == answer;
         self
     }
@@ -52,7 +52,7 @@ impl<T: Copy> ScalarTest<T> {
 }
 
 impl Selector {
-    pub(in crate::synchronization) fn canonical(mut self) -> (Self, bool) {
+    pub(in crate::storage::synchronization) fn canonical(mut self) -> (Self, bool) {
         let inverted = !self.positive;
         self.positive = true;
         let reverse = match (self.left, self.right) {
@@ -72,7 +72,7 @@ impl Selector {
         (self, inverted)
     }
 
-    pub(in crate::synchronization) fn map_operands(
+    pub(in crate::storage::synchronization) fn map_operands(
         &mut self,
         apply: &mut impl FnMut(Operand) -> Option<Operand>,
     ) -> Option<()> {
@@ -80,14 +80,14 @@ impl Selector {
         Some(())
     }
 
-    pub(in crate::synchronization) fn actual_inputs(
+    pub(in crate::storage::synchronization) fn actual_inputs(
         self,
         scalar: &impl Fn(usize) -> Option<ScalarFact>,
     ) -> Option<Assumption> {
         self.map(|operand| operand.binding(scalar))
     }
 
-    pub(in crate::synchronization) fn answer(
+    pub(in crate::storage::synchronization) fn answer(
         self,
         scalar: &impl Fn(usize) -> Option<ScalarFact>,
         requirements: &Evidence<'_>,
@@ -100,14 +100,14 @@ impl Selector {
 }
 
 impl Assumption {
-    pub(in crate::synchronization) fn boolean(value: ScalarFact) -> Option<Self> {
+    pub(in crate::storage::synchronization) fn boolean(value: ScalarFact) -> Option<Self> {
         (value.ty() == ScalarType::Boolean).then_some(Self::equals(
             value,
             ScalarFact::Literal(Scalar::Boolean(true)),
         ))
     }
 
-    pub(in crate::synchronization) fn of_operation(
+    pub(in crate::storage::synchronization) fn of_operation(
         kind: &OperationKind,
         values: &BranchFacts<ValueId, ScalarFact>,
         predicates: &BranchFacts<ValueId, Self>,
@@ -139,11 +139,11 @@ impl Assumption {
         (actual == self.order) == self.positive
     }
 
-    pub(in crate::synchronization) fn mentions(self, fact: ScalarFact) -> bool {
+    pub(in crate::storage::synchronization) fn mentions(self, fact: ScalarFact) -> bool {
         self.left == fact || self.right == fact
     }
 
-    pub(in crate::synchronization) fn proposition(self) -> Option<Proposition> {
+    pub(in crate::storage::synchronization) fn proposition(self) -> Option<Proposition> {
         let (left, right) = (self.left.term()?, self.right.term()?);
         Some(match (self.order, self.positive) {
             (Ordering::Equal, true) => Proposition::Equal(left, right),

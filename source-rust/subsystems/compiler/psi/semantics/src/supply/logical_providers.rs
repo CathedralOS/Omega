@@ -1,7 +1,6 @@
 //! Close chosen provider bodies over accepted canonical declarations.
 //! ABI planning consumes these exact choices and cannot select replacements.
 
-#[path = "logical_providers/fixed_image.rs"]
 mod fixed_image;
 
 use crate::provider_candidates::{

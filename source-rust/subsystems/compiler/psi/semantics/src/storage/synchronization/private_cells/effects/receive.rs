@@ -9,7 +9,7 @@ use semantic_vocabulary::Proposition;
 use terminal_psi::StructuralArgument;
 
 impl NormalEffects {
-    pub(in crate::synchronization::private_cells) fn apply(
+    pub(in crate::storage::synchronization::private_cells) fn apply(
         &self,
         memory: &mut Storage,
         bindings: &Bindings<'_>,

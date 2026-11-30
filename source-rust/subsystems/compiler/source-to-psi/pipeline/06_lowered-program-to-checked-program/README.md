@@ -25,7 +25,7 @@ worker and run a queued job on the branch that leaves the loop. The checker
 tests whether the poll can exit, then follows that branch to see which job
 actually completes. When progress remains unproved,
 the diagnostic points to the call. A known permanently blocked call receives
-a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/synchronization.rs)
+a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/storage/synchronization.rs)
 
 Time the synchronization judgment with
 `mbx test --release -p lowered-program-to-checked-program --lib finite_branch_timing -- --ignored --nocapture`.

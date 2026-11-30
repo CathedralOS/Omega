@@ -31,7 +31,7 @@ pub struct LockSubject {
 }
 
 impl LockSubject {
-    pub(in crate::synchronization) fn from_spin_subject(
+    pub(in crate::storage::synchronization) fn from_spin_subject(
         subject: &super::spin::Subject,
     ) -> Option<Self> {
         let path = subject.fixed_path()?;
@@ -41,7 +41,9 @@ impl LockSubject {
         })
     }
 
-    pub(in crate::synchronization) fn to_spin_subject(&self) -> Option<super::spin::Subject> {
+    pub(in crate::storage::synchronization) fn to_spin_subject(
+        &self,
+    ) -> Option<super::spin::Subject> {
         super::spin::Subject::from_fixed(self.parameter, &self.path)
     }
 
@@ -127,7 +129,7 @@ pub struct LockOrderEdge<R = LockSubject> {
 
 /// One ordered synchronization event performed by a machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::synchronization) enum ProtocolEvent<R = LockSubject> {
+pub(in crate::storage::synchronization) enum ProtocolEvent<R = LockSubject> {
     /// Exclusive lock acquisition on `subject` (blocking while `while_value` matches).
     AcquireLock {
         subject: R,
@@ -153,10 +155,10 @@ pub(in crate::synchronization) enum ProtocolEvent<R = LockSubject> {
 
 /// Returned owned guard whose cleanup releases one or more formal locks.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::synchronization) struct ReturnedGuardLock {
-    pub(in crate::synchronization) cleanup: MachineId,
-    pub(in crate::synchronization) references: Vec<ReturnedGuardReference>,
-    pub(in crate::synchronization) cleanup_stores: Vec<(LockSubject, Scalar)>,
+pub(in crate::storage::synchronization) struct ReturnedGuardLock {
+    pub(in crate::storage::synchronization) cleanup: MachineId,
+    pub(in crate::storage::synchronization) references: Vec<ReturnedGuardReference>,
+    pub(in crate::storage::synchronization) cleanup_stores: Vec<(LockSubject, Scalar)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,9 +174,9 @@ pub struct LockOrderSummary {
     pub acquires: Vec<LockSubject>,
     /// Formal lock subjects that may still be held when this machine returns normally,
     /// paired with their blocking spin condition when known.
-    pub(in crate::synchronization) holds_on_return: Vec<(LockSubject, SpinCondition)>,
+    pub(in crate::storage::synchronization) holds_on_return: Vec<(LockSubject, SpinCondition)>,
     /// Formal lock subjects definitely written with a literal scalar on every normal return.
-    pub(in crate::synchronization) definite_stores: Vec<(LockSubject, Scalar)>,
+    pub(in crate::storage::synchronization) definite_stores: Vec<(LockSubject, Scalar)>,
     /// Strict ordering constraints `before < after` among formal lock subjects.
     pub constraints: Vec<LockOrderEdge<LockSubject>>,
     /// Formal lock subjects that may be held while maskable interrupts are enabled,
@@ -185,9 +187,9 @@ pub struct LockOrderSummary {
     /// Whether this machine definitely leaves maskable interrupts disabled on normal return.
     pub masks_on_return: bool,
     /// If this machine returns an owned guard, the locks its cleanup releases.
-    pub(in crate::synchronization) returned_guard: Option<ReturnedGuardLock>,
+    pub(in crate::storage::synchronization) returned_guard: Option<ReturnedGuardLock>,
     /// Ordered read-only signal waits and literal atomic signal publications.
-    pub(in crate::synchronization) protocol_events: Vec<ProtocolEvent<LockSubject>>,
+    pub(in crate::storage::synchronization) protocol_events: Vec<ProtocolEvent<LockSubject>>,
     /// First unresolved call encountered while a lock may be held.
     pub unknown_while_holding: Option<(MachineId, OperationId)>,
 }
@@ -203,7 +205,7 @@ impl LockOrderSummary {
             || !self.protocol_events.is_empty()
     }
 
-    pub(in crate::synchronization) fn map_subjects(
+    pub(in crate::storage::synchronization) fn map_subjects(
         &mut self,
         mut translate: impl FnMut(&mut super::spin::Subject) -> Option<()>,
     ) -> Option<()> {

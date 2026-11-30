@@ -6,29 +6,26 @@
 //! queries share the replay engine under `descriptors/replay/`.
 
 pub(crate) mod access;
-pub mod body_services;
-pub(crate) mod bytes;
-pub mod call_projection;
-pub mod callable_envelopes;
-pub mod callable_values;
-pub mod calls;
-pub mod content_transformations;
-pub mod entry_values;
-pub mod evaluation_crashes;
-pub mod evaluation_scope;
-pub mod external_completions;
-pub mod scalar_conditions;
-pub mod synchronization;
-pub mod synchronous_calls;
-pub use content_transformations::{domain_preservation, quotients};
-pub mod control_graph;
 pub(crate) mod descriptors;
-mod domain_issuance;
+mod execution;
+mod invocations;
+mod proofs;
+pub mod references;
+pub(crate) mod scalars;
+pub mod storage;
+pub mod structural;
+mod supply;
+
+pub use content_transformations::{domain_preservation, quotients};
 pub use domain_issuance::DeniedEstablishment;
-pub mod float_meaning_sources;
-pub mod inhabitation;
-mod membership_facts;
-pub mod module_analyses;
+pub(crate) use execution::operations;
+pub use execution::{
+    control_graph, evaluation_crashes, evaluation_scope, static_reach, suspension_frontier,
+};
+pub use invocations::{
+    call_projection, callable_envelopes, callable_values, calls, entry_values,
+    external_completions, normal_completion, synchronous_calls,
+};
 pub use membership_facts::{
     BodyMemberships, MembershipTest, TestedMembership, same_boundary_memberships,
     test_memberships_in, validate_boundary_memberships,
@@ -37,28 +34,26 @@ pub use module_analyses::{
     DescriptorRowFamily, DescriptorRowView, DescriptorRows, MachineSlots, ModuleAnalyses,
     ReusableModuleAnalyses,
 };
-pub mod normal_completion;
-pub mod numeric_primitives;
-pub mod packages;
-pub mod plain_affine;
-pub mod reference_ends;
-pub mod references;
-pub mod scalar_qualifications;
-mod scalar_target_ranges;
+pub(crate) use proofs::membership_facts;
+pub use proofs::{inhabitation, theorems};
+pub use references::reference_ends;
 pub use scalar_target_ranges::{
     TargetScalarRange, array_extent_literal_conditions, array_extent_literal_conditions_in,
     layout_call_conditions, layout_call_conditions_in, target_scalar_ranges,
     target_scalar_ranges_in,
 };
-pub(crate) mod scalars;
 pub use scalars::atomic_update::atomic_read_modify_write;
-pub mod static_reach;
-pub mod storage;
-pub mod structural;
-pub mod structural_qualifications;
-pub mod substitution;
-pub mod suspension_frontier;
-pub mod theorems;
+pub(crate) use scalars::{bytes, scalar_target_ranges};
+pub use scalars::{
+    float_meaning_sources, numeric_primitives, scalar_conditions, scalar_qualifications,
+};
+pub(crate) use storage::owned_sequence_bounds;
+pub use storage::{plain_affine, program_storage_entry, synchronization};
+pub use structural::{content_transformations, structural_qualifications, substitution};
+pub(crate) use supply::domain_issuance;
+pub use supply::{
+    body_services, logical_providers, module_analyses, packages, provider_candidates,
+};
 
 pub(crate) use ::wire::digest_encoder;
 pub use access::access_lifecycles::{
@@ -80,11 +75,10 @@ pub use access::accessor_scalar_boundaries::{
 pub use calls::closed_conformances;
 pub use calls::closed_reach;
 pub use descriptors::descriptor_results;
+pub use owned_sequence_bounds::closed_owned_sequence_bounds;
 pub use references::resident_references::{
     resident_reference_plan, validate_resident_owner_fields,
 };
-mod owned_sequence_bounds;
-pub use owned_sequence_bounds::closed_owned_sequence_bounds;
 pub use storage::activation_storage;
 pub use storage::borrowed_storage;
 pub use storage::calling_storage::{callback_storage_has_slots, calling_abi_extent_dependencies};
@@ -149,7 +143,6 @@ pub use structural::inline_carriers::{
     InlineCarrierError, inline_carrier_declaration, inline_field_presentation,
     validate_inline_carriers,
 };
-pub(crate) mod operations;
 pub use structural::structural_store::{
     StructuralStoreValueError, discardable_store_value, structural_store_value_admitted,
     validate_structural_store_values,
@@ -336,8 +329,3 @@ pub use descriptors::primitive_store_memberships::{
 pub use scalars::unchanged_scalar::{UnchangedScalarOrigin, unchanged_scalar_identity};
 
 pub(crate) use structural::structural_declarations::{structural_declaration, structural_shape};
-
-pub mod provider_candidates;
-
-pub mod logical_providers;
-pub mod program_storage_entry;

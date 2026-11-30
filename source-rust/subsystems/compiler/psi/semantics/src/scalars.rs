@@ -18,3 +18,10 @@ mod symbolic_integer_widths;
 
 #[cfg(test)]
 mod trapping_integer_tests;
+
+pub(crate) mod bytes;
+pub mod float_meaning_sources;
+pub mod numeric_primitives;
+pub mod scalar_conditions;
+pub mod scalar_qualifications;
+pub(crate) mod scalar_target_ranges;

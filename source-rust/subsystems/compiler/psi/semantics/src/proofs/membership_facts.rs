@@ -457,19 +457,19 @@ impl Facts {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum MembershipFailure {
+pub(crate) enum MembershipFailure {
     Unavailable(Option<MachineId>),
     UnmetInput { machine: MachineId, site: CallSite },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MembershipError {
-    pub(super) failure: MembershipFailure,
+    pub(crate) failure: MembershipFailure,
     pub detail: &'static str,
 }
 
 impl MembershipError {
-    pub(super) fn machine(&self) -> Option<MachineId> {
+    pub(crate) fn machine(&self) -> Option<MachineId> {
         match self.failure {
             MembershipFailure::Unavailable(machine) => machine,
             MembershipFailure::UnmetInput { machine, .. } => Some(machine),

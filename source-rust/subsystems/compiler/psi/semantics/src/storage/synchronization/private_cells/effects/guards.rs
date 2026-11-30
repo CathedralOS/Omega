@@ -17,10 +17,10 @@ use terminal_psi::{
 /// Keep the writes in order: different symbolic parameters may alias after
 /// substitution, and a later write can restore the blocking word.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::synchronization) struct OwnedGuardLocks {
-    pub(in crate::synchronization) acquisitions: Vec<Acquisition>,
-    pub(in crate::synchronization) cleanup: MachineId,
-    pub(in crate::synchronization) cleanup_writes: Vec<AtomicWrite>,
+pub(in crate::storage::synchronization) struct OwnedGuardLocks {
+    pub(in crate::storage::synchronization) acquisitions: Vec<Acquisition>,
+    pub(in crate::storage::synchronization) cleanup: MachineId,
+    pub(in crate::storage::synchronization) cleanup_writes: Vec<AtomicWrite>,
 }
 
 struct Analysis<'m, 'b, B> {
@@ -156,7 +156,7 @@ impl<'m, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analysis<'m, '_, B> {
     }
 }
 
-pub(in crate::synchronization) fn guard_locks(
+pub(in crate::storage::synchronization) fn guard_locks(
     module: &TerminalModule,
     constructor: MachineId,
     boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
