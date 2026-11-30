@@ -158,6 +158,7 @@ fn lower_operand_from_table(
                 exposure,
                 crate::declaration_selection::AuthoredDeclarationSelectionKind::TypeReference,
             )?;
+                    super::retain_operation_record(source_trees, typed_trees, *base_symbol);
                     Ok(typed_trees.type_reference_table.insert(
                         typed::types::TypeReferenceNode::Generic {
                             base_symbol: *base_symbol,

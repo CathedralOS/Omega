@@ -88,7 +88,19 @@ pub(crate) fn finish_requirement_types(program: &mut typed::TypedTrees) -> Resul
             .ok_or_else(|| {
                 Diagnostic::error("a named callable type has no retained trait requirement")
             })?;
-        if !owner.type_parameters.is_empty() || !owner.lifetime_parameters.is_empty() {
+        let const_only_trait = program
+            .trait_type_parameters(owner)
+            .iter()
+            .all(|parameter| {
+                matches!(
+                    parameter.kind,
+                    typed::data::TypeParameterKind::Const { .. }
+                        | typed::data::TypeParameterKind::Value { .. }
+                )
+            });
+        if !owner.lifetime_parameters.is_empty()
+            || (!owner.type_parameters.is_empty() && !const_only_trait)
+        {
             return Err(Diagnostic::error(
                 "a runtime requirement type needs a closed trait application",
             )

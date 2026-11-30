@@ -322,8 +322,18 @@ fn protected_values(
         }
     }
     for (_, row) in tables.obligations.iter() {
-        if let ObligationKind::IntegerWidthPositive { parameter } = row.kind {
-            protected.insert(parameter);
+        match row.kind {
+            ObligationKind::IntegerWidthPositive { parameter } => {
+                protected.insert(parameter);
+            }
+            ObligationKind::RecordIndexCompatibility { index } => {
+                if let Some(proposition) = tables.record_index_equalities.get(index as usize) {
+                    proposition.visit_value_ids(|id| {
+                        protected.insert(id);
+                    });
+                }
+            }
+            _ => {}
         }
     }
     for clause in &machine.contract.requires {

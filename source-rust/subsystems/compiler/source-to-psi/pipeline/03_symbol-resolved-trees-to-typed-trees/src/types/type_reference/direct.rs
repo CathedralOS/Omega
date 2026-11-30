@@ -242,6 +242,7 @@ pub(crate) fn lower_operand_with_context(
                     exposure,
                     AuthoredDeclarationSelectionKind::TypeReference,
                 )?;
+                super::retain_operation_record(source_trees, typed_trees, generic.base_symbol);
                 Ok(typed_trees.type_reference_table.insert(
                     typed::types::TypeReferenceNode::Generic {
                         base_symbol: generic.base_symbol,

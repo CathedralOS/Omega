@@ -65,6 +65,9 @@ pub(crate) fn unproved(
                 None => String::from("cannot prove integer width is positive"),
             }
         }
+        ObligationKind::RecordIndexCompatibility { .. } => {
+            String::from("cannot prove same-family record indices are equal")
+        }
         ObligationKind::TheoremRequirement { clause, .. } => format!(
             "cannot prove premise {} of the supplied theorem",
             u64::from(clause) + 1

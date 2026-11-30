@@ -1265,9 +1265,11 @@ impl Program<'_> {
                 }
                 Ok(())
             }
+            TypeReferenceNode::Callable { contract } => {
+                self.callable_alias_declaration(entry, *contract)
+            }
             TypeReferenceNode::Named { .. }
             | TypeReferenceNode::Slice { .. }
-            | TypeReferenceNode::Callable { .. }
             | TypeReferenceNode::ConstExpression(_)
             | TypeReferenceNode::Unit => Err(unserved()),
         }

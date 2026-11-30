@@ -519,6 +519,7 @@ impl<'t> Program<'t> {
         {
             let formal = self.substitute(*declared, &bound);
             let mut nominal_agrees = false;
+            let mut nominal_entry = None;
             if !erased && (borrowed.is_some() || matches!(formal, ValueType::Record(..))) {
                 if let Some(argument) = self.nominal_call_type(
                     id,
@@ -531,7 +532,7 @@ impl<'t> Program<'t> {
                     slots,
                 )? {
                     nominal_agrees = argument.agrees();
-                    nominal_types.push(argument);
+                    nominal_entry = Some(argument);
                 }
                 structural_ordinal += 1;
             }
@@ -540,7 +541,7 @@ impl<'t> Program<'t> {
             } else {
                 self.agrees(actual.result, Some(formal))
             };
-            let agrees = agrees
+            let mut agrees = agrees
                 || nominal_agrees
                 || self.const_array_argument_agrees(
                     id,
@@ -550,6 +551,23 @@ impl<'t> Program<'t> {
                     const_values,
                     slots,
                 );
+            if !agrees
+                && self.admit_same_family_record_transport_with_substitutions(
+                    id,
+                    actual.result,
+                    formal,
+                    const_sources,
+                    argument_source(actual),
+                )
+            {
+                if let Some(entry) = nominal_entry.as_mut() {
+                    entry.same_family_transport = true;
+                }
+                agrees = true;
+            }
+            if let Some(entry) = nominal_entry {
+                nominal_types.push(entry);
+            }
             if !agrees {
                 if borrowed.as_ref().is_some_and(|borrowed| {
                     borrowed.referent == crate::body::BorrowedReferent::Slice

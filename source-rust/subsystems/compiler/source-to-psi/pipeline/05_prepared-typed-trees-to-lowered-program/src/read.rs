@@ -365,6 +365,13 @@ pub(crate) struct Program<'t> {
         Signature,
         Vec<terminal_check_tables::program::ClauseCall>,
     )>,
+    /// Index equalities owed by same-family record transport, materialized as
+    /// `ObligationKind::RecordIndexCompatibility` rows during elaboration.
+    pub(crate) record_index_compatibilities: Vec<(
+        MachineId,
+        semantic_vocabulary::Proposition,
+        crate::SourceOrigin,
+    )>,
     /// The services a Build selection awaits a provider for, in first-read
     /// order (`designate`, `publish_readiness`).
     readiness: Vec<semantic_vocabulary::ServiceId>,
@@ -760,6 +767,7 @@ impl<'t> Program<'t> {
             reading_clause_calls: None,
             clause_at_completion: false,
             clause_applications: Vec::new(),
+            record_index_compatibilities: Vec::new(),
             readiness: Vec::new(),
             rigid,
             requirements: Vec::new(),

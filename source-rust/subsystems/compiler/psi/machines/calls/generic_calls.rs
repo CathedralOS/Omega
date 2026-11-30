@@ -32,6 +32,7 @@ pub struct NominalCallType {
     pub actual_application: TerminalIdentityIndex,
     pub expected_application: TerminalIdentityIndex,
     pub const_arguments: Vec<NominalConstArgument>,
+    pub same_family_transport: bool,
 }
 
 impl NominalCallType {

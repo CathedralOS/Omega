@@ -92,6 +92,7 @@ pub(in crate::read) struct NominalTypeSource {
     actual_application: NormalizedTypeIdentity,
     expected_application: NormalizedTypeIdentity,
     const_arguments: Vec<(ValueId, ScalarTerm)>,
+    pub(in crate::read) same_family_transport: bool,
 }
 
 pub(in crate::read) struct NominalCallSource {
@@ -203,15 +204,38 @@ impl Program<'_> {
                         }
                     }
                 }
-                // Literal indices have no machine input. An open expression
-                // needs its own exact input accounting before this route admits it.
                 TypeReferenceNode::ConstExpression(expression) => {
-                    if !matches!(
-                        self.typed.expression_table.expression(*expression),
-                        crate::source_state::expression::ExpressionNode::Integer(_)
-                            | crate::source_state::expression::ExpressionNode::Boolean(_)
-                    ) {
-                        return None;
+                    let mut expr_stack = vec![*expression];
+                    while let Some(expr) = expr_stack.pop() {
+                        match self.typed.expression_table.expression(expr) {
+                            crate::source_state::expression::ExpressionNode::Integer(_)
+                            | crate::source_state::expression::ExpressionNode::Boolean(_) => {}
+                            crate::source_state::expression::ExpressionNode::Name(path) => {
+                                let symbol = path.resolved_symbol()?;
+                                if let Some(input) =
+                                    inputs.iter().find(|input| input.symbol == symbol)
+                                {
+                                    used.push(ConstInput {
+                                        symbol: input.symbol,
+                                        value: input.value,
+                                    });
+                                } else if self.typed.const_declaration_by_symbol(symbol).is_none() {
+                                    return None;
+                                }
+                            }
+                            crate::source_state::expression::ExpressionNode::Binary(binary)
+                                if matches!(
+                                    binary.operator,
+                                    crate::source_state::expression::BinaryOperator::Add
+                                        | crate::source_state::expression::BinaryOperator::Subtract
+                                        | crate::source_state::expression::BinaryOperator::Multiply
+                                ) =>
+                            {
+                                expr_stack.push(binary.left);
+                                expr_stack.push(binary.right);
+                            }
+                            _ => return None,
+                        }
                     }
                 }
                 TypeReferenceNode::Unit => {}
@@ -414,6 +438,7 @@ impl Program<'_> {
             actual_application,
             expected_application,
             const_arguments,
+            same_family_transport: false,
         }))
     }
 }
@@ -595,6 +620,7 @@ impl Program<'_> {
                                     })?,
                             ),
                             const_arguments,
+                            same_family_transport: input.same_family_transport,
                         });
                     }
                 }

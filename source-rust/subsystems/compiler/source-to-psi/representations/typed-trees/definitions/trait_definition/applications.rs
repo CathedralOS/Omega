@@ -19,6 +19,16 @@ mod service_reach;
 pub(crate) use retention::RetainedTraitApplicationFrame;
 pub use retention::{RetainedTraitScope, TraitApplicationEnvironment};
 
+/// One const/value index parameter where two applications of the same
+/// originating trait schema differ and owe a checked equality proof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SameFamilyIndexDifference {
+    pub parameter: SymbolHandle,
+    pub expected: TypeReferenceHandle,
+    pub actual: TypeReferenceHandle,
+    pub carrier: crate::source_state::types::PrimitiveType,
+}
+
 impl TypedTrees {
     pub fn lexical_conformance_scope(
         &self,
@@ -620,6 +630,82 @@ impl<'program> AppliedTraitScope<'program> {
                 .application_identity(program)
                 .zip(other.application_identity(program))
                 .is_some_and(|(left, right)| left == right)
+    }
+
+    /// Compare two applications of the same originating trait declaration.
+    /// Returns `Some(differences)` when both name the same trait with matching
+    /// non-index type and lifetime arguments, and every differing parameter is
+    /// a const or value scalar index whose equality can be proved by Stage 06
+    /// (`wiki/spec/proofs/contracts.md#exact-matching-and-evidence-transport`).
+    /// Returns `None` if the declarations differ, any non-index argument
+    /// differs, or two closed scalar arguments are already known unequal.
+    pub fn same_family_index_differences(
+        &self,
+        program: &TypedTrees,
+        other: &Self,
+    ) -> Option<Vec<SameFamilyIndexDifference>> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::domain::index_argument_is_closed_with_substitutions;
+
+        if self.declaration.symbol != other.declaration.symbol {
+            return None;
+        }
+        if self.same_application(program, other) {
+            return Some(Vec::new());
+        }
+        if !self.declaration.lifetime_parameters.is_empty() {
+            return None;
+        }
+        let parameters = program.trait_type_parameters(self.declaration);
+        let mut differences = Vec::new();
+        for parameter in parameters {
+            let left_id = self.parameter_identity(
+                program,
+                parameter.symbol,
+                TypeIdentityQualification::Ordinary,
+            );
+            let right_id = other.parameter_identity(
+                program,
+                parameter.symbol,
+                TypeIdentityQualification::Ordinary,
+            );
+            if !left_id.is_valid() || !right_id.is_valid() {
+                return None;
+            }
+            if left_id == right_id {
+                continue;
+            }
+            let (TypeParameterKind::Const { type_reference }
+            | TypeParameterKind::Value { type_reference }) = parameter.kind
+            else {
+                return None;
+            };
+            let primitive = program.primitive_type_reference(type_reference)?;
+            let left_arg = self.parameter_argument(program, parameter.symbol);
+            let right_arg = other.parameter_argument(program, parameter.symbol);
+            if !left_arg.is_valid() || !right_arg.is_valid() {
+                return None;
+            }
+            // Two closed scalar indices with distinct canonical identities can
+            // never become equal in a generic body.
+            let left_closed =
+                index_argument_is_closed_with_substitutions(program, left_arg, &self.substitutions);
+            let right_closed = index_argument_is_closed_with_substitutions(
+                program,
+                right_arg,
+                &other.substitutions,
+            );
+            if left_closed && right_closed {
+                return None;
+            }
+            differences.push(SameFamilyIndexDifference {
+                parameter: parameter.symbol,
+                expected: left_arg,
+                actual: right_arg,
+                carrier: primitive,
+            });
+        }
+        Some(differences)
     }
 
     /// Nominate the closed operation record supplied to this exact

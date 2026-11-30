@@ -929,6 +929,51 @@ pub(super) fn lower_program_with_parallel<'source>(
             }
         }
     }
+    if let Some(program) = declarations {
+        for (owner, proposition, origin) in &program.record_index_compatibilities {
+            let Some(machine) = module.machine(*owner) else {
+                continue;
+            };
+            let minted = tables.machines.get_mut(*owner).ok_or_else(|| {
+                refuse(
+                    *owner,
+                    Construct::Machine,
+                    Unserved::Type("record index compatibility without machine tables"),
+                )
+            })?;
+            let source_table = sources.get_mut(*owner).ok_or_else(|| {
+                refuse(
+                    *owner,
+                    Construct::Machine,
+                    Unserved::Type("record index compatibility without source coordinates"),
+                )
+            })?;
+            let index = u32::try_from(minted.record_index_equalities.len()).map_err(|_| {
+                refuse(
+                    *owner,
+                    Construct::Machine,
+                    Unserved::Type("too many record index compatibility obligations"),
+                )
+            })?;
+            minted.record_index_equalities.push(proposition.clone());
+            let obligation = minted
+                .obligations
+                .push(terminal_check_tables::obligations::ObligationRow {
+                kind:
+                    terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility {
+                        index,
+                    },
+                created_at: terminal_check_tables::ProgramPoint::BlockEntry(machine.entry),
+            });
+            if source_table.obligations.push((*origin).into()) != obligation {
+                return Err(refuse(
+                    *owner,
+                    Construct::Machine,
+                    Unserved::Type("record index compatibility question/source identity mismatch"),
+                ));
+            }
+        }
+    }
     // Private result facts reach a portable program only at a surviving
     // direct call. Invocation products also publish private result evidence.
     let mut local_summaries = local_summaries;

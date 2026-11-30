@@ -127,6 +127,12 @@ impl<'a> Storage<'a> {
                         formal.structural_type,
                     ) == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
                         || self.byte_array_presentation(actual, formal, concerns)?
+                        || self.nominal_calls.iter().any(|row| {
+                            row.caller == self.machine
+                                && row.site == terminal_psi::CallSite::Operation(call)
+                                && row.actual == actual_type
+                                && row.expected == formal.structural_type
+                        })
                 }
                 Shape::Scalar(actual) => {
                     matches!(self.declaration(formal.structural_type, concerns)?.shape,

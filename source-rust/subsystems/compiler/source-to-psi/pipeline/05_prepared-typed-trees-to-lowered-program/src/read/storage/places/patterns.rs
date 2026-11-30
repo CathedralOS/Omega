@@ -509,16 +509,23 @@ impl Program<'_> {
             let dependent = self.mathematical && self.depends_on_type_field(field_type);
             let operand =
                 self.expression(id, slots, field.value, (!dependent).then_some(field_type))?;
-            if !dependent && !self.agrees(operand.result, Some(field_type)) {
-                return Err(self.mistyped(
-                    id,
-                    operand.source,
-                    crate::read::rejections::Destination::Field,
-                    Some(field_type),
-                    operand.result,
-                    "record literal field type",
-                ));
-            }
+            let operand = if !dependent && !self.agrees(operand.result, Some(field_type)) {
+                match self.transport_record_expression(id, operand, field_type) {
+                    Ok(transported) => transported,
+                    Err(operand) => {
+                        return Err(self.mistyped(
+                            id,
+                            operand.source,
+                            crate::read::rejections::Destination::Field,
+                            Some(field_type),
+                            operand.result,
+                            "record literal field type",
+                        ));
+                    }
+                }
+            } else {
+                operand
+            };
             if field_type != storage_type
                 && !self.agrees(operand.result, Some(storage_type))
                 && !self.package_field_storage_agrees(

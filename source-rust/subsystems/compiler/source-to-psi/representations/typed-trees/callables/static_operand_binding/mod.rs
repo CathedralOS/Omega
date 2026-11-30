@@ -830,6 +830,9 @@ fn selected_static_record(
             ))?;
         let matches = if closed_schema {
             required.same_application(program, &actual)
+                || required
+                    .same_family_index_differences(program, &actual)
+                    .is_some()
         } else {
             required.declaration.symbol == actual.declaration.symbol
         };

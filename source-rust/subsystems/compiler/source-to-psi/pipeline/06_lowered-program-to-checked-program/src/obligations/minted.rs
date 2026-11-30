@@ -1046,6 +1046,17 @@ pub(crate) fn follow_the_lowered_form(
                 row.kind,
                 ProgramPoint::BlockEntry(lowered.entry),
             )?;
+        } else if let ObligationKind::RecordIndexCompatibility { index } = row.kind {
+            let concerns = Construct::Obligation(obligation);
+            let Some(semantic_vocabulary::Proposition::Equal(..)) =
+                tables.record_index_equalities.get(index as usize)
+            else {
+                return Err(minted.foreign(
+                    concerns,
+                    "record index compatibility obligation lost its equality proposition",
+                ));
+            };
+            minted.claim(obligation, row.kind, row.created_at)?;
         }
     }
 
@@ -1332,6 +1343,7 @@ pub(crate) fn follow_the_lowered_form(
             | ObligationKind::ArrivalInvariant { .. }
             | ObligationKind::CrashCoverage { .. }
             | ObligationKind::IntegerWidthPositive { .. }
+            | ObligationKind::RecordIndexCompatibility { .. }
             | ObligationKind::WellFoundedness { .. }
             | ObligationKind::RankComparison { .. } => {
                 if !minted.obligations[index(obligation.get())] {

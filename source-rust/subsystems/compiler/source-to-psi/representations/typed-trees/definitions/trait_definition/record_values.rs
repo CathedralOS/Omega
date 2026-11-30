@@ -281,6 +281,9 @@ impl TypedTrees {
                 .ok_or_else(|| "constant does not declare an operation record schema".to_owned())?;
             let matches = if closed_schema {
                 required.same_application(self, &schema)
+                    || required
+                        .same_family_index_differences(self, &schema)
+                        .is_some()
             } else {
                 required.declaration.symbol == schema.declaration.symbol
             };
@@ -324,6 +327,9 @@ impl TypedTrees {
         })?;
         let matches = if closed_schema {
             required.same_application(self, &actual)
+                || required
+                    .same_family_index_differences(self, &actual)
+                    .is_some()
         } else {
             required.declaration.symbol == actual.declaration.symbol
         };

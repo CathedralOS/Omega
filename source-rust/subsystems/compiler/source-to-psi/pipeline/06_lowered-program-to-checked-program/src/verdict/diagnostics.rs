@@ -412,6 +412,9 @@ pub(super) fn describe_kind(kind: ObligationKind) -> String {
     match kind {
         ObligationKind::ExecutableMembership { .. } => String::from("retained domain membership"),
         ObligationKind::IntegerWidthPositive { .. } => String::from("positive integer width"),
+        ObligationKind::RecordIndexCompatibility { .. } => {
+            String::from("same-family record index compatibility")
+        }
         ObligationKind::OperationSafety { .. } => String::from("operation safety"),
         ObligationKind::TheoremRequirement { clause, .. } => {
             format!("premise {} of the supplied theorem", u64::from(clause) + 1)

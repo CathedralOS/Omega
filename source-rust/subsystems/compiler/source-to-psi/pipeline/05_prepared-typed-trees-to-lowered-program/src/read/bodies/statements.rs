@@ -202,9 +202,12 @@ impl Program<'_> {
                 let value_type = slots[slot].value_type;
                 // The value's type first: a value that is not the place's
                 // type is wrong whoever may write the place.
-                let value = self.expression(id, slots, assignment.value, Some(value_type))?;
+                let mut value = self.expression(id, slots, assignment.value, Some(value_type))?;
                 if !value.diverges() && !self.agrees(value.result, Some(value_type)) {
-                    return Err(assigned(self, &value, value_type));
+                    match self.transport_record_expression(id, value, value_type) {
+                        Ok(transported) => value = transported,
+                        Err(original) => return Err(assigned(self, &original, value_type)),
+                    }
                 }
                 let value = if !value.diverges()
                     && let ValueType::Record(record, _, _) = value_type
@@ -709,14 +712,19 @@ impl Program<'_> {
         if let Some(declared) = declared
             && !self.agrees(Some(value_type), Some(declared))
         {
-            return Err(self.mistyped(
-                id,
-                value.source,
-                crate::read::rejections::Destination::Local,
-                Some(declared),
-                Some(value_type),
-                "local initializer type",
-            ));
+            match self.transport_record_expression(id, value, declared) {
+                Ok(transported) => value = transported,
+                Err(original) => {
+                    return Err(self.mistyped(
+                        id,
+                        original.source,
+                        crate::read::rejections::Destination::Local,
+                        Some(declared),
+                        Some(value_type),
+                        "local initializer type",
+                    ));
+                }
+            }
         }
         // A bottom initializer produces no value, but the declared local
         // keeps its annotation for source checking after the call. Keep

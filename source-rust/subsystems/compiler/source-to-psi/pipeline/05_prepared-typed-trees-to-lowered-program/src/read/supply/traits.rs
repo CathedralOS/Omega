@@ -974,17 +974,55 @@ impl<'program> Program<'program> {
             {
                 let same_requirement =
                     owner == row.declaring_trait && required.symbol == row.requirement;
-                let same_application = same_requirement
-                    && (application.declaration.type_parameters.is_empty()
-                        || typed
+                let own_scope =
+                    if same_requirement && !application.declaration.type_parameters.is_empty() {
+                        typed
                             .machine_conformance_requirement_scope(
                                 supplied.symbol,
                                 owner,
                                 required.symbol,
                             )
                             .map_err(|reason| crate::read::unavailable(context, reason))?
-                            .is_some_and(|own| own.same_application(typed, application)));
-                if !same_application {
+                    } else {
+                        None
+                    };
+                let compatible_application = same_requirement
+                    && (application.declaration.type_parameters.is_empty()
+                        || own_scope.as_ref().is_some_and(|own| {
+                            if own.same_application(typed, application) {
+                                true
+                            } else if let Some(diffs) =
+                                application.same_family_index_differences(typed, own)
+                            {
+                                let expected_scope =
+                                    std::sync::Arc::new(crate::source_state::SourceTypeScope {
+                                        parent: Some(self.source_scope.clone()),
+                                        substitutions: application.substitutions.clone(),
+                                        rigid_parameters: Vec::new(),
+                                    });
+                                let actual_scope =
+                                    std::sync::Arc::new(crate::source_state::SourceTypeScope {
+                                        parent: Some(self.source_scope.clone()),
+                                        substitutions: own.substitutions.clone(),
+                                        rigid_parameters: Vec::new(),
+                                    });
+                                self.admit_same_family_trait_differences(
+                                    context,
+                                    &diffs,
+                                    &expected_scope,
+                                    &actual_scope,
+                                    crate::SourceOrigin::of(
+                                        typed
+                                            .symbols
+                                            .symbol_source_span(declaration.symbol)
+                                            .unwrap_or_default(),
+                                    ),
+                                )
+                            } else {
+                                false
+                            }
+                        }));
+                if !compatible_application {
                     return Err(crate::read::unavailable(
                         context,
                         "selection row cannot rebind a declared conformer",
