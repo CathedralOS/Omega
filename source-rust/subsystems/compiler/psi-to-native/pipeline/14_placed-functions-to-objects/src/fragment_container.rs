@@ -47,18 +47,20 @@ pub fn publish_function_object(
         source.selections(),
     )
     .map_err(object_error)?;
-    let target = source.contracts().body.original_for_audit();
-    if target.is_some() != frame_application.is_some()
-        || target.is_some() != source.contracts().original_encoding().is_some()
-        || target.is_some_and(|original| {
-            !original.belongs_to(&source.contracts().body.facts.facts.semantic)
-        })
+    let retain_original = source
+        .contracts()
+        .body
+        .facts
+        .semantic
+        .retains_stage_inputs();
+    if retain_original != frame_application.is_some()
+        || retain_original != source.contracts().original_encoding().is_some()
     {
         return Err(RelocationFreeObjectContainerError::PublicationMismatch);
     }
     let publication = ObjectPublication::issue(
         OBJECT_PUBLISHER,
-        Arc::clone(&source.contracts().body.facts),
+        Arc::clone(&source.contracts().body),
         Arc::new(object),
         source.shared_text_section(),
         source.shared_native_code_layouts(),

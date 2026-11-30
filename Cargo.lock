@@ -2599,6 +2599,7 @@ dependencies = [
  "target-operations",
  "terminal-psi",
  "terminal-semantics",
+ "verified-optimization-input",
 ]
 
 [[package]]

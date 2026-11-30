@@ -11,9 +11,8 @@ use placed_body::{
 use published_object_issuer::ObjectPublisher;
 use std::sync::Arc;
 
-pub type BodyPublication = machine_code::layout::EncodedBodyPublication<
-    physical_program::BodyPublication<Arc<physical_program::BoundBodyContracts>>,
->;
+pub type BodyPublication =
+    machine_code::layout::EncodedBodyPublication<Arc<physical_program::BoundBodyContracts>>;
 pub type PlacedFunctionText = IssuedPlacedText<BodyPublication>;
 
 /// Linkable object sections, physical source evidence, and any requested audit inputs.
@@ -125,10 +124,6 @@ impl StagedOptimizedRelocationFreeObjectContainer {
         Arc::clone(&self.sections)
     }
 
-    pub fn original_target(&self) -> Option<&physical_program::RetainedTargetOperations> {
-        self.source.contracts().body.original_for_audit()
-    }
-
     pub fn original_encoding(&self) -> Option<&machine_code::layout::PhysicalEncodingReadback> {
         self.source.contracts().original_encoding()
     }
@@ -158,7 +153,7 @@ impl StagedOptimizedRelocationFreeObjectContainer {
         if bound != encoded
             || self.publication.contracts.needs_installed_branch_checks()
                 != placed.placed_body().has_installed_branch_checks()
-            || self.publication.contracts != placed.contracts().body.facts
+            || self.publication.contracts != placed.contracts().body
             || self.publication.text != placed.shared_text_section()
             || self.publication.fixed_activations != placed.shared_fixed_activations()
         {

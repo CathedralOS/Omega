@@ -345,7 +345,7 @@ pub(crate) mod optimized {
         lowering_facts: AdmittedLoweringFacts,
         request: OptimizedTargetLoweringRequest<'_>,
         retain_original: bool,
-    ) -> Result<crate::NativeBodyPlan, LoweringError> {
+    ) -> Result<crate::TargetLoweringOutput, LoweringError> {
         let OptimizedTargetLoweringRequest {
             target,
             settlements,
@@ -375,7 +375,7 @@ pub(crate) mod optimized {
             budget_per_pass: optimized.budget_per_pass(),
         };
         let mut facts = crate::emission_facts::project(&optimized, &lowering_facts);
-        let original_for_audit = if retain_original {
+        let replay = if retain_original {
             Some(
                 facts
                     .retain_target_operations(
@@ -392,21 +392,15 @@ pub(crate) mod optimized {
         } else {
             None
         };
-        let machine = facts.program.entry;
-        let facts = verified_optimization_input::publication::target_replay::BodyPublication::new(
-            facts,
-            original_for_audit,
-        )
-        .map_err(|reason| LoweringError::Publication {
-            machine,
-            reason: reason.into(),
-        })?;
-        Ok(crate::NativeBodyPlan::from_lowering(
-            native_body_plan_issuer::TARGET_LOWERING,
-            selection,
-            facts,
-            private_references,
-        ))
+        Ok(crate::TargetLoweringOutput {
+            plan: crate::NativeBodyPlan::from_lowering(
+                native_body_plan_issuer::TARGET_LOWERING,
+                selection,
+                facts,
+                private_references,
+            ),
+            replay,
+        })
     }
 
     /// Finish the stage: join the lowered target operations to the optimized

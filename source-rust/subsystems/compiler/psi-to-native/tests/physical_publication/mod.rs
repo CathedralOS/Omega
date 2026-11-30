@@ -27,8 +27,7 @@ fn check_missing_framed_reference(
     callback: function_identity::MachineFunctionIdentity,
 ) {
     let admitted = physical_program::NativeBodyFacts::retain_selected_body_facts(
-        physical_program::BodyPublication::new(physical.stage.facts().semantic.clone(), None)
-            .unwrap(),
+        physical.stage.facts().semantic.clone(),
         vec![callback],
         physical.stage.installations().as_ref().clone(),
     );
@@ -65,11 +64,32 @@ fn emit_body<'execution>(
 }
 
 fn emit_body_inspecting_physical<'execution>(
-    mut admitted: artifact_lowering::AdmittedNativeRealization<'execution>,
+    admitted: artifact_lowering::AdmittedNativeRealization<'execution>,
     profile: target::TargetProfile,
     retain_native_stage_inputs: bool,
     selections: &optimization_core::PostTerminalOptimizationSelections,
     inspect_target: impl FnOnce(&target_lowering::NativeBodyPlan),
+    inspect_physical: impl FnOnce(&crate::driver::compile_body::PreparedPhysicalBody),
+) -> (
+    crate::driver::compile_body::BodyObject,
+    provider_admission::AdmittedNativeProviders<'execution>,
+) {
+    emit_body_with_target(
+        admitted,
+        profile,
+        retain_native_stage_inputs,
+        selections,
+        |target| inspect_target(&target.plan),
+        inspect_physical,
+    )
+}
+
+fn emit_body_with_target<'execution>(
+    mut admitted: artifact_lowering::AdmittedNativeRealization<'execution>,
+    profile: target::TargetProfile,
+    retain_native_stage_inputs: bool,
+    selections: &optimization_core::PostTerminalOptimizationSelections,
+    inspect_target: impl FnOnce(&target_lowering::TargetLoweringOutput),
     inspect_physical: impl FnOnce(&crate::driver::compile_body::PreparedPhysicalBody),
 ) -> (
     crate::driver::compile_body::BodyObject,
@@ -101,7 +121,7 @@ fn emit_body_inspecting_physical<'execution>(
     });
     inspect_target(&target);
     if !retain_native_stage_inputs {
-        target.release_original_for_audit();
+        target.release_replay();
     }
     let physical =
         crate::driver::compile_body::prepare_physical_body(target, None, Vec::new(), &observation)
@@ -294,7 +314,7 @@ fn reject_changed_entry_literal(
 /// changed value type, a width the module does not retain and a dropped
 /// proof record by stage 02's validator, and installations admitted for another program by the binding
 /// check in front of selection.
-fn check_published_plan(body: &target_lowering::NativeBodyPlan, entry: MachineId) {
+fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: MachineId) {
     use instruction_selection::OptimizedSelectionPipelineError;
     use instruction_selection::test_support::{
         BoundInstallations, InstallationBindingError, select_instructions_for_plan,
@@ -303,10 +323,8 @@ fn check_published_plan(body: &target_lowering::NativeBodyPlan, entry: MachineId
     use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
     use target_lowering::replay::TargetOperationAuditError::PublishedPlanMismatch;
 
-    let target = body
-        .original_for_audit()
-        .unwrap()
-        .target_for_correspondence();
+    let body = &output.plan;
+    let target = output.replay.as_ref().unwrap().target_for_correspondence();
     let verify = |prepared: &PreparedExecutionPlan| {
         target_lowering::replay::verify_execution_plan(
             prepared,
@@ -821,6 +839,12 @@ fn physical_publication_rejoins_emitted_object_and_receiver() {
             )
             .unwrap_err();
             assert!(error.to_string().contains("another object"), "{error}");
+            let error = published_object_verification::verify_retained_target_operations(
+                &emitted,
+                &second_archive,
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("another object"), "{error}");
             let mut layout = archive.root().unwrap().baseline_layout.clone();
             assert!(!layout.control_alternatives.is_empty());
             layout.control_alternatives = Arc::from([]);
@@ -828,7 +852,7 @@ fn physical_publication_rejoins_emitted_object_and_receiver() {
                 encoding_admission::layout::validate_current_resolved_layout(&layout),
                 Err(encoding_admission::layout::OptimizedResolvedSelectedFormLayoutError::RootMismatch)
             );
-            let original = first.target_source().unwrap();
+            let original = &archive.root().unwrap().target_operations;
             assert!(original.belongs_to(&first.fragment_source().emission_facts().semantic));
             assert!(!original.belongs_to(&second.fragment_source().emission_facts().semantic));
             let mut changed = first.fragment_source().emission_facts().semantic.clone();
@@ -854,10 +878,7 @@ fn check_publication(
             check_published_plan(target, entry);
             if !through_boundary {
                 reject_changed_entry_literal(
-                    target
-                        .original_for_audit()
-                        .unwrap()
-                        .target_for_correspondence(),
+                    target.replay.as_ref().unwrap().target_for_correspondence(),
                     entry,
                 );
             }
@@ -936,7 +957,7 @@ fn check_canonical_publication(
     artifact: Arc<CanonicalTerminalArtifact>,
     through_boundary: bool,
     retain_native_stage_inputs: bool,
-    inspect_target: impl FnOnce(&target_lowering::NativeBodyPlan, MachineId),
+    inspect_target: impl FnOnce(&target_lowering::TargetLoweringOutput, MachineId),
     inspect_image: impl FnOnce(&native_artifact::RetainedNativeArtifact),
 ) -> (
     native_artifact::NativeArtifactIdentity,
@@ -996,10 +1017,17 @@ fn check_canonical_publication(
             "runtime capture names another native artifact or target"
         },
     );
-    let (projection, providers) = emit_body(admitted, retain_native_stage_inputs, |target| {
-        assert!(target.private_references().is_empty());
-        inspect_target(target, bootstrap_entry);
-    });
+    let (projection, providers) = emit_body_with_target(
+        admitted,
+        profile,
+        retain_native_stage_inputs,
+        &optimization_core::PostTerminalOptimizationSelections::default(),
+        |target| {
+            assert!(target.plan.private_references().is_empty());
+            inspect_target(target, bootstrap_entry);
+        },
+        |_| {},
+    );
     let crate::driver::compile_body::BodyObject {
         projection,
         originals,
@@ -1041,8 +1069,10 @@ fn check_canonical_publication(
         retain_native_stage_inputs,
         "ordinary image publication has no instruction graph lookup capability"
     );
-    let target_audit =
-        published_object_verification::verify_retained_target_operations(published.object());
+    let target_audit = published_object_verification::verify_retained_target_operations(
+        published.object(),
+        &archive,
+    );
     let audit =
         published_object_verification::verify_retained_fixed_frame(published.object(), &archive);
     if retain_native_stage_inputs {

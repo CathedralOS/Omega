@@ -66,9 +66,7 @@ pub use object_artifact::{
     ObjectPrivateFunctionEntry, PrivateFunctionObject, PrivateObjectSymbolBinding,
 };
 
-pub use function_fragments::replay::{
-    FragmentReplay, PhysicalEncodingReadback, RetainedTargetOperations,
-};
+pub use function_fragments::replay::{FragmentReplay, PhysicalEncodingReadback};
 
 pub use object_artifact::replay::boundary::byte_sequence_custody::linux_write_line_custody_is_exact;
 pub use object_artifact::replay::boundary::completion_receipts::completion_receipts_have_exact_custody;

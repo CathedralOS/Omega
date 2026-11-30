@@ -11,7 +11,7 @@ pub type PlannedFunctionBody = physical_recipes::frame_protocol::PlannedFunction
 
 pub struct PreparedFunctionBody {
     program: PlannedFunctionBody,
-    facts: physical_program::BodyPublication<physical_program::EmissionFacts>,
+    facts: physical_program::EmissionFacts,
     installations: std::sync::Arc<installation_admission::PlannedInstallationResources>,
 }
 
@@ -20,7 +20,7 @@ impl PreparedFunctionBody {
         &self.program
     }
     pub fn facts(&self) -> &physical_program::EmissionFacts {
-        &self.facts.facts
+        &self.facts
     }
     pub fn installations(
         &self,
@@ -31,7 +31,7 @@ impl PreparedFunctionBody {
         self,
     ) -> (
         PlannedFunctionBody,
-        physical_program::BodyPublication<physical_program::EmissionFacts>,
+        physical_program::EmissionFacts,
         std::sync::Arc<installation_admission::PlannedInstallationResources>,
     ) {
         (self.program, self.facts, self.installations)
@@ -117,12 +117,9 @@ pub fn plan_function_body(
     let (semantic, installations) = std::sync::Arc::unwrap_or_clone(facts)
         .into_framed_body_facts(&private_references)
         .map_err(BodyPreparationError::Imports)?;
-    let physical = frame_planning::physical_facts::for_emission(
-        &frame,
-        &installations,
-        &semantic.facts.program,
-    )
-    .map_err(BodyPreparationError::Imports)?;
+    let physical =
+        frame_planning::physical_facts::for_emission(&frame, &installations, &semantic.program)
+            .map_err(BodyPreparationError::Imports)?;
     Ok(PreparedFunctionBody {
         program: PlannedFunctionBody {
             frame,
@@ -130,8 +127,7 @@ pub fn plan_function_body(
             imports,
             windows_internet,
         },
-        facts: semantic
-            .map_facts(|semantic| physical_program::EmissionFacts { semantic, physical }),
+        facts: physical_program::EmissionFacts { semantic, physical },
         installations,
     })
 }

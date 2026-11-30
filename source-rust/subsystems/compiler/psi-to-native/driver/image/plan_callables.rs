@@ -22,7 +22,7 @@ pub struct NativeProgramPlanningRequest<'request, 'contract> {
 pub struct CallableTargetProduct {
     pub code: terminal_codec::RetainedTerminalCode,
     pub coverage: boundary_applications::TerminalBoundaryApplicationCoverage,
-    pub target: target_lowering::NativeBodyPlan,
+    pub target: target_lowering::TargetLoweringOutput,
     pub observation: crate::driver::observations::NativePipelineObservation,
 }
 
@@ -191,7 +191,7 @@ pub fn plan_program<'contract>(
 }
 
 pub struct PlannedProgramBodies<'contract> {
-    root: target_lowering::NativeBodyPlan,
+    root: target_lowering::TargetLoweringOutput,
     placement_count: usize,
     bodies: Vec<(PrivateEntryContract<'contract>, CallableTargetProduct)>,
 }
@@ -199,7 +199,7 @@ impl<'contract> PlannedProgramBodies<'contract> {
     pub fn into_parts(
         self,
     ) -> (
-        target_lowering::NativeBodyPlan,
+        target_lowering::TargetLoweringOutput,
         usize,
         Vec<(PrivateEntryContract<'contract>, CallableTargetProduct)>,
     ) {
@@ -207,19 +207,19 @@ impl<'contract> PlannedProgramBodies<'contract> {
     }
 
     fn from_root(
-        root: target_lowering::NativeBodyPlan,
+        root: target_lowering::TargetLoweringOutput,
         request: &NativeProgramPlanningRequest<'_, 'contract>,
         program_provider_context: &Arc<provider_admission::AdmittedProgramProviderContext>,
     ) -> Result<Self, Vec<Diagnostic>> {
         let occurrences = &request.proposal.occurrences().callbacks;
         let placement_count = occurrences.len();
         let mut demand = PrivateBodyDemand::new(occurrences)?;
-        demand.enqueue(&root)?;
+        demand.enqueue(&root.plan)?;
         let mut bodies = Vec::with_capacity(demand.pending.len());
         while let Some(&index) = demand.pending.get(bodies.len()) {
             let occurrence = &occurrences[index];
             let target = plan_callback_target(request, occurrence, program_provider_context)?;
-            demand.enqueue(&target.target)?;
+            demand.enqueue(&target.target.plan)?;
             bodies.push((PrivateEntryContract::from(occurrence), target));
         }
         Ok(Self {

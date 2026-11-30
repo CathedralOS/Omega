@@ -12,11 +12,27 @@ mod target_lowering;
 pub mod test_support;
 pub use abstract_input::AbstractInputError;
 pub use target_lowering::{LoweringError, OptimizedTargetLoweringRequest};
+pub use verified_optimization_input::publication::target_replay::RetainedTargetOperations;
 
 #[derive(Debug)]
 pub enum NativeBodyPlanningError {
     AbstractInput(AbstractInputError),
     Target(LoweringError),
+}
+
+/// Stage 04 publishes the prepared body plan and, when requested for explicit
+/// target correspondence replay, keeps the archived inputs beside it rather
+/// than threading them through downstream stages.
+pub struct TargetLoweringOutput {
+    pub plan: NativeBodyPlan,
+    pub replay: Option<RetainedTargetOperations>,
+}
+
+impl TargetLoweringOutput {
+    pub fn release_replay(&mut self) {
+        self.replay = None;
+        self.plan.release_audit_token();
+    }
 }
 
 /// Admit Stage 02's verified abstract program, lower it to target operations,
@@ -27,7 +43,7 @@ pub fn lower_abstract_body(
     budget_per_pass: optimization_core::OptimizationWorkBudget,
     request: OptimizedTargetLoweringRequest<'_>,
     retain_original: bool,
-) -> Result<NativeBodyPlan, NativeBodyPlanningError> {
+) -> Result<TargetLoweringOutput, NativeBodyPlanningError> {
     let (optimized, lowering_facts) =
         abstract_input::admit_abstract_body(input, selections, budget_per_pass)
             .map_err(NativeBodyPlanningError::AbstractInput)?;

@@ -132,7 +132,7 @@ impl RetainedHandlerMeasurements {
 }
 
 pub use physical_program::BoundBodyContracts;
-pub type BoundBodyPublication = physical_program::BodyPublication<Arc<BoundBodyContracts>>;
+pub type BoundBodyPublication = Arc<BoundBodyContracts>;
 
 pub type BoundFunctionBody = bound_framed_machine::BoundFunctionBody<
     frame_planning::FrameRecipeOrigin,
@@ -171,17 +171,13 @@ pub fn bind_function_body(
             )?);
         }
     }
-    let publication = facts.map_facts(|facts| {
-        Arc::new(BoundBodyContracts {
-            facts,
-            installations: Arc::clone(&installations),
-        })
+    let publication = Arc::new(BoundBodyContracts {
+        facts,
+        installations: Arc::clone(&installations),
     });
-    let subject = publication
-        .facts
-        .encoding_subject(program.frame.frame.shared_plan())?;
-    let retain_original = publication.original_for_audit().is_some();
-    let check_branches = publication.facts.needs_installed_branch_checks();
+    let subject = publication.encoding_subject(program.frame.frame.shared_plan())?;
+    let retain_original = publication.facts.semantic.retains_stage_inputs();
+    let check_branches = publication.needs_installed_branch_checks();
     let requirements = machine_code::layout::BoundEncodingRequirements::new(
         subject,
         publication,

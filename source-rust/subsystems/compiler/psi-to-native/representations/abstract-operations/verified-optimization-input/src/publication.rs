@@ -28,6 +28,14 @@ impl SemanticEmissionFacts {
             target_audit: None,
         }
     }
+
+    pub const fn retains_stage_inputs(&self) -> bool {
+        self.target_audit.is_some()
+    }
+
+    pub fn release_target_audit(&mut self) {
+        self.target_audit = None;
+    }
 }
 
 // Explicit replay custody is a per-compilation capability. Semantic equality

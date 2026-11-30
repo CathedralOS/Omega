@@ -51,12 +51,11 @@ pub use encoded_body::EncodedFunctionBody;
 /// }
 /// ```
 ///
-/// The encoder can carry any publication issued by binding. Its implementation
-/// cannot ask for an earlier target plan.
+/// The encoder carries any publication issued by binding without inspecting it.
 /// ```compile_fail,E0616
-/// fn target_graph<F, I, A, P>(body: bound_framed_machine::BoundFunctionBody<F, I, A, P>) {
+/// fn inspect_publication<F, I, A, P>(body: bound_framed_machine::BoundFunctionBody<F, I, A, P>) {
 ///     let (_, _, binding) = body.into_encoding_parts();
-///     let _ = binding.publication.original_for_audit();
+///     let _ = binding.publication;
 /// }
 /// ```
 pub fn encode_bound_function_body<FrameOrigin, ImportOrigin, Installations, Publication>(

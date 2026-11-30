@@ -71,15 +71,17 @@ pub(crate) fn emit_realization_object(
                 }
             })
         });
-    if physical_root.is_some_and(|entry| entry.adapter != target.execution_plan().plan().entry) {
+    if physical_root.is_some_and(|entry| entry.adapter != target.plan.execution_plan().plan().entry)
+    {
         return Err(realization_error(
             "installed arrival stack",
             "physical adapter differs from the emitted root",
         ));
     }
-    let requirements = prepare_installed_callbacks(&target, &prepared_callbacks, physical_root)?;
-    let selections = target.selections().clone();
-    let architecture = target.execution_plan().plan().target.architecture;
+    let requirements =
+        prepare_installed_callbacks(&target.plan, &prepared_callbacks, physical_root)?;
+    let selections = target.plan.selections().clone();
+    let architecture = target.plan.execution_plan().plan().target.architecture;
     let root_error = |error| match error {
         BodyEmissionError::Physical(error) => {
             selected_physical_pipeline_failed(&selections, architecture, error)
