@@ -573,3 +573,147 @@ fn declared_snapshot_seeds_and_snapshot_at_avoid_expanding_fixed_arrays() {
         .unwrap();
     assert_eq!(clauses.len(), 2);
 }
+
+#[test]
+fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
+    use semantic_vocabulary::{
+        ContentAlgebra, ContentAlgebraKind, ContentDomainId, ContentProjectionExpression,
+        ContentProjectionIdentity, ContentProjectionScalar, EdgeId, StructuralCaseId,
+        StructuralFieldId,
+    };
+    use terminal_psi::{
+        BindingRelevance, Block, StructuralCaseDeclaration, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralOperationResult, StructuralRecordStorage, Terminator,
+    };
+
+    let payload_id = StructuralTypeId::new(1).unwrap();
+    let sum_id = StructuralTypeId::new(2).unwrap();
+    let array_id = StructuralTypeId::new(3).unwrap();
+    let empty_case = StructuralCaseId::new(1).unwrap();
+    let held_case = StructuralCaseId::new(2).unwrap();
+    let storage_field_id = StructuralFieldId::new(1).unwrap();
+    let storage_field_name = TerminalIdentityIndex(10);
+
+    let payload_type = ty(
+        1,
+        StructuralTypeShape::Record {
+            fields: Vec::new(),
+            storage: StructuralRecordStorage::Packed,
+        },
+    );
+    let held_decl = StructuralCaseDeclaration {
+        declaration_identity: TerminalIdentityIndex::ABSENT,
+        id: held_case,
+        identity: TerminalIdentityIndex(11),
+        fields: vec![StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            id: storage_field_id,
+            identity: storage_field_name,
+            relevance: BindingRelevance::default(),
+            field_type: StructuralFieldType::Structural(payload_id),
+            storage: None,
+        }],
+    };
+    let empty_decl = StructuralCaseDeclaration {
+        declaration_identity: TerminalIdentityIndex::ABSENT,
+        id: empty_case,
+        identity: TerminalIdentityIndex(12),
+        fields: Vec::new(),
+    };
+    let build_types = |cases: Vec<StructuralCaseDeclaration>| {
+        vec![
+            payload_type.clone(),
+            ty(2, StructuralTypeShape::Sum { cases }),
+            ty(
+                3,
+                StructuralTypeShape::FixedArray {
+                    element: sum_id,
+                    length: ArrayExtent::Literal(4),
+                },
+            ),
+        ]
+    };
+
+    let mut content_domain = domain(payload_id);
+    content_domain.predicate.as_mut().unwrap().proposition = Proposition::Truth;
+    let algebra = ContentAlgebra {
+        kind: ContentAlgebraKind::CountedQuantity,
+        parameter: "Bytes".into(),
+    };
+    let value =
+        ContentProjectionExpression::CountedQuantity(ContentProjectionScalar::Natural("1".into()));
+    content_domain.content_projection = Some(terminal_psi::StructuralContentProjection {
+        identity: ContentProjectionIdentity {
+            domain: ContentDomainId::new(content_domain.semantic_domain.get()).unwrap(),
+            projection_report_fingerprint: value.report_fingerprint(&algebra),
+        },
+        algebra,
+        expression: value,
+    });
+    let domains = [content_domain];
+
+    let zero_place = PlaceId::new(3).unwrap();
+    let zero_op = Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        OperationResult::Structural(StructuralOperationResult {
+            place: zero_place,
+            structural_type: array_id,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: vec![StructuralPathQualification {
+                path: vec![
+                    StructuralPathSegment::AllElements,
+                    StructuralPathSegment::Case(held_case),
+                    StructuralPathSegment::Field(storage_field_name),
+                ],
+                domain: domains[0].id,
+            }],
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        }),
+        OperationKind::EstablishZeroedStructural {},
+    );
+    let mut machine = machine();
+    machine.structural_parameters.clear();
+    machine.structural_places = vec![StructuralPlaceDeclaration {
+        id: zero_place,
+        kind: StructuralPlaceKind::OperationResult {
+            producer: OperationId::new(1).unwrap(),
+            structural_type: array_id,
+        },
+    }];
+    machine.blocks.push(Block {
+        id: BlockId::new(1).unwrap(),
+        parameters: Vec::new(),
+        erased_scalar_formals: Vec::new(),
+        erased_proof_formals: Vec::new(),
+        structural_parameters: Vec::new(),
+        assembly_exit: None,
+        operations: vec![zero_op.clone()],
+        terminator: Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Vec::new(),
+        },
+    });
+
+    // Positive: `Empty` is the first (zero-initialized) case, so `Held`'s
+    // content-bearing domain qualification is inactive during zero-init.
+    let positive_types = build_types(vec![empty_decl.clone(), held_decl.clone()]);
+    let positive = DefaultRequirements::new(&positive_types, &domains, &machine).unwrap();
+    assert!(
+        positive.declared_operation(&zero_op).unwrap().is_empty(),
+        "inactive non-first sum case must owe no zero-restoration clause"
+    );
+
+    // Negative twin: putting `Held` first makes its content-bearing domain
+    // active under zero-initialization, which must still be rejected.
+    let negative_types = build_types(vec![held_decl, empty_decl]);
+    let negative = DefaultRequirements::new(&negative_types, &domains, &machine).unwrap();
+    let error = negative.declared_operation(&zero_op).unwrap_err();
+    assert_eq!(
+        error.detail,
+        "a named default has no complete storage predicate theory"
+    );
+}
