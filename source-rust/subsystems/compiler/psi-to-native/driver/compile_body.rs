@@ -11,7 +11,9 @@ use instruction_selection::OptimizedSelectionPipelineError;
 use machine::OptimizedPostAllocationMachinePipelineError;
 use optimization_core::{OptimizationWorkBudget, PostTerminalOptimizationSelections};
 use selected_rewrites::SelectedInstructionOptimizationError;
-use target_lowering::{NativeBodyPlan, OptimizedTargetLoweringRequest};
+use target_lowering::{
+    OptimizedTargetLoweringRequest, RetainedTargetOperations, TargetLoweringOutput,
+};
 
 pub use target_lowering::NativeBodyPlanningError;
 
@@ -24,7 +26,7 @@ pub fn plan_native_body(
     budget: OptimizationWorkBudget,
     observation: &NativePipelineObservation,
     retain_original: bool,
-) -> Result<NativeBodyPlan, NativeBodyPlanningError> {
+) -> Result<TargetLoweringOutput, NativeBodyPlanningError> {
     observation.enter(NativePipelineStage::AbstractToTarget);
     observation.timings.measure(
         StageMeta::new("Native 04", "AbstractOperations", "TargetOperations"),
@@ -41,6 +43,7 @@ pub fn plan_native_body(
 }
 
 struct PhysicalPlanningOriginals {
+    target_operations: RetainedTargetOperations,
     selected_optimization: Option<selected_rewrites::SelectedOptimizationReplay>,
     allocation: allocation::RetainedAllocation,
     machine: machine::RetainedPostAllocationMachine,
@@ -136,13 +139,26 @@ impl PreparedPhysicalBody {
 }
 
 pub(crate) fn prepare_physical_body(
-    target: NativeBodyPlan,
+    target: TargetLoweringOutput,
     entry_execution: Option<provider_admission::AdmittedInstalledEntryExecution>,
     requirements: Vec<installation_conditions::InstalledInterruptStackRequirement>,
     observation: &NativePipelineObservation,
 ) -> Result<PreparedPhysicalBody, BodyEmissionError> {
+    let TargetLoweringOutput {
+        plan,
+        replay: target_operations,
+    } = target;
     let body_error =
         |reason| BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(reason)]);
+    if plan.semantic_facts().retains_stage_inputs() != target_operations.is_some()
+        || target_operations
+            .as_ref()
+            .is_some_and(|original| !original.belongs_to(plan.semantic_facts()))
+    {
+        return Err(body_error(
+            "target replay belongs to another publication or disagrees with stage retention",
+        ));
+    }
     observation.enter(NativePipelineStage::InstructionSelection);
     let selected = observation
         .timings
@@ -150,7 +166,7 @@ pub(crate) fn prepare_physical_body(
             StageMeta::new("Native 05", "TargetOperations", "SelectedInstructions"),
             || {
                 instruction_selection::select_instructions(instruction_selection::SelectionInput {
-                    body: target,
+                    body: plan,
                     entry_execution,
                     stack: requirements,
                 })
@@ -191,17 +207,20 @@ pub(crate) fn prepare_physical_body(
             || machine::stage_optimized_post_allocation_machine_plan(&allocation.program),
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::PostAllocationMachine)?;
-    let originals = match (machine.replay, allocation.replay) {
-        (Some(machine), Some(allocation)) => Some(PhysicalPlanningOriginals {
-            selected_optimization,
-            allocation,
-            machine,
-        }),
-        (None, None) => None,
+    let originals = match (target_operations, machine.replay, allocation.replay) {
+        (Some(target_operations), Some(machine), Some(allocation)) => {
+            Some(PhysicalPlanningOriginals {
+                target_operations,
+                selected_optimization,
+                allocation,
+                machine,
+            })
+        }
+        (None, None, None) => None,
         _ => {
             return Err(BodyEmissionError::Object(vec![
                 diagnostics::Diagnostic::error(
-                    "allocation and machine lowering disagree on requested replay evidence",
+                    "target, allocation and machine lowering disagree on requested replay evidence",
                 ),
             ]));
         }
@@ -304,6 +323,7 @@ pub(crate) fn layout_encoded_body(
     let retained = match (originals, baseline_for_audit) {
         (Some((earlier, encoding)), Some(baseline_layout)) => Some(Box::new(
             published_object_verification::RetainedPhysicalInputs {
+                target_operations: earlier.target_operations,
                 allocation: earlier.allocation,
                 machine: earlier.machine,
                 encoding,

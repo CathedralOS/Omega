@@ -7,7 +7,8 @@
 mod allocation;
 mod backing_geometry;
 
-use image_emission::{FragmentReplay, ObjectArtifact, RetainedTargetOperations};
+use image_emission::{FragmentReplay, ObjectArtifact};
+use verified_optimization_input::publication::target_replay::RetainedTargetOperations;
 
 use machine::RetainedPostAllocationMachine;
 use register_allocation::RetainedAllocation;
@@ -17,6 +18,7 @@ pub use selected_rewrites::SelectedOptimizationReplay;
 /// The original stage outputs a validator request keeps for replay.
 #[derive(Debug)]
 pub struct RetainedPhysicalInputs {
+    pub target_operations: RetainedTargetOperations,
     pub allocation: RetainedAllocation,
     pub machine: RetainedPostAllocationMachine,
     pub encoding: machine_code::EncodedMachineProgram,
@@ -218,7 +220,7 @@ pub fn verify_body_fixed_frame(
         })?;
     function_layout::verify_frame_requirements(current, &requirements)
         .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
-    let original = retained_target(replay, "fixed-frame")?;
+    let original = retained_target(replay, &originals.target_operations, "fixed-frame")?;
     let expected = original
         .target_for_correspondence()
         .optimized()
@@ -342,14 +344,29 @@ pub fn verify_body_selected_optimization(
 
 pub fn verify_retained_target_operations(
     artifact: &ObjectArtifact,
+    archive: &NativeStageReplay,
 ) -> Result<(), diagnostics::Diagnostic> {
-    for private in artifact.private_functions() {
-        verify_retained_target_operations(&private.body)?;
-    }
+    let root = archive.root().ok_or_else(|| {
+        diagnostics::Diagnostic::error(
+            "target-operation audit requires retained target operations (ReplayUnavailable)",
+        )
+    })?;
+    archive
+        .check_bodies(artifact, root, |object, originals| {
+            verify_body_target_operations(object, originals).map(|()| true)
+        })
+        .map(|_| ())
+}
+
+pub fn verify_body_target_operations(
+    artifact: &ObjectArtifact,
+    originals: &RetainedPhysicalInputs,
+) -> Result<(), diagnostics::Diagnostic> {
+    originals.check_object(artifact)?;
     let replay = artifact.fragment_replay().ok_or_else(|| {
         diagnostics::Diagnostic::error("target-operation audit requires retained target operations")
     })?;
-    let original = retained_target(replay, "target-operation")?;
+    let original = retained_target(replay, &originals.target_operations, "target-operation")?;
     let current = original.target_for_correspondence();
     let optimized = current.optimized();
     target_lowering::replay::require_lowering_context(
@@ -498,12 +515,10 @@ fn verify_function_abis(
 /// The native planning output retained beside this object, joined to it: the current
 /// allocation must name the unit, selections and budget that output was lowered under.
 fn retained_target<'replay>(
-    replay: &'replay FragmentReplay,
+    replay: &FragmentReplay,
+    original: &'replay RetainedTargetOperations,
     audit: &str,
 ) -> Result<&'replay RetainedTargetOperations, diagnostics::Diagnostic> {
-    let original = replay.target_source().ok_or_else(|| {
-        diagnostics::Diagnostic::error(format!("{audit} audit requires retained target operations"))
-    })?;
     let current = replay.fragment_source().frame_application_for_audit();
     let optimized = original.target_for_correspondence().optimized();
     let allocation = current.program().context.publication.record();

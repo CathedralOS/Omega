@@ -1,16 +1,17 @@
 use std::sync::Arc;
 
 use published_object::StagedOptimizedRelocationFreeObjectContainer;
-pub use verified_optimization_input::publication::target_replay::RetainedTargetOperations;
 
 pub use machine_code::layout::PhysicalEncodingReadback;
 
 /// The preceding object stage supplies every input to this explicit audit.
 ///
 /// ```compile_fail,E0061
-/// fn inject_target(artifact: &mut image_emission::ObjectArtifact, object: std::sync::Arc<published_object::StagedOptimizedRelocationFreeObjectContainer>,
-///                  target: image_emission::RetainedTargetOperations) {
-///     let _ = artifact.attach_issued_replay(object, Some(target));
+/// fn inject_extra(
+///     artifact: &mut image_emission::ObjectArtifact,
+///     object: std::sync::Arc<published_object::StagedOptimizedRelocationFreeObjectContainer>,
+/// ) {
+///     let _ = artifact.attach_issued_replay(object, ());
 /// }
 /// ```
 #[derive(Debug, Clone)]
@@ -28,9 +29,6 @@ impl FragmentReplay {
             .fragment_source()
             .publication()
             .same_issuance(artifact.publication())
-            || self.target_source().is_some_and(|original| {
-                !original.belongs_to(&artifact.publication().emission_facts().semantic)
-            })
         {
             return Err(diagnostics::Diagnostic::error(
                 "retained object belongs to another publication",
@@ -51,10 +49,6 @@ impl FragmentReplay {
 
     pub fn original_encoding(&self) -> Option<&PhysicalEncodingReadback> {
         self.object.original_encoding()
-    }
-
-    pub fn target_source(&self) -> Option<&RetainedTargetOperations> {
-        self.object.original_target()
     }
 }
 

@@ -18,8 +18,7 @@ pub use selected_instruction_body::SelectedInstructionBody;
 pub fn select_instructions(
     input: SelectionInput,
 ) -> Result<SelectedInstructionBody, OptimizedSelectionPipelineError> {
-    let (program, publication, private_references) = input.body.into_selection();
-    let semantic = &publication.facts;
+    let (program, semantic, private_references) = input.body.into_selection();
     let target = program.plan.plan();
     if target.psi != semantic.program.psi || target.entry != semantic.program.entry {
         return Err(OptimizedSelectionPipelineError::BodyBindings(
@@ -61,7 +60,7 @@ pub fn select_instructions(
         selected_instruction_body::SelectedInstructionParts {
             body: std::sync::Arc::new(
                 physical_program::NativeBodyFacts::retain_selected_body_facts(
-                    publication,
+                    semantic,
                     private_references,
                     installations,
                 ),
