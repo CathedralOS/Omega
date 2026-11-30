@@ -290,27 +290,64 @@ impl Operand {
         })
     }
 
+    fn operand_type_bindings(
+        program: &mut TypedTrees,
+        operands: &[Operand],
+    ) -> Served<Vec<(SymbolHandle, TypeReferenceHandle)>> {
+        let mut bindings = Vec::with_capacity(operands.len());
+        for operand in operands {
+            let reference = match &operand.value {
+                StaticMachineBindingValue::Type(reference)
+                | StaticMachineBindingValue::Const(reference) => {
+                    if !reference.is_valid() {
+                        continue;
+                    }
+                    *reference
+                }
+                StaticMachineBindingValue::Machine(selection)
+                    if selection.application.is_some()
+                        || selection.evidence_projection.is_some() =>
+                {
+                    program
+                        .static_operand_type_reference(selection)
+                        .map_err(Stop::Defect)?
+                }
+                StaticMachineBindingValue::Machine(selection) => {
+                    if !program.symbols.symbols().nodes().is_valid(selection.symbol) {
+                        continue;
+                    }
+                    let declaration = program
+                        .unique_machine_by_entry_state_symbol(selection.symbol)
+                        .map_or(selection.symbol, |(machine, _)| machine.symbol);
+                    let name =
+                        crate::name::Identifier::generated(program.symbols.name(declaration));
+                    program.type_reference_table.insert(
+                        crate::source_state::types::TypeReferenceNode::Named {
+                            symbol: declaration,
+                            name,
+                        },
+                    )
+                }
+                _ => continue,
+            };
+            bindings.push((operand.parameter, reference));
+        }
+        Ok(bindings)
+    }
+
     /// Judge every nominal callback of one application after all of its
     /// operands are read. The receiving trait may name the callee's own type
-    /// parameters, such as `for_each<Element, const Step: ElementStep<Element>::apply>`;
-    /// the callback must satisfy that trait with the types this call supplies,
+    /// or machine parameters, such as `for_each<Element, const Step: ElementStep<Element>::apply>`
+    /// or `StaticInterruptTableValidation<Table, Valid>::validate`;
+    /// the callback must satisfy that trait with the arguments this call supplies,
     /// whichever order the parameters are declared in.
     pub fn require_nominal_callbacks(
-        program: &TypedTrees,
+        program: &mut TypedTrees,
         parameters: &[crate::source_state::data::TypeParameter],
         operands: &[Operand],
         supplying_owner: SymbolHandle,
     ) -> Served<()> {
-        let bindings = operands
-            .iter()
-            .filter_map(|operand| match &operand.value {
-                StaticMachineBindingValue::Type(reference)
-                | StaticMachineBindingValue::Const(reference) => reference
-                    .is_valid()
-                    .then_some((operand.parameter, *reference)),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+        let bindings = Self::operand_type_bindings(program, operands)?;
         for operand in operands {
             let Some(binder) = parameters
                 .iter()
@@ -356,21 +393,12 @@ impl Operand {
     /// parameter (`use_map<T, const E: Render<T>>`) is instantiated with the
     /// call's arguments before comparing against the supplied conformance.
     pub fn require_static_records(
-        program: &TypedTrees,
+        program: &mut TypedTrees,
         parameters: &[crate::source_state::data::TypeParameter],
         operands: &[Operand],
         supplying_owner: SymbolHandle,
     ) -> Served<()> {
-        let bindings = operands
-            .iter()
-            .filter_map(|operand| match &operand.value {
-                StaticMachineBindingValue::Type(reference)
-                | StaticMachineBindingValue::Const(reference) => reference
-                    .is_valid()
-                    .then_some((operand.parameter, *reference)),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+        let bindings = Self::operand_type_bindings(program, operands)?;
         for operand in operands {
             let Some(binder) = parameters
                 .iter()

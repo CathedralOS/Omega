@@ -34,6 +34,7 @@ declaration identity.
 
 pub(crate) mod boundaries;
 pub(crate) mod external_providers;
+mod installed_interrupts;
 pub mod provider_selections;
 pub(crate) mod references;
 mod requirement_applications;
@@ -262,6 +263,7 @@ pub(crate) fn declare(
         Option<terminal_check_tables::contracts::StaticCallableEnvelope>,
     >,
     forwarded_calls: &IdTable<MachineId, Vec<terminal_psi::ClosedForwardedCall>>,
+    installed_interrupt_sites: &[(MachineId, semantic_vocabulary::OperationId, usize)],
     elaboration: &mut Elaboration,
     parallel: bool,
     caller_entries: &mut Vec<terminal_psi::TerminalPreparedActivationEntry>,
@@ -660,6 +662,12 @@ pub(crate) fn declare(
             &mut elaboration.module,
             &mut identities,
             caller_entries,
+        )?;
+        installed_interrupts::publish(
+            program,
+            installed_interrupt_sites,
+            &mut elaboration.module,
+            &mut identities,
         )?;
         for definition in program.predicate_definitions.iter().flatten() {
             let declaration = semantic_identity(typed, definition.symbol, &mut identities)?;
@@ -2592,6 +2600,22 @@ pub(crate) fn boundary(
         CheckedBoundaryExecution::OwnedActivation(operation) => {
             Some(SealedIntrinsic::OwnedActivation(operation))
         }
+        CheckedBoundaryExecution::StaticInterruptInstall => Some(SealedIntrinsic::StaticInterrupt(
+            language_core::static_interrupts::StaticInterruptOperation::Install,
+        )),
+        CheckedBoundaryExecution::StaticInterruptContext => Some(SealedIntrinsic::StaticInterrupt(
+            language_core::static_interrupts::StaticInterruptOperation::Context,
+        )),
+        CheckedBoundaryExecution::StaticInterruptBeginCompletion => {
+            Some(SealedIntrinsic::StaticInterrupt(
+                language_core::static_interrupts::StaticInterruptOperation::BeginCompletion,
+            ))
+        }
+        CheckedBoundaryExecution::StaticInterruptFinishCompletion => {
+            Some(SealedIntrinsic::StaticInterrupt(
+                language_core::static_interrupts::StaticInterruptOperation::FinishCompletion,
+            ))
+        }
         CheckedBoundaryExecution::NumericPrimitive => {
             Some(SealedIntrinsic::FloatOperationRequirement)
         }
@@ -2791,11 +2815,12 @@ fn top_level_boundary(
     let owner = NominalDeclarationIdentity::new(
         nominal(typed, &sources, symbol, identities).map_err(Diagnostic::error)?,
     );
-    // An activation transports loans between its inputs and result. Publish
-    // their region ordinals and the exact callable selected inside an owner.
+    // An activation or interrupt context view transports loans between its inputs
+    // and result. Publish their region ordinals and the exact callable selected.
     let (parameter_types, result_type) = if matches!(
         execution,
         terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
     ) {
         (header.parameter_types.clone(), header.result_type.clone())
     } else {

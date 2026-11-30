@@ -51,6 +51,7 @@ pub use crate::interfaces::installed_interrupt::TerminalInstalledInterruptRegist
 pub use crate::interfaces::service_schemas::{
     ProviderExportMember, TerminalProgramEntryContract, TerminalProviderExport,
     TerminalProviderSelection, TerminalSealedNativeIntrinsic, TerminalServiceSchema,
+    core_marker_service_application,
 };
 pub use crate::interfaces::*;
 pub use crate::layouts::native_layouts::{

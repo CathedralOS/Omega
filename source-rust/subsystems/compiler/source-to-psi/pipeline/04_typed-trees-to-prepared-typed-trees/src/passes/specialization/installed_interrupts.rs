@@ -32,9 +32,7 @@ pub(super) fn prepare_registrar(
         .ok_or(unserved(
             "interrupt installation has no boundary declaration",
         ))?;
-    if program
-        .symbols
-        .sealed_declaration(declaration.symbol, declaration.name.as_str())
+    if program.sealed_callable(declaration.symbol)
         != Some(SealedIntrinsic::StaticInterrupt(
             StaticInterruptOperation::Install,
         ))
@@ -201,6 +199,11 @@ pub(super) fn prepare_registrar(
         };
     }
     let receiving = receiving.retain(program).map_err(unserved)?;
+    if let Some(occurrence) = request.registrar_selection {
+        finalize_late_static_selection(program, occurrence, target);
+    }
+    finalize_late_static_argument(program, &request.registrar);
+    finalize_late_static_argument(program, &request.timer_slot);
     let request = match site {
         Site::Expression(id) => match program.expression_table.expression_mut(id) {
             ExpressionNode::Call(call) => call.installed_interrupt_operation.as_mut(),
@@ -219,4 +222,51 @@ pub(super) fn prepare_registrar(
         timer_slot,
     }));
     Ok(())
+}
+
+fn finalize_late_static_selection(
+    program: &mut TypedTrees,
+    occurrence: source_declarations::source_selections::AuthoredDeclarationSelectionOccurrenceId,
+    symbol: symbols::SymbolHandle,
+) {
+    use source_declarations::declaration_selection::{
+        AuthoredDeclarationSelectionLateBinding as Late,
+        AuthoredDeclarationSelectionTarget as Target,
+    };
+    if !symbol.is_valid() || !program.symbols.symbols().nodes().is_valid(symbol) {
+        return;
+    }
+    if program
+        .authored_declaration_selections()
+        .get(occurrence)
+        .is_some_and(|row| row.target() == Target::LateBound(Late::CheckedStaticArgument))
+    {
+        let _ = program.finalize_authored_declaration_selection(
+            occurrence,
+            Late::CheckedStaticArgument,
+            symbol,
+        );
+    }
+}
+
+fn finalize_late_static_argument(
+    program: &mut TypedTrees,
+    argument: &crate::source_state::expression::StaticMachineArgument,
+) {
+    if let Some(occurrence) = argument.authored_selection {
+        finalize_late_static_selection(program, occurrence, argument.symbol);
+    }
+    if let Some(application) = argument.application.as_deref() {
+        for nested in application.arguments.iter() {
+            finalize_late_static_argument(program, nested);
+        }
+        if application.member.is_valid()
+            && let Some(member) = program
+                .expression_table
+                .static_member(application.member)
+                .cloned()
+        {
+            finalize_late_static_argument(program, &member);
+        }
+    }
 }

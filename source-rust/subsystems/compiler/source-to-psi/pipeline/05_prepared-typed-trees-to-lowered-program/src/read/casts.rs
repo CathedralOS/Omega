@@ -485,7 +485,10 @@ impl Program<'_> {
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Call {
-                callee: crate::body::CallTarget::Boundary { boundary },
+                callee: crate::body::CallTarget::Boundary {
+                    boundary,
+                    installed_interrupt: None,
+                },
                 required_contract: None,
                 static_reach_binding: None,
                 static_reach_arguments: Vec::new(),

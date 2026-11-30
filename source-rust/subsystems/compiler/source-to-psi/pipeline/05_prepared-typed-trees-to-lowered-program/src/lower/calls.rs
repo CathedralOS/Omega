@@ -125,7 +125,7 @@ impl Lowering<'_> {
         if let Some(required) = required_contract {
             let target = match target {
                 CallTarget::Machine(machine) => (*machine).into(),
-                CallTarget::Boundary { boundary } => {
+                CallTarget::Boundary { boundary, .. } => {
                     semantic_vocabulary::TargetMachineCallable::Boundary(*boundary)
                 }
                 CallTarget::Selected { .. } => {
@@ -162,7 +162,7 @@ impl Lowering<'_> {
             CallTarget::Machine(machine) => {
                 Ok(Reached::Value(EvaluatedCallTarget::Machine(*machine)))
             }
-            CallTarget::Boundary { boundary } => {
+            CallTarget::Boundary { boundary, .. } => {
                 Ok(Reached::Value(EvaluatedCallTarget::Boundary {
                     boundary: *boundary,
                 }))
@@ -527,7 +527,7 @@ impl Lowering<'_> {
         Ok(match callable {
             CallTarget::Selected { .. } => true,
             CallTarget::Machine(callee) => self.outcome(*callee)?.completes_normally,
-            CallTarget::Boundary { boundary } => {
+            CallTarget::Boundary { boundary, .. } => {
                 self.signatures.completion(*boundary, self.id)?
                     == semantic_vocabulary::BoundaryCompletion::NormalReturn
             }
@@ -956,6 +956,13 @@ impl Lowering<'_> {
 
         if let Some(designated) = designated {
             self.designated.push((operation, designated));
+        }
+        if let CallTarget::Boundary {
+            installed_interrupt: Some(site),
+            ..
+        } = callee
+        {
+            self.installed_interrupts.push((operation, *site));
         }
         let requirements = self.invocation(
             InvocationSite::Operation(operation),

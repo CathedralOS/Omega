@@ -1821,6 +1821,7 @@ pub enum CallTarget {
     },
     Boundary {
         boundary: semantic_vocabulary::BoundaryMachineId,
+        installed_interrupt: Option<usize>,
     },
 }
 

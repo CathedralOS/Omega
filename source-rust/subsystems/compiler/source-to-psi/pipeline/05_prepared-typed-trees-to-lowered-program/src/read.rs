@@ -297,6 +297,7 @@ pub(crate) struct Program<'t> {
     /// selection retains code without adding an invocation to its call graph.
     pub callables: crate::callables::CallableNamespace,
     pub boundaries: crate::declare::boundaries::BoundaryNamespace,
+    pub(crate) installed_interrupts: Vec<calls::installed_interrupts::SourceInstalledInterrupt>,
     pub external_providers: crate::declare::external_providers::ExternalProviderNamespace,
     pub static_contracts: crate::callables::static_contracts::StaticContracts,
     pub declaration_metadata: Vec<SymbolHandle>,
@@ -711,6 +712,7 @@ impl<'t> Program<'t> {
             binder_crash_relaxations: IdTable::default(),
             callables: crate::callables::CallableNamespace::default(),
             boundaries: crate::declare::boundaries::BoundaryNamespace::default(),
+            installed_interrupts: Vec::new(),
             external_providers:
                 crate::declare::external_providers::ExternalProviderNamespace::default(),
             static_contracts: crate::callables::static_contracts::StaticContracts::default(),

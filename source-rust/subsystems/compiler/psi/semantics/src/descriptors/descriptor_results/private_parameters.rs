@@ -9,6 +9,7 @@ use terminal_psi::{OperationKind, StructuralAccess, TerminalMachine, TerminalMod
 pub struct PrivateStorage {
     observations: Vec<DescriptorPosition>,
     roots: Vec<PlaceId>,
+    pub(crate) read_only_boundary_calls: Vec<DescriptorPosition>,
     pub(crate) unexposed_locals: Vec<PlaceId>,
     pub(crate) case_tags: Vec<DescriptorLocation>,
     pub(crate) typed_memory: bool,
@@ -29,6 +30,7 @@ pub(super) fn across_closed_observations(
     machine: &TerminalMachine,
 ) -> PrivateStorage {
     let mut observations = Vec::new();
+    let mut read_only_boundary_calls = Vec::new();
     for block in &machine.blocks {
         for (index, operation) in block.operations.iter().enumerate() {
             let OperationKind::BoundaryCall {
@@ -44,21 +46,39 @@ pub(super) fn across_closed_observations(
             let Some(contract) = module.boundary_machine(*boundary) else {
                 continue;
             };
-            if arguments.is_empty()
-                && structural_arguments.is_empty()
-                && completion_receipts.is_empty()
-                && contract.parameter_order.is_empty()
-                && contract.published_service_ceiling.is_empty()
+            let non_escaping_header = contract.published_service_ceiling.is_empty()
                 && contract.fixed_service_reach.is_empty()
                 && contract.published_synchronous_entries.is_empty()
                 && contract.attachment.is_none()
                 && contract.reference_outputs.is_empty()
+                && contract.declaration.as_ref().is_some_and(|decl| {
+                    !decl.source.published_may_suspend && !decl.source.published_may_block
+                });
+            if non_escaping_header
+                && structural_arguments.iter().all(|arg| {
+                    !matches!(
+                        arg.access,
+                        StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                    )
+                })
+                && contract.structural_parameters.iter().all(|param| {
+                    !matches!(
+                        param.access,
+                        StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                    )
+                })
+                && let Ok(index) = u32::try_from(index)
+            {
+                read_only_boundary_calls.push((block.id, index));
+            }
+            if arguments.is_empty()
+                && structural_arguments.is_empty()
+                && completion_receipts.is_empty()
+                && contract.parameter_order.is_empty()
+                && non_escaping_header
                 && contract.content_guarantees.is_empty()
                 && contract.program_local_root_introductions.is_empty()
                 && contract.result_reference_regions.is_empty()
-                && contract.declaration.as_ref().is_some_and(|decl| {
-                    !decl.source.published_may_suspend && !decl.source.published_may_block
-                })
                 && matches!(
                     contract.result,
                     terminal_psi::BoundaryMachineResult::Unit
@@ -70,8 +90,13 @@ pub(super) fn across_closed_observations(
             }
         }
     }
+    read_only_boundary_calls.sort_unstable();
+    read_only_boundary_calls.dedup();
     if observations.is_empty() {
-        return PrivateStorage::default();
+        return PrivateStorage {
+            read_only_boundary_calls,
+            ..PrivateStorage::default()
+        };
     }
     let mut candidates: Vec<_> = machine
         .structural_parameters
@@ -125,13 +150,17 @@ pub(super) fn across_closed_observations(
         .filter_map(|(place, private)| private.then_some(place))
         .collect();
     if roots.is_empty() {
-        return PrivateStorage::default();
+        return PrivateStorage {
+            read_only_boundary_calls,
+            ..PrivateStorage::default()
+        };
     }
     observations.sort_unstable();
     observations.dedup();
     PrivateStorage {
         observations,
         roots,
+        read_only_boundary_calls,
         unexposed_locals: Vec::new(),
         case_tags: Vec::new(),
         typed_memory: false,

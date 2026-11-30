@@ -864,7 +864,7 @@ impl<'b> Walk<'b> {
                             &signature.ensures,
                         ));
                     }
-                    CallTarget::Boundary { boundary } => {
+                    CallTarget::Boundary { boundary, .. } => {
                         let signature = self.signatures.invocation(
                             semantic_vocabulary::TargetMachineCallable::Boundary(*boundary),
                             *required_contract,

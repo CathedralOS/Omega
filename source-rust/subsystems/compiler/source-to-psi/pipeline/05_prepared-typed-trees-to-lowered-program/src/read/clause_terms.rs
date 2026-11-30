@@ -2313,7 +2313,15 @@ impl Program<'_> {
                         .enumerate()
                         .find(|(_, slot)| slot.symbol == path.symbol)
                         .ok_or_else(|| unavailable("Identity operand has no bound formal"))?;
-                    if slot.value_type != expected || slot.borrowed.is_some() {
+                    let borrowed_ok = match slot.borrowed {
+                        None => true,
+                        Some(language_core::ReferenceAccess::Shared) => !slot.erased,
+                        Some(
+                            language_core::ReferenceAccess::Mutable
+                            | language_core::ReferenceAccess::WriteOnly,
+                        ) => false,
+                    };
+                    if slot.value_type != expected || !borrowed_ok {
                         return Err(unavailable(
                             "Identity operand has no exact input observation",
                         ));

@@ -1,0 +1,263 @@
+//! Read static interrupt installations into lowered call metadata.
+//!
+//! `X86StaticInterruptScope::run` carries two sealed metadata operands in
+//! addition to its ordinary type, callback and constant parameters: the closed
+//! registrar requirement application and the timer's `PrivateCallbackSlot`.
+//! Stage 04 prepares both on closed specializations; Stage 05 authenticates
+//! them, checks every registrar callback against its declared requirement and
+//! retains the exact identities for publication into Terminal Psi.
+
+use crate::Unserved;
+use crate::read::{Program, refuse_at, unavailable};
+use crate::source_state::data::{MachineParameterContract, TypeParameterKind};
+use crate::source_state::expression::InstalledInterruptOperationRequest;
+use crate::source_state::static_applications::StaticMachineBindingValue;
+use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationArguments};
+use language_core::sealed_intrinsics::SealedIntrinsic;
+use language_core::static_interrupts::StaticInterruptOperation;
+use semantic_vocabulary::{BoundaryMachineId, MachineId};
+use symbols::SymbolHandle;
+use terminal_check_tables::Checked;
+
+#[derive(Debug, Clone)]
+pub(crate) struct SourceInstalledCallback {
+    pub static_machine_ordinal: u32,
+    pub boundary: BoundaryMachineId,
+    pub calling_owner_application: String,
+    pub body: MachineId,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SourceInstalledInterrupt {
+    pub registrar_boundary: BoundaryMachineId,
+    pub registrar_template: SymbolHandle,
+    pub registrar_owner: SymbolHandle,
+    pub registrar_application: String,
+    pub registrar_declaring_application: String,
+    pub registrar_arguments: Vec<String>,
+    pub registrar_lifetimes: Vec<String>,
+    pub slot_declaration: String,
+    pub slot_commitment: [u8; 32],
+    pub slot_encoding: Vec<u8>,
+    pub callbacks: Vec<SourceInstalledCallback>,
+}
+
+impl Program<'_> {
+    pub(super) fn is_static_interrupt_install(&self, target: SymbolHandle) -> bool {
+        let machine = self
+            .typed
+            .machine_by_own_or_state_symbol(target)
+            .map_or(target, |machine| machine.symbol);
+        self.typed.sealed_callable(machine)
+            == Some(SealedIntrinsic::StaticInterrupt(
+                StaticInterruptOperation::Install,
+            ))
+    }
+
+    pub(super) fn read_installed_interrupt(
+        &mut self,
+        caller: MachineId,
+        target: SymbolHandle,
+        request: &InstalledInterruptOperationRequest,
+    ) -> Checked<usize> {
+        let unserved = |what| refuse_at(caller, Unserved::Call(what));
+        if !self.is_static_interrupt_install(target) {
+            return Err(unserved(
+                "installed interrupt metadata does not belong to the sealed installer",
+            ));
+        }
+        let registrar_trait = self
+            .typed
+            .trait_definition_by_symbol(request.registrar_trait)
+            .ok_or_else(|| unserved("installed interrupt registrar lost its receiving trait"))?;
+        self.visible_declaration_to(caller, registrar_trait.symbol, registrar_trait.is_public)?;
+        let registrar_selection = if let Some(occurrence) = request.registrar_selection {
+            let selection = self
+                .typed
+                .authored_declaration_selections()
+                .get(occurrence)
+                .ok_or_else(|| {
+                    unserved("installed interrupt registrar lost its authored selection")
+                })?;
+            Some(*selection)
+        } else {
+            None
+        };
+        let prepared = request
+            .prepared
+            .as_deref()
+            .ok_or_else(|| unserved("installed interrupt operation has no prepared registrar"))?;
+        self.visible_to_from(caller, prepared.target, registrar_selection)?;
+        prepared
+            .timer_slot
+            .validate_identity_encoding()
+            .map_err(|reason| unavailable(caller, reason))?;
+        let receiving_scope = prepared
+            .receiving_scope
+            .scope(self.typed)
+            .ok_or_else(|| unserved("installed interrupt registration lost its receiving scope"))?;
+        let registrar_owner = receiving_scope.declaration.symbol;
+        let registrar_application = receiving_scope
+            .portable_application_identity(self.typed)
+            .and_then(|identity| self.typed.type_identity_text(identity))
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| unserved("installed interrupt registrar lost its trait application"))?;
+        let registrar_arguments = self
+            .typed
+            .trait_type_parameters(receiving_scope.declaration)
+            .iter()
+            .map(|parameter| {
+                receiving_scope
+                    .portable_parameter_identity(self.typed, parameter.symbol)
+                    .and_then(|identity| self.typed.type_identity_text(identity))
+                    .filter(|text| !text.is_empty())
+                    .ok_or_else(|| {
+                        unserved("installed interrupt registrar lost a trait type argument")
+                    })
+            })
+            .collect::<Checked<Vec<_>>>()?;
+        let registrar_lifetimes = receiving_scope
+            .portable_lifetime_arguments(self.typed)
+            .ok_or_else(|| unserved("installed interrupt registrar lost its lifetime arguments"))?
+            .into_iter()
+            .map(|identity| {
+                self.typed
+                    .type_identity_text(identity)
+                    .filter(|text| !text.is_empty())
+                    .ok_or_else(|| {
+                        unserved("installed interrupt registrar lost a lifetime argument identity")
+                    })
+            })
+            .collect::<Checked<Vec<_>>>()?;
+        let closed = self
+            .typed
+            .closed_requirement_application(prepared.target)
+            .ok_or_else(|| unserved("installed interrupt registrar has no closed requirement"))?;
+        let registrar_template = closed.template;
+        let declaring_scope = receiving_scope
+            .declaring_scope(self.typed, closed.declaring_trait)
+            .ok_or_else(|| {
+                unserved("installed interrupt registrar is outside its receiving trait")
+            })?;
+        let registrar_declaring_application = declaring_scope
+            .portable_application_identity(self.typed)
+            .and_then(|identity| self.typed.type_identity_text(identity))
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| {
+                unserved("installed interrupt registrar lost its declaring trait application")
+            })?;
+        let Some((registrar_boundary, _)) =
+            self.read_boundary_declaration(caller, prepared.target)?
+        else {
+            return Err(unserved(
+                "installed interrupt registrar has no boundary declaration",
+            ));
+        };
+        // Check every supplied interrupt handler against its declared callback
+        // contract through the ordinary callback-conformance path.
+        self.requirement_callbacks(caller, prepared.target, prepared.application)?;
+        let lexical_owner = self
+            .typed
+            .expression_table
+            .static_machine_application(prepared.application)
+            .lexical_owner;
+        let actuals = self
+            .typed
+            .expression_table
+            .static_machine_application_bindings(prepared.application);
+        let mut callbacks = Vec::new();
+        let mut static_machine_ordinal = 0u32;
+        for (formal, binding) in closed.invocation_contract_parameters.iter().zip(actuals) {
+            let TypeParameterKind::Machine { contract } = &formal.kind else {
+                continue;
+            };
+            let ordinal = static_machine_ordinal;
+            static_machine_ordinal = static_machine_ordinal.checked_add(1).ok_or_else(|| {
+                unserved("installed interrupt registrar callback ordinal overflow")
+            })?;
+            let StaticMachineBindingValue::Machine(selected) = &binding.value else {
+                return Err(unserved(
+                    "installed interrupt callback has no selected machine",
+                ));
+            };
+            let MachineParameterContract::Nominal {
+                trait_definition,
+                requirement,
+                trait_arguments,
+                ..
+            } = contract
+            else {
+                return Err(unserved(
+                    "installed interrupt callback must name a boundary trait requirement",
+                ));
+            };
+            let owner_trait = self
+                .typed
+                .trait_definition_by_symbol(*trait_definition)
+                .ok_or_else(|| {
+                    unserved("installed interrupt callback lost its declaring boundary trait")
+                })?;
+            let callback_scope = if trait_arguments.is_empty() {
+                AppliedTraitScope::abstract_scope(owner_trait)
+            } else {
+                AppliedTraitScope::new(
+                    self.typed,
+                    owner_trait,
+                    TraitApplicationArguments {
+                        lexical_owner,
+                        enclosing_data_applications: &[],
+                        arguments: trait_arguments,
+                        lifetimes: &[],
+                    },
+                )
+                .ok_or_else(|| {
+                    unserved("installed interrupt callback lost its applied trait scope")
+                })?
+            };
+            let calling_owner_application = callback_scope
+                .portable_application_identity(self.typed)
+                .and_then(|identity| self.typed.type_identity_text(identity))
+                .filter(|text| !text.is_empty())
+                .ok_or_else(|| {
+                    unserved("installed interrupt callback lost its calling owner application")
+                })?;
+            let Some((inbound_boundary, _)) =
+                self.read_boundary_declaration(caller, *requirement)?
+            else {
+                return Err(unserved(
+                    "installed interrupt callback requirement is not a boundary declaration",
+                ));
+            };
+            let target_machine = self.entered_machine(selected.symbol).ok_or_else(|| {
+                unserved("installed interrupt callback has no declared machine body")
+            })?;
+            let body = self.provider(target_machine, *trait_definition, *requirement)?;
+            callbacks.push(SourceInstalledCallback {
+                static_machine_ordinal: ordinal,
+                boundary: inbound_boundary,
+                calling_owner_application,
+                body,
+            });
+        }
+        if callbacks.is_empty() {
+            return Err(unserved(
+                "installed interrupt registrar has no static callback bindings",
+            ));
+        }
+        let index = self.installed_interrupts.len();
+        self.installed_interrupts.push(SourceInstalledInterrupt {
+            registrar_boundary,
+            registrar_template,
+            registrar_owner,
+            registrar_application,
+            registrar_declaring_application,
+            registrar_arguments,
+            registrar_lifetimes,
+            slot_declaration: prepared.timer_slot.declaration_identity.clone(),
+            slot_commitment: prepared.timer_slot.application_commitment,
+            slot_encoding: prepared.timer_slot.application_encoding.to_vec(),
+            callbacks,
+        });
+        Ok(index)
+    }
+}

@@ -1175,7 +1175,8 @@ impl<'program> Program<'program> {
                         let value = self.value_type(context, actual)?;
                         values.push((binder.symbol, value));
                     }
-                    crate::source_state::data::TypeParameterKind::Proposition { .. } => {
+                    crate::source_state::data::TypeParameterKind::Proposition { .. }
+                    | crate::source_state::data::TypeParameterKind::Machine { .. } => {
                         let actual = application.parameter_argument(typed, binder.symbol);
                         substitutions.push((binder.symbol, actual));
                     }

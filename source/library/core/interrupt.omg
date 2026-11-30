@@ -52,17 +52,13 @@ public boundary trait InterruptEntry {
 }
 
 public boundary trait InterruptMaskRestore {
-    machine restore(guard: InterruptMaskGuard)
+    machine restore(guard: InterruptMaskGuard in Active)
     reaches |assembly|::InterruptControl
-    requires
-        guard in InterruptMaskGuard::Active
     crashes Trap crashes Abort;
 }
 
 public boundary trait InterruptAcknowledgementCompletion {
-    machine complete(acknowledgement: InterruptAcknowledgement)
+    machine complete(acknowledgement: InterruptAcknowledgement in Pending)
     reaches <= |assembly|::MachineControl + |assembly|::PortIo
-    requires
-        acknowledgement in InterruptAcknowledgement::Pending
     crashes Trap;
 }

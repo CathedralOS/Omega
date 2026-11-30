@@ -1569,6 +1569,7 @@ fn finish_reading_into<'source>(
         outcomes,
         mut source,
         forwarded_calls,
+        installed_interrupt_sites,
         ..
     } = lower_program_with_parallel(
         entry,
@@ -1682,6 +1683,7 @@ fn finish_reading_into<'source>(
         &binder_reach,
         &checking_envelopes,
         &forwarded_calls,
+        &installed_interrupt_sites,
         &mut elaboration,
         parallel_machines,
         &mut caller_entries,
@@ -1822,6 +1824,7 @@ fn finish_reading_into<'source>(
         prepared_applications,
         forwarded_calls,
         callback_witnesses: program.callback_witnesses,
+        installed_interrupt_sites,
         pending_publication,
     })
 }
@@ -2345,6 +2348,7 @@ fn lower_program_with_parallel<'source>(
     let loop_rows = std::sync::Mutex::new(terminal_check_tables::LoopCheckingRows::default());
     let mut static_reach_applications = Vec::new();
     let mut forwarded_calls = IdTable::default();
+    let mut installed_interrupt_sites = Vec::new();
     let decl_contracts_len = module.execution.declaration_contracts.len();
     let lower_one = |position: usize| -> Checked<lower::Lowered> {
         let id = MachineId::new(position as u64).ok_or_else(|| {
@@ -2556,6 +2560,9 @@ fn lower_program_with_parallel<'source>(
         source.calls.extend(lowered.source_calls);
         static_reach_applications.extend(lowered.static_reach_applications);
         forwarded_calls.push(lowered.forwarded_calls);
+        for (operation, site) in lowered.installed_interrupts {
+            installed_interrupt_sites.push((lowered_id, operation, site));
+        }
         source.constructions.extend(lowered.source_constructions);
         source.folded_calls.extend(lowered.source_folded_calls);
     }
@@ -2718,6 +2725,7 @@ fn lower_program_with_parallel<'source>(
         prepared_applications: Vec::new(),
         forwarded_calls,
         callback_witnesses: Vec::new(),
+        installed_interrupt_sites,
         pending_publication: None,
         program: Elaboration {
             installation_bound_refinement: None,

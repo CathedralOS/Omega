@@ -895,7 +895,6 @@ impl Program<'_> {
             || call.requirement_application.is_valid()
             || call.exact_coercion_target.is_valid()
             || call.build_selection.is_valid()
-            || call.static_machine_parameter.is_valid()
             || call.static_requirement_dispatch.is_some()
             || call.quotient_operation.is_some()
             || call.private_layout_operation.is_some()
@@ -915,9 +914,26 @@ impl Program<'_> {
             SymbolKind::Machine | SymbolKind::State => self.call_target_symbol(id, target)?,
             _ => return unserved("call in a clause of something that is not a machine"),
         };
+        let authored = if call.static_machine_parameter.is_valid() {
+            if !self
+                .typed
+                .symbols
+                .symbols()
+                .nodes()
+                .is_valid(call.static_machine_parameter)
+                || self.typed.symbols.get(call.static_machine_parameter).kind
+                    != SymbolKind::MachineParameter
+            {
+                return unserved("call in a clause with an invalid static machine parameter");
+            }
+            self.visible_to(id, target)?;
+            call.static_machine_parameter
+        } else {
+            target
+        };
         self.direct_selection(
             id,
-            target,
+            authored,
             call.authored_call_selection,
             call.authored_call_binding,
         )?;
