@@ -18,7 +18,6 @@ use crate::resolution::names::type_predicates::retain_operands;
 use crate::source_inputs::SourceMap;
 use crate::source_resolved::SymbolResolvedTrees;
 use declarations::declaration_selection::ConstantSelection;
-pub use declarations::dispatches::prepare as prepare_dispatches;
 use declarations::machine_equations::required;
 use declarations::machine_equations::resolve_completing_calls;
 use declarations::machine_equations::validate_declarations;
