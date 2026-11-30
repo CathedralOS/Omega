@@ -8,9 +8,9 @@
 //! materialized value updates the original type argument through
 //! [`constant_arguments::settle_const_argument`].
 
+use prepared_source::{PreparedValue, TargetInputs, ValueInputs};
 use std::sync::Arc;
-use typed_trees_to_prepared_typed_trees::constant_arguments;
-use typed_trees_to_prepared_typed_trees::{PreparedValue, TargetInputs, ValueInputs};
+use typed_trees::constant_arguments;
 
 use crate::source_state::TypedTrees;
 use crate::source_state::constant_recipes::{

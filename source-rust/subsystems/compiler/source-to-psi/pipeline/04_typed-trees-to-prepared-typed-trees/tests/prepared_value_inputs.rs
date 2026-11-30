@@ -311,7 +311,7 @@ fn a_computed_extent_settles_dependent_payloads_at_their_original_handles() {
         types::{FixedArrayLength, TypeReferenceNode},
     };
 
-    use typed_trees_to_prepared_typed_trees::constant_arguments::settle_const_argument;
+    use typed_trees::constant_arguments::settle_const_argument;
 
     let text = r#"
 data Buffer<T, const N: u64> { slots: [T; N]; }

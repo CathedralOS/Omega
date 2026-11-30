@@ -1,9 +1,9 @@
 //! The declarations a Product nominates and the entry they become after preparation.
 use crate::RootBinding;
 use diagnostics::Diagnostic;
+use prepared_source::{EntryApplication, PreparedTypedTrees};
 use std::borrow::Cow;
 use typed_trees::TypedTrees;
-use typed_trees_to_prepared_typed_trees::{EntryApplication, PreparedTypedTrees};
 
 pub(crate) enum ProductRoots {
     Direct(Vec<RootBinding>),
