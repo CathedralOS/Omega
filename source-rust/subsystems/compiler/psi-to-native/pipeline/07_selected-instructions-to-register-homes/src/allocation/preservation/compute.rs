@@ -28,8 +28,10 @@ pub(crate) fn derive(
     let environment = source.register_environment();
     let homes = source.homes();
     let manifest = source.post_allocation_manifest().record();
-    if *manifest.selected != *selected.selected_plan()
-        || manifest.homes != *homes.plan_handle()
+    if (!std::ptr::eq(&*manifest.selected, selected.selected_plan())
+        && *manifest.selected != *selected.selected_plan())
+        || (!std::sync::Arc::ptr_eq(&manifest.homes, homes.plan_handle())
+            && manifest.homes != *homes.plan_handle())
         || manifest.register_environment != environment.identity()
         || manifest.target != environment.target()
     {
