@@ -103,6 +103,7 @@ impl Expansion<'_, '_> {
                     SymbolKind::Data,
                     SymbolKind::TypeAlias,
                     SymbolKind::Trait,
+                    SymbolKind::Conformance,
                     SymbolKind::Machine,
                 ],
             );
