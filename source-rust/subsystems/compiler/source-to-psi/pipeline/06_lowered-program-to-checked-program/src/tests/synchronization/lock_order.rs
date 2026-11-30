@@ -5,7 +5,8 @@ use super::super::build_purpose::judge_build_published;
 use super::reject_deadlock;
 use crate::RouteVerdict;
 use terminal_semantics::synchronization::{
-    LockResource, ProgressFailure, check_concurrent_lock_order, lock_order_summary,
+    LockResource, ProgressFailure, check_concurrent_lock_order, check_interrupt_preemption,
+    lock_order_summary, lock_order_summary_masked,
 };
 
 const LOCK_PAIR: &str = r#"
@@ -248,4 +249,232 @@ machine build_entry() {
         sequential.constraints.is_empty(),
         "released guard must not constrain later lock: {sequential:?}"
     );
+}
+
+#[test]
+fn concurrent_prepared_activations_reject_ab_ba_and_accept_consistent_lock_order() {
+    let template = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+use {omega}/language/core/never.omg;
+
+data Lock { word: AtomicU32; }
+data Pair { first: Lock; second: Lock; }
+data PairRef<'s> { pair: @'s Pair; }
+
+machine acquire(lock: @Lock) reaches none crashes none {
+    let previous: u32 = lock.word.swap(1, ReceivePublish);
+    transition previous == 1 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() reaches none crashes none {}
+}
+
+machine release(lock: @Lock) reaches none crashes none {
+    lock.word.store(0, Publish);
+}
+
+machine worker_ab<'s>(arg: PairRef<'s>) -> u8 reaches none crashes none {
+    acquire(@arg.pair.first);
+    acquire(@arg.pair.second);
+    release(@arg.pair.second);
+    release(@arg.pair.first);
+    0u8
+}
+
+machine worker_ba<'s>(arg: PairRef<'s>) -> u8 reaches none crashes none {
+    acquire(@arg.pair.second);
+    acquire(@arg.pair.first);
+    release(@arg.pair.first);
+    release(@arg.pair.second);
+    0u8
+}
+
+machine fail() -> |never|::Never reaches none crashes Trap { crash Trap; }
+
+machine run_pair<'s>(pair: @'s Pair, stack_a: @'s mutable [u8], stack_b: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let input_a: PairRef<'s> = PairRef { pair: pair };
+    let a_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ab, |task|::ActivationStorage::Fixed>(move input_a, stack_a) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let input_b: PairRef<'s> = PairRef { pair: pair };
+    let b_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, SECOND_WORKER, |task|::ActivationStorage::Fixed>(move input_b, stack_b) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, SECOND_WORKER>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    a_res +% b_res
+}
+
+machine build_entry() blocks crashes Abort crashes Trap {
+    let mutable pair: Pair;
+    let mutable stack_a: [u8; 65536];
+    let mutable stack_b: [u8; 65536];
+    let _: u8 = block run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64]);
+}
+"#;
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("activation.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("interrupt.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("reply.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+        core!("task.omg"),
+    ];
+
+    let consistent = template.replace("SECOND_WORKER", "worker_ab");
+    let verdict = judge_build_published(
+        &consistent,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Accepted(_)),
+        "consistent lock order across prepared activations must pass: {verdict:?}"
+    );
+
+    let inverted = template.replace("SECOND_WORKER", "worker_ba");
+    let verdict = judge_build_published(
+        &inverted,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    let RouteVerdict::Rejected { unproved, .. } = verdict else {
+        panic!("inverted AB-BA lock order across prepared activations must reject: {verdict:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|item| item.detail.contains("lock acquisition order forms a cycle")),
+        "expected lock-order cycle detail, got: {unproved:?}"
+    );
+}
+
+#[test]
+fn masked_interrupt_work_tracks_unmasked_locks_against_handler_preemption() {
+    let source = r#"
+use {omega}/language/core/assembly.omg;
+
+data Context { lock: AtomicU32; }
+
+machine acquire(ctx: @Context) {
+    let previous: u32 = ctx.lock.swap(1, ReceivePublish);
+    transition previous == 1 {
+        true -> acquire(ctx),
+        _ -> done()
+    }
+    machine done() {}
+}
+
+machine release(ctx: @Context) {
+    ctx.lock.store(0, Publish);
+}
+
+machine handler(ctx: @Context) {
+    acquire(ctx);
+    release(ctx);
+}
+
+machine work_stays_masked(ctx: @Context) {
+    acquire(ctx);
+    release(ctx);
+}
+
+machine work_unmasked_lock(ctx: @Context) reaches MachineControl + |assembly|::InterruptControl {
+    asm { sti; }
+    acquire(ctx);
+    release(ctx);
+}
+
+machine work_masks_around_lock(ctx: @Context) reaches MachineControl + |assembly|::InterruptControl {
+    asm { sti; }
+    asm { cli; }
+    acquire(ctx);
+    release(ctx);
+    asm { sti; }
+}
+
+machine build_entry() reaches MachineControl + |assembly|::InterruptControl {
+    let mutable ctx: Context;
+    handler(@ctx);
+    work_stays_masked(@ctx);
+    work_unmasked_lock(@ctx);
+    work_masks_around_lock(@ctx);
+}
+"#;
+    let core = [(
+        "assembly.omg",
+        "",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../source/library/core/assembly.omg"
+        )),
+    )];
+    let verdict =
+        judge_build_published(source, &core, terminal_codec::TerminalPublication::Portable)
+            .unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("interrupt-mask test program should be accepted: {verdict:?}");
+    };
+    let publication = accepted.publish().unwrap();
+    let module = publication.artifact.semantic_module();
+
+    let handler = lock_order_summary_masked(module, find_machine(module, "handler"), |_| None)
+        .expect("handler summary");
+    let stays_masked =
+        lock_order_summary_masked(module, find_machine(module, "work_stays_masked"), |_| None)
+            .expect("stays_masked summary");
+    let unmasked =
+        lock_order_summary_masked(module, find_machine(module, "work_unmasked_lock"), |_| None)
+            .expect("unmasked summary");
+    let masks_around = lock_order_summary_masked(
+        module,
+        find_machine(module, "work_masks_around_lock"),
+        |_| None,
+    )
+    .expect("masks_around summary");
+
+    assert_eq!(check_interrupt_preemption(&stays_masked, &[&handler]), None);
+    assert_eq!(check_interrupt_preemption(&masks_around, &[&handler]), None);
+    let failure = check_interrupt_preemption(&unmasked, &[&handler])
+        .expect("unmasked shared lock must reject preemption");
+    assert_eq!(failure.cause, ProgressFailure::Deadlock);
 }
