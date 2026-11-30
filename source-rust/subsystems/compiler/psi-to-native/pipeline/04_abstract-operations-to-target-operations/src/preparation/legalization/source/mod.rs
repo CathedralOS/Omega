@@ -91,7 +91,7 @@ pub(crate) fn derive_target_function_rosters(
                 parameters,
                 structural_parameters: block.structural_parameters.clone().into(),
                 instructions,
-                terminator: crate::preparation::legalization_control::project(
+                terminator: crate::preparation::legalization::control::project(
                     function.machine,
                     block,
                     function
@@ -110,7 +110,7 @@ pub(crate) fn derive_target_function_rosters(
             provenance: function.provenance.clone(),
             call_plan: function.graph.call_plan.clone(),
             parameters: scalar_graph::parameters(function, types)?,
-            structural: crate::preparation::legalization::scalar_graph_input::structural_contract(
+            structural: crate::preparation::legalization::scalar_graph::structural_contract(
                 function,
             )?,
             entry_block: function.graph.entry,

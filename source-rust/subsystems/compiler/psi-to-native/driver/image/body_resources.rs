@@ -5,7 +5,7 @@
 use super::callback_thunks::PlannedPrivateBody;
 use crate::driver::compile_body::PreparedPhysicalBody;
 use diagnostics::Diagnostic;
-use image_emission::callback_stack::{self, CallbackStackBody};
+use image_emission::{CallbackStackBody, CallbackStackError, derive_callback_stack};
 use machine_code::physical_stack::StackDemand;
 use provider_admission::realization_error;
 
@@ -13,7 +13,7 @@ pub(super) fn plan(
     body: &PreparedPhysicalBody,
     private: &[PlannedPrivateBody],
 ) -> Result<StackDemand, Vec<Diagnostic>> {
-    callback_stack::derive(
+    derive_callback_stack(
         describe(body, 0),
         private,
         |body| body.identity,
@@ -26,14 +26,14 @@ pub(super) fn plan(
     )
     .map_err(|error| {
         let reason = match error {
-            callback_stack::Error::MissingBody => {
+            CallbackStackError::MissingBody => {
                 "callback stack requirement has no retained physical body"
             }
-            callback_stack::Error::Cycle(_) => {
+            CallbackStackError::Cycle(_) => {
                 "callback stack demand has a cyclic executable dependency"
             }
-            callback_stack::Error::EntryCostOverflow(_) => "private entry stack demand overflows",
-            callback_stack::Error::Body(error) => {
+            CallbackStackError::EntryCostOverflow(_) => "private entry stack demand overflows",
+            CallbackStackError::Body(error) => {
                 return realization_error("physical program stack", format!("{error:?}"));
             }
         };

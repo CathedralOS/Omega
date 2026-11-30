@@ -6,14 +6,13 @@ and the standalone target-plan validators (`verify_execution_plan` and
 obligation/runtime-index helpers.
 */
 
+pub(in crate::preparation) mod control;
+pub(in crate::preparation) mod instruction;
 pub(crate) mod model;
-
 pub(crate) mod obligations;
-
 pub(crate) mod runtime_indices;
-
-pub(in crate::preparation) use crate::preparation::legalization_scalar_graph as scalar_graph_input;
-pub(in crate::preparation) use crate::preparation::legalization_source as source;
+pub(in crate::preparation) mod scalar_graph;
+pub(in crate::preparation) mod source;
 
 pub use model::LegalizationError;
 pub(crate) use model::legalization_validator_identity;
@@ -23,7 +22,7 @@ pub(crate) use abstract_operations::AbstractOperationPlan;
 #[allow(unused_imports)]
 pub(crate) use legalized_operations::LegalizedOperationPlan;
 #[allow(unused_imports)]
-pub(crate) use scalar_graph_input::call_origin::validate_boundary_origins;
+pub(crate) use scalar_graph::call_origin::validate_boundary_origins;
 #[allow(unused_imports)]
 pub(crate) use target_operations::TargetOperationPlan;
 
@@ -458,13 +457,13 @@ fn verify_target_source_correspondence(
     use semantic_vocabulary::ScalarType;
     use target_operations::{TargetControlTerminator, TargetUnitOperation};
 
-    scalar_graph_input::call_origin::validate_qualified_numeric_executions(
+    scalar_graph::call_origin::validate_qualified_numeric_executions(
         target,
         &unit.boundary_machines,
         module,
     )?;
     source::validate_source_custody(target, abstract_plan, unit)?;
-    scalar_graph_input::normalized_foreign::validate_native_callback_roster(target)?;
+    scalar_graph::normalized_foreign::validate_native_callback_roster(target)?;
 
     for ((target_fn, abstract_fn), unit_fn) in target
         .functions

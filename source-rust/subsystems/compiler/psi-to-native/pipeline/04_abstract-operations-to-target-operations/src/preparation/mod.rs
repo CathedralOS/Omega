@@ -37,14 +37,6 @@ pub use crate::target_replay::BoundaryOriginFacts;
 pub(crate) mod installed_interrupts;
 pub(crate) mod interrupt_installation;
 mod legalization;
-#[path = "legalization/control.rs"]
-mod legalization_control;
-#[path = "legalization/instruction.rs"]
-mod legalization_instruction;
-#[path = "legalization/scalar_graph/mod.rs"]
-mod legalization_scalar_graph;
-#[path = "legalization/source/mod.rs"]
-mod legalization_source;
 
 pub(crate) use legalization::LegalizationError;
 #[cfg(any(test, feature = "test-support"))]

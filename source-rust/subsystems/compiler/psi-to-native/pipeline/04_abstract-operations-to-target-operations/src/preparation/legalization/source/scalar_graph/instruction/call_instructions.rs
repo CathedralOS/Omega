@@ -1,6 +1,6 @@
 use super::super::{Error, TargetOperationPlan};
 use crate::preparation::LegalizationError;
-use crate::preparation::legalization::scalar_graph_input::normalized_foreign::native_callbacks_at;
+use crate::preparation::legalization::scalar_graph::normalized_foreign::native_callbacks_at;
 use legalized_operations::{
     LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarInstructionKind,
 };

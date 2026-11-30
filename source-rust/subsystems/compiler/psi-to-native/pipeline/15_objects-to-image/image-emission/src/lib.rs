@@ -23,11 +23,19 @@
 //! ```compile_fail,E0432
 //! use image_emission::NativeForeignBridge;
 //! ```
+//!
+//! Internal Stage 15 modules stay private:
+//! ```compile_fail,E0603
+//! use image_emission::callback_stack;
+//! ```
 
 #![forbid(unsafe_code)]
 
 mod callable_calls;
-pub mod callback_stack;
+mod callback_stack;
+pub use callback_stack::{
+    CallbackStackBody, Error as CallbackStackError, derive as derive_callback_stack,
+};
 
 pub(crate) use ::wire::codec_bytes;
 

@@ -2,7 +2,7 @@
 
 use crate::preparation::LegalizationError as Error;
 use crate::preparation::legalization::runtime_indices::retained_operands;
-use crate::preparation::legalization_source::scalar_graph::instruction::{
+use crate::preparation::legalization::source::scalar_graph::instruction::{
     call_instructions, project_fixed_array, project_reference, storage_instructions as storage,
 };
 use legalized_operations::LegalizedScalarInstructionKind as Kind;
@@ -206,7 +206,7 @@ pub(crate) fn project(
                 || result_home.scalar_type != declared.scalar_type
                 || !matches!(result_home.scalar_type, ScalarType::Callable(_))
                 || Some(result_home.shape)
-                    != crate::preparation::legalization::scalar_graph_input::scalar_shape(
+                    != crate::preparation::legalization::scalar_graph::scalar_shape(
                         result_home.scalar_type,
                     )
             {
@@ -745,7 +745,7 @@ pub(crate) fn project(
             return Err(Error::custody());
         }
     };
-    crate::preparation::legalization_source::scalar_graph::instruction::with_metadata(
+    crate::preparation::legalization::source::scalar_graph::instruction::with_metadata(
         source, kind, types,
     )
 }
@@ -976,7 +976,7 @@ fn scalar(
                 let ScalarType::Integer(integer) = scalar_type else {
                     return Err(Error::custody());
                 };
-                let form = crate::preparation::legalization::scalar_graph_input::trapping_form(
+                let form = crate::preparation::legalization::scalar_graph::trapping_form(
                     integer,
                     *operand_type,
                     *primitive,
@@ -985,7 +985,7 @@ fn scalar(
                 if *primitive == terminal_psi::TrappingIntegerPrimitive::Convert {
                     Kind::TrappingConvert {
                         form,
-                        source: crate::preparation::legalization::scalar_graph_input::saturating_carrier(
+                        source: crate::preparation::legalization::scalar_graph::saturating_carrier(
                             *operand_type,
                         )
                         .ok_or_else(Error::custody)?,

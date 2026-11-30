@@ -69,7 +69,7 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
     let geometry =
         crate::preparation::native_geometry::NativeGeometry::new(&plan.structural_types, HOST())
             .unwrap();
-    let projected = crate::preparation::legalization_source::scalar_graph::instruction::project(
+    let projected = crate::preparation::legalization::source::scalar_graph::instruction::project(
         unit.functions[0].machine,
         &unit.accepted_obligation_facts,
         fixture_types(),
@@ -108,7 +108,7 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
             semantic_vocabulary::ClaimId::new(7).unwrap(),
         ]));
     let carried =
-        crate::preparation::legalization_source::scalar_graph::instruction::with_metadata(
+        crate::preparation::legalization::source::scalar_graph::instruction::with_metadata(
             &carrying,
             projected.kind.clone(),
             fixture_types(),
@@ -130,7 +130,7 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
     audit(instruction).expect("exact instruction metadata");
     let mut missing = instruction.clone();
     missing.source = None;
-    let failure = crate::preparation::legalization_source::scalar_graph::instruction::project(
+    let failure = crate::preparation::legalization::source::scalar_graph::instruction::project(
         unit.functions[0].machine,
         &unit.accepted_obligation_facts,
         fixture_types(),
@@ -163,7 +163,7 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
                 requirement_obligations: Vec::new(),
             },
         });
-    let failure = crate::preparation::legalization_control::project(
+    let failure = crate::preparation::legalization::control::project(
         machine(),
         &annotated_cleanup,
         &[],
@@ -307,7 +307,7 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
     let geometry =
         crate::preparation::native_geometry::NativeGeometry::new(&plan.structural_types, HOST())
             .unwrap();
-    crate::preparation::legalization_source::scalar_graph::instruction::project(
+    crate::preparation::legalization::source::scalar_graph::instruction::project(
         machine(),
         &[],
         fixture_types(),
@@ -363,7 +363,7 @@ fn retained_terminator_projects_without_a_body_and_audit_refuses_changed_evidenc
     target.functions[0].provenance.edges = vec![edge(1)];
     let unit = reconstruct_psi_optimization_unit_seed(&plan, WorkScheduleIdentity::new(1).unwrap())
         .unwrap();
-    let projected = crate::preparation::legalization_control::project(
+    let projected = crate::preparation::legalization::control::project(
         machine(),
         &target.functions[0].graph.blocks[0],
         &[],
@@ -429,7 +429,7 @@ fn function_storage_contract_projects_without_source_and_audits_every_field() {
     );
     let target = target_plan(&plan, vec![block(1, Vec::new(), return_unit(1))]);
     let function = &target.functions[0];
-    let projected = crate::preparation::legalization_scalar_graph::structural_contract(function)
+    let projected = crate::preparation::legalization::scalar_graph::structural_contract(function)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -549,7 +549,7 @@ fn selection_honors_the_stored_call_plan_without_recomputing_it() {
         crash_continuations: Vec::new(),
     };
     let legalized_operations::LegalizedScalarInstructionKind::Call(call) =
-        crate::preparation::legalization_source::scalar_graph::instruction::call_instructions::project_call(
+        crate::preparation::legalization::source::scalar_graph::instruction::call_instructions::project_call(
             machine(),
             &[],
             &row,
@@ -623,7 +623,7 @@ fn cleanup_passes_its_owned_claim_to_the_selected_call() {
         requirement_obligations: Vec::new(),
     };
     let block = block(1, vec![cleanup], return_unit(1));
-    let exit = crate::preparation::legalization_control::project(
+    let exit = crate::preparation::legalization::control::project(
         machine(),
         &block,
         &[],
@@ -669,7 +669,7 @@ fn scalar_parameter_projection_uses_retained_abi_without_a_source_function() {
         scalar_type,
         placement: call_plan.parameters[0].clone(),
     }];
-    let parameters = crate::preparation::legalization_source::scalar_graph::parameters(
+    let parameters = crate::preparation::legalization::source::scalar_graph::parameters(
         &target.functions[0],
         fixture_types(),
     )
@@ -792,7 +792,7 @@ fn retained_call_descriptor_origins_do_not_need_old_bodies_but_audit_does() {
         crash_continuations: Vec::new(),
     };
     let lowered =
-        crate::preparation::legalization_source::scalar_graph::instruction::call_instructions::project_call(
+        crate::preparation::legalization::source::scalar_graph::instruction::call_instructions::project_call(
             machine(),
             &[],
             &row,
@@ -806,7 +806,7 @@ fn retained_call_descriptor_origins_do_not_need_old_bodies_but_audit_does() {
 
 #[test]
 fn retained_byte_view_store_projects_and_audits_exact_operands() {
-    use crate::preparation::legalization_source::scalar_graph::instruction::storage_instructions::project_byte_view_store;
+    use crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_byte_view_store;
     use legalized_operations::LegalizedScalarInstructionKind;
     use terminal_psi::ByteSequenceCarrier;
 
@@ -880,7 +880,7 @@ fn retained_byte_view_store_projects_and_audits_exact_operands() {
 
 #[test]
 fn retained_storage_copies_stores_and_tag_tests_project_without_bodies() {
-    use crate::preparation::legalization_source::scalar_graph::instruction::storage_instructions::{
+    use crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::{
         project_structural_case_membership, project_structural_field_store,
         project_structural_leaf_copy,
     };
@@ -1018,7 +1018,7 @@ fn retained_storage_copies_stores_and_tag_tests_project_without_bodies() {
 
 #[test]
 fn retained_sequence_lengths_project_with_only_their_rows_and_facts() {
-    use crate::preparation::legalization_source::scalar_graph::instruction::storage_instructions::project_sequence_length;
+    use crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_sequence_length;
     use legalized_operations::LegalizedScalarInstructionKind as Kind;
     use target_operations::{TargetIntegerExpression as Expression, TargetStructuralRuntimeIndex};
 
@@ -1060,10 +1060,8 @@ fn retained_sequence_lengths_project_with_only_their_rows_and_facts() {
             defining_operation: operation,
             source_value: result.value,
             scalar_type: result.scalar_type,
-            shape: crate::preparation::legalization::scalar_graph_input::scalar_shape(
-                result.scalar_type,
-            )
-            .unwrap(),
+            shape: crate::preparation::legalization::scalar_graph::scalar_shape(result.scalar_type)
+                .unwrap(),
         },
         expression: target_operations::TargetScalarExpression::Integer {
             scalar_type: u64_type(),
@@ -1140,7 +1138,7 @@ fn retained_sequence_lengths_project_with_only_their_rows_and_facts() {
 
 #[test]
 fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
-    use crate::preparation::legalization_source::scalar_graph::instruction::storage_instructions::project_element_view_read;
+    use crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_element_view_read;
     use legalized_operations::LegalizedScalarInstructionKind;
     use semantic_vocabulary::{IeeeFloatFormat, ObligationId};
     use target_operations::{
@@ -1263,10 +1261,8 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
                         defining_operation: op(3),
                         source_value: result.value,
                         scalar_type: scalar,
-                        shape: crate::preparation::legalization::scalar_graph_input::scalar_shape(
-                            scalar,
-                        )
-                        .unwrap(),
+                        shape: crate::preparation::legalization::scalar_graph::scalar_shape(scalar)
+                            .unwrap(),
                     },
                     expression,
                 }
@@ -1308,7 +1304,7 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
 
 #[test]
 fn retained_primitive_store_projects_indexed_leaf_and_audits_exact_geometry() {
-    use crate::preparation::legalization_source::scalar_graph::instruction::storage_instructions::project_write_only_primitive_store;
+    use crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_write_only_primitive_store;
     use abstract_operations::StructuralScalarStoreDestination;
     use legalized_operations::LegalizedScalarInstructionKind;
     use semantic_vocabulary::ObligationId;
@@ -1457,7 +1453,7 @@ fn retained_primitive_store_projects_indexed_leaf_and_audits_exact_geometry() {
 
 #[test]
 fn retained_direct_byte_access_projects_and_audits_exact_operands() {
-    use crate::preparation::legalization_source::scalar_graph::instruction::storage_instructions::project_byte_access;
+    use crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_byte_access;
     use legalized_operations::LegalizedScalarInstructionKind as Kind;
     use semantic_vocabulary::ObligationId;
     use target_operations::{TargetByteView, TargetIntegerExpression as Expression};
@@ -1615,7 +1611,7 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
 
 #[test]
 fn retained_byte_field_read_preserves_both_bounds_and_audits_the_field() {
-    use crate::preparation::legalization_source::scalar_graph::instruction::storage_instructions::project_structural_byte_sequence_field_read;
+    use crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_structural_byte_sequence_field_read;
     use legalized_operations::LegalizedScalarInstructionKind;
     use semantic_vocabulary::ObligationId;
 
@@ -1791,7 +1787,7 @@ fn retained_view_inputs_project_without_bodies_and_keep_independent_custody() {
             kind: row.clone(),
         });
     let project_view = |row: &TargetUnitOperation| {
-        crate::preparation::legalization_source::scalar_graph::instruction::storage_instructions::project_established_view(machine(), &[], row)
+        crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_established_view(machine(), &[], row)
     };
     let lowered = project_view(&row).unwrap();
     let legalized_operations::LegalizedScalarInstructionKind::EstablishElementView {
@@ -1879,7 +1875,7 @@ fn retained_view_inputs_project_without_bodies_and_keep_independent_custody() {
         let project = |machine,
                        facts: &[optimization_unit::AcceptedObligationFact],
                        row: &TargetUnitOperation| {
-            crate::preparation::legalization_source::scalar_graph::instruction::storage_instructions::project_subslice(machine, facts, row)
+            crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_subslice(machine, facts, row)
         };
         let lowered = project(machine(), std::slice::from_ref(&fact), &row).unwrap();
         match lowered {
@@ -1946,7 +1942,7 @@ fn retained_view_inputs_project_without_bodies_and_keep_independent_custody() {
         end: home(),
         obligation,
     };
-    let lowered = crate::preparation::legalization_source::scalar_graph::instruction::storage_instructions::project_established_view(machine(), std::slice::from_ref(&fact), &bytes).unwrap();
+    let lowered = crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_established_view(machine(), std::slice::from_ref(&fact), &bytes).unwrap();
     assert!(
         matches!(lowered, legalized_operations::LegalizedScalarInstructionKind::EstablishElementView { region: terminal_psi::ElementViewRegion::RepresentationBytes { start: actual_start, end: actual_end, .. }, accepted_fact: Some(identity), .. } if actual_start == start && actual_end == end && identity == fact.identity)
     );
@@ -2050,7 +2046,7 @@ fn retained_reference_selectors_project_without_bodies_and_audit_exact_geometry(
     );
     // No source function or geometry catalog is available to construction.
     let lowered =
-        crate::preparation::legalization_source::scalar_graph::instruction::project_reference(
+        crate::preparation::legalization::source::scalar_graph::instruction::project_reference(
             machine(),
             std::slice::from_ref(&fact),
             &row,
@@ -2078,7 +2074,7 @@ fn retained_reference_selectors_project_without_bodies_and_audit_exact_geometry(
         (index.source_value(), 8, Some(2), fact.identity)
     );
     assert!(
-        crate::preparation::legalization_source::scalar_graph::instruction::project_reference(
+        crate::preparation::legalization::source::scalar_graph::instruction::project_reference(
             machine(),
             &[],
             &row
@@ -2086,7 +2082,7 @@ fn retained_reference_selectors_project_without_bodies_and_audit_exact_geometry(
         .is_err()
     );
     assert!(
-        crate::preparation::legalization_source::scalar_graph::instruction::project_reference(
+        crate::preparation::legalization::source::scalar_graph::instruction::project_reference(
             MachineId::new(2).unwrap(),
             &[fact],
             &row,
@@ -2165,7 +2161,7 @@ fn qualified_numeric_replay_needs_the_module_and_actual_numeric_meaning() {
     );
     let mut target = target_plan(&plan, vec![block(1, vec![], return_unit(1))]);
     // An unrelated qualified foreign declaration is not a numeric demand.
-    crate::preparation::legalization_scalar_graph::call_origin::validate_qualified_numeric_executions(
+    crate::preparation::legalization::scalar_graph::call_origin::validate_qualified_numeric_executions(
         &target,
         std::slice::from_ref(&declaration),
         None,
@@ -2197,16 +2193,14 @@ fn qualified_numeric_replay_needs_the_module_and_actual_numeric_meaning() {
                     defining_operation: op(1),
                     source_value: ValueId::new(1).unwrap(),
                     scalar_type: scalar,
-                    shape: crate::preparation::legalization::scalar_graph_input::scalar_shape(
-                        scalar,
-                    )
-                    .unwrap(),
+                    shape: crate::preparation::legalization::scalar_graph::scalar_shape(scalar)
+                        .unwrap(),
                 },
                 arguments: vec![],
             },
         });
     assert!(
-        crate::preparation::legalization_scalar_graph::call_origin::validate_qualified_numeric_executions(
+        crate::preparation::legalization::scalar_graph::call_origin::validate_qualified_numeric_executions(
             &target,
             std::slice::from_ref(&declaration),
             None
@@ -2219,7 +2213,7 @@ fn qualified_numeric_replay_needs_the_module_and_actual_numeric_meaning() {
         .boundary_machines
         .push(declaration.clone());
     assert!(
-        crate::preparation::legalization_scalar_graph::call_origin::validate_qualified_numeric_executions(
+        crate::preparation::legalization::scalar_graph::call_origin::validate_qualified_numeric_executions(
             &target,
             std::slice::from_ref(&declaration),
             Some(&module)
