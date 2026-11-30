@@ -254,6 +254,29 @@ impl<'a> Prover<'a> {
             let related = self.related_image(target.as_ref(), term, direction, preferred);
             return Ok((interval, related));
         }
+        if let IntegerMathTerm::Subtract(first, second) = term {
+            let target = arithmetic_target(Arithmetic::Subtract, first, second).ok();
+            let interval = target
+                .as_ref()
+                .ok_or("difference has no scalar signature")
+                .and_then(|target| {
+                    let operands = target.operands();
+                    let [left, right] = operands.as_slice() else {
+                        return Err("difference term does not have two operands");
+                    };
+                    self.image(Arithmetic::Subtract, left, right, target.clone(), direction)
+                })
+                .or_else(|_| self.mathematical_difference_image(first, second, direction));
+            if interval.as_ref().is_ok_and(|image| {
+                preferred.is_some_and(|limit| {
+                    super::mathematical_bounds::image_satisfies(image, limit, direction)
+                })
+            }) {
+                return Ok((interval, None));
+            }
+            let related = self.related_image(target.as_ref(), term, direction, preferred);
+            return Ok((interval, related));
+        }
         let (operation, first, second) = match term {
             IntegerMathTerm::Add(first, second) => (Arithmetic::Add, first, second),
             IntegerMathTerm::Subtract(first, second) => (Arithmetic::Subtract, first, second),
