@@ -205,8 +205,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Run the four customers of the [fact dependency packages](samples/cli/support/fact_dependencies/README.md) to their specified results, including their negative twins. `build_target_provider` exercises a generic Build helper with computed const arguments and an applied provider. `dependency_type_qualified_call` exercises carrier arithmetic in a qualified callee’s contract.
   - `component_scalar_lending` calls and suspends through its selected provider. `owned_semantic_schema` passes a named-lifetime reference across packages.
 
-  - Restore [Squalr geometry](samples/apps/README.md) through its normal package graph. From `samples/apps/squalr` run `python3 tools/verify.py native --timeout 600 --omega <absolute-omega-path>`. Preserve the seven resolver operations and their state, four target bindings and twelve geometry checks. Require `Squalr geometry: PASS` and exit 0 on the named host.
-
 ## P1 - Authority, roots, and entry
 
 <a id="process-exit-contract"></a>
