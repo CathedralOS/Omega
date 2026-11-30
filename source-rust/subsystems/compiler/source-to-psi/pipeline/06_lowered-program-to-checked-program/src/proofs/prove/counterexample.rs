@@ -7,26 +7,104 @@ use super::*;
 use ranges::{Interval, Seed};
 use terminal_semantics::inhabitation::{known_predicate_with, known_scalar_value_with};
 
+fn goal_violating_endpoint(goal: &Proposition) -> Option<(ValueId, ScalarType, IntegerValue)> {
+    let fits = |integer: IntegerType, value: IntegerValue| {
+        let (min, max) = (integer.minimum_value()?, integer.maximum_value()?);
+        (integer.compare(value, min) != Some(Ordering::Less)
+            && integer.compare(value, max) != Some(Ordering::Greater))
+        .then_some(value)
+    };
+    match goal {
+        Proposition::LessOrEqual(
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Integer(integer),
+            },
+            ScalarTerm::Integer { value, .. },
+        ) => Some((
+            *id,
+            ScalarType::Integer(*integer),
+            fits(*integer, step(*value, true)?)?,
+        )),
+        Proposition::LessOrEqual(
+            ScalarTerm::Integer { value, .. },
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Integer(integer),
+            },
+        ) => Some((
+            *id,
+            ScalarType::Integer(*integer),
+            fits(*integer, step(*value, false)?)?,
+        )),
+        Proposition::LessThan(
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Integer(integer),
+            },
+            ScalarTerm::Integer { value, .. },
+        )
+        | Proposition::LessThan(
+            ScalarTerm::Integer { value, .. },
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Integer(integer),
+            },
+        ) => Some((*id, ScalarType::Integer(*integer), fits(*integer, *value)?)),
+        _ => None,
+    }
+}
+
 impl Prover<'_> {
     pub(super) fn has_scalar_counterexample(&self, goal: &Proposition) -> bool {
-        [false, true].into_iter().any(|upper| {
-            self.observe_scalar_assignment(upper, &[], None, |assigned| {
-                (known_predicate_with(goal, assigned) == Some(false)).then_some(())
+        let falsifies = |assigned: &dyn Fn(ValueId) -> Option<(ScalarType, IntegerValue)>| {
+            (known_predicate_with(goal, assigned) == Some(false)).then_some(())
+        };
+        if [false, true].into_iter().any(|upper| {
+            self.observe_scalar_assignment(upper, &[], None, falsifies)
+                .is_some()
+        }) {
+            return true;
+        }
+        let seeds = self.integer_seeds();
+        if !seeds.is_empty()
+            && [false, true].into_iter().any(|upper| {
+                self.observe_scalar_assignment(upper, &seeds, None, falsifies)
+                    .is_some()
             })
-            .is_some()
-        })
+        {
+            return true;
+        }
+        if let Some(endpoint) = goal_violating_endpoint(goal)
+            && [false, true].into_iter().any(|upper| {
+                self.observe_scalar_assignment(upper, &seeds, Some(endpoint), falsifies)
+                    .is_some()
+            })
+        {
+            return true;
+        }
+        false
     }
 
     pub(super) fn has_any_scalar_counterexample(&self, goals: &[&Proposition]) -> bool {
-        [false, true].into_iter().any(|upper| {
-            self.observe_scalar_assignment(upper, &[], None, |assigned| {
-                goals
-                    .iter()
-                    .any(|goal| known_predicate_with(goal, assigned) == Some(false))
-                    .then_some(())
+        let falsifies = |assigned: &dyn Fn(ValueId) -> Option<(ScalarType, IntegerValue)>| {
+            goals
+                .iter()
+                .any(|goal| known_predicate_with(goal, assigned) == Some(false))
+                .then_some(())
+        };
+        if [false, true].into_iter().any(|upper| {
+            self.observe_scalar_assignment(upper, &[], None, falsifies)
+                .is_some()
+        }) {
+            return true;
+        }
+        let seeds = self.integer_seeds();
+        !seeds.is_empty()
+            && [false, true].into_iter().any(|upper| {
+                self.observe_scalar_assignment(upper, &seeds, None, falsifies)
+                    .is_some()
             })
-            .is_some()
-        })
     }
 
     /// An input assignment can refute an obligation when every value it observes
