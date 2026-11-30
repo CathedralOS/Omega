@@ -23,6 +23,7 @@
 #[path = "../../04_typed-trees-to-prepared-typed-trees/tests/support/constant_array_extents.rs"]
 mod program;
 
+use prepared_source::PreparedTypedTrees;
 use program::{
     ExtentUse, Initializer, MACHINES, MAIN, compilation, extent_uses, machine, passed_argument,
     prepare,
@@ -31,7 +32,7 @@ use source_compiler::representations::source_state::TypedTrees;
 use source_compiler::representations::source_state::constant::ConstDeclaration;
 use source_compiler::representations::source_state::types::{FixedArrayLength, TypeReferenceNode};
 use source_compiler::test_support::lowering::{self, Elaboration};
-use source_compiler::test_support::preparation::{self, PreparedTypedTrees};
+use source_compiler::test_support::preparation;
 use symbols::SymbolHandle;
 use terminal_check_tables::compilation::TerminalCompilation;
 use terminal_check_tables::{Refusal, RefusalReason};

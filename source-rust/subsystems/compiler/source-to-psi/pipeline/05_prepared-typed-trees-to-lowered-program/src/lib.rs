@@ -176,9 +176,6 @@ pub(crate) use lowered_source_publication::{
 };
 
 #[cfg(any(test, feature = "test-support"))]
-pub use prepared_source::PreparedTypedTrees;
-
-#[cfg(any(test, feature = "test-support"))]
 pub use publication::SourceOrigin;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use publication::SourceOrigin;

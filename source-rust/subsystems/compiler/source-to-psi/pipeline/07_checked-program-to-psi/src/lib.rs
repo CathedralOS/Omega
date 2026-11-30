@@ -104,7 +104,7 @@ fn fixture_trees(
 
 #[cfg(test)]
 fn judge_fixture(
-    source: lowering::PreparedTypedTrees,
+    source: prepared_source::PreparedTypedTrees,
     compilation: lowering::Compilation<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Result<AcceptedTerminalSource, Vec<diagnostics::Diagnostic>> {
@@ -121,7 +121,7 @@ fn judge_fixture(
 /// Judge a prepared program whose only entry is the realized machine `entry`.
 #[cfg(test)]
 fn judge_entry(
-    program: lowering::PreparedTypedTrees,
+    program: prepared_source::PreparedTypedTrees,
     entry: &str,
     subjects: &[Option<semantic_vocabulary::PackageKeyIdentity>],
     purpose: source_provenance::DependencyScope,

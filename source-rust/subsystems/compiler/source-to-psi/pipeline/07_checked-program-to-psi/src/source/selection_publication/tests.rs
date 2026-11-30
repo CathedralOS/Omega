@@ -390,7 +390,7 @@ machine entry() -> u8 { typed::<Selected>(via::<Selected>(7u8)) }
     fn closed_requirement_formed_in_build(
         calls_build: bool,
     ) -> (
-        crate::lowering::PreparedTypedTrees,
+        prepared_source::PreparedTypedTrees,
         crate::source_state::static_applications::StaticMachineApplicationHandle,
     ) {
         use crate::declaration_selection::ProductDeclarationOperand;
@@ -495,7 +495,7 @@ machine entry() -> u32 crashes none {{
     }
 
     fn accept_formation_program(
-        program: crate::lowering::PreparedTypedTrees,
+        program: prepared_source::PreparedTypedTrees,
     ) -> Result<AcceptedTerminalSource, Vec<Diagnostic>> {
         let entry = program
             .trees()

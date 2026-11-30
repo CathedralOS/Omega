@@ -11,13 +11,11 @@ mod frontend;
 
 use application_identity::const_value::{DecodedCanonicalConstValue, decode_declaration_value};
 use build_model::values::BuildTimeValue;
+use prepared_source::{PreparedTypedTrees, PreparedValue, TargetInputs, ValueInputs};
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_inputs::SourceMap;
 use source_compiler::representations::source_state::TypedTrees;
 use source_compiler::representations::source_state::constant::ConstDeclaration;
-use source_compiler::test_support::preparation::{
-    PreparedTypedTrees, PreparedValue, TargetInputs, ValueInputs,
-};
 use source_compiler::test_support::{
     SourcePreparationRequest, TerminalSourceCompilation, prepare_source_for_test, resolution,
     typing,

@@ -2756,7 +2756,7 @@ machine entry(pair: Pair<u32>) -> u32 {
     let prepared =
         crate::preparation::prepare_typed_trees(super::boundary_calls::typed(source), &[], &[])
             .unwrap();
-    fn read_prepared(prepared: &crate::preparation::PreparedTypedTrees) {
+    fn read_prepared(prepared: &prepared_source::PreparedTypedTrees) {
         let trees = prepared.trees();
         let entry = trees
             .machines()

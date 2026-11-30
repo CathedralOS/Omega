@@ -1280,6 +1280,7 @@ dependencies = [
  "numeric-literals",
  "numerics",
  "optimization",
+ "prepared-source",
  "prepared-typed-trees-to-lowered-program",
  "proof-admission",
  "psi-authorization",

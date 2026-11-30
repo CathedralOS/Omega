@@ -18,6 +18,7 @@
 mod frontend;
 
 use application_identity::const_value::{DecodedCanonicalConstValue, decode_declaration_value};
+use prepared_source::PreparedTypedTrees;
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_inputs::SourceMap;
 use source_compiler::representations::source_state::TypedTrees;
@@ -26,7 +27,6 @@ use source_compiler::representations::source_state::constant_recipes::DeclaredAr
 use source_compiler::representations::source_state::types::{
     FixedArrayLength, TypeReferenceHandle, TypeReferenceNode,
 };
-use source_compiler::test_support::preparation::PreparedTypedTrees;
 use source_compiler::test_support::{
     SourcePreparationRequest, TerminalSourceCompilation, prepare_source_for_test, resolution,
     typing,
