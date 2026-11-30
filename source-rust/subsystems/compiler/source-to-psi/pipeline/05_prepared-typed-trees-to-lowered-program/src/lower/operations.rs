@@ -25,7 +25,11 @@ impl Lowering<'_> {
     }
 
     /// The obligation guarding `operation`, created at the point before it.
-    fn safety(&mut self, operation: OperationId, source: SourceOrigin) -> Checked<ObligationId> {
+    pub(super) fn safety(
+        &mut self,
+        operation: OperationId,
+        source: SourceOrigin,
+    ) -> Checked<ObligationId> {
         let before = self.here()?;
         Ok(self.obligation(
             ObligationKind::OperationSafety {
@@ -494,7 +498,7 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    fn result_type(&self, expression: &Expression) -> Checked<ScalarType> {
+    pub(super) fn result_type(&self, expression: &Expression) -> Checked<ScalarType> {
         expression
             .result
             .and_then(ValueType::scalar)

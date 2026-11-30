@@ -840,28 +840,63 @@ impl<'a> Storage<'a> {
         from: usize,
         until: usize,
     ) -> Checked<bool> {
+        self.rank_storage_kept(references, source, block, from, until, true)
+    }
+
+    /// A rank observes one scalar field at a specified block cut. Any write to
+    /// that field, its enclosing place, or a reference-bearing prefix invalidates
+    /// reusing its earlier observation.
+    pub(crate) fn rank_scalar_field_kept(
+        &self,
+        references: &mut super::DescriptorAnalysis<'a>,
+        source: &StructuralArgument,
+        block: semantic_vocabulary::BlockId,
+        from: usize,
+        until: usize,
+    ) -> Checked<bool> {
+        self.rank_storage_kept(references, source, block, from, until, false)
+    }
+
+    fn rank_storage_kept(
+        &self,
+        references: &mut super::DescriptorAnalysis<'a>,
+        source: &StructuralArgument,
+        block: semantic_vocabulary::BlockId,
+        from: usize,
+        until: usize,
+        extent: bool,
+    ) -> Checked<bool> {
         let concerns = Construct::Block(block);
         let raw = self.argument(source, concerns)?;
         let access = self.backing_access(references, &raw, block, from, concerns)?;
-        let descriptor = access.storage;
+        let observed = access.storage;
         let prefixes = access.pointers;
-        let mut leaf = descriptor.place.clone();
-        leaf.segments
-            .push(terminal_check_tables::bindings::Segment::Extent);
+        let leaf = extent.then(|| {
+            let mut leaf = observed.place.clone();
+            leaf.segments
+                .push(terminal_check_tables::bindings::Segment::Extent);
+            leaf
+        });
         for row in &self.log {
             if row.block != block || row.position <= from || row.position > until {
                 continue;
             }
-            if prefixes.iter().any(|prefix| overlap(&row.backing, prefix))
-                || overlap(&row.backing, &descriptor)
-                    && !self.call_preserves_extent(
+            if prefixes.iter().any(|prefix| overlap(&row.backing, prefix)) {
+                return Ok(false);
+            }
+            if overlap(&row.backing, &observed) {
+                let preserved = match &leaf {
+                    Some(leaf) => self.call_preserves_extent(
                         references,
-                        super::Asked::Contents(&leaf),
+                        super::Asked::Contents(leaf),
                         row,
                         concerns,
-                    )?
-            {
-                return Ok(false);
+                    )?,
+                    None => false,
+                };
+                if !preserved {
+                    return Ok(false);
+                }
             }
         }
         Ok(true)

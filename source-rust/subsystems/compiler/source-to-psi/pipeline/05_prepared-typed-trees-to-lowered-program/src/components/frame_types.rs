@@ -170,7 +170,7 @@ impl FrameTypeMap {
         for measure in &mut ranking.measures {
             self.rebind_expression(measure);
         }
-        if let Some(bound) = &mut ranking.fixed_bound {
+        for bound in &mut ranking.fixed_bounds {
             self.rebind_expression(bound);
         }
         if let Some(range) = &mut ranking.range {

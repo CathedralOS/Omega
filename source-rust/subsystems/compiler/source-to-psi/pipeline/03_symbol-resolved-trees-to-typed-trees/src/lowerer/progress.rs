@@ -179,31 +179,9 @@ fn pending_ranking_default(
     {
         return Some(RankingViewId::NAT_DESCENDING);
     }
-    let typed::expression::ExpressionNode::Name(path) =
-        program.expression_table.expression(subject)
-    else {
-        return None;
-    };
-    if !path.symbol.is_valid() || path.head_symbol != path.symbol {
-        return None;
-    }
     let entry = program.machine_states(machine).first()?;
-    let mut reference = program
-        .state_parameters(entry)
-        .iter()
-        .find(|parameter| parameter.symbol == path.symbol)
-        .map(|parameter| parameter.type_reference)
-        .or_else(|| {
-            let parameter = program
-                .machine_type_parameters(machine)
-                .iter()
-                .find(|parameter| parameter.symbol == path.symbol)?;
-            match parameter.kind {
-                typed::data::TypeParameterKind::Value { type_reference }
-                | typed::data::TypeParameterKind::Const { type_reference } => Some(type_reference),
-                _ => None,
-            }
-        })?;
+    let mut reference =
+        ranking_subject_type(program, machine, program.state_parameters(entry), subject)?;
     let types = &program.type_reference_table;
     // The table bounds malformed cycles without imposing an arbitrary
     // nesting limit on valid reference/qualification shells.
@@ -221,7 +199,14 @@ fn pending_ranking_default(
                 if matches!(
                     symbols.builtin_type_atom(*symbol),
                     Some(symbols::BuiltinTypeAtom::Integer(carrier)) if !carrier.is_signed()
-                ) =>
+                ) || symbols.builtin_type_atom(*symbol)
+                    == Some(symbols::BuiltinTypeAtom::Address) =>
+            {
+                return Some(RankingViewId::NAT_DESCENDING);
+            }
+            TypeReferenceNode::Generic { base_symbol, .. }
+                if symbols.integer_family(*base_symbol)
+                    == Some(semantic_vocabulary::IntegerSign::Unsigned) =>
             {
                 return Some(RankingViewId::NAT_DESCENDING);
             }
@@ -229,6 +214,62 @@ fn pending_ranking_default(
         }
     }
     None
+}
+
+fn ranking_subject_type(
+    program: &typed::TypedTrees,
+    machine: &typed::machine::Machine,
+    parameters: arena::RootRows<'_, typed::signature::StateParameter>,
+    expression: typed::expression::ExpressionHandle,
+) -> Option<typed::types::TypeReferenceHandle> {
+    match program.expression_table.expression(expression) {
+        typed::expression::ExpressionNode::Name(path) => {
+            if !path.symbol.is_valid() || path.head_symbol != path.symbol {
+                return None;
+            }
+            parameters
+                .iter()
+                .find(|parameter| parameter.symbol == path.symbol)
+                .map(|parameter| parameter.type_reference)
+                .or_else(|| {
+                    let parameter = program
+                        .machine_type_parameters(machine)
+                        .iter()
+                        .find(|parameter| parameter.symbol == path.symbol)?;
+                    match parameter.kind {
+                        typed::data::TypeParameterKind::Value { type_reference }
+                        | typed::data::TypeParameterKind::Const { type_reference } => {
+                            Some(type_reference)
+                        }
+                        _ => None,
+                    }
+                })
+        }
+        typed::expression::ExpressionNode::Member(member) if member.case_variant.is_none() => {
+            let receiver_type =
+                ranking_subject_type(program, machine, parameters, member.receiver)?;
+            let (data, substitution) = replay_subject_position(program, receiver_type, &[])?;
+            let field = if member.selection.field_symbol().is_valid() {
+                declared_field_with_symbol(program, data, member.selection.field_symbol())?
+            } else {
+                program.data_members(data).iter().find_map(|item| {
+                    let field = item.as_field()?;
+                    (field.name.as_str() == member.member.as_str()).then_some(field)
+                })?
+            };
+            let mut field_type = field.type_reference;
+            if let typed::types::TypeReferenceNode::Named { symbol, .. } =
+                program.type_reference_table.type_reference(field_type)
+                && let Some((_, argument)) = substitution
+                    .iter()
+                    .find(|(parameter, _)| parameter == symbol)
+            {
+                field_type = *argument;
+            }
+            Some(field_type)
+        }
+        _ => None,
+    }
 }
 
 fn inherited_guarantee(

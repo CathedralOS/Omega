@@ -35,7 +35,7 @@ impl Lowering<'_> {
     }
 
     pub(super) fn begin_ranking(&mut self, member: MachineId) -> Checked<()> {
-        self.member_rank_bound = None;
+        self.member_rank_bounds.clear();
         let signature = self.member_signature(member)?;
         let Some(ranking) = &signature.ranking else {
             return Ok(());
@@ -55,11 +55,7 @@ impl Lowering<'_> {
             })
             .collect::<Vec<_>>();
         let values = self.observe_ranks(&ranking.measures, &inputs)?;
-        self.member_rank_bound = ranking
-            .fixed_bound
-            .as_deref()
-            .map(|bound| self.observe_rank(bound, &inputs))
-            .transpose()?;
+        self.member_rank_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
         let block = self.current()?;
         let missing = self.internal("ranked block has no construction row");
         *self.block_ranks.get_mut(block).ok_or(missing)? = Some(values.clone());
@@ -146,16 +142,15 @@ impl Lowering<'_> {
         let inputs = self.rank_inputs(&signature, scalars, structural)?;
         let values = self.observe_ranks(&ranking.measures, &inputs)?;
         if recursive_transfer {
-            match (self.member_rank_bound, ranking.fixed_bound.as_deref()) {
-                (Some(before), Some(bound)) => {
-                    let after = self.observe_rank(bound, &inputs)?;
-                    self.establish_fixed_rank_bound(before, after, source)?;
-                }
-                (None, None) => {}
-                _ => {
-                    return Err(self
-                        .unserved_rank("recursive transfers must share the fixed ranking bound"));
-                }
+            if self.member_rank_bounds.len() != ranking.fixed_bounds.len() {
+                return Err(
+                    self.unserved_rank("recursive transfers must share the fixed ranking bound")
+                );
+            }
+            let before_bounds = self.member_rank_bounds.clone();
+            let after_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
+            for (before, after) in before_bounds.into_iter().zip(after_bounds) {
+                self.establish_fixed_rank_bound(before, after, source)?;
             }
         }
         self.successor_ranks.push((self.current()?, member, values));
@@ -267,6 +262,68 @@ impl Lowering<'_> {
         })
     }
 
+    fn field_identity(
+        &self,
+        owner: semantic_vocabulary::StructuralTypeId,
+        field: usize,
+    ) -> Checked<terminal_psi::TerminalIdentityIndex> {
+        terminal_check_tables::row(
+            &self.records.field_identities,
+            owner,
+            self.id,
+            Construct::Machine,
+        )?
+        .get(field)
+        .copied()
+        .ok_or_else(|| self.internal("ranking field has no declared identity"))
+    }
+
+    fn resolve_rank_place(
+        &self,
+        expression: &Expression,
+        inputs: &[Input],
+    ) -> Checked<(
+        StructuralArgument,
+        semantic_vocabulary::StructuralTypeId,
+        Option<semantic_vocabulary::StructuralFieldId>,
+    )> {
+        match &expression.kind {
+            ExpressionKind::Slot(slot) => {
+                let Some(Input::Structural(argument)) = inputs.get(*slot) else {
+                    return Err(self.unserved_rank(
+                        "structural ranking subject does not name a structural argument",
+                    ));
+                };
+                let Some(ValueType::Record(record, ..)) = expression.result else {
+                    return Err(
+                        self.unserved_rank("structural ranking subject has no record carrier")
+                    );
+                };
+                let mut argument = argument.clone();
+                argument.access = StructuralAccess::SharedBorrow;
+                Ok((argument, record, None))
+            }
+            ExpressionKind::Field { base, field } => {
+                let (mut argument, owner_record, _) = self.resolve_rank_place(base, inputs)?;
+                let field_id = self
+                    .record_type(owner_record)?
+                    .fields()
+                    .get(*field)
+                    .ok_or_else(|| self.internal("ranking field has no structural identity"))?
+                    .id;
+                let identity = self.field_identity(owner_record, *field)?;
+                let Some(ValueType::Record(record, ..)) = expression.result else {
+                    return Err(self.unserved_rank("ranking field base has no record carrier"));
+                };
+                argument
+                    .path
+                    .push(terminal_psi::StructuralPathSegment::Field(identity));
+                Ok((argument, record, Some(field_id)))
+            }
+            _ => Err(self.unserved_rank("ranking place is not rooted at a resolved formal")),
+        }
+    }
+
     fn rank_expression(&mut self, expression: &Expression, inputs: &[Input]) -> Checked<ValueId> {
         let scalar_type = expression
             .result
@@ -288,8 +345,38 @@ impl Lowering<'_> {
                     OperationKind::IntegerConstant { value: *value },
                 )?
             }
+            ExpressionKind::Requalify(inner) => {
+                return self.rank_expression(inner, inputs);
+            }
+            ExpressionKind::Cast(operand) => {
+                let ScalarType::Integer(to) = scalar_type else {
+                    return Err(
+                        self.unserved_rank("ranking expression has no pure integer normalization")
+                    );
+                };
+                let ScalarType::Integer(from) = self.result_type(operand)? else {
+                    return Err(
+                        self.unserved_rank("ranking expression has no pure integer normalization")
+                    );
+                };
+                let operand = self.rank_expression(operand, inputs)?;
+                let operation = self.operation_identity(expression.source);
+                let kind = if from.can_widen_to(to) {
+                    OperationKind::IntegerWiden { operand }
+                } else if from != to && from.can_exact_cast_to(to) {
+                    OperationKind::IntegerExactCast {
+                        operand,
+                        obligation: self.safety(operation, expression.source)?,
+                    }
+                } else {
+                    return Err(
+                        self.unserved_rank("ranking expression has no pure integer normalization")
+                    );
+                };
+                self.emit(operation, Some(scalar_type), kind)?
+            }
             ExpressionKind::Strict {
-                operation: Strict::Subtract,
+                operation: Strict::Add | Strict::Subtract | Strict::Multiply,
                 left,
                 right,
                 ..
@@ -298,38 +385,62 @@ impl Lowering<'_> {
                 let right = self.rank_expression(right, inputs)?;
                 self.strict_expression(expression, left, right)?
             }
+            ExpressionKind::Field { base, field } => {
+                let (mut argument, owner_record, _) = self.resolve_rank_place(base, inputs)?;
+                let identity = self.field_identity(owner_record, *field)?;
+                argument
+                    .path
+                    .push(terminal_psi::StructuralPathSegment::Field(identity));
+                let root_record = self
+                    .roots
+                    .get(argument.place)
+                    .map(|(_, record)| *record)
+                    .ok_or_else(|| self.internal("ranking field has no root declaration"))?;
+                let exact = self.exact_root(argument.place)?;
+                self.name_contents(exact, ValueType::record(root_record))?;
+                let operation = self.operation_identity(expression.source);
+                self.emit(
+                    operation,
+                    Some(scalar_type),
+                    OperationKind::PrimitiveScalarRead {
+                        source: argument.place,
+                        path: argument.path,
+                    },
+                )?
+            }
             ExpressionKind::CollectionMeasure {
                 base,
                 measure: crate::source_state::expression::CollectionMeasure::Length,
             } => {
-                let ExpressionKind::Slot(slot) = base.kind else {
-                    return Err(
-                        self.unserved_rank("length ranking subject is not a resolved formal")
-                    );
-                };
-                let Some(Input::Structural(argument)) = inputs.get(slot) else {
-                    return Err(self.unserved_rank(
-                        "length ranking subject does not name a structural argument",
-                    ));
-                };
-                let mut argument = argument.clone();
-                argument.access = StructuralAccess::SharedBorrow;
-                let record = self
+                let (mut argument, record, final_field) = self.resolve_rank_place(base, inputs)?;
+                let root_record = self
                     .roots
                     .get(argument.place)
                     .map(|(_, record)| *record)
                     .ok_or_else(|| self.internal("ranking descriptor has no root declaration"))?;
                 let exact = self.exact_root(argument.place)?;
-                self.name_contents(exact, ValueType::record(record))?;
+                self.name_contents(exact, ValueType::record(root_record))?;
                 let operation = self.operation_identity(expression.source);
-                let read = self
-                    .record_type(record)?
-                    .shape
-                    .length_operation()
-                    .ok_or_else(|| {
-                        self.unserved_rank("ranking length has no collection descriptor")
-                    })?;
-                self.emit(operation, Some(scalar_type), read(argument))?
+                let kind = if self.is_stored_view(record)?
+                    && let Some(field) = final_field
+                {
+                    argument.path.pop();
+                    OperationKind::StructuralByteSequenceFieldLength {
+                        source: argument.place,
+                        path: argument.path,
+                        field,
+                    }
+                } else {
+                    let read = self
+                        .record_type(record)?
+                        .shape
+                        .length_operation()
+                        .ok_or_else(|| {
+                            self.unserved_rank("ranking length has no collection descriptor")
+                        })?;
+                    read(argument)
+                };
+                self.emit(operation, Some(scalar_type), kind)?
             }
             _ => {
                 return Err(
@@ -539,6 +650,22 @@ fn same_rank_computation(
             OperationKind::IntegerConstant { value: right },
         ) => left == right,
         (
+            OperationKind::ExactIntegerAdd {
+                left: a, right: b, ..
+            },
+            OperationKind::ExactIntegerAdd {
+                left: c, right: d, ..
+            },
+        )
+        | (
+            OperationKind::SaturatingIntegerAdd { left: a, right: b },
+            OperationKind::SaturatingIntegerAdd { left: c, right: d },
+        )
+        | (
+            OperationKind::WrappingIntegerAdd { left: a, right: b },
+            OperationKind::WrappingIntegerAdd { left: c, right: d },
+        )
+        | (
             OperationKind::ExactIntegerSubtract {
                 left: a, right: b, ..
             },
@@ -549,6 +676,26 @@ fn same_rank_computation(
         | (
             OperationKind::SaturatingIntegerSubtract { left: a, right: b },
             OperationKind::SaturatingIntegerSubtract { left: c, right: d },
+        )
+        | (
+            OperationKind::WrappingIntegerSubtract { left: a, right: b },
+            OperationKind::WrappingIntegerSubtract { left: c, right: d },
+        )
+        | (
+            OperationKind::ExactIntegerMultiply {
+                left: a, right: b, ..
+            },
+            OperationKind::ExactIntegerMultiply {
+                left: c, right: d, ..
+            },
+        )
+        | (
+            OperationKind::SaturatingIntegerMultiply { left: a, right: b },
+            OperationKind::SaturatingIntegerMultiply { left: c, right: d },
+        )
+        | (
+            OperationKind::WrappingIntegerMultiply { left: a, right: b },
+            OperationKind::WrappingIntegerMultiply { left: c, right: d },
         ) => {
             same_rank_computation(values, operations, *a, *c, budget)
                 && same_rank_computation(values, operations, *b, *d, budget)

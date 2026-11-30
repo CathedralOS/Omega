@@ -1438,11 +1438,17 @@ fn conclude(
                 .iter()
                 .find(|(id, _)| *id == obligation)
             {
-                Some((_, counterexample)) => format!(
-                    "does not follow from the premises in scope (counterexample: {})",
-                    describe::counterexample(&elaboration, machine, tables, counterexample)
-                ),
-                None => refused.detail.clone(),
+                Some((_, counterexample))
+                    if refused
+                        .detail
+                        .starts_with("does not follow from the premises in scope") =>
+                {
+                    format!(
+                        "does not follow from the premises in scope (counterexample: {})",
+                        describe::counterexample(&elaboration, machine, tables, counterexample)
+                    )
+                }
+                _ => refused.detail.clone(),
             };
             unproved.push(UnprovedObligation {
                 machine,
