@@ -85,6 +85,15 @@ pub(crate) struct JoinPlan {
 
 // A copied loop head can depend on another machine's entry contract. The
 // checker discards all saved join facts when it publishes a contract.
+enum SavedJoinVerdict {
+    Cached {
+        slot: usize,
+        assumptions: Vec<KnowledgeId>,
+        axioms: Vec<KnowledgeId>,
+    },
+    Inline(Discharged),
+}
+
 struct CheckedJoinFacts {
     unreached: Vec<ValueId>,
     premises: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
@@ -95,9 +104,9 @@ struct CheckedJoinFacts {
     weakened: Vec<BlockId>,
     /// Kernel-verified `Discharged::Certificate` verdicts from the inference
     /// pass when every arrival was discharged by a bounded certificate (none
-    /// depended on `law_instances`). Reused directly by `finish_discharge`
-    /// whenever `restore` confirms identical premises and `unreached`.
-    verdicts: Option<Vec<(usize, Discharged)>>,
+    /// depended on `law_instances`). Non-trivial certificates stay in
+    /// `JoinPlan::verified_arrivals` rather than being duplicated here.
+    verdicts: Option<Vec<(usize, SavedJoinVerdict)>>,
 }
 
 impl CheckedJoinFacts {
@@ -260,6 +269,17 @@ impl JoinPlan {
     pub(crate) fn discard_checked(&self) {
         artifacts::compile_timings::counters::record_join_plan_discard();
         self.checked.lock().expect("join facts").take();
+    }
+
+    /// Drop inference caches once final discharge has taken its verdicts so
+    /// deferred diagnostics keeping `Arc<MachineStructure>` do not retain
+    /// per-obligation certificates.
+    pub(crate) fn release_caches(&self) {
+        self.checked.lock().expect("join facts").take();
+        let mut arrivals = self.verified_arrivals.lock().expect("verified arrivals");
+        for entry in arrivals.iter_mut() {
+            *entry = None;
+        }
     }
 
     pub(crate) fn has_work(&self) -> bool {
@@ -1571,16 +1591,47 @@ pub(crate) fn check<'a>(
     let prior_len = tables.knowledge.contract_and_join_rows().map(<[_]>::len);
     let reuse = machine.formed_body_facts && prior_len.is_some() && machine.plan.has_work();
     let restored = if reuse {
-        let checked = machine.plan.checked.lock().expect("join facts");
-        checked.as_ref().and_then(|facts| {
-            facts.restore(tables, machine.unreached).then(|| {
-                (
-                    facts.declared.clone(),
-                    facts.weakened.clone(),
-                    decided.is_some().then(|| facts.verdicts.clone()).flatten(),
-                )
+        let mut checked = machine.plan.checked.lock().expect("join facts");
+        if decided.is_some() {
+            if checked
+                .as_ref()
+                .is_some_and(|facts| facts.restore(tables, machine.unreached))
+            {
+                let facts = checked.take().expect("checked present");
+                let materialized = facts.verdicts.and_then(|saved| {
+                    let mut arrivals = machine
+                        .plan
+                        .verified_arrivals
+                        .lock()
+                        .expect("verified arrivals");
+                    let mut out = Vec::with_capacity(saved.len());
+                    for (index, item) in saved {
+                        let discharged = match item {
+                            SavedJoinVerdict::Cached {
+                                slot,
+                                assumptions,
+                                axioms,
+                            } => {
+                                let cached = arrivals.get_mut(slot)?.take()?;
+                                Discharged::Certificate(cached.into_evidence(assumptions, axioms))
+                            }
+                            SavedJoinVerdict::Inline(discharged) => discharged,
+                        };
+                        out.push((index, discharged));
+                    }
+                    Some(out)
+                });
+                Some((facts.declared, facts.weakened, materialized))
+            } else {
+                None
+            }
+        } else {
+            checked.as_ref().and_then(|facts| {
+                facts
+                    .restore(tables, machine.unreached)
+                    .then(|| (facts.declared.clone(), facts.weakened.clone(), None))
             })
-        })
+        }
     } else {
         None
     };
@@ -1600,6 +1651,7 @@ pub(crate) fn check<'a>(
                 })?;
                 *slot = Some(Ok(discharged));
             }
+            machine.plan.release_caches();
             return Ok(cached_weakened);
         }
         // Final discharge must issue identity verdicts in the final law scope.
@@ -1623,8 +1675,51 @@ pub(crate) fn check<'a>(
     let mut weakened = Vec::new();
     let mut changed_since = 0;
     let save_verdicts = reuse && decided.is_none();
-    let mut saved_verdicts: Option<Vec<Option<(usize, Discharged)>>> =
-        save_verdicts.then(|| vec![None; machine.plan.obligations.len()]);
+    let mut saved_verdicts: Option<Vec<Option<(usize, SavedJoinVerdict)>>> =
+        save_verdicts.then(|| (0..machine.plan.obligations.len()).map(|_| None).collect());
+    let save_verdict =
+        |slot: usize,
+         index: usize,
+         verdict: Checked<Discharged>,
+         saved_verdicts: &mut Option<Vec<Option<(usize, SavedJoinVerdict)>>>| {
+            let Some(saved) = saved_verdicts.as_mut() else {
+                return;
+            };
+            match verdict {
+                Ok(Discharged::Certificate(evidence)) => {
+                    let cached = evidence.goal != Proposition::Truth
+                        && machine
+                            .plan
+                            .verified_arrivals
+                            .lock()
+                            .expect("verified arrivals")
+                            .get(slot)
+                            .and_then(Option::as_ref)
+                            .is_some();
+                    if cached {
+                        saved[slot] = Some((
+                            index,
+                            SavedJoinVerdict::Cached {
+                                slot,
+                                assumptions: evidence.assumptions,
+                                axioms: evidence.axioms,
+                            },
+                        ));
+                    } else {
+                        saved[slot] = Some((
+                            index,
+                            SavedJoinVerdict::Inline(Discharged::Certificate(evidence)),
+                        ));
+                    }
+                }
+                Err(_) => {
+                    saved[slot] = None;
+                }
+                Ok(_) => {
+                    *saved_verdicts = None;
+                }
+            }
+        };
     loop {
         // An arrival wave reads one set of predicates. A failed arrival can change
         // a predicate only after all arrivals in this wave have been decided.
@@ -1827,18 +1922,8 @@ pub(crate) fn check<'a>(
                         *verdicts_out.get_mut(index).ok_or_else(|| {
                             refuse("the obligation is past the end of the verdicts")
                         })? = Some(verdict);
-                    } else if let Some(saved) = &mut saved_verdicts {
-                        match verdict {
-                            Ok(discharged @ Discharged::Certificate(_)) => {
-                                saved[slot] = Some((index, discharged));
-                            }
-                            Err(_) => {
-                                saved[slot] = None;
-                            }
-                            Ok(_) => {
-                                saved_verdicts = None;
-                            }
-                        }
+                    } else {
+                        save_verdict(slot, index, verdict, &mut saved_verdicts);
                     }
                 }
             }
@@ -1976,18 +2061,8 @@ pub(crate) fn check<'a>(
                     .get_mut(index)
                     .ok_or_else(|| refuse("the obligation is past the end of the verdicts"))? =
                     Some(verdict);
-            } else if let Some(saved) = &mut saved_verdicts {
-                match verdict {
-                    Ok(discharged @ Discharged::Certificate(_)) => {
-                        saved[slot] = Some((index, discharged));
-                    }
-                    Err(_) => {
-                        saved[slot] = None;
-                    }
-                    Ok(_) => {
-                        saved_verdicts = None;
-                    }
-                }
+            } else {
+                save_verdict(slot, index, verdict, &mut saved_verdicts);
             }
         }
         changed_since = weakened.len();
@@ -2048,6 +2123,9 @@ pub(crate) fn check<'a>(
                         verdicts,
                     });
                 }
+            }
+            if decided.is_some() {
+                machine.plan.release_caches();
             }
             return Ok(weakened);
         }

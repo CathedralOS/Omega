@@ -1154,6 +1154,39 @@ fn a_guard_on_an_array_element_reaches_a_helper_that_borrows_the_array() {
 }
 
 #[test]
+fn a_guard_on_a_nested_local_fixed_array_element_reaches_a_helper() {
+    for (guarded, accepted) in [
+        ("holder.rows[1].cells[2]", true),
+        ("holder.rows[1].cells[3]", false),
+    ] {
+        let source = format!(
+            "data Row {{ cells: [u64; 64]; }}
+            data Holder {{ rows: [Row; 64]; }}
+            machine need(holder: @Holder) -> u64
+            requires holder.rows[1].cells[2] < 5 {{ holder.rows[1].cells[2] }}
+            machine entry(value: u64) -> u64 {{
+                let mutable holder: Holder = Holder {{ .. }};
+                holder.rows[1].cells[2] = value;
+                transition {guarded} < 5 {{ true -> finish(@holder), false -> (0) }}
+                machine finish(holder: @Holder) -> u64 {{ need(holder) }}
+            }}"
+        );
+        match judge_source_arrivals(&source, &["finish"]) {
+            RouteVerdict::Accepted(proved) if accepted => {
+                proved.publish_invocation().unwrap();
+            }
+            RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
+                unproved
+                    .iter()
+                    .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+                "{guarded}: {unproved:?}"
+            ),
+            verdict => panic!("a guard on {guarded} decides the helper's call: {verdict:?}"),
+        }
+    }
+}
+
+#[test]
 fn a_guard_on_the_last_shared_record_reaches_its_exact_field() {
     for (guarded, supplied, accepts) in [
         (4095, "items", true),

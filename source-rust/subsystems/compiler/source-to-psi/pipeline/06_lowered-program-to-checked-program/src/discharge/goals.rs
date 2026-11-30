@@ -363,6 +363,20 @@ impl VerifiedArrivalEvidence {
             fact: self.fact.clone(),
         })
     }
+
+    pub(crate) fn into_evidence(
+        self,
+        assumptions: Vec<terminal_check_tables::KnowledgeId>,
+        axioms: Vec<terminal_check_tables::KnowledgeId>,
+    ) -> Evidence {
+        Evidence {
+            goal: self.goal,
+            assumptions,
+            axioms,
+            certificate: self.certificate,
+            fact: self.fact,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -9273,6 +9273,87 @@ impl<'a> CallObservations<'_, 'a> {
         )
     }
 
+    /// Fixed-array element indices actually named in this machine's place table
+    /// or write log, keyed by the enclosing `FixedArray`'s `StructuralTypeId`.
+    ///
+    /// `Held::observation` can yield a `ScalarTerm::Value` for a fixed-array
+    /// element only when a concrete `Segment::FixedIndex(i)` exists in
+    /// `tables.places` (entry or post-call snapshots) or in `storage.log`
+    /// (array literals or indexed stores), possibly carried across whole moves.
+    /// Walking every `0..length` index on non-shared actuals visits untouched
+    /// nested fixed arrays combinatorially and fills `self.contents` with
+    /// millions of `None` entries.
+    fn observed_fixed_indices(&self) -> Vec<(StructuralTypeId, u64)> {
+        let peel = |mut ty: StructuralTypeId| {
+            while let Some(StructuralTypeShape::Reference { referent, .. }) =
+                terminal_psi::find_structural_type(self.storage.types, ty).map(|d| &d.shape)
+            {
+                ty = *referent;
+            }
+            ty
+        };
+        let mut found: Vec<(StructuralTypeId, u64)> = Vec::new();
+        for (_, row) in self.tables.places.iter() {
+            let PlaceOrigin::Projection {
+                parent,
+                segment: Segment::FixedIndex(index),
+            } = row.origin
+            else {
+                continue;
+            };
+            if let Ok(parent_lineage) = lineage(self.storage.machine, &self.tables.places, parent)
+                && let Some(array_type) =
+                    self.storage.projection_type(&parent_lineage, self.concerns)
+            {
+                found.push((peel(array_type), index));
+            }
+        }
+        let mut record_lineage = |place: &Lineage| {
+            if !place
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, Segment::FixedIndex(_)))
+            {
+                return;
+            }
+            for (pos, segment) in place.segments.iter().enumerate() {
+                if let Segment::FixedIndex(index) = *segment {
+                    let prefix = Lineage {
+                        root: place.root,
+                        segments: place.segments[..pos].to_vec(),
+                    };
+                    if let Some(array_type) = self.storage.projection_type(&prefix, self.concerns) {
+                        found.push((peel(array_type), index));
+                    }
+                }
+            }
+        };
+        for row in &self.storage.log {
+            if !matches!(
+                row.stored,
+                Stored::Value(_) | Stored::ErasedScalar(_) | Stored::Moved(_) | Stored::Established
+            ) {
+                continue;
+            }
+            for address_index in 0..row.backing.address_count() {
+                record_lineage(row.backing.address(address_index));
+            }
+            if let Stored::Moved(source) = &row.stored {
+                record_lineage(source);
+            }
+        }
+        for block in &self.storage.lowered.blocks {
+            for operation in &block.operations {
+                if let Ok(Some(leaf)) = self.storage.read_leaf(operation) {
+                    record_lineage(&leaf);
+                }
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
     /// Callee names of the scalar fields, descriptor lengths and fixed array elements of each
     /// readable structural input, with the caller value each holds at this
     /// arrival.
@@ -9297,6 +9378,7 @@ impl<'a> CallObservations<'_, 'a> {
         }
         const MAXIMUM_FIELD_CROSSINGS: usize = 256;
         let mut crossings = Vec::new();
+        let mut observed_indices: Option<Vec<(StructuralTypeId, u64)>> = None;
         let types = self.storage.types;
         let formals = self.callee_formals;
         let leaf_type =
@@ -9354,12 +9436,45 @@ impl<'a> CallObservations<'_, 'a> {
                         } else {
                             length
                         };
-                        let named = shared
+                        let positions: Vec<u64> = match shared
                             .as_ref()
-                            .and_then(|origin| self.named_shared_indices(origin, &path));
-                        let positions: Box<dyn Iterator<Item = u64>> = match named {
-                            Some(named) => Box::new(named.take_while(|index| *index < end)),
-                            None => Box::new(0..end),
+                            .and_then(|origin| self.named_shared_indices(origin, &path))
+                        {
+                            Some(named) => named.take_while(|index| *index < end).collect(),
+                            None => {
+                                let observed = observed_indices
+                                    .get_or_insert_with(|| self.observed_fixed_indices());
+                                let mut actual_array_type = self
+                                    .storage
+                                    .actual_projection(
+                                        &actual,
+                                        declaration.structural_type,
+                                        &path,
+                                        self.concerns,
+                                    )
+                                    .ok()
+                                    .and_then(|place| {
+                                        self.storage.projection_type(&place, self.concerns)
+                                    })
+                                    .unwrap_or(structural_type);
+                                while let Some(StructuralTypeShape::Reference {
+                                    referent, ..
+                                }) =
+                                    terminal_psi::find_structural_type(types, actual_array_type)
+                                        .map(|d| &d.shape)
+                                {
+                                    actual_array_type = *referent;
+                                }
+                                let start =
+                                    observed.partition_point(|(ty, _)| *ty < actual_array_type);
+                                observed[start..]
+                                    .iter()
+                                    .take_while(|(ty, index)| {
+                                        *ty == actual_array_type && *index < length
+                                    })
+                                    .map(|(_, index)| *index)
+                                    .collect()
+                            }
                         };
                         for position in positions {
                             let mut element_path = path.clone();
