@@ -208,7 +208,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **COMPONENT-SUBSTRATE.** (covers **TWO-AXIS-TERMINAL-AUTHORITY-REVIEW**, **RUNTIME-SIZED-ACTIVATION-CONTRACT**, **FILESYSTEM-PLATFORM-SERVICES**, **TR3-TR8**, **CHECKED-REPRESENTATION-REUSE**) Complete [authority review](wiki/spec/build/permissions.md#artifact-production-versus-receiver-admission), [bounded activation](wiki/spec/resources/activation_storage.md), [filesystem services](wiki/spec/build/platform_services.md), [component installation](wiki/spec/build/component_publication.md), [task runtime](wiki/spec/build/task_runtime.md), and [checked reuse](wiki/spec/build/scoped_execution.md#execution-contexts-and-reuse).
   - Implement and report [native image loading and foreign execution](wiki/spec/language/effects.md#native-images-and-foreign-calls). Audit every existing `NativeCodeExecution` declaration and caller against its actual operations, including load-time initializers. Migrate evidence and affected consumers before retiring the old identity.
-  - Classify ordinary file-handle release across all hosted targets per [bounded release proof](wiki/spec/build/permissions.md#bounded-occurrence-specific-release-proof) when a real file-using program requires [physical exclusions](wiki/spec/build/behavior_exclusions.md).
 
 ## P5 - Cathedral over general Omega primitives
 
