@@ -12,10 +12,6 @@ use machine_code::physical_stack::derive_physical_stack_demand;
 use target::NativeTarget;
 pub use wrapper::plan_call;
 
-pub use physical_recipes::fixed_activation::{
-    BACKING_LENGTH, CALLER_CONTEXT, MXCSR, PENDING_PUBLICATION, REPLY_DESTINATION, SAVED_REGISTERS,
-    WORKER_CONTEXT, X87_CONTROL,
-};
 use physical_recipes::fixed_activation::{CONTROL_BYTES, FixedTransfer, FixedTransferPlan};
 const WORD: u32 = 8;
 
@@ -29,30 +25,17 @@ pub struct FixedActivationLayout {
 }
 
 impl FixedActivationLayout {
-    pub const fn argument_offset(&self) -> u64 {
-        self.argument_offset
-    }
-    pub const fn result_offset(&self) -> u64 {
-        self.result_offset
-    }
+    #[cfg(feature = "test-support")]
     pub const fn stack_range(&self) -> std::ops::Range<u64> {
         self.stack_bottom..self.stack_top
     }
+    #[cfg(feature = "test-support")]
     pub const fn alignment(&self) -> u64 {
         self.alignment
     }
 
-    /// Size the retained homes from the worker's actual entry and measured
-    /// physical call graph. An unbounded hosted call cannot run on these bytes.
-    pub fn for_worker(
-        frame: &crate::PhysicalFrameProgram,
-        entry: PlannedCallableEntryTransport,
-    ) -> Result<Self, &'static str> {
-        plan_transfer(frame, entry).map(|(layout, _)| layout)
-    }
-
     fn measure(
-        frame: &crate::PhysicalFrameProgram,
+        frame: &frame_planning::PhysicalFrameProgram,
         entry: PlannedCallableEntryTransport,
     ) -> Result<(Self, FixedTransfer), &'static str> {
         let entry = entry.into_parts();
@@ -231,6 +214,7 @@ impl FixedActivationLayout {
 
     /// Check the full view before consuming the job or writing either context.
     /// The retained loan, not a successful numeric check, provides custody.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn fits(&self, base: u64, available: u64) -> bool {
         base != 0
             && base
@@ -243,7 +227,7 @@ impl FixedActivationLayout {
 
 /// Bind the stack switch to the same machine whose frames and ABI were measured.
 pub fn plan_transfer(
-    frame: &crate::PhysicalFrameProgram,
+    frame: &frame_planning::PhysicalFrameProgram,
     entry: PlannedCallableEntryTransport,
 ) -> Result<
     (

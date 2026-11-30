@@ -2,7 +2,7 @@ use arena::Arena;
 use calling_conventions::{
     CallSignature, CallingPolicy, ValueShape, evaluate_ordinary_boundary_entry_plan,
 };
-use entry_planning::native_entry_bridge::{
+use entry_planning::test_support::native_entry_bridge::{
     NativeEntryBridgeRequest, NativeEntryParameter, plan_native_entry_bridge,
 };
 
@@ -75,7 +75,7 @@ fn private_stack_prefix_copies_abi_stack_arguments_and_preserves_return() {
             parameters,
         })
         .unwrap();
-        let switch = entry_planning::physical_stack_switch::plan(physical).unwrap();
+        let switch = entry_planning::test_support::physical_stack_switch::plan(physical).unwrap();
         let (bridge, wrapper) =
             native_encoding::test_support::encode_physical_stack_switch(switch).unwrap();
         crate::published_entry_bytes::verify_stack_switch_bytes(&wrapper, &wrapper.bytes).unwrap();

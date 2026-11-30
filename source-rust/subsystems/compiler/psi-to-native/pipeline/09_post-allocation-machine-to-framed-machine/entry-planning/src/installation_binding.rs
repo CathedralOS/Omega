@@ -83,7 +83,7 @@ impl RetainedHandlerMeasurements {
     }
 }
 
-pub use physical_program::BoundBodyContracts;
+use physical_program::BoundBodyContracts;
 pub type BoundBodyPublication = Arc<BoundBodyContracts>;
 
 pub type BoundFunctionBody = bound_framed_machine::BoundFunctionBody<

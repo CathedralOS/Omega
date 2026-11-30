@@ -6,7 +6,7 @@ fn placed_hosted_code(
     scratch: u64,
     stack_top: u64,
 ) -> Vec<u8> {
-    use entry_planning::hosted_entry::plan_hosted_entry;
+    use entry_planning::test_support::hosted_entry::plan_hosted_entry;
     use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol};
     use native_encoding::test_support::encode_hosted_entry;
     let code = encode_hosted_entry(plan_hosted_entry(target, mode, &[]).unwrap()).unwrap();

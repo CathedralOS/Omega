@@ -4,6 +4,9 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 bound-framed-machine = { path = "../../../representations/bound-framed-machine" }
 installation-binding-issuer = { path = "../../../representations/bound-framed-machine/issuer" }

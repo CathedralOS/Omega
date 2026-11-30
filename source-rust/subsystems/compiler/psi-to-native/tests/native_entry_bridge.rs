@@ -1,6 +1,6 @@
 //! Cross-target entry bridge tests compare completed recipes with the
 //! independent published-byte check and a replay of the issued request.
-use entry_planning::native_entry_bridge::{
+use entry_planning::test_support::native_entry_bridge::{
     NativeEntryBridgeError as Error, NativeEntryBridgeRequest,
     plan_installed_interrupt_entry_bridge, plan_native_entry_bridge,
 };
@@ -43,7 +43,9 @@ mod entry_tests {
         EntryControl, MachineRegister, MachineState, MachineStateSet, RegisterSet,
         StateEffectsEvidence, StateFootprintEvidence, ValueShape,
     };
-    use entry_planning::native_entry_bridge::{NativeEntryBridgeRequest, NativeEntryParameter};
+    use entry_planning::test_support::native_entry_bridge::{
+        NativeEntryBridgeRequest, NativeEntryParameter,
+    };
     use target::{Architecture, NativeTarget};
 
     fn request(
@@ -809,8 +811,8 @@ mod entry_tests {
 
     #[test]
     fn hosted_receiver_planning_and_encoding_close_across_hosted_targets() {
-        use entry_planning::hosted_entry::{ReceiverStorage, plan_hosted_entry};
-        use entry_planning::imports::plan_import_program;
+        use entry_planning::test_support::hosted_entry::{ReceiverStorage, plan_hosted_entry};
+        use entry_planning::test_support::plan_import_program;
         use machine_code::hosted_entry::{
             EntryFixupKind, EntrySymbol, HostedEntryMode, WINDOWS_RECEIVER_IMPORTS,
         };

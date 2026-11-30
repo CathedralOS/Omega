@@ -46,18 +46,6 @@ pub enum BodyPreparationError {
 
 /// Plan the frame layout, private references, import recipes and emission facts
 /// for one issued machine body before cross-body handler measurement.
-///
-/// ```compile_fail,E0308
-/// fn bypass(bare: post_allocation_machine::PostAllocationMachineProgram) {
-///     let _ = entry_planning::imports::plan_function_body(bare);
-/// }
-/// ```
-///
-/// ```compile_fail,E0308
-/// fn bypass_parts(parts: machine_body::MachineBodyParts) {
-///     let _ = entry_planning::imports::plan_function_body(parts);
-/// }
-/// ```
 pub fn plan_function_body(
     machine: machine_body::MachineBody,
 ) -> Result<PreparedFunctionBody, BodyPreparationError> {

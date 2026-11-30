@@ -2,7 +2,7 @@
 // in Psi. Runtime metadata captures requests; this producer owns their physical
 // planning and encoding. A failed optional adapter remains a boundary-local error.
 
-pub(crate) use entry_planning::native_foreign_bridge::PlannedForeignAdapter;
+pub(crate) use entry_planning::PlannedForeignAdapter;
 pub(crate) type EncodedForeignAdapter = encoded_body::entries::EncodedForeignAdapter;
 pub(crate) use resolved_layout::entries::ResolvedForeignAdapter;
 pub(crate) type ObjectForeignAdapter = published_object::ForeignAdapterObject;
@@ -11,14 +11,18 @@ pub(crate) fn plan(
     request: crate::driver::runtime::NativeForeignAdapterRequest,
 ) -> Result<PlannedForeignAdapter, String> {
     let (request, locator, application) = request.into_parts();
-    entry_planning::native_foreign_bridge::plan_foreign_adapter(request, locator, application)
+    entry_planning::plan(entry_planning::ForeignAdapterPlanning {
+        request,
+        locator,
+        application,
+    })
 }
 
 pub(crate) fn compile(
     request: crate::driver::runtime::NativeForeignAdapterRequest,
 ) -> Result<ObjectForeignAdapter, String> {
     plan(request)
-        .map(entry_planning::installation_binding::entries::bind_foreign_adapter)
+        .map(|planned| entry_planning::plan(entry_planning::ForeignAdapterBinding(planned)))
         .and_then(encode)
         .and_then(place)
         .and_then(construct)

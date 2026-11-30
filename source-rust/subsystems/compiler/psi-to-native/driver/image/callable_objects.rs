@@ -81,7 +81,7 @@ pub(super) fn prepare_callable_physical(
 impl CallablePhysicalProduct {
     pub(super) fn bind(
         self,
-        handlers: &entry_planning::installation_binding::RetainedHandlerMeasurements,
+        handlers: &entry_planning::RetainedHandlerMeasurements,
     ) -> Result<BoundCallable, Vec<Diagnostic>> {
         Ok(CallableProduct {
             body: self.body.bind(handlers, None)?,

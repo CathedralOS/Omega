@@ -52,7 +52,7 @@ fn provider_image_names_its_library_and_exports() {
 #[cfg(windows)]
 #[test]
 fn loaded_provider_matches_the_classful_definition() {
-    let plan = entry_planning::windows_internet::plan_windows_internet_provider();
+    let plan = entry_planning::test_support::windows_internet::plan_windows_internet_provider();
     let code = native_encoding::test_support::encode_windows_internet_provider(plan).unwrap();
     let image = emit_windows_internet_provider(&code);
     assert_eq!(image, EXPECTED_IMAGE);

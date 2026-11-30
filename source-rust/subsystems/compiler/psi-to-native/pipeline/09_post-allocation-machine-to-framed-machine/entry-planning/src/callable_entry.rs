@@ -34,7 +34,7 @@ impl std::error::Error for Error {}
 
 pub fn plan_private_function_entry(
     identity: MachineFunctionIdentity,
-    body: &crate::PhysicalFrameProgram,
+    body: &frame_planning::PhysicalFrameProgram,
     installations: installation_admission::EntryInstallationResources<'_>,
     inbound: &BoundaryEntryPlan,
     inbound_ordinals: &[u32],
@@ -58,7 +58,7 @@ pub fn plan_private_function_entry(
 }
 
 pub fn plan_callable_entry_transport(
-    body: &crate::PhysicalFrameProgram,
+    body: &frame_planning::PhysicalFrameProgram,
     installations: installation_admission::EntryInstallationResources<'_>,
     inbound: &BoundaryEntryPlan,
     inbound_ordinals: &[u32],
@@ -76,7 +76,7 @@ pub fn plan_callable_entry_transport(
 /// A prepared worker is an ordinary reached machine in the physical unit.
 /// Its own ABI and CPU footprint govern its entry even when it is not the root.
 pub fn plan_fixed_worker_entry(
-    body: &crate::PhysicalFrameProgram,
+    body: &frame_planning::PhysicalFrameProgram,
     worker: semantic_vocabulary::MachineId,
     installations: installation_admission::EntryInstallationResources<'_>,
 ) -> Result<PlannedCallableEntryTransport, Error> {
@@ -104,7 +104,7 @@ pub fn plan_fixed_worker_entry(
 }
 
 fn plan_entry_transport(
-    body: &crate::PhysicalFrameProgram,
+    body: &frame_planning::PhysicalFrameProgram,
     machine: semantic_vocabulary::MachineId,
     installations: installation_admission::EntryInstallationResources<'_>,
     inbound: &BoundaryEntryPlan,
