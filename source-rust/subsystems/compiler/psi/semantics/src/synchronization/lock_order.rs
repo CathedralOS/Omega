@@ -1112,6 +1112,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
         let mut prepared_workers: Vec<PreparedWorker> = Vec::new();
         let mut returned_place: Option<LockBinding> = None;
+        let mut block_may_crash = vec![false; block_count];
 
         while let Some(b_idx) = worklist.pop() {
             in_queue[b_idx] = false;
@@ -1122,6 +1123,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let mut places = block_places[b_idx].clone();
             let mut scalars: Facts<ValueId, Scalar> = Facts::default();
             let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
+            let mut may_have_crashed = false;
             let alloc_base = next_alloc_base[b_idx];
 
             for (op_idx, op) in block.operations.iter().enumerate() {
@@ -1133,6 +1135,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 }
 
                 if let Some(call) = op.declared_invocation() {
+                    let prev_len = events.len();
                     self.step_declared_call(
                         machine,
                         op,
@@ -1149,10 +1152,26 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut unknown_while_holding,
                         &mut prepared_workers,
                     );
+                    if may_have_crashed {
+                        let mut i = prev_len;
+                        while i < events.len() {
+                            if matches!(events[i], ProtocolEvent::WriteSignal { .. }) {
+                                events.remove(i);
+                            } else {
+                                i += 1;
+                            }
+                        }
+                    }
+                    if declared_callee_may_crash(self.module, call.callee) {
+                        may_have_crashed = true;
+                        block_may_crash[b_idx] = true;
+                    }
                     continue;
                 }
 
                 if let Some(call) = op.kind.callable_invocation() {
+                    may_have_crashed = true;
+                    block_may_crash[b_idx] = true;
                     // Runtime callback: check if any lock is held; if we cannot resolve
                     // every target, record unknown_while_holding.
                     if !held.is_empty() {
@@ -1166,6 +1185,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     let mut arm_held = held.clone();
                                     let mut arm_stores = def_stores.clone();
                                     let mut arm_mask = mask;
+                                    let prev_len = events.len();
                                     apply_callee_summary(
                                         &callee.summary,
                                         call.structural_arguments,
@@ -1181,6 +1201,16 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         &mut all_unmasked,
                                         &mut events,
                                     );
+                                    // Indirect call targets are conditional, so never promote
+                                    // their WriteSignal events to unconditional enablers.
+                                    let mut i = prev_len;
+                                    while i < events.len() {
+                                        if matches!(events[i], ProtocolEvent::WriteSignal { .. }) {
+                                            events.remove(i);
+                                        } else {
+                                            i += 1;
+                                        }
+                                    }
                                     union_held(&mut merged_held, &arm_held);
                                     intersect_stores(&mut merged_stores, &arm_stores);
                                     merged_mask = merged_mask.join(arm_mask);
@@ -1380,10 +1410,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             && let Some(&scalar) = scalars.get(value)
                         {
                             apply_atomic_store(&target, scalar, &mut held, &mut def_stores);
-                            events.push(ProtocolEvent::WriteSignal {
-                                subject: target,
-                                value: scalar,
-                            });
+                            if !may_have_crashed {
+                                events.push(ProtocolEvent::WriteSignal {
+                                    subject: target,
+                                    value: scalar,
+                                });
+                            }
                         }
                     }
                     _ => {}
@@ -1559,12 +1591,22 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             .collect();
         dedup_unmasked(&mut formal_unmasked);
 
+        let must_execute = must_execute_without_crash(
+            machine,
+            entry_idx,
+            &reachable,
+            &block_may_crash,
+            &block_indices,
+        );
         let formal_protocol_events: Vec<ProtocolEvent<LockSubject>> = block_events
             .into_iter()
             .enumerate()
             .filter(|(idx, _)| reachable[*idx])
-            .flat_map(|(_, evs)| evs)
-            .filter_map(|ev| match ev {
+            .flat_map(|(idx, evs)| {
+                let is_must = must_execute[idx];
+                evs.into_iter().map(move |ev| (is_must, ev))
+            })
+            .filter_map(|(is_must, ev)| match ev {
                 ProtocolEvent::AcquireLock {
                     subject,
                     while_value,
@@ -1587,10 +1629,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     machine,
                     operation,
                 }),
-                ProtocolEvent::WriteSignal { subject, value } => Some(ProtocolEvent::WriteSignal {
-                    subject: subject.as_formal()?.clone(),
-                    value,
-                }),
+                ProtocolEvent::WriteSignal { subject, value } if is_must => {
+                    Some(ProtocolEvent::WriteSignal {
+                        subject: subject.as_formal()?.clone(),
+                        value,
+                    })
+                }
+                ProtocolEvent::WriteSignal { .. } => None,
             })
             .collect();
 
@@ -2372,6 +2417,124 @@ fn resolve_callback_targets(
         }
     }
     (!targets.is_empty()).then_some(targets)
+}
+
+/// Returns `true` if invoking `callee` may crash (abort/trap) without returning
+/// normally, so any subsequent signal publish or lock release cannot be treated
+/// as guaranteed to execute.
+fn declared_callee_may_crash(module: &TerminalModule, callee: TargetMachineCallable) -> bool {
+    let TargetMachineCallable::Machine(id) = callee else {
+        return true;
+    };
+    let Some(machine) = module.machine(id) else {
+        return true;
+    };
+    if !machine.contract.crash_routes.is_empty() {
+        return true;
+    }
+    if machine
+        .contract
+        .declared_crash_routes
+        .as_ref()
+        .is_some_and(|routes| !routes.is_empty())
+    {
+        return true;
+    }
+    machine.blocks.iter().any(|block| {
+        matches!(
+            block.terminator,
+            Terminator::Crash { .. } | Terminator::InvokeNoNormal { .. }
+        )
+    })
+}
+
+/// Computes, for each block `b_idx`, whether every execution from `entry_idx`
+/// is guaranteed to reach `b_idx` without bypassing it via a branch, returning
+/// early, or hitting a crashing operation/terminator first.
+///
+/// Only blocks with `must_execute[b_idx] == true` may promote `WriteSignal`
+/// events into unconditional `EnableSignal` / `ReleaseCapacity` steps.
+fn must_execute_without_crash(
+    machine: &TerminalMachine,
+    entry_idx: usize,
+    reachable: &[bool],
+    block_may_crash: &[bool],
+    block_indices: &Facts<BlockId, usize>,
+) -> Vec<bool> {
+    let n = machine.blocks.len();
+    let mut must = vec![false; n];
+    let mut visited = vec![false; n];
+    let mut stack = Vec::with_capacity(n);
+
+    for target_idx in 0..n {
+        if !reachable[target_idx] {
+            continue;
+        }
+        if target_idx == entry_idx {
+            must[target_idx] = true;
+            continue;
+        }
+        visited.fill(false);
+        stack.clear();
+        visited[entry_idx] = true;
+        stack.push(entry_idx);
+        let mut bypassed = false;
+        while let Some(u) = stack.pop() {
+            if block_may_crash[u] {
+                bypassed = true;
+                break;
+            }
+            match &machine.blocks[u].terminator {
+                Terminator::ReturnUnit { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. }
+                | Terminator::ExternalCompletion { .. }
+                | Terminator::InvokeNoNormal { .. } => {
+                    bypassed = true;
+                    break;
+                }
+                Terminator::EliminateEmpty { .. } => {}
+                Terminator::Jump { target, .. } => {
+                    if let Some(&next) = block_indices.get(target)
+                        && next != target_idx
+                        && !visited[next]
+                    {
+                        visited[next] = true;
+                        stack.push(next);
+                    }
+                }
+                Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    for edge in [when_true, when_false] {
+                        if let Some(&next) = block_indices.get(&edge.target)
+                            && next != target_idx
+                            && !visited[next]
+                        {
+                            visited[next] = true;
+                            stack.push(next);
+                        }
+                    }
+                }
+                Terminator::StructuralCase { cases, .. } => {
+                    for edge in cases {
+                        if let Some(&next) = block_indices.get(&edge.target)
+                            && next != target_idx
+                            && !visited[next]
+                        {
+                            visited[next] = true;
+                            stack.push(next);
+                        }
+                    }
+                }
+            }
+        }
+        must[target_idx] = !bypassed;
+    }
+    must
 }
 
 #[cfg(test)]

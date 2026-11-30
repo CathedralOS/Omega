@@ -1621,3 +1621,336 @@ machine build_entry(cond: bool) {
         &v16,
     );
 }
+
+#[test]
+fn redteam_round4_conditional_and_mutual_recursion_deadlocks() {
+    let assert_sync_rejected = |name: &str, verdict: &RouteVerdict| match verdict {
+        RouteVerdict::Rejected {
+            violations,
+            unproved,
+            ..
+        } if !violations.is_empty() || !unproved.is_empty() => {}
+        other => panic!("{name} must be rejected as a deadlock or unproved wait: {other:?}"),
+    };
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("activation.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("foundation.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("run.omg"),
+        core!("task.omg"),
+    ];
+
+    // Attack 17: Conditional PublishSignal (notifier only publishes on `cond == true`;
+    // when `cond == false`, waiter deadlocks forever).
+    let attack_17 = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Signal { ready: AtomicU32; }
+data PairRef<'s> { sig: @'s Signal; cond: bool; }
+
+machine await_signal(sig: @Signal) {
+    transition sig.ready.load(Receive) == 0u32 {
+        true -> await_signal(sig),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine waiter<'s>(r: PairRef<'s>) -> u8 {
+    await_signal(r.sig);
+    1
+}
+machine maybe_notifier<'s>(r: PairRef<'s>) -> u8 {
+    match r.cond {
+        true -> { publish_signal(r.sig); },
+        false -> {},
+    };
+    2
+}
+
+machine run_pair<'s>(sig: @'s Signal, cond: bool, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: PairRef<'s> = PairRef { sig: sig, cond: cond };
+    let r1: u8 = match |activation|::prepare::<PairRef<'s>, u8, waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, waiter>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: PairRef<'s> = PairRef { sig: sig, cond: cond };
+    let r2: u8 = match |activation|::prepare::<PairRef<'s>, u8, maybe_notifier, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, maybe_notifier>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2
+}
+
+machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
+    let mutable sig: Signal;
+    sig.ready.store(0, Publish);
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let _: u8 = block run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+}
+"#;
+
+    // Attack 18: Early crash before PublishSignal (notifier may abort before publishing).
+    let attack_18 = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Signal { ready: AtomicU32; }
+data PairRef<'s> { sig: @'s Signal; cond: bool; }
+
+machine await_signal(sig: @Signal) {
+    transition sig.ready.load(Receive) == 0u32 {
+        true -> await_signal(sig),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+machine maybe_crash(cond: bool) crashes Abort {
+    match cond {
+        true -> { crash Abort; },
+        false -> {},
+    };
+}
+
+machine waiter<'s>(r: PairRef<'s>) -> u8 {
+    await_signal(r.sig);
+    1
+}
+machine crashing_notifier<'s>(r: PairRef<'s>) -> u8 crashes Abort {
+    maybe_crash(r.cond);
+    publish_signal(r.sig);
+    2
+}
+
+machine run_pair<'s>(sig: @'s Signal, cond: bool, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: PairRef<'s> = PairRef { sig: sig, cond: cond };
+    let r1: u8 = match |activation|::prepare::<PairRef<'s>, u8, waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, waiter>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: PairRef<'s> = PairRef { sig: sig, cond: cond };
+    let r2: u8 = match |activation|::prepare::<PairRef<'s>, u8, crashing_notifier, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, crashing_notifier>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2
+}
+
+machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
+    let mutable sig: Signal;
+    sig.ready.store(0, Publish);
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let _: u8 = block run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+}
+"#;
+
+    // Attack 19: Conditional lock release before WaitSignal (waiter only releases L on `cond == true`,
+    // then awaits `done` which notifier needs L to publish).
+    let attack_19 = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Lock { word: AtomicU32; }
+data Signal { ready: AtomicU32; }
+data Shared { lock: Lock; done: Signal; }
+data SharedRef<'s> { shared: @'s Shared; cond: bool; }
+
+machine acquire(lock: @Lock) {
+    let prev: u32 = lock.word.swap(1, ReceivePublish);
+    transition prev == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine release(lock: @Lock) { lock.word.store(0, Publish); }
+machine await_signal(sig: @Signal) {
+    transition sig.ready.load(Receive) == 0u32 {
+        true -> await_signal(sig),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine maybe_release_waiter<'s>(r: SharedRef<'s>) -> u8 {
+    acquire(@r.shared.lock);
+    match r.cond {
+        true -> { release(@r.shared.lock); },
+        false -> {},
+    };
+    await_signal(@r.shared.done);
+    match r.cond {
+        true -> {},
+        false -> { release(@r.shared.lock); },
+    };
+    1
+}
+machine notifier<'s>(r: SharedRef<'s>) -> u8 {
+    acquire(@r.shared.lock);
+    publish_signal(@r.shared.done);
+    release(@r.shared.lock);
+    2
+}
+
+machine run_pair<'s>(sh: @'s Shared, cond: bool, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: SharedRef<'s> = SharedRef { shared: sh, cond: cond };
+    let r1: u8 = match |activation|::prepare::<SharedRef<'s>, u8, maybe_release_waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<SharedRef<'s>, u8, maybe_release_waiter>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: SharedRef<'s> = SharedRef { shared: sh, cond: cond };
+    let r2: u8 = match |activation|::prepare::<SharedRef<'s>, u8, notifier, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<SharedRef<'s>, u8, notifier>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2
+}
+
+machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
+    let mutable sh: Shared;
+    sh.lock.word.store(0, Publish);
+    sh.done.ready.store(0, Publish);
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let _: u8 = block run_pair(@sh, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+}
+"#;
+
+    // Attack 20: Two-state ping<->pong unmodeled atomic spin loop (nested machine cycle).
+    let attack_20 = r#"
+data Flag { held: AtomicU32; }
+machine ping(flag: @Flag) {
+    let observed: u32 = flag.held.load(Receive);
+    let transformed: u32 = (observed * 3u32) + 7u32;
+    transition transformed == 10u32 {
+        true -> pong(flag),
+        _ -> done()
+    }
+    machine pong(flag: @Flag) {
+        transition true {
+            true -> ping(flag),
+            _ -> done()
+        }
+    }
+    machine done() {}
+}
+machine build_entry() {
+    let mutable flag: Flag;
+    flag.held.store(1, Publish);
+    ping(@flag);
+}
+"#;
+
+    let v17 = judge_build_published(
+        attack_17,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected("Attack 17: Conditional PublishSignal", &v17);
+
+    // Positive twin for Attack 17: unconditional publish after branch passes.
+    let v17_pos = judge_build_published(
+        &attack_17.replace(
+            "match r.cond {\n        true -> { publish_signal(r.sig); },\n        false -> {},\n    };",
+            "publish_signal(r.sig);",
+        ),
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(v17_pos, RouteVerdict::Accepted(_)),
+        "Attack 17 positive twin (unconditional publish) must pass: {v17_pos:?}"
+    );
+
+    let v18 = judge_build_published(
+        attack_18,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected("Attack 18: Early crash before PublishSignal", &v18);
+
+    let v19 = judge_build_published(
+        attack_19,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "Attack 19: Conditional lock release before WaitSignal",
+        &v19,
+    );
+
+    let v20 = judge_build_published(
+        attack_20,
+        &[],
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "Attack 20: Mutual-recursion unmodeled spin (ping->pong->ping)",
+        &v20,
+    );
+}
