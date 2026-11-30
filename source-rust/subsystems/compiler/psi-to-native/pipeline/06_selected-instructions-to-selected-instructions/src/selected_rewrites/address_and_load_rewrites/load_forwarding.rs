@@ -1,0 +1,75 @@
+pub(crate) mod admission;
+pub(crate) fn forward_selected_stored_load(
+    source: &impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    load: SelectedInstructionId,
+    environment: &ValidatedTargetRegisterEnvironment,
+    budget: OptimizationWorkBudget,
+) -> Result<ValidatedStoredLoadForwarding, StoredLoadForwardingError> {
+    let admitted = admission::admit(source, function_index, load, environment, budget)?;
+    let mut transformed = source.selected_plan().clone();
+    let function = &mut transformed.functions[function_index];
+    function.blocks[admitted.block_index].instructions[admitted.load_index] =
+        admission::forwarded(&admitted);
+    function.memory_accesses.remove(admitted.load_access);
+    seal_stored_load_forwarding(source, function_index, load, transformed)
+}
+
+pub(crate) fn seal_stored_load_forwarding(
+    source: &impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    load: SelectedInstructionId,
+    proposed: SelectedInstructionPlan,
+) -> Result<ValidatedStoredLoadForwarding, StoredLoadForwardingError> {
+    Ok(sealed!(ValidatedStoredLoadForwarding,
+        StoredLoadForwardingReceipt,
+        source,
+        proposed,
+        function_index: function_index,
+        load: load
+    ))
+}
+
+use crate::selected_rewrites::ValidatedSelectedAnalysis;
+use crate::selected_rewrites::rewrites::sealed;
+use optimization_core::{OptimizationUnitIdentity, OptimizationWorkBudget};
+use register_environment::ValidatedTargetRegisterEnvironment;
+use selected_instructions::{SelectedInstructionId, SelectedInstructionPlan};
+use semantic_vocabulary::WorkScheduleIdentity;
+use std::sync::Arc;
+
+validated_transformed_receipt!(ValidatedStoredLoadForwarding, StoredLoadForwardingReceipt);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredLoadForwardingReceipt {
+    function_index: usize,
+    load: SelectedInstructionId,
+    source_selected: Arc<SelectedInstructionPlan>,
+    transformed_selected: Arc<SelectedInstructionPlan>,
+    optimization_unit: OptimizationUnitIdentity,
+    work_schedule: WorkScheduleIdentity,
+}
+
+impl StoredLoadForwardingReceipt {
+    receipt_accessor_rows!(ref StoredLoadForwardingReceipt {
+        function_index: usize,
+        load: SelectedInstructionId,
+    });
+}
+
+receipt_selected_identities!(StoredLoadForwardingReceipt);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoredLoadForwardingError {
+    SourceMismatch,
+    UnsupportedInstruction,
+    UnsupportedPair,
+    UnsupportedUse,
+    AliasingWrite,
+    ConstraintMismatch,
+    WorkBudgetExceeded,
+    IdentityOverflow,
+    ReplayMismatch,
+}
+
+failed_display!(StoredLoadForwardingError, "invalid stored-load forwarding");
