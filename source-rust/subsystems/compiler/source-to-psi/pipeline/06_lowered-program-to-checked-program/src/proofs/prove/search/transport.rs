@@ -185,6 +185,16 @@ impl<'a> Prover<'a> {
             definitions,
             &mut self.transport,
         );
+        if arrivals
+            && !self.equations.is_empty()
+            && !self
+                .transport
+                .selected
+                .iter()
+                .any(|&index| index >= self.equations.len())
+        {
+            return None;
+        }
         let target = check_value_equality_denotation(
             self.context,
             goal,
@@ -194,11 +204,11 @@ impl<'a> Prover<'a> {
                 .map(|&index| self.facts[equations[index]].proposition()),
         )
         .ok()?;
-        let equalities: Vec<Arc<ProofNode>> = self
+        let selected: Vec<usize> = self
             .transport
             .selected
             .iter()
-            .map(|&index| self.facts[equations[index]].proof_arc(&self.facts))
+            .map(|&index| equations[index])
             .collect();
         let premise = if target == Proposition::Truth {
             Arc::new(primitive(Proposition::Truth, PrimitiveJudgment::Truth))
@@ -238,6 +248,10 @@ impl<'a> Prover<'a> {
                     })?,
             )
         };
+        let equalities: Vec<Arc<ProofNode>> = selected
+            .into_iter()
+            .map(|index| self.facts[index].proof_arc(&self.facts))
+            .collect();
         Some(node(
             goal.clone(),
             ProofRule::ValueEqualityTransport {

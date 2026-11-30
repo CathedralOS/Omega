@@ -27,22 +27,25 @@ pub(super) fn check_node(
     let ambient_count = assumptions.len();
     let mut assumptions = assumptions.to_vec();
     let mut pending = vec![Action::Enter(proof)];
-    // Shared `Arc<ProofNode>` sub-DAGs verified under scope `0` (ambient
-    // assumptions only) remain valid in every scope, and nodes verified in
-    // the active local scope see identical assumptions. `AcceptanceBuilder`
-    // records deduplicated sets, so skipping already-verified nodes preserves
-    // both soundness and accepted-premise order.
+    // Shared `Arc<ProofNode>` sub-DAGs that cite only ambient assumptions
+    // remain valid in every scope, even when first verified inside a branch.
+    // Nodes that depend on a local hypothesis stay keyed to their active scope.
+    // `AcceptanceBuilder` records deduplicated sets, so skipping verified nodes
+    // preserves both soundness and accepted-premise tracking.
     let mut scope_stack: Vec<u64> = vec![0];
     let mut next_scope: u64 = 1;
     let mut verified_in_scope: HashSet<(u64, usize)> = HashSet::new();
+    let mut uses_local_stack: Vec<bool> = vec![false];
     while let Some(action) = pending.pop() {
         match action {
             Action::Enter(proof) => {
                 let ptr = proof as *const ProofNode as usize;
                 let scope = *scope_stack.last().expect("active scope");
-                if verified_in_scope.contains(&(0, ptr))
-                    || (scope != 0 && verified_in_scope.contains(&(scope, ptr)))
-                {
+                if verified_in_scope.contains(&(0, ptr)) {
+                    continue;
+                }
+                if scope != 0 && verified_in_scope.contains(&(scope, ptr)) {
+                    *uses_local_stack.last_mut().expect("parent frame") = true;
                     continue;
                 }
                 if !cites_validated_premise(proof, &assumptions, semantic_axioms) {
@@ -50,6 +53,7 @@ pub(super) fn check_node(
                         .validate(&proof.conclusion)
                         .map_err(ProofError::MalformedProposition)?;
                 }
+                uses_local_stack.push(false);
                 pending.push(Action::Post(proof));
                 schedule_children(proof, &mut pending)?;
             }
@@ -62,8 +66,24 @@ pub(super) fn check_node(
                     proof,
                     acceptance,
                 )?;
-                let scope = *scope_stack.last().expect("active scope");
-                verified_in_scope.insert((scope, proof as *const ProofNode as usize));
+                let mut node_uses_local = uses_local_stack.pop().expect("active node frame");
+                match &proof.rule {
+                    ProofRule::Assumption { index } if *index >= ambient_count => {
+                        node_uses_local = true;
+                    }
+                    ProofRule::ImplicationIntroduction { .. }
+                    | ProofRule::DisjunctionElimination { .. } => {
+                        node_uses_local = true;
+                    }
+                    _ => {}
+                }
+                *uses_local_stack.last_mut().expect("parent frame") |= node_uses_local;
+                let key_scope = if node_uses_local {
+                    *scope_stack.last().expect("active scope")
+                } else {
+                    0
+                };
+                verified_in_scope.insert((key_scope, proof as *const ProofNode as usize));
             }
             Action::Children(children) => {
                 if let Some((first, remaining)) = children.split_first() {

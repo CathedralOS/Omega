@@ -404,7 +404,7 @@ fn application_transport_keeps_the_available_equation_prefix_and_carrier() {
         ScalarTerm::Boolean(true),
     );
     let facts = [Fact {
-        conjunction_proof: OnceCell::new(),
+        cached_proof: Arc::new(OnceLock::new()),
         proposition: Cow::Borrowed(&proposition),
         origin: Origin::Assumption(0),
         axiom: None,
@@ -676,4 +676,168 @@ fn chained_transport_facts_share_arc_nodes_in_linear_work() {
     );
     proof_admission::accept_certificate(&context, &final_eq, &assumptions, &axioms, &proof)
         .unwrap();
+}
+
+#[test]
+fn sibling_branches_share_ambient_transport_proof_arcs_and_isolate_local_assumptions() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_ty = ScalarType::Integer(integer);
+    let input = ValueId::new(1).unwrap();
+    let alias = ValueId::new(2).unwrap();
+    let extra = ValueId::new(3).unwrap();
+    let values = IdTable::from_rows([
+        (
+            input,
+            ValueRow {
+                scalar_type: u64_ty,
+                origin: ValueOrigin::MachineParameter { position: 0 },
+                rigid: None,
+            },
+        ),
+        (
+            alias,
+            ValueRow {
+                scalar_type: u64_ty,
+                origin: ValueOrigin::MachineParameter { position: 1 },
+                rigid: None,
+            },
+        ),
+        (
+            extra,
+            ValueRow {
+                scalar_type: u64_ty,
+                origin: ValueOrigin::MachineParameter { position: 2 },
+                rigid: None,
+            },
+        ),
+    ])
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types([(input, u64_ty), (alias, u64_ty), (extra, u64_ty)])
+            .unwrap();
+    let input_term = ScalarTerm::value(input, u64_ty);
+    let alias_term = ScalarTerm::value(alias, u64_ty);
+    let extra_term = ScalarTerm::value(extra, u64_ty);
+    let lit = |value: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    let axioms = [Proposition::Equal(alias_term.clone(), input_term.clone())];
+    let base_assumptions = [Proposition::LessOrEqual(alias_term, lit(5))];
+    let transported = Proposition::LessOrEqual(input_term.clone(), lit(5));
+
+    let mut root = BranchPreparation::new(None);
+    let parent = Known::prepare(
+        &context,
+        base_assumptions.iter(),
+        &axioms,
+        &values,
+        Some(&mut root),
+    );
+
+    let left_assumption = Proposition::LessOrEqual(extra_term.clone(), lit(1));
+    let mut left_prep = BranchPreparation::new(Some((
+        &parent.facts,
+        &root.prepared,
+        parent.definitions.family(),
+    )));
+    let left_assumptions = [base_assumptions[0].clone(), left_assumption];
+    let left = Known::prepare(
+        &context,
+        left_assumptions.iter(),
+        &axioms,
+        &values,
+        Some(&mut left_prep),
+    );
+
+    let right_assumption = Proposition::LessOrEqual(extra_term.clone(), lit(2));
+    let mut right_prep = BranchPreparation::new(Some((
+        &parent.facts,
+        &root.prepared,
+        parent.definitions.family(),
+    )));
+    let right_assumptions = [base_assumptions[0].clone(), right_assumption];
+    let right = Known::prepare(
+        &context,
+        right_assumptions.iter(),
+        &axioms,
+        &values,
+        Some(&mut right_prep),
+    );
+
+    let left_fact = left
+        .facts
+        .iter()
+        .find(|fact| fact.proposition() == &transported)
+        .expect("left branch inherits transported ambient bound");
+    let right_fact = right
+        .facts
+        .iter()
+        .find(|fact| fact.proposition() == &transported)
+        .expect("right branch inherits transported ambient bound");
+    let mut left_work = FactProofWork::default();
+    let left_arc = left_fact.proof_arc_with_work(&left.facts, &mut left_work);
+    assert!(left_work.nodes > 0);
+    let mut right_work = FactProofWork::default();
+    let right_arc = right_fact.proof_arc_with_work(&right.facts, &mut right_work);
+    assert_eq!(
+        right_work.nodes, 0,
+        "sibling branch should reuse cached ambient proof without rebuilding nodes"
+    );
+    assert!(
+        Arc::ptr_eq(&left_arc, &right_arc),
+        "sibling branches should share one Arc<ProofNode> for an ambient transported fact"
+    );
+    proof_admission::accept_certificate(
+        &context,
+        &transported,
+        &base_assumptions,
+        &axioms,
+        &right_arc,
+    )
+    .unwrap();
+
+    // A branch that adds a local equation `input == extra` re-transports the
+    // bound using that branch-local assumption and must NOT share the parent's
+    // cache.
+    let local_eq = Proposition::Equal(input_term, extra_term.clone());
+    let local_assumptions = [base_assumptions[0].clone(), local_eq];
+    let mut local_prep = BranchPreparation::new(Some((
+        &parent.facts,
+        &root.prepared,
+        parent.definitions.family(),
+    )));
+    let local = Known::prepare(
+        &context,
+        local_assumptions.iter(),
+        &axioms,
+        &values,
+        Some(&mut local_prep),
+    );
+    let local_reduced = Proposition::LessOrEqual(extra_term, lit(5));
+    let local_fact = local
+        .facts
+        .iter()
+        .find(|fact| fact.proposition() == &local_reduced)
+        .expect("branch-local equation further normalizes the bound");
+    let local_arc = local_fact.proof_arc(&local.facts);
+    assert!(!Arc::ptr_eq(&local_arc, &left_arc));
+    proof_admission::accept_certificate(
+        &context,
+        &local_reduced,
+        &local_assumptions,
+        &axioms,
+        &local_arc,
+    )
+    .unwrap();
+    assert!(
+        proof_admission::accept_certificate(
+            &context,
+            &local_reduced,
+            &base_assumptions,
+            &axioms,
+            &local_arc,
+        )
+        .is_err(),
+        "branch-local transported proof must still depend on the local assumption"
+    );
 }

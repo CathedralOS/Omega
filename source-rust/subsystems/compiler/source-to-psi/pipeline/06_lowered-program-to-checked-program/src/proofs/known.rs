@@ -15,9 +15,8 @@ mod normalization;
 mod value_rows;
 pub(crate) use normalization::{BranchPreparation, NormalizedPremises};
 use std::borrow::Cow;
-use std::cell::OnceCell;
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 pub(crate) use value_rows::{ValueFamily, ValueRows};
 
 use arena::IdTable;
@@ -132,9 +131,9 @@ enum Origin {
 pub(crate) struct Fact<'source> {
     proposition: Cow<'source, Proposition>,
     origin: Origin,
-    /// Conjuncts and derived transport chains in this scope share one cached
-    /// `Arc<ProofNode>` per fact so proof materialization stays linear.
-    conjunction_proof: OnceCell<Arc<ProofNode>>,
+    /// Conjuncts, derived transport chains, and inherited branch facts share
+    /// one cached `Arc<ProofNode>` cell so proof materialization stays linear.
+    cached_proof: Arc<OnceLock<Arc<ProofNode>>>,
     /// The index of a whole semantic axiom, cited by definition-bound rules.
     pub(crate) axiom: Option<usize>,
 }
@@ -164,6 +163,14 @@ impl FactProofWork {
 impl Fact<'_> {
     pub(crate) fn proposition(&self) -> &Proposition {
         &self.proposition
+    }
+
+    pub(super) fn share_cache_with(&mut self, parent: &Fact<'_>) {
+        self.cached_proof = Arc::clone(&parent.cached_proof);
+    }
+
+    pub(super) fn shares_cache_with(&self, parent: &Fact<'_>) -> bool {
+        Arc::ptr_eq(&self.cached_proof, &parent.cached_proof)
     }
 
     /// The same premise can have several transported disjunctions. A branch
@@ -243,7 +250,7 @@ impl Fact<'_> {
     /// Expand a selected derivation. Shared conjunction and transport origins
     /// reuse one cached `Arc<ProofNode>` per fact so chains stay linear.
     pub(crate) fn proof(&self, facts: &[Fact]) -> ProofNode {
-        self.proof_with_work(facts, &mut FactProofWork::default())
+        self.proof_arc(facts).as_ref().clone()
     }
 
     pub(crate) fn proof_arc(&self, facts: &[Fact]) -> Arc<ProofNode> {
@@ -255,7 +262,7 @@ impl Fact<'_> {
         facts: &[Fact],
         work: &mut FactProofWork,
     ) -> Arc<ProofNode> {
-        self.conjunction_proof
+        self.cached_proof
             .get_or_init(|| Arc::new(self.proof_with_work(facts, work)))
             .clone()
     }
@@ -459,7 +466,7 @@ fn flatten<'input, 'source>(
     }
     let parent = facts.len();
     facts.push(Fact {
-        conjunction_proof: OnceCell::new(),
+        cached_proof: Arc::new(OnceLock::new()),
         proposition: retain(proposition),
         origin,
         axiom,
@@ -564,7 +571,7 @@ impl<'source> Known<'source> {
             facts.push(Fact {
                 proposition: Cow::Owned(proposition),
                 origin: Origin::Assumption(index),
-                conjunction_proof: OnceCell::new(),
+                cached_proof: Arc::new(OnceLock::new()),
                 axiom: None,
             });
         }
@@ -572,7 +579,7 @@ impl<'source> Known<'source> {
             facts.push(Fact {
                 proposition: Cow::Owned(proposition),
                 origin: Origin::SemanticAxiom(index),
-                conjunction_proof: OnceCell::new(),
+                cached_proof: Arc::new(OnceLock::new()),
                 axiom: Some(index),
             });
         }
@@ -599,7 +606,7 @@ impl<'source> Known<'source> {
                 facts.push(Fact {
                     proposition: Cow::Owned(equality),
                     origin: Origin::TypedIntegerIdentity { premise: index },
-                    conjunction_proof: OnceCell::new(),
+                    cached_proof: Arc::new(OnceLock::new()),
                     axiom: None,
                 });
             }
@@ -618,7 +625,7 @@ impl<'source> Known<'source> {
                 continue;
             }
             facts.push(Fact {
-                conjunction_proof: OnceCell::new(),
+                cached_proof: Arc::new(OnceLock::new()),
                 proposition: Cow::Owned(Proposition::Equal(right.clone(), left.clone())),
                 origin: Origin::EqualitySymmetry { premise: index },
                 axiom: None,
@@ -740,7 +747,7 @@ impl<'source> Known<'source> {
             {
                 let symmetric = result.facts.len();
                 result.facts.push(Fact {
-                    conjunction_proof: OnceCell::new(),
+                    cached_proof: Arc::new(OnceLock::new()),
                     proposition: Cow::Owned(Proposition::Equal(right, left)),
                     origin: Origin::EqualitySymmetry { premise: index },
                     axiom: None,
@@ -761,10 +768,9 @@ impl<'source> Known<'source> {
             }
         }
         result.integer_equalities(0, &defined);
-        if !result.equations.is_empty()
-            && let Some(scope) = branch.as_deref_mut()
-        {
+        if let Some(scope) = branch.as_deref_mut() {
             scope.begin(assumption_count, declared_count);
+            scope.inherit_declared_proofs(&mut result.facts[..declared_count]);
         }
         result.normalize(context, &mut defined, &mut conjuncts, values, branch);
         result.arrival_definitions(&defined);
@@ -882,7 +888,7 @@ impl<'source> Known<'source> {
             }
             if let Some(proposition) = integer_equality(fact.proposition()) {
                 self.facts.push(Fact {
-                    conjunction_proof: OnceCell::new(),
+                    cached_proof: Arc::new(OnceLock::new()),
                     proposition: Cow::Owned(proposition),
                     origin: Origin::IntegerEquality { premise: index },
                     axiom: None,
@@ -947,7 +953,7 @@ impl<'source> Known<'source> {
             let id = *right_id;
             let fact = self.facts.len();
             self.facts.push(Fact {
-                conjunction_proof: OnceCell::new(),
+                cached_proof: Arc::new(OnceLock::new()),
                 proposition: Cow::Owned(Proposition::Equal(right.clone(), left.clone())),
                 origin: Origin::EqualitySymmetry { premise: index },
                 axiom: None,
@@ -1153,7 +1159,7 @@ impl<'source> Known<'source> {
                 }
                 continue;
             }
-            let transported = match inherited {
+            let (transported, shared_parent) = match inherited {
                 Some(normalization::Inherited::Unchanged) => {
                     fact.proposition().visit_value_ids(|id| {
                         if defined.get(id) == Some(&None)
@@ -1168,7 +1174,10 @@ impl<'source> Known<'source> {
                     }
                     continue;
                 }
-                Some(normalization::Inherited::Derived(result)) => Cow::Borrowed(result),
+                Some(normalization::Inherited::Derived {
+                    proposition,
+                    shared_parent,
+                }) => (Cow::Borrowed(proposition), shared_parent),
                 None => {
                     #[cfg(test)]
                     {
@@ -1184,7 +1193,7 @@ impl<'source> Known<'source> {
                     ) else {
                         continue;
                     };
-                    Cow::Owned(result)
+                    (Cow::Owned(result), None)
                 }
             };
             // Unfolding has already exposed the dependencies on undefined
@@ -1222,6 +1231,19 @@ impl<'source> Known<'source> {
                 &mut self.facts,
                 conjuncts,
             );
+            if let Some((parent_facts, parent_result)) = shared_parent {
+                let count = result + 1 - first;
+                if parent_result + 1 >= count {
+                    let parent_first = parent_result + 1 - count;
+                    for offset in 0..count {
+                        let parent_fact = &parent_facts[parent_first + offset];
+                        let child_fact = &mut self.facts[first + offset];
+                        if child_fact.proposition() == parent_fact.proposition() {
+                            child_fact.share_cache_with(parent_fact);
+                        }
+                    }
+                }
+            }
             if let Some(scope) = branch.as_deref_mut() {
                 scope.record(index, result, &self.equations, &transport.selected);
             }
