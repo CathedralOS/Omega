@@ -158,11 +158,8 @@ impl PolicySource<'_> {
             .trait_definition_by_symbol(choice.subject)
             .filter(|service| service.is_boundary)
             .ok_or_else(|| unavailable("the selected provider's declared service"))?;
-        let package = plan
-            .package
-            .ok_or_else(|| unavailable("the selected provider's package"))?;
         let schema_declaration = self.nominal(service.symbol)?;
-        let local_service = choice.subject_owner == Some(package);
+        let local_service = plan.package.is_some() && choice.subject_owner == plan.package;
         let owned = match (choice.subject_owner, &schema_declaration.owner) {
             (Some(package), PackageReviewNominalOwner::Package(owner)) if *owner == package => {
                 self.owns(service.symbol, package)?
@@ -213,9 +210,20 @@ impl PolicySource<'_> {
             ));
         }
         let provider_type_declaration = self.nominal(choice.provider)?;
-        if provider_type_declaration.owner != PackageReviewNominalOwner::Package(package)
-            || !self.owns(choice.provider, package)?
-        {
+        let provider_owned = match (
+            plan.package,
+            choice.provider_owner,
+            &provider_type_declaration.owner,
+        ) {
+            (Some(package), Some(owner), PackageReviewNominalOwner::Package(declared))
+                if owner == package && *declared == package =>
+            {
+                self.owns(choice.provider, package)?
+            }
+            (None, None, PackageReviewNominalOwner::ToolchainSource(_)) => true,
+            _ => false,
+        };
+        if !provider_owned {
             return Err(unavailable(
                 "the selected provider's local source declaration",
             ));

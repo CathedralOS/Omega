@@ -43,9 +43,9 @@ impl Program<'_> {
             ));
         }
         // A dependency call checks its one boundary member without rooting
-        // the declaring trait or its siblings. Keep that original header when
-        // the primary form has no schema for it. A closed generic application
-        // cannot stand in for the requirement's declaration.
+        // the declaring trait or its siblings. Keep that original header (or
+        // closed application header, keyed by its own applied symbol) when the
+        // primary form has no schema for it.
         if !self.rigid && !self.boundaries.rows.is_empty() {
             let reviewed: std::collections::HashSet<_> = signatures
                 .iter()
@@ -53,11 +53,7 @@ impl Program<'_> {
                 .collect();
             signatures.extend(self.boundaries.rows.iter().filter_map(|(_, boundary)| {
                 (boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
-                    && !reviewed.contains(&boundary.source)
-                    && self
-                        .typed
-                        .closed_requirement_application(boundary.source)
-                        .is_none())
+                    && !reviewed.contains(&boundary.source))
                 .then_some((boundary.source, &boundary.signature, None))
             }));
         }
@@ -102,7 +98,15 @@ impl Program<'_> {
                     .to_owned(),
             );
         }
-        let application = AppliedTraitScope::abstract_scope(owner);
+        let application =
+            if let Some(closed) = self.typed.closed_requirement_application(source.symbol) {
+                closed
+                    .trait_scope
+                    .scope(self.typed)
+                    .ok_or("public requirement lost its closed receiver scope")?
+            } else {
+                AppliedTraitScope::abstract_scope(owner)
+            };
         let exact_sources = self
             .exact_toolchain_sources()
             .map_err(|_| "public requirement review lost exact toolchain source custody")?;
@@ -277,14 +281,21 @@ impl Program<'_> {
                     .ok_or("an arithmetic policy needs a scalar carrier")?;
                 parameter_policies.push((position, carrier, Policy::domain(Some(policy))));
             }
+            let is_closed_application = self
+                .typed
+                .closed_requirement_application(source.symbol)
+                .is_some();
             for domain in qualification.domains.members() {
                 if structural {
-                    // Public structural preconditions currently carry nominal declarations.
+                    // Public structural preconditions carry nominal declarations;
+                    // closed applied requirements retain exact domain application
+                    // coordinates alongside their closed `parameter_types`.
                     let definition = self.typed.domain_definition(domain.declaration).ok_or(
                         "public requirement qualification lost its exact domain declaration",
                     )?;
-                    if !definition.type_parameters.is_empty()
-                        || !definition.index_arguments.is_empty()
+                    if !is_closed_application
+                        && (!definition.type_parameters.is_empty()
+                            || !definition.index_arguments.is_empty())
                     {
                         return Err("public requirement review needs its complete domain application arguments".to_owned());
                     }

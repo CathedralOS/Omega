@@ -315,10 +315,22 @@ impl Capture<'_> {
             // argument, including arguments absent from the expanded type.
             // A closed Product snapshot has no such Build application owner.
             if self.environment.lexical_owner.is_none() {
-                return Err(
-                    "a retained Product application cannot yet carry transparent alias obligations"
-                        .into(),
-                );
+                let obligation_free = alias.arguments.is_empty()
+                    && alias.lifetime_arguments.is_empty()
+                    && program.type_aliases().iter().any(|definition| {
+                        definition.symbol == alias.declaration
+                            && definition.is_public
+                            && definition.type_parameters.is_empty()
+                            && definition.lifetime_parameters.is_empty()
+                            && definition.conformance_bounds.is_empty()
+                    });
+                if !obligation_free {
+                    return Err(
+                        "a retained Product application cannot yet carry transparent alias obligations"
+                            .into(),
+                    );
+                }
+                continue;
             }
             if alias.instance == alias.application
                 || !program
