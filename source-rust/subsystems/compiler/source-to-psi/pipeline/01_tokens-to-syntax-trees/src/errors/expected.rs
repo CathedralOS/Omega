@@ -1,5 +1,6 @@
 use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::Input;
+use diagnostics::ParseRefusalKind;
 use tokens::{CommentKind, Token, TokenKind};
 
 fn expected_at(input: Input<'_, '_>, token: Option<&Token>, expected: &[&str]) -> ParseError {
@@ -10,13 +11,16 @@ fn expected_at(input: Input<'_, '_>, token: Option<&Token>, expected: &[&str]) -
     };
 
     match token {
-        Some(token) => ParseError::at_source_span(
+        Some(token) => ParseError::with_kind(
+            ParseRefusalKind::UnexpectedToken,
             format!("{expected}, found {}", describe_token(input, token)),
             input.source_span(token),
         ),
-        None => {
-            ParseError::at_source_span(format!("{expected}, found EOF"), input.end_of_source_span())
-        }
+        None => ParseError::with_kind(
+            ParseRefusalKind::UnexpectedEnd,
+            format!("{expected}, found EOF"),
+            input.end_of_source_span(),
+        ),
     }
 }
 

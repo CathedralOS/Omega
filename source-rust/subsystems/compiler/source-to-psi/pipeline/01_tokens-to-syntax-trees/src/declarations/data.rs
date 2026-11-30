@@ -624,11 +624,14 @@ fn parse_data_member<'tokens, 'source>(
         ));
     }
 
-    Err(input.error_here(format!(
-        "expected `:` after data field `{}` (alternatives are spelled `case {};`)",
-        field_name.as_str(syntax_trees),
-        field_name.as_str(syntax_trees)
-    )))
+    Err(input.error_here_with_kind(
+        diagnostics::ParseRefusalKind::RetiredSyntax,
+        format!(
+            "expected `:` after data field `{}` (alternatives are spelled `case {};`)",
+            field_name.as_str(syntax_trees),
+            field_name.as_str(syntax_trees)
+        ),
+    ))
 }
 
 fn parse_case_member<'tokens, 'source>(

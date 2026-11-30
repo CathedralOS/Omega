@@ -37,7 +37,8 @@ pub(crate) fn parse_body<'tokens, 'source>(
             continue;
         }
         if starts_state_member(input) {
-            return Err(input.error_here(
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
                 "nested `state` declarations are retired; declare a nested `machine` with its own signature and contract",
             ));
         }

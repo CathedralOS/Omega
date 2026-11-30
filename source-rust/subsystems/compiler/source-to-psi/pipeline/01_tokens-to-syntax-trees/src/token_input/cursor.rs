@@ -149,12 +149,25 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     pub(crate) fn error_here(&self, message: impl Into<String>) -> ParseError {
+        let kind = if self.tokens.is_empty() {
+            crate::ParseRefusalKind::UnexpectedEnd
+        } else {
+            crate::ParseRefusalKind::InvalidSyntax
+        };
+        self.error_here_with_kind(kind, message)
+    }
+
+    pub(crate) fn error_here_with_kind(
+        &self,
+        kind: crate::ParseRefusalKind,
+        message: impl Into<String>,
+    ) -> ParseError {
         let source_span = self
             .tokens
             .first()
             .map(|token| self.source_span(token))
             .unwrap_or_else(|| self.end_of_source_span());
-        ParseError::at_source_span(message, source_span)
+        ParseError::with_kind(kind, message, source_span)
     }
 
     pub(crate) fn expect_token(self) -> Result<(&'tokens Token, Self), ParseError> {
@@ -205,10 +218,16 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             return Ok(self);
         }
         let Some(next) = self.take_comma()? else {
-            return Err(self.error_here("expected `,` between arms or `}` after the final arm"));
+            return Err(self.error_here_with_kind(
+                crate::ParseRefusalKind::MissingArmComma,
+                "expected `,` between arms or `}` after the final arm",
+            ));
         };
         if next.at_punctuation(PunctuationKind::Comma) {
-            return Err(next.error_here("expected an arm or `}` after `,`"));
+            return Err(next.error_here_with_kind(
+                crate::ParseRefusalKind::UnexpectedToken,
+                "expected an arm or `}` after `,`",
+            ));
         }
         Ok(next)
     }
@@ -294,15 +313,21 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         let Some(kind) = token.integer_literal_kind() else {
             return Err(diagnostics::expected(self, token, expected));
         };
-        let literal = parse_integer_literal(self.spelling(token), kind)
-            .map_err(|message| ParseError::at_source_span(message, self.source_span(token)))?;
+        let literal = parse_integer_literal(self.spelling(token), kind).map_err(|message| {
+            ParseError::with_kind(
+                crate::ParseRefusalKind::InvalidIntegerLiteral,
+                message,
+                self.source_span(token),
+            )
+        })?;
         Ok((literal, rest))
     }
 
     pub(crate) fn take_integer(self) -> Result<(i64, Self), ParseError> {
         let (literal, rest) = self.take_parsed_integer("integer literal")?;
         let value = literal.value_i64().ok_or_else(|| {
-            ParseError::at_source_span(
+            ParseError::with_kind(
+                crate::ParseRefusalKind::InvalidIntegerLiteral,
                 "integer literal exceeds i64; this position needs a parse-time number",
                 self.current_source_span(),
             )
@@ -313,7 +338,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn take_identity(self) -> Result<(u64, Self), ParseError> {
         let (literal, rest) = self.take_parsed_integer("stable identity")?;
         let value = literal.value_u64().ok_or_else(|| {
-            ParseError::at_source_span(
+            ParseError::with_kind(
+                crate::ParseRefusalKind::InvalidIntegerLiteral,
                 "stable identity must be a nonnegative u64 value",
                 self.current_source_span(),
             )
@@ -325,7 +351,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         let (token, rest) = self.expect_token()?;
         if let Some(bytes) = self.stream.literal_bytes(token) {
             let value = std::str::from_utf8(&bytes).map_err(|_| {
-                ParseError::at_source_span(
+                ParseError::with_kind(
+                    crate::ParseRefusalKind::RawByteStringNotAllowed,
                     "raw byte string literal requires the terminal byte-sequence lowering path",
                     self.source_span(token),
                 )
@@ -348,8 +375,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn take_float_text(self) -> Result<(FloatSpelling, Self), ParseError> {
         let (token, rest) = self.expect_token()?;
         if let Some(kind) = token.float_literal_kind() {
-            validate_float_literal(self.spelling(token), kind)
-                .map_err(|message| ParseError::at_source_span(message, self.source_span(token)))?;
+            validate_float_literal(self.spelling(token), kind).map_err(|message| {
+                ParseError::with_kind(
+                    crate::ParseRefusalKind::InvalidFloatLiteral,
+                    message,
+                    self.source_span(token),
+                )
+            })?;
             Ok((
                 FloatSpelling::source_backed(self.source_owner, self.source_span(token)),
                 rest,

@@ -7,16 +7,19 @@ use std::path::PathBuf;
 
 mod message;
 mod provision;
+mod refusal_kind;
 mod text;
 
 pub use message::{bracketed_display_names, comma_join_display, error_in_context, join_messages};
 pub use provision::{CoverageForm, ExceededProvision};
+pub use refusal_kind::{ParseRefusalKind, RefusalKind};
 pub use text::{WriteDiagnosticList, write_bounded_diagnostics, write_diagnostics, write_one_diagnostic};
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct Diagnostic {
     pub severity: DiagnosticSeverity,
     pub message: String,
+    pub refusal_kind: Option<RefusalKind>,
     pub stage: Option<DiagnosticStage>,
     pub build_context: Option<BuildDiagnosticContext>,
     pub exceeded_provision: Option<ExceededProvision>, // Present when refusal stopped at a named private provision (`Incomplete` outcome).
@@ -95,6 +98,7 @@ impl Diagnostic {
         Self {
             severity: DiagnosticSeverity::Error,
             message: message.into(),
+            refusal_kind: None,
             stage: None,
             build_context: None,
             exceeded_provision: None,
@@ -123,6 +127,11 @@ impl Diagnostic {
             severity: DiagnosticSeverity::Note,
             ..Self::error(message)
         }
+    }
+
+    pub fn with_refusal_kind(mut self, refusal_kind: impl Into<RefusalKind>) -> Self {
+        self.refusal_kind = Some(refusal_kind.into());
+        self
     }
 
     pub fn with_source_span(mut self, source_span: SourceSpan) -> Self {

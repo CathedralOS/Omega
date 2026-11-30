@@ -417,13 +417,15 @@ fn parse_declared_item<'tokens, 'source>(
     }
 
     if input.at_contextual("satisfies") {
-        return Err(input.error_here(
+        return Err(input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
             "the subjectless `satisfies Trait as Name { ... }` conformance header is retired; write `Name satisfies Trait { ... }`",
         ));
     }
 
     if input.at_contextual_then_name("module") {
-        return Err(input.error_here(
+        return Err(input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
             "`module` headers are not valid; the source directory relative to its package root defines its namespace",
         ));
     }

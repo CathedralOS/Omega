@@ -124,7 +124,8 @@ pub(crate) fn parse_machine<'tokens, 'source>(
             .same_stack_clause_span
             .expect("a positive stack demand records its clause span");
         if !bodyless {
-            return Err(crate::errors::parse_error::ParseError::at_source_span(
+            return Err(crate::errors::parse_error::ParseError::with_kind(
+                diagnostics::ParseRefusalKind::InvalidClause,
                 "`stack N bytes` admits demand only on a bodyless external realization",
                 span,
             ));
@@ -135,7 +136,8 @@ pub(crate) fn parse_machine<'tokens, 'source>(
             .iter()
             .any(|clause| clause.via.is_some() || clause.via_expression.is_valid());
         if !has_external_binding {
-            return Err(crate::errors::parse_error::ParseError::at_source_span(
+            return Err(crate::errors::parse_error::ParseError::with_kind(
+                diagnostics::ParseRefusalKind::InvalidClause,
                 "`stack N bytes` requires a `satisfies ... via ...` binding",
                 span,
             ));
