@@ -869,7 +869,7 @@ machine entry() crashes none {
 fn an_original_returned_reference_keeps_its_backing_and_excludes_its_parent() {
     use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram};
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../../../samples/cli/facts/reference_arrival_handoff");
+        .join("../../../../../../samples/cli/facts/core/reference_arrival_handoff");
     let prepared = |path: &std::path::Path| {
         let text = std::fs::read_to_string(path)
             .unwrap_or_else(|error| panic!("reading reference source {}: {error}", path.display()));

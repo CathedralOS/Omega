@@ -137,7 +137,7 @@ qualifies only committed sources.
 
 ```sh
 mbx xtask qualify \
-  --samples samples/cli/facts/length/local \
+  --samples samples/cli/facts/core/length/local \
   --output build/qualification-local
 ```
 
@@ -396,7 +396,7 @@ no-oracle/freestanding reporting and positive package-review behavior are unchan
 `mbx xtask sample-gate --programs-only` omits probe and control trees.
 `mbx xtask sample-gate --facts` limits the run to `samples/cli/facts`.
 `--filter` selects path fragments. Add `--exact` to select projects by their full
-repository-relative paths. For example, `--exact --filter samples/cli/facts/float_comparison_route`
+repository-relative paths. For example, `--exact --filter samples/cli/facts/core/float_comparison_route`
 selects that project alone. List several paths with commas or repeat `--filter`.
 The gate reports missing exact paths before it builds the compiler.
 The unfiltered gate still checks every discovered project.

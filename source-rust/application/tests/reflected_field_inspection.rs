@@ -35,7 +35,7 @@ fn run_project(route: &[&str], project: &Path) -> (Option<i32>, String) {
 fn runtime_visitors_preserve_field_order_and_mutate_the_actual_fields() {
     for fact in ["typed_reflection", "typed_reflection_mutation"] {
         let project = support::repository_root()
-            .join("samples/cli/facts")
+            .join("samples/cli/facts/extended")
             .join(fact)
             .join("local");
         for command in ["run", "build"] {
@@ -49,7 +49,7 @@ fn runtime_visitors_preserve_field_order_and_mutate_the_actual_fields() {
 fn runtime_visitors_reject_callbacks_that_exclude_an_actual_field_type() {
     for fact in ["typed_reflection", "typed_reflection_mutation"] {
         let project = support::repository_root()
-            .join("samples/cli/facts")
+            .join("samples/cli/facts/extended")
             .join(fact)
             .join("invalid_local");
         let (status, report) = run_project(&["--check"], &project);

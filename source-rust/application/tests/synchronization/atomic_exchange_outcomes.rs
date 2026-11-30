@@ -4,9 +4,9 @@
 use super::program;
 
 const OBSERVING: &str =
-    include_str!("../../../../samples/cli/facts/atomic_compare_exchange_once/main.omg");
+    include_str!("../../../../samples/cli/facts/extended/atomic_compare_exchange_once/main.omg");
 const RETAINING: &str =
-    include_str!("../../../../samples/cli/facts/atomic_try_exchange_once/local/main.omg");
+    include_str!("../../../../samples/cli/facts/extended/atomic_try_exchange_once/local/main.omg");
 
 #[test]
 fn compare_exchange_reports_its_commit_and_observation() {
