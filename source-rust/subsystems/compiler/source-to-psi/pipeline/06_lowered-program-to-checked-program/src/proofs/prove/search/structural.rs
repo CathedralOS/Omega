@@ -206,6 +206,69 @@ impl<'a> Prover<'a> {
             }
             Proposition::Falsehood => Err("the goal is false"),
             Proposition::Conjunction(parts) => {
+                // When case splitting is enabled over multiple conjuncts, run a
+                // cheap direct pass first. If any unproved conjunct already has
+                // a scalar counterexample, reject the conjunction immediately
+                // instead of spending case splits on earlier conjuncts.
+                if self.case_split && parts.len() >= 2 {
+                    let mut proofs: Vec<Option<ProofNode>> = vec![None; parts.len()];
+                    let mut unproved: Vec<(usize, Unproven)> = Vec::new();
+                    self.case_split = false;
+                    for (index, part) in parts.iter().enumerate() {
+                        match self.prove(part) {
+                            Ok(proof) => proofs[index] = Some(proof),
+                            Err(reason) => {
+                                unproved.push((index, reason));
+                                if self.steps_exhausted {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    self.case_split = true;
+                    if unproved.is_empty() {
+                        return Ok(node(
+                            goal.clone(),
+                            ProofRule::ConjunctionIntroduction(
+                                proofs.into_iter().map(Option::unwrap).collect(),
+                            ),
+                        ));
+                    }
+                    if self.steps_exhausted {
+                        return Err(STEPS_EXHAUSTED);
+                    }
+                    if self.assumptions.local.is_empty()
+                        && self
+                            .facts
+                            .iter()
+                            .any(|fact| matches!(fact.proposition(), Proposition::Disjunction(_)))
+                    {
+                        let remaining_goals: Vec<&Proposition> =
+                            unproved.iter().map(|&(index, _)| &parts[index]).collect();
+                        if self.has_any_scalar_counterexample(&remaining_goals) {
+                            return Err(unproved[0].1);
+                        }
+                    }
+                    // Failed partial conjunction proofs are discarded; return any
+                    // combinations spent by earlier conjuncts so an outer split
+                    // can share one case tree across the whole conjunction.
+                    let before = self.remaining_case_combinations;
+                    for (index, _) in unproved {
+                        match self.prove(&parts[index]) {
+                            Ok(proof) => proofs[index] = Some(proof),
+                            Err(reason) => {
+                                self.remaining_case_combinations = before;
+                                return Err(reason);
+                            }
+                        }
+                    }
+                    return Ok(node(
+                        goal.clone(),
+                        ProofRule::ConjunctionIntroduction(
+                            proofs.into_iter().map(Option::unwrap).collect(),
+                        ),
+                    ));
+                }
                 // Failed partial conjunction proofs are discarded; return any
                 // combinations spent by earlier conjuncts so an outer split
                 // can share one case tree across the whole conjunction.

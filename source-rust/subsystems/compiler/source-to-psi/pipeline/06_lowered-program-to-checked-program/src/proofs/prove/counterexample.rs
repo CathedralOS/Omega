@@ -17,6 +17,18 @@ impl Prover<'_> {
         })
     }
 
+    pub(super) fn has_any_scalar_counterexample(&self, goals: &[&Proposition]) -> bool {
+        [false, true].into_iter().any(|upper| {
+            self.observe_scalar_assignment(upper, &[], None, |assigned| {
+                goals
+                    .iter()
+                    .any(|goal| known_predicate_with(goal, assigned) == Some(false))
+                    .then_some(())
+            })
+            .is_some()
+        })
+    }
+
     /// An input assignment can refute an obligation when every value it observes
     /// follows from machine parameters and exact operation equations. A missing
     /// call result, storage read or arrival cannot be supplied by guessing it.
