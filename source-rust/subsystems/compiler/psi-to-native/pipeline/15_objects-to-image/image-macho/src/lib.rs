@@ -67,13 +67,13 @@ use dyld_linking::imports::{
     validate_import_thunk_footprints,
 };
 use dyld_linking::load_commands::{
-    write_empty_macho_dysymtab_command, write_empty_macho_symtab_command,
     write_macho_code_signature_command, write_macho_dyld_info_command, write_macho_dylib_header,
-    write_macho_executable_build_version_command, write_macho_executable_data_segment,
-    write_macho_executable_header, write_macho_executable_text_segment,
-    write_macho_exports_trie_command, write_macho_id_dylib_command, write_macho_linkedit_segment,
-    write_macho_load_dylib_command, write_macho_load_dylinker_command, write_macho_main_command,
-    write_macho_pagezero_segment, write_macho_uuid_command,
+    write_macho_dysymtab_command, write_macho_executable_build_version_command,
+    write_macho_executable_data_segment, write_macho_executable_header,
+    write_macho_executable_text_segment, write_macho_exports_trie_command,
+    write_macho_id_dylib_command, write_macho_linkedit_segment, write_macho_load_dylib_command,
+    write_macho_load_dylinker_command, write_macho_main_command, write_macho_pagezero_segment,
+    write_macho_symtab_command, write_macho_uuid_command,
 };
 pub use dyld_linking::loader_fixups::{
     MachoImportPointer, MachoRebasePointer, validate_macho_object_fixups,
@@ -130,6 +130,48 @@ struct MachoContainerContents {
     data_regions: image::PlacedDataRegionInventory,
 }
 
+fn build_macho_symtab(
+    image: &FinalImage,
+    layout: &image::FinalImageLayout,
+) -> (Vec<u8>, Vec<u8>, usize) {
+    let mut nlists = Vec::new();
+    let mut strtab = vec![0u8]; // Mach-O string table begins with NUL at offset 0.
+    let mut nsyms = 0usize;
+    let has_data = !image.memory.data.is_empty();
+    let bss_sect: u8 = if has_data { 3 } else { 2 };
+    for (_, sym) in image.symbol_table.symbols.iter() {
+        if sym.name.is_empty() {
+            continue;
+        }
+        let (n_sect, n_value) = match sym.section {
+            image::FinalImageSection::Text => (1u8, layout.text_address + sym.offset as u64),
+            image::FinalImageSection::Data => (2u8, layout.data_address + sym.offset as u64),
+            image::FinalImageSection::Bss => (bss_sect, layout.bss_address + sym.offset as u64),
+            image::FinalImageSection::None => continue,
+        };
+        let strx = u32::try_from(strtab.len()).expect("Mach-O strtab overflow");
+        if !sym.name.starts_with('_') {
+            strtab.push(b'_');
+        }
+        strtab.extend_from_slice(sym.name.as_bytes());
+        strtab.push(0);
+        // nlist_64: n_strx (u32), n_type (u8 = N_SECT 0x0e), n_sect (u8), n_desc (u16), n_value (u64)
+        nlists.extend_from_slice(&strx.to_le_bytes());
+        nlists.push(0x0e);
+        nlists.push(n_sect);
+        nlists.extend_from_slice(&0u16.to_le_bytes());
+        nlists.extend_from_slice(&n_value.to_le_bytes());
+        nsyms += 1;
+    }
+    if nsyms == 0 {
+        return (Vec::new(), Vec::new(), 0);
+    }
+    while !strtab.len().is_multiple_of(8) {
+        strtab.push(0);
+    }
+    (nlists, strtab, nsyms)
+}
+
 fn emit_macho_container_contents(
     mut image: FinalImage,
     code_signature_identifier: &str,
@@ -170,9 +212,17 @@ fn emit_macho_container_contents(
         isa,
         identity,
         0,
+        0,
+        0,
     );
     let export_bytes = shared_component::export_trie(&image, exports, plan.text_offset)?;
-    if identity.is_some() {
+    let initial_layout = plan.final_image_layout();
+    let (symtab_bytes, strtab_bytes, nsyms) = if identity.is_none() {
+        build_macho_symtab(&image, &initial_layout)
+    } else {
+        (Vec::new(), Vec::new(), 0)
+    };
+    if identity.is_some() || nsyms > 0 {
         let text_offset = plan.text_offset;
         plan = file_layout::plan::plan_macho_container(
             &image,
@@ -184,10 +234,12 @@ fn emit_macho_container_contents(
             isa,
             identity,
             export_bytes.len(),
+            symtab_bytes.len(),
+            strtab_bytes.len(),
         );
         if plan.text_offset != text_offset || plan.data_segment_index != data_segment {
             return Err(Diagnostic::error(
-                "Mach-O export layout changed its admitted segment geometry",
+                "Mach-O linkedit layout changed its admitted segment geometry",
             ));
         }
     }
@@ -263,8 +315,14 @@ fn emit_macho_container_contents(
         plan.linkedit_filesize,
         plan.linkedit_vmsize,
     );
-    write_empty_macho_symtab_command(&mut bytes);
-    write_empty_macho_dysymtab_command(&mut bytes);
+    write_macho_symtab_command(
+        &mut bytes,
+        plan.symtab_offset,
+        nsyms,
+        plan.strtab_offset,
+        strtab_bytes.len(),
+    );
+    write_macho_dysymtab_command(&mut bytes, nsyms);
     write_macho_code_signature_command(
         &mut bytes,
         plan.code_signature_offset,
@@ -282,6 +340,12 @@ fn emit_macho_container_contents(
     bytes.extend(bind_info);
     bytes.resize(plan.export_offset, 0);
     bytes.extend(&export_bytes);
+    if nsyms > 0 {
+        bytes.resize(plan.symtab_offset, 0);
+        bytes.extend(&symtab_bytes);
+        bytes.resize(plan.strtab_offset, 0);
+        bytes.extend(&strtab_bytes);
+    }
     bytes.resize(plan.code_signature_offset, 0);
     let code_signature = code_signature::macho_ad_hoc_code_signature_for_container(
         &bytes,

@@ -14,9 +14,8 @@ pub(crate) use header::{
     write_macho_dylib_header, write_macho_executable_header, write_macho_uuid_command,
 };
 pub(crate) use linkedit::{
-    write_empty_macho_dysymtab_command, write_empty_macho_symtab_command,
     write_macho_code_signature_command, write_macho_dyld_info_command,
-    write_macho_exports_trie_command,
+    write_macho_dysymtab_command, write_macho_exports_trie_command, write_macho_symtab_command,
 };
 pub(crate) use segments::{
     write_macho_executable_data_segment, write_macho_executable_text_segment,

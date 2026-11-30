@@ -559,12 +559,21 @@ fn byte_sequences_and_encoded_scalar_match_golden_bytes_and_reject_mutations() {
     assert_eq!(
         zero.bytes(),
         le(&[
-            0xd280_0002,
-            0xb400_00a1,
+            0xd280_0102,
+            0xeb01_005f,
+            0x5400_00c8,
+            0xd100_2042,
+            0xf822_681f,
+            0x9100_4042,
+            0xeb01_005f,
+            0x54ff_ff89,
+            0xd100_2042,
+            0xeb01_005f,
+            0x5400_00a0,
             0x3822_681f,
             0x9100_0442,
             0xeb01_005f,
-            0x54ff_ffa1
+            0x54ff_ffa1,
         ])
     );
     rejects_every_bit_flip(

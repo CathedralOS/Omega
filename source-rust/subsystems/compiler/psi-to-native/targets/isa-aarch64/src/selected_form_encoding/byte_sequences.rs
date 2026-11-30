@@ -184,14 +184,29 @@ pub(super) fn try_encode(
                     Ok(r) => r,
                     Err(e) => return Some(Err(e)),
                 };
+            // 8-byte word loop (ldr/str) followed by byte tail (ldrb/strb).
+            // Exact multiples of 8 (e.g. 16-byte slice descriptors) skip the byte loop.
             let words = [
-                enc::movz(cur, 0, 0),
-                enc::cbz(count, 6),
-                enc::rrr(0x3860_6800, byte, src, cur),
-                enc::rrr(0x3820_6800, byte, dst, cur),
-                enc::rri12(0x9100_0000, cur, cur, 1),
-                enc::cmp_reg(cur, count),
-                enc::b_cond(enc::NE, -4),
+                enc::movz(cur, 8, 0),     // 0: cur = 8 (end of first 8B chunk)
+                enc::cmp_reg(cur, count), // 1: cur vs count
+                enc::b_cond(enc::HI, 7),  // 2: if cur > count -> word_done (9)
+                // word_loop (3):
+                enc::rri12(0xd100_0000, cur, cur, 8), // 3: cur -= 8
+                enc::rrr(0xf860_6800, byte, src, cur), // 4: ldr byte, [src, cur]
+                enc::rrr(0xf820_6800, byte, dst, cur), // 5: str byte, [dst, cur]
+                enc::rri12(0x9100_0000, cur, cur, 16), // 6: cur += 16
+                enc::cmp_reg(cur, count),             // 7: cur vs count
+                enc::b_cond(enc::LS, -5),             // 8: if cur <= count -> word_loop (3)
+                // word_done (9):
+                enc::rri12(0xd100_0000, cur, cur, 8), // 9: cur -= 8 (actual offset copied)
+                enc::cmp_reg(cur, count),             // 10: cur vs count
+                enc::b_cond(enc::EQ, 6),              // 11: if cur == count -> done (17)
+                // byte_loop (12):
+                enc::rrr(0x3860_6800, byte, src, cur), // 12: ldrb byte, [src, cur]
+                enc::rrr(0x3820_6800, byte, dst, cur), // 13: strb byte, [dst, cur]
+                enc::rri12(0x9100_0000, cur, cur, 1),  // 14: cur += 1
+                enc::cmp_reg(cur, count),              // 15: cur vs count
+                enc::b_cond(enc::NE, -4),              // 16: if cur != count -> byte_loop (12)
             ];
             (
                 enc::to_bytes(&words),
@@ -209,13 +224,26 @@ pub(super) fn try_encode(
                     Ok(r) => r,
                     Err(e) => return Some(Err(e)),
                 };
+            // 8-byte word loop (str xzr) followed by byte tail (strb wzr).
             let words = [
-                enc::movz(cur, 0, 0),
-                enc::cbz(count, 5),
-                enc::rrr(0x3820_6800, enc::ZR, dst, cur),
-                enc::rri12(0x9100_0000, cur, cur, 1),
-                enc::cmp_reg(cur, count),
-                enc::b_cond(enc::NE, -3),
+                enc::movz(cur, 8, 0),     // 0: cur = 8
+                enc::cmp_reg(cur, count), // 1: cur vs count
+                enc::b_cond(enc::HI, 6),  // 2: if cur > count -> word_done (8)
+                // word_loop (3):
+                enc::rri12(0xd100_0000, cur, cur, 8), // 3: cur -= 8
+                enc::rrr(0xf820_6800, enc::ZR, dst, cur), // 4: str xzr, [dst, cur]
+                enc::rri12(0x9100_0000, cur, cur, 16), // 5: cur += 16
+                enc::cmp_reg(cur, count),             // 6: cur vs count
+                enc::b_cond(enc::LS, -4),             // 7: if cur <= count -> word_loop (3)
+                // word_done (8):
+                enc::rri12(0xd100_0000, cur, cur, 8), // 8: cur -= 8
+                enc::cmp_reg(cur, count),             // 9: cur vs count
+                enc::b_cond(enc::EQ, 5),              // 10: if cur == count -> done (15)
+                // byte_loop (11):
+                enc::rrr(0x3820_6800, enc::ZR, dst, cur), // 11: strb wzr, [dst, cur]
+                enc::rri12(0x9100_0000, cur, cur, 1),     // 12: cur += 1
+                enc::cmp_reg(cur, count),                 // 13: cur vs count
+                enc::b_cond(enc::NE, -3),                 // 14: if cur != count -> byte_loop (11)
             ];
             (
                 enc::to_bytes(&words),
@@ -306,14 +334,75 @@ pub(super) fn try_encode(
                 Ok(r) => r,
                 Err(e) => return Some(Err(e)),
             };
-            let steps = codec_plan(load, regs, CodecStep::Compare(regs[2], regs[3]));
-            let mut bytes = Vec::with_capacity(steps.len() * 4);
-            for (pos, step) in steps.into_iter().enumerate() {
-                match encode_codec_word(step, pos) {
-                    Ok(w) => bytes.extend_from_slice(&w.to_le_bytes()),
-                    Err(e) => return Some(Err(e)),
+            let mut words = Vec::with_capacity(32);
+            if load {
+                let [address, codec, _cursor, count, _byte, result] = regs;
+                let slow_steps = codec_plan(true, regs, CodecStep::Compare(regs[2], regs[3]));
+                let slow_len = slow_steps.len() as i32;
+                // Fast paths for canonical LE 8-byte (signed or unsigned) and unsigned 4/2/1-byte loads.
+                words.push(enc::ubfm(true, count, codec, 0, 7)); // 0: count = codec & 0xff
+                words.push(enc::cmp_imm(true, count, 8)); // 1: count == 8?
+                words.push(enc::b_cond(enc::NE, 3)); // 2: if != 8 -> check 4 (5)
+                words.push(enc::ldst_imm(0xf940_0000, result, address, 0)); // 3: ldr result, [address]
+                words.push(enc::b(10 + slow_len)); // 4: -> done
+                // check_u4 (5):
+                words.push(enc::cmp_imm(true, codec, 4)); // 5: codec == 4 (u32 LE)?
+                words.push(enc::b_cond(enc::NE, 3)); // 6: -> check u2 (9)
+                words.push(enc::ldst_imm(0xb940_0000, result, address, 0)); // 7: ldr w(result), [address]
+                words.push(enc::b(6 + slow_len)); // 8: -> done
+                // check_u2 (9):
+                words.push(enc::cmp_imm(true, codec, 2)); // 9: codec == 2 (u16 LE)?
+                words.push(enc::b_cond(enc::NE, 3)); // 10: -> check u1 (13)
+                words.push(enc::ldst_imm(0x7940_0000, result, address, 0)); // 11: ldrh w(result), [address]
+                words.push(enc::b(2 + slow_len)); // 12: -> done
+                // check_u1 (13):
+                words.push(enc::cmp_imm(true, codec, 1)); // 13: codec == 1 (u8)?
+                words.push(enc::b_cond(enc::NE, 3)); // 14: -> slow (17) -> wait: 14+3=17
+                words.push(enc::ldst_imm(0x3940_0000, result, address, 0)); // 15: ldrb w(result), [address]
+                words.push(enc::b(1 + slow_len)); // 16: -> done (17 + slow_len)
+                // Fix earlier branch offsets to land at 17 + slow_len:
+                words[4] = enc::b(13 + slow_len);
+                words[8] = enc::b(9 + slow_len);
+                words[12] = enc::b(5 + slow_len);
+                for (pos, step) in slow_steps.into_iter().enumerate() {
+                    match encode_codec_word(step, pos) {
+                        Ok(w) => words.push(w),
+                        Err(e) => return Some(Err(e)),
+                    }
+                }
+            } else {
+                let [address, codec, value, _cursor, count, _payload] = regs;
+                let slow_steps = codec_plan(false, regs, CodecStep::Compare(regs[2], regs[3]));
+                let slow_len = slow_steps.len() as i32;
+                // Fast paths for canonical LE 8/4/2/1-byte stores (CB-01).
+                words.push(enc::ubfm(true, count, codec, 0, 7)); // 0: count = codec & 0xff
+                words.push(enc::cmp_imm(true, count, 8)); // 1: count == 8?
+                words.push(enc::b_cond(enc::NE, 3)); // 2: -> check 4 (5)
+                words.push(enc::ldst_imm(0xf900_0000, value, address, 0)); // 3: str value, [address]
+                words.push(enc::b(13 + slow_len)); // 4: -> done (17 + slow_len)
+                // check 4 (5):
+                words.push(enc::cmp_imm(true, count, 4)); // 5
+                words.push(enc::b_cond(enc::NE, 3)); // 6: -> check 2 (9)
+                words.push(enc::ldst_imm(0xb900_0000, value, address, 0)); // 7: str w(value), [address]
+                words.push(enc::b(9 + slow_len)); // 8: -> done
+                // check 2 (9):
+                words.push(enc::cmp_imm(true, count, 2)); // 9
+                words.push(enc::b_cond(enc::NE, 3)); // 10: -> check 1 (13)
+                words.push(enc::ldst_imm(0x7900_0000, value, address, 0)); // 11: strh w(value), [address]
+                words.push(enc::b(5 + slow_len)); // 12: -> done
+                // check 1 (13):
+                words.push(enc::cmp_imm(true, count, 1)); // 13
+                words.push(enc::b_cond(enc::NE, 3)); // 14: -> slow (17)
+                words.push(enc::ldst_imm(0x3900_0000, value, address, 0)); // 15: strb w(value), [address]
+                words.push(enc::b(1 + slow_len)); // 16: -> done
+                for (pos, step) in slow_steps.into_iter().enumerate() {
+                    match encode_codec_word(step, pos) {
+                        Ok(w) => words.push(w),
+                        Err(e) => return Some(Err(e)),
+                    }
                 }
             }
+            let bytes = enc::to_bytes(&words);
             let mem = if load {
                 MemEff::ReadEncodedScalarV1 {
                     pointer_operand: 0,

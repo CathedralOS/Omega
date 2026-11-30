@@ -213,11 +213,43 @@ fn declaration(
                 | MachineSemanticKind::Load32
                 | MachineSemanticKind::Load64
                 | MachineSemanticKind::Load8Indexed
+                | MachineSemanticKind::Load16Indexed
+                | MachineSemanticKind::Load32Indexed
+                | MachineSemanticKind::Load64Indexed
         ) || packed_load_width(semantic).is_some()
         {
             MachineMemoryEffect::ReadPointerV1
         } else if semantic == MachineSemanticKind::Store64 {
             MachineMemoryEffect::WriteFrameStorageV1
+        } else if matches!(
+            semantic,
+            MachineSemanticKind::PackedAddI16x8
+                | MachineSemanticKind::PackedSubI16x8
+                | MachineSemanticKind::PackedAddU8x16
+                | MachineSemanticKind::PackedMinI16x8
+                | MachineSemanticKind::PackedCmpGtI16x8
+                | MachineSemanticKind::PackedBitAndI16x8
+                | MachineSemanticKind::PackedBitAndNotI16x8
+        ) {
+            MachineMemoryEffect::PackedBinary16BytesV1
+        } else if matches!(
+            semantic,
+            MachineSemanticKind::PackedAbsI16x8
+                | MachineSemanticKind::PackedShiftRightArithmeticI16x8
+        ) {
+            MachineMemoryEffect::PackedUnary16To16BytesV1
+        } else if matches!(
+            semantic,
+            MachineSemanticKind::PackedWidenU8x8ToI16x8
+                | MachineSemanticKind::PackedLoadI16x4ZeroExtend
+        ) {
+            MachineMemoryEffect::PackedUnary8To16BytesV1
+        } else if semantic == MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating {
+            MachineMemoryEffect::PackedUnary16To8BytesV1
+        } else if semantic == MachineSemanticKind::PackedWidenU8x4ToI16x8 {
+            MachineMemoryEffect::PackedUnary4To16BytesV1
+        } else if semantic == MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating {
+            MachineMemoryEffect::PackedUnary16To4BytesV1
         } else if matches!(
             semantic,
             MachineSemanticKind::Store | MachineSemanticKind::StorePacked
@@ -236,6 +268,9 @@ fn declaration(
                 | MachineSemanticKind::Load32
                 | MachineSemanticKind::Load64
                 | MachineSemanticKind::Load8Indexed
+                | MachineSemanticKind::Load16Indexed
+                | MachineSemanticKind::Load32Indexed
+                | MachineSemanticKind::Load64Indexed
                 | MachineSemanticKind::Store64
                 | MachineSemanticKind::Store
                 | MachineSemanticKind::LoadPacked3
@@ -247,6 +282,20 @@ fn declaration(
                 | MachineSemanticKind::LoadEncodedScalar
                 | MachineSemanticKind::StoreEncodedScalar
                 | MachineSemanticKind::CompareByteSequences
+                | MachineSemanticKind::PackedAddI16x8
+                | MachineSemanticKind::PackedSubI16x8
+                | MachineSemanticKind::PackedAddU8x16
+                | MachineSemanticKind::PackedMinI16x8
+                | MachineSemanticKind::PackedCmpGtI16x8
+                | MachineSemanticKind::PackedBitAndI16x8
+                | MachineSemanticKind::PackedBitAndNotI16x8
+                | MachineSemanticKind::PackedAbsI16x8
+                | MachineSemanticKind::PackedShiftRightArithmeticI16x8
+                | MachineSemanticKind::PackedLoadI16x4ZeroExtend
+                | MachineSemanticKind::PackedWidenU8x8ToI16x8
+                | MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
+                | MachineSemanticKind::PackedWidenU8x4ToI16x8
+                | MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
         ) {
             MachineTrapBehavior::MayArchitecturalFaultV1
         } else {
@@ -399,7 +448,21 @@ fn encoded_effects(
         S::LoadPacked6 => load(6, vec![1, 2]),
         S::LoadPacked7 => load(7, vec![1, 2]),
         S::Load16Indexed | S::Load32Indexed | S::Load64Indexed => {
-            return Err(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch);
+            let element_bytes = match semantic {
+                S::Load16Indexed => 2,
+                S::Load32Indexed => 4,
+                S::Load64Indexed => 8,
+                _ => unreachable!(),
+            };
+            memory(
+                vec![0, 1],
+                vec![2],
+                MachineEncodedMemoryEffect::ReadScaledIndexV1 {
+                    pointer_operand: 0,
+                    index_operand: 1,
+                    element_bytes,
+                },
+            )
         }
         S::Load8Indexed => memory(
             vec![0, 1],
@@ -543,6 +606,89 @@ fn encoded_effects(
         }
         // Foreign/call/trapping forms need context owned by their dedicated declaration.
         // x86-only semantics have no AArch64 realization.
+        S::PackedAddI16x8
+        | S::PackedSubI16x8
+        | S::PackedAddU8x16
+        | S::PackedMinI16x8
+        | S::PackedCmpGtI16x8
+        | S::PackedBitAndI16x8
+        | S::PackedBitAndNotI16x8 => {
+            let mut effects = memory(
+                vec![0, 1, 2],
+                vec![],
+                MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
+                    left_pointer_operand: 0,
+                    right_pointer_operand: 1,
+                    destination_pointer_operand: 2,
+                },
+            );
+            let mut clobbers = units("q0")?;
+            clobbers.extend(units("q1")?);
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
+        S::PackedAbsI16x8 | S::PackedShiftRightArithmeticI16x8 => {
+            let mut effects = memory(
+                vec![0, 1],
+                vec![],
+                MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+            );
+            effects.implicit_unit_clobbers = units("q0")?;
+            effects
+        }
+        S::PackedWidenU8x8ToI16x8 | S::PackedLoadI16x4ZeroExtend => {
+            let mut effects = memory(
+                vec![0, 1],
+                vec![],
+                MachineEncodedMemoryEffect::PackedUnary8To16BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+            );
+            effects.implicit_unit_clobbers = units("q0")?;
+            effects
+        }
+        S::PackedNarrowI16x8ToU8x8Saturating => {
+            let mut effects = memory(
+                vec![0, 1],
+                vec![],
+                MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+            );
+            effects.implicit_unit_clobbers = units("q0")?;
+            effects
+        }
+        S::PackedWidenU8x4ToI16x8 => {
+            let mut effects = memory(
+                vec![0, 1],
+                vec![],
+                MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+            );
+            effects.implicit_unit_clobbers = units("q0")?;
+            effects
+        }
+        S::PackedNarrowI16x8ToU8x4Saturating => {
+            let mut effects = memory(
+                vec![0, 1],
+                vec![],
+                MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+            );
+            effects.implicit_unit_clobbers = units("q0")?;
+            effects
+        }
         S::HostedExitProcessI32
         | S::HostedReadByte
         | S::SaveFloatingControl
@@ -554,22 +700,8 @@ fn encoded_effects(
         | S::CallAggregate
         | S::NormalizedForeignCall
         | S::TrappingInteger(_)
-        | S::PackedAddI16x8
-        | S::PackedSubI16x8
         | S::PackedShuffleI16x8
         | S::PackedShuffleGeneralI16x8
-        | S::PackedShiftRightArithmeticI16x8
-        | S::PackedWidenU8x8ToI16x8
-        | S::PackedNarrowI16x8ToU8x8Saturating
-        | S::PackedLoadI16x4ZeroExtend
-        | S::PackedWidenU8x4ToI16x8
-        | S::PackedNarrowI16x8ToU8x4Saturating
-        | S::PackedAddU8x16
-        | S::PackedMinI16x8
-        | S::PackedCmpGtI16x8
-        | S::PackedBitAndI16x8
-        | S::PackedBitAndNotI16x8
-        | S::PackedAbsI16x8
         | S::PackedLoad128
         | S::PackedStore128
         | S::PackedLoad64ZeroExtend
@@ -634,8 +766,24 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
                 crate::form_effects::MAX_STORE64_BYTES + crate::form_effects::MAX_ADDRESS_BYTES + 8,
             ),
         },
-        MachineSemanticKind::CopyBytes => MachineSizeKnowledge::ExactBytes(28),
-        MachineSemanticKind::ZeroBytes => MachineSizeKnowledge::ExactBytes(24),
+        MachineSemanticKind::CopyBytes => MachineSizeKnowledge::ExactBytes(68),
+        MachineSemanticKind::ZeroBytes => MachineSizeKnowledge::ExactBytes(60),
+        MachineSemanticKind::PackedAddI16x8
+        | MachineSemanticKind::PackedSubI16x8
+        | MachineSemanticKind::PackedAddU8x16
+        | MachineSemanticKind::PackedMinI16x8
+        | MachineSemanticKind::PackedCmpGtI16x8
+        | MachineSemanticKind::PackedBitAndI16x8
+        | MachineSemanticKind::PackedBitAndNotI16x8 => MachineSizeKnowledge::ExactBytes(16),
+        MachineSemanticKind::PackedAbsI16x8
+        | MachineSemanticKind::PackedShiftRightArithmeticI16x8
+        | MachineSemanticKind::PackedWidenU8x8ToI16x8
+        | MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
+        | MachineSemanticKind::PackedWidenU8x4ToI16x8
+        | MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating => {
+            MachineSizeKnowledge::ExactBytes(12)
+        }
+        MachineSemanticKind::PackedLoadI16x4ZeroExtend => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::LoadEncodedScalar | MachineSemanticKind::StoreEncodedScalar => {
             MachineSizeKnowledge::EncoderResolved {
                 minimum_bytes: 16,

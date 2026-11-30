@@ -221,8 +221,32 @@ pub(crate) fn validate_macho_container_mapping(
                     }
                     entry_file_offset = Some(wide(command, 8)?);
                 }
-                if matches!(kind, 0x2 | 0xb) && command[8..].iter().any(|byte| *byte != 0) {
-                    return Err(invalid());
+                if kind == 0x2 {
+                    let symoff = usize::try_from(word(command, 8)?).map_err(|_| invalid())?;
+                    let nsyms = usize::try_from(word(command, 12)?).map_err(|_| invalid())?;
+                    let stroff = usize::try_from(word(command, 16)?).map_err(|_| invalid())?;
+                    let strsize = usize::try_from(word(command, 20)?).map_err(|_| invalid())?;
+                    if nsyms == 0 {
+                        if symoff != 0 || stroff != 0 || strsize != 0 {
+                            return Err(invalid());
+                        }
+                    } else {
+                        let sym_bytes = nsyms.checked_mul(16).ok_or_else(invalid)?;
+                        region(bytes, symoff, sym_bytes)?;
+                        region(bytes, stroff, strsize)?;
+                    }
+                }
+                if kind == 0xb {
+                    let nlocal = word(command, 12)?;
+                    if word(command, 8)? != 0
+                        || word(command, 16)? != nlocal
+                        || word(command, 20)? != 0
+                        || word(command, 24)? != nlocal
+                        || word(command, 28)? != 0
+                        || command[32..].iter().any(|byte| *byte != 0)
+                    {
+                        return Err(invalid());
+                    }
                 }
             }
         }

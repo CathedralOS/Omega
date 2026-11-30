@@ -3577,8 +3577,7 @@ fn validate_encoded_effects(
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if architecture == target::Architecture::X86_64
-            && matches!(element_bytes, 2 | 4 | 8)
+        ) if matches!(element_bytes, 2 | 4 | 8)
             && declaration.semantic.indexed_load_bytes() == Some(element_bytes)
             && declaration.memory == crate::MachineMemoryEffect::ReadPointerV1
             && encoded.external_operand_reads == [0, 1]

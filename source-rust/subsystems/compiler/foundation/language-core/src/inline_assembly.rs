@@ -1398,9 +1398,32 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
     if let Some(primitive) =
         crate::sealed_intrinsics::PackedIntegerPrimitive::from_mnemonic(mnemonic)
     {
+        use crate::sealed_intrinsics::PackedIntegerPrimitive as P;
+        let target = match primitive {
+            P::WrappingAddI16x8
+            | P::WrappingSubI16x8
+            | P::ShiftRightI16x8
+            | P::WidenU8x8ToI16x8
+            | P::NarrowI16x8ToU8x8Saturating
+            | P::WidenU8x4ToI16x8
+            | P::NarrowI16x8ToU8x4Saturating
+            | P::LoadI16x4ZeroExtend
+            | P::WrappingAddU8x16
+            | P::MinI16x8
+            | P::CmpGtI16x8
+            | P::BitAndI16x8
+            | P::BitAndNotI16x8
+            | P::AbsI16x8 => Any,
+            P::UnpackLowWords
+            | P::UnpackHighWords
+            | P::UnpackLowDoublewords
+            | P::UnpackHighDoublewords
+            | P::UnpackLowQuadwords
+            | P::UnpackHighQuadwords => X86_64,
+        };
         return Some(Contract(AsmInstructionContract::without_side_effects(
             AsmInstructionShape::PackedInteger(primitive),
-            X86_64,
+            target,
         )));
     }
 
@@ -2034,7 +2057,16 @@ mod tests {
                 contract.shape,
                 AsmInstructionShape::PackedInteger(primitive)
             );
-            assert_eq!(contract.target, AsmTargetApplicability::X86_64);
+            let expected_target = match primitive {
+                PackedIntegerPrimitive::UnpackLowWords
+                | PackedIntegerPrimitive::UnpackHighWords
+                | PackedIntegerPrimitive::UnpackLowDoublewords
+                | PackedIntegerPrimitive::UnpackHighDoublewords
+                | PackedIntegerPrimitive::UnpackLowQuadwords
+                | PackedIntegerPrimitive::UnpackHighQuadwords => AsmTargetApplicability::X86_64,
+                _ => AsmTargetApplicability::Any,
+            };
+            assert_eq!(contract.target, expected_target);
             assert_eq!(
                 contract.availability,
                 AsmInstructionAvailability::UserChecked
