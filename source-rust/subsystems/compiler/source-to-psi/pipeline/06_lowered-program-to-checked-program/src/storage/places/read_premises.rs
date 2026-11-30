@@ -1,0 +1,860 @@
+use super::*;
+
+impl<'a> Storage<'a> {
+    /// A locally constructed package can retain the original concrete callable
+    /// SSA value. Its checked projection transports that exact initializer into
+    /// the opening. This transport gives the proof solver no scalar equality.
+    pub(in crate::storage::places) fn reads_constructed_package_descriptor(
+        &self,
+        references: &DescriptorAnalysis<'_>,
+        read: &Operation,
+        held: &ScalarTerm,
+    ) -> bool {
+        let ScalarTerm::Value {
+            id,
+            scalar_type: ScalarType::Callable(contract),
+        } = held
+        else {
+            return false;
+        };
+        let Some(sites) = references.checked_package_sites(self.module) else {
+            return false;
+        };
+        let Some(field) = sites.projected_field(self.machine, read.id) else {
+            return false;
+        };
+        sites.admits_descriptor(self.module, self.machine, read.id, *contract)
+            && self.lowered.operations().any(|operation| {
+                let OperationKind::EstablishRecord { fields } = &operation.kind else {
+                    return false;
+                };
+                sites
+                    .field_type(self.machine, operation.id, field)
+                    .and_then(terminal_psi::StructuralFieldType::scalar_type)
+                    == Some(ScalarType::Callable(*contract))
+                    && fields.iter().any(|member| {
+                        member.field == field
+                            && matches!(
+                                member.value,
+                                terminal_psi::RecordFieldValue::Scalar { value, .. } if value == *id
+                            )
+                    })
+            })
+    }
+
+    /// The equation a read establishes on its normal successor:
+    /// `read == v` when `v` is the one value its place holds on every path
+    /// to it, else none.
+    pub(crate) fn read_equation(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        operation: &Operation,
+    ) -> Checked<Option<Proposition>> {
+        if matches!(operation.kind, OperationKind::FixedArrayLength { .. }) {
+            return self
+                .fixed_array_length_equation(tables, operation)
+                .map(Some);
+        }
+        if let OperationKind::StorageAlignment { source } = &operation.kind {
+            let concerns = Construct::Operation(operation.id);
+            let result = operation
+                .result
+                .scalar_ref()
+                .ok_or_else(|| self.foreign(concerns, "storage alignment has no scalar result"))?;
+            let read = if let Some(value) =
+                self.known_alignment_term(source.place, &source.path, result.scalar_type)
+            {
+                Some(value)
+            } else {
+                let place = self.argument(source, concerns)?;
+                self.alignment_term(tables, &place, &[], result.scalar_type)?
+            };
+            return Ok(read.map(|term| {
+                Proposition::Equal(ScalarTerm::value(result.id, result.scalar_type), term)
+            }));
+        }
+        if matches!(operation.kind, OperationKind::ByteSequencePredicate { .. }) {
+            return self.stable_byte_predicate_equation(references, tables, operation);
+        }
+        if let OperationKind::StructuralCaseMembership { source, path, case } = &operation.kind {
+            return self.membership_equation(references, tables, operation, *source, path, *case);
+        }
+        let concerns = Construct::Operation(operation.id);
+        let Some(source) = self.read_source(operation)? else {
+            return Ok(None);
+        };
+        let (block, after) = self
+            .graph
+            .locate(ProgramPoint::AfterOperation(operation.id))?;
+        let before = after
+            .checked_sub(1)
+            .ok_or_else(|| self.foreign(concerns, "a read has no point before it"))?;
+        let result = operation
+            .result
+            .scalar_ref()
+            .ok_or_else(|| self.foreign(concerns, "a read has no scalar result"))?;
+        let leaf = match source {
+            read_observations::ReadSource::Place(leaf) => {
+                if self.interned(tables, &leaf, concerns)?.is_none() {
+                    return Err(self.foreign(
+                        concerns,
+                        "a read names a projection the place table does not hold",
+                    ));
+                }
+                leaf
+            }
+            read_observations::ReadSource::View(access) => {
+                let Some(cell) =
+                    self.captured_access_cell(references, tables, &access, (block, before))?
+                else {
+                    return self.entry_input_read_equation(
+                        references,
+                        tables,
+                        &access.selected,
+                        result.id,
+                        result.scalar_type,
+                        (block, before),
+                        concerns,
+                    );
+                };
+                cell
+            }
+        };
+        let mut budget = self.snapshot_budget();
+        let reached = self.reaching(
+            references,
+            tables,
+            Asked::Contents(&leaf),
+            (block, before),
+            &mut budget,
+            concerns,
+        )?;
+        if let Reached::Extent(producer) = reached {
+            return self.extent_equation(references, tables, operation, producer, &budget);
+        }
+        let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)? else {
+            return self.entry_input_read_equation(
+                references,
+                tables,
+                &leaf,
+                result.id,
+                result.scalar_type,
+                (block, before),
+                concerns,
+            );
+        };
+        if held_type != result.scalar_type {
+            if terminal_semantics::packages::projects_stored_callable(
+                self.module,
+                self.lowered,
+                operation,
+                held_type,
+            ) || self.reads_constructed_package_descriptor(references, operation, &held)
+            {
+                return Ok(None);
+            }
+            return Err(self.unsupported(
+                concerns,
+                "a place holds a value of another type than its read",
+            ));
+        }
+        // Opaque code is transported by the typed storage operation, not
+        // by mathematical equality or a proof address literal.
+        if matches!(held_type, ScalarType::Callable(_)) {
+            return Ok(None);
+        }
+        Ok(Some(Proposition::Equal(
+            ScalarTerm::value(result.id, result.scalar_type),
+            held,
+        )))
+    }
+
+    /// Relate an executed runtime-indexed read of an unchanged input to the
+    /// logical `StructuralRead` observation over that input. This runs after
+    /// the read's own bounds and readable-access obligations, and yields
+    /// `None` once any write can reach a `@mutable` input or behind a
+    /// provider referent.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::storage::places) fn entry_input_read_equation(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        leaf: &Lineage,
+        result_id: ValueId,
+        result_type: ScalarType,
+        point: (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<Option<Proposition>> {
+        if matches!(result_type, ScalarType::Callable(_))
+            || !leaf
+                .segments
+                .iter()
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+        {
+            return Ok(None);
+        }
+        if let Some(at) = self.descriptor_position(point)
+            && self
+                .provider_referent(references, leaf, at, concerns)?
+                .is_some()
+        {
+            return Ok(None);
+        }
+        let whole_root = |root: PlaceId, references: &mut DescriptorAnalysis<'a>| {
+            let mut trace = self.budget();
+            trace.observations = Observations::WholeInput;
+            self.reaching(
+                references,
+                tables,
+                Asked::Contents(&Lineage {
+                    root,
+                    segments: Vec::new(),
+                }),
+                point,
+                &mut trace,
+                concerns,
+            )
+        };
+        let reached = whole_root(leaf.root, references)?;
+        let contents = if reached == Reached::Input(leaf.root) {
+            EntryContents::Unwritten
+        } else {
+            EntryContents::MaybeWritten
+        };
+        if let Some(term) = self.entry_read(tables, leaf, &[], result_type, contents) {
+            return Ok(Some(Proposition::Equal(
+                ScalarTerm::value(result_id, result_type),
+                term,
+            )));
+        }
+        let Reached::Input(source) = reached else {
+            return Ok(None);
+        };
+        if source == leaf.root {
+            return Ok(None);
+        }
+        let source_reached = whole_root(source, references)?;
+        let source_contents = if source_reached == Reached::Input(source) {
+            EntryContents::Unwritten
+        } else {
+            EntryContents::MaybeWritten
+        };
+        let rebased = Lineage {
+            root: source,
+            segments: leaf.segments.clone(),
+        };
+        Ok(self
+            .entry_read(tables, &rebased, &[], result_type, source_contents)
+            .map(|term| Proposition::Equal(ScalarTerm::value(result_id, result_type), term)))
+    }
+
+    /// A sum holds exactly one of its declared cases, so of the names one
+    /// boundary gives the cases of one sum, exactly one is true: one of them
+    /// holds, and each excludes the others. Each premise is available where
+    /// its names are bound: at entry, by the formal's declared type, and on a
+    /// call's normal continuation, by what the call establishes.
+    pub(crate) fn case_name_premises<'s>(
+        &'s self,
+        tables: &MachineTables,
+    ) -> Checked<impl Iterator<Item = (ProgramPoint, Option<OperationId>, Proposition)> + use<'s>>
+    {
+        let mut validated = Vec::new();
+        let boundaries = std::iter::once((None, self.boundaries.entry_cases.as_slice())).chain(
+            self.boundaries
+                .call_cases
+                .iter()
+                .enumerate()
+                .map(|(position, names)| (Some(position), names.as_slice())),
+        );
+        for (call, names) in boundaries.filter(|(_, names)| !names.is_empty()) {
+            let after = call
+                .map(|position| {
+                    u64::try_from(position + 1)
+                        .ok()
+                        .and_then(OperationId::new)
+                        .ok_or_else(|| {
+                            self.foreign(Construct::Machine, "a case name's call has no identity")
+                        })
+                })
+                .transpose()?;
+            let point = match after {
+                None => ProgramPoint::BlockEntry(self.graph.entry()),
+                Some(call) => ProgramPoint::AfterOperation(call),
+            };
+            for sum in names.chunk_by(|left, right| left.place == right.place) {
+                let concerns = Construct::Value(sum[0].value);
+                let place = lineage(self.machine, &tables.places, sum[0].place)?;
+                let Shape::Typed(sum_type) = self.shape(&place, concerns)? else {
+                    return Err(self.foreign(concerns, "a case name of storage that is no sum"));
+                };
+                let StructuralTypeShape::Sum { cases } =
+                    &self.declaration(sum_type, concerns)?.shape
+                else {
+                    return Err(self.foreign(concerns, "a case name of storage that is no sum"));
+                };
+                // Stage 05 names every declared case or none.
+                if cases.len() != sum.len() {
+                    return Err(self.foreign(concerns, "a sum's case names omit a declared case"));
+                }
+            }
+            validated.push((point, after, names));
+        }
+        // Validate all boundaries before publishing knowledge. Borrow their names
+        // so the proposition table can take each tree as soon as it is built.
+        Ok(validated.into_iter().flat_map(|(point, after, names)| {
+            names
+                .chunk_by(|left, right| left.place == right.place)
+                .flat_map(sum_case_premises)
+                .map(move |premise| (point, after, premise))
+        }))
+    }
+
+    /// Relate a membership result to the case held at the point of the
+    /// observation. A known case determines a Boolean even when the caller
+    /// returns the result directly. A boundary name tracks an unknown case.
+    pub(in crate::storage::places) fn membership_equation(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        operation: &Operation,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Checked<Option<Proposition>> {
+        let concerns = Construct::Operation(operation.id);
+        let result = operation
+            .result
+            .scalar_ref()
+            .ok_or_else(|| self.foreign(concerns, "a membership test has no scalar result"))?;
+        let sum = self.stored_at(source, path, concerns)?;
+        if sum
+            .segments
+            .iter()
+            .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+        {
+            return Ok(None);
+        }
+        let (block, after) = self
+            .graph
+            .locate(ProgramPoint::AfterOperation(operation.id))?;
+        let up_to = after
+            .checked_sub(1)
+            .ok_or_else(|| self.foreign(concerns, "a membership test has no point before it"))?;
+        let mut held = Held {
+            point: None,
+            storage: self,
+            references,
+            tables,
+            place: &sum,
+            block,
+            up_to,
+            concerns,
+        };
+        let observed = match held.case_at(&sum, case)? {
+            Some(CaseAnswer::Named(name)) => ScalarTerm::value(name, ScalarType::Boolean),
+            Some(CaseAnswer::Holds(truth)) => ScalarTerm::Boolean(truth),
+            None => return Ok(None),
+        };
+        Ok(Some(Proposition::Equal(
+            ScalarTerm::value(result.id, result.scalar_type),
+            observed,
+        )))
+    }
+
+    /// What a read learns from the type of the storage it reads: each
+    /// `requires` clause of a data type the leaf lies in, stated on the
+    /// read's fresh value (`Storage::premises`).
+    pub(crate) fn read_premises(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        operation: &Operation,
+    ) -> Checked<Vec<Proposition>> {
+        let mut premises = self.byte_read_predicate_premises(references, tables, operation)?;
+        premises.extend(self.scalar_domain_read_premises(operation)?);
+        let Some(leaf) = self.read_leaf(operation)? else {
+            return Ok(premises);
+        };
+        let concerns = Construct::Operation(operation.id);
+        let result = operation
+            .result
+            .scalar_ref()
+            .ok_or_else(|| self.foreign(concerns, "a read has no scalar result"))?;
+        let (block, after) = self
+            .graph
+            .locate(ProgramPoint::AfterOperation(operation.id))?;
+        let before = after
+            .checked_sub(1)
+            .ok_or_else(|| self.foreign(concerns, "a read has no point before it"))?;
+        premises.extend(self.premises(
+            references,
+            tables,
+            &leaf,
+            (result.id, result.scalar_type, None),
+            (block, before),
+            concerns,
+        )?);
+        Ok(premises)
+    }
+
+    /// A read of scalar storage declared in a domain, such as an element of
+    /// `[u8 in Mark; 4]`, yields a member of that domain, so the domain's
+    /// predicate holds of the value read, whichever element a runtime index
+    /// selects. structural_access.md: "A validated field read or
+    /// selected-case payload copy instantiates that invariant on its fresh
+    /// scalar snapshot".
+    ///
+    /// Formation's qualification check (`scalar_qualifications`) has already
+    /// held each of these reads to its storage's declared domains and every
+    /// write of that storage to the same domains, and a value enters a
+    /// predicate domain only where its predicate was proved. A domain
+    /// without a predicate adds nothing.
+    pub(in crate::storage::places) fn scalar_domain_read_premises(
+        &self,
+        operation: &Operation,
+    ) -> Checked<Vec<Proposition>> {
+        use terminal_semantics::scalar_qualifications::{qualification_domains, scalar_domain};
+        if !matches!(
+            operation.kind,
+            OperationKind::PrimitiveScalarRead { .. }
+                | OperationKind::StructuralLeafCopy { .. }
+                | OperationKind::ElementViewRead { .. }
+                | OperationKind::ScalarStructuralField { .. }
+                | OperationKind::BooleanStructuralField { .. }
+        ) {
+            return Ok(Vec::new());
+        }
+        let Some(result) = operation.result.scalar_ref() else {
+            return Ok(Vec::new());
+        };
+        let concerns = Construct::Operation(operation.id);
+        let domains = qualification_domains(self.module, result.qualifications)
+            .ok_or_else(|| self.foreign(concerns, "a read names an absent qualification set"))?;
+        let all = &self.module.types.scalar_qualifications.domains;
+        let mut premises = Vec::new();
+        for id in domains {
+            let closure = scalar_domain(self.module, *id)
+                .and_then(|domain| domain.required_domain_closure(all))
+                .ok_or_else(|| self.foreign(concerns, "a read names an absent domain"))?;
+            for domain in closure {
+                let Some(predicate) = &domain.predicate else {
+                    continue;
+                };
+                let mut proposition = predicate.proposition.clone();
+                proposition.remap_value_ids(|_| result.id);
+                if !premises.contains(&proposition) {
+                    premises.push(proposition);
+                }
+            }
+        }
+        Ok(premises)
+    }
+
+    /// What one scalar observation of `leaf` learns from the types of the
+    /// storage it lies in: each `requires` clause of a data type the leaf
+    /// lies in, stated on the observed value `observed`, with every name of
+    /// the clause read at the point `at` (a block and a position in it, as
+    /// `Graph::locate` orders points). structural_access.md: "A validated
+    /// field read or selected-case payload copy instantiates that invariant
+    /// on its fresh scalar snapshot; other fields and unselected cases
+    /// provide no premise. The snapshot survives later writes".
+    ///
+    /// A clause is stated only when both hold.
+    ///
+    /// - What the leaf holds arrived, on every path, inside a value another
+    ///   machine established: a formal's entry content, however it was
+    ///   copied since, or a leaf of the root a call returned. The clause
+    ///   must belong to a type inside that value, on the path from its
+    ///   root to the leaf. dependent_values.md: "no
+    ///   consumption sees the value outside its required domain", and a
+    ///   call and a return each consume the value they pass. A leaf this
+    ///   machine wrote gets no premise here: its `DataDomain` obligation
+    ///   proved the clause of the written value where it was written, and
+    ///   the read equation names that value, so a store that broke the
+    ///   clause can never lend it to a later read.
+    /// - The clause names that one leaf and no other. A clause that relates
+    ///   it to a sibling cannot be stated on one read's value; it is known
+    ///   instead of the values the record arrived with
+    ///   (`Storage::entry_type_premises`), which the read equation reaches
+    ///   while no store intervenes. A case
+    ///   the clause tests must be established at `at` by structure, on the
+    ///   place the observation goes through (a copy of what arrived, or
+    ///   the place it arrived in): by a construction, a dominating true
+    ///   edge of a membership test, or the dispatch edge that entered the
+    ///   block.
+    ///
+    /// A clause that cannot be stated is no premise; nothing is assumed in
+    /// its place. A clause that structure alone decides adds nothing and is
+    /// left out.
+    pub(in crate::storage::places) fn premises(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        leaf: &Lineage,
+        observed: (ValueId, ScalarType, Option<StructuralCaseId>),
+        at: (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<Vec<Proposition>> {
+        let (block, before) = at;
+        let (observed, scalar_type, selected_case) = observed;
+        // Follow the storage to the value that was established. Named
+        // contents retain their original path. With no single name, the
+        // trace retains only the part of the current path established on
+        // every arrival, inside the value supplied by another machine.
+        let mut budget = self.provenance_budget();
+        budget.selected_payload_case = selected_case;
+        let reached = self.reaching(
+            references,
+            tables,
+            Asked::Contents(leaf),
+            (block, before),
+            &mut budget,
+            concerns,
+        )?;
+        let shared = match budget.boundary {
+            BoundaryDepth::Established(depth) => Some(depth),
+            BoundaryDepth::Cycle | BoundaryDepth::Local => None,
+        };
+        let arrived = match reached {
+            Reached::Established(depth) => leaf
+                .segments
+                .len()
+                .checked_sub(depth)
+                .map(|start| (leaf.clone(), start, depth)),
+            Reached::Unknown => shared.and_then(|depth| {
+                leaf.segments
+                    .len()
+                    .checked_sub(depth)
+                    .map(|start| (leaf.clone(), start, depth))
+            }),
+            Reached::Value(held) => {
+                match tables.values.checked(held, self.machine, concerns)?.origin {
+                    ValueOrigin::StorageContent { place, after } => {
+                        let arrived = lineage(self.machine, &tables.places, place)?;
+                        let start = match after {
+                            None if matches!(
+                                self.root_kind(arrived.root, concerns)?,
+                                StructuralPlaceKind::Parameter { .. }
+                            ) =>
+                            {
+                                Some(0)
+                            }
+                            None => None,
+                            Some(call) => Some(
+                                self.call_content_boundary(tables, call, &arrived, concerns)?
+                                    .segments
+                                    .len(),
+                            ),
+                        };
+                        start
+                            .zip(shared)
+                            .map(|(start, shared)| (arrived, start, shared))
+                    }
+                    ValueOrigin::MachineParameter { .. }
+                    | ValueOrigin::MachineResult
+                    | ValueOrigin::BlockParameter { .. }
+                    | ValueOrigin::Operation(_)
+                    | ValueOrigin::StorageCase { .. } => None,
+                }
+            }
+            Reached::Case(_)
+            | Reached::NamedCase { .. }
+            | Reached::Input(_)
+            | Reached::InputProjection(_)
+            | Reached::ExcludedCase
+            | Reached::Zero(_)
+            | Reached::ErasedTerm(_)
+            | Reached::Extent(_)
+            | Reached::BytePredicate(_)
+            | Reached::Unestablished
+            | Reached::Cycle
+            | Reached::Open
+            | Reached::Closed => None,
+        };
+        let Some((arrived, start, shared)) = arrived else {
+            return Ok(Vec::new());
+        };
+        let mut premises = Vec::new();
+        for length in (start..arrived.segments.len()).rev() {
+            let owner = Lineage {
+                root: arrived.root,
+                segments: arrived.segments[..length].to_vec(),
+            };
+            let Shape::Typed(structural_type) = self.shape(&owner, concerns)? else {
+                continue;
+            };
+            // The same value of that type as the observation reaches it: the
+            // prefix of `leaf` as far above it as `owner` is above `arrived`
+            // (a copy keeps the path beneath the place it copies). Which
+            // case it holds is asked of this place, because a dispatch or a
+            // test on the copy establishes it there, and the root the value
+            // arrived in may have been written since. A type above the
+            // observed storage has no such place.
+            let beneath = arrived.segments.len() - length;
+            let selected = (beneath <= shared)
+                .then(|| leaf.segments.len().checked_sub(beneath))
+                .flatten()
+                .map(|kept| Lineage {
+                    root: leaf.root,
+                    segments: leaf.segments[..kept].to_vec(),
+                });
+            for clause in self.clauses_of(structural_type, concerns)? {
+                let mut bindings = Observed {
+                    held: Held {
+                        point: None,
+                        storage: self,
+                        references,
+                        tables,
+                        place: &owner,
+                        block,
+                        up_to: before,
+                        concerns,
+                    },
+                    selected: selected.as_ref(),
+                    leaf: &arrived,
+                    result: ScalarTerm::value(observed, scalar_type),
+                    scalar_type,
+                };
+                match crate::substitute_observed_premise(clause, &mut bindings) {
+                    Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                    Ok(premise) => premises.push(premise),
+                    Err(crate::Unbound::Unproved(_)) => {}
+                    Err(unbound) => return Err(unbound.refusal(self.machine, concerns)),
+                }
+            }
+        }
+        Ok(premises)
+    }
+
+    /// The payload parameters a dispatch binds, one per payload field of
+    /// each edge: the edge, the parameter of its arm's block and the
+    /// payload leaf it is bound from. Empty for any other terminator.
+    pub(in crate::storage::places) fn bound_payloads(
+        &self,
+        block: &Block,
+    ) -> Checked<Vec<BoundPayload<'a>>> {
+        let Terminator::StructuralCase {
+            source,
+            path,
+            cases,
+        } = &block.terminator
+        else {
+            return Ok(Vec::new());
+        };
+        let concerns = Construct::Block(block.id);
+        let subject = self.stored_at(*source, path, concerns)?;
+        let mut bound = Vec::new();
+        for edge in cases {
+            let target = self.block(edge.target)?;
+            for (position, field) in edge.payload_fields.iter().enumerate() {
+                let parameter = target.parameters.get(position).ok_or_else(|| {
+                    self.foreign(
+                        concerns,
+                        "a payload field has no parameter in its arm's block",
+                    )
+                })?;
+                let mut leaf = subject.clone();
+                leaf.segments.push(Segment::Case(edge.case));
+                leaf.segments.push(Segment::Field(*field));
+                bound.push(BoundPayload {
+                    edge: edge.edge,
+                    case: edge.case,
+                    target: edge.target,
+                    leaf,
+                    parameter,
+                });
+            }
+        }
+        Ok(bound)
+    }
+
+    /// An edge for a different tag cannot run when the same storage holds
+    /// one known case on every arrival at the dispatch.
+    pub(crate) fn excluded_dispatch_cases(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        block: &Block,
+    ) -> Checked<Vec<(EdgeId, StructuralCaseId)>> {
+        let Terminator::StructuralCase {
+            source,
+            path,
+            cases,
+        } = &block.terminator
+        else {
+            return Ok(Vec::new());
+        };
+        let concerns = Construct::Block(block.id);
+        let subject = self.stored_at(*source, path, concerns)?;
+        if subject
+            .segments
+            .iter()
+            .any(|part| matches!(part, Segment::RuntimeIndex { .. }))
+        {
+            return Ok(Vec::new());
+        }
+        let Reached::Case(selected) = self.reaching(
+            references,
+            tables,
+            Asked::Case(&subject, None),
+            (block.id, usize::MAX),
+            &mut self.budget(),
+            concerns,
+        )?
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(cases
+            .iter()
+            .filter(|edge| edge.case != selected)
+            .map(|edge| (edge.edge, selected))
+            .collect())
+    }
+
+    /// What a dispatch binds on one of its edges: each payload parameter of
+    /// the target block equal to the one value its payload leaf holds on
+    /// every path to the dispatch, when there is one. The same answer a
+    /// payload read would get, for the form in which a dispatch delivers a
+    /// payload (control_flow.md: "Selected payload fields become scalar
+    /// parameters on that case's edge before cleanup.").
+    /// A dispatch on a sum that still holds the case it held at a storage
+    /// boundary selects, on each edge, the case that boundary's name of the
+    /// edge's case says it holds, so what a clause states over the names is
+    /// known in each arm: `(result in Result::Err) || P(result.value)` leaves
+    /// `P` in the `Ok` arm.
+    pub(crate) fn dispatch_case_names(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        block: &Block,
+    ) -> Checked<Vec<(EdgeId, Proposition)>> {
+        let Terminator::StructuralCase {
+            source,
+            path,
+            cases,
+        } = &block.terminator
+        else {
+            return Ok(Vec::new());
+        };
+        let concerns = Construct::Block(block.id);
+        let subject = self.stored_at(*source, path, concerns)?;
+        if subject
+            .segments
+            .iter()
+            .any(|part| matches!(part, Segment::RuntimeIndex { .. }))
+        {
+            return Ok(Vec::new());
+        }
+        let Reached::NamedCase { place, after } = self.reaching(
+            references,
+            tables,
+            Asked::Case(&subject, None),
+            (block.id, usize::MAX),
+            &mut self.budget(),
+            concerns,
+        )?
+        else {
+            return Ok(Vec::new());
+        };
+        let names = match after {
+            None => Some(self.boundaries.entry_cases.as_slice()),
+            Some(call) => self
+                .boundaries
+                .call_cases
+                .get(index(call.get()))
+                .map(Vec::as_slice),
+        }
+        .unwrap_or_default();
+        Ok(cases
+            .iter()
+            .filter_map(|edge| {
+                case_name(names, place, edge.case).map(|name| {
+                    (
+                        edge.edge,
+                        Proposition::Equal(
+                            ScalarTerm::value(name, ScalarType::Boolean),
+                            ScalarTerm::Boolean(true),
+                        ),
+                    )
+                })
+            })
+            .collect())
+    }
+
+    pub(crate) fn payload_equations(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        block: &Block,
+    ) -> Checked<Vec<(EdgeId, Proposition)>> {
+        let concerns = Construct::Block(block.id);
+        let mut equations = Vec::new();
+        for bound in self.bound_payloads(block)? {
+            let mut budget = self.snapshot_budget();
+            let reached = self.reaching(
+                references,
+                tables,
+                Asked::Contents(&bound.leaf),
+                (block.id, usize::MAX),
+                &mut budget,
+                concerns,
+            )?;
+            let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)?
+            else {
+                continue;
+            };
+            if held_type != bound.parameter.scalar_type {
+                return Err(self.unsupported(
+                    concerns,
+                    "a payload holds a value of another type than its parameter",
+                ));
+            }
+            if matches!(held_type, ScalarType::Callable(_)) {
+                continue;
+            }
+            equations.push((
+                bound.edge,
+                Proposition::Equal(
+                    ScalarTerm::value(bound.parameter.id, bound.parameter.scalar_type),
+                    held,
+                ),
+            ));
+        }
+        Ok(equations)
+    }
+
+    /// What a dispatch's payload parameters learn from the types of the
+    /// storage they are bound from: the clauses a payload read at the head
+    /// of the arm's block would take (`Storage::premises`), stated on the
+    /// parameter. structural_access.md: "A validated field read or
+    /// selected-case payload copy instantiates that invariant on its fresh
+    /// scalar snapshot". Asked at the head of the arm, a case the clause
+    /// tests is the one the edge that entered it selected, and no case when
+    /// several edges enter it.
+    pub(crate) fn payload_premises(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        block: &Block,
+    ) -> Checked<Vec<(EdgeId, Lineage, Proposition)>> {
+        let mut premises = Vec::new();
+        for bound in self.bound_payloads(block)? {
+            for premise in self.premises(
+                references,
+                tables,
+                &bound.leaf,
+                (
+                    bound.parameter.id,
+                    bound.parameter.scalar_type,
+                    Some(bound.case),
+                ),
+                (bound.target, 0),
+                Construct::Edge(bound.edge),
+            )? {
+                premises.push((bound.edge, bound.leaf.clone(), premise));
+            }
+        }
+        Ok(premises)
+    }
+}

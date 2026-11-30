@@ -1,0 +1,1037 @@
+use super::site_effects::*;
+use super::*;
+use semantic_vocabulary::InvocationSite;
+
+impl<'a> super::super::Storage<'a> {
+    pub(super) fn parents(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        module: &terminal_psi::TerminalModule,
+        formed: &mut [Formed],
+        active_loans: &ActiveLoanIndex,
+    ) -> Checked<()> {
+        use terminal_semantics::BorrowedLoanSources;
+        let mut selections = Vec::new();
+        for (position, loan) in formed.iter().enumerate() {
+            let Some(descriptor) = &loan.from else {
+                if loan.lender == Lender::Selected {
+                    return Err(self.foreign(
+                        Construct::Obligation(loan.obligation),
+                        "selected loan has no reference descriptor",
+                    ));
+                }
+                continue;
+            };
+            let concerns = Construct::Obligation(loan.obligation);
+            let sources = terminal_semantics::borrowed_loan_sources(
+                module,
+                self.lowered,
+                references,
+                loan.at,
+                descriptor,
+                active_loans
+                    .at(loan.at)
+                    .filter(|&idx| formed[idx].obligation != loan.obligation)
+                    .filter_map(|idx| {
+                        let other = &formed[idx];
+                        other.lifetime.as_ref().map(|life| (other.obligation, life))
+                    }),
+            )
+            .map_err(|reason| self.unsupported(concerns, reason))?;
+            let claimed = match sources {
+                BorrowedLoanSources::Selected(choice) => {
+                    let mut parents = choice.loans().collect::<Vec<_>>();
+                    parents.sort_unstable();
+                    parents.dedup();
+                    self.check_selected_parents(
+                        loan,
+                        &parents,
+                        choice.includes_incoming(),
+                        formed,
+                        active_loans.by_obligation(),
+                    )?;
+                    selections.push((position, parents));
+                    Lender::Selected
+                }
+                other => loan_lender(
+                    other
+                        .single()
+                        .map_err(|reason| self.unsupported(concerns, reason))?,
+                ),
+            };
+            if loan.lender != claimed {
+                return Err(self.foreign(
+                    concerns,
+                    &format!(
+                        "reborrow names a different immediate parent occurrence: claimed {:?}, actual {:?}, descriptor {:?}, formed {:?}",
+                        loan.lender, claimed, descriptor, loan.at,
+                    ),
+                ));
+            }
+            if let Lender::Loan(parent) = claimed {
+                let owner =
+                    self.loan_parent(parent, formed, active_loans.by_obligation(), concerns)?;
+                let preserves_backing = match (&loan.lineage, &owner.lineage) {
+                    (LoanRegion::Storage(child), LoanRegion::Storage(parent))
+                        if owner.lender == Lender::Selected =>
+                    {
+                        child.projections_from(std::iter::once(parent))
+                    }
+                    _ => loan.lineage.respects_parent(&owner.lineage),
+                };
+                if !preserves_backing {
+                    return Err(self.foreign(
+                        concerns,
+                        &format!(
+                            "reborrow changes its parent's original captured referent: parent {:?}, child {:?} at {:?}, descriptor {:?}",
+                            owner.lineage, loan.lineage, loan.at, loan.from,
+                        ),
+                    ));
+                }
+            }
+        }
+        for (position, parents) in selections {
+            formed[position].selected_parents = parents.into_boxed_slice();
+        }
+        Ok(())
+    }
+
+    pub(super) fn loan_parent<'loans>(
+        &self,
+        identity: ObligationId,
+        formed: &'loans [Formed],
+        by_obligation: &[Option<usize>],
+        concerns: Construct,
+    ) -> Checked<&'loans Formed> {
+        by_obligation
+            .get(index(identity.get()))
+            .copied()
+            .flatten()
+            .and_then(|slot| formed.get(slot))
+            .ok_or_else(|| {
+                self.foreign(concerns, "loan ancestry names no actual parent occurrence")
+            })
+    }
+
+    pub(super) fn check_selected_parents(
+        &self,
+        child: &Formed,
+        parents: &[ObligationId],
+        includes_incoming: bool,
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+    ) -> Checked<()> {
+        let concerns = Construct::Obligation(child.obligation);
+        let mut owners = Vec::with_capacity(parents.len());
+        for &identity in parents {
+            let parent = self.loan_parent(identity, formed, by_obligation, concerns)?;
+            // A caller/local join is proved for the one recurring view whose
+            // initial lender is this input. Its descendants can only assume a
+            // relationship to that local parent while the occurrence exists.
+            if includes_incoming && parent.lender != Lender::Incoming {
+                return Err(
+                    self.unsupported(concerns, "a returning view has a distinct initial lender")
+                );
+            }
+            let compatible = match parent.access {
+                ReferenceAccess::Shared => {
+                    child.access == ReferenceAccess::Shared || child.upgrades_shared
+                }
+                ReferenceAccess::Mutable => true,
+                ReferenceAccess::WriteOnly => child.access == ReferenceAccess::WriteOnly,
+            };
+            if !compatible {
+                return Err(crate::refusal(
+                    RefusalReason::Conflict,
+                    self.machine,
+                    concerns,
+                    "reborrow exceeds the access of an incoming loan",
+                ));
+            }
+            let LoanRegion::Storage(owner) = &parent.lineage else {
+                return Err(self.unsupported(concerns, "selected loan has no captured storage"));
+            };
+            owners.push(owner);
+        }
+        if let LoanRegion::Storage(child) = &child.lineage
+            && !owners.is_empty()
+            && child.projections_from(owners.iter().copied())
+        {
+            return Ok(());
+        }
+        Err(self.foreign(
+            concerns,
+            "a reborrow does not preserve the storage of each incoming loan",
+        ))
+    }
+
+    /// Every possible parent that overlaps the competing loan must descend
+    /// from it. A parent of another possible address grants no permission.
+    pub(super) fn descends(
+        &self,
+        child: &Formed,
+        parent: &Formed,
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+    ) -> Checked<bool> {
+        self.ancestry(
+            child,
+            parent,
+            formed,
+            by_obligation,
+            formed.len(),
+            false,
+            &mut Vec::new(),
+        )
+    }
+
+    pub(super) fn may_descend(
+        &self,
+        child: &Formed,
+        parent: &Formed,
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+    ) -> Checked<bool> {
+        self.ancestry(
+            child,
+            parent,
+            formed,
+            by_obligation,
+            formed.len(),
+            true,
+            &mut Vec::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ancestry<'loans>(
+        &self,
+        mut child: &'loans Formed,
+        target: &Formed,
+        formed: &'loans [Formed],
+        by_obligation: &[Option<usize>],
+        mut remaining: usize,
+        any: bool,
+        visited: &mut Vec<Option<Ancestry>>,
+    ) -> Checked<bool> {
+        let concerns = Construct::Obligation(child.obligation);
+        while remaining > 0 {
+            remaining -= 1;
+            if let Lender::Loan(identity) = child.lender {
+                if identity == target.obligation {
+                    return Ok(true);
+                }
+                child = self.loan_parent(identity, formed, by_obligation, concerns)?;
+                continue;
+            }
+            if child.selected_parents.is_empty() {
+                return Ok(false);
+            }
+            let position = index(child.obligation.get());
+            match visited.get(position).copied().flatten() {
+                Some(Ancestry::Checked(verdict)) => return Ok(verdict),
+                Some(Ancestry::Visiting) => {
+                    return Err(
+                        self.foreign(concerns, "loan ancestry does not reach an original lender")
+                    );
+                }
+                None => {}
+            }
+            if position >= visited.len() {
+                visited.resize(position + 1, None);
+            }
+            visited[position] = Some(Ancestry::Visiting);
+            let mut decisive = None;
+            let mut relevant = false;
+            for &identity in child.immediate_parents() {
+                let choice = self.loan_parent(identity, formed, by_obligation, concerns)?;
+                if !any && !choice.can_govern_same_use(target) {
+                    continue;
+                }
+                relevant = true;
+                let related = identity == target.obligation
+                    || self.ancestry(
+                        choice,
+                        target,
+                        formed,
+                        by_obligation,
+                        remaining,
+                        any,
+                        visited,
+                    )?;
+                if related == any {
+                    decisive = Some(any);
+                    break;
+                }
+            }
+            let verdict = decisive.unwrap_or(relevant && !any);
+            visited[position] = Some(Ancestry::Checked(verdict));
+            return Ok(verdict);
+        }
+        Err(self.foreign(concerns, "loan ancestry does not reach an original lender"))
+    }
+
+    /// Keep every possible parent alive until the selected child ends.
+    /// Retaining a parent never gives its authority to another descriptor.
+    pub(super) fn retain_ancestors(&self, formed: &mut [Formed]) -> Checked<()> {
+        let mut positions = formed
+            .iter()
+            .enumerate()
+            .map(|(position, loan)| (loan.obligation, position))
+            .collect::<Vec<_>>();
+        positions.sort_unstable_by_key(|(identity, _)| *identity);
+        let mut parent_indices = Vec::new();
+        let mut parents = Vec::with_capacity(formed.len());
+        let mut children = vec![0usize; formed.len()];
+        for loan in formed.iter() {
+            let start = parent_indices.len();
+            for &identity in loan.immediate_parents() {
+                let position = positions
+                    .binary_search_by_key(&identity, |(identity, _)| *identity)
+                    .map_err(|_| {
+                        self.foreign(
+                            Construct::Obligation(loan.obligation),
+                            "loan ancestry names no actual parent occurrence",
+                        )
+                    })?;
+                let parent = positions[position].1;
+                children[parent] += 1;
+                parent_indices.push(parent);
+            }
+            parents.push(start..parent_indices.len());
+        }
+        let mut pending = children
+            .iter()
+            .enumerate()
+            .filter_map(|(position, count)| (*count == 0).then_some(position))
+            .collect::<Vec<_>>();
+        let mut closed = 0;
+        while let Some(child) = pending.pop() {
+            closed += 1;
+            for &parent in &parent_indices[parents[child].clone()] {
+                let (owner, descendant) = if parent < child {
+                    let (before, after) = formed.split_at_mut(child);
+                    (&mut before[parent], &after[0])
+                } else {
+                    let (before, after) = formed.split_at_mut(parent);
+                    (&mut after[0], &before[child])
+                };
+                if let Some(lifetime) = &descendant.lifetime {
+                    let retained = owner.lifetime.as_mut().ok_or_else(|| {
+                        self.foreign(
+                            Construct::Obligation(owner.obligation),
+                            "a retained child has no retained parent occurrence",
+                        )
+                    })?;
+                    retained.live.extend(lifetime.live.iter().copied());
+                    retained.live.extend(
+                        lifetime
+                            .surviving
+                            .iter()
+                            .filter_map(|(at, names)| (!names.is_empty()).then_some(*at)),
+                    );
+                }
+                children[parent] -= 1;
+                if children[parent] == 0 {
+                    pending.push(parent);
+                }
+            }
+        }
+        if closed != formed.len() {
+            return Err(self.foreign(
+                Construct::Machine,
+                "loan ancestry does not reach an original lender",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The loans a call with no normal return carries into its transfer are
+    /// exactly the obligations its edge consumes, each once, and the edge
+    /// disposes of nothing else. ownership.md: "every incoming owned
+    /// obligation occurs exactly once in the edge's transfer map, explicit
+    /// terminal consumption, eligible automatic cleanup, or validated
+    /// no-code affine discard."
+    pub(super) fn carried(
+        &self,
+        tables: &MachineTables,
+        edge: semantic_vocabulary::EdgeId,
+        loans: &[Formed],
+    ) -> Checked<()> {
+        let concerns = Construct::Edge(edge);
+        let row = terminal_check_tables::row(&tables.edges, edge, self.machine, concerns)?;
+        let consumed = |loan: &Formed| {
+            row.dispositions.iter().any(|disposition| {
+                disposition.obligation == loan.obligation && disposition.fate == Fate::Consumed
+            })
+        };
+        if row.dispositions.len() != loans.len() || !loans.iter().all(consumed) {
+            return Err(self.foreign(
+                concerns,
+                "a no-normal call's edge does not consume exactly the loans it carries",
+            ));
+        }
+        Ok(())
+    }
+
+    /// An affine edge certifies final use and restoration of a borrowed block
+    /// header. Retire only its local address. Owned field descriptors, copies
+    /// and successor arguments continue through their own coordinates.
+    pub(super) fn borrow_header_ends(
+        &self,
+        flow: &mut BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
+        verified: Option<&[(EdgeId, PlaceId)]>,
+    ) -> Vec<BorrowedHeaderEnd> {
+        let mut selected = Vec::new();
+        if verified.is_some_and(|ends| ends.is_empty()) {
+            return selected;
+        }
+        let mut address_headers: Vec<_> = self
+            .lowered
+            .block_structural_parameters()
+            .filter(|parameter| parameter.access != StructuralAccess::Owned)
+            .filter(|parameter| {
+                terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage
+                    .borrows_inline_storage(self.types, parameter.place, parameter.structural_type)
+            })
+            .map(|parameter| parameter.place)
+            .collect();
+        if address_headers.is_empty() {
+            return selected;
+        }
+        address_headers.sort_unstable();
+        let independently_verified;
+        let verified = match verified {
+            Some(ends) => ends,
+            None => {
+                // Direct discharge callers have no examined closure yet.
+                // A missing schedule can confer no implicit retirement.
+                let Ok(plan) = analyses
+                    .affine(self.machine)
+                    .and_then(|walks| walks.verify())
+                else {
+                    return selected;
+                };
+                if !plan.unavailable.is_empty() {
+                    return selected;
+                }
+                independently_verified = plan.borrowed_header_ends;
+                &independently_verified
+            }
+        };
+        for step in flow.values_mut() {
+            if step.may_escape {
+                continue;
+            }
+            for edge in &mut step.successors {
+                let Some(identity) = edge.edge else { continue };
+                if !edge.effects.is_empty() {
+                    continue;
+                }
+                let start = verified.partition_point(|(at, _)| *at < identity);
+                let mut places = Vec::new();
+                for (_, place) in verified[start..]
+                    .iter()
+                    .take_while(|(at, _)| *at == identity)
+                    .filter(|(_, place)| address_headers.binary_search(place).is_ok())
+                {
+                    places.push(*place);
+                }
+                if !places.is_empty() {
+                    edge.borrowed_header_ends = places.clone().into_boxed_slice();
+                    selected.push(BorrowedHeaderEnd {
+                        edge: identity,
+                        target: edge.target,
+                        places,
+                    });
+                }
+            }
+        }
+        selected.sort_unstable_by_key(|end| end.edge);
+        selected
+    }
+
+    /// Recomputes every loan from the lowered form and refuses `tables`
+    /// unless its `Loan` rows are exactly those, each once. Returns them in
+    /// block and operation order, each call's loans in argument order.
+    pub(super) fn formed(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
+        tables: &MachineTables,
+        borrow_ends: Option<&[(EdgeId, PlaceId)]>,
+    ) -> Checked<FormedLoans> {
+        let module = analyses.module();
+        let sites = crate::call_contracts::MachineCalls::new(self.lowered, tables)?;
+        let mut claimed = LoanOccurrences::new(tables);
+        let mut formed = Vec::new();
+        let returns_reference = self.lowered.result.structural().is_some_and(|result| {
+            terminal_psi::structural_type_contains_reference_by(
+                |id| module.structural_type(id),
+                result.structural_type,
+            )
+        });
+        let mut flow = if returns_reference
+            || self.lowered.blocks.iter().any(|block| {
+                block
+                    .structural_parameters
+                    .iter()
+                    .any(|parameter| parameter.access != StructuralAccess::Owned)
+            })
+            || self
+                .lowered
+                .blocks
+                .iter()
+                .flat_map(|block| &block.operations)
+                .any(|operation| {
+                    matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::EstablishReference { .. }
+                            | terminal_psi::OperationKind::BorrowAt { .. }
+                            | terminal_psi::OperationKind::UpgradeMutability { .. }
+                            | terminal_psi::OperationKind::EstablishElementView { .. }
+                            | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                    )
+                }) {
+            Some(references.flow(self.machine).map_err(|error| {
+                self.unsupported(
+                    error
+                        .operation(module)
+                        .map(Construct::Operation)
+                        .unwrap_or(Construct::Machine),
+                    error
+                        .detail()
+                        .unwrap_or("persistent loans have no complete descriptor flow"),
+                )
+            })?)
+        } else {
+            None
+        };
+        let header_ends = flow
+            .as_mut()
+            .map(|flow| self.borrow_header_ends(flow, analyses, borrow_ends))
+            .unwrap_or_default();
+        let flow_predecessors = flow
+            .as_ref()
+            .map(terminal_semantics::descriptor_lifetimes::FlowPredecessors::new);
+        let tail_cutoff =
+            flow.as_ref()
+                .zip(flow_predecessors.as_ref())
+                .map(|(flow, predecessors)| {
+                    terminal_semantics::reference_ends::dead_tail_cutoff(
+                        module,
+                        self.lowered,
+                        flow,
+                        predecessors,
+                    )
+                });
+        for block in &self.lowered.blocks {
+            let mut before = ProgramPoint::BlockEntry(block.id);
+            for (position, operation) in block.operations.iter().enumerate() {
+                let concerns = Construct::Operation(operation.id);
+                let pos_u32 = crate::position(position, self.machine)?;
+                self.reference_loan(
+                    references,
+                    tables,
+                    operation,
+                    before,
+                    flow.as_ref(),
+                    flow_predecessors.as_ref(),
+                    tail_cutoff.as_ref(),
+                    &mut claimed,
+                    &mut formed,
+                )?;
+                let arguments = operation.kind.structural_arguments();
+                let site = InvocationSite::Operation(operation.id);
+                let call = sites.get(site);
+                let retained = if let Some(predecessors) = flow_predecessors.as_ref() {
+                    terminal_semantics::reference_call_lifetimes_indexed(
+                        module,
+                        self.lowered,
+                        operation,
+                        references,
+                        terminal_semantics::CallLifetimeIndex {
+                            predecessors,
+                            cutoff: tail_cutoff.as_ref(),
+                            at: (block.id, pos_u32),
+                            include_surviving: true,
+                        },
+                    )
+                } else {
+                    terminal_semantics::reference_call_lifetimes(
+                        module,
+                        self.lowered,
+                        operation,
+                        references,
+                    )
+                }
+                .map_err(|error| graph_refusal(module, error))?;
+                self.lent(
+                    references,
+                    module,
+                    tables,
+                    (concerns, before),
+                    arguments,
+                    call,
+                    retained,
+                    &mut claimed,
+                    &mut formed,
+                )?;
+                before = ProgramPoint::AfterOperation(operation.id);
+            }
+            // A terminator that is a call lends as an operation does; the
+            // loans of one that never returns are disposed of on its edge.
+            if let Some(site) = crate::call_contracts::terminator_site(&block.terminator) {
+                let (id, inputs) = sites.get(site).ok_or_else(|| {
+                    self.foreign(
+                        Construct::Block(block.id),
+                        "terminal call lost its canonical inputs",
+                    )
+                })?;
+                let first = formed.len();
+                self.lent(
+                    references,
+                    module,
+                    tables,
+                    (Construct::Block(block.id), before),
+                    inputs.structural_arguments,
+                    Some((id, inputs)),
+                    Vec::new(),
+                    &mut claimed,
+                    &mut formed,
+                )?;
+                self.carried(tables, block.terminator.edge(), &formed[first..])?;
+            }
+            let successors = block.terminator.successor_edges();
+            for ((edge, target), arguments) in successors
+                .into_iter()
+                .zip(block.terminator.successor_block_arguments())
+            {
+                let concerns = Construct::Edge(edge);
+                let before = ProgramPoint::Edge(edge);
+                let at = self.loan_position(before, concerns)?;
+                for (position, (argument, parameter)) in arguments
+                    .iter()
+                    .zip(&self.block(target)?.structural_parameters)
+                    .enumerate()
+                {
+                    let Some(access) = reference_access(parameter.access) else {
+                        continue;
+                    };
+                    let authority = terminal_semantics::structural_projection_authority(
+                        self.lowered,
+                        self.types,
+                        argument,
+                    )
+                    .ok_or_else(|| {
+                        self.foreign(concerns, "successor borrow has no actual parent permission")
+                    })?;
+                    let root = self
+                        .lowered
+                        .structural_place_type(argument.place)
+                        .ok_or_else(|| {
+                            self.foreign(
+                                concerns,
+                                "successor borrow has no original storage declaration",
+                            )
+                        })?;
+                    if authority == parameter.access
+                        && terminal_semantics::projection_stays_in_inline_storage(
+                            self.types.iter(),
+                            root,
+                            &argument.path,
+                        )
+                    {
+                        continue;
+                    }
+                    let raw = self.argument(argument, concerns)?;
+                    let captured = self.interned(tables, &raw, concerns)?.ok_or_else(|| {
+                        self.foreign(concerns, "successor borrow has no captured place row")
+                    })?;
+                    let resource = self.borrowed_resource(parameter);
+                    let (expected_lender, parent, from, permitted) =
+                        self.source_lender(&raw, &argument.path, access, resource, concerns)?;
+                    let (obligation, lender) =
+                        claimed.take(before, captured, access).ok_or_else(|| {
+                            self.foreign(
+                                concerns,
+                                "new successor borrow has no exact Loan occurrence row",
+                            )
+                        })?;
+                    if expected_lender.is_some_and(|expected| expected != lender) {
+                        return Err(self.foreign(
+                            concerns,
+                            "successor lender differs from its original resource",
+                        ));
+                    }
+                    let (flow_steps, predecessors) = flow
+                        .as_ref()
+                        .zip(flow_predecessors.as_ref())
+                        .ok_or_else(|| {
+                            self.unsupported(
+                                concerns,
+                                "successor loan has no complete descriptor flow",
+                            )
+                        })?;
+                    let lifetime =
+                        terminal_semantics::descriptor_lifetimes::descriptor_successor_lifetime_indexed(
+                            flow_steps,
+                            predecessors,
+                            tail_cutoff.as_ref(),
+                            at,
+                            (target, 0),
+                            &terminal_semantics::descriptor_lifetimes::DescriptorLocation::whole(
+                                parameter.place,
+                            ),
+                        )
+                        .ok_or_else(|| {
+                            self.foreign(concerns, "successor loan has no exact selected arrival")
+                        })?;
+                    if lifetime.live.contains(&at) {
+                        return Err(self.unsupported(
+                            concerns,
+                            "successor loan crosses its own formation without a fresh occurrence",
+                        ));
+                    }
+
+                    formed.push(Formed {
+                        upgrades_shared: false,
+                        obligation,
+                        invocation: None,
+                        position,
+                        access,
+                        lineage: self.borrow_backing(
+                            references,
+                            &raw,
+                            &argument.path,
+                            resource,
+                            at,
+                            concerns,
+                        )?,
+                        parent,
+                        lender,
+                        selected_parents: Box::default(),
+                        from,
+                        permitted,
+                        at,
+                        formed_in: target,
+                        lifetime: Some(lifetime),
+                        returned_by: None,
+                    });
+                }
+            }
+        }
+        if let Some(obligation) = claimed.first_unclaimed() {
+            return Err(self.foreign(
+                Construct::Obligation(obligation),
+                "a loan row that no call or reference formation owns",
+            ));
+        }
+        let mut disposed = vec![false; tables.obligations.len()];
+        for (edge, row) in tables.edges.iter() {
+            for disposition in &row.dispositions {
+                let Some(loan) = formed.iter().find(|loan| {
+                    loan.obligation == disposition.obligation
+                        && loan.invocation.is_some()
+                        && loan.lifetime.is_none()
+                }) else {
+                    continue;
+                };
+                let invocation = tables
+                    .invocations
+                    .get(loan.invocation.unwrap())
+                    .ok_or_else(|| {
+                        self.foreign(Construct::Edge(edge), "disposed loan has no invocation")
+                    })?;
+                let expected = match invocation.site {
+                    InvocationSite::InvokeNoNormal(site)
+                    | InvocationSite::ExternalCompletion(site) => site,
+                    // Cleanup owns an exact edge/action invocation but returns
+                    // normally. It cannot consume a duration loan as a terminal
+                    // transfer; its contained references follow cleanup cohorts.
+                    InvocationSite::Operation(_) | InvocationSite::Cleanup { .. } => {
+                        return Err(self.foreign(
+                            Construct::Edge(edge),
+                            "normal call loan has an edge disposition",
+                        ));
+                    }
+                };
+                if expected != edge
+                    || disposition.fate != Fate::Consumed
+                    || std::mem::replace(&mut disposed[index(loan.obligation.get())], true)
+                {
+                    return Err(self.foreign(
+                        Construct::Edge(edge),
+                        "loan disposition repeats or differs from its terminal transfer",
+                    ));
+                }
+            }
+        }
+        Ok(FormedLoans {
+            loans: formed,
+            header_ends,
+            flow,
+        })
+    }
+
+    /// The advertised return paths must be the paths the body actually
+    /// returns. A header cannot turn a local borrow into caller-owned storage.
+    pub(super) fn reference_results(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        module: &terminal_psi::TerminalModule,
+    ) -> Checked<()> {
+        let Some(result) = self.lowered.result.structural().filter(|result| {
+            terminal_psi::structural_type_contains_reference_by(
+                |id| module.structural_type(id),
+                result.structural_type,
+            )
+        }) else {
+            return Ok(());
+        };
+        let concerns = Construct::Machine;
+        let contents = references
+            .result_contents(module, self.machine)
+            .ok_or_else(|| {
+                self.unsupported(
+                    concerns,
+                    "reference result has no complete actual return-source correspondence",
+                )
+            })?;
+        let actual = terminal_semantics::reference_result_contents(
+            self.types,
+            &self.lowered.structural_parameters,
+            result,
+            &contents,
+        )
+        .map_err(|reason| self.unsupported(concerns, reason))?;
+        if actual != result.reference_sources {
+            return Err(self.foreign(
+                concerns,
+                "reference result origins do not match its actual returned backing",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The arrival's address loan stays in its activation-local carrier.
+    /// A different loan stored through that address is reference contents in
+    /// the original storage and still needs caller output correspondence.
+    pub(super) fn retained_in_caller_storage(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        loan: &Formed,
+        name: &DescriptorLocation,
+        at: (semantic_vocabulary::BlockId, u32),
+        concerns: Construct,
+    ) -> Checked<bool> {
+        let borrowed_arrival = self.is_borrowed_arrival(name.root, concerns)?;
+        if !borrowed_arrival {
+            let Some(parameter) = terminal_semantics::arrival_parameter(self.lowered, name.root)
+                .filter(|parameter| parameter.access != StructuralAccess::Owned)
+            else {
+                return Ok(false);
+            };
+            // A direct view lends payload storage. Its descriptor belongs
+            // to this activation even when the payload belongs to a caller.
+            return Ok(!name.path.is_empty()
+                || !terminal_semantics::borrowed_view_payload_parameter(
+                    parameter,
+                    self.types.iter(),
+                ));
+        }
+        let selected = super::super::Lineage {
+            root: name.root,
+            segments: name.path.clone(),
+        };
+        let backing = self.backing(references, &selected, at.0, at.1 as usize, concerns)?;
+        if name.path.is_empty()
+            && matches!(&loan.lineage, LoanRegion::Storage(region) if region.same_single_region(&backing))
+        {
+            return Ok(false);
+        }
+        if backing
+            .single_place()
+            .is_some_and(|place| *place == selected)
+        {
+            return Err(self.unsupported(
+                concerns,
+                "retained reference has no original arrival backing",
+            ));
+        }
+        if name.path.is_empty() && backing.single_place().is_none() {
+            // A list of possible addresses cannot distinguish an address
+            // loan from a different loan stored through that same carrier.
+            return Err(self.unsupported(
+                concerns,
+                "retained reference needs exact arrival-loan correspondence across its backings",
+            ));
+        }
+        // Caller-storage retention is a MAY property: one caller-backed
+        // alternative is enough to require its checked output correspondence.
+        Ok(!backing.all_roots(|root| self.incoming(root).is_none()))
+    }
+
+    /// Returning a child keeps its incoming backing, but cannot leave an
+    /// intermediate local parent or another child undisposed. Check each
+    /// actual return against the existing occurrence/cohort judgment; names
+    /// without a proved disposition remain unavailable.
+    pub(super) fn reference_completions(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        module: &terminal_psi::TerminalModule,
+        formed: &[Formed],
+        flow: Option<&BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+    ) -> Checked<()> {
+        use terminal_semantics::ReferenceCompletionOccurrence;
+        use terminal_semantics::descriptor_lifetimes::descriptor_location;
+        let result = self.lowered.result.structural().filter(|result| {
+            terminal_psi::structural_type_contains_reference_by(
+                |id| module.structural_type(id),
+                result.structural_type,
+            )
+        });
+        if result.is_none() && formed.iter().all(|loan| loan.lifetime.is_none()) {
+            return Ok(());
+        }
+        for block in &self.lowered.blocks {
+            let (source, cleanup_actions) = match &block.terminator {
+                terminal_psi::Terminator::ReturnStructural {
+                    source,
+                    cleanup_actions,
+                    ..
+                } => (Some(*source), cleanup_actions),
+                terminal_psi::Terminator::Return {
+                    cleanup_actions, ..
+                }
+                | terminal_psi::Terminator::ReturnUnit {
+                    cleanup_actions, ..
+                } => (None, cleanup_actions),
+                _ => continue,
+            };
+            let concerns = Construct::Block(block.id);
+            let at = (
+                block.id,
+                u32::try_from(block.operations.len()).map_err(|_| {
+                    self.foreign(concerns, "reference completion position overflows")
+                })?,
+            );
+            for loan in formed {
+                if let Some(names) = loan
+                    .lifetime
+                    .as_ref()
+                    .and_then(|lifetime| lifetime.authorized.get(&at))
+                {
+                    for name in names {
+                        if self.retained_in_caller_storage(references, loan, name, at, concerns)? {
+                            return Err(self.unsupported(concerns,
+                                "a reference retained in caller storage needs its checked output-loan correspondence"));
+                        }
+                    }
+                }
+            }
+            let mut returned = Vec::new();
+            if let Some((source, result)) = source.zip(result) {
+                for mapping in &result.reference_sources {
+                    let descriptor = descriptor_location(
+                        self.types,
+                        source,
+                        result.structural_type,
+                        &mapping.path,
+                        None,
+                    )
+                    .ok_or_else(|| {
+                        self.foreign(
+                            concerns,
+                            "returned reference has no actual result descriptor",
+                        )
+                    })?;
+                    // The published mapping covers the whole result. At this
+                    // return only an inhabited alternative can carry a loan.
+                    let inactive = descriptor.path.iter().enumerate().any(|(index, segment)| {
+                        let DescriptorPathSegment::Case(case) = segment else {
+                            return false;
+                        };
+                        let subject = DescriptorLocation {
+                            root: descriptor.root,
+                            path: descriptor.path[..index].to_vec(),
+                        };
+                        references.case_feasibility(
+                            self.lowered.id, at,
+                            &terminal_semantics::descriptor_results::DescriptorCasePredicate {
+                                subject: subject.into(),
+                                case: *case,
+                            },
+                        ) == terminal_semantics::descriptor_results::FlowFeasibility::ProvedImpossible
+                    });
+                    if inactive {
+                        continue;
+                    }
+                    let sources = terminal_semantics::borrowed_loan_sources(
+                        module,
+                        self.lowered,
+                        references,
+                        at,
+                        &descriptor,
+                        formed.iter().filter_map(|loan| {
+                            loan.lifetime.as_ref().map(|life| (loan.obligation, life))
+                        }),
+                    )
+                    .and_then(terminal_semantics::BorrowedLoanSources::returned_loans)
+                    .map_err(|reason| self.unsupported(concerns, reason))?;
+                    returned.extend(sources);
+                }
+            }
+            if returned.is_empty() {
+                // Incoming occurrences were authenticated above. With no
+                // local result loan or supported caller-storage output,
+                // ordinary loan and affine cleanup own the local remainder.
+                continue;
+            }
+            // Only a formation on a path to this return can have a descriptor
+            // to dispose here. Keep ancestors that did execute even when all
+            // their local names were lost before the return.
+            let mut arriving = arena::IdSet::new();
+            let mut pending = vec![block.id];
+            while let Some(source) = pending.pop() {
+                if arriving.insert(source) {
+                    pending.extend_from_slice(self.graph.predecessors(source)?);
+                }
+            }
+            let occurrences = formed
+                .iter()
+                .filter(|loan| arriving.contains(loan.formed_in))
+                .map(|loan| {
+                    let is_returned = returned.contains(&loan.obligation);
+                    let disposed = if is_returned {
+                        false
+                    } else if let Some(lifetime) = &loan.lifetime {
+                        terminal_semantics::disposed_reference_on_return(
+                            self.lowered,
+                            self.types,
+                            lifetime,
+                            loan.formed_in,
+                            at,
+                            cleanup_actions,
+                            flow,
+                        )
+                    } else {
+                        // Its normal call completion closes a duration-only loan.
+                        loan.invocation.is_some()
+                    };
+                    ReferenceCompletionOccurrence {
+                        identity: &loan.obligation,
+                        parents: loan.immediate_parents().collect(),
+                        returned: is_returned,
+                        in_caller_storage: false,
+                        disposed,
+                    }
+                })
+                .collect::<Vec<_>>();
+            terminal_semantics::validate_reference_result_completion(&occurrences)
+                .map_err(|reason| self.unsupported(concerns, reason.description()))?;
+        }
+        Ok(())
+    }
+}
