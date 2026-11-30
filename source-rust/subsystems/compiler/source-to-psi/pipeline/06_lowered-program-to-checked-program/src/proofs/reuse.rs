@@ -304,7 +304,8 @@ impl Transport<'_> {
     /// The moved certificate, or the refusal of a hypothesis it cites;
     /// `None` when a value, term or rule form has no counterpart.
     fn certificate(&self, node: &ProofNode) -> Result<ProofNode, Option<Refusal>> {
-        self.node(node)
+        let mut shared = std::collections::HashMap::new();
+        self.node(node, &mut shared)
     }
 
     fn value(&self, value: ValueId, scalar_type: ScalarType) -> Option<Moved> {
@@ -502,14 +503,30 @@ impl Transport<'_> {
         })
     }
 
-    fn node(&self, node: &ProofNode) -> Result<ProofNode, Option<Refusal>> {
-        let child = |child: &ProofNode| self.node(child).map(Box::new);
-        let children = |children: &[ProofNode]| {
-            children
-                .iter()
-                .map(|child| self.node(child))
-                .collect::<Result<Vec<_>, _>>()
-        };
+    fn boxed_node(
+        &self,
+        node: &ProofNode,
+        shared: &mut std::collections::HashMap<usize, std::sync::Arc<ProofNode>>,
+    ) -> Result<Box<ProofNode>, Option<Refusal>> {
+        self.node(node, shared).map(Box::new)
+    }
+
+    fn nodes(
+        &self,
+        children: &[ProofNode],
+        shared: &mut std::collections::HashMap<usize, std::sync::Arc<ProofNode>>,
+    ) -> Result<Vec<ProofNode>, Option<Refusal>> {
+        children
+            .iter()
+            .map(|child| self.node(child, shared))
+            .collect()
+    }
+
+    fn node(
+        &self,
+        node: &ProofNode,
+        shared: &mut std::collections::HashMap<usize, std::sync::Arc<ProofNode>>,
+    ) -> Result<ProofNode, Option<Refusal>> {
         let rule = match &node.rule {
             ProofRule::Primitive(_) => node.rule.clone(),
             ProofRule::SemanticAxiom { index } => ProofRule::SemanticAxiom {
@@ -535,42 +552,52 @@ impl Transport<'_> {
                 premise,
                 equalities,
             } => ProofRule::ValueEqualityTransport {
-                premise: child(premise)?,
-                equalities: children(equalities)?,
+                premise: self.boxed_node(premise, shared)?,
+                equalities: self.nodes(equalities, shared)?,
             },
             ProofRule::PredicateDenotation { premise } => ProofRule::PredicateDenotation {
-                premise: child(premise)?,
+                premise: self.boxed_node(premise, shared)?,
             },
             ProofRule::ConjunctionIntroduction(parts) => {
-                ProofRule::ConjunctionIntroduction(children(parts)?)
+                ProofRule::ConjunctionIntroduction(self.nodes(parts, shared)?)
             }
             ProofRule::IeeeFloatOrderChain(parts) => {
-                ProofRule::IeeeFloatOrderChain(children(parts)?)
+                ProofRule::IeeeFloatOrderChain(self.nodes(parts, shared)?)
             }
             ProofRule::IntegerFloatExact => ProofRule::IntegerFloatExact,
             ProofRule::StructuralCaseExhaustion => ProofRule::StructuralCaseExhaustion,
             ProofRule::FloatIntegerConversion { premise, computed } => {
                 ProofRule::FloatIntegerConversion {
-                    premise: child(premise)?,
+                    premise: self.boxed_node(premise, shared)?,
                     computed: match computed {
-                        Some(proof) => Some(child(proof)?),
+                        Some(proof) => Some(self.boxed_node(proof, shared)?),
                         None => None,
                     },
                 }
             }
             ProofRule::FloatMeaningNormalization(parts) => {
-                ProofRule::FloatMeaningNormalization(children(parts)?)
+                ProofRule::FloatMeaningNormalization(self.nodes(parts, shared)?)
             }
             ProofRule::ConjunctionElimination {
                 conjunction,
                 conjunct,
-            } => ProofRule::ConjunctionElimination {
-                conjunction: self.node(conjunction)?.into(),
-                conjunct: *conjunct,
-            },
+            } => {
+                let ptr = std::sync::Arc::as_ptr(conjunction) as usize;
+                let moved = if let Some(existing) = shared.get(&ptr) {
+                    existing.clone()
+                } else {
+                    let built = std::sync::Arc::new(self.node(conjunction, shared)?);
+                    shared.insert(ptr, built.clone());
+                    built
+                };
+                ProofRule::ConjunctionElimination {
+                    conjunction: moved,
+                    conjunct: *conjunct,
+                }
+            }
             ProofRule::DisjunctionIntroduction { disjunct, index } => {
                 ProofRule::DisjunctionIntroduction {
-                    disjunct: child(disjunct)?,
+                    disjunct: self.boxed_node(disjunct, shared)?,
                     index: *index,
                 }
             }
@@ -578,100 +605,100 @@ impl Transport<'_> {
                 disjunction,
                 branches,
             } => ProofRule::DisjunctionElimination {
-                disjunction: child(disjunction)?,
-                branches: children(branches)?,
+                disjunction: self.boxed_node(disjunction, shared)?,
+                branches: self.nodes(branches, shared)?,
             },
-            ProofRule::ImplicationIntroduction { body } => {
-                ProofRule::ImplicationIntroduction { body: child(body)? }
-            }
+            ProofRule::ImplicationIntroduction { body } => ProofRule::ImplicationIntroduction {
+                body: self.boxed_node(body, shared)?,
+            },
             ProofRule::ImplicationElimination {
                 implication,
                 premise,
             } => ProofRule::ImplicationElimination {
-                implication: child(implication)?,
-                premise: child(premise)?,
+                implication: self.boxed_node(implication, shared)?,
+                premise: self.boxed_node(premise, shared)?,
             },
             ProofRule::EqualityTransitivity {
                 left_equals_middle,
                 middle_equals_right,
             } => ProofRule::EqualityTransitivity {
-                left_equals_middle: child(left_equals_middle)?,
-                middle_equals_right: child(middle_equals_right)?,
+                left_equals_middle: self.boxed_node(left_equals_middle, shared)?,
+                middle_equals_right: self.boxed_node(middle_equals_right, shared)?,
             },
             ProofRule::EqualitySymmetry { equality } => ProofRule::EqualitySymmetry {
-                equality: child(equality)?,
+                equality: self.boxed_node(equality, shared)?,
             },
             ProofRule::IntegerOrderWeakening { relation } => ProofRule::IntegerOrderWeakening {
-                relation: child(relation)?,
+                relation: self.boxed_node(relation, shared)?,
             },
             ProofRule::IntegerOrderDiscreteness { relation } => {
                 ProofRule::IntegerOrderDiscreteness {
-                    relation: child(relation)?,
+                    relation: self.boxed_node(relation, shared)?,
                 }
             }
             ProofRule::IntegerPowerOfTwoOrder { order } => ProofRule::IntegerPowerOfTwoOrder {
-                order: child(order)?,
+                order: self.boxed_node(order, shared)?,
             },
             ProofRule::IntegerMathOrderTranslation { relation, addend } => {
                 ProofRule::IntegerMathOrderTranslation {
-                    relation: child(relation)?,
+                    relation: self.boxed_node(relation, shared)?,
                     addend: self.math(addend).ok_or(None)?,
                 }
             }
             ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
                 ProofRule::IntegerOrderAntisymmetry {
-                    forward: child(forward)?,
-                    backward: child(backward)?,
+                    forward: self.boxed_node(forward, shared)?,
+                    backward: self.boxed_node(backward, shared)?,
                 }
             }
             ProofRule::IntegerSubtractOrder {
                 difference,
                 positive,
             } => ProofRule::IntegerSubtractOrder {
-                difference: child(difference)?,
-                positive: child(positive)?,
+                difference: self.boxed_node(difference, shared)?,
+                positive: self.boxed_node(positive, shared)?,
             },
             ProofRule::IntegerAddOrder { sum, positive } => ProofRule::IntegerAddOrder {
-                sum: child(sum)?,
-                positive: child(positive)?,
+                sum: self.boxed_node(sum, shared)?,
+                positive: self.boxed_node(positive, shared)?,
             },
             ProofRule::IntegerSubtractAntitone {
                 smaller,
                 larger,
                 order,
             } => ProofRule::IntegerSubtractAntitone {
-                smaller: child(smaller)?,
-                larger: child(larger)?,
-                order: child(order)?,
+                smaller: self.boxed_node(smaller, shared)?,
+                larger: self.boxed_node(larger, shared)?,
+                order: self.boxed_node(order, shared)?,
             },
             ProofRule::IntegerLessOrEqualTransitivity {
                 left_less_or_equal_middle,
                 middle_less_or_equal_right,
             } => ProofRule::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle: child(left_less_or_equal_middle)?,
-                middle_less_or_equal_right: child(middle_less_or_equal_right)?,
+                left_less_or_equal_middle: self.boxed_node(left_less_or_equal_middle, shared)?,
+                middle_less_or_equal_right: self.boxed_node(middle_less_or_equal_right, shared)?,
             },
             ProofRule::IntegerStrictOrderTransitivity {
                 left_to_middle,
                 middle_to_right,
             } => ProofRule::IntegerStrictOrderTransitivity {
-                left_to_middle: child(left_to_middle)?,
-                middle_to_right: child(middle_to_right)?,
+                left_to_middle: self.boxed_node(left_to_middle, shared)?,
+                middle_to_right: self.boxed_node(middle_to_right, shared)?,
             },
             ProofRule::IntegerOrderSubstitution {
                 relation,
                 equality,
                 endpoint,
             } => ProofRule::IntegerOrderSubstitution {
-                relation: child(relation)?,
-                equality: child(equality)?,
+                relation: self.boxed_node(relation, shared)?,
+                equality: self.boxed_node(equality, shared)?,
                 endpoint: *endpoint,
             },
             ProofRule::IntegerAffineBound {
                 root_bound,
                 witness,
             } => ProofRule::IntegerAffineBound {
-                root_bound: child(root_bound)?,
+                root_bound: self.boxed_node(root_bound, shared)?,
                 witness: IntegerAffineWitness {
                     root: self.term(&witness.root).ok_or(None)?,
                     target: self.term(&witness.target).ok_or(None)?,
@@ -695,8 +722,8 @@ impl Transport<'_> {
                 right_bound,
                 definition_axiom,
             } => ProofRule::IntegerExactAddDefinitionBound {
-                left_bound: child(left_bound)?,
-                right_bound: child(right_bound)?,
+                left_bound: self.boxed_node(left_bound, shared)?,
+                right_bound: self.boxed_node(right_bound, shared)?,
                 definition_axiom: self.cited_axiom(*definition_axiom)?,
             },
             ProofRule::IntegerExactSubtractDefinitionBound {
@@ -704,8 +731,8 @@ impl Transport<'_> {
                 right_bound,
                 definition_axiom,
             } => ProofRule::IntegerExactSubtractDefinitionBound {
-                left_bound: child(left_bound)?,
-                right_bound: child(right_bound)?,
+                left_bound: self.boxed_node(left_bound, shared)?,
+                right_bound: self.boxed_node(right_bound, shared)?,
                 definition_axiom: self.cited_axiom(*definition_axiom)?,
             },
             ProofRule::IntegerCastBound { .. }
