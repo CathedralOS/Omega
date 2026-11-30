@@ -9,7 +9,7 @@ mod continuation;
 mod control;
 mod effects;
 pub use effects::NormalEffects;
-pub(super) use effects::normal_effects;
+pub(super) use effects::{guard_locks, normal_effects};
 mod opaque_calls;
 mod readiness;
 pub use readiness::{PausedCall, ProgressStart};
@@ -132,6 +132,7 @@ pub fn private_wait_failure<'a>(
     let mut summaries = Summaries::default();
     let computed = computed::Invocations::new(selected_entry.id);
     let mut unproved = None;
+    let mut bailed_out = false;
     while let Some(mut path) = paths.next() {
         match advance(
             module,
@@ -154,6 +155,9 @@ pub fn private_wait_failure<'a>(
             Some(Advance::Terminated) => {}
             outcome @ (Some(Advance::OpaqueReturn) | None) => {
                 let opaque_return = matches!(outcome, Some(Advance::OpaqueReturn));
+                if !opaque_return && !path.stack.is_empty() {
+                    bailed_out = true;
+                }
                 if !opaque_return && !imported_obligations && paused.is_none() {
                     continue;
                 }
@@ -171,6 +175,9 @@ pub fn private_wait_failure<'a>(
                 }
             }
         }
+    }
+    if unproved.is_none() && paused.is_none() {
+        return super::lock_order::check_lock_order(module, entry, &boundary, bailed_out);
     }
     unproved
 }
@@ -381,6 +388,10 @@ fn advance<'m>(
                             .insert(result.id, memory.observation(result.scalar_type, pending));
                     }
                     return Some(Advance::Continue);
+                }
+                Some(SelectedCall::ImportedLockOrder(_)) => {
+                    frame.position += 1;
+                    return Some(Advance::OpaqueReturn);
                 }
                 Some(SelectedCall::UnresolvedImport) => Err(ProgressFailure::UnprovedImport),
             };

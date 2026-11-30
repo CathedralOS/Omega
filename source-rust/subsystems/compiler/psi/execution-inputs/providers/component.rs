@@ -7,8 +7,8 @@ use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_codec::{TerminalArtifactView, TerminalExecutionIdentity, TerminalExecutionView};
 use terminal_psi::TerminalPsiIdentity;
 use terminal_semantics::synchronization::{
-    NormalEffects, PrivateWaitFailure, ProgressScope, SelectedCall, SpinWait, component_normal_effects,
-    component_spin_wait, private_wait_failure,
+    LockOrderSummary, NormalEffects, PrivateWaitFailure, ProgressScope, SelectedCall, SpinWait,
+    component_lock_order, component_normal_effects, component_spin_wait, private_wait_failure,
 };
 
 use crate::{
@@ -33,6 +33,7 @@ enum ImportProgress {
     Closed,
     Waiting(SpinWait),
     Effects(std::sync::Arc<NormalEffects>),
+    LockOrder(std::sync::Arc<LockOrderSummary>),
     Unresolved,
 }
 
@@ -62,6 +63,9 @@ impl AdmittedComponentProvider {
         match self.progress {
             ImportProgress::Waiting(_) => ProgressScope::OpenInterface,
             ImportProgress::Effects(ref effects) if effects.requires_progress() => {
+                ProgressScope::OpenInterface
+            }
+            ImportProgress::LockOrder(ref summary) if summary.has_lock_behavior() => {
                 ProgressScope::OpenInterface
             }
             _ => ProgressScope::Executable,
@@ -192,6 +196,13 @@ pub fn admit_component_provider<'receiver>(
             selected.candidate,
         ) {
             ImportProgress::Effects(std::sync::Arc::new(effects))
+        } else if let Some(summary) = component_lock_order(
+            receiver.module(),
+            receiving,
+            provider.module(),
+            selected.candidate,
+        ) {
+            ImportProgress::LockOrder(std::sync::Arc::new(summary))
         } else if private_wait_failure(
             provider.module(),
             selected.candidate,
@@ -245,7 +256,12 @@ pub fn invocation_progress_failure<'a, 'receiver, 'start>(
         match &supplier.progress {
             ImportProgress::Closed => None,
             ImportProgress::Waiting(wait) => Some(SelectedCall::ImportedWait(wait.clone())),
-            ImportProgress::Effects(effects) => Some(SelectedCall::ImportedEffects(effects.clone())),
+            ImportProgress::Effects(effects) => {
+                Some(SelectedCall::ImportedEffects(effects.clone()))
+            }
+            ImportProgress::LockOrder(summary) => {
+                Some(SelectedCall::ImportedLockOrder(summary.clone()))
+            }
             ImportProgress::Unresolved => Some(SelectedCall::UnresolvedImport),
         }
     })
