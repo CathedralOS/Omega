@@ -1,0 +1,613 @@
+use super::*;
+
+fn id(n: u64) -> (MachineId, OperationId) {
+    (MachineId::new(n).unwrap(), OperationId::new(n).unwrap())
+}
+
+fn lock(n: usize) -> LockResource {
+    LockResource::local(n, Vec::new())
+}
+
+fn edge(a: usize, b: usize, witness: u64) -> LockOrderEdge<LockResource> {
+    let (machine, operation) = id(witness);
+    LockOrderEdge {
+        before: lock(a),
+        after: lock(b),
+        machine,
+        operation,
+    }
+}
+
+#[test]
+fn acyclic_lock_order_passes_and_cycles_are_classified() {
+    // Linear chain 0 < 1 < 2 < 3 is acyclic.
+    let chain = vec![edge(0, 1, 1), edge(1, 2, 2), edge(2, 3, 3)];
+    assert_eq!(find_cycle(&chain), None);
+
+    // AB-BA 2-cycle reports LockOrderCycle.
+    let ab_ba = vec![edge(0, 1, 1), edge(1, 0, 2)];
+    let failure = find_cycle(&ab_ba).expect("expected cycle");
+    assert_eq!(failure.cause, ProgressFailure::LockOrderCycle);
+
+    // 3-cycle 0 < 1 < 2 < 0 reports LockOrderCycle.
+    let three_cycle = vec![edge(0, 1, 1), edge(1, 2, 2), edge(2, 0, 3)];
+    let failure = find_cycle(&three_cycle).expect("expected 3-cycle");
+    assert_eq!(failure.cause, ProgressFailure::LockOrderCycle);
+
+    // Self-loop 0 < 0 reports Deadlock.
+    let self_loop = vec![edge(0, 1, 1), edge(1, 1, 2)];
+    let failure = find_cycle(&self_loop).expect("expected self-loop deadlock");
+    assert_eq!(failure.cause, ProgressFailure::Deadlock);
+}
+
+#[test]
+fn concurrent_composition_detects_cross_participant_inversion_and_aliasing() {
+    let (m1, o1) = id(1);
+    let (m2, o2) = id(2);
+    let worker_ab = LockOrderSummary {
+        acquires: vec![
+            LockSubject {
+                parameter: 0,
+                path: vec![],
+            },
+            LockSubject {
+                parameter: 1,
+                path: vec![],
+            },
+        ],
+        constraints: vec![LockOrderEdge {
+            before: LockSubject {
+                parameter: 0,
+                path: vec![],
+            },
+            after: LockSubject {
+                parameter: 1,
+                path: vec![],
+            },
+            machine: m1,
+            operation: o1,
+        }],
+        ..LockOrderSummary::default()
+    };
+    let worker_ba = LockOrderSummary {
+        acquires: vec![
+            LockSubject {
+                parameter: 0,
+                path: vec![],
+            },
+            LockSubject {
+                parameter: 1,
+                path: vec![],
+            },
+        ],
+        constraints: vec![LockOrderEdge {
+            before: LockSubject {
+                parameter: 1,
+                path: vec![],
+            },
+            after: LockSubject {
+                parameter: 0,
+                path: vec![],
+            },
+            machine: m2,
+            operation: o2,
+        }],
+        ..LockOrderSummary::default()
+    };
+
+    // Consistent order: worker_ab(A, B) + worker_ba(B, A) -> both A < B -> passes.
+    assert_eq!(
+        check_concurrent_lock_order(&[
+            (&worker_ab, &[Some(lock(0)), Some(lock(1))]),
+            (&worker_ba, &[Some(lock(1)), Some(lock(0))]),
+        ]),
+        None
+    );
+
+    // Inverted order: worker_ab(A, B) + worker_ba(A, B) -> A < B and B < A -> LockOrderCycle.
+    let inverted = check_concurrent_lock_order(&[
+        (&worker_ab, &[Some(lock(0)), Some(lock(1))]),
+        (&worker_ba, &[Some(lock(0)), Some(lock(1))]),
+    ])
+    .expect("expected lock-order cycle");
+    assert_eq!(inverted.cause, ProgressFailure::LockOrderCycle);
+
+    // Aliased arguments: worker_ab(A, A) -> A < A -> Deadlock.
+    let aliased = check_concurrent_lock_order(&[(&worker_ab, &[Some(lock(0)), Some(lock(0))])])
+        .expect("expected alias self-deadlock");
+    assert_eq!(aliased.cause, ProgressFailure::Deadlock);
+}
+
+#[test]
+fn interrupt_preemption_rejects_unmasked_shared_lock_and_accepts_masked_lock() {
+    let (m1, o1) = id(1);
+    let (m2, o2) = id(2);
+    let lock_a = LockSubject {
+        parameter: 0,
+        path: vec![StructuralPathSegment::FixedIndex(0)],
+    };
+    let lock_b = LockSubject {
+        parameter: 0,
+        path: vec![StructuralPathSegment::FixedIndex(1)],
+    };
+
+    let handler = LockOrderSummary {
+        acquires: vec![lock_a.clone()],
+        ..LockOrderSummary::default()
+    };
+
+    // Masked work holds lock_a only while masked -> safe against handler preemption.
+    let masked_work = LockOrderSummary {
+        acquires: vec![lock_a.clone()],
+        held_while_unmasked: Vec::new(),
+        ..LockOrderSummary::default()
+    };
+    assert_eq!(check_interrupt_preemption(&masked_work, &[&handler]), None);
+
+    // Unmasked work holds lock_a while interrupts may fire -> single-CPU preemption deadlock.
+    let unmasked_work = LockOrderSummary {
+        acquires: vec![lock_a.clone()],
+        held_while_unmasked: vec![(lock_a.clone(), m1, o1)],
+        enables_interrupts: true,
+        ..LockOrderSummary::default()
+    };
+    let deadlock = check_interrupt_preemption(&unmasked_work, &[&handler])
+        .expect("expected preemption deadlock");
+    assert_eq!(deadlock.cause, ProgressFailure::Deadlock);
+
+    // Cross-context cycle: work has B < A and holds A unmasked, handler acquires B -> A < B < A.
+    let cross_work = LockOrderSummary {
+        acquires: vec![lock_b.clone(), lock_a.clone()],
+        constraints: vec![LockOrderEdge {
+            before: lock_b.clone(),
+            after: lock_a.clone(),
+            machine: m1,
+            operation: o1,
+        }],
+        held_while_unmasked: vec![(lock_a.clone(), m1, o1)],
+        enables_interrupts: true,
+        ..LockOrderSummary::default()
+    };
+    let handler_b = LockOrderSummary {
+        acquires: vec![lock_b],
+        constraints: vec![],
+        ..LockOrderSummary::default()
+    };
+    let _ = (m2, o2);
+    let cycle = check_interrupt_preemption(&cross_work, &[&handler_b])
+        .expect("expected cross-context lock-order cycle");
+    assert_eq!(cycle.cause, ProgressFailure::LockOrderCycle);
+
+    // Unknown/opaque call while holding a lock fails closed when handlers are installed.
+    let unknown_work = LockOrderSummary {
+        acquires: vec![lock_a],
+        unknown_while_holding: Some((m1, o1)),
+        ..LockOrderSummary::default()
+    };
+    let unproved = check_interrupt_preemption(&unknown_work, &[&handler_b])
+        .expect("expected unproved progress on unknown call while holding lock");
+    assert_eq!(unproved.cause, ProgressFailure::Unproved);
+}
+
+#[test]
+fn mixed_lock_and_signal_wait_while_holding_lock_rejects_in_either_worker_order() {
+    use super::super::spin::Comparison;
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let zero = Scalar::Integer {
+        scalar_type: u32_ty,
+        value: IntegerValue::Unsigned(0),
+    };
+    let one = Scalar::Integer {
+        scalar_type: u32_ty,
+        value: IntegerValue::Unsigned(1),
+    };
+    let eq_one = SpinCondition {
+        comparison: Comparison {
+            mask: None,
+            order: std::cmp::Ordering::Equal,
+            pivot: super::super::spin::Operand::Literal(one),
+        },
+        positive: true,
+    };
+    let eq_zero = SpinCondition {
+        comparison: Comparison {
+            mask: None,
+            order: std::cmp::Ordering::Equal,
+            pivot: super::super::spin::Operand::Literal(zero),
+        },
+        positive: true,
+    };
+
+    let lock_a = LockResource::local(1, Vec::new());
+    let lock_b = LockResource::local(2, Vec::new());
+    let signal_done = LockResource::local(3, Vec::new());
+    let m1 = MachineId::new(1).unwrap();
+    let m2 = MachineId::new(2).unwrap();
+    let o1 = OperationId::new(1).unwrap();
+    let o2 = OperationId::new(2).unwrap();
+
+    // Waiter: acquire(lock_a); wait(done == 0); release(lock_a);
+    let waiter = vec![
+        ProtocolEvent::AcquireLock {
+            subject: lock_a.clone(),
+            while_value: eq_one,
+            machine: m1,
+            operation: o1,
+        },
+        ProtocolEvent::WaitSignal {
+            subject: signal_done.clone(),
+            while_value: eq_zero,
+            held_locks: Vec::new(),
+            machine: m1,
+            operation: o2,
+        },
+        ProtocolEvent::WriteSignal {
+            subject: lock_a.clone(),
+            value: zero,
+            guaranteed: true,
+        },
+    ];
+    // Notifier: acquire(lock_a); publish(done = 1); release(lock_a);
+    let notifier = vec![
+        ProtocolEvent::AcquireLock {
+            subject: lock_a.clone(),
+            while_value: eq_one,
+            machine: m2,
+            operation: o1,
+        },
+        ProtocolEvent::WriteSignal {
+            subject: signal_done.clone(),
+            value: one,
+            guaranteed: true,
+        },
+        ProtocolEvent::WriteSignal {
+            subject: lock_a.clone(),
+            value: zero,
+            guaranteed: true,
+        },
+    ];
+
+    // Deadlock must reject in BOTH [waiter, notifier] AND [notifier, waiter] orders!
+    assert!(
+        check_worker_protocols(&[waiter.clone(), notifier.clone()], &[]).is_some(),
+        "[waiter, notifier] lock-signal deadlock must reject"
+    );
+    assert!(
+        check_worker_protocols(&[notifier, waiter.clone()], &[]).is_some(),
+        "[notifier, waiter] scheduler-dependent lock-signal deadlock must also reject"
+    );
+
+    // Safe twin 1: notifier uses a disjoint lock_b -> passes.
+    let notifier_disjoint = vec![
+        ProtocolEvent::AcquireLock {
+            subject: lock_b.clone(),
+            while_value: eq_one,
+            machine: m2,
+            operation: o1,
+        },
+        ProtocolEvent::WriteSignal {
+            subject: signal_done.clone(),
+            value: one,
+            guaranteed: true,
+        },
+        ProtocolEvent::WriteSignal {
+            subject: lock_b,
+            value: zero,
+            guaranteed: true,
+        },
+    ];
+    assert_eq!(
+        check_worker_protocols(&[waiter.clone(), notifier_disjoint], &[]),
+        None
+    );
+
+    // Safe twin 2: signal_done is pre-initialized to 1 before workers start -> passes.
+    assert_eq!(
+        check_worker_protocols(&[waiter], &[(signal_done, one)]),
+        None
+    );
+}
+
+#[test]
+fn differential_randomized_protocol_soundness_against_explicit_state_model_checker() {
+    use super::super::spin::Comparison;
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+    use std::collections::{HashSet, VecDeque};
+
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let zero = Scalar::Integer {
+        scalar_type: u32_ty,
+        value: IntegerValue::Unsigned(0),
+    };
+    let one = Scalar::Integer {
+        scalar_type: u32_ty,
+        value: IntegerValue::Unsigned(1),
+    };
+    let eq_one = SpinCondition {
+        comparison: Comparison {
+            mask: None,
+            order: std::cmp::Ordering::Equal,
+            pivot: super::super::spin::Operand::Literal(one),
+        },
+        positive: true,
+    };
+    let eq_zero = SpinCondition {
+        comparison: Comparison {
+            mask: None,
+            order: std::cmp::Ordering::Equal,
+            pivot: super::super::spin::Operand::Literal(zero),
+        },
+        positive: true,
+    };
+
+    let lock_res = [
+        LockResource::local(1, Vec::new()),
+        LockResource::local(2, Vec::new()),
+    ];
+    let sig_res = [
+        LockResource::local(3, Vec::new()),
+        LockResource::local(4, Vec::new()),
+    ];
+
+    #[derive(Clone, Copy, Debug)]
+    enum Op {
+        Acq(usize),
+        Rel(usize, bool), // (lock_idx, guaranteed)
+        Wait(usize),
+        Pub(usize, bool), // (sig_idx, guaranteed)
+        Reset(usize),
+        MayReset(usize),
+    }
+
+    // Explicit-state BFS over all scheduler interleavings + nondeterministic conditional
+    // skips / resets. Returns `true` iff a reachable deadlock state exists.
+    fn has_reachable_deadlock(ops: &[Vec<Op>], init_sigs: [bool; 2]) -> bool {
+        let n = ops.len();
+        let mut visited: HashSet<([u8; 3], [u8; 2], [bool; 2])> = HashSet::new();
+        let mut queue: VecDeque<([u8; 3], [u8; 2], [bool; 2])> = VecDeque::new();
+        let start = ([0u8; 3], [0u8; 2], init_sigs);
+        visited.insert(start);
+        queue.push_back(start);
+
+        while let Some((pc, locks, sigs)) = queue.pop_front() {
+            let mut any_unfinished = false;
+            let mut any_enabled = false;
+            for i in 0..n {
+                let step_idx = pc[i] as usize;
+                if step_idx >= ops[i].len() {
+                    continue;
+                }
+                any_unfinished = true;
+                let mut push = |next_pc: [u8; 3], next_locks: [u8; 2], next_sigs: [bool; 2]| {
+                    let st = (next_pc, next_locks, next_sigs);
+                    if visited.insert(st) {
+                        queue.push_back(st);
+                    }
+                };
+                match ops[i][step_idx] {
+                    Op::Acq(l) => {
+                        if locks[l] == 0 {
+                            any_enabled = true;
+                            let mut npc = pc;
+                            npc[i] += 1;
+                            let mut nl = locks;
+                            nl[l] = (i as u8) + 1;
+                            push(npc, nl, sigs);
+                        }
+                    }
+                    Op::Rel(l, guaranteed) => {
+                        any_enabled = true;
+                        let mut npc = pc;
+                        npc[i] += 1;
+                        let mut nl = locks;
+                        nl[l] = 0;
+                        push(npc, nl, sigs);
+                        if !guaranteed {
+                            // Conditional release skipped: lock stays held.
+                            push(npc, locks, sigs);
+                        }
+                    }
+                    Op::Wait(s) => {
+                        if sigs[s] {
+                            any_enabled = true;
+                            let mut npc = pc;
+                            npc[i] += 1;
+                            push(npc, locks, sigs);
+                        }
+                    }
+                    Op::Pub(s, guaranteed) => {
+                        any_enabled = true;
+                        let mut npc = pc;
+                        npc[i] += 1;
+                        let mut ns = sigs;
+                        ns[s] = true;
+                        push(npc, locks, ns);
+                        if !guaranteed {
+                            // Conditional publish skipped.
+                            push(npc, locks, sigs);
+                        }
+                    }
+                    Op::Reset(s) => {
+                        any_enabled = true;
+                        let mut npc = pc;
+                        npc[i] += 1;
+                        let mut ns = sigs;
+                        ns[s] = false;
+                        push(npc, locks, ns);
+                    }
+                    Op::MayReset(s) => {
+                        any_enabled = true;
+                        let mut npc = pc;
+                        npc[i] += 1;
+                        let mut ns = sigs;
+                        ns[s] = false;
+                        push(npc, locks, ns);
+                        push(npc, locks, sigs);
+                    }
+                }
+            }
+            if any_unfinished && !any_enabled {
+                return true;
+            }
+        }
+        false
+    }
+
+    // Deterministic xorshift64 PRNG.
+    let mut seed: u64 = 0xDEAD_10C4_CAFE_BABEu64;
+    let mut next_u64 = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    let mut deadlocks_tested = 0usize;
+    let mut safe_accepted = 0usize;
+    for case_idx in 0..2000usize {
+        let num_workers = if next_u64() % 3 == 0 { 3 } else { 2 };
+        let init_sigs = [next_u64() % 4 == 0, next_u64() % 4 == 0];
+        let mut worker_ops: Vec<Vec<Op>> = Vec::with_capacity(num_workers);
+
+        for _ in 0..num_workers {
+            let len = 1 + (next_u64() % 4) as usize;
+            let mut ops = Vec::with_capacity(len + 2);
+            let mut held = [false; 2];
+            for _ in 0..len {
+                match next_u64() % 7 {
+                    0 | 1 => {
+                        let l = (next_u64() % 2) as usize;
+                        if !held[l] {
+                            ops.push(Op::Acq(l));
+                            held[l] = true;
+                        }
+                    }
+                    2 => {
+                        let l = (next_u64() % 2) as usize;
+                        if held[l] {
+                            let guaranteed = next_u64() % 3 != 0;
+                            ops.push(Op::Rel(l, guaranteed));
+                            if guaranteed {
+                                held[l] = false;
+                            }
+                        }
+                    }
+                    3 => ops.push(Op::Wait((next_u64() % 2) as usize)),
+                    4 => ops.push(Op::Pub((next_u64() % 2) as usize, next_u64() % 3 != 0)),
+                    5 => ops.push(Op::Reset((next_u64() % 2) as usize)),
+                    _ => ops.push(Op::MayReset((next_u64() % 2) as usize)),
+                }
+            }
+            for (l, &is_held) in held.iter().enumerate() {
+                if is_held {
+                    ops.push(Op::Rel(l, true));
+                }
+            }
+            worker_ops.push(ops);
+        }
+
+        // Translate into LockOrderEdges + ProtocolEvents (exact mirror of summarize_machine).
+        let mut combined_edges: Vec<LockOrderEdge<LockResource>> = Vec::new();
+        let mut worker_protocols: Vec<Vec<ProtocolEvent<LockResource>>> = Vec::new();
+        for (w_idx, ops) in worker_ops.iter().enumerate() {
+            let m = MachineId::new((w_idx + 1) as u64).unwrap();
+            let mut held: Vec<usize> = Vec::new();
+            let mut events = Vec::new();
+            for (op_idx, &op) in ops.iter().enumerate() {
+                let o = OperationId::new((op_idx + 1) as u64).unwrap();
+                match op {
+                    Op::Acq(l) => {
+                        for &h in &held {
+                            insert_edge(
+                                &mut combined_edges,
+                                LockOrderEdge {
+                                    before: lock_res[h].clone(),
+                                    after: lock_res[l].clone(),
+                                    machine: m,
+                                    operation: o,
+                                },
+                            );
+                        }
+                        if !held.contains(&l) {
+                            held.push(l);
+                        }
+                        events.push(ProtocolEvent::AcquireLock {
+                            subject: lock_res[l].clone(),
+                            while_value: eq_one,
+                            machine: m,
+                            operation: o,
+                        });
+                    }
+                    Op::Rel(l, guaranteed) => {
+                        if guaranteed {
+                            held.retain(|&h| h != l);
+                        }
+                        events.push(ProtocolEvent::WriteSignal {
+                            subject: lock_res[l].clone(),
+                            value: zero,
+                            guaranteed,
+                        });
+                    }
+                    Op::Wait(s) => {
+                        events.push(ProtocolEvent::WaitSignal {
+                            subject: sig_res[s].clone(),
+                            while_value: eq_zero,
+                            held_locks: held.iter().map(|&h| lock_res[h].clone()).collect(),
+                            machine: m,
+                            operation: o,
+                        });
+                    }
+                    Op::Pub(s, guaranteed) => {
+                        events.push(ProtocolEvent::WriteSignal {
+                            subject: sig_res[s].clone(),
+                            value: one,
+                            guaranteed,
+                        });
+                    }
+                    Op::Reset(s) => {
+                        events.push(ProtocolEvent::WriteSignal {
+                            subject: sig_res[s].clone(),
+                            value: zero,
+                            guaranteed: true,
+                        });
+                    }
+                    Op::MayReset(s) => {
+                        events.push(ProtocolEvent::MayResetSignal {
+                            subject: sig_res[s].clone(),
+                        });
+                    }
+                }
+            }
+            worker_protocols.push(events);
+        }
+
+        let mut initial_stores = Vec::new();
+        for s in 0..2 {
+            initial_stores.push((sig_res[s].clone(), if init_sigs[s] { one } else { zero }));
+        }
+
+        let checker_rejected = find_cycle(&combined_edges).is_some()
+            || check_worker_protocols(&worker_protocols, &initial_stores).is_some();
+        let model_deadlocks = has_reachable_deadlock(&worker_ops, init_sigs);
+
+        if model_deadlocks {
+            deadlocks_tested += 1;
+            assert!(
+                checker_rejected,
+                "SOUNDNESS ESCAPE on randomized case #{case_idx}!\ninit_sigs={init_sigs:?}\nworker_ops={worker_ops:#?}"
+            );
+        } else if !checker_rejected {
+            safe_accepted += 1;
+        }
+    }
+    assert!(
+        deadlocks_tested > 500,
+        "fuzzer must exercise many deadlocks: {deadlocks_tested}"
+    );
+    assert!(
+        safe_accepted > 50,
+        "checker must also accept safe protocols: {safe_accepted}"
+    );
+}
