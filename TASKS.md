@@ -254,7 +254,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 ## P5 - Cathedral over general Omega primitives
 
 - **EXTENT-LIBRARY-TRANSFORMS.** (covers **CONSERVATION-CONTRACT**, **TERMINAL-CONTENT-CLAIMS**, **BOUNDARY-ISSUANCE**, **BUMP-ALLOCATOR-CANARY**, **UEFI-PHYSICAL-SEMANTIC-ENTRY**, **AP-BRINGUP**, **ADDRESS-TRANSLATION-CANARY**, **EXCEPTION-ROOTS-AND-TIMER**) Complete [extent/run contracts](wiki/spec/resources/typed_runs.md#split-and-merge-contracts), core primitives, Vec/bump, UEFI handoff and Cathedral AP/MMU/interrupt canaries.
-  - Grow a container with an authorized selected allocator. Within-capacity operations use the backing already held. Growth and failure must account for the allocator state and rejected or replaced backing. Exercise explicit-instance allocators, lost authority and incompatible reclamation.
   - Deliver a [generic Vec](wiki/spec/resources/allocation.md#dense-collections-over-allocated-backing) over a live run and adjacent vacant storage. Exercise linear elements, zero-sized elements with cleanup, contained loans, failed growth and rejected initialization. Preserve order, exactly-once disposal, rejection recovery and constant-cost split/merge. Reconcile [core's carrier](source/library/core/vec.omg) with [the library implementation](source/library/allocation/vec/vec.omg) and keep its scalar growth/close and bump return/reset oracles.
 
 ## Rust compiler release closure

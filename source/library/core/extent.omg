@@ -91,13 +91,21 @@ ensures
 {
     let { base, length } = whole;
     // A full cut at the address-space limit needs a representable empty tail.
-    let rest_base: address = match requested == 0 || requested == length {
-        true -> base,
-        false -> base + requested,
-    };
-    VacantExtentParts {
-        taken: Extent { base: base, length: requested } as +Granted +Vacant,
-        rest: Extent { base: rest_base, length: length - requested } as +Granted +Vacant,
+    match requested == 0 {
+        true -> VacantExtentParts {
+            taken: Extent { base: base, length: requested } as +Granted +Vacant,
+            rest: Extent { base: base, length: length - requested } as +Granted +Vacant,
+        },
+        false -> match requested == length {
+            true -> VacantExtentParts {
+                taken: Extent { base: base, length: requested } as +Granted +Vacant,
+                rest: Extent { base: base, length: length - requested } as +Granted +Vacant,
+            },
+            false -> VacantExtentParts {
+                taken: Extent { base: base, length: requested } as +Granted +Vacant,
+                rest: Extent { base: base + requested, length: length - requested } as +Granted +Vacant,
+            },
+        },
     }
 }
 

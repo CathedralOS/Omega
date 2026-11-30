@@ -23,14 +23,16 @@ requires
 // Keep these public records owned by allocation while delegation transfers the whole linear tail.
 machine restore(value: |allocator|::Bump) -> Bump
 ensures result.base == value.base, result.capacity == value.capacity,
-    result.remaining == value.remaining, result.tail.length == value.tail.length
+    result.remaining == value.remaining, result.tail.base == value.tail.base,
+    result.tail.length == value.tail.length
 {
     Bump { tail: value.tail, remaining: value.remaining, base: value.base, capacity: value.capacity }
 }
 
 machine transfer(value: Bump) -> |allocator|::Bump
 ensures result.base == value.base, result.capacity == value.capacity,
-    result.remaining == value.remaining, result.tail.length == value.tail.length
+    result.remaining == value.remaining, result.tail.base == value.tail.base,
+    result.tail.length == value.tail.length
 {
     |allocator|::Bump { tail: value.tail, remaining: value.remaining, base: value.base, capacity: value.capacity }
 }
@@ -38,10 +40,13 @@ ensures result.base == value.base, result.capacity == value.capacity,
 public machine open(whole: |backing|::VacantStorage) -> Bump
 ensures
     result.base == whole.base,
+    result.tail.base == whole.base,
     result.capacity == whole.length,
     result.remaining == whole.length
 {
-    restore(|allocator|::open(whole))
+    let base: address = whole.base;
+    let capacity: u64 = whole.length;
+    Bump { tail: whole, remaining: capacity, base: base, capacity: capacity }
 }
 public data Attempt {
     case Allocated(allocation: |backing|::VacantStorage);
@@ -67,16 +72,17 @@ requires
 ensures
     strategy.remaining == available - length,
     strategy.tail.length == available - length,
+    result.base == old(strategy.tail.base),
     result.length == length,
+    length != 0 || strategy.tail.base == result.base,
+    strategy.tail.length == 0 || embed(strategy.tail.base) == embed(result.base) + embed(length),
     available == 0 || embed(result.base) + embed(available) == embed(strategy.base) + embed(strategy.capacity)
 {
-    let mutable state: |allocator|::Bump = |allocator|::Bump {
-        tail: strategy.tail, remaining: strategy.remaining, base: strategy.base, capacity: strategy.capacity
-    };
-    let issued: |backing|::VacantStorage = |allocator|::allocate(@mutable state, length, available);
-    strategy.tail = state.tail;
-    strategy.remaining = state.remaining;
-    issued
+    let tail: |backing|::VacantStorage = strategy.tail;
+    let parts: |range|::VacantExtentParts = |range|::split_vacant_extent(tail, length);
+    strategy.tail = parts.rest;
+    strategy.remaining = available - length;
+    parts.taken
 }
 
 public machine check_remaining(remaining: u64, previous: u64, length: u64)
