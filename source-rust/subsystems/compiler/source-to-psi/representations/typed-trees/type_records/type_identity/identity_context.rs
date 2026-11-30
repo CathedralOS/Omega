@@ -1,0 +1,1760 @@
+use super::LifetimeParameterIdentity;
+use crate::source_state::TypedTrees;
+use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
+use crate::source_state::type_identity::substitution;
+use crate::source_state::type_system::type_identity::constraint_identity::{
+    NormalizedConstraint, atom, bare, byte_atom, compound, normalize_array_length,
+    normalize_constrained_base, normalized_constraints,
+};
+use crate::source_state::type_system::type_identity::open_index_identity::index_binary_operator_name;
+use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+use crate::source_symbols::JoinedPath;
+use application_identity::type_identity::vocabulary::IndexForm;
+use application_identity::type_identity::vocabulary::Label;
+use application_identity::type_identity::vocabulary::NameForm;
+use application_identity::type_identity::vocabulary::OwnerForm;
+use application_identity::type_identity::vocabulary::RegionForm;
+use application_identity::type_identity::vocabulary::Spelled;
+use application_identity::type_identity::vocabulary::TypeForm;
+use std::cell::Cell;
+use symbols::SymbolHandle;
+
+use super::normalized_identities::{IdentityPart, TypeIdentityId};
+
+/// A compound identity whose parts are normalized, before the caller
+/// chooses to intern it or only to read its text.
+pub(crate) struct Composite {
+    tag: &'static str,
+    parts: Vec<IdentityPart>,
+}
+
+impl Composite {
+    pub(crate) fn new(tag: impl Spelled, parts: impl IntoIterator<Item = IdentityPart>) -> Self {
+        Self {
+            tag: tag.spelling(),
+            parts: parts.into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn intern(self, program: &TypedTrees) -> TypeIdentityId {
+        program
+            .type_identities
+            .intern_composite(self.tag, self.parts)
+    }
+
+    pub(crate) fn text(self, program: &TypedTrees) -> String {
+        program
+            .type_identities
+            .composite_text(self.tag, &self.parts)
+    }
+}
+
+fn text_identity(program: &TypedTrees, text: String) -> TypeIdentityId {
+    program.type_identities.intern(&text)
+}
+
+#[cfg(test)]
+pub(crate) mod argument_roles_tests;
+pub(crate) mod match_dispatch;
+
+/// A callable's own regions are universally instantiated at each call.
+/// Captured regions retain the exact declaration that supplied them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SignatureRegion {
+    Bound(usize),
+    Captured(LifetimeParameterIdentity),
+    /// An omitted region of one fixed enclosing type argument. Its source
+    /// application may choose any region; the callback must accept all of
+    /// them while repeated uses of that type argument keep the same choice.
+    Argument {
+        binding: usize,
+        ordinal: usize,
+    },
+}
+
+pub(crate) struct SignatureTypeIdentityContext<'scope> {
+    pub(crate) binders: Vec<(SymbolHandle, String)>,
+    pub(crate) signature: (SymbolHandle, SymbolHandle),
+    pub(crate) lifetime_owners: &'scope [(SymbolHandle, usize)],
+    pub(crate) substitutions: &'scope [(SymbolHandle, TypeReferenceHandle)],
+    pub(crate) region_projection: Option<&'scope dyn Fn(SignatureRegion) -> SignatureRegion>,
+}
+
+#[derive(Default)]
+pub(crate) struct TypeIdentityContext<'binders> {
+    pub(crate) portable_machine_applications:
+        Option<&'binders super::portable_machine_applications::PortableMachineApplications>,
+    pub(crate) storage_value_indices: bool,
+    // A formed member keeps the source computation that produced its settled argument.
+    pub(crate) formation_source: bool,
+    pub(crate) declared_carrier: bool,
+    // Leave out the domains of every constrained type and keep everything
+    // else, lifetimes included: the identity of the carrier a qualified
+    // occurrence stores (`applied_carrier_identity_in_region_scope`).
+    pub(crate) erase_constraints: bool,
+    pub(crate) application_scopes: &'binders [super::AppliedTypeIdentityScope<'binders>],
+    pub(crate) application_owner: SymbolHandle,
+    pub(crate) application_argument_owner: SymbolHandle,
+    pub(crate) resolved_lifetimes:
+        &'binders [(LifetimeParameterIdentity, LifetimeParameterIdentity)],
+    pub(crate) lifetime_binders: &'binders [(LifetimeParameterIdentity, usize)],
+    pub(crate) active_runtime_call_expressions: &'binders [ExpressionHandle],
+    pub(crate) active_callable_signatures:
+        &'binders [&'binders crate::source_state::signature::StateSignature],
+    pub(crate) callable_scope_owners: &'binders [(SymbolHandle, SymbolHandle)],
+    pub(crate) callable_operand_shape: bool,
+    pub(crate) structural_callable_identity: bool,
+    // A complete declaration schema gives `result` one exact header owner.
+    // Other identity requests keep their existing descriptive behavior.
+    pub(crate) signature_owners: Option<(SymbolHandle, SymbolHandle)>,
+    pub(crate) invalid_application: Option<&'binders Cell<bool>>,
+    pub(crate) encountered_regions: Option<&'binders Cell<bool>>,
+    // A description can retain elision without claiming a concrete region.
+    // Existing checked identities point this observation at their error flag.
+    pub(crate) encountered_elided_regions: Option<&'binders Cell<bool>>,
+    // A requirement schema's declared types give each elided signature
+    // position the lifetime stage 05 gives it, so a receiver can derive
+    // the same loan groups from the schema alone.
+    pub(crate) signature_elision: Option<&'binders SignatureElision>,
+    pub(crate) signature_region_projection:
+        Option<&'binders dyn Fn(SignatureRegion) -> SignatureRegion>,
+    pub(crate) binders: &'binders [(SymbolHandle, String)],
+    pub(crate) substitutions: &'binders [(SymbolHandle, TypeReferenceHandle)],
+    // Caller type arguments retain their supplying regions. They must not
+    // acquire a lifetime from the receiving signature's same-spelled tag.
+    pub(crate) require_owned_substitution_regions: bool,
+    pub(crate) signature_argument: Option<usize>,
+    pub(crate) substitution_scope_starts: &'binders [usize],
+    pub(crate) substitution_semantics: SubstitutionSemantics,
+    pub(crate) active_const_substitutions: &'binders [SymbolHandle],
+    pub(crate) index_substitutions:
+        &'binders [(SymbolHandle, super::IndexIdentityArgument<'binders>)],
+    pub(crate) invalid_index_argument: Option<&'binders Cell<bool>>,
+    pub(crate) match_subjects:
+        &'binders [arena::Handle<crate::source_state::expression::CompletedValueCapture>],
+    pub(crate) exact_toolchain_sources: &'binders [(source_text::SourceId, [u8; 32])],
+    pub(crate) missing_exact_nominal_owner: Option<&'binders Cell<bool>>,
+    pub(crate) qualification: TypeIdentityQualification,
+}
+
+/// lifetimes.md, "Returned views": in a signature's inputs each elided
+/// position is a fresh lifetime of the declaration; "For an elided
+/// output, one unambiguous reference input supplies the relation", and
+/// with none the result lifetime is chosen by the caller. Stage 05's
+/// `Elision::Inputs` and `Elision::Result` read the same rule, counting
+/// the requirement's own lifetimes, declared and minted.
+pub(crate) struct SignatureElision {
+    /// The next schema ordinal a fresh lifetime takes.
+    next: Cell<usize>,
+    minted: Cell<usize>,
+    position: Cell<ElidedPosition>,
+}
+
+#[derive(Clone, Copy)]
+enum ElidedPosition {
+    Fresh,
+    FirstResult,
+    Only(usize),
+    Ambiguous,
+}
+
+impl SignatureElision {
+    /// Fresh lifetimes take ordinals from `first`, after every declared one.
+    pub(crate) fn inputs(first: usize) -> Self {
+        Self {
+            next: Cell::new(first),
+            minted: Cell::new(0),
+            position: Cell::new(ElidedPosition::Fresh),
+        }
+    }
+
+    pub(crate) fn minted(&self) -> usize {
+        self.minted.get()
+    }
+
+    /// Enter the result, whose elided lifetime is the requirement's one
+    /// lifetime at ordinal `only`, a fresh one when it has none, and
+    /// ambiguous when it has several.
+    pub(crate) fn enter_result(&self, declared: usize, only: usize) {
+        self.position.set(match declared + self.minted.get() {
+            0 => ElidedPosition::FirstResult,
+            1 => ElidedPosition::Only(only),
+            _ => ElidedPosition::Ambiguous,
+        });
+    }
+
+    /// The schema ordinal of one elided position, or `None` when it is
+    /// ambiguous and needs an explicit relation.
+    pub(crate) fn region(&self) -> Option<usize> {
+        match self.position.get() {
+            ElidedPosition::Fresh | ElidedPosition::FirstResult => {
+                let ordinal = self.next.get();
+                self.next.set(ordinal + 1);
+                self.minted.set(self.minted.get() + 1);
+                // With no inputs the first result occurrence introduces
+                // one caller-chosen lifetime; later occurrences reuse it.
+                if matches!(self.position.get(), ElidedPosition::FirstResult) {
+                    self.position.set(ElidedPosition::Only(ordinal));
+                }
+                Some(ordinal)
+            }
+            ElidedPosition::Only(ordinal) => Some(ordinal),
+            ElidedPosition::Ambiguous => None,
+        }
+    }
+}
+
+use application_identity::type_identity::schema_region;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) enum SubstitutionSemantics {
+    #[default]
+    Transitive,
+    Simultaneous,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TypeIdentityQualification {
+    #[default]
+    Ordinary,
+    PackageQualified,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PackageQualifiedNominalOwner {
+    Package([u8; 32]),
+    ToolchainSource([u8; 32]),
+    Toolchain,
+    Unresolved,
+}
+
+impl PackageQualifiedNominalOwner {
+    fn encode(self) -> String {
+        match self {
+            Self::Package(digest) => byte_atom(OwnerForm::Package, &digest),
+            Self::ToolchainSource(digest) => byte_atom(OwnerForm::ToolchainSource, &digest),
+            Self::Toolchain => bare(OwnerForm::Toolchain),
+            Self::Unresolved => bare(OwnerForm::Unresolved),
+        }
+    }
+}
+
+impl TypeIdentityContext<'_> {
+    pub(super) fn index_source(
+        &self,
+        program: &TypedTrees,
+        expression: ExpressionHandle,
+    ) -> Option<ExpressionHandle> {
+        if !self.formation_source {
+            return Some(expression);
+        }
+        let source = program.expression_table.materialization_source(expression);
+        if source.is_valid() {
+            program
+                .expression_table
+                .expression_is_valid(source)
+                .then_some(source)
+        } else {
+            Some(expression)
+        }
+    }
+    pub(crate) fn enter_type_operand(
+        &self,
+        program: &TypedTrees,
+        reference: TypeReferenceHandle,
+    ) -> Self {
+        let operand_owner = program
+            .type_reference_table
+            .operand_lifetime_owner(reference);
+        if self.invalid_application.is_some()
+            && operand_owner.is_valid()
+            // An operand authored in the current declaration already has
+            // its application frames, including applied enclosing traits.
+            && operand_owner != self.application_owner
+            && !program
+                .type_reference_table
+                .has_resolved_operand_lifetimes(reference)
+            && !self.declared_carrier
+        {
+            Self {
+                application_owner: operand_owner,
+                application_scopes: self
+                    .application_scopes
+                    .iter()
+                    .rposition(|scope| {
+                        program.lifetime_declaration_owner(scope.declaration)
+                            == program.lifetime_declaration_owner(operand_owner)
+                    })
+                    .map_or(&[][..], |ordinal| &self.application_scopes[..=ordinal]),
+                ..*self
+            }
+        } else {
+            Self { ..*self }
+        }
+    }
+
+    /*
+        Type equality names the value an implementation constructs, so two
+        constructors of one value compare equal. A portable or
+        package-qualified identity keeps the written constructor: it names
+        the declaration an artifact depends on, and equal values must not
+        lose the dependencies of the one actually used.
+    */
+    pub(crate) fn identifies_constructed_values(&self) -> bool {
+        self.portable_machine_applications.is_none()
+            && self.qualification == TypeIdentityQualification::Ordinary
+    }
+
+    pub(crate) fn applied_argument(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<(super::IndexIdentityArgument<'_>, Self)> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        for (ordinal, scope) in self.application_scopes.iter().enumerate().rev() {
+            if let Some((_, argument)) =
+                scope.arguments.iter().find(|(binder, _)| *binder == symbol)
+            {
+                return Some((
+                    *argument,
+                    Self {
+                        application_scopes: &self.application_scopes[..ordinal],
+                        application_owner: scope.argument_owner,
+                        application_argument_owner: scope.argument_owner,
+                        ..*self
+                    },
+                ));
+            }
+        }
+        None
+    }
+
+    pub(crate) fn lifetime(&self, program: &TypedTrees, name: &str) -> String {
+        if self.structural_callable_identity {
+            let mut owner = program.lifetime_declaration_owner(self.application_owner);
+            let mut visited = Vec::new();
+            while owner.is_valid() && !visited.contains(&owner) {
+                visited.push(owner);
+                let parameters = self
+                    .active_callable_signatures
+                    .iter()
+                    .rev()
+                    .find(|signature| signature.symbol == owner)
+                    .map(|signature| signature.lifetime_parameters.as_slice())
+                    .or_else(|| super::declaration_lifetime_parameters(program, owner));
+                if let Some(ordinal) = parameters.and_then(|parameters| {
+                    parameters
+                        .iter()
+                        .position(|parameter| parameter.as_str() == name)
+                }) {
+                    let region = LifetimeParameterIdentity {
+                        declaration: owner,
+                        ordinal,
+                    };
+                    if self
+                        .lifetime_binders
+                        .iter()
+                        .any(|(bound, _)| *bound == region)
+                    {
+                        return self.encode_lifetime(program, region);
+                    }
+                    return self.resolved_lifetime(program, region);
+                }
+                let parent = self
+                    .callable_scope_owners
+                    .iter()
+                    .rev()
+                    .find(|(signature, _)| *signature == owner)
+                    .map_or_else(
+                        || program.declaration_scope_parent(owner),
+                        |(_, lexical)| *lexical,
+                    );
+                owner = program.lifetime_declaration_owner(parent);
+            }
+        }
+        if let Some((region, _)) = super::applied_lifetime_parameter_identity_with_supplier(
+            program,
+            self.application_owner,
+            name,
+            self.application_scopes,
+        ) {
+            return self.encode_lifetime(program, region);
+        }
+        if let Some(invalid) = self.invalid_application {
+            invalid.set(true);
+        }
+        bare(RegionForm::Unresolved)
+    }
+
+    pub(crate) fn replacement_context(&self) -> Self {
+        Self {
+            substitutions: match self.substitution_semantics {
+                SubstitutionSemantics::Transitive => self.substitutions,
+                SubstitutionSemantics::Simultaneous => &[],
+            },
+            ..*self
+        }
+    }
+
+    pub(crate) fn replacement_context_at(&self, replacement_ordinal: usize) -> Self {
+        let Some((scope_ordinal, start)) = self
+            .substitution_scope_starts
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, start)| **start <= replacement_ordinal)
+        else {
+            return self.replacement_context();
+        };
+        Self {
+            substitutions: &self.substitutions[..*start],
+            substitution_scope_starts: &self.substitution_scope_starts[..scope_ordinal],
+            ..*self
+        }
+    }
+
+    fn resolved_lifetime(&self, program: &TypedTrees, region: LifetimeParameterIdentity) -> String {
+        let Some((region, _)) = super::apply_resolved_lifetime_parameter_identity(
+            program,
+            region,
+            self.application_scopes,
+        ) else {
+            if let Some(invalid) = self.invalid_application {
+                invalid.set(true);
+            }
+            return bare(RegionForm::Unresolved);
+        };
+        self.encode_lifetime(program, region)
+    }
+
+    pub(crate) fn encode_lifetime(
+        &self,
+        program: &TypedTrees,
+        region: LifetimeParameterIdentity,
+    ) -> String {
+        let region = self
+            .resolved_lifetimes
+            .iter()
+            .find(|(parameter, _)| *parameter == region)
+            .map_or(region, |(_, argument)| *argument);
+        // A stored callable's own binders are universal inside its type.
+        // Callback comparison may instantiate the surrounding machine's
+        // regions, but must not instantiate or exchange these inner binders
+        // with captured outer regions. Keep their frame coordinates rigid.
+        if self.require_owned_substitution_regions
+            && let Some(depth) = self
+                .active_callable_signatures
+                .iter()
+                .rposition(|signature| signature.symbol == region.declaration)
+        {
+            return compound(
+                RegionForm::Region,
+                [
+                    atom(Label::Owner, &format!("callable:{depth}")),
+                    atom(Label::Ordinal, &region.ordinal.to_string()),
+                ],
+            );
+        }
+        let region = self
+            .lifetime_binders
+            .iter()
+            .find(|(parameter, _)| *parameter == region)
+            .map_or(SignatureRegion::Captured(region), |(_, binder)| {
+                SignatureRegion::Bound(*binder)
+            });
+        self.encode_signature_region(program, region)
+    }
+
+    pub(crate) fn encode_signature_region(
+        &self,
+        program: &TypedTrees,
+        region: SignatureRegion,
+    ) -> String {
+        let region = self
+            .signature_region_projection
+            .map_or(region, |projection| projection(region));
+        let region = match region {
+            SignatureRegion::Bound(ordinal) => return schema_region(ordinal),
+            SignatureRegion::Captured(region) => region,
+            SignatureRegion::Argument { binding, ordinal } => {
+                return compound(
+                    RegionForm::Region,
+                    [
+                        atom(Label::Owner, &format!("argument:{binding}")),
+                        atom(Label::Ordinal, &ordinal.to_string()),
+                    ],
+                );
+            }
+        };
+        if self.qualification == TypeIdentityQualification::PackageQualified
+            || self.structural_callable_identity
+        {
+            let identity = if self.portable_machine_applications.is_some()
+                || self.structural_callable_identity
+            {
+                super::lifetime_parameters::portable_lifetime_parameter_identity_in_context(
+                    program, region, self,
+                )
+            } else {
+                super::lifetime_parameters::portable_lifetime_parameter_identity(program, region)
+            };
+            if let Some(identity) = identity {
+                return identity;
+            }
+            if let Some(invalid) = self.invalid_application {
+                invalid.set(true);
+            }
+            return bare(RegionForm::Unresolved);
+        }
+        compound(
+            RegionForm::Region,
+            [
+                atom(
+                    Label::Owner,
+                    &format!(
+                        "{}:{}",
+                        region.declaration.arena_index(),
+                        region.declaration.generation()
+                    ),
+                ),
+                atom(Label::Ordinal, &region.ordinal.to_string()),
+            ],
+        )
+    }
+
+    fn encode_elided_signature_region(&self, program: &TypedTrees, ordinal: usize) -> String {
+        let region = self
+            .signature_argument
+            .map_or(SignatureRegion::Bound(ordinal), |binding| {
+                SignatureRegion::Argument { binding, ordinal }
+            });
+        self.encode_signature_region(program, region)
+    }
+
+    fn lifetime_slot(
+        &self,
+        program: &TypedTrees,
+        name: &crate::source_state::name::Identifier,
+        region: Option<LifetimeParameterIdentity>,
+    ) -> String {
+        if let Some(region) = region.filter(|region| region.declaration.is_valid()) {
+            if self.structural_callable_identity
+                && self
+                    .lifetime_binders
+                    .iter()
+                    .any(|(bound, _)| *bound == region)
+            {
+                return self.encode_lifetime(program, region);
+            }
+            self.resolved_lifetime(program, region)
+        } else {
+            self.lifetime(program, name.as_str())
+        }
+    }
+
+    pub(crate) fn name(
+        &self,
+        program: &TypedTrees,
+        symbol: SymbolHandle,
+        fallback: &str,
+    ) -> String {
+        if (self.structural_callable_identity || self.signature_owners.is_some())
+            && !symbol.is_valid()
+        {
+            return substitution::rejected(self);
+        }
+        if let Some((_, replacement)) = self
+            .binders
+            .iter()
+            .find(|(candidate, _)| *candidate == symbol)
+        {
+            return replacement.clone();
+        }
+        if !symbol.is_valid() && !fallback.contains("::") {
+            let mut replacements = self.binders.iter().filter(|(candidate, _)| {
+                candidate.is_valid() && program.symbols.name(*candidate) == fallback
+            });
+            if let Some((_, replacement)) = replacements.next() {
+                if replacements.any(|(_, other)| other != replacement) {
+                    return substitution::rejected(self);
+                }
+                return replacement.clone();
+            }
+        }
+        if symbol.is_valid() {
+            let path = program.symbols.display_path(symbol, "::");
+            if !path.is_empty() {
+                return self.qualify_non_binder_name(program, symbol, path);
+            }
+        }
+        self.qualify_non_binder_name(program, symbol, fallback.to_owned())
+    }
+
+    pub(crate) fn qualify_non_binder_name(
+        &self,
+        program: &TypedTrees,
+        symbol: SymbolHandle,
+        path: String,
+    ) -> String {
+        if let Some(projection) = self.portable_machine_applications
+            && let Some(identity) = projection.nominal_name(program, symbol, self)
+        {
+            return identity;
+        }
+        match super::derived_declarations::nominal_name(program, symbol, self, false) {
+            Ok(Some(identity)) => return identity,
+            Err(reason) => {
+                if let Some(missing) = self.missing_exact_nominal_owner {
+                    missing.set(true);
+                }
+                return atom(NameForm::InvalidDerivedOrigin, reason);
+            }
+            Ok(None) => {}
+        }
+        if self.qualification == TypeIdentityQualification::Ordinary
+            && (program.symbols.builtin_type_atom(symbol).is_some()
+                || (program.symbols.symbol_package_identity(symbol).is_none()
+                    && !program
+                        .symbols
+                        .symbol_source_origin(symbol)
+                        .is_some_and(source_admission::SourceOrigin::is_toolchain)))
+        {
+            return path;
+        }
+        if let Some(builtin_atom) = program.symbols.builtin_type_atom(symbol) {
+            return super::builtin_type_name(builtin_atom);
+        }
+        let owner = if let Some(package) = program.symbols.symbol_package_identity(symbol) {
+            PackageQualifiedNominalOwner::Package(package.digest())
+        } else if program
+            .symbols
+            .symbol_source_origin(symbol)
+            .is_some_and(source_admission::SourceOrigin::is_toolchain)
+        {
+            let span = program.symbols.symbol_provenance_source_span(symbol);
+            span.and_then(|span| {
+                self.exact_toolchain_sources
+                    .iter()
+                    .find(|(source_id, _)| *source_id == span.source_id)
+                    .map(|(_, digest)| *digest)
+            })
+            // A caller that requires an exact owner but did not pass this
+            // source's digest gets the digest of the declaring file
+            // itself: the same value a complete source list supplies.
+            .or_else(|| {
+                self.missing_exact_nominal_owner?;
+                let file = program.symbols.source_file(span?)?;
+                source_admission::source_identity::toolchain_source_identity_digest(file).ok()
+            })
+            .map(PackageQualifiedNominalOwner::ToolchainSource)
+            .unwrap_or_else(|| {
+                if let Some(missing) = self.missing_exact_nominal_owner {
+                    missing.set(true);
+                }
+                PackageQualifiedNominalOwner::Toolchain
+            })
+        } else {
+            if let Some(missing) = self.missing_exact_nominal_owner {
+                missing.set(true);
+            }
+            PackageQualifiedNominalOwner::Unresolved
+        };
+        let path = match program.file_declaration_path(symbol, path) {
+            Ok(path) => path,
+            Err(reason) => {
+                if let Some(missing) = self.missing_exact_nominal_owner {
+                    missing.set(true);
+                }
+                return atom(NameForm::InvalidDerivedOrigin, &reason);
+            }
+        };
+        package_qualified_nominal_name(owner, &path)
+    }
+}
+
+pub(crate) fn package_qualified_nominal_name(
+    owner: PackageQualifiedNominalOwner,
+    path: &str,
+) -> String {
+    compound(NameForm::Nominal, [owner.encode(), atom(Label::Path, path)])
+}
+
+fn elided_signature_lifetime_count(
+    program: &TypedTrees,
+    symbol: SymbolHandle,
+    context: &TypeIdentityContext<'_>,
+) -> usize {
+    if context.signature_elision.is_none() {
+        return 0;
+    }
+    if let Some(declaration) = program.unique_data_definition_by_symbol(symbol) {
+        return declaration.lifetime_parameters.len();
+    }
+    if program.data_definition_by_symbol(symbol).is_some() {
+        // An ambiguous declaration cannot supply a guessed empty arity.
+        let _ = substitution::rejected(context);
+    }
+    0
+}
+
+fn generic_type_identity(
+    program: &TypedTrees,
+    symbol: SymbolHandle,
+    name: &str,
+    lifetimes: &[crate::source_state::name::Identifier],
+    regions: &[LifetimeParameterIdentity],
+    arguments: impl Iterator<Item = IdentityPart>,
+    context: &TypeIdentityContext<'_>,
+) -> Composite {
+    let mut arguments = arguments.peekable();
+    if context.declared_carrier && arguments.peek().is_none() {
+        return Composite::new(
+            TypeForm::Named,
+            [IdentityPart::Text(normalize_const_or_nominal_name(
+                program,
+                symbol,
+                name,
+                Label::Name,
+                context,
+            ))],
+        );
+    }
+    let regions = if context.invalid_application.is_some()
+        && !context.declared_carrier
+        && !context.callable_operand_shape
+    {
+        if lifetimes.is_empty() {
+            (0..elided_signature_lifetime_count(program, symbol, context))
+                .map(|_| {
+                    context
+                        .signature_elision
+                        .and_then(SignatureElision::region)
+                        .map_or_else(
+                            || substitution::rejected(context),
+                            |ordinal| context.encode_elided_signature_region(program, ordinal),
+                        )
+                })
+                .collect::<Vec<_>>()
+        } else {
+            lifetimes
+                .iter()
+                .enumerate()
+                .map(|(ordinal, lifetime)| {
+                    context.lifetime_slot(program, lifetime, regions.get(ordinal).copied())
+                })
+                .collect()
+        }
+    } else {
+        Vec::new()
+    };
+    Composite::new(
+        TypeForm::Generic,
+        std::iter::once(atom(Label::Name, &context.name(program, symbol, name)))
+            .chain(regions)
+            .map(IdentityPart::Text)
+            .chain(arguments),
+    )
+}
+
+fn generic_reference_identity<'program>(
+    program: &'program TypedTrees,
+    mut symbol: SymbolHandle,
+    mut name: &'program crate::source_state::name::Identifier,
+    lifetimes: &[crate::source_state::name::Identifier],
+    regions: &[LifetimeParameterIdentity],
+    mut arguments: arena::HandleSpan<TypeReferenceHandle>,
+    context: &TypeIdentityContext<'_>,
+) -> Composite {
+    if arguments.is_empty()
+        && let Some(definition) = program.unique_data_definition_by_symbol(symbol)
+        && program.data_type_parameters(definition).is_empty()
+        && let Some(origin) = definition.generic_instance
+        && program.type_reference_table.contains_type_reference(origin)
+        && let TypeReferenceNode::Generic {
+            base_symbol,
+            base_name,
+            arguments: origin_arguments,
+            lifetime_arguments: origin_lifetimes,
+        } = program.type_reference_table.type_reference(origin)
+        && *base_symbol != symbol
+    {
+        if let Some(encountered) = context.encountered_regions
+            && (!origin_lifetimes.is_empty()
+                || program
+                    .data_definition_by_symbol(*base_symbol)
+                    .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty()))
+        {
+            encountered.set(true);
+        }
+        symbol = *base_symbol;
+        name = base_name;
+        arguments = *origin_arguments;
+    }
+    let constructed = context.identifies_constructed_values();
+    let lifetime_is_relevant =
+        |ordinal| !constructed || program.application_lifetime_is_relevant(symbol, ordinal);
+    let argument_is_relevant =
+        |ordinal| !constructed || program.application_argument_is_relevant(symbol, ordinal);
+    let lifetimes = lifetimes
+        .iter()
+        .enumerate()
+        .filter(|(ordinal, _)| lifetime_is_relevant(*ordinal))
+        .map(|(_, lifetime)| lifetime.clone())
+        .collect::<Vec<_>>();
+    let regions = regions
+        .iter()
+        .enumerate()
+        .filter(|(ordinal, _)| lifetime_is_relevant(*ordinal))
+        .map(|(_, region)| *region)
+        .collect::<Vec<_>>();
+    let (lifetimes, regions) = (lifetimes.as_slice(), regions.as_slice());
+    let arguments = program
+        .type_reference_handles(arguments)
+        .iter()
+        .enumerate()
+        .filter(|(ordinal, _)| argument_is_relevant(*ordinal))
+        .collect::<Vec<_>>();
+    let parameters = program.declaration_type_parameters(symbol);
+    if constructed {
+        symbol = program.implementation_value_head(symbol);
+    }
+    if arguments.is_empty()
+        && ((lifetimes.is_empty()
+            && elided_signature_lifetime_count(program, symbol, context) == 0)
+            || context.invalid_application.is_none()
+            || context.declared_carrier)
+    {
+        return Composite::new(
+            TypeForm::Named,
+            [IdentityPart::Text(normalize_const_or_nominal_name(
+                program,
+                symbol,
+                name.as_str(),
+                Label::Name,
+                context,
+            ))],
+        );
+    }
+    generic_type_identity(
+        program,
+        symbol,
+        name.as_str(),
+        lifetimes,
+        regions,
+        arguments.into_iter().map(|(ordinal, argument)| {
+            if context.storage_value_indices
+                && parameters.get(ordinal).is_some_and(|parameter| {
+                    super::storage_identity::independent_value_index(program, symbol, parameter)
+                })
+            {
+                return IdentityPart::Text(bare(TypeForm::Unit));
+            }
+            if context.invalid_application.is_some()
+                && parameters.get(ordinal).is_some_and(|parameter| {
+                    matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Machine { .. }
+                    ) && program.trait_argument_uses_index_value(&parameter.kind, *argument)
+                })
+            {
+                return IdentityPart::Text(
+                    match program.static_operand_from_type_reference(*argument) {
+                        Ok(selected) => substitution::index_argument(
+                            program,
+                            super::IndexIdentityArgument::StaticArgument(&selected),
+                            context,
+                        ),
+                        Err(_) => substitution::rejected(context),
+                    },
+                );
+            }
+            let is_index = parameters
+                .get(ordinal)
+                .is_some_and(|parameter| parameter.kind.is_const_or_value());
+            if is_index {
+                IdentityPart::Text(substitution::index_argument(
+                    program,
+                    super::IndexIdentityArgument::TypeReference(*argument),
+                    context,
+                ))
+            } else {
+                IdentityPart::Identity(normalize_type_identity(program, *argument, context))
+            }
+        }),
+        context,
+    )
+}
+
+pub(crate) fn static_nominal_argument_identity(
+    program: &TypedTrees,
+    argument: &crate::source_state::expression::StaticMachineArgument,
+    context: &TypeIdentityContext<'_>,
+) -> Option<String> {
+    if argument
+        .application
+        .as_ref()
+        .is_some_and(|application| application.member.is_valid())
+    {
+        return None;
+    }
+    if context.invalid_application.is_none()
+        || !argument.symbol.is_valid()
+        || !matches!(
+            program.symbols.get(argument.symbol).kind,
+            symbols::SymbolKind::Data
+                | symbols::SymbolKind::BuiltinType
+                | symbols::SymbolKind::TypeParameter
+                | symbols::SymbolKind::ConformanceParameter
+        )
+    {
+        return None;
+    }
+    if let Some((replacement, outer)) = context.applied_argument(argument.symbol) {
+        return Some(substitution::index_argument(program, replacement, &outer));
+    }
+    if argument.application.is_none()
+        && program
+            .data_type_parameter_by_symbol(argument.symbol)
+            .is_some_and(|binder| binder.kind.is_const_or_value())
+    {
+        return None;
+    }
+    let constructed = context.identifies_constructed_values();
+    let head = if constructed {
+        program.implementation_value_head(argument.symbol)
+    } else {
+        argument.symbol
+    };
+    if let Some(application) = &argument.application {
+        let lifetimes = application
+            .lifetime_arguments
+            .iter()
+            .enumerate()
+            .filter(|(ordinal, _)| {
+                !constructed || program.application_lifetime_is_relevant(argument.symbol, *ordinal)
+            })
+            .map(|(_, lifetime)| lifetime.clone())
+            .collect::<Vec<_>>();
+        let arguments = application
+            .arguments
+            .iter()
+            .enumerate()
+            .filter(|(ordinal, _)| {
+                !constructed || program.application_argument_is_relevant(argument.symbol, *ordinal)
+            })
+            .map(|(_, argument)| {
+                substitution::index_argument(
+                    program,
+                    super::IndexIdentityArgument::StaticArgument(argument),
+                    context,
+                )
+            })
+            .collect::<Vec<_>>();
+        let binders_dropped = lifetimes.len() != application.lifetime_arguments.len()
+            || arguments.len() != application.arguments.len();
+        if (head != argument.symbol || binders_dropped)
+            && lifetimes.is_empty()
+            && arguments.is_empty()
+        {
+            return Some(compound(
+                TypeForm::Named,
+                [normalize_const_or_nominal_name(
+                    program,
+                    head,
+                    "",
+                    Label::Name,
+                    context,
+                )],
+            ));
+        }
+        return Some(
+            generic_type_identity(
+                program,
+                head,
+                "",
+                &lifetimes,
+                &[],
+                arguments.into_iter().map(IdentityPart::Text),
+                context,
+            )
+            .text(program),
+        );
+    }
+    if let Some(origin) = program
+        .data_definition_by_symbol(argument.symbol)
+        .and_then(|data| data.generic_instance)
+    {
+        return Some(normalize_type_reference(program, origin, context));
+    }
+    Some(compound(
+        TypeForm::Named,
+        [normalize_const_or_nominal_name(
+            program,
+            head,
+            "",
+            Label::Name,
+            context,
+        )],
+    ))
+}
+
+/// The text of a type's identity, for a caller that spells it into
+/// a larger text of its own.
+pub(crate) fn normalize_type_reference(
+    program: &TypedTrees,
+    type_reference: TypeReferenceHandle,
+    context: &TypeIdentityContext<'_>,
+) -> String {
+    let identity = normalize_type_identity(program, type_reference, context);
+    program
+        .type_identities
+        .text(identity)
+        .expect("a normalized identity was minted by the program's table")
+        .to_owned()
+}
+
+/// The identity of a type under `context`. A compound type is composed
+/// from its children's identities, so a type whose structure the program
+/// has already met finds its identity without spelling its text again.
+pub(crate) fn normalize_type_identity(
+    program: &TypedTrees,
+    type_reference: TypeReferenceHandle,
+    context: &TypeIdentityContext<'_>,
+) -> TypeIdentityId {
+    if let Some(encountered) = context.encountered_regions {
+        let has_regions = match program.type_reference_table.type_reference(type_reference) {
+            TypeReferenceNode::Reference { .. } => true,
+            TypeReferenceNode::Generic {
+                base_symbol,
+                lifetime_arguments,
+                ..
+            } => {
+                !lifetime_arguments.is_empty()
+                    || program
+                        .data_definition_by_symbol(*base_symbol)
+                        .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
+                    || program
+                        .trait_definition_by_symbol(*base_symbol)
+                        .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
+            }
+            TypeReferenceNode::Named { symbol, .. } => {
+                program
+                    .data_definition_by_symbol(*symbol)
+                    .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
+                    || program
+                        .trait_definition_by_symbol(*symbol)
+                        .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
+            }
+            _ => false,
+        };
+        if has_regions {
+            encountered.set(true);
+        }
+    }
+    let scoped_context = context.enter_type_operand(program, type_reference);
+    let context = &scoped_context;
+    if let TypeReferenceNode::Named { symbol, .. } =
+        program.type_reference_table.type_reference(type_reference)
+        && let Some((argument, outer)) = context.applied_argument(*symbol)
+    {
+        return text_identity(
+            program,
+            substitution::index_argument(program, argument, &outer),
+        );
+    }
+    if let TypeReferenceNode::Named { symbol, .. } =
+        program.type_reference_table.type_reference(type_reference)
+        && let Some((
+            _,
+            super::IndexIdentityArgument::TypeReference(reference)
+            | super::IndexIdentityArgument::TypeArgument(reference),
+        )) = context
+            .index_substitutions
+            .iter()
+            .find(|(binder, _)| binder == symbol)
+    {
+        return normalize_type_identity(
+            program,
+            *reference,
+            &TypeIdentityContext {
+                index_substitutions: &[],
+                ..*context
+            },
+        );
+    }
+    if let TypeReferenceNode::Named { symbol, .. } =
+        program.type_reference_table.type_reference(type_reference)
+        && let Some(generic_instance) = program
+            .data_definition_by_symbol(*symbol)
+            .and_then(|definition| definition.generic_instance)
+        && generic_instance != type_reference
+    {
+        return normalize_type_identity(program, generic_instance, context);
+    }
+    if let TypeReferenceNode::Named { symbol, .. } =
+        program.type_reference_table.type_reference(type_reference)
+        && let Some((ordinal, (_, replacement))) = context
+            .substitutions
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, (candidate, _))| candidate == symbol)
+        && *replacement != type_reference
+    {
+        let replacement_context = context.replacement_context_at(ordinal);
+        // The actual type's omitted regions are universally arbitrary, but
+        // fixed across every use of this binding, including the result.
+        // They establish no storage or loan; owned named regions retain
+        // their original declaration instead of entering this local scope.
+        let argument_elision = SignatureElision::inputs(0);
+        let replacement_context = if context.require_owned_substitution_regions {
+            let owner = program
+                .type_reference_table
+                .operand_lifetime_owner(*replacement);
+            TypeIdentityContext {
+                application_owner: owner,
+                application_argument_owner: owner,
+                application_scopes: &[],
+                signature_elision: Some(&argument_elision),
+                signature_argument: Some(ordinal),
+                ..replacement_context
+            }
+        } else {
+            replacement_context
+        };
+        return normalize_type_identity(program, *replacement, &replacement_context);
+    }
+    match program.type_reference_table.type_reference(type_reference) {
+        TypeReferenceNode::Reference {
+            referee,
+            access,
+            lifetime,
+        } => {
+            // Reserve the outer reference binder before its referent.
+            let region = context
+                .invalid_application
+                .filter(|_| !context.declared_carrier && !context.callable_operand_shape)
+                .filter(|_| {
+                    context.active_callable_signatures.is_empty()
+                        || lifetime.is_some()
+                        || !program
+                            .type_reference_table
+                            .operand_lifetimes(type_reference)
+                            .is_empty()
+                })
+                .map(|_| {
+                    lifetime.as_ref().map_or_else(
+                        || {
+                            if let Some(elision) = context.signature_elision {
+                                if let Some(ordinal) = elision.region() {
+                                    return context
+                                        .encode_elided_signature_region(program, ordinal);
+                                }
+                            } else if let Some(region) = program
+                                .type_reference_table
+                                .operand_lifetimes(type_reference)
+                                .first()
+                            {
+                                return context.resolved_lifetime(program, *region);
+                            }
+                            if context.qualification == TypeIdentityQualification::PackageQualified
+                                && let Some(elided) = context.encountered_elided_regions
+                            {
+                                elided.set(true);
+                            }
+                            bare(RegionForm::Elided)
+                        },
+                        |lifetime| {
+                            context.lifetime_slot(
+                                program,
+                                lifetime,
+                                program
+                                    .type_reference_table
+                                    .operand_lifetimes(type_reference)
+                                    .first()
+                                    .copied(),
+                            )
+                        },
+                    )
+                });
+            Composite::new(
+                match access {
+                    language_core::ReferenceAccess::Shared => TypeForm::Reference,
+                    language_core::ReferenceAccess::Mutable => TypeForm::MutableReference,
+                    language_core::ReferenceAccess::WriteOnly => TypeForm::WriteOnlyReference,
+                },
+                std::iter::once(IdentityPart::Identity(normalize_type_identity(
+                    program, *referee, context,
+                )))
+                .chain(region.map(IdentityPart::Text)),
+            )
+            .intern(program)
+        }
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            if context.declared_carrier || context.erase_constraints {
+                return normalize_type_identity(program, *base_type, context);
+            }
+            let (base, mut all_constraints) =
+                normalize_constrained_base(program, *base_type, context);
+            all_constraints.extend(normalized_constraints(program, *constraints, context));
+            all_constraints.sort();
+            all_constraints.dedup();
+            Composite::new(
+                TypeForm::Constrained,
+                std::iter::once(base)
+                    .chain(
+                        all_constraints
+                            .into_iter()
+                            .map(NormalizedConstraint::encode),
+                    )
+                    .map(IdentityPart::Text),
+            )
+            .intern(program)
+        }
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length,
+        } => Composite::new(
+            TypeForm::Array,
+            [
+                IdentityPart::Identity(normalize_type_identity(program, *element_type, context)),
+                IdentityPart::Text(normalize_array_length(
+                    program,
+                    type_reference,
+                    length,
+                    context,
+                )),
+            ],
+        )
+        .intern(program),
+        TypeReferenceNode::Slice { element_type } => Composite::new(
+            TypeForm::Slice,
+            [IdentityPart::Identity(normalize_type_identity(
+                program,
+                *element_type,
+                context,
+            ))],
+        )
+        .intern(program),
+        TypeReferenceNode::Generic {
+            base_symbol,
+            base_name,
+            lifetime_arguments,
+            arguments,
+            ..
+        } => generic_reference_identity(
+            program,
+            *base_symbol,
+            base_name,
+            lifetime_arguments,
+            program
+                .type_reference_table
+                .operand_lifetimes(type_reference),
+            *arguments,
+            context,
+        )
+        .intern(program),
+        TypeReferenceNode::ConstExpression(expression) => Composite::new(
+            TypeForm::IndexExpression,
+            [IdentityPart::Text(normalize_index_expression(
+                program,
+                *expression,
+                context,
+            ))],
+        )
+        .intern(program),
+        TypeReferenceNode::Callable { contract } => {
+            // The callable type owns its invocation lifetimes; an outer
+            // callback signature or type argument does not supply elision
+            // for the callable's independent parameter/result contract.
+            let nested = TypeIdentityContext {
+                signature_elision: if context.require_owned_substitution_regions {
+                    None
+                } else {
+                    context.signature_elision
+                },
+                signature_argument: if context.require_owned_substitution_regions {
+                    None
+                } else {
+                    context.signature_argument
+                },
+                ..*context
+            };
+            text_identity(
+                program,
+                crate::source_state::runtime_callable_identity::normalize_contract(
+                    program, *contract, &nested,
+                )
+                .unwrap_or_else(|_| substitution::rejected(context)),
+            )
+        }
+        TypeReferenceNode::Named { symbol, name: _ }
+            if (context.structural_callable_identity || context.signature_owners.is_some())
+                && !symbol.is_valid() =>
+        {
+            text_identity(program, substitution::rejected(context))
+        }
+        TypeReferenceNode::Named { symbol, name }
+            if elided_signature_lifetime_count(program, *symbol, context) != 0 =>
+        {
+            generic_reference_identity(
+                program,
+                *symbol,
+                name,
+                &[],
+                &[],
+                arena::HandleSpan::empty(),
+                context,
+            )
+            .intern(program)
+        }
+        TypeReferenceNode::Named { symbol, name } => Composite::new(
+            TypeForm::Named,
+            [IdentityPart::Text(normalize_const_or_nominal_name(
+                program,
+                if context.identifies_constructed_values() {
+                    program.implementation_value_head(*symbol)
+                } else {
+                    *symbol
+                },
+                name.as_str(),
+                Label::Name,
+                context,
+            ))],
+        )
+        .intern(program),
+        TypeReferenceNode::Unit => text_identity(program, bare(TypeForm::Unit)),
+    }
+}
+
+fn formation_call_target(
+    program: &TypedTrees,
+    call: &crate::source_state::expression::TableCallExpression,
+) -> SymbolHandle {
+    // Preparation may replace the entry of a source application with a specialized
+    // entry. Its original selection and explicit arguments still form the member.
+    let Some(authored) = call.authored_call_binding else {
+        return call.target_symbol;
+    };
+    let Some((machine, _)) = program.machine_by_entry_state_symbol(call.target_symbol) else {
+        return call.target_symbol;
+    };
+    let Some(instance) = program.machine_specialization(machine.symbol) else {
+        return call.target_symbol;
+    };
+    if let Some((selected, _)) = program.machine_by_entry_state_symbol(authored.selected)
+        && instance.template == selected.symbol
+        && program.specialization_binding_declaration(instance) == Ok(selected.symbol)
+        && instance.conformance_arguments.is_empty()
+        && instance.conformance_applications.is_empty()
+        && program
+            .expression_table
+            .static_machine_application_is_valid(call.authored_machine_application)
+        && program.static_machine_application_arguments(instance.binding_application)
+            == program.static_machine_application_arguments(call.authored_machine_application)
+    {
+        authored.selected
+    } else {
+        call.target_symbol
+    }
+}
+
+pub(crate) fn normalize_index_expression(
+    program: &TypedTrees,
+    expression: ExpressionHandle,
+    context: &TypeIdentityContext<'_>,
+) -> String {
+    let Some(expression) = context.index_source(program, expression) else {
+        return substitution::rejected(context);
+    };
+    match program.expression_table.expression(expression) {
+        ExpressionNode::Name(path) => {
+            if context.structural_callable_identity
+                && (path.reserved_result_of.is_valid()
+                    || program.expression_table.names_reserved_result(expression))
+            {
+                if !program.expression_table.names_reserved_result(expression)
+                    || !program
+                        .symbols
+                        .symbols()
+                        .nodes()
+                        .is_valid(path.reserved_result_of)
+                {
+                    return substitution::rejected(context);
+                }
+                // A signature's reserved result uses its active frame
+                // coordinate. Authenticate its owner and shape before
+                // alpha-normalizing that declaration-owned binder.
+                let Some(depth) = context
+                    .active_callable_signatures
+                    .iter()
+                    .rposition(|signature| signature.symbol == path.reserved_result_of)
+                else {
+                    return substitution::rejected(context);
+                };
+                return atom(IndexForm::ConstName, &format!("$C{depth}R"));
+            }
+            if let Some((machine, entry)) = context.signature_owners {
+                if path.reserved_result_of.is_valid() {
+                    return if path.reserved_result_of == machine || path.reserved_result_of == entry
+                    {
+                        atom(IndexForm::ConstName, "$result")
+                    } else {
+                        substitution::rejected(context)
+                    };
+                }
+                if program.expression_table.names_reserved_result(expression) {
+                    return substitution::rejected(context);
+                }
+            }
+            if path.static_application.is_valid() {
+                return match program
+                    .expression_table
+                    .static_member(path.static_application)
+                {
+                    Some(argument) => substitution::index_argument(
+                        program,
+                        crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
+                            argument,
+                        ),
+                        context,
+                    ),
+                    None => substitution::rejected(context),
+                };
+            }
+            let members = program.expression_table.name_path_members(path.members);
+            let fallback = members.joined_path();
+            let symbol = if path.symbol.is_valid() {
+                path.symbol
+            } else if members.len() == 1 {
+                path.head_symbol
+            } else {
+                SymbolHandle::invalid()
+            };
+            if (context.structural_callable_identity || context.signature_owners.is_some())
+                && !symbol.is_valid()
+            {
+                return substitution::rejected(context);
+            }
+            let identity =
+                substitution::index(program, symbol, &fallback, context).unwrap_or_else(|| {
+                    substitution::index_name(program, symbol, fallback.as_str(), context)
+                });
+            if program.pattern_component(expression) == Some(language_core::PatternComponent::Case)
+            {
+                compound(IndexForm::CaseComponent, [identity])
+            } else {
+                identity
+            }
+        }
+        ExpressionNode::Binary(binary) => {
+            let operator = index_binary_operator_name(binary.operator);
+            let operands = [binary.left, binary.right]
+                .map(|operand| normalize_index_expression(program, operand, context));
+            if binary.policy == numerics::arithmetic::ArithmeticDomain::Exact {
+                return compound(operator, operands);
+            }
+            let Some(carriers) = binary.policy_operands else {
+                return substitution::rejected(context);
+            };
+            let policy = atom(Label::Domain, binary.policy.name());
+            compound(
+                operator,
+                std::iter::once(policy)
+                    .chain(carriers.map(|carrier| atom(Label::Type, &carrier.to_string())))
+                    .chain(operands),
+            )
+        }
+        ExpressionNode::Integer(value) => substitution::index_integer(value, context),
+        ExpressionNode::Unary(unary) => compound(
+            match unary.operator {
+                crate::source_state::expression::UnaryOperator::Dereference => {
+                    return substitution::rejected(context);
+                }
+                crate::source_state::expression::UnaryOperator::BitwiseNot => IndexForm::BitwiseNot,
+                crate::source_state::expression::UnaryOperator::LogicalNot => IndexForm::LogicalNot,
+            },
+            [normalize_index_expression(program, unary.operand, context)],
+        ),
+        ExpressionNode::Boolean(value) => atom(IndexForm::Boolean, &value.to_string()),
+        ExpressionNode::Float(value) => atom(IndexForm::Float, &value.to_string()),
+        ExpressionNode::UndeterminedNaN(format) => atom(IndexForm::UndeterminedNan, format.name()),
+        ExpressionNode::String(value) => byte_atom(IndexForm::String, value),
+        ExpressionNode::ArrayLiteral(elements) => compound(
+            IndexForm::ArrayLiteral,
+            program
+                .expression_table
+                .expression_handles(*elements)
+                .iter()
+                .map(|element| normalize_index_expression(program, *element, context)),
+        ),
+        // A block value is no index term.
+        ExpressionNode::Block(_) => substitution::rejected(context),
+        ExpressionNode::Match(dispatch) => {
+            match_dispatch::normalize_match(program, expression, dispatch, context)
+        }
+        ExpressionNode::SavedSubject(saved) => {
+            match_dispatch::normalize_saved_subject(program, saved, context)
+        }
+        ExpressionNode::Atomic(atomic) => {
+            let mut parts = atomic
+                .inputs()
+                .chain(std::iter::once(atomic.result))
+                .map(|input| normalize_index_expression(program, input, context))
+                .collect::<Vec<_>>();
+            parts.push(atom(Label::Ordering, &format!("{:?}", atomic.ordering)));
+            parts.push(atom(
+                Label::ResultCustody,
+                &format!("{:?}", atomic.result_custody),
+            ));
+            compound(IndexForm::Atomic, parts)
+        }
+        ExpressionNode::Cast(cast) => compound(
+            IndexForm::Cast,
+            [
+                normalize_index_expression(program, cast.value, context),
+                normalize_type_reference(program, cast.target_type, context),
+                atom(Label::Domain, cast.domain.name()),
+            ],
+        ),
+        ExpressionNode::Call(call) if call.runtime_call.is_some() => {
+            let Some(binding) = call.runtime_call else {
+                return substitution::rejected(context);
+            };
+            if !program.expression_table.expression_is_valid(binding.callee)
+                || context
+                    .active_runtime_call_expressions
+                    .contains(&expression)
+            {
+                return substitution::rejected(context);
+            }
+            let mut active = context.active_runtime_call_expressions.to_vec();
+            active.push(expression);
+            let nested = TypeIdentityContext {
+                active_runtime_call_expressions: &active,
+                structural_callable_identity: true,
+                ..*context
+            };
+            let Ok(contract) = crate::source_state::runtime_callable_identity::normalize_contract(
+                program,
+                binding.contract,
+                &nested,
+            ) else {
+                return substitution::rejected(context);
+            };
+            let arguments =
+                crate::source_state::references::StaticArgumentCall::Expression(expression, call)
+                    .arguments(program);
+            compound(
+                IndexForm::RuntimeCall,
+                [
+                    normalize_index_expression(program, binding.callee, &nested),
+                    contract,
+                ]
+                .into_iter()
+                .chain((!arguments.is_empty()).then(|| {
+                    compound(
+                        Label::StaticArguments,
+                        arguments.iter().map(|argument| {
+                            substitution::index_argument(
+                                program,
+                                super::IndexIdentityArgument::StaticArgument(argument),
+                                &nested,
+                            )
+                        }),
+                    )
+                }))
+                .chain(
+                    program
+                        .expression_table
+                        .expression_handles(call.arguments)
+                        .iter()
+                        .map(|argument| normalize_index_expression(program, *argument, &nested)),
+                ),
+            )
+        }
+        ExpressionNode::Call(call) => compound(
+            IndexForm::Call,
+            std::iter::once(atom(
+                Label::Target,
+                &context.name(
+                    program,
+                    if context.formation_source {
+                        formation_call_target(program, call)
+                    } else {
+                        call.target_symbol
+                    },
+                    call.target.as_str(),
+                ),
+            ))
+            .chain({
+                let arguments = crate::source_state::references::StaticArgumentCall::Expression(
+                    expression, call,
+                )
+                .arguments(program);
+                (!arguments.is_empty()).then(|| {
+                    compound(
+                        Label::StaticArguments,
+                        arguments.iter().map(|argument| {
+                            substitution::index_argument(
+                                program,
+                                super::IndexIdentityArgument::StaticArgument(argument),
+                                context,
+                            )
+                        }),
+                    )
+                })
+            })
+            .chain(
+                call.receiver
+                    .is_valid()
+                    .then(|| normalize_index_expression(program, call.receiver, context)),
+            )
+            .chain(
+                program
+                    .expression_table
+                    .expression_handles(call.arguments)
+                    .iter()
+                    .map(|argument| normalize_index_expression(program, *argument, context)),
+            ),
+        ),
+        ExpressionNode::Indexed(indexed) => compound(
+            IndexForm::Indexed,
+            [
+                normalize_index_expression(program, indexed.collection, context),
+                normalize_index_expression(program, indexed.index, context),
+            ],
+        ),
+        ExpressionNode::Member(member) => compound(
+            IndexForm::Member,
+            std::iter::once(normalize_index_expression(
+                program,
+                member.receiver,
+                context,
+            ))
+            .chain(std::iter::once(
+                if context.structural_callable_identity || context.signature_owners.is_some() {
+                    // A schema identifies the typed selection, including the
+                    // distinction between a record field and a measurement.
+                    use crate::source_state::expression::MemberSelection;
+                    match member.selection {
+                        MemberSelection::Field(symbol) if symbol.is_valid() => atom(
+                            Label::Member,
+                            &context.name(program, symbol, member.member.as_str()),
+                        ),
+                        MemberSelection::CollectionMeasure(measure) => {
+                            atom(Label::Member, &format!("collection-measure:{measure:?}"))
+                        }
+                        MemberSelection::Field(_) | MemberSelection::Unresolved => {
+                            substitution::rejected(context)
+                        }
+                    }
+                } else {
+                    atom(Label::Member, member.member.as_str())
+                },
+            ))
+            .chain(
+                member
+                    .case_variant
+                    .iter()
+                    .map(|variant| atom(Label::Case, variant.as_str())),
+            ),
+        ),
+        ExpressionNode::Borrow(borrow) => compound(
+            match borrow.access {
+                language_core::ReferenceAccess::Shared => IndexForm::Borrow,
+                language_core::ReferenceAccess::Mutable => IndexForm::MutableBorrow,
+                language_core::ReferenceAccess::WriteOnly => IndexForm::WriteOnlyBorrow,
+            },
+            [normalize_index_expression(program, borrow.target, context)],
+        ),
+        ExpressionNode::Range(range) => compound(
+            if range.end_inclusive {
+                IndexForm::InclusiveRange
+            } else {
+                IndexForm::ExclusiveRange
+            },
+            [
+                normalize_index_expression(program, range.start, context),
+                normalize_index_expression(program, range.end, context),
+            ],
+        ),
+        ExpressionNode::StructLiteral(literal) => compound(
+            IndexForm::StructLiteral,
+            std::iter::once(atom(
+                Label::Type,
+                &context.name(program, literal.type_symbol, literal.type_name.as_str()),
+            ))
+            .chain(
+                literal
+                    .zero_omitted_fields
+                    .then(|| atom(Label::Kind, "zero-omitted-fields")),
+            )
+            .chain(
+                literal
+                    .case_name
+                    .as_ref()
+                    .map(|case| atom(Label::Case, case.as_str())),
+            )
+            .chain(
+                program
+                    .expression_table
+                    .struct_fields(literal.fields)
+                    .iter()
+                    .map(|field| {
+                        compound(
+                            Label::Field,
+                            [
+                                atom(Label::Name, field.name.as_str()),
+                                normalize_index_expression(program, field.value, context),
+                            ],
+                        )
+                    }),
+            ),
+        ),
+        ExpressionNode::TypeExpression(type_reference) => compound(
+            IndexForm::TypeExpression,
+            [normalize_type_reference(program, *type_reference, context)],
+        ),
+        ExpressionNode::ZeroValue(type_reference) => compound(
+            IndexForm::ZeroValue,
+            [normalize_type_reference(program, *type_reference, context)],
+        ),
+        ExpressionNode::MachineValue(value) => {
+            crate::source_state::runtime_callable_identity::normalize_machine_value(
+                program, value, context,
+            )
+            .unwrap_or_else(|_| substitution::rejected(context))
+        }
+    }
+}
+
+pub(crate) fn normalize_const_or_nominal_name(
+    program: &TypedTrees,
+    symbol: SymbolHandle,
+    spelling: &str,
+    nominal_tag: impl Spelled,
+    context: &TypeIdentityContext<'_>,
+) -> String {
+    if !symbol.is_valid() {
+        if let Some(value) =
+            application_identity::const_value::CanonicalConstValue::from_atom(spelling)
+        {
+            return compound(
+                IndexForm::CanonicalConst,
+                [
+                    atom(Label::Type, &value.type_name),
+                    atom(Label::Encoding, &value.encoding),
+                ],
+            );
+        }
+        if let Ok(value) = spelling.parse::<i128>() {
+            return atom(IndexForm::IntegerConst, &value.to_string());
+        }
+    }
+    atom(nominal_tag, &context.name(program, symbol, spelling))
+}

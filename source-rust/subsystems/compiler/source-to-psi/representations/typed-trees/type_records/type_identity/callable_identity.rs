@@ -1,0 +1,990 @@
+use super::constraint_identity::{atom, compound};
+use super::coordinates::CoordinateTag;
+use super::{NormalizedResultDispatchSet, TypeIdentityId};
+use crate::source_state::TypedTrees;
+use crate::source_state::machine::Machine;
+use crate::source_state::operator::OperatorDefinition;
+use crate::source_state::signature::StateSignature;
+use crate::source_state::trait_definition::TraitDefinition;
+
+use arena::HandleKeyMap as HashMap;
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
+)]
+pub struct CallableIdentityId(u32);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, record_storage::Record)]
+pub struct CallablePathId(u32);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, record_storage::Record)]
+pub struct CallableParametersId(u32);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, record_storage::Record)]
+pub struct CallableResultDispatchId(u32);
+
+// Callable paths are interned only so identities compare by path; no
+// reader looks a path back up by slot, so that handle omits `slot`.
+macro_rules! interned_handle {
+    ($name:ident) => {
+        impl $name {
+            pub fn is_valid(self) -> bool {
+                self.0 != 0
+            }
+
+            fn from_slot(slot: usize) -> Self {
+                Self(slot as u32 + 1)
+            }
+        }
+    };
+    ($name:ident, readable) => {
+        interned_handle!($name);
+
+        impl $name {
+            fn slot(self) -> Option<usize> {
+                (self.0 != 0).then(|| self.0 as usize - 1)
+            }
+        }
+    };
+}
+
+interned_handle!(CallableIdentityId, readable);
+interned_handle!(CallablePathId);
+interned_handle!(CallableParametersId, readable);
+interned_handle!(CallableResultDispatchId, readable);
+
+pub(crate) struct CallableIdentityParts {
+    pub(crate) path: String,
+    pub(crate) parameters: String,
+    pub(crate) result_dispatch: NormalizedResultDispatchSet,
+}
+
+struct BoundaryOperatorIdentityParts {
+    path: String,
+    parameter_types: Vec<TypeIdentityId>,
+    result_type: TypeIdentityId,
+    parameters: String,
+    result_dispatch: NormalizedResultDispatchSet,
+    text: String,
+}
+
+// These values are immutable interner keys or derived lookup directories.
+// A fork owns its directory writes, while old text/dispatch keys retain
+// their payload when the directory gains a genuinely new identity.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct SharedValue<T>(std::sync::Arc<T>);
+
+impl<T> Clone for SharedValue<T> {
+    fn clone(&self) -> Self {
+        Self(std::sync::Arc::clone(&self.0))
+    }
+}
+impl<T> From<T> for SharedValue<T> {
+    fn from(value: T) -> Self {
+        Self(std::sync::Arc::new(value))
+    }
+}
+impl<T: Default> Default for SharedValue<T> {
+    fn default() -> Self {
+        T::default().into()
+    }
+}
+impl<T> std::ops::Deref for SharedValue<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+impl<T: Clone> std::ops::DerefMut for SharedValue<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+impl<T> std::borrow::Borrow<T> for SharedValue<T> {
+    fn borrow(&self) -> &T {
+        self
+    }
+}
+impl std::borrow::Borrow<str> for SharedValue<Box<str>> {
+    fn borrow(&self) -> &str {
+        self
+    }
+}
+impl<T: record_storage::Record> record_storage::Record for SharedValue<T> {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        // Preserve the old key/directory bytes; sharing is local ownership,
+        // not an additional persisted identity or numbering authority.
+        T::write(self, output)
+    }
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let owner = record_storage::shared_allocation_bytes(std::alloc::Layout::new::<T>())
+            .ok_or_else(|| input.error("callable identity owner allocation overflow"))?;
+        input.allocate(owner)?;
+        Ok(T::read(input)?.into())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, record_storage::Record)]
+struct CallableIdentityRecord {
+    path: CallablePathId,
+    parameters: CallableParametersId,
+    result_dispatch: CallableResultDispatchId,
+    text: Box<str>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, record_storage::Record)]
+pub struct CallableIdentityTable {
+    paths: arena::RetainedRows<Box<str>>,
+    path_slots: SharedValue<HashMap<SharedValue<Box<str>>, CallablePathId>>,
+    parameters: arena::RetainedRows<Box<str>>,
+    parameter_slots: SharedValue<HashMap<SharedValue<Box<str>>, CallableParametersId>>,
+    result_dispatches: arena::RetainedRows<NormalizedResultDispatchSet>,
+    result_dispatch_slots: SharedValue<
+        std::collections::HashMap<
+            SharedValue<NormalizedResultDispatchSet>,
+            CallableResultDispatchId,
+        >,
+    >,
+    records: arena::RetainedRows<CallableIdentityRecord>,
+    record_slots: SharedValue<
+        HashMap<
+            (
+                CallablePathId,
+                CallableParametersId,
+                CallableResultDispatchId,
+            ),
+            CallableIdentityId,
+        >,
+    >,
+    boundary_operator_slots: SharedValue<
+        HashMap<
+            SharedValue<(CallablePathId, Vec<TypeIdentityId>, TypeIdentityId)>,
+            CallableIdentityId,
+        >,
+    >,
+}
+
+fn intern_boxed_text<I: Copy, S: std::hash::BuildHasher + Clone>(
+    text: &str,
+    texts: &mut arena::RetainedRows<Box<str>>,
+    slots: &mut SharedValue<std::collections::HashMap<SharedValue<Box<str>>, I, S>>,
+    mint: impl Fn(usize) -> I,
+) -> I {
+    if let Some(interned) = slots.get(text) {
+        return *interned;
+    }
+    let interned = mint(texts.len());
+    let text: Box<str> = text.into();
+    texts.push(text.clone());
+    slots.insert(text.into(), interned);
+    interned
+}
+
+fn intern_owned<K, I: Copy, S: std::hash::BuildHasher + Clone>(
+    value: K,
+    values: &mut arena::RetainedRows<K>,
+    slots: &mut SharedValue<std::collections::HashMap<SharedValue<K>, I, S>>,
+    mint: impl Fn(usize) -> I,
+) -> I
+where
+    K: Eq + std::hash::Hash + Clone,
+{
+    if let Some(interned) = slots.get(&value) {
+        return *interned;
+    }
+    let interned = mint(values.len());
+    values.push(value.clone());
+    slots.insert(value.into(), interned);
+    interned
+}
+impl CallableIdentityTable {
+    fn intern_path(&mut self, path: &str) -> CallablePathId {
+        intern_boxed_text(
+            path,
+            &mut self.paths,
+            &mut self.path_slots,
+            CallablePathId::from_slot,
+        )
+    }
+
+    fn intern_parameters(&mut self, parameters: &str) -> CallableParametersId {
+        intern_boxed_text(
+            parameters,
+            &mut self.parameters,
+            &mut self.parameter_slots,
+            CallableParametersId::from_slot,
+        )
+    }
+
+    fn intern_result_dispatch(
+        &mut self,
+        result_dispatch: NormalizedResultDispatchSet,
+    ) -> CallableResultDispatchId {
+        intern_owned(
+            result_dispatch,
+            &mut self.result_dispatches,
+            &mut self.result_dispatch_slots,
+            CallableResultDispatchId::from_slot,
+        )
+    }
+
+    fn intern(&mut self, parts: CallableIdentityParts) -> CallableIdentityId {
+        let dispatch_text = parts.result_dispatch.identity();
+        let path = self.intern_path(&parts.path);
+        let parameters = self.intern_parameters(&parts.parameters);
+        let result_dispatch = self.intern_result_dispatch(parts.result_dispatch);
+        let slot = (path, parameters, result_dispatch);
+        if let Some(interned) = self.record_slots.get(&slot) {
+            return *interned;
+        }
+        let text: Box<str> = compound(
+            CoordinateTag::NamedCallable,
+            [
+                atom(CoordinateTag::Path, &parts.path),
+                atom(CoordinateTag::Parameters, &parts.parameters),
+                atom(CoordinateTag::ResultDispatch, &dispatch_text),
+            ],
+        )
+        .into();
+        let interned = CallableIdentityId::from_slot(self.records.len());
+        self.records.push(CallableIdentityRecord {
+            path,
+            parameters,
+            result_dispatch,
+            text,
+        });
+        self.record_slots.insert(slot, interned);
+        interned
+    }
+
+    fn intern_boundary_operator(
+        &mut self,
+        parts: BoundaryOperatorIdentityParts,
+    ) -> CallableIdentityId {
+        let path = self.intern_path(&parts.path);
+        let key = (path, parts.parameter_types, parts.result_type);
+        if let Some(identity) = self.boundary_operator_slots.get(&key) {
+            return *identity;
+        }
+        let parameters = self.intern_parameters(&parts.parameters);
+        let result_dispatch = self.intern_result_dispatch(parts.result_dispatch);
+        let identity = CallableIdentityId::from_slot(self.records.len());
+        let text: Box<str> = parts.text.into();
+        self.records.push(CallableIdentityRecord {
+            path,
+            parameters,
+            result_dispatch,
+            text,
+        });
+        self.boundary_operator_slots.insert(key.into(), identity);
+        identity
+    }
+
+    fn record(&self, identity: CallableIdentityId) -> Option<&CallableIdentityRecord> {
+        self.records.get(identity.slot()?)
+    }
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::*;
+
+    #[test]
+    fn shared_callable_key_preserves_bytes_and_charges_its_owner() {
+        let original: Box<str> = "callable".into();
+        let shared: SharedValue<_> = original.clone().into();
+        let limits = record_storage::RecordLimits::default();
+        let bytes = record_storage::encode(&original, limits).unwrap();
+        assert_eq!(record_storage::encode(&shared, limits).unwrap(), bytes);
+        let decoded: SharedValue<Box<str>> = record_storage::decode(&bytes, limits).unwrap();
+        assert_eq!(*decoded, original);
+        let tight = record_storage::RecordLimits {
+            allocation: original.len(),
+            ..limits
+        };
+        assert!(record_storage::decode::<Box<str>>(&bytes, tight).is_ok());
+        assert!(record_storage::decode::<SharedValue<Box<str>>>(&bytes, tight).is_err());
+    }
+
+    #[test]
+    fn callable_fork_retains_side_payloads_until_a_new_identity_is_inserted() {
+        let parts = |name: &str| CallableIdentityParts {
+            path: name.into(),
+            parameters: "parameters".into(),
+            result_dispatch: NormalizedResultDispatchSet::default(),
+        };
+        let original = arena::OwnedInterner::<CallableIdentityTable>::default();
+        let first = original.with_mut(|table| table.intern(parts("first")));
+        let fork = original.clone();
+        let retained = original.with(|table| &table.records[0] as *const _);
+        assert_eq!(fork.with(|table| &table.records[0] as *const _), retained);
+        assert_eq!(fork.with_mut(|table| table.intern(parts("first"))), first);
+        assert_eq!(fork.with(|table| &table.records[0] as *const _), retained);
+
+        let second = fork.with_mut(|table| table.intern(parts("second")));
+        assert_ne!(first, second);
+        assert_eq!(original.with(|table| table.records.len()), 1);
+        assert_eq!(fork.with(|table| table.records.len()), 2);
+        assert_eq!(fork.with(|table| &table.records[0] as *const _), retained);
+        assert_eq!(
+            original.with(|table| &table.paths[0] as *const _),
+            fork.with(|table| &table.paths[0] as *const _)
+        );
+        assert!(original.with(|table| table.path_slots.get("second").is_none()));
+        assert!(original.with(|table| table.record(second).is_none()));
+        assert_eq!(
+            original.with(|table| table.record(first).unwrap().text.clone()),
+            fork.with(|table| table.record(first).unwrap().text.clone())
+        );
+    }
+}
+
+impl TypedTrees {
+    /// Derives from the supplied signature, then reuses the canonical record.
+    /// Callers may supply temporary declarations that are not owned by these
+    /// trees, so neither their address nor a tree revision identifies their contents.
+    pub fn machine_callable_identity(&self, machine: &Machine) -> CallableIdentityId {
+        let parts = self.machine_callable_identity_parts(machine);
+        self.intern_callable_identity(parts)
+    }
+
+    pub fn trait_requirement_callable_identity(
+        &self,
+        trait_definition: &TraitDefinition,
+        requirement: &StateSignature,
+    ) -> CallableIdentityId {
+        let parts = self.trait_requirement_callable_identity_parts(trait_definition, requirement);
+        self.intern_callable_identity(Some(parts))
+    }
+
+    /// Keep the declaration's own parameter categories with its signature.
+    /// The receiving artifact checks this definition against each emitted
+    /// method tuple; describing it establishes no conformance or proof.
+    pub fn requirement_schema_definition(
+        &self,
+        owner: &TraitDefinition,
+        requirement: &StateSignature,
+    ) -> Result<(Vec<u8>, Vec<u8>), &'static str> {
+        use crate::source_state::data::TypeParameterKind;
+        let parameters = self.state_signature_type_parameters(requirement);
+        if parameters.is_empty() != requirement.type_parameters.is_empty() {
+            return Err("requirement schema has an invalid parameter span");
+        }
+        let signature = self.trait_requirement_callable_identity_text(owner, requirement);
+        if signature.is_empty() {
+            return Err("requirement schema has no exact original signature");
+        }
+        let mut bytes = b"omega.requirement-schema.v5\0".to_vec();
+        let length = |bytes: &mut Vec<u8>, value: usize| -> Result<(), &'static str> {
+            bytes.extend(
+                u64::try_from(value)
+                    .map_err(|_| "requirement schema length overflows")?
+                    .to_le_bytes(),
+            );
+            Ok(())
+        };
+        length(&mut bytes, signature.len())?;
+        bytes.extend(signature.as_bytes());
+        length(&mut bytes, requirement.lifetime_parameters.len())?;
+        length(&mut bytes, parameters.len())?;
+        let mut kinds = Vec::with_capacity(parameters.len());
+        for parameter in parameters {
+            let (kind, contract) = match &parameter.kind {
+                TypeParameterKind::Type => (1, String::new()),
+                TypeParameterKind::Const { type_reference }
+                | TypeParameterKind::Value { type_reference } => {
+                    if !self
+                        .type_reference_table
+                        .contains_type_reference(*type_reference)
+                    {
+                        return Err("requirement schema has a stale parameter carrier");
+                    }
+                    let identity = self
+                        .type_identity_text(self.package_qualified_type_identity(*type_reference))
+                        .filter(|identity| !identity.is_empty())
+                        .ok_or("requirement schema parameter has no declared carrier identity")?;
+                    let kind = if matches!(parameter.kind, TypeParameterKind::Const { .. }) {
+                        2
+                    } else {
+                        3
+                    };
+                    (kind, identity)
+                }
+                TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Implementation
+                | TypeParameterKind::Proposition { .. } => {
+                    return Err(
+                        "requirement schema needs its complete higher-order parameter contract",
+                    );
+                }
+            };
+            kinds.push(kind);
+            bytes.push(kind);
+            bytes.push(match parameter.bounds.multiplicity {
+                language_core::Multiplicity::Unrestricted => 1,
+                language_core::Multiplicity::Affine => 2,
+                language_core::Multiplicity::Linear => 3,
+            });
+            bytes.push(0);
+            length(&mut bytes, contract.len())?;
+            bytes.extend(contract.as_bytes());
+        }
+        // Callable identity uses result domains for overload selection;
+        // it does not describe the result's reference or lifetime. Keep
+        // the declaration's complete types here before that distinction
+        // is erased, so a receiver can check the derived loan groups.
+        let scope = crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(owner);
+        let types = self.requirement_definition_types(&scope, requirement);
+        bytes.push(u8::from(types.is_some()));
+        if let Some((parameters, result, elided)) = types {
+            length(&mut bytes, owner.lifetime_parameters.len())?;
+            length(&mut bytes, elided)?;
+            length(&mut bytes, parameters.len())?;
+            for parameter in parameters {
+                length(&mut bytes, parameter.len())?;
+                bytes.extend(parameter.as_bytes());
+            }
+            length(&mut bytes, result.len())?;
+            bytes.extend(result.as_bytes());
+        }
+        Ok((bytes, kinds))
+    }
+
+    /// Normalize a requirement's parameter and result types in one
+    /// signature so every occurrence keeps its declared lifetime. The
+    /// retained scope supplies the exact type and lifetime application.
+    pub fn requirement_definition_types(
+        &self,
+        scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
+        requirement: &StateSignature,
+    ) -> Option<(Vec<String>, String, usize)> {
+        self.requirement_definition_types_with_sources(scope, requirement, &[], None)
+    }
+
+    pub fn exact_requirement_definition_types(
+        &self,
+        scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
+        requirement: &StateSignature,
+        exact_sources: &[(source_text::SourceId, [u8; 32])],
+    ) -> Option<(Vec<String>, String, usize)> {
+        let missing = std::cell::Cell::new(false);
+        let result = self.requirement_definition_types_with_sources(
+            scope,
+            requirement,
+            exact_sources,
+            Some(&missing),
+        );
+        (!missing.get()).then_some(result).flatten()
+    }
+
+    fn requirement_definition_types_with_sources(
+        &self,
+        scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
+        requirement: &StateSignature,
+        exact_sources: &[(source_text::SourceId, [u8; 32])],
+        missing_owner: Option<&std::cell::Cell<bool>>,
+    ) -> Option<(Vec<String>, String, usize)> {
+        let owner = scope.declaration;
+        let mut type_parameters = self.trait_type_parameters(owner).to_vec();
+        type_parameters.extend(
+            self.state_signature_type_parameters(requirement)
+                .iter()
+                .cloned(),
+        );
+        let requirement_lifetime_owner = self.lifetime_declaration_owner(requirement.symbol);
+        scope.with_identity_scopes(self, |application_scopes| {
+            self.signature_definition_types(
+                super::callable_type_binders(owner.symbol, (&type_parameters).into()),
+                (requirement.symbol, requirement.symbol),
+                &[
+                    (owner.symbol, owner.lifetime_parameters.len()),
+                    (
+                        requirement_lifetime_owner,
+                        requirement.lifetime_parameters.len(),
+                    ),
+                ],
+                self.state_signature_parameters(requirement),
+                requirement.return_type,
+                &super::identity_context::TypeIdentityContext {
+                    substitutions: &scope.substitutions,
+                    substitution_scope_starts: &scope.substitution_scope_starts,
+                    application_scopes,
+                    application_argument_owner: scope.argument_owner,
+                    exact_toolchain_sources: exact_sources,
+                    missing_exact_nominal_owner: missing_owner,
+                    ..Default::default()
+                },
+            )
+        })
+    }
+
+    /// Keep a machine's declared lifetime relation in its published type
+    /// identities. Overload identity deliberately omits this information;
+    /// a checked declaration must retain the stronger source promise.
+    pub fn machine_definition_types(&self, machine: &Machine) -> Option<(Vec<String>, String)> {
+        let (parameters, result, _) =
+            self.machine_definition_types_in(machine, Default::default())?;
+        Some((parameters, result))
+    }
+
+    /// Package review needs the complete lifetime telescope and an exact
+    /// source owner for every nominal in the published signature.
+    pub fn exact_machine_definition_types(
+        &self,
+        machine: &Machine,
+        exact_sources: &[(source_text::SourceId, [u8; 32])],
+    ) -> Option<(Vec<String>, String, usize)> {
+        let missing = std::cell::Cell::new(false);
+        let result = self.machine_definition_types_in(
+            machine,
+            super::identity_context::TypeIdentityContext {
+                exact_toolchain_sources: exact_sources,
+                missing_exact_nominal_owner: Some(&missing),
+                ..Default::default()
+            },
+        );
+        (!missing.get()).then_some(result).flatten()
+    }
+
+    fn machine_definition_types_in(
+        &self,
+        machine: &Machine,
+        application: super::identity_context::TypeIdentityContext<'_>,
+    ) -> Option<(Vec<String>, String, usize)> {
+        let [entry] = self.machine_states(machine).as_array()?;
+        // Captured lifetimes keep their portable declaration owner. Only
+        // this callable's own binders receive schema ordinals; otherwise
+        // a captured region absent from the inputs could look universal.
+        let lifetime_owner = self.lifetime_declaration_owner(machine.symbol);
+        let declared = super::declaration_lifetime_parameters(self, lifetime_owner)?.len();
+        let formals = self.executable_lifetime_parameters(machine.symbol);
+        let mut regions = application.resolved_lifetimes.to_vec();
+        for formal in formals.iter().skip(declared) {
+            regions.push((
+                *formal,
+                super::LifetimeParameterIdentity {
+                    declaration: lifetime_owner,
+                    ordinal: formal.ordinal,
+                },
+            ));
+        }
+        self.signature_definition_types(
+            super::callable_type_binders(machine.symbol, self.machine_type_parameters(machine)),
+            (machine.symbol, entry.symbol),
+            &[(lifetime_owner, formals.len())],
+            self.state_parameters(entry),
+            entry.return_type,
+            &super::identity_context::TypeIdentityContext {
+                application_argument_owner: machine.symbol,
+                resolved_lifetimes: &regions,
+                ..application
+            },
+        )
+    }
+
+    fn signature_definition_types(
+        &self,
+        binders: Vec<(symbols::SymbolHandle, String)>,
+        signature: (symbols::SymbolHandle, symbols::SymbolHandle),
+        lifetime_owners: &[(symbols::SymbolHandle, usize)],
+        parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
+        result: crate::source_state::types::TypeReferenceHandle,
+        application: &super::identity_context::TypeIdentityContext<'_>,
+    ) -> Option<(Vec<String>, String, usize)> {
+        self.signature_types_in_context(
+            super::identity_context::SignatureTypeIdentityContext {
+                binders,
+                signature,
+                lifetime_owners,
+                substitutions: application.substitutions,
+                region_projection: None,
+            },
+            parameters,
+            result,
+            application,
+        )
+    }
+
+    pub(crate) fn signature_types(
+        &self,
+        scope: super::identity_context::SignatureTypeIdentityContext<'_>,
+        parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
+        result: crate::source_state::types::TypeReferenceHandle,
+    ) -> Option<(Vec<String>, String, usize)> {
+        let application = super::identity_context::TypeIdentityContext {
+            substitutions: scope.substitutions,
+            substitution_semantics: super::identity_context::SubstitutionSemantics::Simultaneous,
+            require_owned_substitution_regions: true,
+            application_argument_owner: scope.signature.0,
+            ..Default::default()
+        };
+        self.signature_types_in_context(scope, parameters, result, &application)
+    }
+
+    fn signature_types_in_context(
+        &self,
+        scope: super::identity_context::SignatureTypeIdentityContext<'_>,
+        parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
+        result: crate::source_state::types::TypeReferenceHandle,
+        application: &super::identity_context::TypeIdentityContext<'_>,
+    ) -> Option<(Vec<String>, String, usize)> {
+        use super::identity_context::{
+            SignatureElision, TypeIdentityContext, TypeIdentityQualification,
+            normalize_type_reference,
+        };
+        use std::cell::Cell;
+
+        let super::identity_context::SignatureTypeIdentityContext {
+            mut binders,
+            signature,
+            lifetime_owners,
+            substitutions: _,
+            region_projection,
+        } = scope;
+        binders.extend(
+            parameters
+                .iter()
+                .enumerate()
+                .map(|(ordinal, parameter)| (parameter.symbol, format!("$value{ordinal}"))),
+        );
+        let lifetimes = super::signature_lifetime_binders(lifetime_owners.iter().copied());
+        let invalid = Cell::new(false);
+        let declared = lifetime_owners.last()?.1;
+        let outer = lifetimes.len() - declared;
+        let elision = SignatureElision::inputs(lifetimes.len());
+        let context = TypeIdentityContext {
+            binders: &binders,
+            lifetime_binders: &lifetimes,
+            signature_region_projection: region_projection,
+            signature_elision: Some(&elision),
+            application_owner: signature.0,
+            application_argument_owner: application.application_argument_owner,
+            signature_owners: Some(signature),
+            qualification: TypeIdentityQualification::PackageQualified,
+            invalid_application: Some(&invalid),
+            invalid_index_argument: Some(&invalid),
+            encountered_elided_regions: Some(&invalid),
+            ..*application
+        };
+        let declared_type = |reference| {
+            self.contains_type_reference(reference)
+                .then(|| normalize_type_reference(self, reference, &context))
+        };
+        let parameters = parameters
+            .iter()
+            .map(|parameter| declared_type(parameter.type_reference))
+            .collect::<Option<Vec<_>>>()?;
+        // Only the callable's own lifetimes participate in output
+        // elision; enclosing lifetimes remain distinct captured regions.
+        elision.enter_result(declared, outer);
+        // An omitted result is the signature's Unit result, represented
+        // by the zero handle. A nonzero stale handle remains unavailable.
+        let result = if result.is_valid() {
+            declared_type(result)?
+        } else {
+            normalize_type_reference(self, result, &context)
+        };
+        (!invalid.get()).then_some((parameters, result, elision.minted()))
+    }
+
+    pub fn operator_callable_identity(&self, operator: &OperatorDefinition) -> CallableIdentityId {
+        self.intern_callable_identity(self.operator_callable_identity_parts(operator))
+    }
+
+    pub fn boundary_operator_requirement_callable_identity(
+        &self,
+        operator: &OperatorDefinition,
+    ) -> CallableIdentityId {
+        if !operator.is_boundary {
+            return Default::default();
+        }
+        if let Some(requirement) = self.machine(operator.symbol) {
+            return self.machine_callable_identity(requirement);
+        }
+        let parts = self.boundary_operator_identity_parts(operator);
+        self.callable_identities.with_mut(|table| {
+            parts
+                .map(|parts| table.intern_boundary_operator(parts))
+                .unwrap_or_default()
+        })
+    }
+
+    fn boundary_operator_identity_parts(
+        &self,
+        operator: &OperatorDefinition,
+    ) -> Option<BoundaryOperatorIdentityParts> {
+        let parameter_types = self
+            .operator_parameters(operator)
+            .iter()
+            .map(|parameter| self.normalized_type_identity(parameter.type_reference))
+            .collect::<Vec<_>>();
+        let parameters = parameter_types
+            .iter()
+            .map(|identity| self.type_identity_text(*identity))
+            .collect::<Option<Vec<_>>>()?
+            .join(",");
+        let result_type = if operator.return_type.is_valid() {
+            let identity = self.normalized_type_identity(operator.return_type);
+            identity.is_valid().then_some(identity)?
+        } else {
+            Default::default()
+        };
+        Some(BoundaryOperatorIdentityParts {
+            path: self.operator_path_string(operator.name),
+            parameter_types,
+            result_type,
+            parameters,
+            result_dispatch: self.normalized_result_dispatch_set(operator.return_type),
+            text: crate::source_state::operator::boundary_operator_requirement_identity(
+                self, operator,
+            ),
+        })
+    }
+
+    fn intern_callable_identity(&self, parts: Option<CallableIdentityParts>) -> CallableIdentityId {
+        self.callable_identities
+            .with_mut(|table| parts.map(|parts| table.intern(parts)).unwrap_or_default())
+    }
+
+    pub fn callable_identity_parameters(
+        &self,
+        identity: CallableIdentityId,
+    ) -> CallableParametersId {
+        self.read_callable_identities(|table| {
+            table
+                .record(identity)
+                .map(|record| record.parameters)
+                .unwrap_or_default()
+        })
+    }
+
+    pub fn callable_identity_result_dispatch(
+        &self,
+        identity: CallableIdentityId,
+    ) -> CallableResultDispatchId {
+        self.read_callable_identities(|table| {
+            table
+                .record(identity)
+                .map(|record| record.result_dispatch)
+                .unwrap_or_default()
+        })
+    }
+
+    pub fn callable_identity_text(&self, identity: CallableIdentityId) -> String {
+        self.read_callable_identities(|table| {
+            table
+                .record(identity)
+                .map(|record| record.text.as_ref().to_owned())
+                .unwrap_or_default()
+        })
+    }
+
+    pub fn machine_callable_identity_text(&self, machine: &Machine) -> Option<String> {
+        let identity = self.machine_callable_identity(machine);
+        identity
+            .is_valid()
+            .then(|| self.callable_identity_text(identity))
+    }
+
+    pub fn trait_requirement_callable_identity_text(
+        &self,
+        trait_definition: &TraitDefinition,
+        requirement: &StateSignature,
+    ) -> String {
+        self.callable_identity_text(
+            self.trait_requirement_callable_identity(trait_definition, requirement),
+        )
+    }
+
+    pub fn callable_parameters_text(&self, parameters: CallableParametersId) -> String {
+        self.read_callable_identities(|table| {
+            parameters
+                .slot()
+                .and_then(|slot| table.parameters.get(slot))
+                .map(|parameters| parameters.as_ref().to_owned())
+                .unwrap_or_default()
+        })
+    }
+
+    pub fn callable_result_dispatch_text(&self, dispatch: CallableResultDispatchId) -> String {
+        self.read_callable_identities(|table| {
+            dispatch
+                .slot()
+                .and_then(|slot| table.result_dispatches.get(slot))
+                .map(NormalizedResultDispatchSet::identity)
+                .unwrap_or_default()
+        })
+    }
+
+    fn read_callable_identities<R>(&self, read: impl FnOnce(&CallableIdentityTable) -> R) -> R {
+        self.callable_identities.with(read)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use crate::source_state::TypedTrees;
+    use crate::source_state::machine::Machine;
+    use crate::source_state::name::Identifier;
+    use crate::source_state::signature::StateSignature;
+    use crate::source_state::state::State;
+    use crate::source_state::trait_definition::TraitDefinition;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn nested_callable_keeps_its_identity_when_only_its_body_is_selected() {
+        use super::super::lifetime_parameters::{
+            lifetime_parameter_identity, portable_lifetime_parameter_identity,
+        };
+
+        let mut symbols = SymbolTableBuilder::new();
+        let owner = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("expect"));
+        let child = symbols
+            .insert_children(
+                owner,
+                [(SymbolKind::Machine, SymbolNameRef::Static("passed"))],
+            )
+            .handle_at(0);
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let states = program.machine_states.insert_many([State::default()]);
+        program.push_machine(Machine {
+            symbol: owner,
+            name: Identifier::generated("expect"),
+            lifetime_parameters: vec![Identifier::generated("input")],
+            states,
+            ..Default::default()
+        });
+        let nested = Machine {
+            symbol: child,
+            name: Identifier::generated("passed"),
+            states,
+            ..Default::default()
+        };
+        let original = program.machine_callable_identity_text(&nested).unwrap();
+        let region = lifetime_parameter_identity(&program, child, "input").unwrap();
+        assert_eq!(region.declaration, owner);
+        let original_region = portable_lifetime_parameter_identity(&program, region).unwrap();
+
+        program.roots.machines = Default::default();
+        program.push_machine(nested);
+        assert!(program.machine_by_symbol(owner).is_none());
+        let selected = program.machine_by_symbol(child).unwrap();
+        assert_eq!(
+            lifetime_parameter_identity(&program, child, "input"),
+            Some(region)
+        );
+        assert_eq!(
+            portable_lifetime_parameter_identity(&program, region),
+            Some(original_region)
+        );
+        assert_eq!(
+            program.machine_callable_identity_text(selected),
+            Some(original)
+        );
+    }
+
+    #[test]
+    fn callable_identity_reads_the_supplied_machine_not_its_address() {
+        let mut symbols = SymbolTableBuilder::new();
+        let symbol = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("first"));
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let states = program.machine_states.insert_many([State::default()]);
+        let mut machine = Machine {
+            symbol,
+            name: Identifier::generated("first"),
+            states,
+            ..Default::default()
+        };
+        let original = program.machine_callable_identity(&machine);
+        assert!(original.is_valid());
+        machine.name = Identifier::generated("second");
+        let changed = program.machine_callable_identity(&machine);
+        let cold = program.clone().machine_callable_identity(&machine);
+        assert_eq!(changed, cold);
+        assert_ne!(changed, original);
+        machine.name = Identifier::generated("first");
+        assert_eq!(program.machine_callable_identity(&machine), original);
+        program
+            .statement_table
+            .insert(crate::source_state::statement::StatementNode::default());
+        assert_eq!(program.machine_callable_identity(&machine), original);
+        program
+            .callable_identities
+            .with(|table| assert_eq!(table.records.len(), 2));
+    }
+
+    #[test]
+    fn callable_identity_reads_the_supplied_requirement_not_its_address() {
+        let mut symbols = SymbolTableBuilder::new();
+        let owner = symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("Order"));
+        let program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let definition = TraitDefinition {
+            symbol: owner,
+            name: Identifier::generated("Order"),
+            ..Default::default()
+        };
+        let mut requirement = StateSignature {
+            name: Identifier::generated("first"),
+            ..Default::default()
+        };
+        let original = program.trait_requirement_callable_identity(&definition, &requirement);
+        assert!(original.is_valid());
+        requirement.name = Identifier::generated("second");
+        let changed = program.trait_requirement_callable_identity(&definition, &requirement);
+        let cold = program
+            .clone()
+            .trait_requirement_callable_identity(&definition, &requirement);
+        assert_eq!(changed, cold);
+        assert_ne!(changed, original);
+    }
+
+    #[test]
+    fn callable_identity_reads_the_supplied_operator_not_its_address() {
+        let mut program = TypedTrees::default();
+        let first = program
+            .operator_path_members
+            .insert_many([Identifier::generated("first")]);
+        let second = program
+            .operator_path_members
+            .insert_many([Identifier::generated("second")]);
+        for is_boundary in [false, true] {
+            let mut operator = crate::source_state::operator::OperatorDefinition {
+                is_boundary,
+                name: first,
+                ..Default::default()
+            };
+            let identity =
+                |program: &TypedTrees,
+                 operator: &crate::source_state::operator::OperatorDefinition| {
+                    if is_boundary {
+                        program.boundary_operator_requirement_callable_identity(operator)
+                    } else {
+                        program.operator_callable_identity(operator)
+                    }
+                };
+            let original = identity(&program, &operator);
+            assert!(original.is_valid());
+            operator.name = second;
+            let changed = identity(&program, &operator);
+            assert_eq!(changed, identity(&program.clone(), &operator));
+            assert_ne!(changed, original);
+            operator.name = first;
+            assert_eq!(identity(&program, &operator), original);
+        }
+    }
+}
