@@ -1,0 +1,716 @@
+use super::{bind_structural_arguments, transfer_claims};
+use crate::boundary::errors::TerminalInterpretError;
+use crate::boundary::values::TerminalStructuralValue;
+use crate::engine::execution::LiveClaim;
+use crate::storage::runtime_rows::RuntimeRows;
+use semantic_vocabulary::{ClaimId, PlaceId, StructuralTypeId};
+use std::collections::BTreeMap;
+use terminal_psi::{
+    ClaimTransfer, EntryClaim, StructuralAccess, StructuralArgument, StructuralMultiplicity,
+    StructuralParameterDeclaration, StructuralPathSegment,
+};
+
+fn place(raw: u64) -> PlaceId {
+    PlaceId::new(raw).unwrap()
+}
+
+fn claim(raw: u64) -> ClaimId {
+    ClaimId::new(raw).unwrap()
+}
+
+fn structural_type(raw: u64) -> StructuralTypeId {
+    StructuralTypeId::new(raw).unwrap()
+}
+
+fn field(name: &str) -> StructuralPathSegment {
+    let index = match name {
+        "left" => 1,
+        "right" => 2,
+        "middle" => 3,
+        _ => 0,
+    };
+    StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex(index))
+}
+
+fn parameter(
+    raw_place: u64,
+    position: u32,
+    raw_type: u64,
+    multiplicity: StructuralMultiplicity,
+) -> StructuralParameterDeclaration {
+    StructuralParameterDeclaration {
+        place: place(raw_place),
+        position,
+        structural_type: structural_type(raw_type),
+        multiplicity,
+        access: StructuralAccess::Owned,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    }
+}
+
+fn value(
+    opaque_identity: u64,
+    raw_type: u64,
+    path: Vec<StructuralPathSegment>,
+) -> TerminalStructuralValue {
+    TerminalStructuralValue {
+        opaque_identity,
+        structural_type: structural_type(raw_type),
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        path,
+    }
+}
+
+fn linear(raw_place: u64, path: Vec<StructuralPathSegment>) -> LiveClaim {
+    LiveClaim {
+        place: Some(place(raw_place)),
+        path,
+        multiplicity: Some(StructuralMultiplicity::Linear),
+    }
+}
+
+#[test]
+fn decomposition_partitions_custody_without_moving_its_home() {
+    use terminal_psi::{
+        BindingRelevance, StructuralAffineDiscard, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+    };
+    let declaration = |id, shape| StructuralTypeDeclaration {
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id: structural_type(id),
+        identity: terminal_psi::TerminalIdentityIndex(u32::try_from(id).unwrap()),
+        declaration_identity: terminal_psi::TerminalIdentityIndex(u32::try_from(id).unwrap()),
+        owns_linear_claim: false,
+        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        shape,
+    };
+    let declarations = [
+        declaration(
+            1,
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed,
+                fields: vec![StructuralFieldDeclaration {
+                    inline_carrier: None,
+                    storage: None,
+                    id: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                    identity: terminal_psi::TerminalIdentityIndex(1),
+                    declaration_identity: terminal_psi::TerminalIdentityIndex(1),
+                    relevance: BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Structural(structural_type(2)),
+                }],
+            },
+        ),
+        declaration(2, StructuralTypeShape::Opaque),
+    ];
+    let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
+    let home = value(77, 1, Vec::new());
+    let values = RuntimeRows::from_rows(None, [(place(1), home.clone())]).unwrap();
+    let subject = StructuralArgument {
+        place: place(1),
+        path: Vec::new(),
+        access: StructuralAccess::Owned,
+    };
+    let wrapper = StructuralAffineDiscard {
+        place: place(1),
+        path: Vec::new(),
+        structural_type: structural_type(1),
+    };
+    let mut frontier = std::collections::BTreeSet::from([wrapper.clone()]);
+    let empty_refs = BTreeMap::new();
+    let empty_cases = BTreeMap::new();
+    let decompose = |types: &crate::embedding::program::ProgramDeclarations<'_, _>,
+                     frontier: &mut std::collections::BTreeSet<StructuralAffineDiscard>,
+                     claims: &mut BTreeMap<ClaimId, LiveClaim>| {
+        super::decompose_owned_subject(
+            types,
+            &values,
+            &empty_refs,
+            &empty_cases,
+            frontier,
+            claims,
+            &subject,
+            structural_type(1),
+        )
+    };
+    let validate_frontier = |types: &crate::embedding::program::ProgramDeclarations<'_, _>,
+                             frontier: &std::collections::BTreeSet<StructuralAffineDiscard>,
+                             claims: &BTreeMap<ClaimId, LiveClaim>| {
+        super::validate_complete_affine_frontier(
+            types,
+            &values,
+            &empty_cases,
+            frontier,
+            claims.values(),
+            &subject,
+            structural_type(1),
+        )
+    };
+    // Independent claims must remain settled by an explicit correspondence.
+    assert!(
+        decompose(
+            &types,
+            &mut frontier,
+            &mut BTreeMap::from([(claim(1), linear(1, Vec::new()))]),
+        )
+        .is_err()
+    );
+    assert_eq!(frontier, std::collections::BTreeSet::from([wrapper]));
+    decompose(&types, &mut frontier, &mut BTreeMap::new()).unwrap();
+    assert_eq!(values.get(&place(1)), Some(&home));
+    assert_eq!(
+        frontier,
+        std::collections::BTreeSet::from([StructuralAffineDiscard {
+            place: place(1),
+            path: vec![field("left")],
+            structural_type: structural_type(2),
+        }])
+    );
+    assert!(decompose(&types, &mut frontier, &mut BTreeMap::new()).is_err());
+    assert!(
+        super::consume_affine_projection(&types, &values, &empty_cases, &mut frontier, &subject)
+            .is_err()
+    );
+
+    for has_sibling in [false, true] {
+        let mut declarations = declarations.to_vec();
+        declarations[1].multiplicity = StructuralMultiplicity::Linear;
+        declarations[1].owns_linear_claim = true;
+        if has_sibling {
+            let sibling = declaration(3, StructuralTypeShape::Opaque);
+            declarations.push(sibling);
+            let StructuralTypeShape::Record { fields, .. } = &mut declarations[0].shape else {
+                panic!("record wrapper");
+            };
+            let mut sibling = fields[0].clone();
+            sibling.id = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
+            sibling.identity = terminal_psi::TerminalIdentityIndex(2);
+            sibling.declaration_identity = sibling.identity;
+            sibling.field_type = StructuralFieldType::Structural(structural_type(3));
+            fields.push(sibling);
+        }
+        let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
+        let mut claims = BTreeMap::from([(claim(1), linear(1, vec![field("left")]))]);
+        let retained_claims = claims.clone();
+        let mut frontier = super::whole_value_frontier(
+            &types,
+            place(1),
+            structural_type(1),
+            StructuralMultiplicity::Affine,
+            claims.values().map(|claim| claim.path.as_slice()),
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(frontier.len(), usize::from(has_sibling));
+        validate_frontier(&types, &frontier, &claims).unwrap();
+        decompose(&types, &mut frontier, &mut claims).unwrap();
+        assert_eq!(claims, retained_claims);
+        assert_eq!(frontier.len(), 1 + usize::from(has_sibling));
+        let retained_frontier = frontier.clone();
+        // A whole-parent move uses this same validator when no component
+        // covers its root. Its separately owned child cannot stand in for it.
+        assert!(
+            !frontier
+                .iter()
+                .any(|entry| subject.path.starts_with(&entry.path))
+        );
+        assert_eq!(
+            validate_frontier(&types, &frontier, &claims),
+            Err(TerminalInterpretError::AffineFrontierMismatch)
+        );
+        assert_eq!(
+            decompose(&types, &mut frontier, &mut claims),
+            Err(TerminalInterpretError::AffineFrontierMismatch)
+        );
+        assert_eq!(claims, retained_claims);
+        assert_eq!(frontier, retained_frontier);
+    }
+}
+
+#[test]
+fn entry_content_follows_the_active_argument_claim() {
+    use crate::boundary::structural_inputs::TerminalStructuralInputs;
+    use crate::boundary::structural_inputs::case_membership::StructuralCaseContents;
+    use crate::boundary::structural_inputs::contents::TerminalStructuralContents;
+    use crate::boundary::values::StructuralRuntimePlace;
+    use semantic_vocabulary::{
+        ContentAlgebra, ContentAlgebraKind, ContentPlaceSegment, ContentPlaceVersion,
+        ContentProjectionIdentity, ContentStructuralPlace, StructuralCaseId,
+    };
+    use terminal_psi::{
+        ClaimContentProjection, ContentEntryClaim, StructuralCaseDeclaration,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let case = |n| StructuralCaseId::new(n).unwrap();
+    let selected_field = StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier: None,
+        id: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+        identity: TerminalIdentityIndex(1),
+        relevance: terminal_psi::BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Structural(structural_type(2)),
+        storage: None,
+    };
+    let alternatives = [case(1), case(2)]
+        .into_iter()
+        .map(|id| StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id,
+            identity: TerminalIdentityIndex(id.get() as u32 + 1),
+            fields: if id == case(2) {
+                vec![selected_field.clone()]
+            } else {
+                Vec::new()
+            },
+        })
+        .collect();
+    let sum = StructuralTypeDeclaration {
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id: structural_type(1),
+        identity: TerminalIdentityIndex(4),
+        declaration_identity: Default::default(),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Linear,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        shape: StructuralTypeShape::Sum {
+            cases: alternatives,
+        },
+    };
+    let leaf = StructuralTypeDeclaration {
+        id: structural_type(2),
+        identity: TerminalIdentityIndex(5),
+        owns_linear_claim: true,
+        shape: StructuralTypeShape::Record {
+            fields: Vec::new(),
+            storage: terminal_psi::StructuralRecordStorage::Packed,
+        },
+        ..sum.clone()
+    };
+    let types = [sum, leaf];
+    let value = value(9, 1, Vec::new());
+    let param = parameter(2, 0, 1, StructuralMultiplicity::Linear);
+    let values = RuntimeRows::from_rows(None, [(param.place, value.clone())]).unwrap();
+    let home = StructuralRuntimePlace::from(&value);
+    let path = vec![StructuralPathSegment::Case(case(2)), field("left")];
+    let ordinary = EntryClaim {
+        claim: claim(1),
+        input: param.place,
+        path: path.clone(),
+    };
+    let make_content = |claim| ContentEntryClaim {
+        claim,
+        input: ContentStructuralPlace {
+            version: ContentPlaceVersion::Entry,
+            root: param.place,
+            segments: vec![
+                ContentPlaceSegment::Case("Right".into()),
+                ContentPlaceSegment::Field("left".into()),
+            ],
+        },
+        projections: vec![ClaimContentProjection {
+            projection: ContentProjectionIdentity {
+                domain: semantic_vocabulary::ContentDomainId::new(1).unwrap(),
+                projection_report_fingerprint: 7,
+            },
+            algebra: ContentAlgebra {
+                kind: ContentAlgebraKind::CountedQuantity,
+                parameter: "Bytes".into(),
+            },
+        }],
+    };
+    let attached = make_content(claim(1));
+    let mut independent = make_content(claim(2));
+    independent.input.segments.clear();
+    let argument = StructuralArgument {
+        place: place(5),
+        path: Vec::new(),
+        access: StructuralAccess::Owned,
+    };
+    let transfer = ClaimTransfer {
+        claim: claim(5),
+        argument_index: 0,
+        path: path.clone(),
+    };
+    let mut program = crate::engine::calls::frames::tests::empty_program();
+    let module = std::sync::Arc::get_mut(&mut program)
+        .unwrap()
+        .fixture_module_mut();
+    let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+    for name in ["left", "Left", "Right", "Either", "Resource"] {
+        identities.intern(name);
+    }
+    module.identities = identities.build();
+    module.types.structural_types = types.to_vec();
+    let machine = &mut module.machines[0];
+    machine.parameter_order = vec![terminal_psi::BoundaryParameterKind::Structural];
+    machine.structural_parameters = vec![param.clone()];
+    machine.structural_places = vec![terminal_psi::StructuralPlaceDeclaration {
+        id: param.place,
+        kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
+    }];
+    machine.entry_claims = vec![ordinary.clone()];
+    machine.content_entry_claims = vec![attached.clone(), independent.clone()];
+    let start = |contents: &[TerminalStructuralContents]| {
+        crate::engine::execution::TerminalExecution::start_with_program(
+            program.clone(),
+            &[],
+            TerminalStructuralInputs {
+                arguments: std::slice::from_ref(&value),
+                contents,
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+    };
+    assert!(
+        start(&[]).is_err(),
+        "a guarded entry needs actual case membership"
+    );
+    for selected in [case(1), case(2)] {
+        let active = selected == case(2);
+        let execution = start(&[TerminalStructuralContents {
+            argument_index: 0,
+            values: vec![crate::TerminalBoundaryStorageValue {
+                path: Vec::new(),
+                contents: crate::TerminalStorageContents::Case(selected),
+            }],
+        }])
+        .unwrap();
+        assert_eq!(execution.live_claims.contains_key(&claim(1)), active);
+        assert!(execution.live_claims.contains_key(&claim(2)));
+        let caller = if active {
+            BTreeMap::from([(claim(5), linear(5, path.clone()))])
+        } else {
+            BTreeMap::new()
+        };
+        let (_, received) = transfer_claims(
+            &crate::embedding::program::ProgramDeclarations::new(&types),
+            &BTreeMap::from([(
+                home.clone(),
+                StructuralCaseContents {
+                    structural_type: structural_type(1),
+                    case: selected,
+                },
+            )]),
+            &caller,
+            std::slice::from_ref(&argument),
+            std::slice::from_ref(&transfer),
+            std::slice::from_ref(&param),
+            std::slice::from_ref(&ordinary),
+            &[attached.clone(), independent.clone()],
+            &values,
+        )
+        .unwrap();
+        assert_eq!(received.contains_key(&claim(1)), active);
+        assert!(
+            received.contains_key(&claim(2)),
+            "independent content-only input"
+        );
+    }
+}
+
+fn pair_transfer(
+    caller_claims: &BTreeMap<ClaimId, LiveClaim>,
+) -> Result<(BTreeMap<ClaimId, LiveClaim>, BTreeMap<ClaimId, LiveClaim>), TerminalInterpretError> {
+    let callee = parameter(2, 0, 1, StructuralMultiplicity::Affine);
+    let callee_values =
+        RuntimeRows::from_rows(None, [(callee.place, value(9, 1, Vec::new()))]).unwrap();
+    transfer_claims(
+        &crate::embedding::program::ProgramDeclarations::new(&[]),
+        &BTreeMap::new(),
+        caller_claims,
+        &[StructuralArgument {
+            place: place(5),
+            path: Vec::new(),
+            access: StructuralAccess::Owned,
+        }],
+        &[
+            ClaimTransfer {
+                claim: claim(2),
+                argument_index: 0,
+                path: vec![field("right")],
+            },
+            ClaimTransfer {
+                claim: claim(3),
+                argument_index: 0,
+                path: vec![field("left")],
+            },
+        ],
+        std::slice::from_ref(&callee),
+        &[
+            EntryClaim {
+                claim: claim(1),
+                input: callee.place,
+                path: vec![field("left")],
+            },
+            EntryClaim {
+                claim: claim(2),
+                input: callee.place,
+                path: vec![field("right")],
+            },
+        ],
+        &[],
+        &callee_values,
+    )
+}
+
+#[test]
+fn completion_receipts_cover_each_projected_claim_once() {
+    let claims = BTreeMap::from([
+        (claim(1), linear(5, vec![field("left")])),
+        (claim(2), linear(5, vec![field("right")])),
+    ]);
+    let arguments = [StructuralArgument {
+        place: place(5),
+        path: vec![field("right")],
+        access: StructuralAccess::Owned,
+    }];
+    let receipt = terminal_psi::CompletionReceipt {
+        claim: claim(2),
+        argument_index: 0,
+        path: Vec::new(),
+    };
+    let complete = |receipts: &[terminal_psi::CompletionReceipt]| {
+        super::complete_claims(&claims, &arguments, receipts)
+    };
+    assert_eq!(
+        complete(std::slice::from_ref(&receipt)).unwrap(),
+        BTreeMap::from([(claim(1), linear(5, vec![field("left")]))])
+    );
+    let mismatch = Err(TerminalInterpretError::CompletionReceiptMismatch);
+    assert_eq!(complete(&[]), mismatch);
+    assert_eq!(complete(&[receipt.clone(), receipt.clone()]), mismatch);
+    assert_eq!(
+        complete(&[terminal_psi::CompletionReceipt {
+            claim: claim(1),
+            ..receipt
+        }]),
+        mismatch
+    );
+}
+
+#[test]
+fn claim_transfers_join_entry_claims_by_path_not_position() {
+    let caller = BTreeMap::from([
+        (claim(2), linear(5, vec![field("right")])),
+        (claim(3), linear(5, vec![field("left")])),
+    ]);
+    let (remaining, callee) = pair_transfer(&caller).unwrap();
+    assert!(remaining.is_empty());
+    assert_eq!(callee[&claim(1)], linear(2, vec![field("left")]));
+    assert_eq!(callee[&claim(2)], linear(2, vec![field("right")]));
+}
+
+#[test]
+fn claim_transfer_without_its_entry_path_refuses() {
+    let caller = BTreeMap::from([
+        (claim(2), linear(5, vec![field("right")])),
+        (claim(3), linear(5, vec![field("middle")])),
+    ]);
+    assert_eq!(
+        pair_transfer(&caller),
+        Err(TerminalInterpretError::ClaimTransferMismatch)
+    );
+}
+
+#[test]
+fn claim_transfers_cannot_match_one_entry_claim_twice() {
+    let caller = BTreeMap::from([
+        (claim(2), linear(5, vec![field("right")])),
+        (claim(3), linear(5, vec![field("right")])),
+    ]);
+    assert_eq!(
+        pair_transfer(&caller),
+        Err(TerminalInterpretError::ClaimTransferMismatch)
+    );
+}
+
+#[test]
+fn disjoint_projections_of_one_root_bind_as_separate_arguments() {
+    let parameters = [
+        parameter(1, 0, 3, StructuralMultiplicity::Affine),
+        parameter(2, 1, 3, StructuralMultiplicity::Affine),
+    ];
+    let bound = bind_structural_arguments(
+        &parameters,
+        &[
+            value(7, 3, vec![field("right")]),
+            value(7, 3, vec![field("left")]),
+        ],
+        None,
+    )
+    .unwrap();
+    assert_eq!(bound.len(), 2);
+}
+
+#[test]
+fn overlapping_custody_bearing_arguments_still_alias() {
+    let parameters = [
+        parameter(1, 0, 3, StructuralMultiplicity::Affine),
+        parameter(2, 1, 3, StructuralMultiplicity::Affine),
+    ];
+    assert_eq!(
+        bind_structural_arguments(
+            &parameters,
+            &[
+                value(7, 3, vec![field("left")]),
+                value(7, 3, vec![field("left")]),
+            ],
+            None,
+        )
+        .unwrap_err(),
+        TerminalInterpretError::StructuralArgumentAliasing(7)
+    );
+}
+
+fn mutable_lender_pair(
+    root_shape: terminal_psi::StructuralTypeShape,
+    child_path: Vec<StructuralPathSegment>,
+    admitted_parent_access: StructuralAccess,
+) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
+    let declarations = [
+        terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: structural_type(1),
+            identity: terminal_psi::TerminalIdentityIndex(1),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            nominal_cleanup: None,
+            shape: root_shape,
+            scalar_restriction: None,
+        },
+        terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: structural_type(2),
+            identity: terminal_psi::TerminalIdentityIndex(2),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            nominal_cleanup: None,
+            shape: terminal_psi::StructuralTypeShape::PrimitiveScalar(
+                semantic_vocabulary::ScalarType::Boolean,
+            ),
+            scalar_restriction: None,
+        },
+    ];
+    let mut parameters = [
+        parameter(1, 0, 1, StructuralMultiplicity::Unrestricted),
+        parameter(2, 1, 2, StructuralMultiplicity::Unrestricted),
+    ];
+    for parameter in &mut parameters {
+        parameter.access = StructuralAccess::MutableBorrow;
+    }
+    let values = [value(7, 1, Vec::new()), value(7, 2, child_path)];
+    let sources = [50, 51].map(|raw| StructuralArgument {
+        place: place(raw),
+        path: Vec::new(),
+        access: StructuralAccess::MutableBorrow,
+    });
+    let mut source_parameters = parameters.clone();
+    source_parameters[0].place = place(50);
+    source_parameters[0].access = admitted_parent_access;
+    source_parameters[1].place = place(51);
+    let provenance =
+        source_parameters
+            .each_ref()
+            .map(|parameter| super::StructuralArgumentProvenance {
+                parameter: Some(parameter),
+                reference_projection: None,
+            });
+    assert_eq!(
+        bind_structural_arguments(&parameters, &values, None).unwrap_err(),
+        TerminalInterpretError::StructuralArgumentAliasing(7),
+    );
+    let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
+    super::bind_active_retained_arguments(
+        &parameters,
+        &sources,
+        &values,
+        &provenance,
+        &|argument_index, rows| {
+            crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
+                &types,
+                &values[argument_index],
+                &BTreeMap::new(),
+                rows,
+            )
+        },
+        &types,
+        None,
+    )
+}
+
+fn boolean_array() -> terminal_psi::StructuralTypeShape {
+    terminal_psi::StructuralTypeShape::FixedArray {
+        element: structural_type(2),
+        length: terminal_psi::ArrayExtent::Literal(2),
+    }
+}
+
+#[test]
+fn internal_call_retains_admitted_mutable_parent_and_inline_child() {
+    let values = mutable_lender_pair(
+        boolean_array(),
+        vec![StructuralPathSegment::FixedIndex(0)],
+        StructuralAccess::MutableBorrow,
+    )
+    .unwrap();
+    assert_eq!(values.len(), 2);
+    assert_eq!(
+        values.get(&place(2)).unwrap().path,
+        vec![StructuralPathSegment::FixedIndex(0)]
+    );
+}
+
+#[test]
+fn retained_mutable_parent_does_not_admit_duplicate_extent_or_shared_source() {
+    for (path, access) in [
+        (Vec::new(), StructuralAccess::MutableBorrow),
+        (
+            vec![StructuralPathSegment::FixedIndex(0)],
+            StructuralAccess::SharedBorrow,
+        ),
+    ] {
+        assert_eq!(
+            mutable_lender_pair(boolean_array(), path, access).unwrap_err(),
+            TerminalInterpretError::StructuralArgumentAliasing(7),
+        );
+    }
+}
+
+#[test]
+fn stored_pointer_cannot_supply_inline_child_lineage() {
+    assert_eq!(
+        mutable_lender_pair(
+            terminal_psi::StructuralTypeShape::Reference {
+                referent: structural_type(2),
+                access: StructuralAccess::MutableBorrow,
+            },
+            vec![StructuralPathSegment::Referent],
+            StructuralAccess::MutableBorrow,
+        )
+        .unwrap_err(),
+        TerminalInterpretError::StructuralArgumentAliasing(7),
+    );
+}

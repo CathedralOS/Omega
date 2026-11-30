@@ -32,8 +32,6 @@
 */
 
 mod embedding;
-#[path = "embedding/program.rs"]
-mod host_embedding;
 mod instructions;
 mod memory;
 
