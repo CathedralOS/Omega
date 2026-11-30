@@ -1,6 +1,6 @@
+use super::NativeCallableBindings;
 use target_operations::TargetOperationPlan;
 use terminal_semantics::callable_values::CallableValueProgram;
-use verified_optimization_input::NativeCallableBindings;
 
 /// The actual optimized-unit query result prepared before retained selection.
 /// Its private association prevents a result from another graph, entry or

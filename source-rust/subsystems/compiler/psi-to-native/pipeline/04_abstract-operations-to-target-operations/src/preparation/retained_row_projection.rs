@@ -266,7 +266,7 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
     let interrupts = provider_admission::AdmittedInstalledInterruptCohort::empty(plan.psi);
     let callable_invocations = crate::preparation::PreparedCallableInvocations::new(
         &unit,
-        &verified_optimization_input::NativeCallableBindings::default(),
+        &crate::preparation::NativeCallableBindings::default(),
     )
     .unwrap();
     let evidence = crate::preparation::PreparationEvidence {

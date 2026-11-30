@@ -59,6 +59,14 @@ const EARLIER_FORMS: [&str; 5] = [
     native!("/representations/target-operations/legalized-operations"),
     BODY_PLAN,
 ];
+/// Stage 04 program forms that do not exist before stage 04 and must stay
+/// isolated from earlier stages, pre-lowering verification, and later physical
+/// representations. Shared operands belong in `target-vocabulary`.
+const STAGE_04_FORMS: [&str; 3] = [
+    native!("/representations/target-operations"),
+    native!("/representations/target-operations/legalized-operations"),
+    BODY_PLAN,
+];
 
 pub(super) fn scoped_readers() -> Vec<Allowance> {
     let stages = &NATIVE_STAGES;
@@ -275,6 +283,37 @@ pub(super) fn rules() -> Vec<Rule> {
         forbidden_packages: EARLIER_FORMS.to_vec(),
         reason: "selected and later stages must read operands from the owning vocabulary",
         except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
+    });
+    // Stage 04's target operations, legalized operations, and body plans do not
+    // exist before stage 04 and stop at instruction selection. Pre-stage-04
+    // stages, representations, pre-lowering verification, and post-selection
+    // representations read shared records from `target-vocabulary` and geometry
+    // from `calling-conventions` instead.
+    rules.push(Rule {
+        owners: vec![
+            stages[0],
+            stages[1],
+            stages[2],
+            ADMITTED_NATIVE_INPUTS,
+            TARGET_BOUND_PROGRAM,
+            native!("/representations/abstract-operations"),
+            native!("/verification/provider-admission"),
+            native!("/verification/runtime-publication"),
+            native!("/representations/selected-instructions"),
+            native!("/representations/register-homes"),
+            native!("/representations/post-allocation-machine"),
+            native!("/representations/bound-framed-machine"),
+            native!("/representations/machine-code"),
+            native!("/representations/object-file"),
+        ],
+        forbidden: vec![],
+        forbidden_packages: STAGE_04_FORMS.to_vec(),
+        reason: "crates outside stages 04-05 must not depend on stage 04 target-operations forms; read target-vocabulary instead",
+        except_package: Some(native!(
+            "/representations/abstract-operations/verified-optimization-input"
+        )),
         except_owners: vec![],
         allowed: vec![],
     });
@@ -710,6 +749,55 @@ mod tests {
             violations
                 .iter()
                 .all(|message| message.starts_with("image-emission -> "))
+        );
+    }
+
+    #[test]
+    fn stage_04_forms_stay_isolated_from_earlier_stages_verification_and_physical_representations()
+    {
+        let vocabulary = native!("/representations/target-operations/target-vocabulary");
+        let optimization_unit = native!("/representations/abstract-operations/optimization-unit");
+        let provider_admission = native!("/verification/provider-admission");
+        let post_allocation = native!("/representations/post-allocation-machine");
+        let metadata = Metadata {
+            workspace_root: "/repo".into(),
+            packages: vec![
+                pkg(
+                    "provider-admission",
+                    provider_admission,
+                    &[
+                        ("vocab", vocabulary, None),
+                        ("target-ops", STAGE_04_FORMS[0], None),
+                        ("legalized", STAGE_04_FORMS[1], None),
+                    ],
+                ),
+                pkg(
+                    "optimization-unit",
+                    optimization_unit,
+                    &[
+                        ("vocab", vocabulary, None),
+                        ("target-ops", STAGE_04_FORMS[0], None),
+                        ("body-plan", STAGE_04_FORMS[2], None),
+                    ],
+                ),
+                pkg(
+                    "stage-02",
+                    NATIVE_STAGES[2],
+                    &[("legalized", STAGE_04_FORMS[1], None)],
+                ),
+                pkg(
+                    "post-allocation",
+                    post_allocation,
+                    &[("target-ops", STAGE_04_FORMS[0], None)],
+                ),
+            ],
+        };
+        let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
+        assert_eq!(violations.len(), 6, "{violations:?}");
+        assert!(
+            violations
+                .iter()
+                .all(|message| !message.contains("-> vocab:"))
         );
     }
 }

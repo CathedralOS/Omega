@@ -4,12 +4,12 @@ use crate::{
     AdmissionSource, AdmittedBoundaryExecution, AdmittedBoundarySettlement,
     AdmittedTerminalMechanism, SettledCompilerBuiltin, TerminalAuthorityPolicy,
 };
+use calling_conventions::terminal_layout::{NativeGeometry, structural_parameter_shape};
 use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
 use diagnostics::Diagnostic;
 use language_core::sealed_intrinsics::ActivationOperation;
-use legalized_operations::native_geometry::NativeGeometry;
 use semantic_vocabulary::{StructuralCaseId, StructuralFieldId, StructuralTypeId};
-use target_operations::{
+use target_vocabulary::{
     BoundarySettlementRealization, FixedActivationAction, FixedActivationCall, FixedCase,
     FixedField, NormalizedForeignCallBinding, NormalizedForeignCallMechanism,
 };
@@ -63,12 +63,8 @@ pub(super) fn settle<'a>(
         let geometry = match geometry.as_ref() {
             Some(layout) => layout,
             None => geometry.insert(
-                NativeGeometry::with_storage_inputs(
-                    catalog.as_slice(),
-                    catalog.storage_inputs(),
-                    profile.native_target(),
-                )
-                .map_err(|_| {
+                NativeGeometry::with_storage_inputs(catalog.as_slice(), catalog.storage_inputs())
+                    .map_err(|_| {
                     fail("activation storage catalog has duplicate or missing identities")
                 })?,
             ),
@@ -133,7 +129,12 @@ fn signature(
                         // the declared length, or just the address for bounded views.
                         geometry.shape(s.structural_type).ok()
                     } else {
-                        legalized_operations::structural_inputs::parameter_shape(s, geometry)
+                        structural_parameter_shape(
+                            s.structural_type,
+                            s.access,
+                            s.multiplicity,
+                            geometry,
+                        )
                     }
                 }),
             }

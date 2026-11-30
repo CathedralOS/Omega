@@ -19,8 +19,7 @@ mod emission_admission;
 pub use emission_admission::EmissionAdmission;
 pub mod publication;
 
-mod callable_bindings;
-pub use callable_bindings::NativeCallableBindings;
+mod private_entries;
 pub use target_bound_program::{
     NativeExecutionScope, ScopedProviderSelection, SelectedProgramEntryCall,
 };
@@ -565,6 +564,14 @@ impl AdmittedLoweringFacts {
 
     pub const fn native_callbacks(&self) -> &provider_admission::AdmittedNativeCallbackCohort {
         &self.native_callbacks
+    }
+
+    pub const fn terminal(&self) -> terminal_psi::TerminalPsiIdentity {
+        self.terminal
+    }
+
+    pub const fn entry(&self) -> semantic_vocabulary::MachineId {
+        self.entry
     }
 
     pub const fn installed_interrupts(

@@ -9,11 +9,11 @@
 // complete boundary signature independently.
 
 use native_intrinsics::CompilerIntrinsicExecutionIdentity;
-use target_operations::CompilerBuiltinExecution;
+use target_vocabulary::CompilerBuiltinExecution;
 
 /// ```compile_fail
 /// let forged = provider_admission::SettledCompilerBuiltin(
-///     target_operations::CompilerBuiltinExecution::HostedReadByte,
+///     target_vocabulary::CompilerBuiltinExecution::HostedReadByte,
 /// );
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +56,7 @@ fn compiler_builtin_execution(
             })
         }
         CompilerIntrinsicExecutionIdentity::FixedActivation(operation) => Some(
-            CompilerBuiltinExecution::FixedActivation(target_operations::FixedActivationBinding {
+            CompilerBuiltinExecution::FixedActivation(target_vocabulary::FixedActivationBinding {
                 boundary,
                 operation,
             }),

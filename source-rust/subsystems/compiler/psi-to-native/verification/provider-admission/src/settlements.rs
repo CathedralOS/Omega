@@ -41,7 +41,7 @@ use diagnostics::Diagnostic;
 use numeric_intrinsic_admission::signature::boundary_contract_matches_selected_schema;
 use source_imports::derive_source_evaluated_mechanisms;
 use target::NativeTarget;
-use target_operations::{
+use target_vocabulary::{
     NormalizedForeignCallBinding, NormalizedForeignCallMechanism, NormalizedSystemCallBinding,
 };
 
@@ -120,12 +120,12 @@ fn settle_boundary<'request>(
         ))]);
     }
     let realize = |abi: &semantic_vocabulary::CallingAbiIdentity| -> Result<
-        target_operations::BoundarySettlementRealization,
+        target_vocabulary::BoundarySettlementRealization,
         Vec<Diagnostic>,
     > {
         Ok(match settlement.realization {
             NativeBoundaryRealization::SystemCall => {
-                target_operations::BoundarySettlementRealization::NormalizedForeignCall(
+                target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(
                     rejoin_system_call(
                         selected_plan,
                         request.external_binding_rows,
@@ -136,7 +136,7 @@ fn settle_boundary<'request>(
                 )
             }
             NativeBoundaryRealization::NormalizedForeignCall(same_stack) => {
-                target_operations::BoundarySettlementRealization::NormalizedForeignCall(
+                target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(
                     rejoin_normalized_foreign_call(
                         selected_plan,
                         request.external_binding_rows,
@@ -154,7 +154,7 @@ fn settle_boundary<'request>(
                 authority,
                 locator,
                 same_stack,
-            } => target_operations::BoundarySettlementRealization::NormalizedForeignCall(
+            } => target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(
                 rejoin_component_call(
                     &call,
                     authority,
@@ -169,7 +169,7 @@ fn settle_boundary<'request>(
                 )?,
             ),
             NativeBoundaryRealization::Builtin(realization) => {
-                target_operations::BoundarySettlementRealization::Builtin(realization)
+                target_vocabulary::BoundarySettlementRealization::Builtin(realization)
             }
         })
     };
@@ -215,7 +215,7 @@ fn settle_boundary<'request>(
         let realization =
             match settlement.realization {
                 NativeBoundaryRealization::Builtin(realization) => {
-                    target_operations::BoundarySettlementRealization::Builtin(realization)
+                    target_vocabulary::BoundarySettlementRealization::Builtin(realization)
                 }
                 _ => realize(&input.selected_calling_abi_identity(boundary.id).map_err(
                     |reason| {
@@ -226,33 +226,33 @@ fn settle_boundary<'request>(
                     },
                 )?)?,
             };
-        if let target_operations::BoundarySettlementRealization::Builtin(builtin) = &realization {
+        if let target_vocabulary::BoundarySettlementRealization::Builtin(builtin) = &realization {
             let completion = match builtin {
-                target_operations::BoundaryRealization::StaticInterrupt { .. } => {
+                target_vocabulary::BoundaryRealization::StaticInterrupt { .. } => {
                     return Err(vec![Diagnostic::error(
                         "provider execution cannot replace installed interrupt admission",
                     )]);
                 }
-                target_operations::BoundaryRealization::AccessLifecycle { .. }
-                | target_operations::BoundaryRealization::EmptyRunRelease => {
+                target_vocabulary::BoundaryRealization::AccessLifecycle { .. }
+                | target_vocabulary::BoundaryRealization::EmptyRunRelease => {
                     return Err(vec![Diagnostic::error(
                         "provider execution cannot replace a private access lifecycle",
                     )]);
                 }
-                target_operations::BoundaryRealization::HostedExitProcessI32(_) => {
+                target_vocabulary::BoundaryRealization::HostedExitProcessI32(_) => {
                     semantic_vocabulary::BoundaryCompletion::External(
                         semantic_vocabulary::ExternalCompletionKind::ProcessExit,
                     )
                 }
-                target_operations::BoundaryRealization::ProgramImageRetainedSuffixStart
-                | target_operations::BoundaryRealization::MetadataOnlyPort(_)
-                | target_operations::BoundaryRealization::DirectPortReadU8(_)
-                | target_operations::BoundaryRealization::LinuxWriteLine(_)
-                | target_operations::BoundaryRealization::HostedReadByte(_)
-                | target_operations::BoundaryRealization::HostedWriteByteI32(_)
-                | target_operations::BoundaryRealization::ClaimCompletionOnly(_)
-                | target_operations::BoundaryRealization::AccessorScalarAccess(_)
-                | target_operations::BoundaryRealization::NearestIeeeFloatArithmetic(_) => {
+                target_vocabulary::BoundaryRealization::ProgramImageRetainedSuffixStart
+                | target_vocabulary::BoundaryRealization::MetadataOnlyPort(_)
+                | target_vocabulary::BoundaryRealization::DirectPortReadU8(_)
+                | target_vocabulary::BoundaryRealization::LinuxWriteLine(_)
+                | target_vocabulary::BoundaryRealization::HostedReadByte(_)
+                | target_vocabulary::BoundaryRealization::HostedWriteByteI32(_)
+                | target_vocabulary::BoundaryRealization::ClaimCompletionOnly(_)
+                | target_vocabulary::BoundaryRealization::AccessorScalarAccess(_)
+                | target_vocabulary::BoundaryRealization::NearestIeeeFloatArithmetic(_) => {
                     semantic_vocabulary::BoundaryCompletion::NormalReturn
                 }
             };
@@ -355,7 +355,7 @@ fn rejoin_component_call(
     receiver: terminal_psi::TerminalPsiIdentity,
     profile: target::TargetProfile,
     abi: &semantic_vocabulary::CallingAbiIdentity,
-) -> Result<target_operations::NormalizedForeignCallBinding, Vec<Diagnostic>> {
+) -> Result<target_vocabulary::NormalizedForeignCallBinding, Vec<Diagnostic>> {
     let selection = call.selection();
     let application = call.application();
     if authority.subject() != selection.provider()
@@ -388,9 +388,9 @@ fn rejoin_component_call(
             "component realization for `{requirement}` lost its exact artifact, selected plan, ABI application or same-stack custody",
         ))]);
     }
-    Ok(target_operations::NormalizedForeignCallBinding {
+    Ok(target_vocabulary::NormalizedForeignCallBinding {
         boundary_entry_plan: application.plan.plan().clone(),
-        mechanism: target_operations::NormalizedForeignCallMechanism::Component {
+        mechanism: target_vocabulary::NormalizedForeignCallMechanism::Component {
             locator: locator.clone(),
             provider: selection.provider(),
             candidate: selection.candidate(),
@@ -472,7 +472,7 @@ fn rejoin_normalized_foreign_call(
         }
         return Ok(NormalizedForeignCallBinding {
             boundary_entry_plan: boundary_entry_plan.clone(),
-            mechanism: target_operations::NormalizedForeignCallMechanism::Table {
+            mechanism: target_vocabulary::NormalizedForeignCallMechanism::Table {
                 target: profile,
                 byte_offset,
                 table_operand: application
@@ -480,7 +480,7 @@ fn rejoin_normalized_foreign_call(
                     .and_then(|projection| projection.operand_for_formal(0))
                     .map_err(|error| vec![Diagnostic::error(error)])?,
                 dispatch_only,
-                source: target_operations::TableBindingSource::Provider(same_stack.clone()),
+                source: target_vocabulary::TableBindingSource::Provider(same_stack.clone()),
             },
         });
     }
@@ -505,7 +505,7 @@ fn rejoin_normalized_foreign_call(
     }
     Ok(NormalizedForeignCallBinding {
         boundary_entry_plan: boundary_entry_plan.clone(),
-        mechanism: target_operations::NormalizedForeignCallMechanism::Import {
+        mechanism: target_vocabulary::NormalizedForeignCallMechanism::Import {
             locator: retained_locator.clone(),
             same_stack_contribution: same_stack.clone(),
         },
@@ -604,7 +604,7 @@ fn rejoin_system_call(
             target: profile,
             number,
             requirement_identity: requirement.to_owned(),
-            execution: target_operations::NormalizedForeignExecution::ProviderPlan {
+            execution: target_vocabulary::NormalizedForeignExecution::ProviderPlan {
                 report: selected_plan.report_fingerprint(),
                 commitment: *selected_plan.identity_digest().as_bytes(),
             },

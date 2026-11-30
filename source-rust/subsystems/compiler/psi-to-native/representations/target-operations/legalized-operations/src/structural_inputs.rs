@@ -25,12 +25,7 @@ pub mod structural_reference_input {
         root: StructuralTypeId,
         declarations: &NativeGeometry<'_>,
     ) -> Option<ScalarType> {
-        let StructuralTypeShape::PrimitiveScalar(scalar) =
-            find_structural_type(declarations, root)?.shape
-        else {
-            return None;
-        };
-        runtime_abi::ScalarStorageCodec::from_scalar(scalar).map(|_| scalar)
+        declarations.scalar_storage_type(root)
     }
 
     pub fn scalar_reference_export_width(
@@ -828,47 +823,20 @@ pub mod structural_reference_input {
         parameter: impl Into<operation_operands::calls::StructuralCallFormal<'declaration>>,
         declarations: &NativeGeometry<'_>,
     ) -> Option<ValueShape> {
-        use terminal_psi::StructuralAccess;
         let parameter = parameter.into();
-        if parameter.access == StructuralAccess::Owned {
-            return stored_value_shape(parameter.structural_type, declarations);
-        }
-        match (parameter.access, parameter.multiplicity) {
-            (
-                StructuralAccess::SharedBorrow
-                | StructuralAccess::MutableBorrow
-                | StructuralAccess::WriteOnlyBorrow,
-                terminal_psi::nonlinear_multiplicity_pair_pattern!(),
-            ) => {
-                let declaration = find_structural_type(declarations, parameter.structural_type)?;
-                calling_conventions::terminal_layout::opaque_borrow_transport(
-                    &declaration.shape,
-                    parameter.access,
-                )
-                .or_else(|| internal_borrow_shape(parameter.structural_type, declarations))
-            }
-            _ => None,
-        }
+        calling_conventions::terminal_layout::structural_parameter_shape(
+            parameter.structural_type,
+            parameter.access,
+            parameter.multiplicity,
+            declarations,
+        )
     }
 
     pub fn internal_borrow_shape(
         structural_type: StructuralTypeId,
         declarations: &NativeGeometry<'_>,
     ) -> Option<ValueShape> {
-        if matches!(
-            find_structural_type(declarations, structural_type)?.shape,
-            StructuralTypeShape::ElementView { access: None, .. }
-        ) {
-            Some(ValueShape::borrowed_reference(16, 8))
-        } else if scalar_storage_type(structural_type, declarations).is_some() {
-            Some(ValueShape::borrowed_scalar_reference())
-        } else {
-            let referent = shape(structural_type, declarations)?;
-            Some(ValueShape::borrowed_reference(
-                referent.byte_size,
-                referent.alignment,
-            ))
-        }
+        calling_conventions::terminal_layout::internal_borrow_shape(structural_type, declarations)
     }
 
     pub fn owned_storage_shape(

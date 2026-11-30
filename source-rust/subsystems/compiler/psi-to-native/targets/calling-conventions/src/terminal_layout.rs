@@ -78,6 +78,10 @@ impl<'a> NativeGeometry<'a> {
         self.resolver.shape(root)
     }
 
+    pub fn scalar_storage_type(&self, root: StructuralTypeId) -> Option<ScalarType> {
+        scalar_storage_type(root, &self.resolver.declarations)
+    }
+
     pub fn formal_storage_shape(
         &self,
         root: StructuralTypeId,
@@ -741,6 +745,53 @@ pub fn opaque_borrow_transport(
             StructuralTypeShape::Opaque | StructuralTypeShape::BorrowingOpaque { .. }
         ))
     .then_some(ValueShape::integer(8, 8))
+}
+
+/// Physical value shape for an internal borrow of `structural_type`.
+pub fn internal_borrow_shape(
+    structural_type: StructuralTypeId,
+    declarations: &NativeGeometry<'_>,
+) -> Option<ValueShape> {
+    if matches!(
+        declarations.declaration(structural_type).ok()?.shape,
+        StructuralTypeShape::ElementView { access: None, .. }
+    ) {
+        Some(ValueShape::borrowed_reference(16, 8))
+    } else if declarations.scalar_storage_type(structural_type).is_some() {
+        Some(ValueShape::borrowed_scalar_reference())
+    } else {
+        let referent = declarations.shape(structural_type).ok()?;
+        Some(ValueShape::borrowed_reference(
+            referent.byte_size,
+            referent.alignment,
+        ))
+    }
+}
+
+/// Physical value shape for a structural parameter given its type, access, and multiplicity.
+pub fn structural_parameter_shape(
+    structural_type: StructuralTypeId,
+    access: terminal_psi::StructuralAccess,
+    multiplicity: terminal_psi::StructuralMultiplicity,
+    declarations: &NativeGeometry<'_>,
+) -> Option<ValueShape> {
+    use terminal_psi::StructuralAccess;
+    if access == StructuralAccess::Owned {
+        return declarations.shape(structural_type).ok();
+    }
+    match (access, multiplicity) {
+        (
+            StructuralAccess::SharedBorrow
+            | StructuralAccess::MutableBorrow
+            | StructuralAccess::WriteOnlyBorrow,
+            terminal_psi::nonlinear_multiplicity_pair_pattern!(),
+        ) => {
+            let declaration = declarations.declaration(structural_type).ok()?;
+            opaque_borrow_transport(&declaration.shape, access)
+                .or_else(|| internal_borrow_shape(structural_type, declarations))
+        }
+        _ => None,
+    }
 }
 
 /// Psi's owned sequence is a logical descriptor, but its native storage is an
