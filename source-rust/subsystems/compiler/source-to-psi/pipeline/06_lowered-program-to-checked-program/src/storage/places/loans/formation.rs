@@ -96,9 +96,11 @@ impl<'a> Storage<'a> {
         let resource = if reference_referent.is_none()
             && match self.shape(&raw, concerns)? {
                 Shape::View => true,
-                Shape::Typed(ty) => {
-                    terminal_semantics::descriptor_results::is_descriptor(self.types.iter(), ty)
-                }
+                Shape::Typed(_) => terminal_semantics::descriptor_results::is_borrowed_view_source(
+                    self.lowered,
+                    self.types.iter(),
+                    source,
+                ),
                 _ => false,
             } {
             BorrowedResource::ViewPayload

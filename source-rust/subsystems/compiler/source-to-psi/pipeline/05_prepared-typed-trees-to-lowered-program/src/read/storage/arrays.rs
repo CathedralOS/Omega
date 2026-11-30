@@ -104,14 +104,14 @@ impl Program<'_> {
             .then_some(element)
     }
 
-    /// The element of fixed storage or an existing readable view with the
-    /// identical element and qualification. Reborrowing a view preserves its
-    /// own extent and backing; `WholeCollection` keeps fixed-array types
-    /// (byte_views.md, "Collection view establishment"); this reader admits
-    /// no layout-equal substitute, so a different element row is refused.
+    /// The element of fixed storage, an owned sequence, or an existing readable
+    /// view with the identical element and qualification. Reborrowing a view or
+    /// lending an owned sequence preserves its own extent and backing;
+    /// `WholeCollection` keeps fixed-array types (byte_views.md, "Collection
+    /// view establishment"); this reader admits no layout-equal substitute, so
+    /// a different element row is refused.
     fn typed_array_element(
         &self,
-        slots: &[Slot],
         base: &Expression,
         element: StructuralTypeId,
         qualification: Qualification,
@@ -133,16 +133,12 @@ impl Program<'_> {
                 element,
                 qualification,
                 access:
-                    Some(
+                    None
+                    | Some(
                         terminal_psi::StructuralAccess::SharedBorrow
                         | terminal_psi::StructuralAccess::MutableBorrow,
                     ),
             } => (element, qualification),
-            StorageShape::ElementView {
-                element,
-                qualification,
-                access: None,
-            } if self.direct_element_view_formal(slots, base) => (element, qualification),
             _ => return None,
         };
         (actual.requires.is_empty() && stored == element && stored_qualification == qualification)
@@ -399,7 +395,7 @@ impl Program<'_> {
                 .byte_array_element(base.result)
                 .ok_or_else(|| unavailable("array view without a plain closed u8 array"))?,
             Some((element, qualification)) => self
-                .typed_array_element(slots, &base, element, qualification)
+                .typed_array_element(&base, element, qualification)
                 .ok_or_else(|| {
                     unavailable("typed array view without a closed array of its exact element")
                 })?,

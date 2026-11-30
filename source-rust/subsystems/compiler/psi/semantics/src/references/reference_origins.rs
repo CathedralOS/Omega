@@ -65,6 +65,10 @@ pub fn bind_reference_origin<'types, 'origin>(
         .path
         .iter()
         .position(|projection| matches!(projection, Element | Exact(FixedIndex(_))));
+    let first_element = origin
+        .path
+        .iter()
+        .position(|projection| matches!(projection, Element));
     let last_crossing = origin
         .path
         .iter()
@@ -72,6 +76,7 @@ pub fn bind_reference_origin<'types, 'origin>(
     let split = selection.map_or(origin.path.len(), |selection| {
         last_crossing.map_or(selection, |crossing| selection.max(crossing + 1))
     });
+    let split = first_element.map_or(split, |element| split.min(element));
     let prefix = origin.path[..split]
         .iter()
         .map(|projection| match projection {

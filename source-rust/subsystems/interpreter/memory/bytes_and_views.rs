@@ -3381,7 +3381,7 @@ pub(crate) mod element_views {
         use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 
         pub(crate) struct ImmutableStructuralSequence {
-            elements: Vec<TerminalStructuralValue>,
+            pub(super) elements: Vec<TerminalStructuralValue>,
             _lease: Option<EvaluationStorageLease>,
         }
 
@@ -3509,6 +3509,15 @@ pub(crate) mod element_views {
         ImmutableSequence(Arc<immutable_sequence::ImmutableStructuralSequence>),
         Typed(Arc<typed::TypedElementView>),
         Representation(Arc<representation::RepresentationView>),
+    }
+
+    impl ElementView {
+        pub(crate) fn immutable_elements(&self) -> &[TerminalStructuralValue] {
+            match &self.backing {
+                ElementViewBacking::ImmutableSequence(sequence) => &sequence.elements,
+                _ => &[],
+            }
+        }
     }
 
     /// A checked array presentation of another aggregate. Each read selects

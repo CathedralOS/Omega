@@ -616,12 +616,53 @@ pub(crate) mod origin_backings {
                     if !access_covers(view.access(), backing.access) {
                         return Err(malformed());
                     }
-                    let Some(index) = view.captured_structural_index(&actual.view) else {
-                        return Ok(None);
-                    };
                     let interpretation = match selected.view_tip {
                         Some(AggregateViewTip::Aggregate { view, .. }) => Some(view),
                         _ => None,
+                    };
+                    let Some(index) = view.captured_structural_index(&actual.view) else {
+                        if remaining[position + 1..].contains(&ReferenceOriginProjection::Exact(
+                            StructuralPathSegment::Referent,
+                        )) {
+                            for index in 0..view.len() {
+                                let index = u64::try_from(index).map_err(|_| malformed())?;
+                                let Some(projected) = self.resolve_captured_element_origin(
+                                    view,
+                                    index,
+                                    backing.access,
+                                    interpretation,
+                                    selected.placed.clone(),
+                                )?
+                                else {
+                                    continue;
+                                };
+                                let candidate_backing = ReferenceBacking {
+                                    package_referent: backing.package_referent,
+                                    array_loan: projected.array_loan,
+                                    placed: projected.placed,
+                                    value: projected.value,
+                                    aggregate_view: match projected.view_tip {
+                                        Some(AggregateViewTip::Aggregate { view, .. }) => {
+                                            Some(view)
+                                        }
+                                        _ => None,
+                                    },
+                                    primitive_storage: projected.primitive_storage,
+                                    suffix: remaining[position + 1..].to_vec(),
+                                    extent: backing.extent,
+                                    element_view: None,
+                                    byte_binding: None,
+                                    access: backing.access,
+                                };
+                                if let Some(resolved) =
+                                    self.resolve_return_origin(&candidate_backing, actual)?
+                                    && resolved.value == actual.view
+                                {
+                                    return Ok(Some(resolved));
+                                }
+                            }
+                        }
+                        return Ok(None);
                     };
                     let Some(projected) = self.resolve_captured_element_origin(
                         view,

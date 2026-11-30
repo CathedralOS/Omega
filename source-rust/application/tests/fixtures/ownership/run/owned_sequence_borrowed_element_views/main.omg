@@ -1,0 +1,54 @@
+// Lending an owned sequence `[Entry<'v>]` as `@[Entry<'v>]` preserves each
+// element's nested borrowed view through element reads, return, and cleanup
+// of the owned sequence.
+data Cell [copy] { value: u32; }
+data Entry<'a> { view: @'a Cell; tag: u32; }
+
+machine check_entries<'s, 'v>(entries: @'s [Entry<'v>]) -> bool
+requires entries.length == 2u64
+{
+    entries[0u64].view.value == 10u32
+        && entries[1u64].view.value == 25u32
+        && entries[0u64].tag == 3u32
+        && entries[1u64].tag == 4u32
+}
+
+machine pick_view<'s, 'v>(entries: @'s [Entry<'v>], index: u64) -> @'v Cell
+requires index < entries.length
+{
+    entries[index].view
+}
+
+machine verify_owned<'v>(first: @'v Cell, second: @'v Cell) -> bool {
+    let entries: [Entry<'v>] = [
+        Entry { view: first, tag: 3u32 },
+        Entry { view: second, tag: 4u32 }
+    ];
+    check_entries(@entries[..])
+}
+
+machine select_from_owned<'v>(first: @'v Cell, second: @'v Cell, index: u64) -> @'v Cell
+requires index < 2u64
+{
+    let entries: [Entry<'v>] = [
+        Entry { view: first, tag: 3u32 },
+        Entry { view: second, tag: 4u32 }
+    ];
+    pick_view(@entries[..], index)
+}
+
+machine main() crashes Trap {
+    let mutable first: Cell = Cell { value: 10u32 };
+    let mutable second: Cell = Cell { value: 25u32 };
+    let ok: bool = verify_owned(@first, @second);
+    let chosen: @Cell = select_from_owned(@first, @second, 1u64);
+    let chosen_val: u32 = chosen.value;
+    first.value = 99u32;
+    second.value = 88u32;
+    transition ok && chosen_val == 25u32 && first.value == 99u32 && second.value == 88u32 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

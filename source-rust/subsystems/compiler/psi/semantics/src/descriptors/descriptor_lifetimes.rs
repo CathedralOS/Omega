@@ -10,6 +10,7 @@ pub use arrivals::{
 };
 pub(crate) mod locations;
 pub(crate) mod residences;
+pub(crate) use locations::resolved_path;
 pub use locations::{
     StructuralTypeIndex, canonical_descriptor_location, descriptor_location,
     descriptor_location_type, descriptor_path, fixed_runtime_index_alternatives,
