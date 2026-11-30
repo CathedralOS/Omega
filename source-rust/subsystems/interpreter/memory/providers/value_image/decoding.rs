@@ -210,6 +210,10 @@ impl ValueImageDecoder<'_, '_> {
             }
             StructuralTypeShape::Sum { cases } => self.sum(root, &[], cases, bytes)?,
             StructuralTypeShape::Mixed { fields, cases } => self.sum(root, fields, cases, bytes)?,
+            StructuralTypeShape::Reference { .. } => {
+                // Carried references are restored from `StagedOwnedValue.storage.references`
+                // by `stage_resident_image`.
+            }
             _ => {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                     "resident image is outside the retained schema reflection contract",

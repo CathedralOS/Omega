@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 /// The most equation uses one chain may take, counting a coefficient of `k`
 /// as `k` uses.
 const MOST_STEPS: u128 = 32;
-const MAX_EQUATIONS: usize = 64;
+const MAX_EQUATIONS: usize = 256;
 
 /// A linear form over mathematical integer atoms: the sum of each atom times
 /// its coefficient, plus a constant.
@@ -392,20 +392,22 @@ struct Equation {
 }
 
 impl Prover<'_> {
-    /// Substitute stated equations for the individual factors of two products.
-    /// The closed integer kernel compares the expanded products as polynomials.
-    /// Each substitution is replayed by congruence, even if a factor is zero.
+    /// Substitute stated equations for operands and factors of a product
+    /// equality (or sum/difference relating to a product). The closed integer
+    /// kernel compares the expanded products as polynomials. Each substitution
+    /// is replayed by congruence, even if a factor is zero.
     pub(in crate::proofs::prove) fn product_equality(
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        let Proposition::IntegerMathEqual(
-            left @ IntegerMathTerm::Multiply(..),
-            right @ IntegerMathTerm::Multiply(..),
-        ) = goal
-        else {
+        let Proposition::IntegerMathEqual(raw_left, raw_right) = goal else {
             return None;
         };
+        if !matches!(raw_left, IntegerMathTerm::Multiply(..))
+            && !matches!(raw_right, IntegerMathTerm::Multiply(..))
+        {
+            return None;
+        }
         if self
             .facts
             .iter()
@@ -420,44 +422,198 @@ impl Prover<'_> {
         {
             return None;
         }
-        let equations = self.linear_equations(&|_, fact| Some(fact.clone()));
+        let values = self.acyclic_value_equalities();
+        let equalities: Vec<Proposition> = values
+            .iter()
+            .map(|&index| self.facts[index].proposition().clone())
+            .collect();
+        let denoted = |context: &PropositionContext, proposition: &Proposition| {
+            if equalities.is_empty() {
+                return Some(proposition.clone());
+            }
+            check_value_equality_denotation(context, proposition, equalities.iter()).ok()
+        };
+        let transported = denoted(self.context, goal)?;
+        let wrap_transport = |this: &mut Self, proof: ProofNode| -> ProofNode {
+            if values.is_empty() {
+                return proof;
+            }
+            let eq_proofs = values
+                .iter()
+                .map(|&index| this.compound_order_fact_arc(index))
+                .collect();
+            node(
+                goal.clone(),
+                ProofRule::ValueEqualityTransport {
+                    premise: Arc::new(proof),
+                    equalities: eq_proofs,
+                },
+            )
+        };
+        if let Some(proof) = self.closed(transported.clone()) {
+            return Some(wrap_transport(self, proof));
+        }
+        let Proposition::IntegerMathEqual(left, right) = &transported else {
+            return None;
+        };
+        let equations = self.linear_equations(&denoted);
         let mut terms = [left.clone(), right.clone()];
+        enum ProductStep<'a, E> {
+            Direct {
+                original: [IntegerMathTerm; 2],
+                side: usize,
+                equation: &'a E,
+            },
+            AddOperand {
+                original: [IntegerMathTerm; 2],
+                side: usize,
+                other: IntegerMathTerm,
+                equation: &'a E,
+            },
+            Translate {
+                original: [IntegerMathTerm; 2],
+                addend: IntegerMathTerm,
+            },
+        }
         let mut steps = Vec::new();
-        for side in 0..terms.len() {
-            for position in 0..2 {
-                let IntegerMathTerm::Multiply(first, second) = &terms[side] else {
-                    return None;
-                };
-                let factor = if position == 0 { &**first } else { &**second };
-                if !matches!(
-                    factor,
-                    IntegerMathTerm::MathValue { .. } | IntegerMathTerm::Embed(_)
-                ) {
+        let mut translated = false;
+        let mut visited: [Vec<IntegerMathTerm>; 2] =
+            [vec![terms[0].clone()], vec![terms[1].clone()]];
+        let find_replacement = |target: &IntegerMathTerm, seen: &[IntegerMathTerm]| {
+            equations
+                .iter()
+                .find_map(|eq| {
+                    (target == &eq.left && !seen.contains(&eq.right)).then_some((eq, &eq.right))
+                })
+                .or_else(|| {
+                    equations.iter().find_map(|eq| {
+                        (target == &eq.right
+                            && (matches!(target, IntegerMathTerm::Add(..))
+                                || !matches!(
+                                    eq.left,
+                                    IntegerMathTerm::Embed(_) | IntegerMathTerm::MathValue { .. }
+                                ))
+                            && !seen.contains(&eq.left))
+                        .then_some((eq, &eq.left))
+                    })
+                })
+        };
+        for _round in 0..12 {
+            let mut changed = false;
+            for side in 0..terms.len() {
+                if let Some((equation, value)) = find_replacement(&terms[side], &visited[side]) {
+                    steps.push(ProductStep::Direct {
+                        original: terms.clone(),
+                        side,
+                        equation,
+                    });
+                    terms[side] = value.clone();
+                    visited[side].push(terms[side].clone());
+                    changed = true;
                     continue;
                 }
-                let replacement = equations.iter().find_map(|eq| {
-                    if factor == &eq.left {
-                        Some((eq, &eq.right))
-                    } else if factor == &eq.right
-                        && !matches!(
-                            eq.left,
-                            IntegerMathTerm::Embed(_) | IntegerMathTerm::MathValue { .. }
-                        )
-                    {
-                        Some((eq, &eq.left))
-                    } else {
-                        None
+                match &terms[side] {
+                    IntegerMathTerm::Multiply(first, second) => {
+                        if let Some((equation, value)) = find_replacement(first, &[]) {
+                            let next =
+                                IntegerMathTerm::Multiply(Box::new(value.clone()), second.clone());
+                            if !visited[side].contains(&next) {
+                                steps.push(ProductStep::Direct {
+                                    original: terms.clone(),
+                                    side,
+                                    equation,
+                                });
+                                terms[side] = next;
+                                visited[side].push(terms[side].clone());
+                                changed = true;
+                            }
+                        } else if let Some((equation, value)) = find_replacement(second, &[]) {
+                            let next =
+                                IntegerMathTerm::Multiply(first.clone(), Box::new(value.clone()));
+                            if !visited[side].contains(&next) {
+                                steps.push(ProductStep::Direct {
+                                    original: terms.clone(),
+                                    side,
+                                    equation,
+                                });
+                                terms[side] = next;
+                                visited[side].push(terms[side].clone());
+                                changed = true;
+                            }
+                        }
                     }
-                });
-                if let Some((equation, value)) = replacement {
-                    let product = if position == 0 {
-                        IntegerMathTerm::Multiply(Box::new(value.clone()), second.clone())
-                    } else {
-                        IntegerMathTerm::Multiply(first.clone(), Box::new(value.clone()))
-                    };
-                    steps.push((terms.clone(), side, equation));
-                    terms[side] = product;
+                    IntegerMathTerm::Add(first, second) => {
+                        if let Some((equation, value)) = find_replacement(first, &[]) {
+                            let next =
+                                IntegerMathTerm::Add(Box::new(value.clone()), second.clone());
+                            if !visited[side].contains(&next) {
+                                let other = second.as_ref().clone();
+                                steps.push(ProductStep::AddOperand {
+                                    original: terms.clone(),
+                                    side,
+                                    other,
+                                    equation,
+                                });
+                                terms[side] = next;
+                                visited[side].push(terms[side].clone());
+                                changed = true;
+                            }
+                        } else if let Some((equation, value)) = find_replacement(second, &[]) {
+                            let next = IntegerMathTerm::Add(first.clone(), Box::new(value.clone()));
+                            if !visited[side].contains(&next) {
+                                let other = first.as_ref().clone();
+                                steps.push(ProductStep::AddOperand {
+                                    original: terms.clone(),
+                                    side,
+                                    other,
+                                    equation,
+                                });
+                                terms[side] = next;
+                                visited[side].push(terms[side].clone());
+                                changed = true;
+                            }
+                        }
+                    }
+                    _ => {}
                 }
+            }
+            if !changed && !translated {
+                for side in 0..2 {
+                    if matches!(
+                        terms[side],
+                        IntegerMathTerm::Embed(_) | IntegerMathTerm::MathValue { .. }
+                    ) && let Some(addend) = equations.iter().find_map(|eq| {
+                        let check = |sum: &IntegerMathTerm| match sum {
+                            IntegerMathTerm::Add(a, b) if a.as_ref() == &terms[side] => {
+                                Some(b.as_ref().clone())
+                            }
+                            IntegerMathTerm::Add(a, b) if b.as_ref() == &terms[side] => {
+                                Some(a.as_ref().clone())
+                            }
+                            _ => None,
+                        };
+                        check(&eq.left).or_else(|| check(&eq.right))
+                    }) {
+                        steps.push(ProductStep::Translate {
+                            original: terms.clone(),
+                            addend: addend.clone(),
+                        });
+                        terms[0] = IntegerMathTerm::Add(
+                            Box::new(terms[0].clone()),
+                            Box::new(addend.clone()),
+                        );
+                        terms[1] =
+                            IntegerMathTerm::Add(Box::new(terms[1].clone()), Box::new(addend));
+                        visited[0].push(terms[0].clone());
+                        visited[1].push(terms[1].clone());
+                        translated = true;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if !changed {
+                break;
             }
         }
         if steps.is_empty() {
@@ -466,30 +622,166 @@ impl Prover<'_> {
         let order = |terms: &[IntegerMathTerm; 2], reverse: usize| {
             Proposition::IntegerMathLessOrEqual(terms[reverse].clone(), terms[1 - reverse].clone())
         };
+        let zero_lit = || {
+            IntegerMathTerm::IntegerLiteral(
+                semantic_vocabulary::IntegerMathLiteral::from_integer_value(
+                    semantic_vocabulary::IntegerValue::Unsigned(0),
+                ),
+            )
+        };
         let mut forward = self.closed(order(&terms, 0))?;
         let mut backward = self.closed(order(&terms, 1))?;
-        for (original, side, equation) in steps.into_iter().rev() {
-            let equality = self.linear_premise(equation, &[])?;
-            let substitute = |relation: ProofNode, reverse: usize| {
-                node(
-                    order(&original, reverse),
-                    ProofRule::IntegerOrderSubstitution {
-                        relation: Box::new(relation),
-                        equality: Box::new(equality.clone()),
-                        endpoint: side ^ reverse,
-                    },
-                )
-            };
-            forward = substitute(forward, 0);
-            backward = substitute(backward, 1);
+        for step in steps.into_iter().rev() {
+            match step {
+                ProductStep::Direct {
+                    original,
+                    side,
+                    equation,
+                } => {
+                    let equality = self.linear_premise(equation, &values)?;
+                    let substitute = |relation: ProofNode, reverse: usize| {
+                        node(
+                            order(&original, reverse),
+                            ProofRule::IntegerOrderSubstitution {
+                                relation: Box::new(relation),
+                                equality: Box::new(equality.clone()),
+                                endpoint: side ^ reverse,
+                            },
+                        )
+                    };
+                    forward = substitute(forward, 0);
+                    backward = substitute(backward, 1);
+                }
+                ProductStep::AddOperand {
+                    original,
+                    side,
+                    other,
+                    equation,
+                } => {
+                    let equality = self.linear_premise(equation, &values)?;
+                    let neg =
+                        IntegerMathTerm::Subtract(Box::new(zero_lit()), Box::new(other.clone()));
+                    let rewrite_add = |relation: ProofNode, reverse: usize| -> Option<ProofNode> {
+                        let endpoint = side ^ reverse;
+                        let shifted = translate(relation, neg.clone())?;
+                        let (s_lo, s_hi) = ends(&shifted)?;
+                        let (rel_lo, rel_hi) = match endpoint {
+                            0 => {
+                                let new_op = match &original[side] {
+                                    IntegerMathTerm::Add(a, b) => {
+                                        if a.as_ref() == &other {
+                                            if b.as_ref() == &equation.left {
+                                                &equation.right
+                                            } else {
+                                                &equation.left
+                                            }
+                                        } else if a.as_ref() == &equation.left {
+                                            &equation.right
+                                        } else {
+                                            &equation.left
+                                        }
+                                    }
+                                    _ => return None,
+                                };
+                                (new_op.clone(), s_hi.clone())
+                            }
+                            1 => {
+                                let new_op = match &original[side] {
+                                    IntegerMathTerm::Add(a, b) => {
+                                        if a.as_ref() == &other {
+                                            if b.as_ref() == &equation.left {
+                                                &equation.right
+                                            } else {
+                                                &equation.left
+                                            }
+                                        } else if a.as_ref() == &equation.left {
+                                            &equation.right
+                                        } else {
+                                            &equation.left
+                                        }
+                                    }
+                                    _ => return None,
+                                };
+                                (s_lo.clone(), new_op.clone())
+                            }
+                            _ => return None,
+                        };
+                        let into = self.closed(Proposition::IntegerMathLessOrEqual(
+                            rel_lo.clone(),
+                            s_lo.clone(),
+                        ))?;
+                        let out = self.closed(Proposition::IntegerMathLessOrEqual(
+                            s_hi.clone(),
+                            rel_hi.clone(),
+                        ))?;
+                        let isolated = chain_math(chain_math(into, shifted)?, out)?;
+                        let old_op = match &original[side] {
+                            IntegerMathTerm::Add(a, b) if a.as_ref() == &other => {
+                                b.as_ref().clone()
+                            }
+                            IntegerMathTerm::Add(a, _) => a.as_ref().clone(),
+                            _ => return None,
+                        };
+                        let sub_goal = match endpoint {
+                            0 => Proposition::IntegerMathLessOrEqual(old_op, rel_hi),
+                            1 => Proposition::IntegerMathLessOrEqual(rel_lo, old_op),
+                            _ => return None,
+                        };
+                        let substituted = node(
+                            sub_goal,
+                            ProofRule::IntegerOrderSubstitution {
+                                relation: Box::new(isolated),
+                                equality: Box::new(equality.clone()),
+                                endpoint,
+                            },
+                        );
+                        let restored = translate(substituted, other.clone())?;
+                        let (r_lo, r_hi) = ends(&restored)?;
+                        let target_lo = &original[reverse];
+                        let target_hi = &original[1 - reverse];
+                        let into2 = self.closed(Proposition::IntegerMathLessOrEqual(
+                            target_lo.clone(),
+                            r_lo.clone(),
+                        ))?;
+                        let out2 = self.closed(Proposition::IntegerMathLessOrEqual(
+                            r_hi.clone(),
+                            target_hi.clone(),
+                        ))?;
+                        chain_math(chain_math(into2, restored)?, out2)
+                    };
+                    forward = rewrite_add(forward, 0)?;
+                    backward = rewrite_add(backward, 1)?;
+                }
+                ProductStep::Translate { original, addend } => {
+                    let neg = IntegerMathTerm::Subtract(Box::new(zero_lit()), Box::new(addend));
+                    let untranslate = |relation: ProofNode, reverse: usize| {
+                        let shifted = translate(relation, neg.clone())?;
+                        let (s_lo, s_hi) = ends(&shifted)?;
+                        let lo = &original[reverse];
+                        let hi = &original[1 - reverse];
+                        let into = self.closed(Proposition::IntegerMathLessOrEqual(
+                            lo.clone(),
+                            s_lo.clone(),
+                        ))?;
+                        let out = self.closed(Proposition::IntegerMathLessOrEqual(
+                            s_hi.clone(),
+                            hi.clone(),
+                        ))?;
+                        chain_math(chain_math(into, shifted)?, out)
+                    };
+                    forward = untranslate(forward, 0)?;
+                    backward = untranslate(backward, 1)?;
+                }
+            }
         }
-        Some(node(
-            goal.clone(),
+        let proof = node(
+            transported,
             ProofRule::IntegerOrderAntisymmetry {
                 forward: Box::new(forward),
                 backward: Box::new(backward),
             },
-        ))
+        );
+        Some(wrap_transport(self, proof))
     }
 
     fn linear_system(&self) -> Option<&CachedLinearSystem> {
@@ -688,7 +980,7 @@ impl Prover<'_> {
             Proposition::LessThan(..) | Proposition::IntegerMathLessThan(..) => true,
             _ => return None,
         };
-        let (transported, left, right, selected, values) = {
+        let Some((transported, left, right, selected, values)) = (|| {
             let system = self.linear_system()?;
             let transported = system.denoted(self.context, goal)?;
             let (left, right) = match &transported {
@@ -729,7 +1021,45 @@ impl Prover<'_> {
                 .filter(|(_, coefficient)| *coefficient != 0)
                 .map(|(equation, coefficient)| (equation.clone(), coefficient))
                 .collect();
-            (transported, left, right, selected, system.values.clone())
+            Some((transported, left, right, selected, system.values.clone()))
+        })() else {
+            if !strict && let Proposition::IntegerMathLessOrEqual(goal_left, goal_right) = goal {
+                let candidates: Vec<(usize, IntegerMathTerm, usize)> = self
+                    .facts
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, fact)| match fact.proposition() {
+                        Proposition::IntegerMathLessOrEqual(prem_left, prem_right)
+                            if prem_right == goal_right && prem_left != goal_left =>
+                        {
+                            Some((index, prem_left.clone(), 0))
+                        }
+                        Proposition::IntegerMathLessOrEqual(prem_left, prem_right)
+                            if prem_left == goal_left && prem_right != goal_right =>
+                        {
+                            Some((index, prem_right.clone(), 1))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                for (index, prem_term, endpoint) in candidates {
+                    let target_term = if endpoint == 0 { goal_left } else { goal_right };
+                    if let Some(equality) = self.linear_equality(&Proposition::IntegerMathEqual(
+                        prem_term,
+                        target_term.clone(),
+                    )) {
+                        return Some(node(
+                            goal.clone(),
+                            ProofRule::IntegerOrderSubstitution {
+                                relation: Box::new(self.facts[index].proof(&self.facts)),
+                                equality: Box::new(equality),
+                                endpoint,
+                            },
+                        ));
+                    }
+                }
+            }
+            return None;
         };
         let mut used = Vec::with_capacity(selected.len());
         for (equation, coefficient) in &selected {

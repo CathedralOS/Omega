@@ -135,7 +135,7 @@ pub(crate) fn lower_declared_operand(
 
 /// A declared type keeps its lexical owner when another reader later uses it.
 /// Supplied arguments already retain their own owners and must keep them.
-fn retain_new_type_owners(
+pub(crate) fn retain_new_type_owners(
     target: &mut typed::TypedTrees,
     owner: symbols::SymbolHandle,
     first: usize,

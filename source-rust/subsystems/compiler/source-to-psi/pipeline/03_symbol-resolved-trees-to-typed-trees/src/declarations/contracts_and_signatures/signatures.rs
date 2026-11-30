@@ -173,11 +173,13 @@ pub(crate) mod lexical_context {
     pub(crate) fn call_arguments(
         program: Option<&resolved::SymbolResolvedTrees>,
         target: &mut typed::TypedTrees,
+        owner: SymbolHandle,
         exposure: Option<SelectionExposure>,
         callee: SymbolHandle,
         authored: &[resolved::expression::StaticMachineArgument],
         occurrences: &[crate::source_selections::AuthoredDeclarationSelectionOccurrenceId],
     ) -> Result<Box<[typed::expression::StaticMachineArgument]>, Diagnostic> {
+        let first = target.type_reference_table.type_reference_count();
         let mut arguments = captured_arguments(program, callee);
         for argument in authored {
             arguments.push(
@@ -190,6 +192,7 @@ pub(crate) mod lexical_context {
                 )?,
             );
         }
+        crate::types::type_reference::retain_new_type_owners(target, owner, first)?;
         Ok(arguments.into_boxed_slice())
     }
 

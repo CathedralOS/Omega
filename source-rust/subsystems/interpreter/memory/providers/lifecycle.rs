@@ -75,11 +75,6 @@ impl TerminalExecution<'_> {
             value_parameter.multiplicity,
             &mut identity_cursor,
         )?;
-        if custody.storage.retains_references() {
-            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                "resident custody requires live forwarding of carried references",
-            ));
-        }
         if retained_extent.claim_paths.as_slice() != [Vec::<StructuralPathSegment>::new()]
             || !retained_extent
                 .value
@@ -198,7 +193,10 @@ impl TerminalExecution<'_> {
         let selected = |region: &StructuralAffineDiscard| {
             storage.case_at_projection(self, &value, &region.path)
         };
-        let mut expected = BTreeSet::from([destination_path]);
+        let mut expected = match plan.storage.owner {
+            TerminalAccessOwner::Extent => BTreeSet::from([destination_path]),
+            TerminalAccessOwner::Run { .. } => BTreeSet::from([backing_destination.path.clone()]),
+        };
         self.bind_expected_access_claims(result, &mut expected, &selected, |binding| {
             crate::engine::custody::bind_result_claim(&mut claims, binding, result)
         })?;
@@ -242,7 +240,7 @@ impl TerminalExecution<'_> {
             .insert(ResidentStorageSlot::Live {
                 window: prepared.binding,
                 initialized_by: plan.boundary,
-                custody,
+                cells: vec![custody],
                 compatibility: prepared.compatibility,
                 _lease: lease,
             });

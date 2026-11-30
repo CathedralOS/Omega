@@ -16,15 +16,27 @@ impl<'t> Program<'t> {
             Reading::Implementation if self.rigid => self.generic_scope(id, machine)?,
             Reading::Closed | Reading::Implementation | Reading::Provider => Vec::new(),
             Reading::GenericEntry => self.generic_scope(id, machine)?,
-            Reading::Applied(arguments) => self
-                .generic_parameters(id, machine)?
-                .into_iter()
-                .filter(|parameter| {
-                    parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                })
-                .map(|parameter| parameter.symbol)
-                .zip(arguments.iter().copied())
-                .collect(),
+            Reading::Applied(arguments) => {
+                let mut scope: Vec<_> = self
+                    .generic_parameters(id, machine)?
+                    .into_iter()
+                    .filter(|parameter| {
+                        parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                    })
+                    .map(|parameter| parameter.symbol)
+                    .zip(arguments.iter().copied())
+                    .collect();
+                if self.rigid {
+                    for (binder, value) in &self.scope {
+                        if matches!(value, ValueType::Rigid(_))
+                            && !scope.iter().any(|(existing, _)| existing == binder)
+                        {
+                            scope.push((*binder, *value));
+                        }
+                    }
+                }
+                scope
+            }
             Reading::Alternative(arguments) => {
                 let mut scope = Vec::new();
                 for ((position, parameter), argument) in self

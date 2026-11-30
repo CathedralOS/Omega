@@ -263,7 +263,9 @@ impl BoundaryNamespace {
                 }
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
                     operation,
-                    content: language_core::sealed_intrinsics::PlacementContent::Resident,
+                    content:
+                        language_core::sealed_intrinsics::PlacementContent::Resident
+                        | language_core::sealed_intrinsics::PlacementContent::Run,
                 }) if reader.typed.access_borrow_factory(source.source).is_none() => {
                     match operation {
                         language_core::sealed_intrinsics::PlacementOperation::Initialize => {

@@ -120,6 +120,10 @@ enum Origin {
     EqualitySymmetry {
         premise: usize,
     },
+    ImplicationElimination {
+        implication: usize,
+        premise: usize,
+    },
     Transport {
         premise: usize,
         equalities: Vec<usize>,
@@ -241,6 +245,16 @@ impl Fact<'_> {
                     };
                     selected = parent;
                 }
+                Origin::ImplicationElimination {
+                    implication,
+                    premise,
+                } => {
+                    return facts.get(*implication).is_some_and(|parent| {
+                        parent.derives_from_assumption_at_or_after(facts, start)
+                    }) || facts.get(*premise).is_some_and(|parent| {
+                        parent.derives_from_assumption_at_or_after(facts, start)
+                    });
+                }
                 Origin::SemanticAxiom(_) | Origin::PendingConjunct => return false,
             }
         }
@@ -311,6 +325,13 @@ impl Fact<'_> {
             }
             Origin::EqualitySymmetry { premise } => ProofRule::EqualitySymmetry {
                 equality: Box::new(facts[*premise].proof_with_work(facts, work)),
+            },
+            Origin::ImplicationElimination {
+                implication,
+                premise,
+            } => ProofRule::ImplicationElimination {
+                implication: Box::new(facts[*implication].proof_with_work(facts, work)),
+                premise: Box::new(facts[*premise].proof_with_work(facts, work)),
             },
             Origin::Transport {
                 premise,
@@ -594,6 +615,52 @@ impl<'source> Known<'source> {
         values: &dyn ProofValues,
         mut branch: Option<&mut BranchPreparation<'_>>,
     ) -> Self {
+        // Discharge implications whose premises are already directly known
+        // (such as case-guarded postconditions after a sum dispatch) so their
+        // conclusions flatten into equations, bounds, and order premises.
+        let mut fired_implications = vec![false; facts.len()];
+        loop {
+            let mut added = false;
+            let count = facts.len();
+            if fired_implications.len() < count {
+                fired_implications.resize(count, false);
+            }
+            for implication in 0..count {
+                if fired_implications[implication] {
+                    continue;
+                }
+                let Proposition::Implication {
+                    premise,
+                    conclusion,
+                } = facts[implication].proposition()
+                else {
+                    continue;
+                };
+                let Some(premise_index) = facts
+                    .iter()
+                    .position(|candidate| candidate.proposition() == premise.as_ref())
+                else {
+                    continue;
+                };
+                fired_implications[implication] = true;
+                let conclusion = conclusion.as_ref().clone();
+                flatten(
+                    &conclusion,
+                    |part| Cow::Owned(part.clone()),
+                    Origin::ImplicationElimination {
+                        implication,
+                        premise: premise_index,
+                    },
+                    None,
+                    &mut facts,
+                    &mut conjuncts,
+                );
+                added = true;
+            }
+            if !added {
+                break;
+            }
+        }
         let declared_count = facts.len();
         // Only the exact integer subjects of an identity compare equal.
         // Keep the original fact so reconstructing this arithmetic premise

@@ -124,13 +124,10 @@ fn copied_parts(
                 | source_declarations::MachineSupplyMode::CompilerProvided
         )
         && super::application::specializes_sealed_header(program, symbol);
-    let attached_namespace_only = sealed_header
-        && machine.attached_data_symbol.is_valid()
-        && program
-            .data_definition_by_symbol(machine.attached_data_symbol)
-            .is_some_and(|data| {
-                data.type_parameters.is_empty() && data.lifetime_parameters.is_empty()
-            });
+    let attached_namespace_only = (machine.attached_data_symbol.is_valid()
+        || machine.attached_data_application.is_valid()
+        || machine.generic_data_template.is_valid())
+        && (sealed_header || machine.spelling.is_none());
     let plain = ((machine.body_is_present
         && machine.supply_mode == source_declarations::MachineSupplyMode::CheckedBody)
         || sealed_header)
@@ -138,8 +135,8 @@ fn copied_parts(
         && machine.satisfies.is_empty()
         && program.signature_invokes.span(machine.invokes).is_some()
         && (!machine.attached_data_symbol.is_valid() || attached_namespace_only)
-        && !machine.attached_data_application.is_valid()
-        && !machine.generic_data_template.is_valid()
+        && (!machine.attached_data_application.is_valid() || attached_namespace_only)
+        && (!machine.generic_data_template.is_valid() || attached_namespace_only)
         && !machine.structural_type_equations_pending
         && !machine.service_reach_is_installation_bound
         && (sealed_header

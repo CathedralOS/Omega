@@ -1,41 +1,99 @@
-use {omega}/language/core/extent.omg;
-use {omega}/language/core/run.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/vec.omg as core_vec;
 
-// Ordinary native array placement. The element keeps its own access rules.
-// The compiler checks the actual backing and selected profile at each transfer.
-public domain<T> T::VectorPlacement;
-public data Vacant = |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+// Re-export the canonical generic Vec carrier and operations from core.
+public data Vacant = |core_vec|::Vacant;
+public data Vec<T> = |core_vec|::Vec<T>;
+public data PushOutcome<T> = |core_vec|::PushOutcome<T>;
+public data Popped<T> = |core_vec|::Popped<T>;
+public data GrowOutcome<T> = |core_vec|::GrowOutcome<T>;
 
-public data Vec<T> [linear]
-requires embed(self.live.storage.length) == embed(self.live.count) * embed(size_of::<[T; 1]>()),
-    embed(self.live.storage.length) + embed(self.spare.length) <= 18446744073709551615,
-    self.spare.length == 0 || embed(self.spare.base) == embed(self.live.storage.base) + embed(self.live.storage.length)
-{
-    live: |run|::Run<T in VectorPlacement, T> in |run|::Run::Live<T in VectorPlacement, T>;
-    spare: Vacant;
-}
+public machine capacity_for<T>(bytes: u64) -> u64
+reaches none
+crashes none
+{ |core_vec|::capacity_for::<T>(bytes) }
 
-// Use the stride of an array at the vector's selected native placement.
-machine cell_bytes<T>() -> u64 { size_of::<[T; 1]>() }
+public machine capacity<T>(vec: @|core_vec|::Vec<T>) -> u64
+reaches none
+crashes none
+{ |core_vec|::capacity::<T>(vec) }
 
-// How many whole cells fit in an allocation of this size. A zero-byte cell is
-// limited by the logical count, independently of the available payload bytes.
-public machine capacity_for<T>(bytes: u64) -> u64 {
-    let stride: u64 = cell_bytes::<T>();
-    transition stride == 0 {
-        true -> 18446744073709551615,
-        false -> count_cells(bytes, stride)
-    }
-    machine count_cells(bytes: u64, stride: u64) -> u64
-    requires stride != 0
-    { bytes / stride }
-}
-
-// Capacity includes the occupied cells as well as the vacant suffix.
-public machine capacity<T>(vec: @Vec<T>) -> u64 {
-    capacity_for::<T>(vec.live.storage.length + vec.spare.length)
-}
-
-public machine length<T>(vec: @Vec<T>) -> u64
+public machine length<T>(vec: @|core_vec|::Vec<T>) -> u64
+reaches none
+crashes none
 ensures result == vec.live.count
-{ vec.live.count }
+{ |core_vec|::length::<T>(vec) }
+
+public machine open<T>(storage: Vacant) -> |core_vec|::Vec<T>
+reaches none
+crashes none
+ensures
+    result.live.count == 0,
+    result.live.storage.base == storage.base,
+    result.live.storage.length == 0,
+    result.spare.base == storage.base,
+    result.spare.length == storage.length
+{ |core_vec|::open::<T>(storage) }
+
+public machine push<T, Role>(vec: |core_vec|::Vec<T>, value: T) -> |core_vec|::PushOutcome<T>
+reaches none
+crashes none
+requires vec.live.count < 18446744073709551615
+ensures (match result {
+    |core_vec|::PushOutcome::Pushed { vec as pushed } ->
+        embed(pushed.live.count) == embed(vec.live.count) + 1 &&
+        embed(pushed.live.storage.length) + embed(pushed.spare.length) ==
+            embed(vec.live.storage.length) + embed(vec.spare.length) &&
+        (vec.live.storage.length == 0 || pushed.live.storage.base == vec.live.storage.base) &&
+        (vec.live.storage.length != 0 || pushed.live.storage.base == vec.spare.base),
+    |core_vec|::PushOutcome::Rejected { vec as kept, value as _, reason as _ } ->
+        kept.live.count == vec.live.count &&
+        kept.live.storage.base == vec.live.storage.base &&
+        kept.live.storage.length == vec.live.storage.length &&
+        kept.spare.base == vec.spare.base &&
+        kept.spare.length == vec.spare.length,
+})
+{ |core_vec|::push::<T, Role>(vec, value) }
+
+public machine pop<T, Role>(vec: |core_vec|::Vec<T>) -> |core_vec|::Popped<T>
+reaches none
+crashes Trap
+requires vec.live.count > 0
+ensures
+    result.vec.live.count == vec.live.count - 1,
+    embed(result.vec.live.storage.length) + embed(result.vec.spare.length) ==
+        embed(vec.live.storage.length) + embed(vec.spare.length),
+    result.vec.live.storage.base == vec.live.storage.base
+{ |core_vec|::pop::<T, Role>(vec) }
+
+public machine grow<T, SourceRole, DestinationRole>(vec: |core_vec|::Vec<T>, replacement: Vacant) -> |core_vec|::GrowOutcome<T>
+reaches none
+crashes none
+ensures (match result {
+    |core_vec|::GrowOutcome::Grown { vec as grown, retired_storage } ->
+        grown.live.count == vec.live.count &&
+        grown.live.storage.base == replacement.base &&
+        grown.live.storage.length == vec.live.storage.length &&
+        embed(grown.live.storage.length) + embed(grown.spare.length) == embed(replacement.length) &&
+        embed(retired_storage.length) == embed(vec.live.storage.length) + embed(vec.spare.length) &&
+        (vec.live.storage.length == 0 || retired_storage.base == vec.live.storage.base) &&
+        (vec.live.storage.length != 0 || retired_storage.base == vec.spare.base),
+    |core_vec|::GrowOutcome::Rejected { vec as kept, replacement as returned_replacement, reason as _ } ->
+        kept.live.count == vec.live.count &&
+        kept.live.storage.base == vec.live.storage.base &&
+        kept.live.storage.length == vec.live.storage.length &&
+        kept.spare.base == vec.spare.base &&
+        kept.spare.length == vec.spare.length &&
+        returned_replacement.base == replacement.base &&
+        returned_replacement.length == replacement.length,
+})
+{ |core_vec|::grow::<T, SourceRole, DestinationRole>(vec, replacement) }
+
+public machine close_empty<T>(vec: |core_vec|::Vec<T>) -> Vacant
+reaches none
+crashes none
+requires vec.live.count == 0
+ensures
+    vec.spare.length == 0 || result.base == vec.spare.base,
+    result.length == vec.spare.length
+{ |core_vec|::close_empty::<T>(vec) }

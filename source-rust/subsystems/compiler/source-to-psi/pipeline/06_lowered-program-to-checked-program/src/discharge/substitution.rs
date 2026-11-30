@@ -226,7 +226,8 @@ pub(crate) fn returned_guarantee(
     clause: &Proposition,
     bindings: &mut dyn Bindings<Error = Unbound>,
 ) -> Result<Option<Proposition>, Unbound> {
-    match substitute(clause, bindings) {
+    match substitute_observed_premise(clause, bindings) {
+        Ok(Proposition::Truth) => Ok(None),
         Ok(proposition) => Ok(Some(proposition)),
         Err(Unbound::Unproved(_)) => Ok(None),
         Err(error) => Err(error),
@@ -318,7 +319,9 @@ pub(crate) fn substitute_goal(
         Err(Unbound::Unproved(_))
             if matches!(
                 clause,
-                Proposition::Conjunction(_) | Proposition::Disjunction(_)
+                Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
             ) =>
         {
             from_observed_parts(clause, bindings, Observation::Goal)
@@ -349,7 +352,9 @@ pub(crate) fn substitute_observed_premise(
         Err(Unbound::Unproved(_))
             if matches!(
                 clause,
-                Proposition::Conjunction(_) | Proposition::Disjunction(_)
+                Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
             ) =>
         {
             from_observed_parts(clause, bindings, Observation::Premise)
@@ -369,6 +374,33 @@ fn from_observed_parts(
     bindings: &mut dyn Bindings<Error = Unbound>,
     observation: Observation,
 ) -> Result<Proposition, Unbound> {
+    if let Proposition::Implication {
+        premise,
+        conclusion,
+    } = clause
+    {
+        let premise = from_observed_parts(premise, bindings, observation)?;
+        if premise == Proposition::Falsehood {
+            return Ok(Proposition::Truth);
+        }
+        if premise == Proposition::Truth {
+            return from_observed_parts(conclusion, bindings, observation);
+        }
+        let conclusion = match from_observed_parts(conclusion, bindings, observation) {
+            Ok(conclusion) => conclusion,
+            Err(Unbound::Unproved(_)) if matches!(observation, Observation::Premise) => {
+                return Ok(Proposition::Truth);
+            }
+            Err(error) => return Err(error),
+        };
+        if conclusion == Proposition::Truth {
+            return Ok(Proposition::Truth);
+        }
+        return Ok(Proposition::Implication {
+            premise: Box::new(premise),
+            conclusion: Box::new(conclusion),
+        });
+    }
     let (parts, conjunction) = match clause {
         Proposition::Conjunction(parts) => (parts, true),
         Proposition::Disjunction(parts) => (parts, false),

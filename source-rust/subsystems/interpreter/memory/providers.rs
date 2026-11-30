@@ -55,7 +55,7 @@ pub(crate) enum ResidentStorageSlot {
     Live {
         window: ProviderStorageBinding,
         initialized_by: semantic_vocabulary::BoundaryMachineId,
-        custody: crate::storage::record::owned_value::StagedOwnedValue,
+        cells: Vec<crate::storage::record::owned_value::StagedOwnedValue>,
         compatibility: access_admission::InitializationResourceCompatibility,
         _lease: Option<EvaluationStorageLease>,
     },
@@ -263,20 +263,20 @@ impl TerminalExecution<'_> {
         Ok(())
     }
 
-    pub(crate) fn live_resident_custody(
+    pub(crate) fn live_run_custody(
         &self,
         resident: arena::Handle<ResidentStorageSlot>,
     ) -> Result<
         (
             &TerminalAccessLifecyclePlan,
-            &StagedOwnedValue,
+            &[StagedOwnedValue],
             &InitializationResourceCompatibility,
         ),
         TerminalInterpretError,
     > {
         let ResidentStorageSlot::Live {
             initialized_by,
-            custody,
+            cells,
             compatibility,
             ..
         } = self.provider_storage.residents.get(resident)
@@ -289,6 +289,26 @@ impl TerminalExecution<'_> {
             .iter()
             .find(|plan| plan.boundary == *initialized_by)
             .ok_or(malformed())?;
+        Ok((initialized, cells.as_slice(), compatibility))
+    }
+
+    pub(crate) fn live_resident_custody(
+        &self,
+        resident: arena::Handle<ResidentStorageSlot>,
+    ) -> Result<
+        (
+            &TerminalAccessLifecyclePlan,
+            &StagedOwnedValue,
+            &InitializationResourceCompatibility,
+        ),
+        TerminalInterpretError,
+    > {
+        let (initialized, cells, compatibility) = self.live_run_custody(resident)?;
+        let [custody] = cells else {
+            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                "single-cell resident operation requires a run of length 1",
+            ));
+        };
         Ok((initialized, custody, compatibility))
     }
 }

@@ -205,18 +205,30 @@ impl CallableApplication {
                 } else {
                     (region, false)
                 };
-            let name = crate::source_state::type_identity::lifetime_parameter_name(program, region)
-                .ok_or("resolved callable region lost its declaration ordinal")?
-                .clone();
-            return Ok(ScopedCallableLifetime {
-                name,
-                region,
-                origin: if substituted {
-                    CallableLifetimeOrigin::Captured
-                } else {
-                    CallableLifetimeOrigin::Lexical
-                },
-            });
+            if let Some(name) =
+                crate::source_state::type_identity::lifetime_parameter_name(program, region)
+            {
+                return Ok(ScopedCallableLifetime {
+                    name: name.clone(),
+                    region,
+                    origin: if substituted {
+                        CallableLifetimeOrigin::Captured
+                    } else {
+                        CallableLifetimeOrigin::Lexical
+                    },
+                });
+            }
+            if !substituted
+                && program.machine_by_symbol(region.declaration).is_none()
+                && original.as_str().starts_with("@type-argument-region-")
+            {
+                return Ok(ScopedCallableLifetime {
+                    name: original.clone(),
+                    region,
+                    origin: CallableLifetimeOrigin::Specialized,
+                });
+            }
+            return Err("resolved callable region lost its declaration ordinal");
         }
         if let Some(binding) = self
             .lifetimes

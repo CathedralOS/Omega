@@ -174,7 +174,12 @@ pub fn lifetime_parameter_name(
     program: &TypedTrees,
     region: LifetimeParameterIdentity,
 ) -> Option<&crate::source_state::name::Identifier> {
-    declaration_lifetime_parameters(program, region.declaration)?.get(region.ordinal)
+    program
+        .machine_by_symbol(region.declaration)
+        .and_then(|machine| machine.lifetime_parameters.get(region.ordinal))
+        .or_else(|| {
+            declaration_lifetime_parameters(program, region.declaration)?.get(region.ordinal)
+        })
 }
 
 pub fn declaration_lifetime_parameters(

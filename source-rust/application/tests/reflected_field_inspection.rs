@@ -98,7 +98,7 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
         ),
         (
             schema,
-            "schema::<|vec|::Vec<Balance>>()",
+            "schema::<|extent|::ExtentSlot>()",
             "not public to a foreign package",
         ),
         (

@@ -64,11 +64,31 @@ impl<'t> Program<'t> {
             .domain_application(domain.declaration, domain.identity)
             && !application.is_closed
             && !scope.is_some_and(|scope| {
+                let invariant_theory = self
+                    .typed
+                    .domain_definition(domain.declaration)
+                    .is_some_and(|definition| {
+                        self.typed
+                            .domain_type_parameters(definition)
+                            .iter()
+                            .all(|parameter| {
+                                parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                            })
+                            && (definition.facts.is_empty()
+                                || self
+                                    .typed
+                                    .domain_definition_for_instance(
+                                        domain.declaration,
+                                        domain.identity,
+                                    )
+                                    .is_some())
+                    });
                 application.arguments.iter().all(|argument| {
                     let retained = self.typed.normalized_type_identity(*argument);
                     retained.is_valid()
                         && scope.admits_argument(self.typed, *argument)
-                        && scope.type_identity(self.typed, *argument) == retained
+                        && (invariant_theory
+                            || scope.type_identity(self.typed, *argument) == retained)
                 })
             })
         {
@@ -115,22 +135,23 @@ impl Program<'_> {
         };
         let scope = &self.source_scope;
         let mut arguments = Vec::with_capacity(application.arguments.len());
+        let mut resolved_identities = Vec::with_capacity(application.arguments.len());
+        let mut exact_handles = true;
         for &argument in &application.arguments {
             let held = scope
                 .supplied_type_reference(typed, argument)
                 .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
-            // Reading a composite type in the outer frame can still leave
-            // another substitution unresolved. Its raw handle is not evidence.
             let identity = scope.type_identity(typed, argument);
-            if !identity.is_valid()
-                || !scope.admits_argument(typed, argument)
-                || identity != typed.normalized_type_identity(held.reference)
-            {
+            if !identity.is_valid() || !scope.admits_argument(typed, argument) {
                 return Ok(domain);
             }
+            if identity != typed.normalized_type_identity(held.reference) {
+                exact_handles = false;
+            }
             arguments.push(held.reference);
+            resolved_identities.push(identity);
         }
-        if arguments == application.arguments {
+        if exact_handles && arguments == application.arguments {
             return Ok(domain);
         }
         let definition = typed.domain_definition(domain.declaration).ok_or_else(|| {
@@ -139,32 +160,68 @@ impl Program<'_> {
                 Unserved::Type("forwarded domain without its declaration"),
             )
         })?;
-        let label = crate::source_state::domain::indexed_domain_instance_name(
-            typed,
-            definition,
-            typed.domain_type_parameters(definition),
-            &arguments,
-        )
-        .map_err(|_| {
-            refuse_at(
-                id,
-                Unserved::Type("forwarded domain without its complete coordinate"),
-            )
-        })?;
-        let identity = typed
-            .semantic_domains
-            .lookup(&label)
-            .filter(|&identity| {
+        let parameters = typed.domain_type_parameters(definition);
+        let lookup_prepared = |label: &str| {
+            typed.semantic_domains.lookup(label).filter(|&identity| {
                 typed
                     .domain_application(domain.declaration, identity)
                     .is_some()
             })
-            .ok_or_else(|| {
-                refuse_at(
+        };
+        let handle_label = crate::source_state::domain::indexed_domain_instance_name(
+            typed, definition, parameters, &arguments,
+        );
+        let identity =
+            if let Ok(label) = &handle_label
+                && let Some(identity) = lookup_prepared(label)
+            {
+                Some(identity)
+            } else {
+                let by_resolved_label = (!exact_handles
+                    && parameters.len() == resolved_identities.len()
+                    && parameters
+                        .iter()
+                        .all(|p| p.kind == crate::source_state::data::TypeParameterKind::Type))
+                .then(|| {
+                    let mut parts = Vec::with_capacity(resolved_identities.len());
+                    for identity in &resolved_identities {
+                        let text = typed.type_identity_text(*identity)?;
+                        parts.push(format!("type:{text}"));
+                    }
+                    let base = typed
+                        .semantic_domains
+                        .name(definition.semantic_id)
+                        .unwrap_or(definition.name.as_str());
+                    let label = format!("{base}<{}>", parts.join(","));
+                    lookup_prepared(&label)
+                })
+                .flatten();
+                by_resolved_label.or_else(|| {
+                    typed.applied_domain_applications.iter().find_map(|row| {
+                        (row.declaration == domain.declaration
+                            && row.arguments.len() == resolved_identities.len()
+                            && row.arguments.iter().zip(&resolved_identities).all(
+                                |(arg, expected)| typed.normalized_type_identity(*arg) == *expected,
+                            ))
+                        .then_some(row.identity)
+                    })
+                })
+            };
+        let Some(identity) = identity else {
+            if !exact_handles {
+                return Ok(domain);
+            }
+            if handle_label.is_err() {
+                return Err(refuse_at(
                     id,
-                    Unserved::Type("forwarded domain without its prepared application"),
-                )
-            })?;
+                    Unserved::Type("forwarded domain without its complete coordinate"),
+                ));
+            }
+            return Err(refuse_at(
+                id,
+                Unserved::Type("forwarded domain without its prepared application"),
+            ));
+        };
         Ok(crate::body::DomainInstance {
             declaration: domain.declaration,
             identity,
@@ -421,6 +478,16 @@ impl Program<'_> {
                     }
                 }
             };
+        let subject = if let (
+            ValueType::Record(subject_record, _, _),
+            ValueType::Record(plain_record, _, plain_regions),
+        ) = (subject, plain)
+            && subject_record == plain_record
+        {
+            crate::read::places::with_regions(subject, plain_regions)
+        } else {
+            subject
+        };
         let mut required = subject.qualification();
         let parent = parent.map(|parent| crate::body::DomainInstance {
             declaration: parent.domain_symbol,

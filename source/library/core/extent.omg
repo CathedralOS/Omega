@@ -75,7 +75,9 @@ requires requested <= whole.length
 ensures
     result.taken.base == whole.base,
     result.taken.length == requested,
+    result.taken.length <= whole.length,
     result.rest.length == whole.length - requested,
+    embed(result.taken.length) + embed(result.rest.length) == embed(whole.length),
     requested != 0 || result.rest.base == whole.base,
     result.rest.length == 0 || embed(result.rest.base) == embed(whole.base) + embed(requested),
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(

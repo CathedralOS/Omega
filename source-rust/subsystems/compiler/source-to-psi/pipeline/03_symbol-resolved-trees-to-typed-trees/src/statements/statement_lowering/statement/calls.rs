@@ -173,6 +173,7 @@ fn lower_ordinary_call(
         let machine_arguments = crate::signatures::lexical_context::call_arguments(
             Some(lowerer.source_trees),
             &mut lowerer.typed_trees,
+            lowerer.source_owner,
             lowerer.type_reference_exposure,
             symbols::SymbolHandle::invalid(),
             &call.machine_arguments,
@@ -234,6 +235,7 @@ fn lower_ordinary_call(
         machine_arguments: crate::signatures::lexical_context::call_arguments(
             Some(lowerer.source_trees),
             &mut lowerer.typed_trees,
+            lowerer.source_owner,
             lowerer.type_reference_exposure,
             call.target_symbol,
             ordinary_arguments,

@@ -1,190 +1,616 @@
 use main.omg as backing;
-use {omega}/language/core/extent.omg as range;
-use {omega}/language/core/access/access.omg;
+use bump/bump.omg as bump;
 use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflection;
+use {omega}/language/core/run.omg as run;
+use {omega}/language/core/vec.omg as core_vec;
 
-// Runtime-sized u32 vector over caller-supplied, qualified backing.
-// The owner supplies storage; growth returns the old extent for release by
-// that same allocator. No capacity ladder, ambient allocator or hidden free.
+// Generic dense vector reconciled with `{omega}/language/core/vec.omg`, plus
+// explicit-instance `Bump` growth and the concrete `u32` scalar oracle.
 //
-// These copy scalars have no resident cleanup debt: the buffer remains Vacant
-// and a checked stable-RAM access view reads/writes each four-byte cell. This
-// does not represent arbitrary T custody; non-copy elements must retain their
-// initialized values and discharge their cleanup before returning vacant bytes.
-//
-// Role selects the already-admitted backing profile, never creates authority.
-// All access operations retain the original extent loan and checked geometry.
+// `Vec<T>` is the exact core carrier over a live typed run and adjacent vacant
+// spare backing. Within-capacity operations (`open`, `push`, `pop`,
+// `close_empty`) use only held backing; `grow` and `try_grow_with_bump`
+// relocate the live run into replacement backing and return every retired or
+// rejected extent for caller-controlled release and bump reset.
+
+public data Vec<T> = |core_vec|::Vec<T>;
+public data PushOutcome<T> = |core_vec|::PushOutcome<T>;
+public data Popped<T> = |core_vec|::Popped<T>;
+public data GrowOutcome<T> = |core_vec|::GrowOutcome<T>;
+
+public data BumpGrowOutcome<T> {
+    case Grown(vec: Vec<T>, retired_storage: |backing|::VacantStorage);
+    case Rejected(
+        vec: Vec<T>,
+        rejected_storage: |backing|::VacantStorage,
+        reason: |layout|::AccessInitializationFailure
+    );
+    case Exhausted(vec: Vec<T>);
+}
+
+public machine capacity_for<T>(bytes: u64) -> u64
+reaches none
+crashes none
+{ |core_vec|::capacity_for::<T>(bytes) }
+
+public machine capacity<T>(vec: @|core_vec|::Vec<T>) -> u64
+reaches none
+crashes none
+{ |core_vec|::capacity::<T>(vec) }
+
+public machine length<T>(vec: @|core_vec|::Vec<T>) -> u64
+reaches none
+crashes none
+ensures result == vec.live.count
+{ |core_vec|::length::<T>(vec) }
+
+public machine open<T>(storage: |backing|::VacantStorage) -> |core_vec|::Vec<T>
+reaches none
+crashes none
+ensures
+    result.live.count == 0,
+    result.live.storage.base == storage.base,
+    result.live.storage.length == 0,
+    result.spare.base == storage.base,
+    result.spare.length == storage.length
+{ |core_vec|::open::<T>(storage) }
+
+public machine push<T, Role>(vec: |core_vec|::Vec<T>, value: T) -> |core_vec|::PushOutcome<T>
+reaches none
+crashes none
+requires vec.live.count < 18446744073709551615
+ensures (match result {
+    |core_vec|::PushOutcome::Pushed { vec as pushed } ->
+        embed(pushed.live.count) == embed(vec.live.count) + 1 &&
+        embed(pushed.live.storage.length) + embed(pushed.spare.length) ==
+            embed(vec.live.storage.length) + embed(vec.spare.length) &&
+        (vec.live.storage.length == 0 || pushed.live.storage.base == vec.live.storage.base) &&
+        (vec.live.storage.length != 0 || pushed.live.storage.base == vec.spare.base),
+    |core_vec|::PushOutcome::Rejected { vec as kept, value as _, reason as _ } ->
+        kept.live.count == vec.live.count &&
+        kept.live.storage.base == vec.live.storage.base &&
+        kept.live.storage.length == vec.live.storage.length &&
+        kept.spare.base == vec.spare.base &&
+        kept.spare.length == vec.spare.length,
+})
+{ |core_vec|::push::<T, Role>(vec, value) }
+
+public machine pop<T, Role>(vec: |core_vec|::Vec<T>) -> |core_vec|::Popped<T>
+reaches none
+crashes Trap
+requires vec.live.count > 0
+ensures
+    result.vec.live.count == vec.live.count - 1,
+    embed(result.vec.live.storage.length) + embed(result.vec.spare.length) ==
+        embed(vec.live.storage.length) + embed(vec.spare.length),
+    result.vec.live.storage.base == vec.live.storage.base
+{ |core_vec|::pop::<T, Role>(vec) }
+
+public machine grow<T, SourceRole, DestinationRole>(vec: |core_vec|::Vec<T>, replacement: |backing|::VacantStorage) -> |core_vec|::GrowOutcome<T>
+reaches none
+crashes none
+ensures (match result {
+    |core_vec|::GrowOutcome::Grown { vec as grown, retired_storage } ->
+        grown.live.count == vec.live.count &&
+        grown.live.storage.base == replacement.base &&
+        grown.live.storage.length == vec.live.storage.length &&
+        embed(grown.live.storage.length) + embed(grown.spare.length) == embed(replacement.length) &&
+        embed(retired_storage.length) == embed(vec.live.storage.length) + embed(vec.spare.length) &&
+        (vec.live.storage.length == 0 || retired_storage.base == vec.live.storage.base) &&
+        (vec.live.storage.length != 0 || retired_storage.base == vec.spare.base),
+    |core_vec|::GrowOutcome::Rejected { vec as kept, replacement as returned_replacement, reason as _ } ->
+        kept.live.count == vec.live.count &&
+        kept.live.storage.base == vec.live.storage.base &&
+        kept.live.storage.length == vec.live.storage.length &&
+        kept.spare.base == vec.spare.base &&
+        kept.spare.length == vec.spare.length &&
+        returned_replacement.base == replacement.base &&
+        returned_replacement.length == replacement.length,
+})
+{ |core_vec|::grow::<T, SourceRole, DestinationRole>(vec, replacement) }
+
+public machine close_empty<T>(vec: |core_vec|::Vec<T>) -> |backing|::VacantStorage
+reaches none
+crashes none
+requires vec.live.count == 0
+ensures
+    vec.spare.length == 0 || result.base == vec.spare.base,
+    result.length == vec.spare.length
+{ |core_vec|::close_empty::<T>(vec) }
+
+// Fallible growth against an explicit-instance `Bump` allocator.
+// On exhaustion, both the vector and bump cursor remain unchanged. On
+// relocation failure, the original vector is preserved and the newly issued
+// bump extent is returned for caller-controlled release and reset.
+public machine try_grow_with_bump<T, SourceRole, DestinationRole>(
+    vec: |core_vec|::Vec<T>,
+    strategy: @mutable |bump|::Bump,
+    new_bytes: u64
+) -> BumpGrowOutcome<T>
+reaches none
+crashes none
+ensures (match result {
+    BumpGrowOutcome::Grown { vec as grown, retired_storage } ->
+        grown.live.count == vec.live.count &&
+        embed(retired_storage.length) == embed(vec.live.storage.length) + embed(vec.spare.length),
+    BumpGrowOutcome::Rejected { vec as kept, rejected_storage as _, reason as _ } ->
+        kept.live.count == vec.live.count,
+    BumpGrowOutcome::Exhausted { vec as kept } ->
+        kept.live.count == vec.live.count,
+})
+{
+    match |bump|::try_allocate(strategy, new_bytes) {
+        |bump|::Attempt::Exhausted -> BumpGrowOutcome::<T>::Exhausted { vec: vec },
+        |bump|::Attempt::Allocated { allocation } -> {
+            match |core_vec|::grow::<T, SourceRole, DestinationRole>(vec, allocation) {
+                |core_vec|::GrowOutcome::Grown { vec as grown, retired_storage } ->
+                    BumpGrowOutcome::<T>::Grown { vec: grown, retired_storage: retired_storage },
+                |core_vec|::GrowOutcome::Rejected { vec as kept, replacement, reason } ->
+                    BumpGrowOutcome::<T>::Rejected {
+                        vec: kept,
+                        rejected_storage: replacement,
+                        reason: reason
+                    },
+            }
+        },
+    }
+}
+
+// --- Concrete `u32` scalar oracle (reconciled over `core_vec::Vec<VecCell>`) ---
 
 public data VecCell { value: u32; }
-// The cell's representation remains four bytes at alignment four. Access
-// requests keep that independent selection rather than embedding it in a policy.
-public data VecCellStorage = |layout|::LayoutStorage<VecCell, VecCellLayout>;
-public domain VecCellStorage::Controlled
-    access VecCellPolicy;
-public VecCellLayout satisfies |layout|::FixedLayout<VecCell> {
-    public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none crashes none terminates {
-        let mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 4, size_is_dynamic: false, align: 4 }
-    }
-}
 
-public VecCellPolicy satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
-        |access|::observe(@mutable plan, |reflection|::field(VecCell::value),
-            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
-        plan
-    }
-}
-
-data Observed { storage: |backing|::VacantStorage; value: u32; }
-
-machine store_cell<Role>(storage: @mutable |backing|::VacantStorage, value: u32)
-crashes Trap
+public data ScalarVec [linear]
+requires
+    self.inner.live.count <= self.capacity,
+    self.capacity <= 4611686018427387903,
+    embed(self.inner.live.storage.length) + embed(self.inner.spare.length) == embed(self.capacity) * 4
 {
-    transition |access|::view_extent_mut::<VecCellStorage in VecCellStorage::Controlled, Role>(storage as @mutable |range|::Extent in |range|::Extent::Granted) {
-        |layout|::AccessOutcome::Ready { view } -> change(view, value),
-        |layout|::AccessOutcome::Rejected { returned, reason } -> bad()
-    }
-    machine change(view: @mutable VecCellStorage in VecCellStorage::Controlled, value: u32) {
-        |layout|::write(@mutable view.value, value);
-    }
-    machine bad() { crash Trap; }
-}
-
-machine store<Role>(storage: |backing|::VacantStorage, offset: u64, value: u32) -> |backing|::VacantStorage
-requires storage.length >= 4, offset <= storage.length - 4
-ensures result.base == storage.base, result.length == storage.length
-crashes Trap
-{
-    let prefix: |range|::VacantExtentParts = |range|::split_vacant_extent(storage, offset);
-    let element: |range|::VacantExtentParts = |range|::split_vacant_extent(prefix.rest, 4);
-    let mutable cell: |backing|::VacantStorage = element.taken;
-    store_cell::<Role>(@mutable cell, value);
-    let suffix: |backing|::VacantStorage = |range|::merge_vacant_extents(cell, element.rest);
-    let whole: |backing|::VacantStorage = |range|::merge_vacant_extents(prefix.taken, suffix);
-    whole
-}
-
-
-public data Vec
-requires self.length <= self.capacity, self.capacity <= 4611686018427387903,
-    self.storage.length == self.capacity * 4
-{
-    storage: |backing|::VacantStorage;
-    length: u64;
+    inner: |core_vec|::Vec<VecCell>;
     capacity: u64;
 }
 
-public machine open(storage: |backing|::VacantStorage, capacity: u64) -> Vec
+public machine open_u32(storage: |backing|::VacantStorage, capacity: u64) -> ScalarVec
+reaches none
+crashes none
 requires capacity <= 4611686018427387903, storage.length == capacity * 4
-ensures result.length == 0, result.capacity == capacity,
-    result.storage.base == storage.base, result.storage.length == storage.length
-{ Vec { storage: storage, length: 0, capacity: capacity } }
-
-public machine push<Role>(vec: Vec, value: u32) -> Vec
-requires vec.length < vec.capacity
-ensures result.length == vec.length + 1, result.capacity == vec.capacity,
-    result.storage.base == vec.storage.base, result.storage.length == vec.storage.length
-crashes Trap
+ensures
+    result.inner.live.count == 0,
+    result.capacity == capacity,
+    result.inner.spare.base == storage.base,
+    result.inner.spare.length == storage.length
 {
-    let length: u64 = vec.length;
-    let capacity: u64 = vec.capacity;
-    let storage: |backing|::VacantStorage = vec.storage;
-    let changed: |backing|::VacantStorage = store::<Role>(storage, length * 4, value);
-    Vec { storage: changed, length: length + 1, capacity: capacity }
+    ScalarVec { inner: |core_vec|::open::<VecCell>(storage), capacity: capacity }
 }
 
-machine inspect_cell<Role>(storage: @|backing|::VacantStorage) -> u32 crashes Trap {
-    transition |access|::view_extent::<VecCellStorage in VecCellStorage::Controlled, Role>(storage as @|range|::Extent in |range|::Extent::Granted) {
-        |layout|::AccessOutcome::Ready { view } -> |layout|::read(@view.value),
-        |layout|::AccessOutcome::Rejected { returned, reason } -> bad()
+public machine push_u32<Role>(vec: ScalarVec, value: u32) -> ScalarVec
+requires vec.inner.live.count < vec.capacity
+ensures
+    result.inner.live.count == vec.inner.live.count + 1,
+    result.capacity == vec.capacity
+crashes Trap
+{
+    let old_count: u64 = vec.inner.live.count;
+    let { inner, capacity } = move vec;
+    match |core_vec|::push::<VecCell, Role>(inner, VecCell { value: value }) {
+        |core_vec|::PushOutcome::Pushed { vec as pushed } ->
+            ScalarVec { inner: pushed, capacity: capacity },
+        |core_vec|::PushOutcome::Rejected { vec as kept, value as _, reason as _ } ->
+            fail_push(kept, old_count + 1, capacity),
     }
-    machine bad() -> u32 { crash Trap; }
+    machine fail_push(kept: |core_vec|::Vec<VecCell>, next_count: u64, capacity: u64) -> ScalarVec
+    ensures result.inner.live.count == next_count, result.capacity == capacity
+    { crash Trap; }
 }
 
-machine inspect<Role>(storage: |backing|::VacantStorage, offset: u64) -> Observed
-requires storage.length >= 4, offset <= storage.length - 4
-ensures result.storage.base == storage.base, result.storage.length == storage.length
+public data ScalarRead [linear] { vec: ScalarVec; value: u32; }
+
+public machine get_u32<Role>(vec: ScalarVec, index: u64) -> ScalarRead
+requires index < vec.inner.live.count
+ensures
+    result.vec.inner.live.count == vec.inner.live.count,
+    result.vec.capacity == vec.capacity
 crashes Trap
 {
-    let prefix: |range|::VacantExtentParts = |range|::split_vacant_extent(storage, offset);
-    let element: |range|::VacantExtentParts = |range|::split_vacant_extent(prefix.rest, 4);
-    let cell: |backing|::VacantStorage = element.taken;
-    let value: u32 = inspect_cell::<Role>(@cell);
-    let suffix: |backing|::VacantStorage = |range|::merge_vacant_extents(cell, element.rest);
-    let whole: |backing|::VacantStorage = |range|::merge_vacant_extents(prefix.taken, suffix);
-    Observed { storage: whole, value: value }
-}
-
-public data Read { vec: Vec; value: u32; }
-public machine get<Role>(vec: Vec, index: u64) -> Read
-requires index < vec.length
-ensures result.vec.length == vec.length, result.vec.capacity == vec.capacity,
-    result.vec.storage.base == vec.storage.base, result.vec.storage.length == vec.storage.length
-crashes Trap
-{
-    let length: u64 = vec.length;
-    let capacity: u64 = vec.capacity;
-    let storage: |backing|::VacantStorage = vec.storage;
-    let observed: Observed = inspect::<Role>(storage, index * 4);
-    Read { vec: Vec { storage: observed.storage, length: length, capacity: capacity }, value: observed.value }
-}
-
-data Copied {
-    original: |backing|::VacantStorage;
-    replacement: |backing|::VacantStorage;
-}
-
-machine copy_prefix<Role>(original: |backing|::VacantStorage, replacement: |backing|::VacantStorage,
-    count: u64, remaining: u64) -> Copied
-requires count <= 4611686018427387903, remaining <= count,
-    original.length >= count * 4, replacement.length >= count * 4
-ensures result.original.base == original.base, result.original.length == original.length,
-    result.replacement.base == replacement.base, result.replacement.length == replacement.length
-terminates by remaining
-crashes Trap
-{
-    transition remaining > 0 {
-        true -> step(original, replacement, count, remaining),
-        false -> Copied { original: original, replacement: replacement }
+    let total_count: u64 = vec.inner.live.count;
+    let total_live_len: u64 = vec.inner.live.storage.length;
+    let total_live_base: address = vec.inner.live.storage.base;
+    let { inner, capacity } = move vec;
+    let { live, spare } = move inner;
+    let before: |run|::RunParts<VecCell in |core_vec|::VectorPlacement, VecCell> =
+        |run|::split::<VecCell in |core_vec|::VectorPlacement, VecCell>(live, index);
+    let { left as prefix, right as tail } = move before;
+    transition tail.count >= 1 {
+        true -> split_cell(prefix, tail, spare, total_count, total_live_len, total_live_base, capacity),
+        false -> fail_split(prefix, tail, spare, total_count, capacity)
     }
-    machine step(original: |backing|::VacantStorage, replacement: |backing|::VacantStorage,
-        count: u64, remaining: u64) -> Copied
-    requires remaining > 0, count <= 4611686018427387903, remaining <= count,
-        original.length >= count * 4, replacement.length >= count * 4
-    ensures result.original.base == original.base, result.original.length == original.length,
-        result.replacement.base == replacement.base, result.replacement.length == replacement.length
+    machine fail_split(
+        a: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        b: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        c: |backing|::VacantStorage,
+        total_count: u64,
+        capacity: u64
+    ) -> ScalarRead
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
+    { crash Trap; }
+    machine split_cell(
+        prefix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        tail: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        spare: |backing|::VacantStorage,
+        total_count: u64,
+        total_live_len: u64,
+        total_live_base: address,
+        capacity: u64
+    ) -> ScalarRead
+    requires
+        tail.count >= 1,
+        embed(prefix.count) + embed(tail.count) == embed(total_count),
+        embed(prefix.storage.length) + embed(tail.storage.length) == embed(total_live_len),
+        embed(total_live_len) == embed(total_count) * embed(size_of::<[VecCell; 1]>()),
+        prefix.storage.length == 0 || tail.storage.length == 0 || embed(tail.storage.base) == embed(prefix.storage.base) + embed(prefix.storage.length),
+        total_count <= capacity,
+        capacity <= 4611686018427387903,
+        embed(total_live_len) + embed(spare.length) == embed(capacity) * 4,
+        spare.length == 0 || embed(spare.base) == embed(total_live_base) + embed(total_live_len)
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
     {
-        let offset: u64 = (count - remaining) * 4;
-        let observed: Observed = inspect::<Role>(original, offset);
-        let changed: |backing|::VacantStorage = store::<Role>(replacement, offset, observed.value);
-        transition { _ -> copy_prefix::<Role>(observed.storage, changed, count, remaining - 1) }
+        let at_cell: |run|::RunParts<VecCell in |core_vec|::VectorPlacement, VecCell> =
+            |run|::split::<VecCell in |core_vec|::VectorPlacement, VecCell>(tail, 1);
+        let { left as cell_run, right as suffix } = move at_cell;
+        let extracted: |layout|::AccessExtraction<|backing|::VacantStorage, VecCell> =
+            |run|::extract_cell::<VecCell in |core_vec|::VectorPlacement, VecCell, Role>(cell_run);
+        transition extracted {
+            |layout|::AccessExtraction::Moved { storage as cell_vacant, value } ->
+                reinit_and_return(prefix, cell_vacant, value, suffix, spare, total_count, total_live_len, total_live_base, capacity)
+        }
+    }
+    machine reinit_and_return(
+        prefix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        cell_vacant: |backing|::VacantStorage,
+        value: VecCell,
+        suffix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        spare: |backing|::VacantStorage,
+        total_count: u64,
+        total_live_len: u64,
+        total_live_base: address,
+        capacity: u64
+    ) -> ScalarRead
+    requires
+        embed(prefix.count) + 1 + embed(suffix.count) == embed(total_count),
+        embed(prefix.storage.length) + embed(cell_vacant.length) + embed(suffix.storage.length) == embed(total_live_len),
+        embed(total_live_len) == embed(total_count) * embed(size_of::<[VecCell; 1]>()),
+        prefix.storage.length == 0 || cell_vacant.length == 0 || embed(cell_vacant.base) == embed(prefix.storage.base) + embed(prefix.storage.length),
+        cell_vacant.length == 0 || suffix.storage.length == 0 || embed(suffix.storage.base) == embed(cell_vacant.base) + embed(cell_vacant.length),
+        prefix.storage.length == 0 || cell_vacant.length != 0 || suffix.storage.length == 0 || embed(suffix.storage.base) == embed(prefix.storage.base) + embed(prefix.storage.length),
+        total_count <= capacity,
+        capacity <= 4611686018427387903,
+        embed(total_live_len) + embed(spare.length) == embed(capacity) * 4,
+        spare.length == 0 || embed(spare.base) == embed(total_live_base) + embed(total_live_len)
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
+    {
+        let observed: u32 = value.value;
+        let init: |layout|::AccessOutcome<
+            |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell> & |run|::Run::Singleton<VecCell in |core_vec|::VectorPlacement, VecCell>,
+            |layout|::AccessReturn<|backing|::VacantStorage, VecCell>,
+            |layout|::AccessInitializationFailure
+        > = |run|::initialize_cell::<VecCell in |core_vec|::VectorPlacement, VecCell, Role>(cell_vacant, value);
+        transition init {
+            |layout|::AccessOutcome::Ready { view } ->
+                merge_back(prefix, view, suffix, spare, observed, total_count, total_live_len, total_live_base, capacity),
+            |layout|::AccessOutcome::Rejected { returned, reason as _ } ->
+                fail_reinit(prefix, returned, suffix, spare, total_count, capacity)
+        }
+    }
+    machine merge_back(
+        prefix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        view: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell> & |run|::Run::Singleton<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        suffix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        spare: |backing|::VacantStorage,
+        observed: u32,
+        total_count: u64,
+        total_live_len: u64,
+        total_live_base: address,
+        capacity: u64
+    ) -> ScalarRead
+    requires
+        embed(prefix.count) + embed(view.count) + embed(suffix.count) == embed(total_count),
+        embed(prefix.storage.length) + embed(view.storage.length) + embed(suffix.storage.length) == embed(total_live_len),
+        embed(total_live_len) == embed(total_count) * embed(size_of::<[VecCell; 1]>()),
+        prefix.storage.length == 0 || view.storage.length == 0 || embed(view.storage.base) == embed(prefix.storage.base) + embed(prefix.storage.length),
+        view.storage.length == 0 || suffix.storage.length == 0 || embed(suffix.storage.base) == embed(view.storage.base) + embed(view.storage.length),
+        prefix.storage.length == 0 || view.storage.length != 0 || suffix.storage.length == 0 || embed(suffix.storage.base) == embed(prefix.storage.base) + embed(prefix.storage.length),
+        total_count <= capacity,
+        capacity <= 4611686018427387903,
+        embed(total_live_len) + embed(spare.length) == embed(capacity) * 4,
+        spare.length == 0 || embed(spare.base) == embed(total_live_base) + embed(total_live_len)
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
+    {
+        let head_fits: bool = prefix.count <= total_count
+            && view.count <= total_count - prefix.count
+            && suffix.count <= total_count - prefix.count - view.count
+            && prefix.storage.length <= total_live_len
+            && view.storage.length <= total_live_len - prefix.storage.length
+            && suffix.storage.length <= total_live_len - prefix.storage.length - view.storage.length;
+        transition head_fits {
+            true -> do_merge(prefix, view, suffix, spare, observed, total_count, total_live_len, total_live_base, capacity),
+            false -> fail_merge(prefix, view, suffix, spare, total_count, capacity)
+        }
+    }
+    machine fail_merge(
+        a: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        b: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell> & |run|::Run::Singleton<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        c: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        d: |backing|::VacantStorage,
+        total_count: u64,
+        capacity: u64
+    ) -> ScalarRead
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
+    { crash Trap; }
+    machine do_merge(
+        prefix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        view: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell> & |run|::Run::Singleton<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        suffix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        spare: |backing|::VacantStorage,
+        observed: u32,
+        total_count: u64,
+        total_live_len: u64,
+        total_live_base: address,
+        capacity: u64
+    ) -> ScalarRead
+    requires
+        prefix.count <= total_count,
+        view.count <= total_count - prefix.count,
+        suffix.count <= total_count - prefix.count - view.count,
+        embed(prefix.count) + embed(view.count) + embed(suffix.count) == embed(total_count),
+        prefix.storage.length <= total_live_len,
+        view.storage.length <= total_live_len - prefix.storage.length,
+        suffix.storage.length <= total_live_len - prefix.storage.length - view.storage.length,
+        embed(prefix.storage.length) + embed(view.storage.length) + embed(suffix.storage.length) == embed(total_live_len),
+        embed(total_live_len) == embed(total_count) * embed(size_of::<[VecCell; 1]>()),
+        prefix.storage.length == 0 || view.storage.length == 0 || embed(view.storage.base) == embed(prefix.storage.base) + embed(prefix.storage.length),
+        view.storage.length == 0 || suffix.storage.length == 0 || embed(suffix.storage.base) == embed(view.storage.base) + embed(view.storage.length),
+        prefix.storage.length == 0 || view.storage.length != 0 || suffix.storage.length == 0 || embed(suffix.storage.base) == embed(prefix.storage.base) + embed(prefix.storage.length),
+        total_count <= capacity,
+        capacity <= 4611686018427387903,
+        embed(total_live_len) + embed(spare.length) == embed(capacity) * 4,
+        spare.length == 0 || embed(spare.base) == embed(total_live_base) + embed(total_live_len)
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
+    {
+        transition prefix.storage.length == 0 {
+            true -> merge_no_prefix(prefix, view, suffix, spare, observed, total_count, total_live_len, total_live_base, capacity),
+            false -> merge_with_prefix(prefix, view, suffix, spare, observed, total_count, total_live_len, total_live_base, capacity)
+        }
+    }
+    machine merge_no_prefix(
+        prefix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        view: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell> & |run|::Run::Singleton<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        suffix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        spare: |backing|::VacantStorage,
+        observed: u32,
+        total_count: u64,
+        total_live_len: u64,
+        total_live_base: address,
+        capacity: u64
+    ) -> ScalarRead
+    requires
+        prefix.storage.length == 0,
+        prefix.count <= total_count,
+        view.count <= total_count - prefix.count,
+        suffix.count <= total_count - prefix.count - view.count,
+        view.storage.length <= total_live_len,
+        suffix.storage.length <= total_live_len - view.storage.length,
+        embed(total_live_len) == embed(total_count) * embed(size_of::<[VecCell; 1]>()),
+        view.storage.length == 0 || suffix.storage.length == 0 || embed(suffix.storage.base) == embed(view.storage.base) + embed(view.storage.length),
+        total_count <= capacity,
+        capacity <= 4611686018427387903,
+        embed(total_live_len) + embed(spare.length) == embed(capacity) * 4,
+        spare.length == 0 || embed(spare.base) == embed(total_live_base) + embed(total_live_len)
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
+    {
+        let head: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell> =
+            |run|::merge::<VecCell in |core_vec|::VectorPlacement, VecCell>(
+                prefix,
+                |run|::forget_singleton::<VecCell in |core_vec|::VectorPlacement, VecCell>(view)
+            );
+        let tail_fits: bool = suffix.count <= total_count
+            && head.count <= total_count - suffix.count
+            && suffix.storage.length <= total_live_len
+            && head.storage.length <= total_live_len - suffix.storage.length;
+        transition tail_fits {
+            true -> do_merge_tail(head, suffix, spare, observed, total_count, total_live_len, total_live_base, capacity),
+            false -> fail_split(head, suffix, spare, total_count, capacity)
+        }
+    }
+    machine merge_with_prefix(
+        prefix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        view: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell> & |run|::Run::Singleton<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        suffix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        spare: |backing|::VacantStorage,
+        observed: u32,
+        total_count: u64,
+        total_live_len: u64,
+        total_live_base: address,
+        capacity: u64
+    ) -> ScalarRead
+    requires
+        prefix.storage.length > 0,
+        prefix.count <= total_count,
+        view.count <= total_count - prefix.count,
+        suffix.count <= total_count - prefix.count - view.count,
+        prefix.storage.length <= total_live_len,
+        view.storage.length <= total_live_len - prefix.storage.length,
+        suffix.storage.length <= total_live_len - prefix.storage.length - view.storage.length,
+        embed(total_live_len) == embed(total_count) * embed(size_of::<[VecCell; 1]>()),
+        view.storage.length == 0 || embed(view.storage.base) == embed(prefix.storage.base) + embed(prefix.storage.length),
+        view.storage.length == 0 || suffix.storage.length == 0 || embed(suffix.storage.base) == embed(view.storage.base) + embed(view.storage.length),
+        view.storage.length != 0 || suffix.storage.length == 0 || embed(suffix.storage.base) == embed(prefix.storage.base) + embed(prefix.storage.length),
+        total_count <= capacity,
+        capacity <= 4611686018427387903,
+        embed(total_live_len) + embed(spare.length) == embed(capacity) * 4,
+        spare.length == 0 || embed(spare.base) == embed(total_live_base) + embed(total_live_len)
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
+    {
+        let head: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell> =
+            |run|::merge::<VecCell in |core_vec|::VectorPlacement, VecCell>(
+                prefix,
+                |run|::forget_singleton::<VecCell in |core_vec|::VectorPlacement, VecCell>(view)
+            );
+        let tail_fits: bool = suffix.count <= total_count
+            && head.count <= total_count - suffix.count
+            && suffix.storage.length <= total_live_len
+            && head.storage.length <= total_live_len - suffix.storage.length;
+        transition tail_fits {
+            true -> do_merge_tail(head, suffix, spare, observed, total_count, total_live_len, total_live_base, capacity),
+            false -> fail_split(head, suffix, spare, total_count, capacity)
+        }
+    }
+    machine do_merge_tail(
+        head: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        suffix: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        spare: |backing|::VacantStorage,
+        observed: u32,
+        total_count: u64,
+        total_live_len: u64,
+        total_live_base: address,
+        capacity: u64
+    ) -> ScalarRead
+    requires
+        suffix.count <= total_count,
+        head.count <= total_count - suffix.count,
+        suffix.storage.length <= total_live_len,
+        head.storage.length <= total_live_len - suffix.storage.length,
+        embed(total_live_len) == embed(total_count) * embed(size_of::<[VecCell; 1]>()),
+        head.storage.length == 0 || suffix.storage.length == 0 || embed(suffix.storage.base) == embed(head.storage.base) + embed(head.storage.length),
+        total_count <= capacity,
+        capacity <= 4611686018427387903,
+        embed(total_live_len) + embed(spare.length) == embed(capacity) * 4,
+        spare.length == 0 || embed(spare.base) == embed(total_live_base) + embed(total_live_len)
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
+    {
+        let whole: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell> =
+            |run|::merge::<VecCell in |core_vec|::VectorPlacement, VecCell>(head, suffix);
+        let geom_ok: bool = whole.storage.length == total_live_len
+            && whole.storage.base == total_live_base
+            && whole.count == total_count
+            && whole.count > 0;
+        transition geom_ok {
+            true -> finish_scalar_read(whole, spare, observed, total_count, capacity),
+            false -> fail_whole(whole, spare, total_count, capacity)
+        }
+    }
+    machine finish_scalar_read(
+        whole: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        spare: |backing|::VacantStorage,
+        observed: u32,
+        total_count: u64,
+        capacity: u64
+    ) -> ScalarRead
+    requires
+        whole.count == total_count,
+        whole.count > 0,
+        embed(whole.storage.length) == embed(whole.count) * embed(size_of::<[VecCell; 1]>()),
+        total_count <= capacity,
+        capacity <= 4611686018427387903,
+        embed(whole.storage.length) + embed(spare.length) == embed(capacity) * 4,
+        spare.length == 0 || embed(spare.base) == embed(whole.storage.base) + embed(whole.storage.length)
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
+    {
+        ScalarRead {
+            vec: ScalarVec {
+                inner: |core_vec|::Vec { live: whole, spare: spare },
+                capacity: capacity
+            },
+            value: observed
+        }
+    }
+    machine fail_whole(
+        a: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        b: |backing|::VacantStorage,
+        total_count: u64,
+        capacity: u64
+    ) -> ScalarRead
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
+    { crash Trap; }
+    machine fail_reinit(
+        a: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        b: |layout|::AccessReturn<|backing|::VacantStorage, VecCell>,
+        c: |run|::Run<VecCell in |core_vec|::VectorPlacement, VecCell> in |run|::Run::Live<VecCell in |core_vec|::VectorPlacement, VecCell>,
+        d: |backing|::VacantStorage,
+        total_count: u64,
+        capacity: u64
+    ) -> ScalarRead
+    ensures result.vec.inner.live.count == total_count, result.vec.capacity == capacity
+    { crash Trap; }
+}
+
+public data ScalarGrowth [linear] { vec: ScalarVec; retired_storage: |backing|::VacantStorage; }
+
+public machine grow_u32<Role>(vec: ScalarVec, replacement: |backing|::VacantStorage, capacity: u64)
+    -> ScalarGrowth
+requires capacity <= 4611686018427387903, capacity >= vec.inner.live.count,
+    replacement.length == capacity * 4
+ensures
+    result.vec.inner.live.count == vec.inner.live.count,
+    result.vec.capacity == capacity,
+    embed(result.retired_storage.length) == embed(vec.capacity) * 4
+crashes Trap
+{
+    let old_count: u64 = vec.inner.live.count;
+    let old_cap: u64 = vec.capacity;
+    let { inner, capacity as _ } = move vec;
+    match |core_vec|::grow::<VecCell, Role, Role>(inner, replacement) {
+        |core_vec|::GrowOutcome::Grown { vec as grown, retired_storage } ->
+            ScalarGrowth {
+                vec: ScalarVec { inner: grown, capacity: capacity },
+                retired_storage: retired_storage
+            },
+        |core_vec|::GrowOutcome::Rejected { vec as kept, replacement as ret, reason as _ } ->
+            fail_grow(kept, ret, old_count, capacity, old_cap),
+    }
+    machine fail_grow(
+        kept: |core_vec|::Vec<VecCell>,
+        ret: |backing|::VacantStorage,
+        old_count: u64,
+        capacity: u64,
+        old_cap: u64
+    ) -> ScalarGrowth
+    ensures
+        result.vec.inner.live.count == old_count,
+        result.vec.capacity == capacity,
+        embed(result.retired_storage.length) == embed(old_cap) * 4
+    { crash Trap; }
+}
+
+machine drain_u32<Role>(vec: |core_vec|::Vec<VecCell>, total_bytes: u64) -> |backing|::VacantStorage
+requires embed(vec.live.storage.length) + embed(vec.spare.length) == embed(total_bytes)
+ensures result.length == total_bytes
+terminates by vec.live.count
+crashes Trap
+{
+    transition vec.live.count == 0 {
+        true -> finish_empty(vec, total_bytes),
+        false -> pop_and_continue(vec, total_bytes)
+    }
+    machine finish_empty(v: |core_vec|::Vec<VecCell>, total_bytes: u64) -> |backing|::VacantStorage
+    requires v.live.count == 0,
+        embed(v.live.storage.length) + embed(v.spare.length) == embed(total_bytes)
+    ensures result.length == total_bytes
+    { |core_vec|::close_empty::<VecCell>(v) }
+    machine pop_and_continue(v: |core_vec|::Vec<VecCell>, total_bytes: u64) -> |backing|::VacantStorage
+    requires v.live.count > 0,
+        embed(v.live.storage.length) + embed(v.spare.length) == embed(total_bytes)
+    ensures result.length == total_bytes
+    {
+        let popped: |core_vec|::Popped<VecCell> = |core_vec|::pop::<VecCell, Role>(v);
+        drain_u32::<Role>(popped.vec, total_bytes)
     }
 }
 
-public data Growth { vec: Vec; retired_storage: |backing|::VacantStorage; }
-machine verify_vector(storage: @|backing|::VacantStorage, length: u64, capacity: u64)
-requires length <= capacity, capacity <= 4611686018427387903, storage.length == capacity * 4 {}
-public machine grow<Role>(vec: Vec, replacement: |backing|::VacantStorage, capacity: u64)
-    -> Growth
-requires capacity <= 4611686018427387903, capacity >= vec.length,
-    replacement.length == capacity * 4
-ensures result.vec.length == vec.length, result.vec.capacity == capacity,
-    result.vec.storage.base == replacement.base, result.vec.storage.length == replacement.length,
-    result.retired_storage.base == vec.storage.base, result.retired_storage.length == vec.storage.length
+public machine close_u32<Role>(vec: ScalarVec) -> |backing|::VacantStorage
+ensures embed(result.length) == embed(vec.capacity) * 4
 crashes Trap
 {
-    let length: u64 = vec.length;
-    let original: |backing|::VacantStorage = vec.storage;
-    let copied: Copied = copy_prefix::<Role>(original, replacement, length, length);
-    verify_vector(@copied.replacement, length, capacity);
-    let grown: Vec = Vec { storage: copied.replacement, length: length, capacity: capacity };
-    Growth { vec: grown, retired_storage: copied.original }
+    let total_bytes: u64 = vec.capacity * 4;
+    let { inner, capacity as _ } = move vec;
+    drain_u32::<Role>(inner, total_bytes)
 }
-
-public machine close(vec: Vec) -> |backing|::VacantStorage
-ensures result.base == vec.storage.base, result.length == vec.storage.length
-{ vec.storage }

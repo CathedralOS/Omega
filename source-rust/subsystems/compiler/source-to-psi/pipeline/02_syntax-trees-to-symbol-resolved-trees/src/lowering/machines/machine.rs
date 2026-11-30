@@ -971,6 +971,10 @@ fn compiler_owned_boundary(
         Some(
             language_core::sealed_intrinsics::SealedIntrinsic::StaticInterrupt(_)
                 | language_core::sealed_intrinsics::SealedIntrinsic::EmptyRunRelease
+                | language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
+                    content: language_core::sealed_intrinsics::PlacementContent::Run,
+                    ..
+                }
         )
     )
 }

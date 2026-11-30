@@ -374,7 +374,8 @@ impl<'t> Program<'t> {
                 || (matches!(
                     intrinsic,
                     language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
-                        content: language_core::sealed_intrinsics::PlacementContent::Resident,
+                        content: language_core::sealed_intrinsics::PlacementContent::Resident
+                            | language_core::sealed_intrinsics::PlacementContent::Run,
                         ..
                     }
                 ) && self.typed.access_borrow_factory(target).is_none())

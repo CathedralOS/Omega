@@ -93,7 +93,12 @@ impl TerminalExecution<'_> {
             ));
         }
         if count != 0 {
-            let (initialized, _, _) = self.live_resident_custody(source_binding.resident)?;
+            let (initialized, cells, _) = self.live_run_custody(source_binding.resident)?;
+            if cells.len() != usize::try_from(count).map_err(|_| malformed())? {
+                return Err(TerminalInterpretError::ContentTransformationMismatch(
+                    "run relocation cell custody count does not match run count",
+                ));
+            }
             super::validate_resident_plan_matches(
                 initialized,
                 plan,
@@ -195,9 +200,10 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         };
         let mut identity_cursor = self.local_structural_identities.cursor();
-        for (argument, parameter) in [source, destination]
+        for (index, (argument, parameter)) in [source, destination]
             .into_iter()
             .zip(&boundary.structural_parameters)
+            .enumerate()
         {
             let retained = self.stage_owned_value(
                 argument,
@@ -205,7 +211,13 @@ impl TerminalExecution<'_> {
                 parameter.multiplicity,
                 &mut identity_cursor,
             )?;
-            if retained.claim_paths.as_slice() != [Vec::<StructuralPathSegment>::new()] {
+            let expected_claims = if index == 0 {
+                BTreeSet::from([backing_path.clone()])
+            } else {
+                BTreeSet::from([Vec::<StructuralPathSegment>::new()])
+            };
+            let actual_claims: BTreeSet<_> = retained.claim_paths.iter().cloned().collect();
+            if actual_claims != expected_claims {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
         }
@@ -279,7 +291,7 @@ impl TerminalExecution<'_> {
             structural_arguments,
             completion_receipts,
         )?;
-        let mut expected = BTreeSet::from([run_path, vacated_path]);
+        let mut expected = BTreeSet::from([new_backing_home.path.clone(), vacated_path]);
         self.bind_expected_access_claims(result, &mut expected, &selected, |binding| {
             crate::engine::custody::bind_result_claim(&mut claims, binding, result)
         })?;

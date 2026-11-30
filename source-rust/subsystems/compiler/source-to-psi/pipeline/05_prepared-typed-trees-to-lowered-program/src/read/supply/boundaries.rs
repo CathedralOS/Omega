@@ -283,16 +283,17 @@ impl Program<'_> {
         {
             return Ok(Some((id, source.signature.clone())));
         }
-        let is_resident_lifecycle = typed.sealed_callable(target).is_some_and(|intrinsic| {
+        let is_placement_lifecycle = typed.sealed_callable(target).is_some_and(|intrinsic| {
             matches!(
                 intrinsic,
                 language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
-                    content: language_core::sealed_intrinsics::PlacementContent::Resident,
+                    content: language_core::sealed_intrinsics::PlacementContent::Resident
+                        | language_core::sealed_intrinsics::PlacementContent::Run,
                     ..
                 }
             ) && typed.access_borrow_factory(target).is_none()
         });
-        if is_resident_lifecycle
+        if is_placement_lifecycle
             || typed.sealed_callable(target).is_some_and(|intrinsic| {
                 intrinsic == language_core::sealed_intrinsics::SealedIntrinsic::LayoutTargetFacts
                     || intrinsic.specializes_bodyless_header()
@@ -325,7 +326,7 @@ impl Program<'_> {
                 accessor: None,
             });
             self.admitted_declarations.include(target);
-            if is_resident_lifecycle {
+            if is_placement_lifecycle {
                 self.record_access_lifecycle(context, id, target, &signature)?;
             }
             return Ok(Some((id, signature)));
