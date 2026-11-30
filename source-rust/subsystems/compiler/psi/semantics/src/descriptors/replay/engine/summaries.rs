@@ -1,0 +1,1053 @@
+//! Machine result/effect summaries, roster exports, caching, and symbolic flattening.
+
+use super::*;
+
+#[derive(Clone)]
+pub(crate) struct Summary {
+    pub(crate) result: ResultObservations,
+    pub(crate) result_cases: super::super::case_flow::ResultCases,
+    pub(crate) effects: EffectObservations,
+    pub(crate) invalidates_contents: bool,
+    pub(crate) storage_frame: StorageFrame,
+}
+
+/// The header declares which references a caller may receive. For a selected
+/// implementation, preserve any native formation's actual scalar backing so
+/// forwarding it cannot erase a known address in this call.
+pub(super) fn selected_target_summary(
+    target: &DescriptorInvocationTarget,
+    body: &Summary,
+) -> Option<Summary> {
+    let mut public = direct_target_summary(target)?;
+    public.effects = body.effects.clone();
+    public.invalidates_contents |= body.invalidates_contents;
+    if let ResultObservations::Observed {
+        slots: Some(declared),
+        ..
+    } = &mut public.result
+        && let Some(actuals) = body.result.slots()
+    {
+        for slot in declared {
+            if !slot
+                .origins
+                .iter()
+                .any(|origin| matches!(origin, DescriptorStoredOrigin::Invocation { .. }))
+            {
+                continue;
+            }
+            let Some(body_slot) = actuals.iter().find(|row| row.path == slot.path) else {
+                continue;
+            };
+            if body_slot
+                .origins
+                .iter()
+                .any(|origin| matches!(origin, DescriptorStoredOrigin::NativeAddress { .. }))
+            {
+                slot.origins.clone_from(&body_slot.origins);
+            }
+        }
+    }
+    Some(public)
+}
+
+pub(super) fn direct_target_summary(target: &DescriptorInvocationTarget) -> Option<Summary> {
+    match target {
+        DescriptorInvocationTarget::Machine(_)
+        | DescriptorInvocationTarget::PrepareWorker { .. } => None,
+        DescriptorInvocationTarget::Provider {
+            results,
+            effects,
+            invalidates_contents,
+        } => Some(Summary {
+            result: ResultObservations::Observed {
+                slots: Some(results.clone()),
+                contents: Vec::new(),
+                unknown: Vec::new(),
+            },
+            result_cases: Default::default(),
+            effects: EffectObservations::Observed(effects.clone()),
+            invalidates_contents: *invalidates_contents,
+            storage_frame: StorageFrame::unknown(),
+        }),
+        DescriptorInvocationTarget::Public {
+            results,
+            contents,
+            invalidates_contents,
+            ..
+        } => Some(Summary {
+            result: ResultObservations::Observed {
+                slots: Some(results.clone()),
+                contents: contents.clone(),
+                unknown: Vec::new(),
+            },
+            result_cases: Default::default(),
+            effects: EffectObservations::Observed(Vec::new()),
+            invalidates_contents: *invalidates_contents,
+            storage_frame: StorageFrame::unknown(),
+        }),
+    }
+}
+
+impl<'a> Replay<'a> {
+    // Returning an owned sequence moves its roster, not ownership of the
+    // referents held by its elements. Export each completed ordinal's
+    // descriptor slots before claiming that the roster itself is carried.
+    // A local referent still cannot be exported by `exported`.
+    pub(super) fn exported_result(
+        &self,
+        machine: &DescriptorMachine,
+        states: &States,
+        origin: &Origin,
+        slot: (&[DescriptorPathSegment], Option<StructuralTypeId>),
+        depth: usize,
+    ) -> Option<DescriptorResultSlot> {
+        if let Origin::CapturedStorage(account) = origin {
+            return self.exported_result(
+                machine,
+                states,
+                &account.singular_coordinate()?.origin(),
+                slot,
+                depth,
+            );
+        }
+        if depth > 64 {
+            return None;
+        }
+        let origins = if let Origin::Storage(backing) = origin
+            && self.owns_roster_type(slot.1)
+        {
+            if slot.1 != machine.location_type_indexed(&self.type_index, backing, None) {
+                return None;
+            }
+            self.exported_roster(machine, states, backing, depth)?
+        } else {
+            vec![self.exported(machine, origin)?]
+        };
+        Some(DescriptorResultSlot {
+            path: slot.0.to_vec(),
+            origins,
+        })
+    }
+
+    pub(super) fn owns_roster_type(&self, ty: Option<StructuralTypeId>) -> bool {
+        ty.and_then(|ty| self.type_index.find(ty))
+            .is_some_and(|declaration| {
+                !declaration.is_copyable()
+                    && matches!(
+                        declaration.shape,
+                        StructuralTypeShape::ElementView { access: None, .. }
+                    )
+            })
+    }
+
+    pub(super) fn exported_roster(
+        &self,
+        machine: &DescriptorMachine,
+        states: &States,
+        backing: &DescriptorLocation,
+        depth: usize,
+    ) -> Option<Vec<DescriptorStoredOrigin>> {
+        if depth > 64 || self.parameter(machine, backing.root).is_some() {
+            return None;
+        }
+        let StructuralTypeShape::ElementView {
+            element: expected_element,
+            access: None,
+        } = self
+            .type_index
+            .find(machine.location_type_indexed(&self.type_index, backing, None)?)?
+            .shape
+        else {
+            return None;
+        };
+        // A returned roster may have arrived through another ordinary
+        // call. Rebase its existing result account at that call's own
+        // input cut; callee coordinates never become caller history.
+        if let Some((position, origins)) = self.returned_roster_origins(machine, backing, None) {
+            let call = machine.direct_call(position)?;
+            let before = states.get(&position)?;
+            let reads = DescriptorReadDepth::at(machine, before, Some(states));
+            let expected = machine.location_type_indexed(&self.type_index, backing, None);
+            let mut rebased = Vec::new();
+            for origin in origins {
+                rebased.extend(self.reexported_result_origin(
+                    machine,
+                    call,
+                    origin,
+                    expected,
+                    &reads,
+                    depth + 1,
+                )?);
+            }
+            return Some(rebased);
+        }
+        if !backing.path.is_empty() {
+            return None;
+        }
+        let (producer, element_type, step) =
+            machine.sequence_construction(self.types, backing.root, None)?;
+        if element_type != expected_element {
+            return None;
+        }
+        let state = states.get(&producer)?;
+        let reads = DescriptorReadDepth::at(machine, state, Some(states));
+        let mut elements = Vec::with_capacity(step.inputs.len());
+        for (element, _) in &step.inputs {
+            let element = element.as_ref()?;
+            if machine.location_type_indexed(&self.type_index, element, None)? != element_type {
+                return None;
+            }
+            let mut slots = Vec::new();
+            for relative in self
+                .slot_kind
+                .owned_slots(self.types, element.root, element_type)?
+            {
+                let mut source = element.clone();
+                source.path.extend_from_slice(&relative.path);
+                let origins = self.read_with_depth(machine, state, &source, &reads)?;
+                if origins.is_empty() {
+                    return None;
+                }
+                let mut exported = DescriptorResultSlot {
+                    path: relative.path.clone(),
+                    origins: Vec::new(),
+                };
+                for origin in origins {
+                    let mut incoming = self.exported_result(
+                        machine,
+                        states,
+                        &origin,
+                        (
+                            &source.path,
+                            machine.location_type_indexed(&self.type_index, &source, None),
+                        ),
+                        depth + 1,
+                    )?;
+                    incoming.path = relative.path.clone();
+                    exported.merge(incoming)?;
+                }
+                slots.push(exported);
+            }
+            elements.push(slots);
+        }
+        Some(vec![DescriptorStoredOrigin::Carried {
+            element: element_type,
+            elements,
+        }])
+    }
+
+    pub(super) fn reexported_result_origin(
+        &self,
+        machine: &DescriptorMachine,
+        call: &DescriptorInvocation,
+        origin: &DescriptorStoredOrigin,
+        expected: Option<StructuralTypeId>,
+        reads: &DescriptorReadDepth<'_>,
+        depth: usize,
+    ) -> Option<Vec<DescriptorStoredOrigin>> {
+        if depth > 64 {
+            return None;
+        }
+        let (context, before) = reads.live?;
+        let (history_owner, states) = reads.history?;
+        if !std::ptr::eq(context, machine) || !std::ptr::eq(history_owner, machine) {
+            return None;
+        }
+        if let DescriptorStoredOrigin::Carried { element, elements } = origin {
+            if !self.owns_roster_type(expected)
+                || !matches!(self.type_index.find(expected?)?.shape,
+                    StructuralTypeShape::ElementView { element: actual, access: None } if actual == *element)
+            {
+                return None;
+            }
+            let elements = elements
+                .iter()
+                .map(|slots| {
+                    slots
+                        .iter()
+                        .map(|slot| {
+                            descriptor_path(self.types, *element, &slot.path)?;
+                            let expected = crate::descriptor_lifetimes::descriptor_location_type(
+                                self.types, *element, &slot.path,
+                            );
+                            let mut origins = Vec::new();
+                            for origin in &slot.origins {
+                                origins.extend(self.reexported_result_origin(
+                                    machine,
+                                    call,
+                                    origin,
+                                    expected,
+                                    reads,
+                                    depth + 1,
+                                )?);
+                            }
+                            (!origins.is_empty()).then(|| DescriptorResultSlot {
+                                path: slot.path.clone(),
+                                origins,
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>()
+                })
+                .collect::<Option<Vec<_>>>()?;
+            return Some(vec![DescriptorStoredOrigin::Carried {
+                element: *element,
+                elements,
+            }]);
+        }
+        let mut origins = Vec::new();
+        for actual in self.substitute_result_with_depth(machine, before, call, origin, reads)? {
+            // Keep the original returned leaf's declared custody. An owned
+            // local backing cannot turn its borrowed view into an owner.
+            origins.extend(
+                self.exported_result(machine, states, &actual, (&[], expected), depth + 1)?
+                    .origins,
+            );
+        }
+        (!origins.is_empty()).then_some(origins)
+    }
+
+    pub(crate) fn exported(
+        &self,
+        machine: &DescriptorMachine,
+        origin: &Origin,
+    ) -> Option<DescriptorStoredOrigin> {
+        match origin {
+            Origin::OwnerBacking(query) => Some(DescriptorStoredOrigin::OwnerBacking(
+                query.map_owner(|owner| self.exported(machine, owner))?,
+            )),
+            Origin::ProducedContents(produced) => {
+                let dependencies = produced
+                    .lifetime_dependencies
+                    .iter()
+                    .map(|debt| {
+                        Some(DescriptorLifetimeDebt {
+                            origin: self.exported(machine, &debt.origin)?,
+                            access: debt.access,
+                        })
+                    })
+                    .collect::<Option<_>>()?;
+                let backing = match &produced.activation_backing {
+                    Some(backing) => Some(ActivationBacking {
+                        preparation: backing.preparation,
+                        worker_result: backing
+                            .worker_result
+                            .iter()
+                            .map(|(path, sources)| {
+                                Some((
+                                    path.clone(),
+                                    sources
+                                        .iter()
+                                        .map(|origin| self.exported(machine, origin))
+                                        .collect::<Option<Vec<_>>>()?,
+                                ))
+                            })
+                            .collect::<Option<_>>()?,
+                        sources: backing
+                            .sources
+                            .iter()
+                            .map(|origin| self.exported(machine, origin))
+                            .collect::<Option<_>>()?,
+                    }),
+                    None => None,
+                };
+                Some(DescriptorStoredOrigin::ProducedContents(
+                    produced.with_mapped_sources(dependencies, backing),
+                ))
+            }
+            Origin::CapturedStorage(account) => {
+                self.exported(machine, &account.singular_coordinate()?.origin())
+            }
+            Origin::Backing(DescriptorCallOrigin::Invocation {
+                carrier_type,
+                projection,
+            }) => Some(DescriptorStoredOrigin::Invocation {
+                carrier_type: *carrier_type,
+                projection: projection.clone().without_runtime_coordinates(),
+            }),
+
+            Origin::Provider(provider) => Some(DescriptorStoredOrigin::Provider(
+                provider.map_dependencies(|dependency| self.exported(machine, dependency))?,
+            )),
+            Origin::Backing(DescriptorCallOrigin::AccessFormation {
+                machine,
+                operation,
+                place,
+                carrier,
+                projection,
+            }) => Some(DescriptorStoredOrigin::AccessFormation {
+                machine: *machine,
+                operation: *operation,
+                place: *place,
+                carrier: *carrier,
+                projection: projection.clone().without_runtime_coordinates(),
+            }),
+            Origin::Backing(DescriptorCallOrigin::NativeAddress {
+                opaque,
+                exact_parameters,
+                parameters,
+                machine,
+                operation,
+                place,
+                carrier,
+                projection,
+            }) => Some(DescriptorStoredOrigin::NativeAddress {
+                opaque: *opaque,
+                exact_parameters: *exact_parameters,
+                parameters: parameters.clone(),
+                machine: *machine,
+                operation: *operation,
+                place: *place,
+                carrier: *carrier,
+                projection: projection.clone().without_runtime_coordinates(),
+            }),
+            Origin::Backing(DescriptorCallOrigin::Empty) => Some(DescriptorStoredOrigin::Empty),
+            Origin::Storage(location) => self.exported(
+                machine,
+                &Origin::Backing(self.storage_projection(machine, location)?),
+            ),
+            Origin::Incoming(location) => {
+                let (position, _, _) = self.parameter(machine, location.root)?;
+                Some(DescriptorStoredOrigin::IncomingSlot {
+                    position,
+                    path: location.path.clone(),
+                })
+            }
+            Origin::IncomingContents(query, projection) => {
+                let (position, _, root_type) = self.parameter(machine, query.root)?;
+                query.validate(self.types, root_type)?;
+                Some(DescriptorStoredOrigin::IncomingContents {
+                    position,
+                    steps: query.steps.clone(),
+                    projection: machine.export_input_projection(projection),
+                })
+            }
+            Origin::Backing(DescriptorCallOrigin::Literal { machine, place }) => {
+                Some(DescriptorStoredOrigin::Literal {
+                    machine: *machine,
+                    place: *place,
+                })
+            }
+            Origin::Backing(DescriptorCallOrigin::Argument { source, projection }) => {
+                let (position, access, structural_type) = self.parameter(machine, *source)?;
+                if !matches!(
+                    access,
+                    terminal_psi::reading_borrow_pair_pattern!()
+                        | StructuralAccess::WriteOnlyBorrow
+                ) && !(access == StructuralAccess::Owned
+                    && external_backing(self.types, structural_type, &projection.path))
+                {
+                    return None;
+                }
+                Some(DescriptorStoredOrigin::Parameter {
+                    position,
+                    projection: machine.export_input_projection(projection),
+                })
+            }
+        }
+    }
+    pub(crate) fn summary(&mut self, identity: MachineId, depth: usize) -> Option<Arc<Summary>> {
+        if let Some(requests) = self.requested.last_mut() {
+            requests.push(identity);
+        }
+        if let Some(cached) = self.summaries.get(&identity) {
+            return cached.clone();
+        }
+        if let Some(cached) = self
+            .precomputed
+            .and_then(|table| table.get(identity.get() as usize))
+            .and_then(Option::as_ref)
+        {
+            self.summaries.insert(identity, cached.clone());
+            return cached.clone();
+        }
+        if let Some(summary) = self.adopted_summary(identity, depth) {
+            return Some(summary);
+        }
+        let (summary, replayed_states) = self.replayed_summary(identity, depth)?;
+        self.publish_summary(identity, &summary, replayed_states);
+        Some(summary)
+    }
+
+    /// Take a summary another analysis of this module completed, together
+    /// with the summaries of every callee its replay reached, which a
+    /// replay here would also have left behind. Refuse where a replay here
+    /// could differ: a callee whose summary or states failed or are in
+    /// progress in this analysis, or a call chain deep enough to reach the
+    /// depth bound from this depth. That replay then runs here instead.
+    pub(super) fn adopted_summary(
+        &mut self,
+        identity: MachineId,
+        depth: usize,
+    ) -> Option<Arc<Summary>> {
+        let shared = self.shared?;
+        let entry = shared.get(identity)?;
+        if entry
+            .height
+            .is_some_and(|height| depth + height >= STATE_REPLAY_DEPTH_BOUND)
+        {
+            return None;
+        }
+        let mut pending = vec![identity];
+        let mut adopted: Vec<MachineId> = Vec::new();
+        while let Some(machine) = pending.pop() {
+            let Err(slot) = adopted.binary_search(&machine) else {
+                continue;
+            };
+            match self.summaries.get(&machine) {
+                Some(Some(_)) => continue,
+                Some(None) => return None,
+                None => {}
+            }
+            let published = shared.get(machine)?;
+            match self.snapshots.get(&machine) {
+                // A replay here would replay its states and ask for these.
+                None => pending.extend(published.callees.iter().copied()),
+                // A replay here would read these states and ask for nothing.
+                Some(PreparedStateCache::Ready(_)) => {}
+                Some(PreparedStateCache::Preparing | PreparedStateCache::Failed(_)) => {
+                    return None;
+                }
+            }
+            adopted.insert(slot, machine);
+        }
+        for machine in adopted {
+            let summary = shared.get(machine)?.summary.clone();
+            self.summaries.insert(machine, Some(summary));
+        }
+        Some(entry.summary.clone())
+    }
+
+    pub(super) fn publish_summary(
+        &self,
+        identity: MachineId,
+        summary: &Arc<Summary>,
+        replayed_states: bool,
+    ) {
+        let Some(shared) = self.shared else {
+            return;
+        };
+        let (callees, height) = if replayed_states {
+            let Some(prepared) = self
+                .snapshots
+                .get(&identity)
+                .and_then(PreparedStateCache::ready)
+            else {
+                return;
+            };
+            let mut height = 0;
+            for callee in &prepared.callees {
+                // Each callee completed in this analysis, which published or
+                // adopted it. Without its entry this one cannot be bounded.
+                let Some(entry) = shared.get(*callee) else {
+                    return;
+                };
+                if let Some(below) = entry.height {
+                    height = height.max(below + 1);
+                }
+            }
+            (prepared.callees.clone().into_boxed_slice(), Some(height))
+        } else {
+            (Box::default(), None)
+        };
+        shared.publish(
+            identity,
+            super::super::module_summaries::PublishedSummary {
+                summary: summary.clone(),
+                callees,
+                height,
+            },
+        );
+    }
+
+    /// The summary and whether finding it replayed this machine's states.
+    pub(super) fn replayed_summary(
+        &mut self,
+        identity: MachineId,
+        depth: usize,
+    ) -> Option<(Arc<Summary>, bool)> {
+        let machine = self.machine(identity)?;
+        if let Some(summary) = self.empty_interface_summary(machine) {
+            let summary = Arc::new(summary);
+            self.summaries.insert(identity, Some(summary.clone()));
+            return Some((summary, false));
+        }
+        self.summaries.insert(identity, None);
+        let states = self.states(identity, depth)?;
+        let completed = &self.snapshots.get(&identity)?.ready()?.normal_exits;
+        if completed.is_empty() {
+            let mut writable = Some(Vec::new());
+            for row in &machine.places {
+                let DescriptorDefinition::Parameter {
+                    position,
+                    structural_type,
+                    access,
+                } = row.definition
+                else {
+                    continue;
+                };
+                let Some(slots) =
+                    self.slot_kind
+                        .writable_slots(self.types, row.place, structural_type, access)
+                else {
+                    writable = None;
+                    break;
+                };
+                if slots.is_empty()
+                    && self.slot_kind.may_write_indirect_contents(
+                        self.types,
+                        structural_type,
+                        &StructuralArgument {
+                            place: row.place,
+                            path: Vec::new(),
+                            access,
+                        },
+                    )
+                {
+                    writable = None;
+                    break;
+                }
+                for slot in slots {
+                    writable.as_mut()?.push(UnobservedWrite {
+                        parameter: position,
+                        steps: slot
+                            .path
+                            .into_iter()
+                            .map(DescriptorContentsStep::Address)
+                            .collect(),
+                    });
+                }
+            }
+            let summary = Summary {
+                result: ResultObservations::NoNormalBodyObservation,
+                result_cases: Default::default(),
+                effects: EffectObservations::Incomplete {
+                    observed: Vec::new(),
+                    unobserved: writable,
+                },
+                invalidates_contents: states.values().any(|state| state.contents_invalidated),
+                storage_frame: StorageFrame::default(),
+            };
+            let summary = Arc::new(summary);
+            self.summaries.insert(identity, Some(summary.clone()));
+            return Some((summary, true));
+        }
+        let mut result_cases: Option<super::super::case_flow::ResultCases> = None;
+        let mut unknown_results: Vec<Vec<DescriptorPathSegment>> = Vec::new();
+        let mut result_contents: Option<Vec<DescriptorResultSlot>> = None;
+        let result = if let Some(returns) = &machine.returns {
+            let mut slots: Option<Vec<DescriptorResultSlot>> = None;
+            let mut result_type = None;
+            for (position, location) in returns {
+                if !location.path.is_empty() {
+                    return None;
+                }
+                let Some(state) = completed.get(position) else {
+                    continue;
+                };
+                let structural_type = *machine.place_types.get(&location.root)?;
+                let cases =
+                    super::super::case_flow::ResultCases::capture(self, machine, state, location);
+                if result_type.is_some_and(|previous| previous != structural_type) {
+                    return None;
+                }
+                result_type = Some(structural_type);
+                let inventory =
+                    self.slot_kind
+                        .owned_inventory(self.types, location.root, structural_type)?;
+                let contents = result_contents.get_or_insert_with(|| {
+                    inventory
+                        .unknown_contents
+                        .iter()
+                        .map(|packet| DescriptorResultSlot {
+                            path: packet.location.path.clone(),
+                            origins: Vec::new(),
+                        })
+                        .collect()
+                });
+                if contents.len() != inventory.unknown_contents.len() {
+                    return None;
+                }
+                for (packet, returned) in contents.iter_mut().zip(inventory.unknown_contents) {
+                    if returned.kind != UnknownContentsKind::Value
+                        || packet.path != returned.location.path
+                    {
+                        return None;
+                    }
+                    self.unknown_contents_type(machine, &returned.location)?;
+                    if cases.excludes_payload(structural_type, &packet.path) {
+                        continue;
+                    }
+                    let origins = self.read(machine, state, &returned.location)?;
+                    if origins.is_empty() {
+                        return None;
+                    }
+                    for origin in origins {
+                        packet.origins.push(self.exported(machine, &origin)?);
+                    }
+                }
+                let returned = inventory.slots;
+                let accumulated = slots.get_or_insert_with(|| {
+                    returned
+                        .iter()
+                        .map(|slot| DescriptorResultSlot {
+                            path: slot.path.clone(),
+                            origins: Vec::new(),
+                        })
+                        .collect()
+                });
+                if accumulated.len() != returned.len() {
+                    return None;
+                }
+                for (slot, location) in accumulated.iter_mut().zip(returned) {
+                    if slot.path != location.path {
+                        return None;
+                    }
+                    // `read` has no answer where this body does not
+                    // establish what the slot holds, as for a view a
+                    // boundary returned. That is not a failed analysis
+                    // of the body: its effects are known, and only what
+                    // backs this one slot is not.
+                    let Some(origins) = self.read(machine, state, &location) else {
+                        if !unknown_results.contains(&slot.path) {
+                            unknown_results.push(slot.path.clone());
+                        }
+                        continue;
+                    };
+                    if origins.is_empty() {
+                        return None;
+                    }
+                    if is_empty_case_slot(&origins)
+                        && cases.excludes_payload(structural_type, &slot.path)
+                    {
+                        continue;
+                    }
+                    for origin in origins {
+                        slot.merge(self.exported_result(
+                            machine,
+                            &states,
+                            &origin,
+                            (
+                                &location.path,
+                                machine.location_type_indexed(&self.type_index, &location, None),
+                            ),
+                            0,
+                        )?)?;
+                    }
+                }
+                if let Some(accumulated) = &mut result_cases {
+                    accumulated.join(&cases);
+                } else {
+                    result_cases = Some(cases);
+                }
+            }
+            if result_contents.as_ref().is_some_and(|packets| {
+                packets.iter().any(|packet| {
+                    packet.origins.is_empty()
+                        && !result_type
+                            .zip(result_cases.as_ref())
+                            .is_some_and(|(ty, cases)| cases.excludes_payload(ty, &packet.path))
+                })
+            }) {
+                return None;
+            }
+            let mut slots = slots?;
+            slots.retain(|slot| !unknown_results.contains(&slot.path));
+            for slot in &mut slots {
+                if slot.origins.is_empty() {
+                    if !result_type
+                        .zip(result_cases.as_ref())
+                        .is_some_and(|(ty, cases)| cases.excludes_payload(ty, &slot.path))
+                    {
+                        return None;
+                    }
+                    slot.origins.push(DescriptorStoredOrigin::Empty);
+                }
+            }
+            DescriptorResultSlot::canonicalize(&mut slots)?;
+            Some(slots)
+        } else {
+            None
+        };
+        let mut written: Vec<(usize, Vec<DescriptorContentsStep>, BTreeSet<Origin>)> = Vec::new();
+        let mut unobserved = Vec::new();
+        for row in &machine.places {
+            let DescriptorDefinition::Parameter {
+                position: parameter,
+                structural_type,
+                access,
+                ..
+            } = row.definition
+            else {
+                continue;
+            };
+            let slots = if self.slot_kind.tracks_references() {
+                let inventory = self.slot_kind.writable_inventory(
+                    self.types,
+                    row.place,
+                    structural_type,
+                    access,
+                )?;
+                for opaque in inventory.unknown_contents {
+                    // The packet describes the entire opaque value. A normal
+                    // path can preserve its entry identity, or lose it through
+                    // a write. In the latter case replay must retire that packet
+                    // at the corresponding actual without inventing an origin.
+                    if opaque.kind != UnknownContentsKind::Value {
+                        return None;
+                    }
+                    let incoming = BTreeSet::from([Origin::Incoming(opaque.location.clone())]);
+                    let expected = self.unknown_contents_type(machine, &opaque.location)?;
+                    let mut lost = false;
+                    let mut origins = BTreeSet::new();
+                    for exit in completed.values() {
+                        // The selected writes are published separately below.
+                        let packet = self.read_slot(
+                            machine,
+                            exit,
+                            &opaque.location,
+                            &DescriptorReadDepth::at(machine, exit, None),
+                            false,
+                        );
+                        match packet {
+                            Some(packet) if packet == incoming => {
+                                lost |= exit.contents_invalidated;
+                                origins.extend(packet);
+                            }
+                            Some(packet) if !packet.is_empty() && packet.iter().all(|origin| {
+                                matches!(origin, Origin::Incoming(source)
+                                    if self.unknown_contents_type(machine, source) == Some(expected))
+                            }) => origins.extend(packet),
+                            None if exit.contents_invalidated => lost = true,
+                            _ => return None,
+                        }
+                    }
+                    if origins != incoming && !origins.is_empty() {
+                        if lost {
+                            return None;
+                        }
+                        written.push((
+                            parameter,
+                            opaque
+                                .location
+                                .path
+                                .iter()
+                                .copied()
+                                .map(DescriptorContentsStep::Address)
+                                .collect(),
+                            origins,
+                        ));
+                    }
+                    if lost {
+                        unobserved.push(UnobservedWrite {
+                            parameter,
+                            steps: opaque
+                                .location
+                                .path
+                                .into_iter()
+                                .map(DescriptorContentsStep::Address)
+                                .collect(),
+                        });
+                    }
+                }
+                inventory.slots
+            } else {
+                if !matches!(access, terminal_psi::exclusive_borrow_pair_pattern!())
+                    && !matches!(
+                        self.type_index.find(structural_type)?.shape,
+                        StructuralTypeShape::Reference {
+                            access: terminal_psi::exclusive_borrow_pair_pattern!(),
+                            ..
+                        }
+                    )
+                {
+                    continue;
+                }
+                self.slot_kind
+                    .slots(self.types, row.place, structural_type)?
+                    .into_iter()
+                    .filter(|slot| !slot.path.is_empty())
+                    .collect()
+            };
+            for slot in slots {
+                let mut origins = BTreeSet::new();
+                for exit in &machine.normal_exits {
+                    if let Some(state) = completed.get(exit) {
+                        origins.extend(self.read_slot(
+                            machine,
+                            state,
+                            &slot,
+                            &DescriptorReadDepth::at(machine, state, None),
+                            false,
+                        )?);
+                    }
+                }
+                if origins.is_empty() {
+                    continue;
+                }
+                if origins == BTreeSet::from([Origin::Incoming(slot.clone())]) {
+                    continue;
+                }
+                written.push((
+                    parameter,
+                    slot.path
+                        .into_iter()
+                        .map(DescriptorContentsStep::Address)
+                        .collect::<Vec<_>>(),
+                    origins,
+                ));
+            }
+        }
+        let contents = machine
+            .normal_exits
+            .iter()
+            .filter_map(|position| completed.get(position))
+            .flat_map(|state| state.contents.keys().cloned())
+            .collect::<BTreeSet<_>>();
+        for query in contents {
+            let (parameter, _, root_type) = self.parameter(machine, query.root)?;
+            query.validate(self.types, root_type)?;
+            let mut origins = BTreeSet::new();
+            for exit in &machine.normal_exits {
+                if let Some(state) = completed.get(exit) {
+                    origins.extend(state.effect_contents(&query)?);
+                }
+            }
+            // A slot reached through a reference the formal holds is read
+            // above from the same replaced contents this loop publishes
+            // (`read` crosses the reference into `state.contents`). That
+            // is one destination, so it is one effect holding both
+            // readings: a caller refuses two effects of one call that
+            // write the same storage, since nothing orders them.
+            match written
+                .iter_mut()
+                .find(|(position, steps, _)| *position == parameter && *steps == query.steps)
+            {
+                Some((_, _, published)) => published.extend(origins),
+                None => written.push((parameter, query.steps, origins)),
+            }
+        }
+        let mut effects = Vec::with_capacity(written.len());
+        for (parameter, steps, origins) in written {
+            effects.push(DescriptorStoredEffect {
+                parameter,
+                steps,
+                origins: origins
+                    .iter()
+                    .map(|origin| self.exported(machine, origin))
+                    .collect::<Option<_>>()?,
+            });
+        }
+        let invalidates_contents = completed.values().any(|state| state.contents_invalidated);
+        let result_cases = result_cases.unwrap_or_default();
+        let contents = result_contents.unwrap_or_default();
+        let summary = Summary {
+            result: ResultObservations::Observed {
+                slots: result,
+                contents,
+                unknown: unknown_results,
+            },
+            result_cases,
+            effects: if unobserved.is_empty() {
+                EffectObservations::Observed(effects)
+            } else {
+                EffectObservations::Incomplete {
+                    observed: effects,
+                    unobserved: Some(unobserved),
+                }
+            },
+            invalidates_contents,
+            storage_frame: StorageFrame::default(),
+        };
+        let summary = Arc::new(summary);
+        self.summaries.insert(identity, Some(summary.clone()));
+        Some((summary, true))
+    }
+    pub(crate) fn symbolic(
+        &self,
+        machine: &DescriptorMachine,
+        origins: BTreeSet<Origin>,
+    ) -> Option<Vec<DescriptorSourceOrigin>> {
+        origins
+            .into_iter()
+            .map(|origin| match origin {
+                Origin::CapturedStorage(account) => Some(DescriptorSourceOrigin::Backing(
+                    account.singular_coordinate()?.projection(self, machine)?,
+                )),
+                Origin::Provider(provider) => Some(DescriptorSourceOrigin::Provider(
+                    provider.map_dependencies(|dependency| {
+                        let mut origins =
+                            self.symbolic(machine, BTreeSet::from([dependency.clone()]))?;
+                        (origins.len() == 1).then(|| origins.remove(0))
+                    })?,
+                )),
+                Origin::Backing(origin) => Some(DescriptorSourceOrigin::Backing(origin)),
+                Origin::Storage(location) => Some(DescriptorSourceOrigin::Backing(
+                    self.storage_projection(machine, &location)?,
+                )),
+                Origin::Incoming(location) => Some(DescriptorSourceOrigin::IncomingSlot(location)),
+                Origin::IncomingContents(query, projection) => {
+                    Some(DescriptorSourceOrigin::IncomingContents { query, projection })
+                }
+                Origin::OwnerBacking(held) => {
+                    let symbolic = held.map_owner(|owner| {
+                        let mut origins =
+                            self.symbolic(machine, BTreeSet::from([owner.clone()]))?;
+                        (origins.len() == 1).then(|| origins.remove(0))
+                    })?;
+                    Some(DescriptorSourceOrigin::OwnerBacking(symbolic))
+                }
+                Origin::ProducedContents(_) => None,
+            })
+            .collect()
+    }
+    pub(crate) fn flatten(
+        &self,
+        machine: &DescriptorMachine,
+        origin: DescriptorSourceOrigin,
+    ) -> Option<DescriptorCallOrigin> {
+        match origin {
+            DescriptorSourceOrigin::Provider(_) => None,
+            DescriptorSourceOrigin::OwnerBacking(held) => {
+                let query = held.owner_query()?;
+                let root_type = *machine.place_types.get(&query.root)?;
+                Some(DescriptorCallOrigin::Argument {
+                    source: query.root,
+                    projection: query
+                        .conservative_projection(self.types, root_type)?
+                        .then(&held.projection),
+                })
+            }
+            DescriptorSourceOrigin::Backing(origin) => Some(origin),
+            DescriptorSourceOrigin::IncomingSlot(location) => {
+                let DescriptorCallOrigin::Argument {
+                    source,
+                    mut projection,
+                } = self.storage_projection(machine, &location)?
+                else {
+                    return None;
+                };
+                projection.indirect = true;
+                Some(DescriptorCallOrigin::Argument { source, projection })
+            }
+            DescriptorSourceOrigin::IncomingContents { query, projection } => {
+                let root_type = *machine.place_types.get(&query.root)?;
+                Some(DescriptorCallOrigin::Argument {
+                    source: query.root,
+                    projection: query
+                        .conservative_projection(self.types, root_type)?
+                        .then(&projection),
+                })
+            }
+        }
+    }
+    pub(crate) fn resolved(
+        &self,
+        machine: &DescriptorMachine,
+        origins: BTreeSet<Origin>,
+    ) -> Option<Vec<DescriptorCallOrigin>> {
+        self.symbolic(machine, origins)?
+            .into_iter()
+            .map(|origin| self.flatten(machine, origin))
+            .collect()
+    }
+}

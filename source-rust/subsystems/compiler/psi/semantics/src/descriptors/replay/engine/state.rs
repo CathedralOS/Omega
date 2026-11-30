@@ -1,0 +1,658 @@
+//! Replay state snapshots, slot maps, storage resolution records, and state merges.
+
+use super::*;
+
+/// A saved operation keeps the origin sets for unchanged slots, including
+/// neighbors on the same map page as a later write.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Slots {
+    pub(super) values: LocationMap<Arc<Value>>,
+    pub(super) alias_index: Option<AliasIndex>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct AliasIndex {
+    // Sorted independent roots. The flag includes direct projections when
+    // the root itself cannot redirect them through a reference or view.
+    pub(super) independent: Arc<[(PlaceId, bool)]>,
+    pub(super) indirect: Arc<BTreeSet<DescriptorLocation>>,
+}
+
+impl AliasIndex {
+    pub(super) fn may_redirect(&self, location: &DescriptorLocation) -> bool {
+        let Ok(index) = self
+            .independent
+            .binary_search_by_key(&location.root, |row| row.0)
+        else {
+            return true;
+        };
+        !location.path.is_empty()
+            && (!self.independent[index].1
+                || location.path.contains(&DescriptorPathSegment::Referent)
+                || location.path.last() == Some(&DescriptorPathSegment::UnknownContents))
+    }
+}
+
+impl PartialEq for Slots {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
+}
+
+impl Eq for Slots {}
+
+impl Slots {
+    pub(in crate::descriptors::replay) fn get(
+        &self,
+        location: &DescriptorLocation,
+    ) -> Option<&Value> {
+        self.values.get(location).map(Arc::as_ref)
+    }
+
+    pub(in crate::descriptors::replay) fn insert(
+        &mut self,
+        location: DescriptorLocation,
+        value: Value,
+    ) {
+        if let Some(index) = &mut self.alias_index
+            && index.may_redirect(&location)
+            && !self.values.contains_key(&location)
+        {
+            Arc::make_mut(&mut index.indirect).insert(location.clone());
+        }
+        self.values.insert(location, Arc::new(value));
+    }
+
+    /// Independent storage can match only below a written prefix. Every
+    /// indirect slot still goes through the snapshot's normal resolution.
+    pub(in crate::descriptors::replay) fn aliases(
+        &self,
+        definitions: &[DescriptorLocation],
+        mut resolve: impl FnMut(&DescriptorLocation) -> Option<DescriptorLocation>,
+    ) -> Vec<DescriptorLocation> {
+        if definitions.is_empty() {
+            return Vec::new();
+        }
+        let mut ordered: Vec<_> = definitions.iter().collect();
+        ordered.sort_unstable();
+        let mut prefixes: Vec<&DescriptorLocation> = Vec::with_capacity(ordered.len());
+        for definition in ordered {
+            if prefixes
+                .last()
+                .is_none_or(|parent| !parent.contains(definition))
+            {
+                prefixes.push(definition);
+            }
+        }
+        let mut candidates: Vec<_> = if let Some(index) = &self.alias_index {
+            let mut keys: Vec<_> = index.indirect.iter().collect();
+            for &prefix in &prefixes {
+                keys.extend(self.values.descendants(prefix).map(|(key, _)| key));
+            }
+            keys
+        } else {
+            self.keys().collect()
+        };
+        candidates.sort_unstable();
+        candidates.dedup();
+        candidates
+            .into_iter()
+            .filter_map(|key| {
+                let coordinate = resolve(key)?;
+                // The prefixes are disjoint. Only the last one at or below the
+                // coordinate can contain it in lexicographic path order.
+                let end = prefixes.partition_point(|prefix| *prefix <= &coordinate);
+                prefixes[..end]
+                    .last()?
+                    .contains(&coordinate)
+                    .then(|| key.clone())
+            })
+            .collect()
+    }
+
+    pub(super) fn has_unknown_ancestor(&self, location: &DescriptorLocation) -> bool {
+        let mut prefix = location.clone();
+        while !prefix.path.is_empty() {
+            if self.get(&prefix) == Some(&None) {
+                return true;
+            }
+            prefix.path.pop();
+        }
+        false
+    }
+
+    pub(in crate::descriptors::replay) fn keys(&self) -> impl Iterator<Item = &DescriptorLocation> {
+        self.values.keys()
+    }
+
+    pub(in crate::descriptors::replay) fn iter(
+        &self,
+    ) -> impl Iterator<Item = (&DescriptorLocation, &Value)> {
+        self.values
+            .iter()
+            .map(|(location, value)| (location, value.as_ref()))
+    }
+
+    pub(in crate::descriptors::replay) fn replace_subtree(
+        &mut self,
+        root: DescriptorLocation,
+        value: Value,
+    ) {
+        let descendants = self
+            .values
+            .descendants(&root)
+            .filter(|(key, _)| *key != &root)
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>();
+        for key in descendants {
+            self.values.remove(&key);
+            if let Some(index) = &mut self.alias_index
+                && index.indirect.contains(&key)
+            {
+                Arc::make_mut(&mut index.indirect).remove(&key);
+            }
+        }
+        self.insert(root, value);
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct State {
+    pub(crate) cases: Arc<super::super::case_flow::CurrentCases>,
+    pub(crate) slots: Arc<Slots>,
+    /// Borrowed non-descriptor headers hold addresses independently of
+    /// the values stored through them. Replacing a referent must not
+    /// replace the header's captured backing with the replacement value.
+    pub(crate) arrival_backing: Arc<Slots>,
+    pub(crate) contents: Arc<BTreeMap<DescriptorContentsQuery, Value>>,
+    pub(crate) contents_invalidated: bool,
+}
+pub(crate) type States = BTreeMap<DescriptorPosition, State>;
+pub(crate) type InvocationStates = BTreeMap<(DescriptorPosition, DescriptorInvocationOwner), State>;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum StorageResolution {
+    Unique(DescriptorLocation),
+    CapturedEntry {
+        location: DescriptorLocation,
+        entry: DescriptorLocation,
+    },
+    Projected(DescriptorCallOrigin),
+    Alternatives(Vec<DescriptorCallOrigin>),
+    /// These preserve the logical-coordinate query without claiming
+    /// that its current/opaque pointer is a complete captured address.
+    OpaqueLocation(DescriptorLocation, &'static str),
+    OpaqueProjection(DescriptorCallOrigin, &'static str),
+    OpaqueAlternatives(Vec<DescriptorCallOrigin>, &'static str),
+}
+
+pub(super) enum TransferDestination {
+    Slot(DescriptorLocation),
+    /// A write to one of several captured addresses, whose value has no
+    /// descriptor slots. It can change a case, but cannot replace a loan.
+    UntrackedFamily,
+}
+
+/// The singular coordinate visible to logical storage and origin queries.
+/// Capture authority stays on the resolution and is checked by checked_storage_family.
+pub(in crate::descriptors::replay) enum StorageCoordinate<'a> {
+    Local(&'a DescriptorLocation),
+    Projected(&'a DescriptorCallOrigin),
+}
+
+impl StorageCoordinate<'_> {
+    pub(in crate::descriptors::replay) fn origin(self) -> Origin {
+        match self {
+            Self::Local(location) => Origin::Storage(location.clone()),
+            Self::Projected(origin) => Origin::Backing(origin.clone()),
+        }
+    }
+
+    pub(super) fn projection(
+        self,
+        replay: &Replay<'_>,
+        machine: &DescriptorMachine,
+    ) -> Option<DescriptorCallOrigin> {
+        match self {
+            Self::Local(location) => replay.storage_projection(machine, location),
+            Self::Projected(origin) => Some(origin.clone()),
+        }
+    }
+}
+
+impl StorageResolution {
+    pub(in crate::descriptors::replay) fn singular_coordinate(
+        &self,
+    ) -> Option<StorageCoordinate<'_>> {
+        match self {
+            Self::Unique(location)
+            | Self::CapturedEntry { location, .. }
+            | Self::OpaqueLocation(location, _) => Some(StorageCoordinate::Local(location)),
+            Self::Projected(origin) | Self::OpaqueProjection(origin, _) => {
+                Some(StorageCoordinate::Projected(origin))
+            }
+            Self::Alternatives(_) | Self::OpaqueAlternatives(..) => None,
+        }
+    }
+
+    pub(in crate::descriptors::replay) fn local_coordinate(&self) -> Option<&DescriptorLocation> {
+        match self.singular_coordinate()? {
+            StorageCoordinate::Local(location) => Some(location),
+            StorageCoordinate::Projected(_) => None,
+        }
+    }
+
+    /// Slot transfers and unknown-contents packets use the original carrier
+    /// for a singular projected address. A family has no single carrier.
+    pub(in crate::descriptors::replay) fn slot_coordinate(
+        &self,
+        carrier: &DescriptorLocation,
+    ) -> Option<DescriptorLocation> {
+        match self.singular_coordinate()? {
+            StorageCoordinate::Local(location) => Some(location.clone()),
+            StorageCoordinate::Projected(_) => Some(carrier.clone()),
+        }
+    }
+
+    pub(super) fn unavailable(&self) -> Option<&'static str> {
+        match self {
+            Self::OpaqueLocation(_, reason)
+            | Self::OpaqueProjection(_, reason)
+            | Self::OpaqueAlternatives(_, reason) => Some(*reason),
+            _ => None,
+        }
+    }
+}
+
+/// Invalidation and semantic accesses are requested independently. A
+/// missing component has not been prepared; a prepared None is unknown.
+/// Sharing the prepared vectors keeps ordinary Summary clones cheap.
+#[derive(Clone, Default)]
+pub(crate) struct StorageFrame {
+    pub(crate) writes: Option<Arc<Option<Vec<StorageWriteTarget>>>>,
+    pub(crate) accesses: Option<Arc<Option<Vec<(DescriptorPosition, usize)>>>>,
+}
+
+impl StorageFrame {
+    pub(crate) fn unknown() -> Self {
+        Self {
+            writes: Some(Arc::new(None)),
+            accesses: Some(Arc::new(None)),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum ResultObservations {
+    Observed {
+        slots: Option<Vec<DescriptorResultSlot>>,
+        /// Whole unknown values retain their entry contents identity.
+        /// These are value packets, never captured reference addresses.
+        contents: Vec<DescriptorResultSlot>,
+        /// These paths have no established spatial origin. Their flow
+        /// conservatively retains every possible actual input loan;
+        /// retaining a loan does not establish one input as the backing.
+        unknown: Vec<Vec<DescriptorPathSegment>>,
+    },
+    /// Complete body replay observed no normal exit. This does not change
+    /// the source-visible outcome or remove the caller's continuation.
+    NoNormalBodyObservation,
+}
+
+impl ResultObservations {
+    pub(crate) fn contents(&self) -> &[DescriptorResultSlot] {
+        match self {
+            Self::Observed { contents, .. } => contents,
+            Self::NoNormalBodyObservation => &[],
+        }
+    }
+    pub(crate) fn slots(&self) -> Option<&Vec<DescriptorResultSlot>> {
+        match self {
+            Self::Observed { slots, .. } => slots.as_ref(),
+            Self::NoNormalBodyObservation => None,
+        }
+    }
+    /// The result slots when the result carries no contents.
+    pub(crate) fn slots_without_contents(&self) -> Option<&Vec<DescriptorResultSlot>> {
+        match self {
+            Self::Observed {
+                slots, contents, ..
+            } => contents.is_empty().then_some(slots.as_ref())?,
+            Self::NoNormalBodyObservation => None,
+        }
+    }
+    pub(crate) fn unknown(&self) -> &[Vec<DescriptorPathSegment>] {
+        match self {
+            Self::Observed { unknown, .. } => unknown,
+            Self::NoNormalBodyObservation => &[],
+        }
+    }
+    pub(crate) fn is_unobserved(&self) -> bool {
+        matches!(self, Self::NoNormalBodyObservation)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct UnobservedWrite {
+    pub(crate) parameter: usize,
+    pub(crate) steps: Vec<DescriptorContentsStep>,
+}
+
+#[derive(Clone)]
+pub(crate) enum EffectObservations {
+    Observed(Vec<DescriptorStoredEffect>),
+    Incomplete {
+        observed: Vec<DescriptorStoredEffect>,
+        /// None means the writable ceiling cannot be located.
+        unobserved: Option<Vec<UnobservedWrite>>,
+    },
+}
+
+impl EffectObservations {
+    pub(in crate::descriptors::replay) fn known_writes(&self) -> &[DescriptorStoredEffect] {
+        match self {
+            Self::Observed(effects)
+            | Self::Incomplete {
+                observed: effects, ..
+            } => effects,
+        }
+    }
+
+    pub(crate) fn observed(&self) -> Option<&Vec<DescriptorStoredEffect>> {
+        match self {
+            Self::Observed(effects) => Some(effects),
+            Self::Incomplete { .. } => None,
+        }
+    }
+}
+
+pub(super) fn merge_value(
+    state: &mut LocationMap<Value>,
+    location: DescriptorLocation,
+    value: Value,
+) {
+    match state.get_mut(&location) {
+        None => {
+            state.insert(location, value);
+        }
+        Some(existing) => match (existing.as_mut(), value) {
+            (Some(existing), Some(value)) => existing.extend(value),
+            _ => *existing = None,
+        },
+    }
+}
+pub(super) fn merge_state(existing: &mut State, incoming: &State) -> bool {
+    let before = existing.clone();
+    let mut changed = !before.contents_invalidated && incoming.contents_invalidated;
+    let cases = super::super::case_flow::join(&before.cases, &incoming.cases);
+    if cases != *existing.cases {
+        existing.cases = Arc::new(cases);
+        changed = true;
+    }
+    existing.contents_invalidated |= incoming.contents_invalidated;
+    for query in before
+        .contents
+        .keys()
+        .chain(incoming.contents.keys())
+        .cloned()
+        .collect::<BTreeSet<_>>()
+    {
+        let value = match (
+            before.effect_contents(&query),
+            incoming.effect_contents(&query),
+        ) {
+            (Some(mut left), Some(right)) => {
+                left.extend(right);
+                Some(left)
+            }
+            _ => None,
+        };
+        if existing.contents.get(&query) != Some(&value) {
+            existing.contents_mut().insert(query, value);
+            changed = true;
+        }
+    }
+    let prior_cases = before.cases.clone();
+    drop(before);
+    changed |= merge_slots(
+        &mut existing.slots,
+        &incoming.slots,
+        Some((&prior_cases, &incoming.cases)),
+    );
+    changed |= merge_slots(
+        &mut existing.arrival_backing,
+        &incoming.arrival_backing,
+        None,
+    );
+    changed
+}
+pub(super) fn is_empty_case_slot(origins: &BTreeSet<Origin>) -> bool {
+    origins.len() == 1
+        && matches!(
+            origins.first(),
+            Some(Origin::Backing(DescriptorCallOrigin::Empty))
+        )
+}
+
+pub(super) fn merge_slots(
+    existing: &mut Arc<Slots>,
+    incoming: &Arc<Slots>,
+    cases: Option<(
+        &super::super::case_flow::CurrentCases,
+        &super::super::case_flow::CurrentCases,
+    )>,
+) -> bool {
+    if Arc::ptr_eq(existing, incoming) {
+        return false;
+    }
+    let mut changed = false;
+    let mut slot_updates = Vec::new();
+    {
+        let mut left = existing
+            .values
+            .unshared_entries(&incoming.values)
+            .peekable();
+        let mut right = incoming
+            .values
+            .unshared_entries(&existing.values)
+            .peekable();
+        while left.peek().is_some() || right.peek().is_some() {
+            let order = match (left.peek(), right.peek()) {
+                (Some((left, _)), Some((right, _))) => left.cmp(right),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => unreachable!(),
+            };
+            let (location, previous, arriving) = match order {
+                std::cmp::Ordering::Less => {
+                    let (location, value) = left.next().unwrap();
+                    (location, Some(value), None)
+                }
+                std::cmp::Ordering::Greater => {
+                    let (location, value) = right.next().unwrap();
+                    (location, None, Some(value))
+                }
+                std::cmp::Ordering::Equal => {
+                    let (location, previous) = left.next().unwrap();
+                    let (_, arriving) = right.next().unwrap();
+                    (location, Some(previous), Some(arriving))
+                }
+            };
+            if previous == arriving {
+                continue;
+            }
+            let previous = previous.map(Arc::as_ref);
+            let arriving = arriving.map(Arc::as_ref);
+            let value = match (
+                previous.and_then(Option::as_ref),
+                arriving.and_then(Option::as_ref),
+            ) {
+                // An inactive sum field holds a placeholder on this edge. Its
+                // sibling edge still has to supply a complete origin of its own.
+                (Some(left), Some(right))
+                    if is_empty_case_slot(left)
+                        && cases.is_some_and(|(before, _)| before.excludes_payload(location)) =>
+                {
+                    Some(right.clone())
+                }
+                (Some(left), Some(right))
+                    if is_empty_case_slot(right)
+                        && cases
+                            .is_some_and(|(_, arriving)| arriving.excludes_payload(location)) =>
+                {
+                    Some(left.clone())
+                }
+                (Some(left), Some(right)) => Some(left.union(right).cloned().collect()),
+                _ => None,
+            };
+            if previous != Some(&value) {
+                slot_updates.push((location.clone(), value));
+                changed = true;
+            }
+        }
+    }
+    if !slot_updates.is_empty() {
+        let slots = Arc::make_mut(existing);
+        for (location, value) in slot_updates {
+            slots.insert(location, value);
+        }
+    }
+    changed
+}
+
+impl State {
+    /// Whether a read of `query` must be unknown: the leaf has no known
+    /// value and the leaf or one of its ancestors is recorded as unknown.
+    pub(crate) fn contents_path_invalidated(&self, query: &DescriptorContentsQuery) -> bool {
+        !self.leaf_known(query)
+            && self
+                .unknown_prefixes(query, query.steps.len())
+                .next()
+                .is_some()
+    }
+
+    pub(crate) fn leaf_known(&self, query: &DescriptorContentsQuery) -> bool {
+        query
+            .exact_location()
+            .is_some_and(|location| self.slots.get(&location).is_some_and(Option::is_some))
+    }
+
+    /// Locations at most `depth` steps along `query` whose value is
+    /// recorded as unknown.
+    pub(crate) fn unknown_prefixes<'state>(
+        &'state self,
+        query: &'state DescriptorContentsQuery,
+        depth: usize,
+    ) -> impl Iterator<Item = &'state DescriptorLocation> {
+        self.slots.iter().filter_map(move |(prefix, value)| {
+            (value.is_none()
+                && prefix.root == query.root
+                && !prefix.path.is_empty()
+                && prefix.path.len() <= depth
+                && prefix.path.iter().zip(&query.steps).all(|(segment, step)| {
+                    matches!(step, DescriptorContentsStep::Address(actual) if actual == segment)
+                        || matches!(
+                            (segment, step),
+                            (
+                                DescriptorPathSegment::FixedIndex(_),
+                                DescriptorContentsStep::Element { .. }
+                            )
+                        )
+                }))
+            .then_some(prefix)
+        })
+    }
+
+    pub(crate) fn slots_mut(&mut self) -> &mut Slots {
+        Arc::make_mut(&mut self.slots)
+    }
+
+    pub(crate) fn contents_mut(&mut self) -> &mut BTreeMap<DescriptorContentsQuery, Value> {
+        Arc::make_mut(&mut self.contents)
+    }
+
+    pub(super) fn selected_inline_updates<'a>(
+        &'a self,
+        location: &'a DescriptorLocation,
+    ) -> impl Iterator<Item = &'a Value> {
+        self.contents_for(location.root)
+            .filter_map(|(written, value)| written.selects_inline_slot(location).then_some(value))
+    }
+
+    pub(crate) fn has_selected_inline_contents(&self, location: &DescriptorLocation) -> bool {
+        self.selected_inline_updates(location).next().is_some()
+    }
+
+    pub(super) fn selected_inline_contents(
+        &self,
+        location: &DescriptorLocation,
+        value: Value,
+    ) -> Value {
+        let mut origins = value?;
+        for selected in self.selected_inline_updates(location) {
+            origins.extend(selected.as_ref()?.iter().cloned());
+        }
+        Some(origins)
+    }
+
+    pub(super) fn contents_for(
+        &self,
+        root: PlaceId,
+    ) -> impl Iterator<Item = (&DescriptorContentsQuery, &Value)> {
+        let start = DescriptorContentsQuery {
+            root,
+            steps: Vec::new(),
+        };
+        self.contents
+            .range(start..)
+            .take_while(move |(query, _)| query.root == root)
+    }
+
+    pub(super) fn incoming_effect(query: &DescriptorContentsQuery) -> BTreeSet<Origin> {
+        BTreeSet::from([Origin::IncomingContents(
+            query.clone(),
+            Projection::new(&[]),
+        )])
+    }
+
+    pub(super) fn effect_contents(&self, query: &DescriptorContentsQuery) -> Value {
+        // Publish each logical selected write once. Possible overlap is
+        // accounted for at a local read or after actual arguments are
+        // substituted, so it does not become a second fixed-slot write.
+        if query.is_symbolic_location() {
+            return self
+                .contents
+                .get(query)
+                .cloned()
+                .unwrap_or_else(|| Some(Self::incoming_effect(query)));
+        }
+        self.incoming_contents(query)
+    }
+
+    pub(crate) fn incoming_contents(&self, query: &DescriptorContentsQuery) -> Value {
+        let selected = query.is_symbolic_location();
+        let mut origins = if selected {
+            self.effect_contents(query)?
+        } else {
+            Self::incoming_effect(query)
+        };
+        for (written, value) in self.contents_for(query.root) {
+            if selected && written == query {
+                continue;
+            }
+            if !written
+                .steps
+                .iter()
+                .zip(&query.steps)
+                .all(|(left, right)| left.may_match(right))
+            {
+                continue;
+            }
+            if written.steps.len() != query.steps.len() {
+                return None;
+            }
+            origins.extend(value.as_ref()?.iter().cloned());
+        }
+        Some(origins)
+    }
+}
