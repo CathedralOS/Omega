@@ -336,6 +336,7 @@ enum Changed<'path> {
         displayed_path: &'path [StructuralPathSegment],
         root: PlaceId,
         path: Vec<StructuralPathSegment>,
+        call_argument: Option<usize>,
     },
 }
 
@@ -405,6 +406,71 @@ fn push_routed(
     if !result.contains(&owner) {
         result.push(owner);
     }
+}
+
+/// Routed domains that `operation`'s callee contract proves restored on its
+/// `argument_index`-th structural parameter at normal handback.
+fn call_restored_domains(
+    module: &TerminalModule,
+    operation: &Operation,
+    argument_index: usize,
+) -> Vec<StructuralDomainId> {
+    let (parameters, ensures) = if let Some(call) = operation.declared_invocation() {
+        match call.callee {
+            terminal_psi::TargetMachineCallable::Machine(callee) => {
+                let Some(header) =
+                    module.invocation_machine_contract(callee, call.required_contract)
+                else {
+                    return Vec::new();
+                };
+                (
+                    header.structural_parameters.as_slice(),
+                    header.membership_ensures.as_slice(),
+                )
+            }
+            terminal_psi::TargetMachineCallable::Boundary(callee) => {
+                let Some(boundary) = module.boundary_machine(callee) else {
+                    return Vec::new();
+                };
+                (
+                    boundary.structural_parameters.as_slice(),
+                    boundary.membership_ensures.as_slice(),
+                )
+            }
+        }
+    } else if let Some(call) = operation.kind.callable_invocation() {
+        let Some(contract) = module.execution.callables.contract(call.contract) else {
+            return Vec::new();
+        };
+        (
+            contract.proof.structural_parameters.as_slice(),
+            contract.proof.membership_ensures.as_slice(),
+        )
+    } else {
+        return Vec::new();
+    };
+    let Some(formal) = parameters.get(argument_index) else {
+        return Vec::new();
+    };
+    if !matches!(
+        formal.access,
+        terminal_psi::StructuralAccess::MutableBorrow
+            | terminal_psi::StructuralAccess::WriteOnlyBorrow
+    ) {
+        return Vec::new();
+    }
+    ensures
+        .iter()
+        .filter_map(|row| match row {
+            terminal_psi::RuntimeDomainMembership::Structural {
+                root,
+                path,
+                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                domain,
+            } if *root == formal.place && path.is_empty() => Some(*domain),
+            _ => None,
+        })
+        .collect()
 }
 
 impl<'a> DefaultRequirements<'a> {
@@ -851,6 +917,7 @@ impl<'a> DefaultRequirements<'a> {
                     displayed_path,
                     root,
                     path,
+                    ..
                 } => {
                     // Moving a whole value into vacant storage brings its checked
                     // qualifications with it. A distinct lender or enclosing value
@@ -902,13 +969,20 @@ impl<'a> DefaultRequirements<'a> {
                     displayed_path,
                     root,
                     path,
+                    call_argument,
                 } => {
                     // A reference shows its referent's domains one step
-                    // beneath itself, so both count as displayed.
+                    // beneath itself, so both count as displayed. When an
+                    // exclusive call argument passes a weaker view, a routed
+                    // domain proved restored by the callee's checked `ensures`
+                    // contract (`membership_ensures`) is discharged at handback.
                     let mut shown = self.declared.at(displayed_root, displayed_path).whole;
                     let mut referent = displayed_path.to_vec();
                     referent.push(StructuralPathSegment::Referent);
                     shown.extend(self.declared.at(displayed_root, &referent).whole);
+                    if let Some(argument_index) = call_argument {
+                        shown.extend(call_restored_domains(module, operation, argument_index));
+                    }
                     for domain in self.declared.at(root, &path).whole {
                         if self.is_routed(domain) && !shown.contains(&domain) {
                             push_routed(&mut result, root, &path, domain);
@@ -1067,6 +1141,7 @@ impl<'a> DefaultRequirements<'a> {
                         displayed_path: &path,
                         root: owner,
                         path: selected.clone(),
+                        call_argument: None,
                     })?;
                     if selected.pop().is_none() {
                         continue;
@@ -1078,7 +1153,7 @@ impl<'a> DefaultRequirements<'a> {
                 })?;
             }
         }
-        for argument in operation.kind.structural_arguments() {
+        for (argument_index, argument) in operation.kind.structural_arguments().iter().enumerate() {
             if !matches!(
                 argument.access,
                 terminal_psi::StructuralAccess::MutableBorrow
@@ -1102,6 +1177,7 @@ impl<'a> DefaultRequirements<'a> {
                     displayed_path: &argument.path,
                     root,
                     path: path.clone(),
+                    call_argument: Some(argument_index),
                 })?;
                 if path.pop().is_some() {
                     visit(Changed::Containing { root, path })?;

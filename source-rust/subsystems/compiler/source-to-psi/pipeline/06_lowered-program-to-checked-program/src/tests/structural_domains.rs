@@ -1477,3 +1477,79 @@ machine entry() -> u32 {
         );
     }
 }
+
+#[test]
+fn exclusive_domain_weakening_recast_requires_checked_handback() {
+    let routed = r#"
+data Region { value: u32; }
+domain Region::Granted established by grant;
+domain Region::Reserved established by reserve;
+data Holder { region: Region in Granted & Reserved; }
+
+machine grant(value: u32) -> Region in Granted {
+    Region { value: value } as +Granted
+}
+
+machine reserve(region: Region in Granted) -> Region in Granted & Reserved {
+    region as =Granted +Reserved
+}
+
+machine probe(region: @mutable Region in Granted) -> u32
+requires region in Reserved
+ensures region in Reserved
+{
+    region.value
+}
+
+machine entry() -> u32 {
+    let mutable holder: Holder = Holder { region: reserve(grant(42u32)) };
+    probe((@mutable holder.region) as @mutable Region in Granted)
+}
+"#;
+    assert_unsigned_invocation(routed, 42);
+
+    // Negative twin 1: omitting `ensures region in Reserved` fails routed handback.
+    let missing_ensures = routed.replace("ensures region in Reserved\n", "");
+    assert!(
+        matches!(
+            checked_invocation(&missing_ensures).unwrap(),
+            RouteVerdict::Rejected { .. }
+        ),
+        "weakening a routed domain without checked ensures must reject: {:?}",
+        checked_invocation(&missing_ensures)
+    );
+
+    // Predicated domain: weakening `@mutable Region in NonZero` to `@mutable Region`
+    // is accepted when the callee's `ensures` proves `NonZero` back at handback,
+    // and rejected when `ensures` is omitted.
+    let predicated = r#"
+data Region { value: u32; }
+domain Region::NonZero requires self.value > 0u32;
+data Holder { region: Region in NonZero; }
+
+machine bump(region: @mutable Region) -> u32
+requires region.value > 0u32 && region.value < 100u32
+ensures region.value > 0u32
+{
+    region.value = region.value + 1u32;
+    region.value
+}
+
+machine entry() -> u32 {
+    let mutable holder: Holder = Holder { region: Region { value: 41u32 } as +NonZero };
+    let next: u32 = bump((@mutable holder.region) as @mutable Region);
+    next
+}
+"#;
+    assert_unsigned_invocation(predicated, 42);
+
+    let missing_pred_ensures = predicated.replace("ensures region.value > 0u32\n", "");
+    assert!(
+        matches!(
+            checked_invocation(&missing_pred_ensures).unwrap(),
+            RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "weakening a predicated domain without checked ensures must reject: {:?}",
+        checked_invocation(&missing_pred_ensures)
+    );
+}

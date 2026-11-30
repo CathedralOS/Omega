@@ -3814,21 +3814,39 @@ impl<'a> Storage<'a> {
                     Reached::Input(row.destination.root)
                 }
                 (Stored::Established, Asked::Contents(leaf)) => {
-                    let named = (budget.observations != Observations::None)
-                        .then(|| self.interned(tables, leaf, concerns))
-                        .transpose()?
-                        .flatten()
-                        .and_then(|place| {
-                            self.boundaries
-                                .calls
-                                .get(index(row.operation.get()))
-                                .and_then(|values| {
-                                    values
-                                        .binary_search_by_key(&place, |(place, _)| *place)
-                                        .ok()
-                                        .map(|found| values[found].1)
-                                })
-                        });
+                    let lookup = |candidate: &Lineage| -> Checked<Option<ValueId>> {
+                        Ok(self
+                            .interned(tables, candidate, concerns)?
+                            .and_then(|place| {
+                                self.boundaries
+                                    .calls
+                                    .get(index(row.operation.get()))
+                                    .and_then(|values| {
+                                        values
+                                            .binary_search_by_key(&place, |(place, _)| *place)
+                                            .ok()
+                                            .map(|found| values[found].1)
+                                    })
+                            }))
+                    };
+                    let mut named = if budget.observations != Observations::None {
+                        lookup(leaf)?
+                    } else {
+                        None
+                    };
+                    // A callee's `ensures` names the storage through the call's
+                    // displayed argument place (such as a domain-weakened view).
+                    // When that argument uniquely resolves to this exact backing,
+                    // the postcondition value supplies the backing's leaf too.
+                    if named.is_none()
+                        && budget.observations != Observations::None
+                        && row.backing.single_place().is_some()
+                        && row.destination != row.backing.place
+                    {
+                        let mut displayed = row.destination.clone();
+                        displayed.segments.extend_from_slice(beneath);
+                        named = lookup(&displayed)?;
+                    }
                     if let Some(named) = named {
                         let supply = Supply::Boundary {
                             value: named,

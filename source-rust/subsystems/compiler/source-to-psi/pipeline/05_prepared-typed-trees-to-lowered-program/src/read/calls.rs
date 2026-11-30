@@ -4495,7 +4495,9 @@ impl<'t> Program<'t> {
                 (self.expression(id, slots, operand, Some(expected))?, None)
             }
             ExpressionNode::Cast(cast) if cast.form.is_recast() => {
-                if access != ReferenceAccess::Shared || cast.form.recast_access() != Some(access) {
+                if !matches!(access, ReferenceAccess::Shared | ReferenceAccess::Mutable)
+                    || cast.form.recast_access() != Some(access)
+                {
                     return unserved(
                         "exclusive storage view without establishment and handback evidence",
                     );
@@ -4650,12 +4652,16 @@ impl<'t> Program<'t> {
                     || actual.policy != shown.policy
                     || !shown.domains.is_subset_of(&actual.domains)
                 {
-                    return unserved(
-                        "shared storage view requires an established domain on the same carrier",
-                    );
+                    return unserved(if access == ReferenceAccess::Shared {
+                        "shared storage view requires an established domain on the same carrier"
+                    } else {
+                        "exclusive storage view without establishment and handback evidence"
+                    });
                 }
-                // A shared loan can forget displayed facts. Retain every access
-                // or custody obligation of the original place across the call.
+                // A weaker loan can forget displayed domains on the same
+                // carrier. Retain every access or custody obligation of the
+                // original place across the call; exclusive handback of the
+                // dropped domains is checked against the callee's contract.
                 for domain in actual
                     .domains
                     .members()
@@ -4663,6 +4669,10 @@ impl<'t> Program<'t> {
                 {
                     self.domain_removal(id, domain, backing, source)?;
                 }
+            } else if access != ReferenceAccess::Shared {
+                return unserved(
+                    "exclusive storage view without establishment and handback evidence",
+                );
             } else {
                 self.representation_read_authorized(id, &place)?;
             }
@@ -4775,13 +4785,14 @@ impl<'t> Program<'t> {
             };
             let backing_qualification = backing.qualification();
             let formed = if weaker_view.is_some() {
-                if reference_access != StructuralAccess::SharedBorrow
+                let expected_access = crate::lower::places::borrowed_access(access);
+                if reference_access != expected_access
                     || !self.same_type(referent.qualified(backing_qualification), backing)
                 {
-                    return unserved("shared view changes its captured referent type or access");
+                    return unserved("storage view changes its captured referent type or access");
                 }
                 formed.qualified(backing_qualification).ok_or_else(|| {
-                    refuse_at(id, Unserved::Call("shared view without its backing type"))
+                    refuse_at(id, Unserved::Call("storage view without its backing type"))
                 })?
             } else {
                 if reference_access != StructuralAccess::MutableBorrow
