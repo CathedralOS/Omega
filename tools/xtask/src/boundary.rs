@@ -357,7 +357,7 @@ const AFTER_PREPARATION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary",
     "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations",
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
@@ -378,7 +378,7 @@ const SEALED_TERMINAL_MODULE: &str =
 /// instruction graph. Follow indirect production edges as well as direct ones.
 const AFTER_SELECTION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
@@ -405,7 +405,7 @@ const SELECTION_REPRESENTATIONS: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/target-operations",
     "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations",
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",

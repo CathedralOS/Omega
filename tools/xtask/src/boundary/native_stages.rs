@@ -10,8 +10,7 @@ macro_rules! native {
 }
 
 pub(super) const DRIVER: &str = native!("");
-const ANALYSES: &str =
-    native!("/pipeline/06_selected-instructions-to-selected-instructions/analyses");
+const ANALYSES: &str = native!("/representations/selected-instructions/analyses");
 #[cfg(test)]
 const IMAGE: &str = native!("/pipeline/15_objects-to-image/image");
 #[cfg(test)]
@@ -75,7 +74,6 @@ pub(super) fn scoped_readers() -> Vec<Allowance> {
     for dependency in [
         stages[3],
         stages[5],
-        ANALYSES,
         stages[6],
         stages[7],
         stages[8],
@@ -95,7 +93,7 @@ pub(super) fn rules() -> Vec<Rule> {
     let stages = &NATIVE_STAGES;
     let readers = scoped_readers();
     let mut rules = Vec::new();
-    for (index, &stage) in stages.iter().enumerate() {
+    for &stage in stages {
         let allowed = readers
             .iter()
             .copied()
@@ -105,21 +103,12 @@ pub(super) fn rules() -> Vec<Rule> {
             owners: vec![""],
             forbidden: vec![stage],
             forbidden_packages: vec![],
-            reason: "native stages are consumed by the native driver, their successor, or an explicitly scoped reader",
+            reason: "native stages are consumed by the native driver or an explicitly scoped reader, never by another stage",
             except_package: Some(DRIVER),
-            except_owners: stages[index..(index + 2).min(stages.len())].to_vec(),
+            except_owners: vec![stage],
             allowed,
         });
     }
-    rules.push(Rule {
-        owners: vec![stages[1]],
-        forbidden: vec![stages[0]],
-        forbidden_packages: vec![],
-        reason: "target binding consumes the issued admitted-native-inputs representation, not stage 00 input admission",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
-    });
     rules.push(Rule {
         owners: vec![""],
         forbidden: vec![],
@@ -131,15 +120,6 @@ pub(super) fn rules() -> Vec<Rule> {
             owner: stages[0],
             dependency: ADMITTED_NATIVE_INPUTS_ISSUER,
         }],
-    });
-    rules.push(Rule {
-        owners: vec![stages[2]],
-        forbidden: vec![stages[1]],
-        forbidden_packages: vec![],
-        reason: "abstract lowering consumes the issued target-bound-program representation, not target binding",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
     });
     rules.push(Rule {
         owners: vec![""],
@@ -154,24 +134,6 @@ pub(super) fn rules() -> Vec<Rule> {
         }],
     });
     rules.push(Rule {
-        owners: vec![stages[3]],
-        forbidden: vec![stages[2]],
-        forbidden_packages: vec![],
-        reason: "target lowering consumes the verified-optimization-input representation, not abstract lowering",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
-    });
-    rules.push(Rule {
-        owners: vec![stages[4]],
-        forbidden: vec![stages[3]],
-        forbidden_packages: vec![],
-        reason: "instruction selection consumes the issued body plan directly",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
-    });
-    rules.push(Rule {
         owners: vec![""],
         forbidden: vec![],
         forbidden_packages: vec![PLAN_ISSUER],
@@ -184,15 +146,6 @@ pub(super) fn rules() -> Vec<Rule> {
         }],
     });
     rules.push(Rule {
-        owners: vec![stages[5]],
-        forbidden: vec![stages[4]],
-        forbidden_packages: vec![],
-        reason: "selected optimization consumes the issued selected-instruction representation, not instruction selection",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
-    });
-    rules.push(Rule {
         owners: vec![""],
         forbidden: vec![],
         forbidden_packages: vec![SELECTION_BODY_ISSUER],
@@ -203,150 +156,6 @@ pub(super) fn rules() -> Vec<Rule> {
             owner: stages[4],
             dependency: SELECTION_BODY_ISSUER,
         }],
-    });
-    rules.push(Rule {
-        owners: vec![stages[7]],
-        forbidden: vec![stages[6]],
-        forbidden_packages: vec![],
-        reason: "machine lowering consumes the issued allocation representation",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![ALLOCATION_ISSUER],
-        reason: "only register allocation may issue an allocated body",
-        except_package: Some(ALLOCATED_BODY),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: stages[6],
-            dependency: ALLOCATION_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![stages[8]],
-        forbidden: vec![stages[7]],
-        forbidden_packages: vec![],
-        reason: "frame planning consumes the issued machine representation, not machine lowering",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![MACHINE_BODY_ISSUER],
-        reason: "only post-allocation machine lowering may issue a machine body",
-        except_package: Some(MACHINE_BODY),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: stages[7],
-            dependency: MACHINE_BODY_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![stages[9]],
-        forbidden: vec![stages[8]],
-        forbidden_packages: vec![],
-        reason: "selected-form encoding consumes the issued bound-framed-machine representation, not frame or entry planning",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
-    });
-    rules.push(Rule {
-        owners: vec![stages[10]],
-        forbidden: vec![stages[9]],
-        forbidden_packages: vec![],
-        reason: "layout resolution consumes the issued encoded representation, not selected-form encoding",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![ENCODED_BODY_ISSUER],
-        reason: "only selected-form encoding may issue encoded bodies and entries",
-        except_package: Some(ENCODED_BODY),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: stages[9],
-            dependency: ENCODED_BODY_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![stages[11]],
-        forbidden: vec![stages[10]],
-        forbidden_packages: vec![],
-        reason: "function placement consumes the issued resolved-layout representation, not layout resolution",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![RESOLVED_LAYOUT_ISSUER],
-        reason: "only layout resolution may issue resolved layouts and entries",
-        except_package: Some(RESOLVED_LAYOUT),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: stages[10],
-            dependency: RESOLVED_LAYOUT_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![stages[12]],
-        forbidden: vec![stages[11]],
-        forbidden_packages: vec![],
-        reason: "object construction consumes the issued placed-body representation, not function placement",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![PLACED_BODY_ISSUER],
-        reason: "only function placement may issue placed bodies and frame applications",
-        except_package: Some(PLACED_BODY),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: stages[11],
-            dependency: PLACED_BODY_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![stages[13]],
-        forbidden: vec![stages[12]],
-        forbidden_packages: vec![],
-        reason: "image emission consumes the native-object and published-object representations, not stage 14 object construction",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![PUBLISHED_OBJECT_ISSUER],
-        reason: "only object construction may issue published body and entry objects",
-        except_package: Some(PUBLISHED_OBJECT),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: stages[12],
-            dependency: PUBLISHED_OBJECT_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![stages[6]],
-        forbidden: vec![],
-        forbidden_packages: vec![stages[5]],
-        reason: "allocation consumes the issued selected representation, not the rewrite driver",
-        except_package: None,
-        except_owners: vec![],
-        allowed: vec![],
     });
     rules.push(Rule {
         owners: vec![""],
@@ -367,10 +176,91 @@ pub(super) fn rules() -> Vec<Rule> {
         ],
     });
     rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![ALLOCATION_ISSUER],
+        reason: "only register allocation may issue an allocated body",
+        except_package: Some(ALLOCATED_BODY),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[6],
+            dependency: ALLOCATION_ISSUER,
+        }],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![MACHINE_BODY_ISSUER],
+        reason: "only post-allocation machine lowering may issue a machine body",
+        except_package: Some(MACHINE_BODY),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[7],
+            dependency: MACHINE_BODY_ISSUER,
+        }],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![ENCODED_BODY_ISSUER],
+        reason: "only selected-form encoding may issue encoded bodies and entries",
+        except_package: Some(ENCODED_BODY),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[9],
+            dependency: ENCODED_BODY_ISSUER,
+        }],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![RESOLVED_LAYOUT_ISSUER],
+        reason: "only layout resolution may issue resolved layouts and entries",
+        except_package: Some(RESOLVED_LAYOUT),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[10],
+            dependency: RESOLVED_LAYOUT_ISSUER,
+        }],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![PLACED_BODY_ISSUER],
+        reason: "only function placement may issue placed bodies and frame applications",
+        except_package: Some(PLACED_BODY),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[11],
+            dependency: PLACED_BODY_ISSUER,
+        }],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![PUBLISHED_OBJECT_ISSUER],
+        reason: "only object construction may issue published body and entry objects",
+        except_package: Some(PUBLISHED_OBJECT),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[12],
+            dependency: PUBLISHED_OBJECT_ISSUER,
+        }],
+    });
+    rules.push(Rule {
         owners: vec![ANALYSES],
         forbidden: vec![],
         forbidden_packages: vec![SELECTED_BODY, SELECTION_BODY],
         reason: "shared selected analyses consume facts without body publication metadata",
+        except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
+    });
+    rules.push(Rule {
+        owners: vec![SELECTED_BODY, SELECTED_FACTS],
+        forbidden: vec![],
+        forbidden_packages: vec![ANALYSES],
+        reason: "published selected-body records and facts must not depend on shared analysis procedures",
         except_package: None,
         except_owners: vec![],
         allowed: vec![],
@@ -497,10 +387,13 @@ mod tests {
 
     #[test]
     fn allocation_reads_the_selected_product_without_its_producer_or_issuer() {
+        let stage_06_nested =
+            native!("/pipeline/06_selected-instructions-to-selected-instructions/helper");
         for (owner, dependency, permitted) in [
             (NATIVE_STAGES[6], SELECTED_BODY, true),
             (NATIVE_STAGES[6], ANALYSES, true),
             (NATIVE_STAGES[6], NATIVE_STAGES[5], false),
+            (NATIVE_STAGES[6], stage_06_nested, false),
             (NATIVE_STAGES[6], SELECTED_BODY_ISSUER, false),
             (DRIVER, SELECTED_BODY_ISSUER, false),
             (ANALYSES, SELECTED_BODY_ISSUER, false),

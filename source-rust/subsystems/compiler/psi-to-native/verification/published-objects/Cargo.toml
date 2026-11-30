@@ -11,7 +11,7 @@ machine = { package = "register-homes-to-post-allocation-machine", path = "../..
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 register-model = { path = "../../targets/register-model" }
 register-environment = { path = "../../targets/register-environment" }
-selected-instruction-analyses = { path = "../../pipeline/06_selected-instructions-to-selected-instructions/analyses" }
+selected-instruction-analyses = { path = "../../representations/selected-instructions/analyses" }
 post-allocation-machine = { path = "../../representations/post-allocation-machine" }
 register-homes = { path = "../../representations/register-homes" }
 machine-code = { path = "../../representations/machine-code" }

@@ -18,4 +18,4 @@ selected-instructions = { path = "../../representations/selected-instructions" }
 target = { path = "../../targets/target" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 terminal-psi = { path = "../../../psi" }
-selected-instruction-analyses = { path = "../06_selected-instructions-to-selected-instructions/analyses" }
+selected-instruction-analyses = { path = "../../representations/selected-instructions/analyses" }
