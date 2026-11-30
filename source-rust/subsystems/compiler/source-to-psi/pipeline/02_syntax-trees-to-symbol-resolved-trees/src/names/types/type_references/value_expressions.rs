@@ -458,6 +458,18 @@ pub(in crate::resolution::names) fn bind_named_slot_arguments(
                     role,
                     name,
                 );
+                let selected = if role == BinderRole::Callable
+                    && !matches!(
+                        formal.kind,
+                        crate::source_resolved::data::TypeParameterKind::Machine {
+                            contract: crate::source_resolved::data::MachineParameterContract::RequirementIdentity,
+                        }
+                    )
+                {
+                    machine_declaration_for_type_slot(symbols, selected)
+                } else {
+                    selected
+                };
                 if selected.is_valid() {
                     *symbol = selected;
                 }
@@ -465,6 +477,24 @@ pub(in crate::resolution::names) fn bind_named_slot_arguments(
             BinderRole::Type | BinderRole::Declaration => {}
         }
     }
+}
+
+/// Calls and `RequirementIdentity` trait arguments select a machine's entry
+/// state, while a machine named inside a data or domain type application
+/// identifies the machine declaration itself (matching Stage 04 specialization
+/// in `copy.rs`). Trait requirement states keep their state symbol because
+/// their parent is `SymbolKind::Trait`.
+fn machine_declaration_for_type_slot(
+    symbols: &SymbolTable,
+    selected: SymbolHandle,
+) -> SymbolHandle {
+    if selected.is_valid() && symbols.get(selected).kind == SymbolKind::State {
+        let parent = symbols.get(selected).parent;
+        if parent.is_valid() && symbols.get(parent).kind == SymbolKind::Machine {
+            return parent;
+        }
+    }
+    selected
 }
 
 pub(in crate::resolution::names) fn resolve_non_value_slot_argument(
@@ -899,6 +929,11 @@ pub(in crate::resolution::names) fn assign_domain_index_values(
                         name,
                     )
                 };
+                let selected = if *role == crate::resolution::names::scopes::BinderRole::Callable {
+                    machine_declaration_for_type_slot(symbols, selected)
+                } else {
+                    selected
+                };
                 if selected.is_valid() {
                     *symbol = selected;
                 }
@@ -1006,3 +1041,129 @@ fn resolve_index_subject(
 
 #[cfg(test)]
 mod subject_binding_tests;
+
+#[cfg(test)]
+mod callable_slot_tests {
+    use super::*;
+    use crate::source_resolved::data::{
+        MachineParameterContract, TypeParameter, TypeParameterKind,
+    };
+    use crate::source_resolved::types::TypeReferenceArena;
+    use crate::source_symbols::SymbolTableBuilder;
+    use source_text::SourceSpan;
+    use symbols::SymbolNameRef;
+
+    fn name(value: &str) -> DiagnosticName {
+        DiagnosticName::from_str(value, SourceSpan::default())
+    }
+
+    #[test]
+    fn callable_type_slots_select_machine_declarations_except_requirement_identities() {
+        let mut builder = SymbolTableBuilder::default();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let roots = builder.insert_children(
+            root,
+            crate::source_symbols::builtin_type_symbols()
+                .into_iter()
+                .chain([
+                    (SymbolKind::Machine, SymbolNameRef::Static("worker")),
+                    (SymbolKind::Machine, SymbolNameRef::Static("u32")),
+                    (SymbolKind::Trait, SymbolNameRef::Static("Callback")),
+                ]),
+        );
+        let worker = roots.handle_at(symbols::BUILTIN_TYPE_COUNT as u32);
+        let builtin_named_machine = roots.handle_at(symbols::BUILTIN_TYPE_COUNT as u32 + 1);
+        let callback_trait = roots.handle_at(symbols::BUILTIN_TYPE_COUNT as u32 + 2);
+        let worker_entry = builder
+            .insert_children(
+                worker,
+                [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+            )
+            .start();
+        let _builtin_entry = builder
+            .insert_children(
+                builtin_named_machine,
+                [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+            )
+            .start();
+        let callback_read = builder
+            .insert_children(
+                callback_trait,
+                [(SymbolKind::State, SymbolNameRef::Static("read"))],
+            )
+            .start();
+        let symbols = builder.finish();
+
+        let formals = [
+            TypeParameter {
+                symbol: SymbolHandle::invalid(),
+                name: name("M"),
+                kind: TypeParameterKind::Machine {
+                    contract: MachineParameterContract::Inferred,
+                },
+                ..Default::default()
+            },
+            TypeParameter {
+                symbol: SymbolHandle::invalid(),
+                name: name("BuiltinNamed"),
+                kind: TypeParameterKind::Machine {
+                    contract: MachineParameterContract::Inferred,
+                },
+                ..Default::default()
+            },
+            TypeParameter {
+                symbol: SymbolHandle::invalid(),
+                name: name("Req"),
+                kind: TypeParameterKind::Machine {
+                    contract: MachineParameterContract::RequirementIdentity,
+                },
+                ..Default::default()
+            },
+        ];
+
+        let mut child_types = TypeReferenceArena::default();
+        let args = child_types.insert_many([
+            TypeReference::Named {
+                supplied_operand_owner: Default::default(),
+                symbol: SymbolHandle::invalid(),
+                name: name("worker"),
+            },
+            TypeReference::Named {
+                supplied_operand_owner: Default::default(),
+                symbol: SymbolHandle::invalid(),
+                name: name("u32"),
+            },
+            TypeReference::Named {
+                supplied_operand_owner: Default::default(),
+                symbol: SymbolHandle::invalid(),
+                name: name("worker"),
+            },
+        ]);
+
+        bind_named_slot_arguments(
+            &symbols,
+            SymbolHandle::invalid(),
+            &[],
+            &formals,
+            &mut child_types,
+            args,
+            |_| None,
+        );
+
+        let bound: Vec<SymbolHandle> = child_types
+            .span_or_empty(args)
+            .iter()
+            .map(|reference| match reference {
+                TypeReference::Named { symbol, .. } => *symbol,
+                other => panic!("expected named type reference, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(bound[0], worker);
+        assert_eq!(bound[1], builtin_named_machine);
+        assert_eq!(bound[2], worker_entry);
+        assert_eq!(
+            machine_declaration_for_type_slot(&symbols, callback_read),
+            callback_read
+        );
+    }
+}

@@ -868,19 +868,45 @@ fn same_substitutions(
                             let right = right.scope.index_identity(typed, *right_argument);
                             left.is_some() && left == right
                         }
-                        // A static machine argument is the machine it names.
+                        // A static machine argument is the machine it names,
+                        // resolved through its enclosing application scope.
                         TypeParameterKind::Machine { .. } => {
-                            let named = |argument: &TypeReferenceHandle| match typed
-                                .type_reference_table
-                                .type_reference(*argument)
-                            {
-                                TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
-                                    Some(*symbol)
-                                }
-                                _ => None,
-                            };
-                            let left = named(left_argument);
-                            left.is_some() && left == named(right_argument)
+                            let named =
+                                |scope: &std::sync::Arc<crate::source_state::SourceTypeScope>,
+                                 argument: &TypeReferenceHandle| {
+                                    let supplied =
+                                        scope.supplied_type_reference(typed, *argument).ok()?;
+                                    let selected = typed
+                                        .static_operand_from_type_reference(supplied.reference)
+                                        .ok()?;
+                                    let symbol = selected.symbol;
+                                    if !typed.symbols.symbols().nodes().is_valid(symbol)
+                                        || selected.application.is_some()
+                                        || selected.evidence_projection.is_some()
+                                        || selected.const_literal.is_some()
+                                    {
+                                        return None;
+                                    }
+                                    match typed.symbols.get(symbol).kind {
+                                        symbols::SymbolKind::Machine
+                                        | symbols::SymbolKind::MachineParameter
+                                        | symbols::SymbolKind::TypeParameter => Some(symbol),
+                                        symbols::SymbolKind::State => {
+                                            let parent = typed.symbols.get(symbol).parent;
+                                            if typed.symbols.symbols().nodes().is_valid(parent)
+                                                && typed.symbols.get(parent).kind
+                                                    == symbols::SymbolKind::Machine
+                                            {
+                                                Some(parent)
+                                            } else {
+                                                Some(symbol)
+                                            }
+                                        }
+                                        _ => None,
+                                    }
+                                };
+                            let left = named(&left.scope, left_argument);
+                            left.is_some() && left == named(&right.scope, right_argument)
                         }
                         _ => false,
                     }
