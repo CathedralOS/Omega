@@ -1,0 +1,274 @@
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::values::TerminalStructuralValue;
+use crate::engine::custody::{project_structural_value, resolve_structural_path_type};
+use crate::engine::execution::TerminalExecution;
+use crate::storage::element_views::{ElementView, ElementViewHome};
+use crate::storage::runtime_rows::RuntimeRows;
+use semantic_vocabulary::{PlaceId, StructuralTypeId};
+use terminal_psi::{
+    StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralParameterDeclaration,
+    StructuralTypeShape,
+};
+
+struct CapturedArrayLoan {
+    value: TerminalStructuralValue,
+    companion: ElementView,
+}
+
+impl CapturedArrayLoan {
+    fn into_companion(self) -> (TerminalStructuralValue, ElementView) {
+        (self.value, self.companion)
+    }
+}
+
+impl TerminalExecution<'_> {
+    pub(crate) fn prepare_scalar_array_reference(
+        &self,
+        referent_type: StructuralTypeId,
+        argument: &StructuralArgument,
+        identity_cursor: &mut Option<u64>,
+        local_roots: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
+    ) -> Result<Option<(TerminalStructuralValue, ElementView)>, TerminalInterpretError> {
+        if self.lent_collection_type(referent_type, argument).is_none() {
+            return Ok(None);
+        }
+        Ok(self
+            .capture_scalar_array_loan(referent_type, argument, identity_cursor, local_roots)?
+            .map(CapturedArrayLoan::into_companion))
+    }
+
+    pub(crate) fn prepare_scalar_array_loan(
+        &self,
+        parameter: &StructuralParameterDeclaration,
+        argument: &StructuralArgument,
+        identity_cursor: &mut Option<u64>,
+        local_roots: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
+    ) -> Result<Option<(TerminalStructuralValue, ElementView)>, TerminalInterpretError> {
+        if parameter.access == StructuralAccess::Owned {
+            return Ok(None);
+        }
+        if self
+            .lent_collection_type(parameter.structural_type, argument)
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let types = self.structural_types();
+        let fixed_array_formal = matches!(
+            types.get(&parameter.structural_type).map(|row| &row.shape),
+            Some(StructuralTypeShape::FixedArray { .. })
+        );
+        let supported_memberships = fixed_array_formal
+            || parameter.qualifications.is_empty() && parameter.projected_qualifications.is_empty();
+        if argument.access != parameter.access
+            || parameter.multiplicity != StructuralMultiplicity::Unrestricted
+            || !supported_memberships
+        {
+            return Err(malformed());
+        }
+        let Some(captured) = self.capture_scalar_array_loan(
+            parameter.structural_type,
+            argument,
+            identity_cursor,
+            local_roots,
+        )?
+        else {
+            return Ok(None);
+        };
+        if fixed_array_formal && !borrowed_array_memberships_match(&captured.value, parameter) {
+            return Err(malformed());
+        }
+        Ok(Some(captured.into_companion()))
+    }
+
+    fn capture_scalar_array_loan(
+        &self,
+        structural_type: StructuralTypeId,
+        argument: &StructuralArgument,
+        identity_cursor: &mut Option<u64>,
+        local_roots: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
+    ) -> Result<Option<CapturedArrayLoan>, TerminalInterpretError> {
+        if argument.access == StructuralAccess::Owned {
+            return Ok(None);
+        }
+        let Some(collection_type) = self.lent_collection_type(structural_type, argument) else {
+            return Ok(None);
+        };
+        let types = self.structural_types();
+        let fixed_array_formal = matches!(
+            types.get(&structural_type).map(|row| &row.shape),
+            Some(StructuralTypeShape::FixedArray { .. })
+        );
+        let preserves_membership_carrier = |whole: &[_], projected: &[_]| {
+            fixed_array_formal || whole.is_empty() && projected.is_empty()
+        };
+        let StructuralTypeShape::FixedArray {
+            length: terminal_psi::ArrayExtent::Literal(length),
+            ..
+        } = self.structural_declaration(collection_type)?.shape
+        else {
+            return Err(malformed());
+        };
+        let length = usize::try_from(length).map_err(|_| malformed())?;
+        let root_type = self.live_structural_type(argument.place)?;
+        let source_access =
+            self.storage_carrier_access(argument.place, root_type, &argument.path)?;
+        if !argument.access.admits(source_access) {
+            return Err(malformed());
+        }
+        if argument.path.is_empty()
+            && let Some(loan) = self.element_view_values.get(&argument.place)
+        {
+            let referent = self.structural_value(argument.place)?;
+            if referent.structural_type != collection_type
+                || !preserves_membership_carrier(
+                    &referent.qualifications,
+                    &referent.projected_qualifications,
+                )
+                || !loan.matches_descriptor_home(referent)
+                || loan.len() != length
+            {
+                return Err(malformed());
+            }
+            let mut presented = referent.clone();
+            presented.structural_type = structural_type;
+            let loan = loan
+                .subslice(0, length, argument.access)
+                .ok_or(malformed())?
+                .with_descriptor_home(presented.clone());
+            return Ok(Some(CapturedArrayLoan {
+                value: presented,
+                companion: loan,
+            }));
+        }
+        let (root, _) =
+            self.array_storage_root_staged(argument.place, identity_cursor, local_roots)?;
+        let (referent, captured_home) = if self.scalar_array_values.contains_key(&argument.place) {
+            (
+                project_structural_value(&self.structural_types(), &root, &argument.path)?,
+                None,
+            )
+        } else {
+            let projected = self.resolve_live_storage_projection(
+                argument.place,
+                &argument.path,
+                argument.access,
+            )?;
+            if projected.view_tip.is_some() {
+                return Ok(None);
+            }
+            // A fixed-array window of a byte view is backed by the
+            // view's bytes, which no structural home can name, so the
+            // callee borrows that window itself.
+            if let Some(window) = projected
+                .array_loan
+                .as_ref()
+                .filter(|loan| loan.is_representation())
+            {
+                let referent = &projected.value;
+                if referent.structural_type != collection_type
+                    || !preserves_membership_carrier(
+                        &referent.qualifications,
+                        &referent.projected_qualifications,
+                    )
+                    || window.len() != length
+                {
+                    return Err(malformed());
+                }
+                let mut presented = referent.clone();
+                presented.structural_type = structural_type;
+                let companion = window
+                    .subslice(0, length, argument.access)
+                    .ok_or(malformed())?
+                    .with_descriptor_home(presented.clone());
+                return Ok(Some(CapturedArrayLoan {
+                    value: presented,
+                    companion,
+                }));
+            }
+            (projected.value, projected.collection_home)
+        };
+        if referent.structural_type != collection_type
+            || !preserves_membership_carrier(
+                &referent.qualifications,
+                &referent.projected_qualifications,
+            )
+        {
+            return Err(malformed());
+        }
+        let mut presented = referent.clone();
+        presented.structural_type = structural_type;
+        let home = match captured_home {
+            Some(home) => Some(home),
+            None if let Some(loan) = self.element_view_values.get(&argument.place) => {
+                if !loan.matches_descriptor_home(&root)
+                    || !argument.access.admits_referent(loan.access())
+                {
+                    return Err(malformed());
+                }
+                loan.captured_storage_home(&self.structural_types(), &argument.path)?
+            }
+            None if self.scalar_array_values.contains_key(&argument.place) => {
+                Some(ElementViewHome {
+                    storage: self.capture_primitive_home(argument.place)?,
+                    path: argument.path.clone(),
+                })
+            }
+            None => None,
+        };
+        let loan = ElementView::structural(referent, length, argument.access, home, argument.place)
+            .with_descriptor_home(presented.clone());
+        Ok(Some(CapturedArrayLoan {
+            value: presented,
+            companion: loan,
+        }))
+    }
+
+    fn lent_collection_type(
+        &self,
+        structural_type: StructuralTypeId,
+        argument: &StructuralArgument,
+    ) -> Option<StructuralTypeId> {
+        let types = self.structural_types();
+        match types.get(&structural_type)?.shape {
+            StructuralTypeShape::FixedArray { .. } => {
+                terminal_semantics::scalar_array_leaf_shape(types.values(), structural_type)?;
+                Some(structural_type)
+            }
+            StructuralTypeShape::ElementView { element, .. } => {
+                let root_type = self.live_structural_type(argument.place).ok()?;
+                let collection_type =
+                    resolve_structural_path_type(&types, root_type, &argument.path).ok()?;
+                matches!(
+                    types.get(&collection_type)?.shape,
+                    StructuralTypeShape::FixedArray { element: source, .. } if source == element
+                )
+                .then_some(collection_type)
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn borrowed_array_memberships_match(
+    value: &TerminalStructuralValue,
+    parameter: &StructuralParameterDeclaration,
+) -> bool {
+    parameter
+        .qualifications
+        .iter()
+        .all(|domain| value.qualifications.contains(domain))
+        && parameter
+            .projected_qualifications
+            .iter()
+            .all(|row| value.projected_qualifications.contains(row))
+        && (parameter.access == StructuralAccess::SharedBorrow
+            || value
+                .qualifications
+                .iter()
+                .all(|domain| parameter.qualifications.contains(domain))
+                && value
+                    .projected_qualifications
+                    .iter()
+                    .all(|row| parameter.projected_qualifications.contains(row)))
+}

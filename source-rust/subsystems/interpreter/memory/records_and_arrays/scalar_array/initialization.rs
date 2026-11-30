@@ -1,0 +1,462 @@
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::structural_inputs::byte_arrays::byte_array_length;
+use crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage;
+use crate::boundary::values::StructuralRuntimePlace;
+use crate::embedding::program::ProgramDeclarations;
+use crate::engine::custody::fixed_index_step;
+use crate::storage::runtime_rows::RuntimeRows;
+use build_model::accounting::EvaluationInvocationAccount;
+use semantic_vocabulary::StructuralTypeId;
+use terminal_psi::{StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InitialValue {
+    EmptyArray,
+    ZeroedElements,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ArrayInitializationState {
+    pub(crate) structural_type: StructuralTypeId,
+    initialized: bool,
+    value: InitialValue,
+}
+
+impl ArrayInitializationState {
+    fn project(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        path: &[StructuralPathSegment],
+    ) -> Result<Option<StructuralTypeId>, TerminalInterpretError> {
+        match self.value {
+            InitialValue::EmptyArray => select(types, self.structural_type, path).map(Some),
+            InitialValue::ZeroedElements => {
+                for (index, step) in path.iter().enumerate() {
+                    match step {
+                        StructuralPathSegment::Field(_) | StructuralPathSegment::FixedIndex(_) => {}
+                        StructuralPathSegment::Case(case) => {
+                            let owner = crate::engine::custody::resolve_structural_path_type(
+                                types,
+                                self.structural_type,
+                                &path[..index],
+                            )?;
+                            let declaration = types.get(&owner).ok_or_else(malformed)?;
+                            if declaration.shape.cases().first().map(|first| first.id)
+                                != Some(*case)
+                            {
+                                return Ok(None);
+                            }
+                        }
+                        _ => return Ok(None),
+                    }
+                }
+                crate::engine::custody::resolve_structural_path_type(
+                    types,
+                    self.structural_type,
+                    path,
+                )
+                .map(Some)
+            }
+        }
+    }
+}
+
+use crate::boundary::structural_inputs::case_membership::{CaseSelections, StructuralCaseContents};
+
+pub(crate) struct ArrayCases<'a> {
+    written: &'a RuntimeRows<StructuralRuntimePlace, StructuralCaseContents>,
+    initialization: &'a ArrayInitialization,
+}
+
+impl CaseSelections for ArrayCases<'_> {
+    fn selected(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        home: &StructuralRuntimePlace,
+    ) -> Option<StructuralCaseContents> {
+        self.written
+            .get(home)
+            .copied()
+            .or_else(|| self.initialization.zero_case(types, home))
+    }
+}
+
+pub(crate) struct ArrayRetirement {
+    root: StructuralRuntimePlace,
+    vacancy: RuntimeRows<StructuralRuntimePlace, ArrayInitializationState>,
+}
+
+impl ArrayRetirement {
+    pub(crate) fn root(&self) -> &StructuralRuntimePlace {
+        &self.root
+    }
+}
+
+pub(crate) struct ArrayInitialization {
+    pub(crate) rows: RuntimeRows<StructuralRuntimePlace, ArrayInitializationState>,
+}
+
+impl ArrayInitialization {
+    pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
+        Self {
+            rows: RuntimeRows::new(account),
+        }
+    }
+
+    pub(crate) fn establish(
+        &mut self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        home: StructuralRuntimePlace,
+        structural_type: StructuralTypeId,
+    ) -> Result<(), TerminalInterpretError> {
+        if terminal_semantics::scalar_array_leaf_shape(types.values(), structural_type)
+            .is_none_or(|(_, count)| count != 0)
+        {
+            return Err(malformed());
+        }
+        crate::storage::structural_storage::prune_rows(&mut self.rows, &home);
+        self.rows.insert(
+            home,
+            ArrayInitializationState {
+                structural_type,
+                initialized: true,
+                value: InitialValue::EmptyArray,
+            },
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn establish_zeroed_elements(
+        &mut self,
+        home: StructuralRuntimePlace,
+        structural_type: StructuralTypeId,
+    ) -> Result<(), TerminalInterpretError> {
+        crate::storage::structural_storage::prune_rows(&mut self.rows, &home);
+        self.rows.insert(
+            home,
+            ArrayInitializationState {
+                structural_type,
+                initialized: true,
+                value: InitialValue::ZeroedElements,
+            },
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn zero_element_type(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        home: &StructuralRuntimePlace,
+    ) -> Result<Option<StructuralTypeId>, TerminalInterpretError> {
+        let Some((prefix, state)) = self.containing(home, false) else {
+            return Ok(None);
+        };
+        if !state.initialized || state.value != InitialValue::ZeroedElements {
+            return Ok(None);
+        }
+        state.project(types, &home.path[prefix..])
+    }
+
+    pub(crate) fn zero_primitive(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        home: &StructuralRuntimePlace,
+    ) -> Result<Option<crate::TerminalScalarValue>, TerminalInterpretError> {
+        let Some(owner) = self.zero_element_type(types, home)? else {
+            return Ok(None);
+        };
+        let declaration = types.get(&owner).ok_or_else(malformed)?;
+        let scalar = match declaration.shape {
+            StructuralTypeShape::PrimitiveScalar(scalar) => scalar,
+            StructuralTypeShape::AtomicCell(cell) => cell.scalar_type(),
+            _ => return Ok(None),
+        };
+        crate::TerminalScalarValue::zero(scalar)
+            .map(Some)
+            .ok_or_else(malformed)
+    }
+
+    pub(crate) fn cases<'a>(
+        &'a self,
+        written: &'a RuntimeRows<StructuralRuntimePlace, StructuralCaseContents>,
+    ) -> ArrayCases<'a> {
+        ArrayCases {
+            written,
+            initialization: self,
+        }
+    }
+
+    pub(crate) fn zero_case(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        home: &StructuralRuntimePlace,
+    ) -> Option<crate::boundary::structural_inputs::case_membership::StructuralCaseContents> {
+        let structural_type = self.zero_element_type(types, home).ok()??;
+        let first = types.get(&structural_type)?.shape.cases().first()?;
+        Some(
+            crate::boundary::structural_inputs::case_membership::StructuralCaseContents {
+                structural_type,
+                case: first.id,
+            },
+        )
+    }
+
+    pub(crate) fn zero_element_field(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        written: &RuntimeRows<StructuralRuntimePlace, StructuralCaseContents>,
+        key: &crate::boundary::values::StructuralScalarRuntimeField,
+    ) -> Result<Option<semantic_vocabulary::ScalarType>, TerminalInterpretError> {
+        use crate::boundary::values::StructuralFieldNamespace;
+        let Some(owner) = self.zero_element_type(types, &key.parent)? else {
+            return Ok(None);
+        };
+        match key.namespace {
+            StructuralFieldNamespace::Member => Ok(
+                crate::engine::custody::direct_scalar_field_type(types, owner, key.field),
+            ),
+            StructuralFieldNamespace::CasePayload => {
+                let declaration = types.get(&owner).ok_or_else(malformed)?;
+                let Some(first) = declaration.shape.cases().first() else {
+                    return Ok(None);
+                };
+                if written.get(&key.parent).is_some_and(|stored| {
+                    stored.structural_type != owner || stored.case != first.id
+                }) {
+                    return Ok(None);
+                }
+                Ok(first
+                    .fields
+                    .iter()
+                    .find(|field| field.id == key.field && !field.relevance.is_erased())
+                    .and_then(|field| field.field_type.scalar_type()))
+            }
+        }
+    }
+
+    pub(crate) fn reclaim_orphan_records(&mut self, roots: &mut std::collections::BTreeSet<u64>) {
+        // An empty array's marker owns its identity. The owner of a zeroed array
+        // determines when its element defaults can be reclaimed.
+        roots.extend(self.rows.iter().filter_map(|(home, state)| {
+            (state.value == InitialValue::EmptyArray).then_some(home.opaque_identity)
+        }));
+        self.rows
+            .retain(|home, _| roots.contains(&home.opaque_identity));
+    }
+
+    pub(crate) fn has_empty_array(&self, root: &StructuralRuntimePlace) -> bool {
+        crate::storage::structural_storage::cells(&self.rows, root)
+            .any(|(_, state)| state.value == InitialValue::EmptyArray)
+    }
+
+    pub(crate) fn has_zeroed_elements(&self, root: &StructuralRuntimePlace) -> bool {
+        self.containing(root, false).is_some_and(|(_, state)| {
+            state.initialized && state.value == InitialValue::ZeroedElements
+        }) || crate::storage::structural_storage::cells(&self.rows, root)
+            .any(|(_, state)| state.initialized && state.value == InitialValue::ZeroedElements)
+    }
+
+    fn containing(
+        &self,
+        home: &StructuralRuntimePlace,
+        strict: bool,
+    ) -> Option<(usize, &ArrayInitializationState)> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let mut prefix = home.clone();
+        if strict {
+            prefix.path.pop()?;
+        }
+        loop {
+            if let Some(state) = self.rows.get(&prefix) {
+                return Some((prefix.path.len(), state));
+            }
+            prefix.path.pop()?;
+        }
+    }
+
+    pub(crate) fn initialized(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        bytes: &RuntimeRows<StructuralRuntimePlace, StructuralByteArrayStorage>,
+        home: &StructuralRuntimePlace,
+        structural_type: StructuralTypeId,
+    ) -> Result<bool, TerminalInterpretError> {
+        if terminal_semantics::scalar_array_leaf_shape(types.values(), structural_type)
+            .is_none_or(|(_, count)| count != 0)
+        {
+            return Err(malformed());
+        }
+        let mut pending = vec![(home.clone(), structural_type)];
+        while let Some((home, structural_type)) = pending.pop() {
+            if let Some((prefix, state)) = self.containing(&home, false)
+                && state.value == InitialValue::EmptyArray
+            {
+                if select(types, state.structural_type, &home.path[prefix..])? != structural_type {
+                    return Err(malformed());
+                }
+                if state.initialized {
+                    let mut previous: Option<&StructuralRuntimePlace> = None;
+                    for (child, state) in
+                        crate::storage::structural_storage::cells(&self.rows, &home)
+                    {
+                        if state.initialized
+                            || previous.is_some_and(|parent| child.path.starts_with(&parent.path))
+                        {
+                            continue;
+                        }
+                        pending.push((child.clone(), state.structural_type));
+                        previous = Some(child);
+                    }
+                    continue;
+                }
+            }
+            if byte_array_length(types, structural_type) == Some(0)
+                && bytes.get(&home).is_some_and(|view| view.len() == 0)
+            {
+                continue;
+            }
+            let StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(length),
+            } = types.declaration(&structural_type)?.shape
+            else {
+                return Err(malformed());
+            };
+            if length == 0 {
+                return Ok(false);
+            }
+            let mut indices = Vec::new();
+            for child in crate::storage::structural_storage::cells(&self.rows, &home)
+                .map(|(key, _)| key)
+                .chain(crate::storage::structural_storage::cells(bytes, &home).map(|(key, _)| key))
+            {
+                if let Some(StructuralPathSegment::FixedIndex(index)) =
+                    child.path.get(home.path.len())
+                {
+                    if *index >= length {
+                        return Err(malformed());
+                    }
+                    indices.push(*index);
+                }
+            }
+            indices.sort_unstable();
+            indices.dedup();
+            if u64::try_from(indices.len()).ok() != Some(length) {
+                return Ok(false);
+            }
+            for index in indices {
+                let mut child = home.clone();
+                child.path.push(StructuralPathSegment::FixedIndex(index));
+                pending.push((child, element));
+            }
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn initialized_type(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        bytes: &RuntimeRows<StructuralRuntimePlace, StructuralByteArrayStorage>,
+        home: &StructuralRuntimePlace,
+    ) -> Result<Option<StructuralTypeId>, TerminalInterpretError> {
+        let Some((prefix, state)) = self.containing(home, false) else {
+            return Ok(None);
+        };
+        if state.value == InitialValue::ZeroedElements {
+            return Ok(None);
+        }
+        let selected = select(types, state.structural_type, &home.path[prefix..])?;
+        Ok(self
+            .initialized(types, bytes, home, selected)?
+            .then_some(selected))
+    }
+
+    pub(crate) fn initialized_byte_array(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        bytes: &RuntimeRows<StructuralRuntimePlace, StructuralByteArrayStorage>,
+        home: &StructuralRuntimePlace,
+    ) -> Result<bool, TerminalInterpretError> {
+        Ok(self
+            .initialized_type(types, bytes, home)?
+            .is_some_and(|selected| byte_array_length(types, selected) == Some(0)))
+    }
+
+    pub(crate) fn stage_subtree(
+        &mut self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        original: &Self,
+        bytes: &RuntimeRows<StructuralRuntimePlace, StructuralByteArrayStorage>,
+        source: &StructuralRuntimePlace,
+        destination: &StructuralRuntimePlace,
+    ) -> Result<(), TerminalInterpretError> {
+        if let Some(owner) = original.zero_element_type(types, source)? {
+            self.establish_zeroed_elements(destination.clone(), owner)?;
+        }
+        if let Some(structural_type) = original.initialized_type(types, bytes, source)? {
+            self.establish(types, destination.clone(), structural_type)?;
+        }
+        for (home, state) in crate::storage::structural_storage::cells(&original.rows, source) {
+            let mut target = destination.clone();
+            target
+                .path
+                .extend_from_slice(&home.path[source.path.len()..]);
+            self.rows.insert(target, *state)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn prepare_retirement(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        account: Option<&EvaluationInvocationAccount>,
+        root: &StructuralRuntimePlace,
+    ) -> Result<ArrayRetirement, TerminalInterpretError> {
+        let mut vacancy = RuntimeRows::new(account);
+        if let Some((prefix, state)) = self.containing(root, true)
+            && state.initialized
+            && let Some(structural_type) = state.project(types, &root.path[prefix..])?
+        {
+            vacancy.insert(
+                root.clone(),
+                ArrayInitializationState {
+                    structural_type,
+                    initialized: false,
+                    value: state.value,
+                },
+            )?;
+        }
+        self.rows.validate_append(&vacancy)?;
+        Ok(ArrayRetirement {
+            root: root.clone(),
+            vacancy,
+        })
+    }
+
+    pub(crate) fn retire(
+        &mut self,
+        mut retirement: ArrayRetirement,
+    ) -> Result<(), TerminalInterpretError> {
+        crate::storage::structural_storage::prune_rows(&mut self.rows, &retirement.root);
+        self.rows.append(&mut retirement.vacancy)
+    }
+}
+
+fn select(
+    types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+    mut structural_type: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Result<StructuralTypeId, TerminalInterpretError> {
+    for segment in path {
+        let (element, _, _) = fixed_index_step(types, structural_type, segment)?;
+        structural_type = element;
+    }
+    if terminal_semantics::scalar_array_leaf_shape(types.values(), structural_type)
+        .is_none_or(|(_, count)| count != 0)
+    {
+        return Err(malformed());
+    }
+    Ok(structural_type)
+}
