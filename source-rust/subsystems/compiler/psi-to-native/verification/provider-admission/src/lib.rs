@@ -1,27 +1,37 @@
 //! Admit the providers reached by the selected entry against the authorized
 //! terminal artifact and the receiving authority policy.
 
+//! Module layout:
+//! - `admission`, `admission_source`, and `model`: top-level provider admission entry and shared request/result records.
+//! - `authority`: terminal authority policy, package permission policies, reachability review, and isolated execution grants.
+//! - `bindings`: compiler builtins, native binding settlements, source-evaluated bindings, and external import settlements.
+//! - `entries`: callback entries, fixed activations, installed interrupt helpers, static interrupts, and task activations.
+//! - `installation`: access lifecycles, synchronous adapter call graphs, and provider installation admission/replay.
+
 #![forbid(unsafe_code)]
 
-mod access_lifecycles;
-mod adapters;
 mod admission;
 mod admission_source;
-mod callback_entries;
-mod compiler_builtins;
-mod fixed_activations;
-pub mod installed_interrupt_helpers;
-mod isolated_execution;
+mod authority;
+mod bindings;
+mod entries;
+mod installation;
 mod model;
-mod native_binding_settlements;
-pub mod provider_installation;
-mod settlements;
-mod source_evaluated_bindings;
-mod static_interrupts;
-mod task_activations;
-mod terminal_authority_permission_policy;
-mod terminal_authority_policy;
-mod terminal_authority_review;
+
+pub use entries::installed_interrupt_helpers;
+pub use installation::provider_installation;
+
+pub(crate) use authority::{
+    isolated_execution, terminal_authority_permission_policy, terminal_authority_policy,
+    terminal_authority_review,
+};
+pub(crate) use bindings::{
+    compiler_builtins, native_binding_settlements, settlements, source_evaluated_bindings,
+};
+pub(crate) use entries::{
+    callback_entries, fixed_activations, static_interrupts, task_activations,
+};
+pub(crate) use installation::{access_lifecycles, adapters};
 
 pub(crate) use ::wire::digest_encoder;
 pub use adapters::{

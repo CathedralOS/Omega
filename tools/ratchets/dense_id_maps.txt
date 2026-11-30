@@ -57,11 +57,11 @@
 3 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/stack-demand/demand.rs
 1 source-rust/subsystems/compiler/psi-to-native/targets/calling-conventions/src/terminal_layout.rs
 3 source-rust/subsystems/compiler/psi-to-native/verification/component-description/inventory.rs
-1 source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/access_lifecycles.rs
-1 source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/settlements_source_imports.rs
-2 source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/terminal_authority_review/context.rs
-2 source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/terminal_authority_review/reachability.rs
-1 source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/terminal_authority_review/reviewer.rs
+2 source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/authority/terminal_authority_review/context.rs
+2 source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/authority/terminal_authority_review/reachability.rs
+1 source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/authority/terminal_authority_review/reviewer.rs
+1 source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/bindings/settlements/source_imports.rs
+1 source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/installation/access_lifecycles.rs
 1 source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/allocation.rs
 2 source-rust/subsystems/compiler/psi/artifact/publication/machine_provenance.rs
 2 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation.rs
