@@ -134,9 +134,69 @@ pub fn local_call_write_origins(
     let written_argument = terminal_psi::call_structural_arguments(&operation.kind)
         .iter()
         .any(|arg| {
-            arg.place == location.root
+            if arg.place == location.root
                 && arg.access == StructuralAccess::MutableBorrow
                 && (package.starts_with(&arg.path) || path == arg.path)
+            {
+                return true;
+            }
+            let Some(arg_root) = machine.structural_place_type(arg.place) else {
+                return false;
+            };
+            let Ok(arg_path) = crate::resolved_structural_path(
+                module.types.structural_types.iter(),
+                arg_root,
+                &arg.path,
+            ) else {
+                return false;
+            };
+            let Some(arg_type) = crate::descriptor_lifetimes::descriptor_location_type(
+                &module.types.structural_types,
+                arg_root,
+                &arg_path,
+            ) else {
+                return false;
+            };
+            let Some(decl) =
+                terminal_psi::find_structural_type(&module.types.structural_types, arg_type)
+            else {
+                return false;
+            };
+            if !matches!(
+                decl.shape,
+                terminal_psi::StructuralTypeShape::ElementView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                    ..
+                }
+            ) {
+                return false;
+            }
+            let arg_location = DescriptorLocation {
+                root: arg.place,
+                path: arg_path,
+            };
+            references
+                .symbolic_source_origins(machine.id, at, &arg_location)
+                .into_iter()
+                .flatten()
+                .any(|origin| {
+                    let crate::descriptor_results::DescriptorSourceOrigin::Backing(
+                        DescriptorCallOrigin::Argument { source, projection },
+                    ) = origin
+                    else {
+                        return false;
+                    };
+                    if source != location.root {
+                        return false;
+                    }
+                    let Some(backing_path) = projection
+                        .captured_storage_path()
+                        .or_else(|| projection.enclosing_storage().map(|region| region.path))
+                    else {
+                        return false;
+                    };
+                    package.starts_with(&backing_path) || path == backing_path
+                })
         });
     if !written_argument {
         return None;

@@ -743,6 +743,109 @@ impl<'p> CallableValueView<'p> {
         Ok(())
     }
 
+    fn callable_storage_contract(
+        types: &[StructuralTypeDeclaration],
+        root: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<CallableContractId> {
+        let mut current = Some(root);
+        let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+        let mut leaf_scalar: Option<ScalarType> = None;
+        for segment in path {
+            if leaf_scalar.is_some() {
+                return None;
+            }
+            if let DescriptorPathSegment::RepresentationView {
+                structural_type,
+                stored_scalar,
+            } = segment
+            {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let view = terminal_psi::types::representation_views::declaration(
+                    types.iter(),
+                    *structural_type,
+                    *stored_scalar,
+                )?;
+                current = Some(view.id);
+                continue;
+            }
+            let owner =
+                crate::exactly_one::exactly_one(types.iter(), |decl| Some(decl.id) == current)?;
+            match segment {
+                DescriptorPathSegment::Field(id) => {
+                    let fields = match case_fields.take() {
+                        Some(fields) => fields,
+                        None => owner.shape.direct_fields()?,
+                    };
+                    let field = crate::exactly_one::exactly_one(fields.iter(), |field| {
+                        field.id == *id && !field.relevance.is_erased()
+                    })?;
+                    match field.field_type {
+                        terminal_psi::StructuralFieldType::Structural(id) => current = Some(id),
+                        terminal_psi::StructuralFieldType::Scalar(scalar) => {
+                            current = None;
+                            leaf_scalar = Some(scalar);
+                        }
+                        _ => return None,
+                    }
+                }
+                DescriptorPathSegment::Case(id) if case_fields.is_none() => {
+                    let case =
+                        crate::exactly_one::exactly_one(owner.shape.sum_cases()?.iter(), |case| {
+                            case.id == *id
+                        })?;
+                    case_fields = Some(case.fields.as_slice());
+                }
+                DescriptorPathSegment::FixedIndex(index) if case_fields.is_none() => {
+                    let terminal_psi::StructuralTypeShape::FixedArray { element, length } =
+                        owner.shape
+                    else {
+                        return None;
+                    };
+                    if *index >= length.literal()? {
+                        return None;
+                    }
+                    current = Some(element);
+                }
+                DescriptorPathSegment::RuntimeIndex { .. } | DescriptorPathSegment::AnyElement
+                    if case_fields.is_none() =>
+                {
+                    let element = match owner.shape {
+                        terminal_psi::StructuralTypeShape::FixedArray { element, .. }
+                        | terminal_psi::StructuralTypeShape::ElementView { element, .. } => element,
+                        _ => return None,
+                    };
+                    current = Some(element);
+                }
+                DescriptorPathSegment::Referent if case_fields.is_none() => {
+                    let terminal_psi::StructuralTypeShape::Reference { referent, .. } = owner.shape
+                    else {
+                        return None;
+                    };
+                    current = Some(referent);
+                }
+                _ => return None,
+            }
+        }
+        if case_fields.is_some() {
+            return None;
+        }
+        let scalar = leaf_scalar.or_else(|| {
+            let owner =
+                crate::exactly_one::exactly_one(types.iter(), |decl| Some(decl.id) == current)?;
+            match owner.shape {
+                terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
+                _ => None,
+            }
+        })?;
+        match scalar {
+            ScalarType::Callable(contract) => Some(contract),
+            _ => None,
+        }
+    }
+
     fn validate_query(&self, query: &CallableValueQuery) -> CallableValueResult<()> {
         self.catalog
             .contract(query.contract())
@@ -769,13 +872,23 @@ impl<'p> CallableValueView<'p> {
                     .place_types
                     .get(&location.root)
                     .ok_or("callable storage query has no exact declared root type")?;
-                let path = crate::descriptor_lifetimes::descriptor_path(
-                    self.structural_types,
-                    root,
-                    &location.path,
-                )
-                .ok_or("callable storage query has an invalid projection")?;
-                let scalar =
+                let has_element_wildcard = location.path.iter().any(|segment| {
+                    matches!(
+                        segment,
+                        DescriptorPathSegment::AnyElement
+                            | DescriptorPathSegment::RuntimeIndex { .. }
+                    )
+                });
+                let scalar = if has_element_wildcard {
+                    Self::callable_storage_contract(self.structural_types, root, &location.path)
+                        .map(ScalarType::Callable)
+                } else {
+                    let path = crate::descriptor_lifetimes::descriptor_path(
+                        self.structural_types,
+                        root,
+                        &location.path,
+                    )
+                    .ok_or("callable storage query has an invalid projection")?;
                     crate::runtime_structural_field(self.structural_types.iter(), root, &path)
                         .and_then(|field| match field.field_type {
                             terminal_psi::StructuralFieldType::Scalar(scalar) => Some(scalar),
@@ -793,7 +906,8 @@ impl<'p> CallableValueView<'p> {
                                 }
                                 _ => None,
                             }
-                        });
+                        })
+                };
                 if scalar != Some(ScalarType::Callable(*contract)) {
                     return Err("callable storage projection disagrees with its exact contract");
                 }
@@ -1009,13 +1123,155 @@ impl<'p> CallableValueView<'p> {
                         | DescriptorDefinition::Arrival { access }
                     if access != terminal_psi::StructuralAccess::Owned)
         });
-        let (location, unresolved_address) = match analysis.location(machine, position, observed) {
+        let (location, unresolved_address) = match analysis
+            .location(machine, position, observed)
+            .or_else(|| analysis.projected_storage_location(machine, position, observed))
+        {
             Some(location) => (location, false),
             None => (
                 observed.clone(),
                 incoming_borrow || observed.path.contains(&DescriptorPathSegment::Referent),
             ),
         };
+        let has_element_wildcard = location.path.iter().any(|segment| {
+            matches!(
+                segment,
+                DescriptorPathSegment::AnyElement | DescriptorPathSegment::RuntimeIndex { .. }
+            )
+        });
+        if let Some(element_index) = location.path.iter().position(|segment| {
+            matches!(
+                segment,
+                DescriptorPathSegment::AnyElement | DescriptorPathSegment::RuntimeIndex { .. }
+            )
+        }) {
+            let prefix = &location.path[..element_index];
+            let suffix = &location.path[element_index + 1..];
+            let container = DescriptorLocation {
+                root: location.root,
+                path: prefix.to_vec(),
+            };
+            if let Some(&root_type) = flow.place_types.get(&container.root)
+                && let Some(container_type) = crate::descriptor_lifetimes::descriptor_location_type(
+                    self.structural_types,
+                    root_type,
+                    &container.path,
+                )
+                && let Some(declaration) =
+                    crate::exactly_one::exactly_one(self.structural_types.iter(), |decl| {
+                        decl.id == container_type
+                    })
+            {
+                match declaration.shape {
+                    terminal_psi::StructuralTypeShape::FixedArray { length, .. } => {
+                        if let Some(count) = length.literal().filter(|count| *count <= 4096) {
+                            let mut expanded = Vec::with_capacity(count as usize);
+                            for index in 0..count {
+                                let mut path = prefix.to_vec();
+                                path.push(DescriptorPathSegment::FixedIndex(index));
+                                path.extend_from_slice(suffix);
+                                expanded.push(Source::Value(CallableValueQuery::Storage {
+                                    machine,
+                                    position,
+                                    location: DescriptorLocation {
+                                        root: container.root,
+                                        path,
+                                    },
+                                    contract,
+                                }));
+                            }
+                            return Ok(expanded);
+                        }
+                    }
+                    terminal_psi::StructuralTypeShape::ElementView { .. }
+                        if position != flow.entry =>
+                    {
+                        if let Some(origins) =
+                            analysis.symbolic_source_origins(machine, position, &container)
+                            && !origins.is_empty()
+                        {
+                            let mut redirected = Vec::new();
+                            let mut stays_on_container = false;
+                            for origin in origins {
+                                match origin {
+                                    crate::descriptor_results::DescriptorSourceOrigin::Backing(
+                                        crate::descriptor_results::DescriptorCallOrigin::Argument {
+                                            source,
+                                            projection,
+                                        },
+                                    ) => {
+                                        if let Some(enclosing) = projection.enclosing_storage()
+                                            && let Some(&source_type) =
+                                                flow.place_types.get(&source)
+                                            && let Ok(backing_path) =
+                                                crate::resolved_structural_path(
+                                                    self.structural_types.iter(),
+                                                    source_type,
+                                                    &enclosing.path,
+                                                )
+                                        {
+                                            let backing = DescriptorLocation {
+                                                root: source,
+                                                path: backing_path,
+                                            };
+                                            if backing == container {
+                                                stays_on_container = true;
+                                            } else {
+                                                let mut path = backing.path;
+                                                path.push(DescriptorPathSegment::AnyElement);
+                                                path.extend_from_slice(suffix);
+                                                redirected.push(Source::Value(
+                                                    CallableValueQuery::Storage {
+                                                        machine,
+                                                        position,
+                                                        location: DescriptorLocation {
+                                                            root: backing.root,
+                                                            path,
+                                                        },
+                                                        contract,
+                                                    },
+                                                ));
+                                            }
+                                        } else {
+                                            redirected.push(Source::Ceiling);
+                                        }
+                                    }
+                                    crate::descriptor_results::DescriptorSourceOrigin::IncomingSlot(
+                                        backing,
+                                    ) => {
+                                        if backing == container {
+                                            stays_on_container = true;
+                                        } else {
+                                            let mut path = backing.path;
+                                            path.push(DescriptorPathSegment::AnyElement);
+                                            path.extend_from_slice(suffix);
+                                            redirected.push(Source::Value(
+                                                CallableValueQuery::Storage {
+                                                    machine,
+                                                    position,
+                                                    location: DescriptorLocation {
+                                                        root: backing.root,
+                                                        path,
+                                                    },
+                                                    contract,
+                                                },
+                                            ));
+                                        }
+                                    }
+                                    _ => {
+                                        redirected.push(Source::Ceiling);
+                                    }
+                                }
+                            }
+                            if !stays_on_container && !redirected.is_empty() {
+                                return Ok(redirected);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         if position == flow.entry {
             let mut places = flow
                 .places
@@ -1028,12 +1284,17 @@ impl<'p> CallableValueView<'p> {
             let DescriptorDefinition::Parameter { position, .. } = place.definition else {
                 return Err("callable storage has no initialized incoming value");
             };
+            let path = location
+                .path
+                .into_iter()
+                .map(|segment| match segment {
+                    DescriptorPathSegment::RuntimeIndex { .. } => DescriptorPathSegment::AnyElement,
+                    other => other,
+                })
+                .collect();
             return Ok(vec![Source::Input(CallableFormalInput {
                 machine,
-                parameter: CallableParameter::Structural {
-                    position,
-                    path: location.path,
-                },
+                parameter: CallableParameter::Structural { position, path },
                 contract,
             })]);
         }
@@ -1042,6 +1303,7 @@ impl<'p> CallableValueView<'p> {
         // through to the general reaching-definition equations below.
         let package = &self.body(machine)?.package_sites;
         if !unresolved_address
+            && !has_element_wildcard
             && let Some(sources) = crate::descriptor_results::unchanged_stored_projection_sources_in(
                 self.structural_types,
                 self.graph,
@@ -1170,7 +1432,7 @@ impl<'p> CallableValueView<'p> {
                         }
                         let transported = arrival.transported(destination, source)?;
                         let root = *flow.place_types.get(&transported.root)?;
-                        crate::descriptor_lifetimes::descriptor_path(
+                        Self::callable_storage_contract(
                             self.structural_types,
                             root,
                             &transported.path,

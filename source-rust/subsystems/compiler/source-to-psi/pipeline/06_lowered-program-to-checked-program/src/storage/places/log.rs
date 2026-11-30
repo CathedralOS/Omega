@@ -946,7 +946,7 @@ impl<'a> Storage<'a> {
                             "a call argument carries references whose referents have no exact paths",
                         )
                     })?;
-                    for referent in referents {
+                    for referent in referents.exact {
                         rows.push((beneath(&lent, &referent)?, Stored::Established));
                     }
                 }

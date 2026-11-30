@@ -44,6 +44,10 @@ pub(crate) mod places {
         /// Cross a live permission descriptor into its separately owned backing.
         /// It is never an inline field, a claim transfer or a disjointness fact.
         Referent,
+        /// Any element of a collection view or fixed array, without naming a
+        /// machine-local selector value. Used for published callable entry
+        /// origins such as `readers[i].read` on `readers: @mutable [Reader]`.
+        AnyElement,
         /// The opaque contents packet of a type parameter. This logical
         /// location can move with its value but is never a captured address.
         UnknownContents,

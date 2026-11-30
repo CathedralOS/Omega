@@ -20,6 +20,7 @@ impl DescriptorLocation {
             matches!(
                 step,
                 DescriptorPathSegment::RuntimeIndex { .. }
+                    | DescriptorPathSegment::AnyElement
                     | DescriptorPathSegment::Extent
                     | DescriptorPathSegment::UnknownContents
             )
@@ -67,11 +68,13 @@ pub fn may_overlap(left: &[DescriptorPathSegment], right: &[DescriptorPathSegmen
         if matches!(
             (left, right),
             (
-                DescriptorPathSegment::RuntimeIndex { .. },
-                DescriptorPathSegment::FixedIndex(_) | DescriptorPathSegment::RuntimeIndex { .. }
+                DescriptorPathSegment::RuntimeIndex { .. } | DescriptorPathSegment::AnyElement,
+                DescriptorPathSegment::FixedIndex(_)
+                    | DescriptorPathSegment::RuntimeIndex { .. }
+                    | DescriptorPathSegment::AnyElement
             ) | (
                 DescriptorPathSegment::FixedIndex(_),
-                DescriptorPathSegment::RuntimeIndex { .. }
+                DescriptorPathSegment::RuntimeIndex { .. } | DescriptorPathSegment::AnyElement
             )
         ) {
             continue;

@@ -933,7 +933,7 @@ pub fn template_commitment<'identity>(
         digest.raw(&position.to_le_bytes());
         digest.bytes(identity.as_bytes());
         if kind == 2 {
-            use semantic_vocabulary::CanonicalStructuralPathSegment as Step;
+            use semantic_vocabulary::InvocationPathSegment as Step;
             digest.len(path.len());
             for step in path {
                 match step {
@@ -946,6 +946,7 @@ pub fn template_commitment<'identity>(
                         digest.raw(&index.to_le_bytes());
                     }
                     Step::Referent => digest.raw(&[4]),
+                    Step::Element => digest.raw(&[5]),
                 }
             }
         }

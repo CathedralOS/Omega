@@ -31,6 +31,8 @@ struct PendingPayloadWrite {
 struct PayloadWrite {
     at: DescriptorPosition,
     operation: semantic_vocabulary::OperationId,
+    may_upgrade: bool,
+    carried_view_referents: bool,
     inventory: PayloadInventory,
 }
 
@@ -46,6 +48,8 @@ impl<'a> Storage<'a> {
             for (position, operation) in block.operations.iter().enumerate() {
                 let concerns = Construct::Operation(operation.id);
                 let mut inventory = PayloadInventory::default();
+                let mut may_upgrade = false;
+                let mut is_call = false;
                 if let Some(access) = self.indexed_view_access(operation)?
                     && let Some(value) = access.stored_value
                 {
@@ -67,7 +71,8 @@ impl<'a> Storage<'a> {
                     }
                     inventory = self.payload_descriptors(&access.descriptor, false, concerns)?;
                 } else if crate::call_contracts::operation_inputs(operation).is_some() {
-                    let (may_upgrade, _) = self.native_write_ceiling(operation, concerns)?;
+                    is_call = true;
+                    (may_upgrade, _) = self.native_write_ceiling(operation, concerns)?;
                     // A checked upgrade can turn a shared window into a writable one.
                     for argument in
                         operation
@@ -181,18 +186,36 @@ impl<'a> Storage<'a> {
                 if inventory.descriptors.is_empty() && inventory.unknown_contents.is_empty() {
                     continue;
                 }
+                let carried_view_referents = is_call
+                    && inventory.descriptors.iter().try_fold(
+                        false,
+                        |found, descriptor| -> Checked<bool> {
+                            if found {
+                                return Ok(true);
+                            }
+                            self.element_view_carries_writable_referents(
+                                descriptor,
+                                may_upgrade,
+                                concerns,
+                            )
+                        },
+                    )?;
                 let cut = u32::try_from(position)
                     .map_err(|_| self.foreign(concerns, "payload write cut exceeds u32"))?;
                 pending.push(PayloadWrite {
                     at: (block.id, cut),
                     operation: operation.id,
+                    may_upgrade,
+                    carried_view_referents,
                     inventory,
                 });
             }
         }
         let targets = pending
             .iter()
-            .filter(|write| !write.inventory.unknown_contents.is_empty())
+            .filter(|write| {
+                !write.inventory.unknown_contents.is_empty() || write.carried_view_referents
+            })
             .map(|write| write.at)
             .collect::<BTreeSet<_>>();
         let possible = if targets.is_empty() {
@@ -204,16 +227,17 @@ impl<'a> Storage<'a> {
             let concerns = Construct::Operation(write.operation);
             let (block, position) = write.at;
             let before = position as usize;
-            let aliases: &[Lineage] = if write.inventory.unknown_contents.is_empty() {
-                &[]
-            } else {
-                possible.get(&write.at).ok_or_else(|| {
-                    self.unsupported(
-                        concerns,
-                        "pending payload effect has no prepared backing account",
-                    )
-                })?
-            };
+            let aliases: &[Lineage] =
+                if write.inventory.unknown_contents.is_empty() && !write.carried_view_referents {
+                    &[]
+                } else {
+                    possible.get(&write.at).ok_or_else(|| {
+                        self.unsupported(
+                            concerns,
+                            "pending payload effect has no prepared backing account",
+                        )
+                    })?
+                };
             for pending in write.inventory.unknown_contents {
                 let receiving =
                     self.backing(references, &pending.carrier, block, before, concerns)?;
@@ -232,13 +256,75 @@ impl<'a> Storage<'a> {
                 }
             }
             for descriptor in write.inventory.descriptors {
+                let carries_referents = write.carried_view_referents
+                    && self.element_view_carries_writable_referents(
+                        &descriptor,
+                        write.may_upgrade,
+                        concerns,
+                    )?;
                 for backing in
                     self.payload_backings(references, &descriptor, (block, position), concerns)?
                 {
-                    let (place, stored) = match backing {
-                        PayloadBacking::Inline(place) => (place, Stored::Established),
-                        PayloadBacking::IncomingView(place) => (place, Stored::ViewPayload),
+                    let (place, stored, is_inline) = match backing {
+                        PayloadBacking::Inline(place) => (place, Stored::Established, true),
+                        PayloadBacking::IncomingView(place) => (place, Stored::ViewPayload, false),
                     };
+                    if carries_referents {
+                        let mut fallback_aliases = !is_inline;
+                        if is_inline {
+                            if let Shape::Typed(backing_type) = self.shape(&place, concerns)?
+                                && let Some(carried) =
+                                    terminal_semantics::borrowed_storage::carried_writable_referents(
+                                        self.types,
+                                        backing_type,
+                                        StructuralAccess::MutableBorrow,
+                                        write.may_upgrade,
+                                    )
+                                && let Some(base) = place.descriptor_location()
+                            {
+                                let root_type = self.root_type(base.root, concerns)?;
+                                for referent in carried.exact {
+                                    let mut full = base.path.clone();
+                                    full.extend(referent);
+                                    let Some(path) = descriptor_path(self.types, root_type, &full)
+                                    else {
+                                        fallback_aliases = true;
+                                        continue;
+                                    };
+                                    let target = self.stored_at(base.root, &path, concerns)?;
+                                    if let Some(resolved) = self.optional_backing(
+                                        references, &target, block, before, concerns, true,
+                                    )? {
+                                        writes.push(Logged {
+                                            destination: target,
+                                            backing: resolved,
+                                            block,
+                                            position: before + 1,
+                                            operation: write.operation,
+                                            stored: Stored::Established,
+                                        });
+                                    }
+                                }
+                                if !carried.element_views.is_empty() {
+                                    fallback_aliases = true;
+                                }
+                            } else {
+                                fallback_aliases = true;
+                            }
+                        }
+                        if fallback_aliases {
+                            for lineage in aliases {
+                                writes.push(Logged {
+                                    destination: descriptor.clone(),
+                                    backing: Backing::direct(lineage.clone()),
+                                    block,
+                                    position: before + 1,
+                                    operation: write.operation,
+                                    stored: Stored::ViewPayload,
+                                });
+                            }
+                        }
+                    }
                     writes.push(Logged {
                         destination: descriptor.clone(),
                         backing: Backing::direct(place),
@@ -504,6 +590,36 @@ impl<'a> Storage<'a> {
             backings.dedup();
         }
         Ok(possible)
+    }
+
+    fn element_view_carries_writable_referents(
+        &self,
+        descriptor: &Lineage,
+        may_upgrade: bool,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        let Shape::Typed(row) = self.shape(descriptor, concerns)? else {
+            return Ok(false);
+        };
+        let StructuralTypeShape::ElementView {
+            element,
+            access: Some(access),
+        } = self.declaration(row, concerns)?.shape
+        else {
+            return Ok(false);
+        };
+        if !may_upgrade && access != StructuralAccess::MutableBorrow {
+            return Ok(false);
+        }
+        Ok(
+            terminal_semantics::borrowed_storage::carried_writable_referents(
+                self.types,
+                element,
+                StructuralAccess::MutableBorrow,
+                may_upgrade,
+            )
+            .is_none_or(|carried| !carried.is_empty()),
+        )
     }
 
     fn payload_descriptors(

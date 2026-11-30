@@ -572,7 +572,9 @@ pub fn view_element_descriptor_prefix(
                 };
                 Some(referent)
             }
-            DescriptorPathSegment::FixedIndex(_) | DescriptorPathSegment::RuntimeIndex { .. }
+            DescriptorPathSegment::FixedIndex(_)
+            | DescriptorPathSegment::RuntimeIndex { .. }
+            | DescriptorPathSegment::AnyElement
                 if case_fields.is_none() =>
             {
                 match owner.shape {

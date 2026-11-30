@@ -114,7 +114,8 @@ Marker 308 records which callable field of a parameter may run. The callable
 envelope and service schema invocation lists use tag 1 for a whole parameter
 and tag 2 for a service. Tag 3 carries the zero-based parameter position
 (`u32`) and a counted nonempty path: 1 field identity (text), 2 fixed index
-(`u64`), 3 case identity (text), or 4 referent. The path must end at a callable.
+(`u64`), 3 case identity (text), 4 referent, or 5 element (any element of a
+collection view or fixed array). The path must end at a callable.
 
 Marker 307 adds the terminal alignment observation to scalar-read paths. Readers
 check the marker before decoding the module. Rebuild earlier artifacts for this

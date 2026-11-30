@@ -62,6 +62,7 @@ pub(crate) fn canonical_path(
             DescriptorPathSegment::Referent => Some(CanonicalStructuralPathSegment::Referent),
             DescriptorPathSegment::RepresentationView { .. }
             | DescriptorPathSegment::RuntimeIndex { .. }
+            | DescriptorPathSegment::AnyElement
             | DescriptorPathSegment::UnknownContents
             | DescriptorPathSegment::Extent => None,
         })

@@ -264,6 +264,7 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
                                 self.string(name);
                             }
                             Step::Referent => self.byte(4),
+                            Step::Element => self.byte(5),
                         }
                     }
                 }

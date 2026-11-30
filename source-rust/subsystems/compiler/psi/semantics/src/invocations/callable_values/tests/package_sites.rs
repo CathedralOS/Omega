@@ -1851,6 +1851,19 @@ fn stored_callable_read_through_runtime_element_borrow_resolves_without_invalid_
         },
     )
     .expect("reference formation must not transport a referent path onto the element view");
-    assert!(found.inputs.is_empty());
-    assert_eq!(found.unresolved_ceilings, vec![callable(1)]);
+    assert_eq!(
+        found.inputs,
+        vec![CallableFormalInput {
+            machine: machine_id(1),
+            parameter: CallableParameter::Structural {
+                position: 0,
+                path: vec![
+                    DescriptorPathSegment::AnyElement,
+                    DescriptorPathSegment::Field(field(2)),
+                ],
+            },
+            contract: callable(1),
+        }]
+    );
+    assert!(found.unresolved_ceilings.is_empty());
 }

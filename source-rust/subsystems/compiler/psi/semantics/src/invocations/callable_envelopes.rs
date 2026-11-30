@@ -3,14 +3,14 @@
 //! Named envelopes belong to the selected declaration, independently of any
 //! descriptor. Compare parameters by their ordered signature positions.
 
-use semantic_vocabulary::{ScalarType, ServiceId};
+use semantic_vocabulary::{InvocationPathSegment as NamedStep, ScalarType, ServiceId};
 use terminal_psi::{
-    BoundaryParameterKind, StructuralParameterDeclaration, TerminalCallableEnvelope,
-    TerminalCallableInvocation, TerminalCallableTermination, TerminalModule, ValueDeclaration,
+    BoundaryParameterKind, StructuralFieldType, StructuralParameterDeclaration,
+    StructuralTypeShape, TerminalCallableEnvelope, TerminalCallableInvocation,
+    TerminalCallableTermination, TerminalModule, ValueDeclaration,
 };
 
-type NamedStep = semantic_vocabulary::CanonicalStructuralPathSegment<String, String>;
-type LocalStep = semantic_vocabulary::CanonicalStructuralPathSegment;
+use crate::descriptor_lifetimes::DescriptorPathSegment;
 
 /// Resolve an exported invocation path in the receiving signature. Numeric
 /// field and case IDs are local to a program and cannot identify a supplier's
@@ -19,63 +19,165 @@ pub fn projected_callable(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
     path: &[NamedStep],
-) -> Option<(semantic_vocabulary::CallableContractId, Vec<LocalStep>)> {
-    use terminal_psi::StructuralPathSegment as Step;
+) -> Option<(
+    semantic_vocabulary::CallableContractId,
+    Vec<DescriptorPathSegment>,
+)> {
     if path.is_empty() {
         return None;
     }
     let types = &module.types.structural_types;
-    let mut runtime = Vec::with_capacity(path.len());
+    let mut current = Some(root);
+    let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+    let mut leaf_scalar: Option<ScalarType> = None;
+    let mut resolved = Vec::with_capacity(path.len());
     for part in path {
-        runtime.push(match part {
-            NamedStep::Field(name) => Step::Field(module.identities.index_of(name)?),
-            NamedStep::FixedIndex(index) => Step::FixedIndex(*index),
-            NamedStep::Referent => Step::Referent,
-            NamedStep::Case(name) => {
-                let sum = crate::runtime_structural_path_tip(types.iter(), root, &runtime)?;
-                let case = terminal_psi::structural_case_by_identity(
-                    sum.shape.sum_cases()?,
-                    module.identities.index_of(name)?,
-                )?;
-                Step::Case(case.id)
+        if leaf_scalar.is_some() {
+            return None;
+        }
+        let owner = crate::exactly_one::exactly_one(types.iter(), |decl| Some(decl.id) == current)?;
+        match part {
+            NamedStep::Field(name) => {
+                let identity = module.identities.index_of(name)?;
+                let fields = match case_fields.take() {
+                    Some(fields) => fields,
+                    None => owner.shape.direct_fields()?,
+                };
+                let field = crate::exactly_one::exactly_one(fields.iter(), |field| {
+                    field.identity == identity && !field.relevance.is_erased()
+                })?;
+                resolved.push(DescriptorPathSegment::Field(field.id));
+                match field.field_type {
+                    StructuralFieldType::Structural(id) => current = Some(id),
+                    StructuralFieldType::Scalar(scalar) => {
+                        current = None;
+                        leaf_scalar = Some(scalar);
+                    }
+                    _ => return None,
+                }
             }
-        });
+            NamedStep::Case(name) if case_fields.is_none() => {
+                let identity = module.identities.index_of(name)?;
+                let case =
+                    terminal_psi::structural_case_by_identity(owner.shape.sum_cases()?, identity)?;
+                case_fields = Some(case.fields.as_slice());
+                resolved.push(DescriptorPathSegment::Case(case.id));
+            }
+            NamedStep::FixedIndex(index) if case_fields.is_none() => {
+                let StructuralTypeShape::FixedArray { element, length } = owner.shape else {
+                    return None;
+                };
+                if *index >= length.literal()? {
+                    return None;
+                }
+                current = Some(element);
+                resolved.push(DescriptorPathSegment::FixedIndex(*index));
+            }
+            NamedStep::Referent if case_fields.is_none() => {
+                let StructuralTypeShape::Reference { referent, .. } = owner.shape else {
+                    return None;
+                };
+                current = Some(referent);
+                resolved.push(DescriptorPathSegment::Referent);
+            }
+            NamedStep::Element if case_fields.is_none() => {
+                let element = match owner.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                current = Some(element);
+                resolved.push(DescriptorPathSegment::AnyElement);
+            }
+            _ => return None,
+        }
     }
-    let local = crate::canonical_primitive_read_path(types.iter(), root, &runtime)?;
-    let ScalarType::Callable(contract) =
-        crate::canonical_primitive_read_type(types.iter(), root, &local)?
-    else {
+    if case_fields.is_some() {
+        return None;
+    }
+    let scalar = leaf_scalar.or_else(|| {
+        let owner = crate::exactly_one::exactly_one(types.iter(), |decl| Some(decl.id) == current)?;
+        match owner.shape {
+            StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
+            _ => None,
+        }
+    })?;
+    let ScalarType::Callable(contract) = scalar else {
         return None;
     };
-    Some((contract, local))
+    Some((contract, resolved))
 }
 
 pub fn named_invocation_path(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
-    path: &[crate::descriptor_lifetimes::DescriptorPathSegment],
+    path: &[DescriptorPathSegment],
 ) -> Option<Vec<NamedStep>> {
-    use terminal_psi::StructuralPathSegment as Step;
     let types = &module.types.structural_types;
-    let runtime = crate::descriptor_lifetimes::descriptor_path(types, root, path)?;
-    runtime
-        .iter()
-        .enumerate()
-        .map(|(i, part)| {
-            Some(match part {
-                Step::Field(id) => NamedStep::Field(module.identities.text(*id)?.to_owned()),
-                Step::FixedIndex(index) => NamedStep::FixedIndex(*index),
-                Step::Referent => NamedStep::Referent,
-                Step::Case(id) => {
-                    let sum =
-                        crate::runtime_structural_path_tip(types.iter(), root, &runtime[..i])?;
-                    let case = sum.shape.sum_cases()?.iter().find(|case| case.id == *id)?;
-                    NamedStep::Case(module.identities.text(case.identity)?.to_owned())
+    let mut current = Some(root);
+    let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+    let mut named = Vec::with_capacity(path.len());
+    for part in path {
+        let owner = crate::exactly_one::exactly_one(types.iter(), |decl| Some(decl.id) == current)?;
+        match part {
+            DescriptorPathSegment::Field(id) => {
+                let fields = match case_fields.take() {
+                    Some(fields) => fields,
+                    None => owner.shape.direct_fields()?,
+                };
+                let field = crate::exactly_one::exactly_one(fields.iter(), |field| {
+                    field.id == *id && !field.relevance.is_erased()
+                })?;
+                named.push(NamedStep::Field(
+                    module.identities.text(field.identity)?.to_owned(),
+                ));
+                current = match field.field_type {
+                    StructuralFieldType::Structural(id) => Some(id),
+                    _ => None,
+                };
+            }
+            DescriptorPathSegment::Case(id) if case_fields.is_none() => {
+                let case =
+                    crate::exactly_one::exactly_one(owner.shape.sum_cases()?.iter(), |case| {
+                        case.id == *id
+                    })?;
+                case_fields = Some(case.fields.as_slice());
+                named.push(NamedStep::Case(
+                    module.identities.text(case.identity)?.to_owned(),
+                ));
+            }
+            DescriptorPathSegment::FixedIndex(index) if case_fields.is_none() => {
+                let StructuralTypeShape::FixedArray { element, length } = owner.shape else {
+                    return None;
+                };
+                if *index >= length.literal()? {
+                    return None;
                 }
-                _ => return None,
-            })
-        })
-        .collect()
+                current = Some(element);
+                named.push(NamedStep::FixedIndex(*index));
+            }
+            DescriptorPathSegment::Referent if case_fields.is_none() => {
+                let StructuralTypeShape::Reference { referent, .. } = owner.shape else {
+                    return None;
+                };
+                current = Some(referent);
+                named.push(NamedStep::Referent);
+            }
+            DescriptorPathSegment::RuntimeIndex { .. } | DescriptorPathSegment::AnyElement
+                if case_fields.is_none() =>
+            {
+                let element = match owner.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                current = Some(element);
+                named.push(NamedStep::Element);
+            }
+            _ => return None,
+        }
+    }
+    case_fields.is_none().then_some(named)
 }
 
 fn validate_envelope(

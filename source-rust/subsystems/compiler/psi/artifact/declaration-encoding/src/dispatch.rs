@@ -16,6 +16,7 @@ wire_enum! {
         2 => FixedIndex(index: crate::fields::U64),
         3 => Case(name: crate::fields::Text),
         4 => Referent,
+        5 => Element,
     }
 }
 use terminal_psi::{
