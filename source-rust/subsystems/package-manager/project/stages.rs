@@ -46,6 +46,15 @@ impl SourceHost<'_, '_> {
                 child_snapshot,
                 dependency.is_some(),
             )?;
+            match self.diagnostic_sink {
+                super::DiagnosticSinkGrant::Default => {}
+                super::DiagnosticSinkGrant::Bounded(limit) => {
+                    execution.diagnostic_output_bytes = Some(limit);
+                }
+                super::DiagnosticSinkGrant::Withheld => {
+                    execution.diagnostic_output_bytes = None;
+                }
+            }
             if let Some((_, backing)) = dependency {
                 execution.network = backing.network.as_deref().copied().unwrap_or_default();
                 execution.programs.allow = !backing.programs.is_empty();
