@@ -667,9 +667,19 @@ fn compile_target(
             // Publication consumes the program. Retain its process-exit capability
             // and realized canonical float operations with the report.
             let mut float_realizations = Vec::new();
+            let mut unit_return_excluded = false;
             let can_exit = arguments.report_file.as_ref().and_then(|_| {
                 product.retained_native_program().map(|program| {
                     let module = program.psi_artifact().semantic_module();
+                    if let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry
+                    {
+                        unit_return_excluded = matches!(
+                            terminal_semantics::control_graph::normal_completion_possible(
+                                module, entry
+                            ),
+                            Ok(false)
+                        );
+                    }
                     for boundary in &module.interfaces.boundary_machines {
                         if !boundary.declaration.as_ref().is_some_and(|declaration| {
                             declaration.execution
@@ -751,6 +761,9 @@ fn compile_target(
                 let trap = project_build::observations::trap_presentation(profile)
                     .map_or_else(|| "unknown".into(), |status| status.describe());
                 writeln!(process_evidence, "{admission}\ntrap-presentation: {trap}").unwrap();
+                if unit_return_excluded {
+                    writeln!(process_evidence, "unit-return-excluded").unwrap();
+                }
                 for (operation, summary) in &float_realizations {
                     writeln!(process_evidence, "float-realization {operation}: {summary}").unwrap();
                 }
