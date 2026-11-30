@@ -1,6 +1,6 @@
 //! Source inputs used to prepare constants and computed type arguments.
 use arena::Handle;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, PreparationRefusalKind};
 use symbols::SymbolHandle;
 use typed_trees::source_state::{
     TypedTrees, constant::ConstDeclaration, expression::ExpressionHandle,
@@ -62,9 +62,10 @@ pub(super) fn constant_inputs(
     let mut wanted = Vec::new();
     for row in values {
         if row.source != program.identity.get() {
-            return Err(vec![Diagnostic::error(
-                "prepared value inputs belong to another source program",
-            )]);
+            return Err(vec![
+                Diagnostic::error("prepared value inputs belong to another source program")
+                    .with_refusal_kind(PreparationRefusalKind::ForeignPreparedValueInputs),
+            ]);
         }
         match row.value {
             PreparedValue::Constant(symbol) => wanted.push(symbol),
@@ -81,9 +82,12 @@ pub(super) fn constant_inputs(
                         .type_reference_table
                         .contains_type_reference(carrier)
                 {
-                    return Err(vec![Diagnostic::error(
-                        "prepared static argument lost its declaration, expression or carrier",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error(
+                            "prepared static argument lost its declaration, expression or carrier",
+                        )
+                        .with_refusal_kind(PreparationRefusalKind::InvalidPreparedStaticArgument),
+                    ]);
                 }
                 if row.targets == TargetInputs::Deferred {
                     let recipe = program.constant_recipe_for_const_application(site);
@@ -96,9 +100,14 @@ pub(super) fn constant_inputs(
                         Some([context]) if context.owner == owner && context.result_type == carrier &&
                             context.evaluation_expression == expression)
                     {
-                        return Err(vec![Diagnostic::error(
-                            "deferred static argument lost its original evaluation context",
-                        )]);
+                        return Err(vec![
+                            Diagnostic::error(
+                                "deferred static argument lost its original evaluation context",
+                            )
+                            .with_refusal_kind(
+                                PreparationRefusalKind::InvalidPreparedStaticArgument,
+                            ),
+                        ]);
                     }
                 }
             }
@@ -127,9 +136,12 @@ pub(super) fn constant_inputs(
                 .binary_search_by_key(&key(&symbol), |&(key, _)| key)
                 .map(|index| declarations[index].1)
                 .map_err(|_| {
-                    vec![Diagnostic::error(
-                        "source preparation lost a demanded constant declaration",
-                    )]
+                    vec![
+                        Diagnostic::error(
+                            "source preparation lost a demanded constant declaration",
+                        )
+                        .with_refusal_kind(PreparationRefusalKind::MissingDemandedConstant),
+                    ]
                 })
         })
         .collect()

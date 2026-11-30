@@ -2189,7 +2189,13 @@ fn product_entry_uses_the_same_closed_callback_application_as_an_ordinary_call()
         &[crate::SelectedDeclaration::MachineApplication(unrelated)],
     )
     .unwrap_err();
-    assert!(refusal[0].message.contains("another typed source"));
+    assert_eq!(refusal.len(), 1);
+    assert_eq!(
+        refusal[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Preparation(
+            diagnostics::PreparationRefusalKind::SelectedEntryPreparationFailed
+        ))
+    );
 }
 
 #[test]

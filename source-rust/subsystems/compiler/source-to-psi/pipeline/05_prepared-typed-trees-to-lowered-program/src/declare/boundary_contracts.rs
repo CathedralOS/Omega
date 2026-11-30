@@ -1,4 +1,9 @@
 use super::*;
+use diagnostics::LoweringRefusalKind;
+
+fn boundary_error(kind: LoweringRefusalKind, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::error(message).with_refusal_kind(kind)
+}
 
 /// A bodyless trait method retains its actual nominal owner and signature.
 /// There is no executable state to invent: the owning trait and requirement
@@ -56,7 +61,8 @@ pub(crate) fn boundary(
     };
     if let Some(intrinsic) = intrinsic {
         if typed.sealed_callable(symbol) != Some(intrinsic) {
-            return Err(Diagnostic::error(
+            return Err(boundary_error(
+                LoweringRefusalKind::BoundaryIntrinsicCatalogMismatch,
                 "primitive publisher lost its exact catalog declaration",
             ));
         }
@@ -85,7 +91,8 @@ pub(crate) fn boundary(
                 if operation == expected_operation
         ) || typed.access_borrow_factory(symbol).is_some()
         {
-            return Err(Diagnostic::error(
+            return Err(boundary_error(
+                LoweringRefusalKind::BoundaryIntrinsicCatalogMismatch,
                 "access lifecycle publisher lost its exact catalog declaration",
             ));
         }
@@ -105,25 +112,35 @@ pub(crate) fn boundary(
         .trait_machine_signature(symbol)
         .filter(|(owner, requirement)| owner.is_boundary && requirement.symbol == symbol)
         .ok_or_else(|| {
-            Diagnostic::error("boundary declaration has no exact owning trait and requirement")
+            boundary_error(
+                LoweringRefusalKind::InvalidBoundaryOwner,
+                "boundary declaration has no exact owning trait and requirement",
+            )
         })?;
     if !owner.type_parameters.is_empty()
         || !owner.lifetime_parameters.is_empty()
         || !requirement.type_parameters.is_empty()
     {
-        return Err(Diagnostic::error(
+        return Err(boundary_error(
+            LoweringRefusalKind::IncompleteBoundaryTelescope,
             "boundary declaration needs its complete applied telescope",
         ));
     }
     if signature.declared_crash_routes().is_none() {
-        return Err(Diagnostic::error(
+        return Err(boundary_error(
+            LoweringRefusalKind::MissingBoundaryCrashCeiling,
             "boundary declaration has no published crash ceiling",
         ));
     }
     let sources = source_admission::source_identity::toolchain_source_identities(
         typed.symbols.source_files(),
     )
-    .map_err(|_| Diagnostic::error("a boundary toolchain source has no exact identity"))?;
+    .map_err(|_| {
+        boundary_error(
+            LoweringRefusalKind::MissingBoundarySourceIdentity,
+            "a boundary toolchain source has no exact identity",
+        )
+    })?;
     let service_declaration = service_declaration_commitment(typed, owner)?;
     let (owner, source, method_arguments) = trait_requirement(
         typed,
@@ -133,7 +150,12 @@ pub(crate) fn boundary(
         published,
         identities,
     )
-    .map_err(Diagnostic::error)?;
+    .map_err(|reason| {
+        boundary_error(
+            LoweringRefusalKind::BoundaryContractPublicationFailed,
+            reason,
+        )
+    })?;
     Ok((
         owner,
         terminal_psi::CheckedBoundaryCallable {
@@ -162,19 +184,24 @@ pub(super) fn primitive_boundary(
     ),
     Diagnostic,
 > {
-    let machine = typed
-        .machine_by_symbol(symbol)
-        .ok_or_else(|| Diagnostic::error("primitive has no machine declaration"))?;
+    let machine = typed.machine_by_symbol(symbol).ok_or_else(|| {
+        boundary_error(
+            LoweringRefusalKind::InvalidBoundaryOwner,
+            "primitive has no machine declaration",
+        )
+    })?;
     let terminal_psi::CheckedBoundaryExecution::HostedPrimitive { operation, .. } = execution
     else {
-        return Err(Diagnostic::error(
+        return Err(boundary_error(
+            LoweringRefusalKind::BoundaryIntrinsicCatalogMismatch,
             "primitive publisher has no exact hosted operation",
         ));
     };
     if typed.symbols.sealed_intrinsic(symbol)
         != Some(language_core::sealed_intrinsics::SealedIntrinsic::HostedPrimitive(operation))
     {
-        return Err(Diagnostic::error(
+        return Err(boundary_error(
+            LoweringRefusalKind::BoundaryIntrinsicCatalogMismatch,
             "primitive publisher lost its exact catalog custody",
         ));
     }
@@ -184,25 +211,34 @@ pub(super) fn primitive_boundary(
         .map(|edge| {
             crate::source_state::machine::resolve_satisfied_declaration(typed, machine, edge)
         });
-    let requirement = requirements
-        .next()
-        .flatten()
-        .ok_or_else(|| Diagnostic::error("primitive has no exact satisfied requirement"))?;
+    let requirement = requirements.next().flatten().ok_or_else(|| {
+        boundary_error(
+            LoweringRefusalKind::InvalidPrimitiveServiceRequirement,
+            "primitive has no exact satisfied requirement",
+        )
+    })?;
     if requirements.next().is_some() {
-        return Err(Diagnostic::error(
+        return Err(boundary_error(
+            LoweringRefusalKind::InvalidPrimitiveServiceRequirement,
             "primitive has multiple satisfied requirements",
         ));
     }
     let (service, declared) = typed
         .trait_machine_signature(requirement.symbol())
         .filter(|(owner, required)| owner.is_boundary && required.symbol == requirement.symbol())
-        .ok_or_else(|| Diagnostic::error("primitive requirement has no exact declaring service"))?;
+        .ok_or_else(|| {
+            boundary_error(
+                LoweringRefusalKind::InvalidPrimitiveServiceRequirement,
+                "primitive requirement has no exact declaring service",
+            )
+        })?;
     if typed
         .symbols
         .sealed_member_intrinsic(service.symbol, declared.name.as_str())
         != Some(language_core::sealed_intrinsics::SealedIntrinsic::HostedRequirement(operation))
     {
-        return Err(Diagnostic::error(
+        return Err(boundary_error(
+            LoweringRefusalKind::InvalidPrimitiveServiceRequirement,
             "primitive operation differs from its declared service requirement",
         ));
     }
@@ -242,12 +278,20 @@ pub(super) fn top_level_boundary(
         typed.machine_by_symbol(symbol)
     {
         let Some([state]) = typed.machine_states(machine).as_array() else {
-            return Err(Diagnostic::error("primitive has no exact entry state"));
+            return Err(boundary_error(
+                LoweringRefusalKind::InvalidBoundaryOwner,
+                "primitive has no exact entry state",
+            ));
         };
         let callable = typed
             .machine_callable_identity_text(machine)
             .filter(|text| !text.is_empty())
-            .ok_or_else(|| Diagnostic::error("primitive has no callable identity"))?;
+            .ok_or_else(|| {
+                boundary_error(
+                    LoweringRefusalKind::InvalidBoundaryOwner,
+                    "primitive has no callable identity",
+                )
+            })?;
         (
             state.symbol,
             typed.state_parameters(state),
@@ -257,11 +301,19 @@ pub(super) fn top_level_boundary(
         )
     } else {
         if execution != terminal_psi::CheckedBoundaryExecution::NumericPrimitive {
-            return Err(Diagnostic::error("primitive has no machine declaration"));
+            return Err(boundary_error(
+                LoweringRefusalKind::InvalidBoundaryOwner,
+                "primitive has no machine declaration",
+            ));
         }
         let requirement = crate::source_state::declarations::intrinsic_requirements::IntrinsicRequirement::by_symbol(typed, symbol)
                 .filter(|requirement| requirement.kind == crate::source_state::declarations::intrinsic_requirements::IntrinsicRequirementKind::Operator)
-                .ok_or_else(|| Diagnostic::error("primitive has no exact operator declaration"))?;
+                .ok_or_else(|| {
+                    boundary_error(
+                        LoweringRefusalKind::InvalidBoundaryOwner,
+                        "primitive has no exact operator declaration",
+                    )
+                })?;
         (
             requirement.symbol,
             requirement.parameters,
@@ -273,10 +325,16 @@ pub(super) fn top_level_boundary(
     let sources = source_admission::source_identity::toolchain_source_identities(
         typed.symbols.source_files(),
     )
-    .map_err(|_| Diagnostic::error("primitive source has no exact identity"))?;
-    let owner = NominalDeclarationIdentity::new(
-        nominal(typed, &sources, symbol, identities).map_err(Diagnostic::error)?,
-    );
+    .map_err(|_| {
+        boundary_error(
+            LoweringRefusalKind::MissingBoundarySourceIdentity,
+            "primitive source has no exact identity",
+        )
+    })?;
+    let owner =
+        NominalDeclarationIdentity::new(nominal(typed, &sources, symbol, identities).map_err(
+            |reason| boundary_error(LoweringRefusalKind::MissingBoundarySourceIdentity, reason),
+        )?);
     // An activation or interrupt context view transports loans between its inputs
     // and result. Publish their region ordinals and the exact callable selected.
     let (parameter_types, result_type) = if matches!(
@@ -290,7 +348,12 @@ pub(super) fn top_level_boundary(
             typed
                 .type_identity_text(typed.package_qualified_type_identity(reference))
                 .filter(|text| !text.is_empty())
-                .ok_or_else(|| Diagnostic::error("primitive signature type has no identity"))
+                .ok_or_else(|| {
+                    boundary_error(
+                        LoweringRefusalKind::MissingBoundarySourceIdentity,
+                        "primitive signature type has no identity",
+                    )
+                })
         };
         let parameters = formals
             .iter()
@@ -308,13 +371,21 @@ pub(super) fn top_level_boundary(
         &result_type,
         &signature.requires,
         signature.ensures.iter(),
-        signature
-            .declared_crash_routes()
-            .ok_or_else(|| Diagnostic::error("primitive has no crash ceiling"))?,
+        signature.declared_crash_routes().ok_or_else(|| {
+            boundary_error(
+                LoweringRefusalKind::MissingBoundaryCrashCeiling,
+                "primitive has no crash ceiling",
+            )
+        })?,
         signature,
         published,
     )
-    .map_err(Diagnostic::error)?;
+    .map_err(|reason| {
+        boundary_error(
+            LoweringRefusalKind::BoundaryContractPublicationFailed,
+            reason,
+        )
+    })?;
     let specialization = header
         .application
         .as_ref()
@@ -323,10 +394,13 @@ pub(super) fn top_level_boundary(
     let source = CheckedMachineDeclaration {
         machine: owner.clone(),
         state: NominalDeclarationIdentity::new(
-            nominal(typed, &sources, entry, identities).map_err(Diagnostic::error)?,
+            nominal(typed, &sources, entry, identities).map_err(|reason| {
+                boundary_error(LoweringRefusalKind::MissingBoundarySourceIdentity, reason)
+            })?,
         ),
-        semantic_declaration: semantic_identity(typed, symbol, identities)
-            .map_err(Diagnostic::error)?,
+        semantic_declaration: semantic_identity(typed, symbol, identities).map_err(|reason| {
+            boundary_error(LoweringRefusalKind::MissingBoundarySourceIdentity, reason)
+        })?,
         parameter_types: parameter_types
             .iter()
             .map(|text| identities.intern(text))
@@ -728,4 +802,72 @@ pub(crate) fn invocation_local(
             symbol.generation()
         ))
         .map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diagnostics::RefusalKind;
+
+    fn empty_header() -> BoundaryDeclarationSource {
+        BoundaryDeclarationSource {
+            callable: String::new(),
+            machine: String::new(),
+            state: String::new(),
+            semantic: String::new(),
+            parameter_types: Vec::new(),
+            parameter_modes: Vec::new(),
+            result_type: String::new(),
+            may_suspend: false,
+            may_block: false,
+            application: None,
+        }
+    }
+
+    #[test]
+    fn boundary_contract_refusals_attach_structured_lowering_kinds() {
+        let typed = TypedTrees::default();
+        let header = empty_header();
+        let signature = Signature::unread();
+        let published = Published {
+            reach: &[],
+            entries: &[],
+            operational: [false, false],
+        };
+        let mut identities = TerminalIdentityTableBuilder::default();
+
+        let intrinsic_err = boundary(
+            &typed,
+            SymbolHandle::default(),
+            &header,
+            terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts,
+            &signature,
+            published,
+            &mut identities,
+        )
+        .unwrap_err();
+        assert_eq!(
+            intrinsic_err.refusal_kind,
+            Some(RefusalKind::Lowering(
+                LoweringRefusalKind::BoundaryIntrinsicCatalogMismatch
+            ))
+        );
+
+        let owner_err = boundary(
+            &typed,
+            SymbolHandle::default(),
+            &header,
+            terminal_psi::CheckedBoundaryExecution::Provider,
+            &signature,
+            published,
+            &mut identities,
+        )
+        .unwrap_err();
+        assert_eq!(
+            owner_err.refusal_kind,
+            Some(RefusalKind::Lowering(
+                LoweringRefusalKind::InvalidBoundaryOwner
+            ))
+        );
+    }
 }

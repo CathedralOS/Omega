@@ -212,11 +212,11 @@ fn stage_04_refuses_inputs_it_cannot_match_to_this_program() {
     let text = aliases("FIRST");
     let program = typed(&[("main.omg", &text)]);
     let twin = typed(&[("main.omg", &text)]);
-    let refusal = |rows: &[ValueInputs]| -> Vec<String> {
+    let refusal = |rows: &[ValueInputs]| -> Vec<Option<diagnostics::RefusalKind>> {
         prepare_typed_trees(program.clone(), rows, &[])
             .unwrap_err()
             .into_iter()
-            .map(|diagnostic| diagnostic.message)
+            .map(|diagnostic| diagnostic.refusal_kind)
             .collect()
     };
     assert_eq!(
@@ -225,7 +225,9 @@ fn stage_04_refuses_inputs_it_cannot_match_to_this_program() {
     );
     assert_eq!(
         refusal(&[input(&twin, "COPY", &["FIRST"])]),
-        ["prepared value inputs belong to another source program"]
+        [Some(diagnostics::RefusalKind::Preparation(
+            diagnostics::PreparationRefusalKind::ForeignPreparedValueInputs
+        ))]
     );
 
     let width = typed(&[("main.omg", &format!("{WIDTH} {text}"))]);
@@ -243,9 +245,11 @@ fn stage_04_refuses_inputs_it_cannot_match_to_this_program() {
         prepare_typed_trees(width.clone(), &[not_a_constant], &[])
             .unwrap_err()
             .into_iter()
-            .map(|diagnostic| diagnostic.message)
+            .map(|diagnostic| diagnostic.refusal_kind)
             .collect::<Vec<_>>(),
-        ["source preparation lost a demanded constant declaration"]
+        [Some(diagnostics::RefusalKind::Preparation(
+            diagnostics::PreparationRefusalKind::MissingDemandedConstant
+        ))]
     );
 }
 
