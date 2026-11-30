@@ -18,4 +18,4 @@ verified-optimization-input = { path = "../../psi-to-native/representations/abst
 [dev-dependencies]
 image = { path = "../../psi-to-native/pipeline/15_objects-to-image/image" }
 image-macho = { path = "../../psi-to-native/pipeline/15_objects-to-image/image-macho" }
-object-file = { path = "../../psi-to-native/pipeline/14_placed-functions-to-objects" }
+native-object = { path = "../../psi-to-native/representations/object-file" }

@@ -11,7 +11,7 @@ impl crate::ObjectArtifact {
     fn original_bss(
         &self,
     ) -> Result<
-        Option<(arena::Handle<object_file::SectionPlan>, usize, usize)>,
+        Option<(arena::Handle<native_object::SectionPlan>, usize, usize)>,
         diagnostics::Diagnostic,
     > {
         let mut sections = self
@@ -19,7 +19,7 @@ impl crate::ObjectArtifact {
             .layout
             .sections
             .iter()
-            .filter(|(_, section)| section.kind == object_file::SectionKind::Bss);
+            .filter(|(_, section)| section.kind == native_object::SectionKind::Bss);
         let existing = sections
             .next()
             .map(|(handle, section)| (handle, section.size, section.alignment));
@@ -845,8 +845,8 @@ pub(crate) mod callable_entry_transport {
         )
     }
 
-    pub type CallableEntryTransport = object_file::CallableEntryTransport;
-    pub type EncodedPrivateEntry = object_file::PrivateEntryObject;
+    pub type CallableEntryTransport = published_object::CallableEntryTransport;
+    pub type EncodedPrivateEntry = published_object::PrivateEntryObject;
     use physical_recipes::callable_entry::{identity_transport, native_entry_request_from_abi};
     pub(crate) fn validate_callable_transport(
         body: &ObjectArtifact,
@@ -1074,7 +1074,7 @@ pub(crate) mod foreign_adapter {
     ///
     /// Even with a genuine object, its public readback cannot replace the import code.
     /// ```compile_fail,E0308
-    /// fn replace(object: object_file::ForeignAdapterObject,
+    /// fn replace(object: published_object::ForeignAdapterObject,
     ///            imports: machine_code::import_code::EncodedImportProgram) {
     ///     let mut parts = object.into_parts();
     ///     parts.imports = imports;
@@ -1082,9 +1082,9 @@ pub(crate) mod foreign_adapter {
     /// }
     /// ```
     pub fn emit_native_foreign_adapter(
-        object: object_file::ForeignAdapterObject,
+        object: published_object::ForeignAdapterObject,
     ) -> Result<NativeForeignAdapterImage, Box<NativeForeignAdapterEmissionError>> {
-        let object_file::ForeignAdapterObjectParts {
+        let published_object::ForeignAdapterObjectParts {
             bridge,
             locator,
             application,
@@ -1668,7 +1668,7 @@ pub(crate) mod hosted_receiver {
                     };
                     use native_encoding::hosted_entry::encode_hosted_entry;
                     use native_encoding::imports::encode_import_program;
-                    use object_file::{RelocationKind, SymbolKind};
+                    use native_object::{RelocationKind, SymbolKind};
 
                     let target = target::NativeTarget::windows_arm64();
                     let rows = [
@@ -1802,7 +1802,7 @@ pub(crate) mod hosted_receiver {
                     let mut import_syms = Vec::new();
                     for locator in &encoded_entry.imports {
                         let handle = final_image.symbol_table.symbols.insert(FinalImageSymbol {
-                            name: object_file::normalized_foreign_import_symbol_name(locator),
+                            name: native_object::normalized_foreign_import_symbol_name(locator),
                             section: FinalImageSection::None,
                             offset: 0,
                             size: 0,
@@ -2098,7 +2098,7 @@ pub(crate) mod hosted_receiver {
                     };
                     use native_encoding::hosted_entry::encode_hosted_entry;
                     use native_encoding::imports::encode_import_program;
-                    use object_file::{RelocationKind, SymbolKind};
+                    use native_object::{RelocationKind, SymbolKind};
 
                     let storage = [ReceiverStorage {
                         contents: vec![0x29, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00],
@@ -2177,7 +2177,7 @@ pub(crate) mod hosted_receiver {
                     let mut import_syms = Vec::new();
                     for locator in &encoded.imports {
                         let handle = image.symbol_table.symbols.insert(FinalImageSymbol {
-                            name: object_file::normalized_foreign_import_symbol_name(locator),
+                            name: native_object::normalized_foreign_import_symbol_name(locator),
                             section: FinalImageSection::None,
                             offset: 0,
                             size: 0,
@@ -2531,7 +2531,7 @@ pub(crate) mod hosted_receiver {
                 .map_err(|_| invalid())?;
             let mut addresses = [0u64; machine_code::hosted_entry::WINDOWS_RECEIVER_IMPORTS.len()];
             for (slot, locator) in addresses.iter_mut().zip(locators) {
-                let name = object_file::normalized_foreign_import_symbol_name(&locator);
+                let name = native_object::normalized_foreign_import_symbol_name(&locator);
                 let mut matching = output.executable_regions.regions.iter().filter(|region| {
                     region.origin == image::FinalExecutableRegionOrigin::ImportThunk
                         && region.symbol == name
@@ -2783,9 +2783,9 @@ pub(crate) mod hosted_receiver {
 
     pub(crate) fn validate_image(
         artifact: &crate::ObjectArtifact,
-        object: &object_file::ObjectPlan,
+        object: &native_object::ObjectPlan,
         text: &[u8],
-        relocations: &object_file::RelocationPlan,
+        relocations: &native_object::RelocationPlan,
         shim: &crate::entries::hosted_unit_entry::EntryShim,
         output: &image::EmittedImageOutput,
     ) -> Result<(), Diagnostic> {
@@ -2949,9 +2949,9 @@ pub(crate) mod hosted_unit_entry {
         pub(super) fn validate(
             form: &UnitEntryForm,
             artifact: &crate::ObjectArtifact,
-            object: &object_file::ObjectPlan,
+            object: &native_object::ObjectPlan,
             text: &[u8],
-            relocations: &object_file::RelocationPlan,
+            relocations: &native_object::RelocationPlan,
             shim: &super::EntryShim,
             output: &image::EmittedImageOutput,
         ) -> Result<(), Diagnostic> {
@@ -2995,7 +2995,7 @@ pub(crate) mod hosted_unit_entry {
         use super::{EntryShim, UnitEntryForm};
         use crate::entries::hosted_entry_storage::HostedEntryPartitions;
         use diagnostics::Diagnostic;
-        use object_file::ObjectPlan;
+        use native_object::ObjectPlan;
 
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub(crate) struct HostedUnitStackPlan {
@@ -3200,8 +3200,8 @@ pub(crate) mod hosted_unit_entry {
             #[test]
             fn stack_switch_replay_rejects_changed_backing_call_restore_and_completion() {
                 let mut symbols = arena::Arena::new();
-                let scratch = symbols.insert(object_file::SymbolPlan::default());
-                let stack_top = symbols.insert(object_file::SymbolPlan::default());
+                let scratch = symbols.insert(native_object::SymbolPlan::default());
+                let stack_top = symbols.insert(native_object::SymbolPlan::default());
                 let storage = HostedEntryStorage {
                     scratch,
                     stack_top,
@@ -3294,7 +3294,7 @@ pub(crate) mod hosted_unit_entry {
     }
 
     use diagnostics::Diagnostic;
-    use object_file::{
+    use native_object::{
         ObjectPlan, ObjectSymbolHandle, SectionKind, SymbolKind, SymbolPlan, SymbolSection,
     };
 
@@ -3351,14 +3351,14 @@ pub(crate) mod hosted_unit_entry {
     pub(crate) struct PreparedEntry {
         pub object: ObjectPlan,
         pub text: Vec<u8>,
-        pub relocations: object_file::RelocationPlan,
+        pub relocations: native_object::RelocationPlan,
         pub shim: EntryShim,
     }
 
     pub(crate) struct PreparedParts<'a> {
         pub object: &'a ObjectPlan,
         pub text_bytes: &'a [u8],
-        pub relocations: &'a object_file::RelocationPlan,
+        pub relocations: &'a native_object::RelocationPlan,
         pub entry_shim: Option<&'a EntryShim>,
     }
 
@@ -3517,7 +3517,7 @@ pub(crate) mod hosted_unit_entry {
         byte_count: usize,
         output: &image::EmittedImageOutput,
     ) -> bool {
-        let name = object_file::object_symbol_name(object, symbol);
+        let name = native_object::object_symbol_name(object, symbol);
         output
             .executable_regions
             .regions
@@ -3537,7 +3537,7 @@ pub(crate) mod hosted_unit_entry {
         artifact: &crate::ObjectArtifact,
         object: &ObjectPlan,
         text: &[u8],
-        relocations: &object_file::RelocationPlan,
+        relocations: &native_object::RelocationPlan,
         output: &image::EmittedImageOutput,
     ) -> Result<(), Diagnostic> {
         let form = unit_entry_form(artifact.target)
@@ -4127,7 +4127,7 @@ pub(crate) mod physical_entry {
     use crate::object::object_artifact::stack_demand::derive_body_stack_demand;
     use calling_conventions::BoundaryEntryPlan;
     use diagnostics::Diagnostic;
-    use object_file::{
+    use native_object::{
         ObjectPlan, ObjectSymbolHandle, RelocationKind, RelocationOrigin, SectionKind, SectionPlan,
         SymbolKind, SymbolPlan, SymbolSection,
     };
@@ -4664,7 +4664,7 @@ pub(crate) mod physical_entry {
         }
     }
 
-    pub type EncodedPhysicalEntry = object_file::program_entry_object::PhysicalProgramObject<
+    pub type EncodedPhysicalEntry = published_object::PhysicalProgramObject<
         physical_recipes::physical_entry::PhysicalEntryContext<
             verified_optimization_input::AdmittedPhysicalEntry,
             program_entry_contracts::ProgramEntryPhysicalContractPlan,
@@ -4790,7 +4790,7 @@ pub(crate) mod physical_entry {
                 Destination::StackTop => (stack_top, 0),
                 Destination::Body => (artifact.entry_function().symbol, 0),
             };
-            relocations.push_record(object_file::RelocationRecord {
+            relocations.push_record(native_object::RelocationRecord {
                 origin: RelocationOrigin::Materialization {
                     object_symbol_handle: symbol,
                 },
@@ -4829,7 +4829,7 @@ pub(crate) mod physical_entry {
         artifact: &ObjectArtifact,
         object: &ObjectPlan,
         text: &[u8],
-        relocations: &object_file::RelocationPlan,
+        relocations: &native_object::RelocationPlan,
         symbol: ObjectSymbolHandle,
         offset: usize,
         output: &image::EmittedImageOutput,

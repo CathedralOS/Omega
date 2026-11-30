@@ -1,5 +1,6 @@
 //! Resolve the foreign-call physical plan against current placed instruction
 //! spans. No selected function or earlier executable program is read here.
+
 use machine_code::foreign_call_plans::{
     ForeignCallPlanError, InstructionSpanObligation, InstructionSpanSequence,
     PhysicalForeignCallPlan,

@@ -16,7 +16,7 @@ tokens or replay evidence a stage keeps beside it.
 | `register-homes/` | [`AllocatedBody`](register-homes/published), containing the shared selected program and [`RegisterHomePlan`](register-homes/src/lib.rs) | [stage 07](../pipeline/07_selected-instructions-to-register-homes/src/allocation/register_allocation.rs) consumes the selected program stage 06 hands it and publishes its current allocation; stage 08 consumes that current allocation's facts. |
 | `post-allocation-machine/` | [`MachineBody`](post-allocation-machine/published), containing [`PostAllocationMachineProgram`](post-allocation-machine/src/program.rs) and physical choices in [`PostAllocationMachinePlan`](post-allocation-machine/src/lib.rs) | [stage 08](../pipeline/08_register-homes-to-post-allocation-machine/src/lib.rs) derives physical machine instructions, carries settled preservation requirements, and hands stage 09 one `MachineBody`; frame planning and stage 11 read that current form. |
 | `machine-code/` | Encoding, resolved-layout, and emitted-code roots listed below | stages 11–13 and backend emission share this family while retaining distinct program forms. |
-| `object-file/` | [`ObjectPlan`](object-file/src/object_plan.rs), [`RelocationPlan`](object-file/src/object_plan.rs), symbol/section naming rules, and [`RelocationFreeObjectPlan`](object-file/src/relocation_free_object.rs) | [stage 14](../pipeline/14_placed-functions-to-objects/src/lib.rs) constructs linkable objects; stage 15 image writers (`image`, `image-elf`, `image-macho`, `image-pe`) consume `native-object` directly without linking stage 14. |
+| `object-file/` | [`ObjectPlan`](object-file/src/object_plan.rs), [`RelocationPlan`](object-file/src/object_plan.rs), [`RelocationFreeObjectPlan`](object-file/src/relocation_free_object.rs), and issued [`PublishedFunctionObject`](object-file/published/src/publication.rs) / entry objects in [`object-file/published/`](object-file/published/README.md) | [stage 14](../pipeline/14_placed-functions-to-objects/src/lib.rs) constructs and issues linkable objects through [`published-object-issuer`](object-file/published/issuer/src/lib.rs); all of stage 15 (`image`, `image-elf`, `image-macho`, `image-pe`, `image-emission`, `native-artifact`) consumes `native-object` and `published-object` directly without linking stage 14. |
 
 Other packages separate shared records and preparation from program roots:
 
@@ -101,7 +101,7 @@ reach the object only when a validator request retains them for
 
 [Callback function identity](function-identity/src/lib.rs) pairs the published Psi
 program with its callback placement. Admission, native program forms and object
-verification carry that same identity. The [object stage](../pipeline/14_placed-functions-to-objects/src/names.rs)
+verification carry that same identity. The [object-file representation](object-file/src/names.rs)
 gives a private callback its linker symbol when building an object.
 
 [Targets](../targets/) holds calling conventions and physical register models. Build retains the [provider plans](../../build/providers/plans/) and the native stages carry [boundary application evidence](operation-evidence/boundary-applications/boundary_applications.rs). [Installation admission](../verification/installation-admission/) checks handler and environment evidence. [Psi layout](../../psi/layouts/geometry/README.md) owns portable layout records and their interpretation.

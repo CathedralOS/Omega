@@ -80,7 +80,7 @@ rows so it can independently check the placed bytes. [Placement](pipeline/13_res
 | 11 encoding | 23,475 | `EncodedFunctionBody` and issued entry records | 12 and validator replay |
 | 12 layout | 4,396 | `ResolvedFunctionLayout` and resolved entry records | 13 and 14 |
 | 13 function placement | 10,004 | `FunctionPlacement` (`PlacedFunctionText` and optional `RetainedFrameApplication`) | 14 reads placed text; `FixedFrameCorrespondence` replays retained frame application |
-| 14 relocation-free object | 5,776 | `PublishedFunctionObject` | 15 |
+| 14 relocation-free object | 5,776 | `PublishedFunctionObject` and issued entry/bridge objects | 15 reads `published-object` and `native-object`; `FixedFrameCorrespondence` replays stage 14 container construction |
 | 15 objects and image | 51,561 | `FinishedNativeImage` | Build publication |
 
 There is no stage 03 or stage 10. Stage 09 binds installations itself (above). Stage 04 receives the abstract program Stage 02 lowered,

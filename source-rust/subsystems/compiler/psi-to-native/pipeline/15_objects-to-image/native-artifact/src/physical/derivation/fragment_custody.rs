@@ -14,13 +14,13 @@ use crate::physical::derivation::foreign_calls::floating_control;
 use crate::physical::fragment_publication::FragmentPublicationBinding;
 use calling_conventions::NativePlace;
 use calling_conventions::ValueLocation;
-use object_file::canonical_normalized_foreign_import_symbol_name;
+use native_object::canonical_normalized_foreign_import_symbol_name;
 
 #[derive(Clone, Copy)]
 pub(super) struct FragmentForeignCallRejoin<'a> {
     pub(super) import: Option<(
-        &'a object_file::RelocationFreeObjectUnresolvedForeignCall,
-        &'a object_file::RelocationFreeObjectNormalizedImport,
+        &'a native_object::RelocationFreeObjectUnresolvedForeignCall,
+        &'a native_object::RelocationFreeObjectNormalizedImport,
     )>,
     pub(super) record: &'a selected_instructions::SelectedNormalizedForeignCall,
     pub(super) call_span: &'a machine_code::PlacedInstructionSpan,

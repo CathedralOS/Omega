@@ -140,7 +140,7 @@ impl LaidOutPrivateBody {
     pub(super) fn construct_object(self) -> Result<PrivateBodyObject, Vec<Diagnostic>> {
         let emitted = self.callable.construct_object()?;
         let object = image_emission::bind_private_function_entry(
-            object_file::PrivateEntryObject::from_layout(self.entry),
+            object_file::build_private_entry_object(self.entry),
             Arc::new(emitted.projection.into_object()),
         )
         .map_err(|error| realization_error("callback entry ABI", error))?;

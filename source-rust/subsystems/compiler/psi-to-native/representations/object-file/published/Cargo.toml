@@ -1,0 +1,22 @@
+[package]
+name = "published-object"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+diagnostics = { path = "../../../../../../foundation/diagnostics" }
+encoded-body = { path = "../../machine-code/encoded" }
+function-identity = { path = "../../function-identity" }
+installation-admission = { path = "../../../verification/installation-admission" }
+machine-code = { path = "../../machine-code" }
+native-object = { path = ".." }
+physical-program = { path = "../../post-allocation-machine/body-facts" }
+physical-recipes = { path = "../../selected-instructions/physical-recipes" }
+placed-body = { path = "../../machine-code/placed" }
+published-object-issuer = { path = "issuer" }
+selected-instructions = { path = "../../selected-instructions" }
+semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+target = { path = "../../../targets/target" }
+target-vocabulary = { path = "../../target-operations/target-vocabulary" }
+terminal-psi = { path = "../../../../psi" }

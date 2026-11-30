@@ -6,7 +6,7 @@ relocations, and evidence gaps across physical evidence derivation.
 
 pub(crate) use crate::NormalizedForeignCallbackRelocation;
 use machine_code::{BoundaryExecutionRecord, PortEffectRecord};
-use object_file::{RelocationOrigin, relocation_kind_tag};
+use native_object::{RelocationOrigin, relocation_kind_tag};
 use semantic_vocabulary::{IntegerSign, ScalarType};
 use target::NativeTarget;
 use target_vocabulary::{
@@ -729,7 +729,7 @@ pub(crate) fn hash_target(
 
 pub(crate) fn hash_object_symbol(
     digest: &mut crate::digest_encoder::DomainDigestEncoder,
-    symbol: object_file::ObjectSymbolHandle,
+    symbol: native_object::ObjectSymbolHandle,
 ) {
     digest.byte(u8::from(symbol.is_valid()));
     digest.u64(u64::from(symbol.arena_index()));

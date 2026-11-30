@@ -13,7 +13,7 @@ use super::ValidatedOptimizedNativePhysicalEvidenceScope;
 
 #[derive(Debug, Clone)]
 pub(super) struct FragmentPublicationBinding {
-    publication: object_file::ObjectPublication,
+    publication: published_object::ObjectPublication,
     call_origins: Arc<machine_code::call_origins::PhysicalCallOrigins>,
     foreign_call_plans: Arc<machine_code::foreign_call_plans::PhysicalForeignCallPlans>,
 }
@@ -58,7 +58,7 @@ impl FragmentPublicationBinding {
         Ok(())
     }
 
-    pub(super) fn relocation_free_object(&self) -> &object_file::RelocationFreeObjectPlan {
+    pub(super) fn relocation_free_object(&self) -> &native_object::RelocationFreeObjectPlan {
         self.publication.object()
     }
 

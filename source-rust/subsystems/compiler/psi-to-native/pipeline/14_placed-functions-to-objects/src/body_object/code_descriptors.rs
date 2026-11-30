@@ -5,76 +5,11 @@ use crate::{
     SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection,
 };
 use machine_code::PlacedImageAddress;
-use terminal_psi::TerminalDynamicDispatchCatalog;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ObjectCodeDescriptorPool {
-    pub catalogs: target_vocabulary::NativeCodeCatalogs,
-    pub addresses: Vec<PlacedImageAddress>,
-    pub descriptors: Vec<ObjectCodeDescriptor>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ObjectCodeDescriptor {
-    pub source: CodeDescriptorSource,
-    pub symbol: ObjectSymbolHandle,
-    pub data_offset: usize,
-    pub byte_count: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CodeDescriptorSource {
-    ImplementationTable(u32),
-    Machine(semantic_vocabulary::MachineDescriptorId),
-}
-
-pub fn address_source(address: &PlacedImageAddress) -> Option<CodeDescriptorSource> {
-    address
-        .implementation_table()
-        .map(CodeDescriptorSource::ImplementationTable)
-        .or_else(|| {
-            address
-                .machine_descriptor()
-                .map(CodeDescriptorSource::Machine)
-        })
-}
-
-pub fn target_entries<'catalog>(
-    catalog: &'catalog TerminalDynamicDispatchCatalog,
-    callables: &'catalog terminal_psi::TerminalCallableCatalog,
-    source: CodeDescriptorSource,
-) -> Result<impl Iterator<Item = Option<semantic_vocabulary::MachineId>> + 'catalog, Error> {
-    let (rows, single) = match source {
-        CodeDescriptorSource::ImplementationTable(table) => {
-            let table = catalog
-                .table(table)
-                .filter(|row| row.id == table)
-                .ok_or(Error::Mismatch("code descriptor table is absent"))?;
-            let interface = catalog
-                .interface(table.interface)
-                .ok_or(Error::Mismatch("code descriptor table interface is absent"))?;
-            if table.rows.len() != interface.slots.len() {
-                return Err(Error::Mismatch("code descriptor table call shape changed"));
-            }
-            (
-                Some(table.rows.as_slice()),
-                table.rows.is_empty().then_some(None),
-            )
-        }
-        CodeDescriptorSource::Machine(descriptor) => {
-            let selected = callables
-                .descriptor(descriptor)
-                .ok_or(Error::Mismatch("machine descriptor is absent"))?;
-            if callables.contract(selected.contract).is_none() {
-                return Err(Error::Mismatch(
-                    "machine descriptor has no retained contract",
-                ));
-            }
-            (None, Some(Some(selected.machine)))
-        }
-    };
-    Ok(rows.into_iter().flatten().copied().chain(single))
-}
+pub use published_object::sections::{
+    CodeDescriptorSource, ObjectCodeDescriptor, ObjectCodeDescriptorPool,
+    code_descriptor_address_source as address_source,
+    code_descriptor_target_entries as target_entries,
+};
 
 pub fn place(
     catalogs: &target_vocabulary::NativeCodeCatalogs,
@@ -223,4 +158,111 @@ pub fn records_for_symbols(
         )?);
     }
     Ok(records)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RelocationKind, SymbolKind, SymbolPlan, SymbolSection};
+    use terminal_psi::{
+        TerminalDynamicDispatchCatalog, TerminalDynamicInterface, TerminalDynamicSlot,
+        TerminalDynamicTable,
+    };
+
+    fn catalog(
+        rows: Vec<Option<semantic_vocabulary::MachineId>>,
+    ) -> TerminalDynamicDispatchCatalog {
+        TerminalDynamicDispatchCatalog {
+            interfaces: vec![TerminalDynamicInterface {
+                id: 0,
+                identity: terminal_psi::TerminalIdentityIndex(1),
+                slots: (0..rows.len())
+                    .map(|slot| TerminalDynamicSlot {
+                        slot: slot as u32,
+                        declaring_trait_identity: terminal_psi::TerminalIdentityIndex(1),
+                        requirement_identity: terminal_psi::TerminalIdentityIndex(slot as u32),
+                        family_tuple: Vec::new(),
+                        scalar_parameters: Vec::new(),
+                        structural_parameters: Vec::new(),
+                        entry_claim_paths: Vec::new(),
+                        result: terminal_psi::BoundaryMachineResult::Unit,
+                        result_claim_paths: Vec::new(),
+                        result_reference_regions: Vec::new(),
+                    })
+                    .collect(),
+            }],
+            tables: vec![TerminalDynamicTable {
+                id: 0,
+                interface: 0,
+                implementation_identity: terminal_psi::TerminalIdentityIndex(2),
+                rows,
+            }],
+        }
+    }
+
+    #[test]
+    fn trap_rows_keep_slot_offsets_and_callable_relocations() {
+        let machine = semantic_vocabulary::MachineId::new(1).unwrap();
+        let catalog = catalog(vec![None, Some(machine), None, Some(machine)]);
+        let catalogs =
+            target_vocabulary::NativeCodeCatalogs::seal(catalog, Default::default()).unwrap();
+        let mut object = ObjectPlan::with_capacity(target::NativeTarget::macos_arm64(), 2, 2);
+        let (pool, data) = place(&catalogs, &[], &mut object).unwrap();
+        let pool = pool.unwrap();
+        assert_eq!(data, vec![0; 32]);
+        let symbol = object.layout.symbols.insert(SymbolPlan {
+            name: "function".into(),
+            section: SymbolSection::Section(SectionKind::Text),
+            offset: 0,
+            size: 4,
+            kind: SymbolKind::Function,
+        });
+        let relocations =
+            records_for_symbols(&pool, |selected| (selected == machine).then_some(symbol)).unwrap();
+        assert_eq!(
+            relocations
+                .iter()
+                .map(|record| record.offset)
+                .collect::<Vec<_>>(),
+            [8, 24]
+        );
+        assert!(relocations.iter().all(|record| {
+            record.symbol_handle == symbol
+                && record.kind == RelocationKind::Absolute64
+                && record.section == SectionKind::Data
+                && record.byte_width == 8
+        }));
+        assert_eq!(
+            records_for_symbols(&pool, |selected| (selected == machine).then_some(symbol))
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn empty_tables_keep_distinct_nonzero_storage() {
+        let mut catalog = catalog(Vec::new());
+        catalog.tables.push(TerminalDynamicTable {
+            id: 1,
+            interface: 0,
+            implementation_identity: terminal_psi::TerminalIdentityIndex(3),
+            rows: Vec::new(),
+        });
+        let mut object = ObjectPlan::with_capacity(target::NativeTarget::macos_arm64(), 1, 2);
+        let catalogs =
+            target_vocabulary::NativeCodeCatalogs::seal(catalog, Default::default()).unwrap();
+        let (pool, data) = place(&catalogs, &[], &mut object).unwrap();
+        let pool = pool.unwrap();
+        assert_eq!(data, vec![0; 16]);
+        assert_eq!(
+            pool.descriptors
+                .iter()
+                .map(|table| table.data_offset)
+                .collect::<Vec<_>>(),
+            [0, 8]
+        );
+        assert_ne!(pool.descriptors[0].symbol, pool.descriptors[1].symbol);
+        assert!(records_for_symbols(&pool, |_| None).unwrap().is_empty());
+    }
 }

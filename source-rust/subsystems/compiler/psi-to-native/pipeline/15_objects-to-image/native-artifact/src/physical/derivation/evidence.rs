@@ -39,7 +39,7 @@ use crate::physical::optimized_operator_occurrence;
 use crate::physical::{NativePhysicalEvidenceGap, NativePhysicalEvidenceGapSubject};
 use crate::{NativePhysicalEvidenceScope, NativeProviderExecution, NativeSelectedProviderPlan};
 use boundary_applications::TerminalBoundaryApplicationCoverage;
-use object_file::relocation_kind_tag;
+use native_object::relocation_kind_tag;
 use optimization_core::{
     NativeOptimizationProjectionIdentity, OptimizedBoundaryOccurrenceIdentity,
     OptimizedOperatorOccurrenceIdentity,
@@ -896,7 +896,7 @@ pub(crate) fn text_relocation_overlaps(
     (start, end): (usize, usize),
 ) -> bool {
     object.relocations().records().any(|(_, relocation)| {
-        relocation.section == object_file::SectionKind::Text
+        relocation.section == native_object::SectionKind::Text
             && ranges_overlap(
                 start,
                 end,

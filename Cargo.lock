@@ -989,7 +989,7 @@ dependencies = [
  "machine-code",
  "native-encoding",
  "native-execution-reach",
- "object-file",
+ "native-object",
  "operation-operands",
  "physical-program",
  "physical-recipes",
@@ -999,6 +999,7 @@ dependencies = [
  "provider-admission",
  "psi-entry-memory",
  "psi-publication-records",
+ "published-object",
  "register-model",
  "runtime-abi",
  "selected-instructions",
@@ -1415,7 +1416,7 @@ dependencies = [
  "native-binding-admission",
  "native-execution-reach",
  "native-intrinsics",
- "object-file",
+ "native-object",
  "operation-operands",
  "optimization-core",
  "platform-custody",
@@ -1425,6 +1426,7 @@ dependencies = [
  "psi-provider-selections",
  "psi-scalar-applications",
  "psi-target-layouts",
+ "published-object",
  "published-runtime-input",
  "runtime-abi",
  "selected-instructions",
@@ -1788,18 +1790,17 @@ dependencies = [
 name = "object-file"
 version = "0.1.0"
 dependencies = [
- "arena",
  "calling-conventions",
- "diagnostics",
  "encoded-body",
  "function-identity",
- "installation-admission",
  "machine-code",
  "native-object",
  "optimization-core",
  "physical-program",
  "physical-recipes",
  "placed-body",
+ "published-object",
+ "published-object-issuer",
  "resolved-layout",
  "runtime-abi",
  "selected-instructions",
@@ -2210,7 +2211,7 @@ dependencies = [
  "image",
  "image-macho",
  "native-artifact",
- "object-file",
+ "native-object",
  "platform-custody",
  "psi-authorization",
  "target",
@@ -2541,6 +2542,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "published-object"
+version = "0.1.0"
+dependencies = [
+ "diagnostics",
+ "encoded-body",
+ "function-identity",
+ "installation-admission",
+ "machine-code",
+ "native-object",
+ "physical-program",
+ "physical-recipes",
+ "placed-body",
+ "published-object-issuer",
+ "selected-instructions",
+ "semantic-vocabulary",
+ "target",
+ "target-vocabulary",
+ "terminal-psi",
+]
+
+[[package]]
+name = "published-object-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "published-object-verification"
 version = "0.1.0"
 dependencies = [
@@ -2555,6 +2581,7 @@ dependencies = [
  "image-emission",
  "installation-admission",
  "machine-code",
+ "object-file",
  "optimization-core",
  "optimization-unit-semantics",
  "post-allocation-machine",

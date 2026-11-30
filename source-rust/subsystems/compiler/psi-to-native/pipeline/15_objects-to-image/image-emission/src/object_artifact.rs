@@ -8,8 +8,8 @@ boundary/structural replay checks.
 
 mod carriers {
     use machine_code::{BoundarySettlementRecord, PortEffectRecord, SemanticCodeAttribution};
-    use object_file::{ObjectByteLiteralPool, ObjectForeignCall};
-    use object_file::{ObjectPlan, ObjectSymbolHandle, RelocationPlan};
+    use native_object::{ObjectPlan, ObjectSymbolHandle, RelocationPlan};
+    use published_object::{ObjectByteLiteralPool, ObjectForeignCall};
     use semantic_vocabulary::MachineId;
     use target::NativeTarget;
     use target_vocabulary::{CallSiteOwner, TerminalPsiProvenance};
@@ -55,7 +55,7 @@ mod carriers {
     }
 
     impl ObjectArtifact {
-        pub fn publication(&self) -> &object_file::ObjectPublication {
+        pub fn publication(&self) -> &published_object::ObjectPublication {
             self.emission_input.publication()
         }
 
@@ -137,7 +137,7 @@ mod carriers {
         /// private-body composition. Private bodies retain their own producers.
         pub fn retained_fragment_source(
             &self,
-        ) -> Option<&object_file::StagedOptimizedRelocationFreeObjectContainer> {
+        ) -> Option<&published_object::StagedOptimizedRelocationFreeObjectContainer> {
             self.retained_body_replay()
                 .map(crate::FragmentReplay::fragment_source)
         }
@@ -335,7 +335,7 @@ mod carriers {
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct ObjectFunction {
-        pub location: object_file::ObjectFunctionLocation,
+        pub location: published_object::ObjectFunctionLocation,
         pub attachment: Option<semantic_vocabulary::StructuralTypeId>,
         pub scalar_abi: Option<target_vocabulary::ScalarFunctionAbi>,
         pub mixed_structural_scalar_abi:
@@ -354,14 +354,14 @@ mod carriers {
     }
 
     impl std::ops::Deref for ObjectFunction {
-        type Target = object_file::ObjectFunctionLocation;
+        type Target = published_object::ObjectFunctionLocation;
 
         fn deref(&self) -> &Self::Target {
             &self.location
         }
     }
-    impl AsRef<object_file::ObjectFunctionLocation> for ObjectFunction {
-        fn as_ref(&self) -> &object_file::ObjectFunctionLocation {
+    impl AsRef<published_object::ObjectFunctionLocation> for ObjectFunction {
+        fn as_ref(&self) -> &published_object::ObjectFunctionLocation {
             &self.location
         }
     }
@@ -2067,7 +2067,7 @@ pub use carriers::{
 pub(crate) use carriers::{
     ObjectCompilerPrivateFunction, ObjectPortEffect, ObjectScalarStack, ObjectUnitStack,
 };
-pub use object_file::{
+pub use published_object::{
     ObjectForeignCall, derive_normalized_foreign_call_custody, fragment_instruction_span,
     place_foreign_call, resolve_instruction_sequence,
 };

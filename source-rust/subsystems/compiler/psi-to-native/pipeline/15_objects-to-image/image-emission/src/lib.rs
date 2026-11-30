@@ -108,5 +108,10 @@ pub use object::object_artifact::installed_stack::{
 mod object_input;
 
 /// Executable image bindings retain the exact origin of physical planning.
-pub type NativeEntryBridge = object_file::NativeEntryBridge;
-pub type NativeForeignBridge = object_file::NativeForeignBridge;
+/// Stage 15 reads `published-object` without linking stage 14's issuer:
+///
+/// ```compile_fail,E0432
+/// use published_object_issuer::OBJECT_PUBLISHER;
+/// ```
+pub type NativeEntryBridge = published_object::NativeEntryBridge;
+pub type NativeForeignBridge = published_object::NativeForeignBridge;

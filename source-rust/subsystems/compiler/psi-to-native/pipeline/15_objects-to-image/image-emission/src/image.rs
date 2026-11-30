@@ -261,7 +261,7 @@ pub(crate) mod entry_effects {
     ) -> Result<(), Diagnostic> {
         for private in artifact.private_functions() {
             let (handle, symbol) =
-                object_file::object_function_symbol(artifact.object(), private.identity)
+                native_object::object_function_symbol(artifact.object(), private.identity)
                     .ok_or_else(|| {
                         Diagnostic::error("entry state evidence lost its exact private identity")
                     })?;
@@ -354,8 +354,8 @@ pub(crate) mod entry_effects {
                 }
                 let symbol = symbols.get(binding.linked);
                 if symbol.section
-                    != object_file::SymbolSection::Section(object_file::SectionKind::Text)
-                    || symbol.kind != object_file::SymbolKind::Function
+                    != native_object::SymbolSection::Section(native_object::SectionKind::Text)
+                    || symbol.kind != native_object::SymbolKind::Function
                     || Some(symbol.offset) != private.text_offset.checked_add(body.text_offset)
                     || symbol.size != body.byte_count
                 {
@@ -438,8 +438,8 @@ pub(crate) mod entry_effects {
         let target = u64::try_from(body_offset)
             .map_err(|_| Diagnostic::error("entry body target exceeds u64"))?;
         let kind = match architecture {
-            target::Architecture::X86_64 => object_file::RelocationKind::X86_64Relative32,
-            target::Architecture::Aarch64 => object_file::RelocationKind::Aarch64Branch26,
+            target::Architecture::X86_64 => native_object::RelocationKind::X86_64Relative32,
+            target::Architecture::Aarch64 => native_object::RelocationKind::Aarch64Branch26,
         };
         image::validate_relative_relocation_target(kind, final_text, field, 0, target)
     }
@@ -772,7 +772,7 @@ pub(crate) mod final_image_validation {
             .layout
             .symbols
             .iter()
-            .filter(|(_, symbol)| symbol.kind == object_file::SymbolKind::Import)
+            .filter(|(_, symbol)| symbol.kind == native_object::SymbolKind::Import)
             .count();
         if artifact.target().object_format == target::ObjectFormat::MachO {
             image_macho::validate_macho_loader_mapping(
@@ -877,7 +877,7 @@ pub(crate) mod final_image_validation {
             )));
         }
         for function in &artifact.functions {
-            let symbol = object_file::object_symbol_name(object, function.symbol);
+            let symbol = native_object::object_symbol_name(object, function.symbol);
             let matching = compiler_regions
                 .iter()
                 .filter(|region| {
@@ -896,7 +896,7 @@ pub(crate) mod final_image_validation {
         for private in &artifact.private_functions {
             let function = &private.function;
             let Some((symbol_handle, symbol_plan)) =
-                object_file::object_function_symbol(object, private.identity)
+                native_object::object_function_symbol(object, private.identity)
             else {
                 return Err(Diagnostic::error(
                     "compiler-private callback function has no exact object identity binding",
@@ -928,7 +928,7 @@ pub(crate) mod final_image_validation {
             }) {
                 let symbol = remap(&private.symbol_bindings, helper.symbol)
                     .map_err(|error| Diagnostic::error(error.to_string()))?;
-                let name = object_file::object_symbol_name(object, symbol);
+                let name = native_object::object_symbol_name(object, symbol);
                 let offset = private
                     .text_offset
                     .checked_add(helper.text_offset)
@@ -1078,8 +1078,8 @@ pub(crate) mod final_image_validation {
 
     fn encoded_final_data_with_image_import_slots(
         artifact: &ObjectArtifact,
-        object: &object_file::ObjectPlan,
-        relocations: &object_file::RelocationPlan,
+        object: &native_object::ObjectPlan,
+        relocations: &native_object::RelocationPlan,
     ) -> Result<Vec<u8>, Diagnostic> {
         let mut encoded = artifact.data_bytes().to_vec();
         if artifact.target().object_format != target::ObjectFormat::MachO {
@@ -1091,7 +1091,7 @@ pub(crate) mod final_image_validation {
             .symbols
             .iter()
             .filter(|(handle, symbol)| {
-                symbol.kind == object_file::SymbolKind::Import
+                symbol.kind == native_object::SymbolKind::Import
                     && relocations
                         .records()
                         .any(|(_, relocation)| relocation.symbol_handle == *handle)
@@ -1113,8 +1113,8 @@ pub(crate) mod final_image_validation {
 
     fn validate_callback_relocation_targets(
         artifact: &ObjectArtifact,
-        object: &object_file::ObjectPlan,
-        relocations: &object_file::RelocationPlan,
+        object: &native_object::ObjectPlan,
+        relocations: &native_object::RelocationPlan,
         output: &EmittedImageOutput,
     ) -> Result<(), Diagnostic> {
         for namespace in namespaces(artifact) {
@@ -1137,7 +1137,7 @@ pub(crate) mod final_image_validation {
                             ));
                         }
                     };
-                    let (callback_symbol, callback_symbol_plan) = object_file::object_function_symbol(
+                    let (callback_symbol, callback_symbol_plan) = native_object::object_function_symbol(
                         object,
                         callback.target.callback_function,
                     )
@@ -1161,7 +1161,7 @@ pub(crate) mod final_image_validation {
                             })?,
                         )
                     };
-                    let expected_origin = object_file::RelocationOrigin::SemanticOperation {
+                    let expected_origin = native_object::RelocationOrigin::SemanticOperation {
                         function_symbol_handle: namespace
                             .symbol(function.symbol)
                             .map_err(|error| Diagnostic::error(error.to_string()))?,
@@ -1173,7 +1173,7 @@ pub(crate) mod final_image_validation {
                         } => {
                             vec![(
                                 relocation_offset,
-                                object_file::RelocationKind::X86_64Relative32,
+                                native_object::RelocationKind::X86_64Relative32,
                             )]
                         }
                         machine_code::CallbackAddressEncoding::Aarch64PageAddress {
@@ -1182,11 +1182,11 @@ pub(crate) mod final_image_validation {
                         } => vec![
                             (
                                 page_relocation_offset,
-                                object_file::RelocationKind::Aarch64Page21,
+                                native_object::RelocationKind::Aarch64Page21,
                             ),
                             (
                                 page_offset_relocation_offset,
-                                object_file::RelocationKind::Aarch64PageOffset12,
+                                native_object::RelocationKind::Aarch64PageOffset12,
                             ),
                         ],
                     };
@@ -1210,7 +1210,7 @@ pub(crate) mod final_image_validation {
                                 .iter()
                                 .filter(|relocation| {
                                     relocation.origin == expected_origin
-                                        && relocation.section == object_file::SectionKind::Text
+                                        && relocation.section == native_object::SectionKind::Text
                                         && relocation.offset == *offset
                                         && relocation.byte_width == 4
                                         && relocation.addend == 0
@@ -1461,7 +1461,7 @@ pub(crate) mod image_output {
 
     use diagnostics::Diagnostic;
     use image::{EmittedImageOutput, emitted_direct_executable_output};
-    use object_file::ObjectContainerOutput;
+    use native_object::ObjectContainerOutput;
     use target::{Architecture, NativeTarget, NormalizedElfInterpreterPlan, ObjectFormat};
     use terminal_psi::TerminalPsiIdentity;
 

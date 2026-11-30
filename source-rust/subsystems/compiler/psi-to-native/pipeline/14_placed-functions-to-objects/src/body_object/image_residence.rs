@@ -1,9 +1,7 @@
-use super::{Error, ObjectFunctionLocation, find_object_function, refuse_symbol_collision};
-use crate::{
-    ObjectPlan, ObjectSymbolHandle, RelocationOrigin, RelocationRecord, SymbolKind, SymbolPlan,
-    SymbolSection,
-};
+use super::{Error, ObjectFunctionLocation, find_object_function};
+use crate::{ObjectPlan, ObjectSymbolHandle, RelocationOrigin, RelocationRecord};
 use machine_code::{ImageAddressFields, PlacedImageAddress};
+pub use published_object::declare_image_residence_symbol as declare_symbol;
 use selected_instructions::SelectedImageAddressReference;
 pub fn observes_residence(address: &PlacedImageAddress) -> bool {
     address.reference == SelectedImageAddressReference::RetainedEntryStorageStart
@@ -26,18 +24,6 @@ pub(super) fn declare(
     } else {
         Ok(Default::default())
     }
-}
-
-pub fn declare_symbol(object: &mut ObjectPlan) -> Result<ObjectSymbolHandle, Error> {
-    let name = "omega_retained_entry_storage";
-    refuse_symbol_collision(object, name, "image residence symbol collision")?;
-    Ok(object.layout.symbols.insert(SymbolPlan {
-        name: name.into(),
-        section: SymbolSection::None,
-        offset: 0,
-        size: 0,
-        kind: SymbolKind::Object,
-    }))
 }
 
 pub fn records(
