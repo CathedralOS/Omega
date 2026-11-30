@@ -40,6 +40,24 @@ impl Program<'_> {
         };
         let cell = match self.typed.symbols.builtin_type_atom(*symbol) {
             Some(BuiltinTypeAtom::AtomicBool) => AtomicCellType::Boolean,
+            Some(BuiltinTypeAtom::AtomicI8) => {
+                AtomicCellType::Integer(IntegerType::new(IntegerSign::Signed, 8).expect("i8 width"))
+            }
+            Some(BuiltinTypeAtom::AtomicI16) => AtomicCellType::Integer(
+                IntegerType::new(IntegerSign::Signed, 16).expect("i16 width"),
+            ),
+            Some(BuiltinTypeAtom::AtomicI32) => AtomicCellType::Integer(
+                IntegerType::new(IntegerSign::Signed, 32).expect("i32 width"),
+            ),
+            Some(BuiltinTypeAtom::AtomicI64) => AtomicCellType::Integer(
+                IntegerType::new(IntegerSign::Signed, 64).expect("i64 width"),
+            ),
+            Some(BuiltinTypeAtom::AtomicU8) => AtomicCellType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 width"),
+            ),
+            Some(BuiltinTypeAtom::AtomicU16) => AtomicCellType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 16).expect("u16 width"),
+            ),
             Some(BuiltinTypeAtom::AtomicU32) => AtomicCellType::Integer(
                 IntegerType::new(IntegerSign::Unsigned, 32).expect("u32 width"),
             ),
@@ -581,11 +599,13 @@ impl Program<'_> {
             }
         };
         let (place, scalar) = self.atomic_place(machine, slots, assignment.target, true, true)?;
-        if !matches!(scalar, ScalarType::Integer(_)) {
+        if matches!(event, AtomicAccessEvent::ReadModifyWrite { .. })
+            && !matches!(scalar, ScalarType::Integer(_))
+        {
             return Err(reject(
                 machine,
                 source,
-                "atomic fetch and swap require an admitted integer resident",
+                "atomic fetch requires an admitted integer resident",
             ));
         }
         let declared = self.local_type(machine, local.type_reference)?;

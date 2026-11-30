@@ -1,6 +1,6 @@
 # Bounded atomic fetch
 
-Owning outcome: **ATOMIC-MEMORY-MODEL** in TASKS.md.
+Governing spec: [concurrency](../../../../../wiki/spec/language/concurrency.md).
 
 Fact: **A shared atomic fetch preserves its resident bound and ordering, and a load carries that bound into Exact subtraction.**
 
@@ -46,7 +46,7 @@ BOTH observations, including the integrated replay; that does not relabel the
 separate timeout. Two numeric proof failures reproduce on the fixed pre-repair
 compiler and likewise remain open. Concurrent contention, forced retry, formal
 memory-model axioms, target-refinement proofs and the broader
-**ATOMIC-MEMORY-MODEL** acceptance are not closed by this row.
+atomic memory-model acceptance are not closed by this row.
 
 <details>
 <summary>Earlier exact sources, controls and retained measurements</summary>
@@ -119,7 +119,7 @@ pre-repair source: `runtime_immutable_unsigned_bitwise_bounds_exit` and
 `scalar_state_return_keeps_byte_class`. Their positive oracles and failed
 summaries remain unchanged. This row does not close those proof gaps,
 concurrent contention, forced retry, formal memory-model axioms or target
-refinement proofs under **ATOMIC-MEMORY-MODEL**.
+refinement proofs under [concurrency](../../../../../wiki/spec/language/concurrency.md).
 
 The final documentation and record update changes no compiler, library, authored
 program, Build or oracle bytes. Executions keep the actual sources above; no

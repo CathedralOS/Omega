@@ -342,15 +342,15 @@ impl<'a> Storage<'a> {
                     }
                     _ => return Err(self.foreign(concerns, "atomic result differs from its event")),
                 }
-                if !matches!(
+                if matches!(
                     event,
-                    terminal_psi::AtomicAccessEvent::Load { .. }
-                        | terminal_psi::AtomicAccessEvent::Store { .. }
+                    terminal_psi::AtomicAccessEvent::ReadModifyWrite { .. }
                 ) && !matches!(cell.scalar_type(), ScalarType::Integer(_))
                 {
-                    return Err(
-                        self.foreign(concerns, "atomic update requires an integer resident")
-                    );
+                    return Err(self.foreign(
+                        concerns,
+                        "atomic read-modify-write requires an integer resident",
+                    ));
                 }
                 if event.modifies_resident() {
                     rows.push((leaf, Stored::Established));

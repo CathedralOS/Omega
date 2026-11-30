@@ -21,8 +21,16 @@ pub(crate) fn establish(
         return Err(invalid());
     };
     let custody = event.single_attempt_custody().ok_or_else(invalid)?;
-    let semantic_vocabulary::ClosedScalarType::Integer(integer) = scalar else {
-        return Err(invalid());
+    let integer = match scalar {
+        semantic_vocabulary::ClosedScalarType::Integer(integer) => integer,
+        semantic_vocabulary::ClosedScalarType::Boolean => {
+            semantic_vocabulary::ClosedIntegerType::new(
+                semantic_vocabulary::IntegerSign::Unsigned,
+                8,
+            )
+            .map_err(|_| invalid())?
+        }
+        _ => return Err(invalid()),
     };
     let declaration = source
         .structural

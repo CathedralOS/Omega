@@ -1,6 +1,6 @@
 # Bounded atomic residents
 
-Owning outcome: **ATOMIC-MEMORY-MODEL** in TASKS.md. The full item remains open.
+Governing spec: [concurrency](../../../../../wiki/spec/language/concurrency.md).
 
 Fact: **A shared atomic store preserves its resident bound and ordering, and a load carries that bound into Exact subtraction.**
 

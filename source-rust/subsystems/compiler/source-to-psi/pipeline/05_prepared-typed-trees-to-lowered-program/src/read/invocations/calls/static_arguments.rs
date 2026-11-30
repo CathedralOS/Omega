@@ -395,6 +395,17 @@ impl<'t> Program<'t> {
                     )
                 })?;
             self.applied_requirement(id, &header, arguments.types, arguments.type_sources)?
+        } else if self.typed.machine_by_symbol(target).is_some_and(|m| {
+            self.typed
+                .symbols
+                .sealed_declaration(target, m.name.as_str())
+                == Some(
+                    language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                        language_core::sealed_intrinsics::CompilerPrimitive::AtomicFence,
+                    ),
+                )
+        }) {
+            return Ok(None);
         } else if matches!(
             self.typed
                 .compiler_primitive_schema(target)
@@ -584,10 +595,24 @@ impl<'t> Program<'t> {
         let packed_target = self
             .entered_machine(invocation.target)
             .unwrap_or(invocation.target);
-        if !self
+        let is_atomic_fence = self
             .typed
-            .sealed_callable(packed_target)
-            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+            .machine_by_symbol(packed_target)
+            .is_some_and(|m| {
+                self.typed
+                    .symbols
+                    .sealed_declaration(packed_target, m.name.as_str())
+                    == Some(
+                        language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                            language_core::sealed_intrinsics::CompilerPrimitive::AtomicFence,
+                        ),
+                    )
+            });
+        if !is_atomic_fence
+            && !self
+                .typed
+                .sealed_callable(packed_target)
+                .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
             && let Some((
                 language_core::sealed_intrinsics::CompilerPrimitive::PackedInteger(primitive),
                 _,

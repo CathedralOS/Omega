@@ -36,6 +36,12 @@ impl PrimitiveType {
             | crate::BuiltinTypeAtom::UInt
             | crate::BuiltinTypeAtom::Int
             | crate::BuiltinTypeAtom::AtomicBool
+            | crate::BuiltinTypeAtom::AtomicI8
+            | crate::BuiltinTypeAtom::AtomicI16
+            | crate::BuiltinTypeAtom::AtomicI32
+            | crate::BuiltinTypeAtom::AtomicI64
+            | crate::BuiltinTypeAtom::AtomicU8
+            | crate::BuiltinTypeAtom::AtomicU16
             | crate::BuiltinTypeAtom::AtomicU32
             | crate::BuiltinTypeAtom::AtomicU64 => None,
         }

@@ -1,6 +1,6 @@
 # Shared atomic Boolean storage
 
-Owning outcome: **ATOMIC-MEMORY-MODEL** in `TASKS.md`.
+Governing spec: [concurrency](../../../../../wiki/spec/language/concurrency.md).
 
 Fact: **A shared atomic Boolean store preserves its exact cell and ordering,
 and its load observes the stored Boolean.** Every place copies this sentence.

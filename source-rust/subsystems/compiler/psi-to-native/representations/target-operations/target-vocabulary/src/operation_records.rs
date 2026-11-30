@@ -104,10 +104,7 @@ pub fn atomic_storage_integer_type_closed(
     // independent metadata callers close once in the wrapper above.
     match logical_type {
         ClosedScalarType::Boolean
-            if matches!(
-                event,
-                AtomicAccessEvent::Load { .. } | AtomicAccessEvent::Store { .. }
-            ) =>
+            if !matches!(event, AtomicAccessEvent::ReadModifyWrite { .. }) =>
         {
             semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 8).ok()
         }
