@@ -4,14 +4,13 @@ Start at [syntax_trees.rs](syntax_trees.rs). `SyntaxTrees` owns source identity,
 roots and tables. Their fields show the representation: declarations,
 expressions, statements, type references and retained source text. Construction,
 checkpoints, page adoption and root publication stay beside those structures.
-[lib.rs](lib.rs) only exposes that owner to Rust callers.
 
 | Follow the field or operation | Definition |
 | --- | --- |
-| `SyntaxTreeTables.items` | [declarations/items.rs](declarations/items.rs): item variants, their table and root handles; adjacent files own machines, data, domains, conformances, generic parameters, capabilities and proof declarations |
-| `SyntaxTreeTables.expressions` | [expressions/values.rs](expressions/values.rs): expression rows and their table; [display.rs](expressions/display.rs) formats diagnostic names and [float_spelling.rs](expressions/float_spelling.rs) retains authored floats |
+| `SyntaxTreeTables.items` | [declarations/mod.rs](declarations/mod.rs): item variants, their table and root handles; adjacent files own machines, data, domains, conformances, generic parameters, capabilities and proof declarations |
+| `SyntaxTreeTables.expressions` | [expressions/values.rs](expressions/values.rs): expression rows and their table; [display.rs](expressions/values/display.rs) formats diagnostic names and [float_spelling.rs](expressions/float_spelling.rs) retains authored floats |
 | `SyntaxTreeTables.statements` | [statements/control_flow.rs](statements/control_flow.rs): executable statements and transitions; [assembly.rs](statements/assembly.rs) owns assembly records |
-| `SyntaxTreeTables.type_references` | [types/references.rs](types/references.rs): type syntax and constraints. [preparation.rs](types/preparation.rs) owns expanded occurrences, normalized constant operands and their declaration origins |
+| `SyntaxTreeTables.type_references` | [types/mod.rs](types/mod.rs): type syntax and constraints. [preparation.rs](types/preparation.rs) owns expanded occurrences, normalized constant operands and their declaration origins |
 | `SyntaxTreeTables.text` | [text/owner.rs](text/owner.rs): retained source pages; [identifiers.rs](text/identifiers.rs) defines names and paths that refer to them |
 | `ParsedSource`, `ParsedSources`, `ParsedUnit` | [files/parsed.rs](files/parsed.rs): source/root associations and standalone reusable parses |
 | Copying between forests | [copying/items.rs](copying/items.rs) and [bodies.rs](copying/bodies.rs): declaration/body copying, preserving shared handles and text ownership |
@@ -37,7 +36,7 @@ syntax-specific equality, source ownership and page-admission rules. Moving them
 to foundation would make foundation depend on this representation. Keyword and
 punctuation classification similarly belongs to the token vocabulary.
 
-[tests/unit/](tests/unit/) contains the existing forest, node and text
-tests. No test bodies live in the representation files. Root exports retain the
-public vocabulary used by compiler consumers; domain folders expose the code
-that defines it.
+Unit tests live beside their owning modules (`forest_tests.rs` and per-module
+`tests.rs` files). No test bodies live in the representation files. Root exports
+retain the public vocabulary used by compiler consumers; domain folders expose
+the code that defines it.

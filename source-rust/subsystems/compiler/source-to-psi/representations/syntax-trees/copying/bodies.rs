@@ -49,13 +49,14 @@ macro_rules! copied_state_signature {
             service_reach_keyword_source_spans: $signature
                 .service_reach_keyword_source_spans
                 .clone(),
-            service_reaches: $self.copy_type_reference_handle_span($other, $signature.service_reaches),
+            service_reaches: $self
+                .copy_type_reference_handle_span($other, $signature.service_reaches),
             invokes: $self.copy_type_reference_handle_span($other, $signature.invokes),
             suspends_keyword_source_spans: $signature.suspends_keyword_source_spans.clone(),
             blocks_keyword_source_spans: $signature.blocks_keyword_source_spans.clone(),
             suspends: $signature.suspends,
             blocks: $signature.blocks,
-                admitted_same_stack_bytes: $signature.admitted_same_stack_bytes,
+            admitted_same_stack_bytes: $signature.admitted_same_stack_bytes,
             contracts: $self.copy_capability_contract_span($other, $signature.contracts),
             default_body: $signature
                 .default_body
@@ -640,9 +641,13 @@ impl SyntaxCopy<'_> {
                                 .then_some(crate::types::FixedArrayLength::Expression(*actual))
                         })
                         .or_else(|| {
-                            let actual = self.scoped_arguments.iter()
-                                .find(|argument| argument.binder == name.as_str(other))?.ty;
-                            if let TypeReferenceNode::Named(value) = self.type_references.type_reference(actual)
+                            let actual = self
+                                .scoped_arguments
+                                .iter()
+                                .find(|argument| argument.binder == name.as_str(other))?
+                                .ty;
+                            if let TypeReferenceNode::Named(value) =
+                                self.type_references.type_reference(actual)
                                 && let Ok(length) = value.as_str(&**self).parse()
                             {
                                 return Some(crate::types::FixedArrayLength::Literal(length));

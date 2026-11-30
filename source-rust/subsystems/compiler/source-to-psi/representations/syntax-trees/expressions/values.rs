@@ -897,9 +897,7 @@ pub enum MatchFieldAction {
     Waive,
 }
 
-#[path = "display.rs"]
 pub(crate) mod display;
 
 #[cfg(test)]
-#[path = "../tests/unit/expression_tests.rs"]
 mod tests;

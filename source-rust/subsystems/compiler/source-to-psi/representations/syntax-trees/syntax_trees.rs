@@ -1,8 +1,29 @@
 //! Unresolved syntax trees retain authored structure, source text and arena identities.
 //! `SyntaxTrees` owns roots and tables; follow their row types into the grammar domains.
 
-#[path = "statements/root_bindings.rs"]
-pub mod root_bindings;
+#![forbid(unsafe_code)]
+
+mod copying;
+pub mod declarations;
+mod expressions;
+mod files;
+mod statements;
+mod storage;
+mod text;
+pub mod types;
+
+#[cfg(test)]
+mod forest_tests;
+
+pub use declarations as item;
+pub use expressions::{float_spelling, values as expression};
+pub use files::parsed as source_files;
+pub use statements::{assembly, control_flow as statement, root_bindings};
+pub use text::{identifiers as identifier, owner as text_owner};
+
+pub(crate) use copying::items as item_copies;
+pub(crate) use storage::{equality, paged_tables as paged_roster, relocation};
+
 pub use equality::SyntaxEquivalent;
 pub use float_spelling::FloatSpelling;
 pub use item_copies::SuppliedSyntaxArgument;
@@ -310,52 +331,3 @@ impl crate::SyntaxTextContext for SyntaxTrees {
         self.text.source_text(source)
     }
 }
-
-#[path = "declarations/items.rs"]
-pub mod item;
-
-#[path = "statements/assembly.rs"]
-pub mod assembly;
-
-#[path = "statements/control_flow.rs"]
-pub mod statement;
-
-#[path = "text/identifiers.rs"]
-pub mod identifier;
-
-#[path = "text/owner.rs"]
-pub mod text_owner;
-
-#[path = "types/references.rs"]
-pub mod types;
-
-#[path = "expressions/values.rs"]
-pub mod expression;
-
-#[path = "expressions/float_spelling.rs"]
-pub mod float_spelling;
-
-#[path = "copying/bodies.rs"]
-pub(crate) mod body_copies;
-
-#[path = "copying/items.rs"]
-pub(crate) mod item_copies;
-
-#[path = "storage/equality.rs"]
-pub(crate) mod equality;
-
-#[path = "storage/relocation.rs"]
-pub(crate) mod relocation;
-
-#[path = "storage/paged_tables.rs"]
-pub(crate) mod paged_roster;
-
-#[path = "files/parsed.rs"]
-pub mod source_files;
-
-#[cfg(test)]
-#[path = "tests/unit/forest.rs"]
-pub(crate) mod tests;
-
-#[path = "copying/statement_paths.rs"]
-mod statement_paths;

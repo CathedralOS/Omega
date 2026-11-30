@@ -6,7 +6,7 @@ version.workspace = true
 
 [lib]
 name = "syntax_trees"
-path = "lib.rs"
+path = "syntax_trees.rs"
 
 [dependencies]
 source-files = { path = "../source-files" }

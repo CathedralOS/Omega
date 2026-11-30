@@ -1,6 +1,5 @@
 use crate::expression::ExpressionHandle;
 use crate::identifier::Identifier;
-#[path = "preparation.rs"]
 mod preparation;
 use crate::paged_roster::paged_roster;
 use arena::{Handle, HandleSpan, PagedArenaFrontier};
@@ -425,5 +424,4 @@ impl Default for TypeConstraintNode {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/types_tests.rs"]
 mod tests;
