@@ -1,0 +1,47 @@
+use super::super::Aarch64SelectedFormEncodingError as Error;
+use selected_instructions::{MemoryFenceKind, RegisterOperation, SystemRegister};
+pub(crate) use target_aarch64::form_effects::register_access::effects;
+
+const SYSREG_TABLE: [(SystemRegister, u16); 9] = [
+    (SystemRegister::SctlrEl1, 0xc080),
+    (SystemRegister::TcrEl1, 0xc102),
+    (SystemRegister::Ttbr0El1, 0xc100),
+    (SystemRegister::Ttbr1El1, 0xc101),
+    (SystemRegister::MairEl1, 0xc510),
+    (SystemRegister::VbarEl1, 0xc600),
+    (SystemRegister::TpidrEl1, 0xc684),
+    (SystemRegister::EsrEl1, 0xc290),
+    (SystemRegister::FarEl1, 0xc300),
+];
+
+pub(crate) fn encode_fence(kind: MemoryFenceKind) -> Option<Vec<u8>> {
+    let option: u32 = match kind {
+        MemoryFenceKind::Aarch64Load => 0xd,
+        MemoryFenceKind::Aarch64Store => 0xe,
+        MemoryFenceKind::Aarch64Full => 0xf,
+        _ => return None,
+    };
+    Some((0xd503_30bf_u32 | (option << 8)).to_le_bytes().to_vec())
+}
+
+pub(crate) fn encode(operation: RegisterOperation, regs: &[u8]) -> Result<Vec<u8>, Error> {
+    let [operand] = regs else {
+        return Err(Error::OperandCountMismatch);
+    };
+    if *operand > 30 || !operation.is_admitted() {
+        return Err(Error::AlternativeMismatch);
+    }
+    let (base, reg) = match operation {
+        RegisterOperation::SystemRead(r) => (0xd520_0000_u32, r),
+        RegisterOperation::SystemWrite(r) => (0xd500_0000_u32, r),
+        _ => return Err(Error::AlternativeMismatch),
+    };
+    let sel = SYSREG_TABLE
+        .iter()
+        .find(|(r, _)| *r == reg)
+        .map(|(_, s)| *s)
+        .ok_or(Error::AlternativeMismatch)?;
+    Ok((base | (u32::from(sel) << 5) | u32::from(*operand))
+        .to_le_bytes()
+        .to_vec())
+}
