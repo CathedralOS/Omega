@@ -134,9 +134,9 @@ allocation identity.
 
 Keep addressing compositional: operations take places and value sources,
 not one opcode for every source/destination pair.
-[Target structural values](target-operations/target-vocabulary/src/values.rs)
+[Target structural values](target-operations/target-vocabulary/src/operations/values.rs)
 keep place identity, complete projection paths, access, qualifications,
-shapes and placements. [Scalar homes](target-operations/target-vocabulary/src/storage.rs)
+shapes and placements. [Scalar homes](target-operations/target-vocabulary/src/operations/storage.rs)
 keep their scalar types and source identities. Resolve these facts from the
 checked representation and carry them; native consumers must not
 guess them from source spelling, pointer shape or a storage slot.

@@ -50,15 +50,18 @@ fn encode_access_view_catalog(
     bytes: &mut Vec<u8>,
     catalog: &structural_storage::structural_type_catalog::StructuralTypeCatalog,
 ) {
-    let views = psi_declaration_encoding::access::views::encode_access_view_catalog(catalog.access_views())
-        .expect("canonical access-view plans");
+    let views =
+        psi_declaration_encoding::access::views::encode_access_view_catalog(catalog.access_views())
+            .expect("canonical access-view plans");
     encode_len(bytes, views.len());
     bytes.extend_from_slice(&views);
     let lifecycles = catalog.access_lifecycle_identity_bytes();
     encode_len(bytes, lifecycles.len());
     bytes.extend_from_slice(lifecycles);
-    let inputs = psi_declaration_encoding::access::inputs::encode_access_view_input_catalog(catalog.access_view_inputs())
-        .expect("canonical placed-formal demands");
+    let inputs = psi_declaration_encoding::access::inputs::encode_access_view_input_catalog(
+        catalog.access_view_inputs(),
+    )
+    .expect("canonical placed-formal demands");
     encode_len(bytes, inputs.len());
     bytes.extend_from_slice(&inputs);
 }

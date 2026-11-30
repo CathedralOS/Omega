@@ -46,7 +46,7 @@ impl NativeCodeCatalogs {
         &self.0.callables
     }
 
-    pub(super) fn encode(&self, mut write: impl FnMut(&[u8])) {
+    pub(crate) fn encode(&self, mut write: impl FnMut(&[u8])) {
         for bytes in [&self.0.dynamic_bytes, &self.0.callable_bytes] {
             write(&(bytes.len() as u64).to_le_bytes());
             write(bytes);
