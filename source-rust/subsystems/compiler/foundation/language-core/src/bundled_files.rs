@@ -45,6 +45,7 @@ macro_rules! bundled_library_files {
             CoreStaticInterrupt => "core/static_interrupt.omg",
             CoreTask => "core/task.omg",
             CoreTaskRegister => "core/task_register.omg",
+            CoreUefiHandoffTermination => "core/uefi_handoff_termination.omg",
             CoreUnsafe => "core/unsafe.omg",
         }
     };
@@ -99,6 +100,7 @@ macro_rules! define_files {
                     Self::CoreProcessExitNative => Some(&core_revision::PROCESS_EXIT_NATIVE),
                     Self::CoreProgramImage => Some(&core_revision::PROGRAM_IMAGE),
                     Self::CoreReply => Some(&core_revision::REPLY),
+                    Self::CoreUefiHandoffTermination => Some(&core_revision::UEFI_HANDOFF_TERMINATION),
                     Self::CoreUnsafe => Some(&core_revision::UNSAFE),
                     _ => None,
                 }

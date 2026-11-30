@@ -57,7 +57,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **BUILD-OWNED-NATIVE-BINDINGS.** Complete [Build-owned native bindings](wiki/spec/build/foreign_bindings.md#build-owned-native-binding) after retiring `via` syntax.
   - Finish exact catalog custody and reject false authored backing ([controls](wiki/drafts/designs/runtime_provider_authority.md)). Keep executable-provider delivery separate; repair [UEFI/table custody](wiki/spec/build/foreign_bindings.md#migration-acceptance).
-  - Exercise the four `UefiBootServices` slots (dispatch-only `this`) and firmware console output (also-passed `this`) through [`FunctionFieldBinding`](wiki/spec/build/foreign_bindings.md#function-table-bindings). Supply sealed entries for handoff `transfer` and `firmware_return`.
 
 - **TOP-LEVEL-BOUNDARY-REQUIREMENTS.** Qualify [machine-supplied boundary operations](wiki/spec/language/machines.md#supply) through the Windows GUI provider.
   - Run the [window demo](samples/gui/window_demo/README.md) on Windows under native and Psi execution. Both executions must draw 60 frames, release the window, print `PASS: 60 frames blitted (exit 0)` and exit successfully.

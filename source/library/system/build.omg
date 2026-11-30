@@ -1,5 +1,6 @@
 use {omega}/language/core/external_binding.omg as native;
 use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 
 use clock.omg;
 use console.omg;
@@ -19,6 +20,7 @@ use posix_filesystem_adapter.omg;
 use posix_filesystem_host.omg;
 use process_exit.omg;
 use time_host.omg;
+use uefi_x86_64_handoff.omg as uefi_handoff;
 use windows_console_host.omg;
 use windows_filesystem_host.omg;
 use windows_gui_host.omg;
@@ -40,6 +42,8 @@ use targets/macos_arm64/filesystem_impl.omg as macos_arm64_filesystem_impl;
 use targets/macos_arm64/posix_filesystem_impl.omg as macos_arm64_posix_filesystem_impl;
 use targets/macos_arm64/time_host_impl.omg as macos_arm64_time_read;
 
+use targets/uefi_x86_64/tables.omg as uefi_tables;
+
 use targets/windows_arm64/console_impl.omg as windows_arm64_console_impl;
 
 use targets/windows_x86_64/clock_impl.omg as windows_x86_64_wait;
@@ -59,7 +63,7 @@ use targets/windows_x86_64/windows_filesystem_reparse_native.omg as windows_file
 use targets/windows_x86_64/windows_filesystem_transfer_native.omg as windows_filesystem_transfer;
 use targets/windows_x86_64/windows_gui_impl.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "system" };
     configure_clock(builder);
     configure_filesystem_providers(builder);
@@ -71,6 +75,7 @@ machine build(builder: @mutable BuildPlan) {
     configure_posix_filesystem_darwin(builder);
     configure_console(builder);
     configure_process_exit(builder);
+    configure_uefi_boot_services(builder);
     configure_windows_gui(builder);
     configure_macos_gui(builder);
     // Bind the complete ObjectiveC family once. String extents stay static.
@@ -1152,4 +1157,30 @@ machine configure_process_exit(builder: @mutable BuildPlan) {
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, macos_arm64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, macos_x86_64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, alpha_bootstrap);
+}
+
+// Bind the four UEFI x86-64 Boot Services table slots through their exact
+// reflected formals and `EfiBootServicesFields` members. `UefiBootServicesCalling`
+// marks `this` dispatch-only so firmware receives only the remaining arguments.
+machine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan) {
+    let allocate_pages: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pages::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::allocate_pages),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pages>(builder, uefi_x86_64, allocate_pages);
+    let free_pages: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::free_pages::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::free_pages),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::free_pages>(builder, uefi_x86_64, free_pages);
+    let get_memory_map: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::get_memory_map::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::get_memory_map),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::get_memory_map>(builder, uefi_x86_64, get_memory_map);
+    let exit_boot_services: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::exit_boot_services::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::exit_boot_services),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::exit_boot_services>(builder, uefi_x86_64, exit_boot_services);
 }

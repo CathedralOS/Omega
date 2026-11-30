@@ -31,6 +31,11 @@ fn saved_program_owners_match_the_producers_canonical_revisions() {
             "process_exit.omg",
             core_revision::PROCESS_EXIT,
         ),
+        (
+            BundledFile::CoreUefiHandoffTermination,
+            "uefi_handoff_termination.omg",
+            core_revision::UEFI_HANDOFF_TERMINATION,
+        ),
     ] {
         let actual = source_provenance::toolchain_owned_identity_digest(
             "core",

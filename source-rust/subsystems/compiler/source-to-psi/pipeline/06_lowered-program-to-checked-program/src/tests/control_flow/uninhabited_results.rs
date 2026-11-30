@@ -1225,9 +1225,10 @@ fn uefi_os_handoff_termination_publishes_never_and_checks_without_unreachable_lo
     }
     let main_source = r#"
 use {omega}/language/core/never.omg;
+use {omega}/language/core/uefi_handoff_termination.omg as handoff_termination;
 machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -> u32
-    reaches |handoff|::UefiOsHandoffTermination
-    invokes |handoff|::UefiOsHandoffTermination
+    reaches |handoff_termination|::UefiOsHandoffTermination
+    invokes |handoff_termination|::UefiOsHandoffTermination
 {
     transition ready {
         true -> |handoff|::uefi_os_handoff_terminal_transfer(terminal),
@@ -1293,6 +1294,27 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
     );
     for (file, text) in [
         (
+            "calling.omg",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../../../source/library/system/calling.omg"
+            )),
+        ),
+        (
+            "targets/uefi_x86_64/calling.omg",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../../../source/library/system/targets/uefi_x86_64/calling.omg"
+            )),
+        ),
+        (
+            "targets/windows_x86_64/calling.omg",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../../../source/library/system/targets/windows_x86_64/calling.omg"
+            )),
+        ),
+        (
             "targets/uefi_x86_64/handoff.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -1321,6 +1343,8 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
     for (file, text) in [
         core!("access/access.omg"),
         core!("algebra.omg"),
+        core!("byte_observation/byte_observation.omg"),
+        core!("c_layout.omg"),
         core!("content.omg"),
         core!("conversion.omg"),
         core!("device.omg"),
@@ -1332,6 +1356,7 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
         core!("reflect/reflect.omg"),
         core!("representation.omg"),
         core!("run.omg"),
+        core!("uefi_handoff_termination.omg"),
     ] {
         parse_file(
             core_root.join(file),
