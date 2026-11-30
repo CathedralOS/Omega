@@ -11,6 +11,10 @@ holds the machine plan, resolved layout, frame plan and frame protocol it was bu
 compare those plans and the contract itself, not a digest of it.
 */
 
+pub mod exit_requirements;
+pub mod frame_demands;
+pub mod metadata;
+
 use register_model::{RegisterUnitId, RegisterViewId};
 use selected_instructions::{
     MachineEncodedTrapBehavior, SelectedBlockId, SelectedInstructionId, VirtualRegisterId,

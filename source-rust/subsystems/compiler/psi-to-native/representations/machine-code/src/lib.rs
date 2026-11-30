@@ -1,278 +1,41 @@
+//! Machine-code records for native instruction encoding, layout, and placement.
+//!
+//! After register home assignment and post-allocation instruction realization
+//! (`PostAllocationMachinePlan`), machine code progresses through three distinct
+//! resolution levels owned by this crate:
+//! 1. `encoding` — layout-independent instruction byte rows (`SelectedFormEncoding`),
+//!    branch alternatives, image-address fixups, entry/import/companion code, and
+//!    settled encoding context.
+//! 2. `layout` — function-relative block and instruction layouts (`ResolvedMachineLayout`),
+//!    x86 branch relaxation records, layout requirements, code-layout attribution, and
+//!    dense text-section placement (`layout::text_section`).
+//! 3. `fragments` — realized function fragments (`FunctionFragmentEmissionPlan`),
+//!    fragment origins, and framed placed-body evidence (`fragments::placed_body`).
+//!
+//! Supporting domain modules hold whole-function exit contracts and frame demands
+//! (`functions`), target stack-frame layouts (`storage`), internal and foreign call
+//! plans (`calls`), boundary settlements and physical readback origins (`boundary`),
+//! and semantic code attribution (`provenance`).
 #![forbid(unsafe_code)]
-
-pub mod code_layout;
-mod companion_code;
-pub mod fixed_activation;
-pub mod import_code;
-#[cfg(feature = "test-support")]
-pub mod test_support;
-pub use companion_code::{EncodedAuxiliaryExport, WindowsInternetProviderCode};
-
-/*
-Machine-code records for native instruction encoding, layout and placement.
-
-After register home assignment and post-allocation instruction realization (`PostAllocationMachinePlan`),
-machine code progresses through three distinct resolution levels owned by this crate:
-1. `SelectedFormEncoding` (`encoding`) — layout-independent instruction byte rows (`SelectedFormEncodingRow`)
-   backed by a shared byte image and deduplicated decoded-footprint store (`SelectedFormEncodedRowStore`),
-   retaining symbolic frame displacements, deferred branch placeholders, and unresolved call/image fixups.
-2. `ResolvedMachineLayout` (`layout`) — function-relative block and instruction layouts with resolved
-   intra-function branch displacements and x86 conditional-branch relaxation evidence (`X86BranchRelaxationAttempt`,
-   `X86BranchRelaxationAction`).
-3. `FunctionFragmentEmissionPlan` (`fragments`) and `RelocationFreeTextSectionPlacement` (`layout::text_section`) —
-   realized function fragments, applied fixed-frame prologues/epilogues (`FunctionFragmentFrameApplication`),
-   whole-function exit contracts (`WholeFunctionExitContract`), and dense text-section placements with
-   in-section internal-call resolutions and object-bound import/image-address fixups.
-*/
-
-/*
-Why this crate separates representation data from stage admission:
-Every struct describes the current machine-code artifact and its retained roots so downstream
-stages and independent object/artifact verifiers can audit exact byte, fixup, and provenance
-correspondence without importing producer transformation passes. Records share the plans they were built from and
-checks compare those plans; constructing a record never grants lowering, optimization, or
-publication authority.
-*/
-
-pub(crate) use ::wire::digest_encoder;
-
-use register_model::RegisterViewId;
-use selected_instructions::{SelectedBlockId, SelectedInstructionId};
-use semantic_vocabulary::{InvocationSite, MachineId, OperationId, PlaceId};
-
-pub(crate) mod codec_bytes {
-    pub(crate) use ::wire::codec_bytes::push_encoded;
-}
-
-pub(crate) mod identity_encoding {
-    use super::*;
-
-    pub(crate) fn encode_views(
-        hasher: &mut digest_encoder::DomainDigestEncoder,
-        views: &[RegisterViewId],
-    ) {
-        hasher.u64(views.len() as u64);
-        for view in views {
-            hasher.raw(&view.0.to_le_bytes());
-        }
-    }
-
-    pub(crate) fn encode_conditional_branch_arm(
-        hasher: &mut digest_encoder::DomainDigestEncoder,
-        branch: &crate::ResolvedConditionalBranchEvidence,
-    ) {
-        hasher.byte(1);
-        hasher.byte(branch.predicate.rank());
-        hasher.raw(&branch.source_block.0.to_le_bytes());
-        hasher.raw(
-            &branch
-                .when_taken_edge
-                .map_or(0, |edge| edge.get())
-                .to_le_bytes(),
-        );
-        hasher.raw(&branch.when_taken_block.0.to_le_bytes());
-        hasher.raw(&branch.when_taken_offset.to_le_bytes());
-        hasher.raw(
-            &branch
-                .when_fallthrough_edge
-                .map_or(0, |edge| edge.get())
-                .to_le_bytes(),
-        );
-        hasher.raw(&branch.when_fallthrough_block.0.to_le_bytes());
-        hasher.raw(&branch.when_fallthrough_offset.to_le_bytes());
-        hasher.raw(&branch.byte_displacement.to_le_bytes());
-    }
-
-    pub(crate) fn encode_jump_arm(
-        hasher: &mut digest_encoder::DomainDigestEncoder,
-        jump: &crate::ResolvedJumpEvidence,
-    ) {
-        hasher.byte(2);
-        hasher.raw(&jump.source_block.0.to_le_bytes());
-        hasher.raw(&jump.target_edge.map_or(0, |edge| edge.get()).to_le_bytes());
-        hasher.raw(&jump.target_block.0.to_le_bytes());
-        hasher.raw(&jump.target_offset.to_le_bytes());
-        hasher.raw(&jump.byte_displacement.to_le_bytes());
-    }
-}
-
-pub(crate) fn encode_units(
-    hasher: &mut digest_encoder::DomainDigestEncoder,
-    units: &[register_model::RegisterUnitId],
-) {
-    hasher.u64(units.len() as u64);
-    for unit in units {
-        hasher.raw(&unit.0.to_le_bytes());
-    }
-}
-
-pub mod image_addresses {
-    use super::*;
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-    pub struct ByteLiteralReference {
-        pub operation: OperationId,
-        pub place: PlaceId,
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum ImageAddressFields {
-        X86_64Relative32 {
-            patch_offset: u64, // disp32 at the end of `lea reg, [rip + disp32]`, referenced from the next instruction.
-        },
-        Aarch64PageAddress {
-            page_patch_offset: u64,
-            page_offset_patch_offset: u64,
-        },
-    }
-
-    impl ImageAddressFields {
-        fn shifted_by(self, by: u64, offset: impl Fn(u64, u64) -> Option<u64>) -> Option<Self> {
-            Some(match self {
-                Self::X86_64Relative32 { patch_offset } => Self::X86_64Relative32 {
-                    patch_offset: offset(patch_offset, by)?,
-                },
-                Self::Aarch64PageAddress {
-                    page_patch_offset,
-                    page_offset_patch_offset,
-                } => Self::Aarch64PageAddress {
-                    page_patch_offset: offset(page_patch_offset, by)?,
-                    page_offset_patch_offset: offset(page_offset_patch_offset, by)?,
-                },
-            })
-        }
-
-        pub fn shifted(self, by: u64) -> Option<Self> {
-            self.shifted_by(by, u64::checked_add)
-        }
-
-        pub fn unshifted(self, by: u64) -> Option<Self> {
-            self.shifted_by(by, u64::checked_sub)
-        }
-
-        pub fn encode_identity(self, bytes: &mut Vec<u8>) {
-            match self {
-                Self::X86_64Relative32 { patch_offset } => {
-                    bytes.push(1);
-                    crate::codec_bytes::push_encoded(bytes, patch_offset.to_le_bytes());
-                }
-                Self::Aarch64PageAddress {
-                    page_patch_offset,
-                    page_offset_patch_offset,
-                } => {
-                    bytes.push(2);
-                    crate::codec_bytes::push_encoded(bytes, page_patch_offset.to_le_bytes());
-                    crate::codec_bytes::push_encoded(bytes, page_offset_patch_offset.to_le_bytes());
-                }
-            }
-        }
-    }
-
-    impl ByteLiteralReference {
-        pub fn encode_identity(self, bytes: &mut Vec<u8>) {
-            crate::codec_bytes::push_encoded(bytes, self.operation.get().to_le_bytes());
-            crate::codec_bytes::push_encoded(bytes, self.place.get().to_le_bytes());
-        }
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct SelectedFormImageAddressFixup {
-        pub reference: selected_instructions::SelectedImageAddressReference,
-        pub fields: ImageAddressFields,
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct FunctionFragmentImageAddressFixup {
-        pub reference: selected_instructions::SelectedImageAddressReference,
-        pub fields: ImageAddressFields,
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct PlacedImageAddress {
-        pub machine: MachineId,
-        pub block: SelectedBlockId,
-        pub instruction: SelectedInstructionId,
-        pub reference: selected_instructions::SelectedImageAddressReference,
-        pub operation: OperationId,
-        pub instruction_function_offset: u64,
-        pub instruction_section_offset: u64,
-        pub instruction_byte_count: u64,
-        pub fields: ImageAddressFields,
-    }
-
-    impl PlacedImageAddress {
-        pub fn byte_literal(&self) -> Option<ByteLiteralReference> {
-            match self.reference {
-                selected_instructions::SelectedImageAddressReference::ByteLiteral {
-                    operation,
-                    place,
-                } => Some(ByteLiteralReference { operation, place }),
-                _ => None,
-            }
-        }
-
-        pub fn implementation_table(&self) -> Option<u32> {
-            match self.reference {
-                selected_instructions::SelectedImageAddressReference::ImplementationTable {
-                    table,
-                } => Some(table),
-                _ => None,
-            }
-        }
-
-        pub fn machine_descriptor(&self) -> Option<semantic_vocabulary::MachineDescriptorId> {
-            match self.reference {
-                selected_instructions::SelectedImageAddressReference::MachineDescriptor {
-                    descriptor,
-                } => Some(descriptor),
-                _ => None,
-            }
-        }
-
-        pub fn encode_identity(&self, bytes: &mut Vec<u8>) {
-            crate::codec_bytes::push_encoded(bytes, self.machine.get().to_le_bytes());
-            crate::codec_bytes::push_encoded(bytes, self.block.0.to_le_bytes());
-            crate::codec_bytes::push_encoded(bytes, self.instruction.0.to_le_bytes());
-            self.reference.encode_identity(bytes);
-            crate::codec_bytes::push_encoded(bytes, self.operation.get().to_le_bytes());
-            crate::codec_bytes::push_encoded(bytes, self.instruction_function_offset.to_le_bytes());
-            crate::codec_bytes::push_encoded(bytes, self.instruction_section_offset.to_le_bytes());
-            crate::codec_bytes::push_encoded(bytes, self.instruction_byte_count.to_le_bytes());
-            self.fields.encode_identity(bytes);
-        }
-    }
-}
-
-pub mod provenance {
-    use super::*;
-
-    pub type SemanticCodeSite = operation_evidence::provenance::PsiProvenance;
-
-    pub fn semantic_code_site(site: InvocationSite) -> SemanticCodeSite {
-        match site {
-            InvocationSite::Operation(operation) => SemanticCodeSite::Operation(operation),
-            InvocationSite::InvokeNoNormal(edge)
-            | InvocationSite::ExternalCompletion(edge)
-            | InvocationSite::Cleanup { edge, .. } => SemanticCodeSite::Edge(edge),
-        }
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct SemanticCodeAttribution {
-        pub site: SemanticCodeSite,
-        pub operation_ordinal: usize,
-        pub code_offset: usize,
-        pub byte_count: usize,
-    }
-}
 
 pub mod boundary;
 pub mod calls;
 pub mod encoding;
 pub mod fragments;
 pub mod functions;
+mod identity_encoding;
 pub mod layout;
+pub mod provenance;
 pub mod storage;
+#[cfg(feature = "test-support")]
+pub mod test_support;
+
+pub(crate) use ::wire::digest_encoder;
+pub(crate) use identity_encoding::encode_units;
+
+pub(crate) mod codec_bytes {
+    pub(crate) use ::wire::codec_bytes::push_encoded;
+}
 
 #[doc(hidden)]
 pub use crate as machine_code;
@@ -281,14 +44,29 @@ pub use boundary::{
     BoundaryByteSequenceArgumentRecord, BoundaryExecutionRecord, BoundaryResultRecord,
     BoundaryScalarResultRecord, BoundarySettlementRecord, BoundaryStructuralResultRecord,
     CompletionProviderCustodyBinding, ExternalExecutionRecord, PortEffectRecord,
-    ProviderExecutionRecord, derive_completion_provider_custody, execution, ports, settlements,
+    ProviderExecutionRecord, cpu_origins, derive_completion_provider_custody, execution,
+    fault_origins, image_origins, physical_settlements as boundary_settlements, ports, settlements,
 };
 pub use calls::*;
+pub use calls::{
+    foreign_plans as foreign_call_plans, internal_plans as internal_call_plans,
+    origins as call_origins,
+};
+pub use encoding::branch_encoding::{
+    BranchDisplacementField, BranchPatchError, EncodedBranchAlternative,
+    EncodedControlAlternatives, EncodedControlIndex, EncodedControlIndexError,
+};
+pub use encoding::companion_code::{EncodedAuxiliaryExport, WindowsInternetProviderCode};
+pub use encoding::image_addresses::{
+    ByteLiteralReference, FunctionFragmentImageAddressFixup, ImageAddressFields,
+    PlacedImageAddress, SelectedFormImageAddressFixup,
+};
 pub use encoding::{
     DeferredControlEncodingReason, ResolvedPhysicalAddress, SelectedFormDecodedFootprint,
     SelectedFormDecodedFootprintHandle, SelectedFormEncodedByteSpan, SelectedFormEncodedRowStore,
     SelectedFormEncoding, SelectedFormEncodingCounts, SelectedFormEncodingHandle,
     SelectedFormEncodingRow, SelectedFormEncodingState, SelectedFormMachineDisposition,
+    fixed_activation, hosted_entry, image_addresses, import_code, program_context,
 };
 pub use fragments::{
     FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentBranchEvidence,
@@ -299,17 +77,15 @@ pub use fragments::{
     FunctionFragmentInternalMachineFixupKind, FunctionFragmentInternalMachineFixupState,
     FunctionFragmentNormalizedForeignCallFixup, FunctionFragmentNormalizedForeignCallFixupKind,
     FunctionFragmentNormalizedForeignCallFixupState, FunctionFragmentSuccessorProvenance, fixups,
+    origins as fragment_origins, placed_body,
 };
 pub use functions::{
     WholeFunctionCrashEvidence, WholeFunctionEntryAssumption, WholeFunctionExitContract,
     WholeFunctionExitEvidence, WholeFunctionExitLayoutCustody, WholeFunctionExitPolicy,
     WholeFunctionFrameDisposition, WholeFunctionHardeningPolicy, WholeFunctionProcessExitEvidence,
     WholeFunctionReturnEvidence, WholeFunctionReturnFragmentEvidence, WholeFunctionReturnMechanism,
-    WholeFunctionReturnValueEvidence, exit_contract,
-};
-pub use image_addresses::{
-    ByteLiteralReference, FunctionFragmentImageAddressFixup, ImageAddressFields,
-    PlacedImageAddress, SelectedFormImageAddressFixup,
+    WholeFunctionReturnValueEvidence, exit_contract, exit_requirements, frame_demands,
+    metadata as function_metadata,
 };
 pub use layout::text_section::{
     InternalMachineCallResolutionKind, InternalMachineCallResolutionState,
@@ -324,45 +100,9 @@ pub use layout::{
     ResolvedConditionalBranchEvidence, ResolvedConditionalBranchPredicate, ResolvedJumpEvidence,
     ResolvedLayoutRoots, ResolvedMachineLayout, ResolvedMachineProgram,
     ResolvedSelectedBlockLayout, ResolvedSelectedFormRow, ResolvedSelectedFunctionLayout,
-    SelectedFunctionLayoutPolicy, X86BranchRelaxationIdentity,
+    SelectedFunctionLayoutPolicy, X86BranchRelaxationIdentity, code_layout,
+    requirements as layout_requirements,
 };
+pub use native_stack_demand as physical_stack;
 pub use provenance::*;
 pub use storage::*;
-
-mod branch_encoding;
-pub use branch_encoding::{
-    BranchDisplacementField, BranchPatchError, EncodedBranchAlternative,
-    EncodedControlAlternatives, EncodedControlIndex, EncodedControlIndexError,
-};
-
-pub mod call_origins;
-
-pub mod foreign_call_plans;
-
-pub mod image_origins;
-
-pub mod function_metadata;
-
-pub mod boundary_settlements;
-
-pub mod internal_call_plans;
-
-pub mod cpu_origins;
-
-pub mod fault_origins;
-
-pub mod placed_body;
-
-pub mod frame_demands;
-
-pub mod layout_requirements;
-
-pub mod fragment_origins;
-
-pub mod exit_requirements;
-
-pub mod program_context;
-
-pub mod hosted_entry;
-
-pub use native_stack_demand as physical_stack;

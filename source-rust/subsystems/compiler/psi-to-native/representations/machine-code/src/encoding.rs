@@ -17,8 +17,14 @@ keeps the common `SelectedFormEncodingRow` stride compact without changing value
 cloning. Later stages share the encoding through an `Arc` and compare it; it carries no content hash.
 */
 
-#[path = "encoding_footprint_bucket.rs"]
+pub mod branch_encoding;
+pub mod companion_code;
+pub mod fixed_activation;
 mod footprint_bucket;
+pub mod hosted_entry;
+pub mod image_addresses;
+pub mod import_code;
+pub mod program_context;
 
 use crate::SelectedFormInternalMachineFixup;
 use post_allocation_machine::PostAllocationMachinePlan;

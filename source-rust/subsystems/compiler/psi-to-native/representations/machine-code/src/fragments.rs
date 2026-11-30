@@ -10,6 +10,9 @@ provenance (`FunctionFragmentControlProvenance`), and unresolved internal-machin
 and image-address fixups.
 */
 
+pub mod origins;
+pub mod placed_body;
+
 use operation_evidence::provenance::WorkSettlement;
 use operation_operands::values::ValueBinding;
 use selected_instructions::{
