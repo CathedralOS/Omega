@@ -43,8 +43,8 @@ pub(crate) fn selected_supplies(
 /// What a Product's lowered module is extended from before running the checker:
 /// the frozen source and lowered closure, with the supplies the Build and
 /// the target packages declare.
-pub(super) struct LoweredSupplySource<'a> {
-    pub targets: &'a [super::source_targets::SourceTarget],
+pub(in super::super) struct LoweredSupplySource<'a> {
+    pub targets: &'a [super::super::entries::source_targets::SourceTarget],
     pub lowered: &'a LoweredRosterClosure<'a>,
     pub build: &'a [crate::compile_product::provider_declarations::ProviderSelection],
     pub native_bindings: &'a [provider_choice_inputs::NativeBuildSupply],
@@ -58,8 +58,8 @@ pub(super) struct LoweredSupplySource<'a> {
 /// What a Product's accepted module is extended from: the frozen source and
 /// the first judgment, with the supplies the Build and the target packages
 /// declare.
-pub(super) struct ProductSupplySource<'a> {
-    pub targets: &'a [super::source_targets::SourceTarget],
+pub(in super::super) struct ProductSupplySource<'a> {
+    pub targets: &'a [super::super::entries::source_targets::SourceTarget],
     /// The source and complete roster authenticated by one actual judgment.
     pub publication: &'a judge_lowered_source::SourcePublication,
     /// The evaluated Build's provider selections and the target packages'
@@ -82,7 +82,7 @@ pub struct ChosenDefaultLayout {
 
 /// Work newly required by one scan of the accepted Product.
 #[derive(Debug)]
-pub(super) enum ProviderWork {
+pub(in super::super) enum ProviderWork {
     /// The current publication contains every provider chosen by a target.
     Complete,
     /// New providers are reachable on the current prepared source.
@@ -97,7 +97,7 @@ pub(super) enum ProviderWork {
 /// What one scan of a lowered closure asks of the driver. Only a closure
 /// lowered from a source prepared for predicted defaults can be mispredicted.
 #[derive(Debug)]
-pub(super) enum LoweredWork {
+pub(in super::super) enum LoweredWork {
     /// Settle as the scan found.
     Settle(ProviderWork),
     /// The source was prepared for predicted defaults, and the targets did
@@ -228,7 +228,7 @@ fn scan_provider_work(
     demand: &ModuleDemand<'_>,
     source: &crate::source_state::FrozenTypedTrees,
     roster: &source_roster::SourceCompilationRoster,
-    targets: &[super::source_targets::SourceTarget],
+    targets: &[super::super::entries::source_targets::SourceTarget],
     build: &[crate::compile_product::provider_declarations::ProviderSelection],
     native_bindings: &[provider_choice_inputs::NativeBuildSupply],
     defaults: &[crate::compile_product::provider_declarations::TargetProviderDefaults],
@@ -358,7 +358,7 @@ fn order_layouts(
 /// walk ran and the targets chose exactly the predicted defaults. The source
 /// then holds every chosen default's layouts and no other default's, as if
 /// settlement had found them one round at a time.
-pub(super) fn next_provider_work_from_lowered(
+pub(in super::super) fn next_provider_work_from_lowered(
     source: LoweredSupplySource<'_>,
 ) -> Result<LoweredWork, Vec<Diagnostic>> {
     let Some(elaboration) = source.lowered.closure() else {
@@ -399,7 +399,7 @@ pub(super) fn next_provider_work_from_lowered(
 /// becomes a root in the shared Product, including all its transitive requirements.
 /// Layouts take precedence: the driver must prepare those selected defaults on
 /// their target before it can judge the providers on the resulting source.
-pub(super) fn next_provider_work(
+pub(in super::super) fn next_provider_work(
     source: ProductSupplySource<'_>,
 ) -> Result<ProviderWork, Vec<Diagnostic>> {
     let accepted = source.publication.accepted()?;
@@ -441,7 +441,7 @@ pub(super) fn next_provider_work(
 /// walk chooses exactly the predicted defaults, and otherwise reports
 /// [`LoweredWork::Mispredicted`]; neither a missed nor an extra default can
 /// reach the checked program.
-pub(super) fn predict_default_layouts(
+pub(in super::super) fn predict_default_layouts(
     program: &crate::source_state::TypedTrees,
     roots: &[symbols::SymbolHandle],
     targets: &[&str],

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use symbols::SymbolHandle;
 use typed_trees::TypedTrees;
 
-pub(super) fn admit_product_provider_requests(
+pub(in super::super) fn admit_product_provider_requests(
     typed: &mut TypedTrees,
     activation: Option<SymbolHandle>,
     declared: &[Arc<ProductDeclarationRequest>],
@@ -30,7 +30,7 @@ pub(super) fn admit_product_provider_requests(
 }
 
 /// Form each operand in its authored scope and apply the exact executed environment.
-pub(super) fn prepare_product_applications(
+pub(in super::super) fn prepare_product_applications(
     typed: &mut TypedTrees,
     formations: &[(Arc<ProductDeclarationRequest>, SymbolHandle)],
     executed: &[ExecutedProductSelection],
@@ -79,7 +79,7 @@ pub(super) fn prepare_product_applications(
     Ok(())
 }
 
-pub(super) fn product_formation_authors(
+pub(in super::super) fn product_formation_authors(
     typed: &TypedTrees,
     declared: &[Arc<ProductDeclarationRequest>],
     selects: impl Fn(&ProductDeclarationRequest) -> bool,
@@ -174,7 +174,7 @@ fn formation_authors(
     Ok(formations)
 }
 
-pub(super) fn has_product_application(request: &ProductDeclarationRequest) -> bool {
+pub(in super::super) fn has_product_application(request: &ProductDeclarationRequest) -> bool {
     matches!(
         request.operation,
         BuildOperation::ProviderSelection

@@ -1,5 +1,5 @@
 //! Check how authored defaults and Build selections reach published Psi.
-#[path = "../../../../../../../tests/support/provider_choice_programs.rs"]
+#[path = "../../../../../../../../tests/support/provider_choice_programs.rs"]
 mod programs;
 
 use crate::compile_product::provider_choices::{

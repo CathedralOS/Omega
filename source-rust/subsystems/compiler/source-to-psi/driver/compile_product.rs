@@ -9,31 +9,28 @@ use checked_program_to_psi::{SourceProviderDemand, SourceProviderFacts};
 use diagnostics::Diagnostic;
 use std::sync::Arc;
 
+mod bindings;
+mod entries;
 mod judge_product_roster;
+mod policy;
+mod providers;
+
+pub use bindings::native_binding_declarations;
+pub use bindings::native_bindings::{NativeBindingInputs, PackageNativeBindings};
+pub use entries::source_targets;
+pub use policy::declaration_lookup::ProductDeclarations;
+pub use providers::provider_choices;
+pub use providers::provider_declarations;
+
+pub(super) use entries::entry_roots::ProductRoots;
+use entries::{entry_contracts, entry_roots, entry_shapes};
 use judge_product_roster::{prepare_roster, product_provider_defaults, program_roots};
-
-mod behavior_exclusions;
-pub(crate) mod declaration_lookup;
-pub use declaration_lookup::ProductDeclarations;
-mod declarations;
-mod entry_contracts;
-mod entry_roots;
-pub(super) use entry_roots::ProductRoots;
-mod entry_shapes;
-pub(crate) mod layout_scopes;
-pub mod native_binding_declarations;
-mod native_bindings;
-mod product_policy;
-mod provider_requests;
-use product_policy::AdmittedProductPolicy;
-pub(crate) use product_policy::capture_package_native_bindings;
-pub mod provider_choices;
-pub mod provider_declarations;
-pub(crate) mod provider_settlement;
-mod retained_application;
-pub mod source_targets;
-
-pub use native_bindings::{NativeBindingInputs, PackageNativeBindings};
+pub(crate) use policy::declaration_lookup;
+pub(crate) use policy::layout_scopes;
+pub(crate) use policy::product_policy::capture_package_native_bindings;
+use policy::product_policy::{self, AdmittedProductPolicy};
+use policy::{declarations, retained_application};
+pub(crate) use providers::provider_settlement;
 
 /// The source descriptions and events returned by the selected Build execution.
 #[derive(Clone, Default)]

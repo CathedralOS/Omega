@@ -31,16 +31,13 @@
 //! application already carries a deferred refusal stays refused where it is
 //! demanded.
 
-#[path = "domain_access_plans/reflection.rs"]
 mod reflection;
 use reflection::{
     Description, authenticated_route, callable_descriptions, core_reflection_data, subject_schema,
 };
 
-#[path = "domain_access_plans/returned_plan.rs"]
 mod returned_plan;
 #[cfg(test)]
-#[path = "domain_access_plans/tests.rs"]
 mod tests;
 
 use crate::source_state::TypedTrees;

@@ -94,7 +94,7 @@ fn physical_entry_contract(
     })
 }
 
-impl super::ProductSourceInputs<'_> {
+impl super::super::ProductSourceInputs<'_> {
     /// Admit the target's binding and installed contract before the shared source
     /// projects physical entry calls. Its semantic binding remains mandatory.
     pub(crate) fn deployment_entry(&self, target: &str) -> Result<(), Vec<Diagnostic>> {
@@ -184,7 +184,7 @@ pub fn selected_program_entry_boundary(
     }
 }
 
-pub(super) fn selected_program_entry(
+pub(in super::super) fn selected_program_entry(
     root_bindings: &[crate::RootBinding],
     selected_profile: &SourceTarget,
     targets: &[SourceTarget],

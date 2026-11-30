@@ -1,14 +1,10 @@
 //! Rejoin the provider declarations selected by Build to their exact source and closed operands.
 
-#[path = "provider_declarations/record.rs"]
 mod record;
-#[path = "provider_declarations/requests.rs"]
 mod requests;
-#[path = "provider_declarations/retained.rs"]
 mod retained;
 pub(crate) use retained::{capture_provider_selection, rejoin_in_scope, rejoin_provider_defaults};
 #[cfg(test)]
-#[path = "provider_declarations/tests.rs"]
 mod tests;
 
 pub use crate::compile_product::provider_choices::retain_provider_defaults;
