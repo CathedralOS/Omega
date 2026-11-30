@@ -3,7 +3,7 @@
 use super::knowledge_index::{KnowledgeIndex, NarrowedKnowledge, connected, search_certificate};
 use super::substitution::{at_call_actuals, substitute_goal};
 use super::verification::{Hypotheses, hypotheses, verify, verify_compacted};
-use super::{Discharged, Evidence, refusal};
+use super::{Evidence, refusal};
 use crate::ProofSearchActivity;
 use crate::calls::call_contracts;
 use crate::control_flow::{graph::Graph, joins, rankings};
@@ -290,11 +290,11 @@ pub(crate) fn decide(
 /// in a premise. The bounded prover checks that inference against the exact
 /// obligation. Place-dependent identities still need the storage checks in
 /// the mathematical equality prover.
-pub(crate) fn decide_identity(
+pub(crate) fn decide_identity<T>(
     clause: &ClauseIdentity,
-    mut certify: impl FnMut(Proposition) -> Checked<Discharged>,
-    derive: impl FnOnce() -> Checked<Discharged>,
-) -> Checked<Discharged> {
+    mut certify: impl FnMut(Proposition) -> Checked<T>,
+    derive: impl FnOnce() -> Checked<T>,
+) -> Checked<T> {
     if clause.integer_subjects().is_some() {
         return match certify(Proposition::DeclarationIdentity(clause.clone())) {
             Err(refused) if matches!(refused.reason, RefusalReason::Unproved(_)) => derive(),
@@ -333,16 +333,47 @@ pub(crate) fn decide_identity(
 }
 
 pub(crate) struct VerifiedArrivalEvidence {
-    goal: Proposition,
     used_assumptions: Vec<Proposition>,
     used_axioms: Vec<Proposition>,
     certificate: CertificateEnvelope,
     fact: AcceptedFact,
 }
 
+/// How the caller of `decide_indexed_with_arrivals` wants the verified join
+/// arrival returned and cached.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArrivalDisposition {
+    /// Store the verified certificate in `verified_arrivals[slot]` by move and
+    /// return only the matched premise row indices (`decided.is_none()`).
+    CacheOnly,
+    /// Return full `Evidence` and also keep a copy in `verified_arrivals[slot]`
+    /// in case another weakening wave re-checks this slot.
+    ReturnAndCache,
+    /// Return full `Evidence` directly without copying it back into
+    /// `verified_arrivals[slot]`, taking any cached hit by move.
+    ReturnOnce,
+}
+
+/// Result of discharging a join arrival obligation.
+pub(crate) enum ArrivalOutcome {
+    Evidence(Evidence),
+    Cached {
+        slot: usize,
+        assumptions: Vec<terminal_check_tables::KnowledgeId>,
+        axioms: Vec<terminal_check_tables::KnowledgeId>,
+    },
+}
+
 impl VerifiedArrivalEvidence {
-    fn resolve(&self, goal: &Proposition, hypotheses: &Hypotheses) -> Option<Evidence> {
-        if self.goal != *goal {
+    fn resolve_rows(
+        &self,
+        goal: &Proposition,
+        hypotheses: &Hypotheses,
+    ) -> Option<(
+        Vec<terminal_check_tables::KnowledgeId>,
+        Vec<terminal_check_tables::KnowledgeId>,
+    )> {
+        if self.fact.proposition != *goal {
             return None;
         }
         let mut assumption_rows = Vec::with_capacity(self.used_assumptions.len());
@@ -355,13 +386,7 @@ impl VerifiedArrivalEvidence {
             let pos = hypotheses.axioms.iter().position(|p| p == needed)?;
             axiom_rows.push(hypotheses.axiom_rows[pos]);
         }
-        Some(Evidence {
-            goal: goal.clone(),
-            assumptions: assumption_rows,
-            axioms: axiom_rows,
-            certificate: self.certificate.clone(),
-            fact: self.fact.clone(),
-        })
+        Some((assumption_rows, axiom_rows))
     }
 
     pub(crate) fn into_evidence(
@@ -370,7 +395,7 @@ impl VerifiedArrivalEvidence {
         axioms: Vec<terminal_check_tables::KnowledgeId>,
     ) -> Evidence {
         Evidence {
-            goal: self.goal,
+            goal: self.fact.proposition.clone(),
             assumptions,
             axioms,
             certificate: self.certificate,
@@ -392,10 +417,11 @@ pub(crate) fn decide_indexed_with_arrivals(
     unreached: &[ValueId],
     verified_arrivals: &std::sync::Mutex<Vec<Option<VerifiedArrivalEvidence>>>,
     slot: usize,
+    disposition: ArrivalDisposition,
     activity: &mut ProofSearchActivity,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
     diagnose: bool,
-) -> Checked<Evidence> {
+) -> Checked<ArrivalOutcome> {
     if goal == Proposition::Truth {
         return decide_indexed(
             context,
@@ -409,46 +435,86 @@ pub(crate) fn decide_indexed_with_arrivals(
             unreached,
             activity,
             counterexamples,
-        );
+        )
+        .map(ArrivalOutcome::Evidence);
     }
-    let lookup = |goal: &Proposition, hypotheses: &Hypotheses| -> Option<Evidence> {
-        let guard = verified_arrivals.lock().expect("verified arrivals");
-        guard
-            .get(slot)
-            .and_then(|entry| entry.as_ref())
-            .and_then(|entry| entry.resolve(goal, hypotheses))
-    };
-    let store = |goal: &Proposition, hypotheses: &Hypotheses, evidence: &Evidence| {
-        let mut used_assumptions = Vec::with_capacity(evidence.assumptions.len());
-        for row in &evidence.assumptions {
-            let Some(pos) = hypotheses.assumption_rows.iter().position(|r| r == row) else {
-                return;
-            };
-            used_assumptions.push(hypotheses.assumptions[pos].clone());
-        }
-        let mut used_axioms = Vec::with_capacity(evidence.axioms.len());
-        for row in &evidence.axioms {
-            let Some(pos) = hypotheses.axiom_rows.iter().position(|r| r == row) else {
-                return;
-            };
-            used_axioms.push(hypotheses.axioms[pos].clone());
-        }
+    let lookup = |goal: &Proposition, hypotheses: &Hypotheses| -> Option<ArrivalOutcome> {
         let mut guard = verified_arrivals.lock().expect("verified arrivals");
-        if let Some(cell) = guard.get_mut(slot) {
-            *cell = Some(VerifiedArrivalEvidence {
-                goal: goal.clone(),
-                used_assumptions,
-                used_axioms,
-                certificate: evidence.certificate.clone(),
-                fact: evidence.fact.clone(),
-            });
+        let cell = guard.get_mut(slot)?;
+        let (assumptions, axioms) = cell.as_ref()?.resolve_rows(goal, hypotheses)?;
+        match disposition {
+            ArrivalDisposition::CacheOnly => Some(ArrivalOutcome::Cached {
+                slot,
+                assumptions,
+                axioms,
+            }),
+            ArrivalDisposition::ReturnOnce => {
+                let entry = cell.take()?;
+                Some(ArrivalOutcome::Evidence(
+                    entry.into_evidence(assumptions, axioms),
+                ))
+            }
+            ArrivalDisposition::ReturnAndCache => {
+                let entry = cell.as_ref()?;
+                Some(ArrivalOutcome::Evidence(Evidence {
+                    goal: goal.clone(),
+                    assumptions,
+                    axioms,
+                    certificate: entry.certificate.clone(),
+                    fact: entry.fact.clone(),
+                }))
+            }
+        }
+    };
+    let finish = |evidence: Evidence,
+                  used_assumptions: Vec<Proposition>,
+                  used_axioms: Vec<Proposition>|
+     -> ArrivalOutcome {
+        match disposition {
+            ArrivalDisposition::CacheOnly => {
+                let mut guard = verified_arrivals.lock().expect("verified arrivals");
+                if let Some(cell) = guard.get_mut(slot) {
+                    let Evidence {
+                        assumptions,
+                        axioms,
+                        certificate,
+                        fact,
+                        ..
+                    } = evidence;
+                    *cell = Some(VerifiedArrivalEvidence {
+                        used_assumptions,
+                        used_axioms,
+                        certificate,
+                        fact,
+                    });
+                    return ArrivalOutcome::Cached {
+                        slot,
+                        assumptions,
+                        axioms,
+                    };
+                }
+                ArrivalOutcome::Evidence(evidence)
+            }
+            ArrivalDisposition::ReturnAndCache => {
+                let mut guard = verified_arrivals.lock().expect("verified arrivals");
+                if let Some(cell) = guard.get_mut(slot) {
+                    *cell = Some(VerifiedArrivalEvidence {
+                        used_assumptions,
+                        used_axioms,
+                        certificate: evidence.certificate.clone(),
+                        fact: evidence.fact.clone(),
+                    });
+                }
+                ArrivalOutcome::Evidence(evidence)
+            }
+            ArrivalDisposition::ReturnOnce => ArrivalOutcome::Evidence(evidence),
         }
     };
     let concerns = Construct::Obligation(obligation);
     match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
         NarrowedKnowledge::Narrowed(narrowed) => {
-            if let Some(evidence) = lookup(&goal, &narrowed) {
-                return Ok(evidence);
+            if let Some(outcome) = lookup(&goal, &narrowed) {
+                return Ok(outcome);
             }
             if let Ok(certificate) = search_certificate(
                 context,
@@ -463,16 +529,13 @@ pub(crate) fn decide_indexed_with_arrivals(
                 None,
                 false,
             ) {
-                let goal_copy = goal.clone();
-                let narrowed_copy = narrowed.clone();
-                let evidence =
+                let (evidence, used_assumptions, used_axioms) =
                     verify_compacted(context, id, obligation, goal, narrowed, certificate)?;
-                store(&goal_copy, &narrowed_copy, &evidence);
-                return Ok(evidence);
+                return Ok(finish(evidence, used_assumptions, used_axioms));
             }
             let full = knowledge.full(graph, tables, id, concerns, point)?;
-            if let Some(evidence) = lookup(&goal, &full) {
-                return Ok(evidence);
+            if let Some(outcome) = lookup(&goal, &full) {
+                return Ok(outcome);
             }
             let certificate = search_certificate(
                 context,
@@ -487,15 +550,13 @@ pub(crate) fn decide_indexed_with_arrivals(
                 counterexamples,
                 diagnose,
             )?;
-            let goal_copy = goal.clone();
-            let full_copy = full.clone();
-            let evidence = verify_compacted(context, id, obligation, goal, full, certificate)?;
-            store(&goal_copy, &full_copy, &evidence);
-            Ok(evidence)
+            let (evidence, used_assumptions, used_axioms) =
+                verify_compacted(context, id, obligation, goal, full, certificate)?;
+            Ok(finish(evidence, used_assumptions, used_axioms))
         }
         NarrowedKnowledge::All(hypotheses) => {
-            if let Some(evidence) = lookup(&goal, &hypotheses) {
-                return Ok(evidence);
+            if let Some(outcome) = lookup(&goal, &hypotheses) {
+                return Ok(outcome);
             }
             let certificate = search_certificate(
                 context,
@@ -510,12 +571,9 @@ pub(crate) fn decide_indexed_with_arrivals(
                 counterexamples,
                 diagnose,
             )?;
-            let goal_copy = goal.clone();
-            let hypotheses_copy = hypotheses.clone();
-            let evidence =
+            let (evidence, used_assumptions, used_axioms) =
                 verify_compacted(context, id, obligation, goal, hypotheses, certificate)?;
-            store(&goal_copy, &hypotheses_copy, &evidence);
-            Ok(evidence)
+            Ok(finish(evidence, used_assumptions, used_axioms))
         }
     }
 }

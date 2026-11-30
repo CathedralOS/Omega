@@ -243,29 +243,117 @@ fn infer<'a>(
                             "a declared block predicate has no proposition",
                         )
                     })?;
-                let strengthened = connective(vec![previous, predicate], true);
-                let id = tables.propositions.intern(strengthened);
-                tables
-                    .knowledge
-                    .get_mut(row)
-                    .expect("read the knowledge row above")
-                    .proposition = id;
+                let fitted = fit_inferred_predicate(Some(&previous), predicate);
+                if fitted != Proposition::Truth {
+                    let strengthened = connective(vec![previous, fitted], true);
+                    let id = tables.propositions.intern(strengthened);
+                    tables
+                        .knowledge
+                        .get_mut(row)
+                        .expect("read the knowledge row above")
+                        .proposition = id;
+                }
             } else {
-                push_knowledge(
-                    tables,
-                    predicate,
-                    ProgramPoint::BlockEntry(join.id),
-                    Justification::BlockInvariant { block: join.id },
-                );
-                if let Some(index) = &mut dom_index
-                    && let Some(row_id) = KnowledgeId::new(tables.knowledge.len() as u64)
-                {
-                    index.push_block_entry(join.id, row_id);
+                let predicate = fit_inferred_predicate(None, predicate);
+                if predicate != Proposition::Truth {
+                    push_knowledge(
+                        tables,
+                        predicate,
+                        ProgramPoint::BlockEntry(join.id),
+                        Justification::BlockInvariant { block: join.id },
+                    );
+                    if let Some(index) = &mut dom_index
+                        && let Some(row_id) = KnowledgeId::new(tables.knowledge.len() as u64)
+                    {
+                        index.push_block_entry(join.id, row_id);
+                    }
                 }
             }
         }
     }
     Ok(())
+}
+
+/// Keep only the part of an inferred join predicate that fits within the proof
+/// kernel's predicate evaluation budget alongside any authored `base`
+/// invariant. Nobody authored the inferred conjuncts, so omitting an oversized
+/// disjunction only weakens the inferred invariant; `base` itself is never
+/// altered.
+pub(super) fn fit_inferred_predicate(
+    base: Option<&Proposition>,
+    inferred: Proposition,
+) -> Proposition {
+    if inferred == Proposition::Truth {
+        return inferred;
+    }
+    let within_budget = |candidate: &Proposition| match base {
+        Some(declared) => {
+            // Mirror `connective(vec![previous, fitted], true)` with one extra
+            // wrapping conjunction node and one extra depth level.
+            let combined = Proposition::Conjunction(vec![declared.clone(), candidate.clone()]);
+            proof_admission::check_predicate_evaluation_size(std::iter::once(&combined)).is_ok()
+        }
+        None => {
+            proof_admission::check_predicate_evaluation_size(std::iter::once(candidate)).is_ok()
+        }
+    };
+    if within_budget(&inferred) {
+        return inferred;
+    }
+    if let Some(declared) = base
+        && proof_admission::check_predicate_evaluation_size(std::iter::once(declared)).is_err()
+    {
+        return Proposition::Truth;
+    }
+    let mut common = Vec::new();
+    let mut disjunctions = Vec::new();
+    let mut pending = vec![inferred];
+    while let Some(part) = pending.pop() {
+        match part {
+            Proposition::Conjunction(parts) => pending.extend(parts.into_iter().rev()),
+            Proposition::Truth => {}
+            disj @ Proposition::Disjunction(_) => disjunctions.push(disj),
+            other => common.push(other),
+        }
+    }
+    // Budget check for a slice of conjuncts plus two sentinel nodes to account
+    // for the outer `Conjunction` wrapper(s).
+    let slack = [Proposition::Truth, Proposition::Truth];
+    let slice_fits = |items: &[Proposition]| {
+        proof_admission::check_predicate_evaluation_size(
+            base.into_iter().chain(items.iter()).chain(slack.iter()),
+        )
+        .is_ok()
+    };
+    // Common non-disjunction facts are shared by every arrival; test them
+    // together first so an oversized disjunction is dropped in one pass.
+    let mut kept = if !common.is_empty() && slice_fits(&common) {
+        common
+    } else {
+        let mut selected = Vec::new();
+        for part in common {
+            selected.push(part);
+            if !slice_fits(&selected) {
+                selected.pop();
+            }
+        }
+        selected
+    };
+    for disj in disjunctions {
+        kept.push(disj);
+        if !slice_fits(&kept) {
+            kept.pop();
+        }
+    }
+    // Verify exact final shape (including depth after wrapping in `Conjunction`).
+    while !kept.is_empty() {
+        let candidate = connective(kept.clone(), true);
+        if within_budget(&candidate) {
+            return candidate;
+        }
+        kept.pop();
+    }
+    Proposition::Truth
 }
 
 /// A tail call can change each input while preserving the expression on the
