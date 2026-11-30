@@ -190,16 +190,6 @@ public data ValuePlacement requires location_count <= 16 {
     location_count: u64;
 }
 
-public data CallingConvention {
-    case MicrosoftX64;
-    case SystemVAMD64;
-    case Aapcs64;
-    case LinuxSyscallX86_64;
-    case LinuxSyscallAarch64;
-    // Apple arm64: AAPCS64 registers, stack arguments packed at natural alignment.
-    case DarwinAapcs64;
-}
-
 public data RegisterSet requires register_count <= 64 {
     registers: [MachineRegister; 64];
     register_count: u64;
@@ -220,7 +210,6 @@ public data CallbackMaterialization {
 }
 
 public data CallPlan requires parameter_count <= 32, callback_materialization_count <= 64 {
-    convention: CallingConvention;
     parameters: [ValuePlacement; 32];
     parameter_count: u64;
     has_result: bool;

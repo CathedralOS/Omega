@@ -320,7 +320,7 @@ pub struct BoundaryEntryPlan {
 impl BoundaryEntryPlan {
     /// Commits the declared calling contract without granting validation authority.
     pub fn contract_commitment_digest(&self) -> [u8; 32] {
-        let mut hash = Fnv1a::with_strong_domain(b"omega.boundary-calling-plan.v2");
+        let mut hash = Fnv1a::with_strong_domain(b"omega.boundary-calling-plan.v3");
         hash.call_plan(&self.call);
         hash.state_plan(&self.state);
         hash.finish_strong()

@@ -107,7 +107,6 @@ machine windows_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::
 
     machine finish(output: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
         let mutable plan: |abi|::BoundaryEntryPlan = output;
-        plan.call.convention = |abi|::CallingConvention::Aapcs64;
         plan.call.stack_alignment = 16;
         plan.call.entry_control = |abi|::EntryControl::CallReturn;
         // Standard AAPCS64 volatile banks; x18 holds the TEB and stays fixed.

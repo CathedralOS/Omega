@@ -177,7 +177,7 @@ pub(super) fn evaluate_terminal_calling_policy(
     account
         .charge_result_custody(cells, bytes)
         .map_err(|error| format!("calling policy result custody: {error}"))?;
-    let (plan, dispatch) = decode_boundary_plan_result(&value)?;
+    let (plan, dispatch) = decode_boundary_plan_result(&value, target.native_target())?;
     let (validated, dispatch_only) = validate_calling_policy_result(plan, signature, dispatch)?;
     instance
         .close()

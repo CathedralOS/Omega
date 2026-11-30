@@ -488,6 +488,21 @@ impl CallingPolicy {
         }
     }
 
+    pub const fn matches_program_entry_convention(
+        self,
+        convention: target::ProgramEntryCallingConvention,
+    ) -> bool {
+        match convention {
+            target::ProgramEntryCallingConvention::MicrosoftX64 => {
+                matches!(self, Self::MicrosoftX64)
+            }
+            target::ProgramEntryCallingConvention::Aapcs64 => self.is_aapcs64(),
+            target::ProgramEntryCallingConvention::SystemVAMD64 => {
+                matches!(self, Self::SystemVAMD64)
+            }
+        }
+    }
+
     pub const fn native_for_target(target: target::NativeTarget) -> Self {
         use language_core::native_call::NativeCallingConvention as Native;
         match Native::for_target(target.architecture, target.object_format) {
