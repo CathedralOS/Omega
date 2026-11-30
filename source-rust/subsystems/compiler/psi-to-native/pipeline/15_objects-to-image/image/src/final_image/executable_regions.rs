@@ -1,0 +1,246 @@
+use crate::digest_encoder::DomainDigestEncoder;
+use crate::region_extent::{ExtentKind, PlacedGap, PlacedRegion, Region};
+use crate::{FinalImage, FinalImageLayout};
+use calling_conventions::StateFootprintEvidence;
+use diagnostics::Diagnostic;
+
+image_digest!(FinalExecutableTextDigest);
+image_digest!(PlacedExecutableRegionBytesDigest);
+image_digest!(PlacedExecutableGapBytesDigest);
+image_digest!(StateFootprintEvidenceDigest);
+image_digest!(PlacedExecutableRegionInventoryDigest);
+
+const TEXT: ExtentKind = ExtentKind {
+    name: "executable",
+    noun: "text",
+    whole: "text ",
+    exceeds: |length| format!("exceeds .text size {length}"),
+    preceding: "a preceding .text region",
+    extent_domain: b"omega.final-executable-text.sha256.v1\0",
+    region_domain: b"omega.placed-executable-region-bytes.sha256.v1\0",
+    gap_domain: b"omega.placed-executable-gap-bytes.sha256.v1\0",
+    inventory_domain: b"omega.placed-executable-region-inventory.sha256.v2\0",
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinalExecutableRegionOrigin {
+    CompilerFunction,
+    ImportThunk,
+    CompilerReadOnlyData,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinalExecutableRegion {
+    pub origin: FinalExecutableRegionOrigin,
+    pub section_offset: usize,
+    pub byte_count: usize,
+    pub symbol: String,
+    pub footprint: Option<calling_conventions::StateFootprintEvidence>,
+    pub entry_effects: Option<calling_conventions::StateEffectsEvidence>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedExecutableRegion {
+    pub origin: FinalExecutableRegionOrigin,
+    pub section_offset: usize,
+    pub address: u64,
+    pub byte_count: usize,
+    pub byte_digest: PlacedExecutableRegionBytesDigest,
+    pub byte_report_fingerprint: u64,
+    pub symbol: String,
+    pub footprint: Option<calling_conventions::StateFootprintEvidence>,
+    pub entry_effects: Option<calling_conventions::StateEffectsEvidence>,
+}
+
+pub type PlacedExecutableGap = PlacedGap<PlacedExecutableGapBytesDigest>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedExecutableRegionInventory {
+    pub text_address: u64,
+    pub text_byte_count: usize,
+    pub text_digest: FinalExecutableTextDigest,
+    pub text_report_fingerprint: u64,
+    pub inventory_digest: PlacedExecutableRegionInventoryDigest,
+    pub inventory_report_fingerprint: u64,
+    pub regions: Vec<PlacedExecutableRegion>,
+    pub unclassified_gaps: Vec<PlacedExecutableGap>,
+}
+
+region_rows!(FinalExecutableRegion, PlacedExecutableRegion);
+
+impl PlacedRegion for PlacedExecutableRegion {
+    type Digest = PlacedExecutableRegionBytesDigest;
+    fn address(&self) -> u64 {
+        self.address
+    }
+    fn byte_digest(&self) -> Self::Digest {
+        self.byte_digest
+    }
+    fn byte_report_fingerprint(&self) -> u64 {
+        self.byte_report_fingerprint
+    }
+    fn origin_tag(&self) -> u8 {
+        match self.origin {
+            FinalExecutableRegionOrigin::CompilerFunction => 1,
+            FinalExecutableRegionOrigin::ImportThunk => 2,
+            FinalExecutableRegionOrigin::CompilerReadOnlyData => 3,
+        }
+    }
+    fn digest_more(&self, digest: &mut DomainDigestEncoder) {
+        match &self.footprint {
+            Some(footprint) => {
+                digest.byte(1);
+                digest.raw(state_footprint_evidence_digest(footprint).as_bytes());
+            }
+            None => digest.byte(0),
+        }
+        match &self.entry_effects {
+            Some(effects) => {
+                digest.byte(1);
+                digest.raw(&state_effects_evidence_digest(effects));
+            }
+            None => digest.byte(0),
+        }
+    }
+    fn fingerprint_more(&self, hash: &mut u64) {
+        match &self.footprint {
+            Some(footprint) => {
+                fingerprint_bytes(hash, &[1]);
+                fingerprint_bytes(hash, &footprint.evidence_report_fingerprint().to_le_bytes());
+            }
+            None => fingerprint_bytes(hash, &[0]),
+        }
+        match &self.entry_effects {
+            Some(effects) => {
+                fingerprint_bytes(hash, &[1]);
+                fingerprint_bytes(hash, &state_effects_evidence_digest(effects));
+            }
+            None => fingerprint_bytes(hash, &[0]),
+        }
+    }
+}
+
+pub fn place_executable_regions(
+    image: &FinalImage,
+    layout: FinalImageLayout,
+) -> Result<PlacedExecutableRegionInventory, Diagnostic> {
+    place_executable_extent(
+        &image.memory.text,
+        image.executable_regions.clone(),
+        layout.text_address,
+    )
+}
+
+pub fn place_executable_extent(
+    text_bytes: &[u8],
+    mut regions: Vec<FinalExecutableRegion>,
+    text_address: u64,
+) -> Result<PlacedExecutableRegionInventory, Diagnostic> {
+    regions.sort_by_key(|region| region.section_offset);
+    let (regions, unclassified_gaps) = TEXT.place(
+        "executable",
+        text_bytes,
+        text_address,
+        regions,
+        |region, address, byte_digest, byte_report_fingerprint| PlacedExecutableRegion {
+            origin: region.origin,
+            section_offset: region.section_offset,
+            address,
+            byte_count: region.byte_count,
+            byte_digest,
+            byte_report_fingerprint,
+            symbol: region.symbol,
+            footprint: region.footprint,
+            entry_effects: region.entry_effects,
+        },
+    )?;
+    let text_digest = TEXT.extent_digest(text_bytes);
+    let text_report_fingerprint = byte_report_fingerprint(text_bytes);
+    Ok(PlacedExecutableRegionInventory {
+        text_address,
+        text_byte_count: text_bytes.len(),
+        text_digest,
+        text_report_fingerprint,
+        inventory_digest: TEXT.inventory_digest(
+            text_address,
+            text_bytes.len(),
+            text_digest,
+            &regions,
+            &unclassified_gaps,
+        ),
+        inventory_report_fingerprint: crate::region_extent::inventory_report_fingerprint(
+            text_address,
+            text_bytes.len(),
+            text_report_fingerprint,
+            &regions,
+            &unclassified_gaps,
+        ),
+        regions,
+        unclassified_gaps,
+    })
+}
+
+pub fn validate_placed_executable_region_inventory(
+    inventory: &PlacedExecutableRegionInventory,
+    final_text_bytes: &[u8],
+) -> Result<(), Diagnostic> {
+    TEXT.replay(
+        inventory.text_address,
+        inventory.text_byte_count,
+        inventory.text_digest,
+        inventory.text_report_fingerprint,
+        &inventory.regions,
+        &inventory.unclassified_gaps,
+        inventory.inventory_digest,
+        inventory.inventory_report_fingerprint,
+        final_text_bytes,
+    )
+}
+
+pub(crate) fn state_footprint_evidence_digest(
+    footprint: &StateFootprintEvidence,
+) -> StateFootprintEvidenceDigest {
+    let mut digest = DomainDigestEncoder::new(b"omega.state-footprint-evidence.sha256.v1\0");
+    digest.u64(footprint.registers().as_slice().len() as u64);
+    for register in footprint.registers().as_slice() {
+        let (class, index) = register.wire_class_index();
+        digest.byte(class);
+        digest.raw(&index.to_le_bytes());
+    }
+    digest.raw(&footprint.machine_state().bits().to_le_bytes());
+    StateFootprintEvidenceDigest::from_digest(digest.finish())
+}
+
+fn state_effects_evidence_digest(effects: &calling_conventions::StateEffectsEvidence) -> [u8; 32] {
+    let mut digest = DomainDigestEncoder::new(b"omega.entry-state-effects.sha256.v1\0");
+    digest.raw(state_footprint_evidence_digest(effects.footprint()).as_bytes());
+    digest.u64(effects.registers_read().as_slice().len() as u64);
+    for register in effects.registers_read().as_slice() {
+        let (class, index) = register.wire_class_index();
+        digest.byte(class);
+        digest.byte(index);
+    }
+    digest.raw(&effects.clobbered_state().bits().to_le_bytes());
+    digest.finish()
+}
+
+pub(crate) fn digest_bytes(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
+    let mut digest = DomainDigestEncoder::new(domain);
+    digest.u64(bytes.len() as u64);
+    digest.raw(bytes);
+    digest.finish()
+}
+
+pub(crate) fn byte_report_fingerprint(bytes: &[u8]) -> u64 {
+    let mut hash = FNV_OFFSET;
+    fingerprint_bytes(&mut hash, bytes);
+    hash
+}
+
+pub(crate) const FNV_OFFSET: u64 = wire::fnv1a::Fnv1a::OFFSET_BASIS;
+
+pub(crate) fn fingerprint_bytes(hash: &mut u64, bytes: &[u8]) {
+    let mut fingerprint = wire::fnv1a::Fnv1a::resume(*hash);
+    fingerprint.bytes(bytes);
+    *hash = fingerprint.finish();
+}

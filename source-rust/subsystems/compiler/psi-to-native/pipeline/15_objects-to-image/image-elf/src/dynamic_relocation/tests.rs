@@ -1,0 +1,131 @@
+use super::{classify_import_relocations, resolve_dynamic_relocations};
+use crate::dynamic_layout::{DynamicSectionIndex, plan_dynamic_layout};
+use crate::imports::canonical_referenced_imports;
+use crate::test_support::{
+    IMPORTS, UTF8_IMPORTS, dynamic_import_inputs, text_entry, versioned_import,
+};
+use image::{FinalImageRelocation, FinalImageSection};
+use native_object::RelocationKind;
+use target::TargetProfile;
+
+#[test]
+fn data_slot_import_relocations_emit_exact_general_rela_rows() {
+    for target in [TargetProfile::LinuxX64, TargetProfile::LinuxArm64] {
+        let mut image = crate::test_support::import_image(target, 8, 2);
+        image.memory.data = vec![0; 16];
+        text_entry(&mut image, 0);
+        let sym = versioned_import(
+            &mut image,
+            "__omega_data_sym",
+            b"libdata.so",
+            b"data_entry",
+            b"V1",
+            target,
+            "valid",
+        );
+        image
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Data,
+                offset: 8,
+                byte_width: 8,
+                symbol_handle: sym,
+                addend: 12,
+                kind: RelocationKind::Absolute64,
+            });
+        let interp = crate::test_support::interpreter(target);
+        let plan = plan_dynamic_layout(&image, &interp).unwrap();
+        let resolved = resolve_dynamic_relocations(&image, &plan).unwrap();
+        assert_eq!(plan.linkage.general_relocations.len(), 1);
+        assert_eq!(resolved.rela_dyn_bytes.len(), 24);
+        let r_offset = u64::from_le_bytes(resolved.rela_dyn_bytes[0..8].try_into().unwrap());
+        let r_info = u64::from_le_bytes(resolved.rela_dyn_bytes[8..16].try_into().unwrap());
+        let r_addend = i64::from_le_bytes(resolved.rela_dyn_bytes[16..24].try_into().unwrap());
+        assert_eq!(r_offset, plan.image_layout.data_address + 8);
+        assert_eq!(r_info >> 32, 1);
+        assert_eq!(
+            r_info & 0xffff_ffff,
+            match target {
+                TargetProfile::LinuxX64 => 1,
+                TargetProfile::LinuxArm64 => 257,
+                _ => unreachable!(),
+            }
+        );
+        assert_eq!(r_addend, 12);
+    }
+}
+
+#[test]
+fn malformed_call_placeholders_and_overlapping_relocations_reject() {
+    let target = TargetProfile::LinuxX64;
+    let (mut bad_opcode, _, imports) =
+        dynamic_import_inputs(target, &IMPORTS, "__omega_bad_", "valid", "valid");
+    let bindings = crate::dynamic_tables::build_dynamic_import_tables(
+        &imports,
+        b"/lib64/ld-linux-x86-64.so.2",
+    )
+    .unwrap()
+    .contents
+    .bindings;
+    bad_opcode.memory.text[0] = 0x90;
+    assert!(classify_import_relocations(target, &bad_opcode, &imports, &bindings).is_err());
+
+    let mut unaligned_data = crate::test_support::import_image(target, 8, 1);
+    unaligned_data.memory.data = vec![0; 16];
+    let sym = versioned_import(
+        &mut unaligned_data,
+        "__omega_unaligned",
+        b"liba.so",
+        b"sym",
+        b"V1",
+        target,
+        "valid",
+    );
+    unaligned_data
+        .relocation_table
+        .relocations
+        .insert(FinalImageRelocation {
+            section: FinalImageSection::Data,
+            offset: 4,
+            byte_width: 8,
+            symbol_handle: sym,
+            addend: 0,
+            kind: RelocationKind::Absolute64,
+        });
+    let imports = canonical_referenced_imports(&unaligned_data).unwrap();
+    let bindings = crate::dynamic_tables::build_dynamic_import_tables(
+        &imports,
+        b"/lib64/ld-linux-x86-64.so.2",
+    )
+    .unwrap()
+    .contents
+    .bindings;
+    assert!(classify_import_relocations(target, &unaligned_data, &imports, &bindings).is_err());
+}
+
+#[test]
+fn got_plt_header_words_and_import_custody_match_target_abi() {
+    for target in [TargetProfile::LinuxX64, TargetProfile::LinuxArm64] {
+        let (mut image, interp, _) =
+            dynamic_import_inputs(target, &UTF8_IMPORTS, "__omega_got_", "valid", "valid");
+        text_entry(&mut image, 0);
+        let plan = plan_dynamic_layout(&image, &interp).unwrap();
+        let resolved = resolve_dynamic_relocations(&image, &plan).unwrap();
+        let got0 = u64::from_le_bytes(resolved.got_plt_bytes[0..8].try_into().unwrap());
+        let got1 = u64::from_le_bytes(resolved.got_plt_bytes[8..16].try_into().unwrap());
+        let got2 = u64::from_le_bytes(resolved.got_plt_bytes[16..24].try_into().unwrap());
+        assert_eq!(got1, 0);
+        assert_eq!(got2, 0);
+        match target {
+            TargetProfile::LinuxX64 => assert_eq!(
+                got0,
+                plan.section(DynamicSectionIndex::DynamicTable)
+                    .virtual_address
+            ),
+            TargetProfile::LinuxArm64 => assert_eq!(got0, 0),
+            _ => unreachable!(),
+        }
+        assert_eq!(resolved.import_data_regions.regions.len(), IMPORTS.len());
+    }
+}
