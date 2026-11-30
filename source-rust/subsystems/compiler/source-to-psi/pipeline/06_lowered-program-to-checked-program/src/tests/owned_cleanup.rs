@@ -26,7 +26,7 @@ ensures result <= 50u64
 const DECOMPOSE: &str =
     "let { dropped, valid, value as _ } = move resource; dropped.value = valid;";
 
-fn prepared(text: &str) -> crate::preparation::PreparedTypedTrees {
+fn prepared(text: &str) -> prepared_source::PreparedTypedTrees {
     crate::preparation::prepare_typed_trees(super::boundary_calls::typed(text), &[], &[])
         .expect("ordinary typed preparation must preserve this source program")
 }

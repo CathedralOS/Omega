@@ -14,8 +14,8 @@
 #[path = "support/qualified_boolean_constants.rs"]
 mod program;
 
+use prepared_source::PreparedValue;
 use program::{INITIALIZERS, constant_uses, declared_value, prepare};
-use source_compiler::test_support::preparation::PreparedValue;
 
 #[test]
 fn each_qualified_pattern_arrives_with_its_own_declaration_and_value() {

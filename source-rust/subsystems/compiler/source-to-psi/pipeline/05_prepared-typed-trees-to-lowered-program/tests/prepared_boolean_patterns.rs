@@ -16,12 +16,13 @@
 #[path = "../../04_typed-trees-to-prepared-typed-trees/tests/support/qualified_boolean_constants.rs"]
 mod program;
 
+use prepared_source::PreparedTypedTrees;
 use program::{ConstantUse, INITIALIZERS, MACHINES, Prepared, constant_uses, prepare};
 use semantic_vocabulary::IntegerValue;
 use source_compiler::representations::source_state::TypedTrees;
 use source_compiler::representations::source_state::constant::ConstDeclaration;
 use source_compiler::test_support::lowering::{self, Elaboration};
-use source_compiler::test_support::preparation::{self, PreparedTypedTrees};
+use source_compiler::test_support::preparation;
 use symbols::SymbolHandle;
 use terminal_check_tables::Refusal;
 use terminal_check_tables::compilation::TerminalCompilation;
@@ -172,7 +173,6 @@ fn both_machines_test_the_selected_constant() {
                 [east, !east, true],
                 "{initializer:?}"
             );
-
         }
     }
 }

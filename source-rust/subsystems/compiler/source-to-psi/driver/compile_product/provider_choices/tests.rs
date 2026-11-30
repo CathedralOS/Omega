@@ -33,7 +33,7 @@ fn first(diagnostics: Vec<diagnostics::Diagnostic>) -> String {
 }
 
 struct Fixture {
-    source: crate::test_support::preparation::PreparedTypedTrees,
+    source: prepared_source::PreparedTypedTrees,
     entry: symbols::SymbolHandle,
     defaults: Vec<TargetProviderDefaults>,
 }

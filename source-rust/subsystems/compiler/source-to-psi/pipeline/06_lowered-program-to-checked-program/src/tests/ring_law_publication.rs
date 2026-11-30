@@ -19,7 +19,7 @@ fn proofs() -> String {
     CONFORMING[..end].replace("use {omega}/language/core/process_exit.omg;\n", "")
 }
 
-fn typed() -> crate::lowering::PreparedTypedTrees {
+fn typed() -> prepared_source::PreparedTypedTrees {
     crate::prepare_fixture(super::build_purpose::frontier_with_core(
         &proofs(),
         "machine build_entry() {}",
@@ -37,7 +37,7 @@ fn compilation() -> crate::lowering::Compilation<'static> {
 
 /// The root module stage 06 accepted, before and after publication.
 fn modules(
-    prepared: crate::lowering::PreparedTypedTrees,
+    prepared: prepared_source::PreparedTypedTrees,
     compilation: crate::lowering::Compilation<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> (

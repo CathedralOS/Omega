@@ -19,6 +19,7 @@
 #[path = "../../../../../../../../tests/support/frontend.rs"]
 mod frontend;
 
+use prepared_source::PreparedTypedTrees;
 use semantic_vocabulary::{MachineId, OperationId, PackageKeyIdentity, ValueId};
 use source_compiler::representations::source_inputs::SourceMap;
 use source_compiler::representations::source_state::TypedTrees;
@@ -30,7 +31,7 @@ use source_compiler::test_support::checking::{
     judge_compilation_with_policy,
 };
 use source_compiler::test_support::lowering::{self, Elaboration};
-use source_compiler::test_support::preparation::{self, PreparedTypedTrees};
+use source_compiler::test_support::preparation;
 use source_compiler::test_support::{
     SourcePreparationRequest, TerminalSourceCompilation, prepare_source_for_test, resolution,
     typing,

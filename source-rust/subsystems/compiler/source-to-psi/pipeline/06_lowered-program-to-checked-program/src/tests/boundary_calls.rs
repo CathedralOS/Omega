@@ -1165,7 +1165,7 @@ fn source_boundary_contract_alternatives_keep_each_actual_argument() {
 /// preparation closes the requirement once per application, as it generates
 /// one machine per application of a generic machine, so the program is read
 /// after that stage.
-fn applied_boundary_prepared(limit: u32) -> crate::preparation::PreparedTypedTrees {
+fn applied_boundary_prepared(limit: u32) -> prepared_source::PreparedTypedTrees {
     let typed = typed(&format!(
         r#"
 data Reading {{ level: u32; }}
@@ -1645,7 +1645,7 @@ machine entry() -> u32 crashes none { 3 }
 /// preparation closes it once per application, so `take<4>` has an array
 /// formal of four bytes and the clause `used <= 4`. `calls` is the entry's
 /// body; it may apply the requirement or not.
-fn value_generic_boundary(calls: &str) -> crate::preparation::PreparedTypedTrees {
+fn value_generic_boundary(calls: &str) -> prepared_source::PreparedTypedTrees {
     let typed = typed(&format!(
         r#"
 boundary trait Sink {{
@@ -2566,7 +2566,7 @@ fn declared_verdicts(text: &str) -> Vec<RouteVerdict> {
     compilation_verdicts_of(&crate::prepare_fixture(typed(text)))
 }
 
-fn compilation_verdicts_of(typed: &crate::preparation::PreparedTypedTrees) -> Vec<RouteVerdict> {
+fn compilation_verdicts_of(typed: &prepared_source::PreparedTypedTrees) -> Vec<RouteVerdict> {
     compilation_results_for_subjects(typed, &[])
         .into_iter()
         .map(Result::unwrap)
@@ -2580,7 +2580,7 @@ pub(super) fn compilation_results_of(
 }
 
 pub(super) fn compilation_results_for_subjects(
-    typed: &crate::preparation::PreparedTypedTrees,
+    typed: &prepared_source::PreparedTypedTrees,
     subjects: &[Option<semantic_vocabulary::PackageKeyIdentity>],
 ) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
     let entry = entry(typed.trees());
@@ -3041,10 +3041,7 @@ fn an_own_progress_promise_does_not_change_a_silent_requirement_contract() {
     );
 }
 
-fn inline_parameter_prepared(
-    actual: &str,
-    guarantee: &str,
-) -> crate::preparation::PreparedTypedTrees {
+fn inline_parameter_prepared(actual: &str, guarantee: &str) -> prepared_source::PreparedTypedTrees {
     inline_parameter_prepared_with(actual, guarantee, typed)
 }
 
@@ -3052,7 +3049,7 @@ fn inline_parameter_prepared_with(
     actual: &str,
     guarantee: &str,
     read: impl FnOnce(&str) -> crate::source_state::TypedTrees,
-) -> crate::preparation::PreparedTypedTrees {
+) -> prepared_source::PreparedTypedTrees {
     let text = format!(
         r#"
 trait Step {{
@@ -4431,7 +4428,7 @@ fn generic_named_map_source_rejects_a_foreign_unused_argument() {
     );
 }
 
-fn prepare_named_map(text: &str) -> crate::preparation::PreparedTypedTrees {
+fn prepare_named_map(text: &str) -> prepared_source::PreparedTypedTrees {
     crate::preparation::prepare_typed_trees(typed(text), &[], &[]).unwrap()
 }
 
@@ -4815,7 +4812,7 @@ fn generic_named_map_closed_call_also_judges_its_original_template() {
     );
 }
 
-fn full_named_map_verdicts(typed: &crate::preparation::PreparedTypedTrees) -> Vec<RouteVerdict> {
+fn full_named_map_verdicts(typed: &prepared_source::PreparedTypedTrees) -> Vec<RouteVerdict> {
     crate::judge_compilation(
         crate::lowering::prepare_compilation(
             typed,

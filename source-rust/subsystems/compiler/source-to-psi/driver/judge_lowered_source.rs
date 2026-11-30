@@ -25,7 +25,7 @@ use typed_trees_to_prepared_typed_trees as preparation;
 /// arguments already materialized by the caller.
 pub(crate) struct SettledSource {
     pub(crate) program: crate::source_state::TypedTrees,
-    pub(crate) values: Vec<preparation::ValueInputs>,
+    pub(crate) values: Vec<prepared_source::ValueInputs>,
     pub(crate) selected_declarations: Vec<preparation::SelectedDeclaration>,
     pub(crate) accounting: crate::compile_time_invocations::SourceCompletionAccounting,
 }

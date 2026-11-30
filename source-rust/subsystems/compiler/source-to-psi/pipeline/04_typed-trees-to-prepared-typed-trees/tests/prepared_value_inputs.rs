@@ -20,10 +20,9 @@ mod package;
 
 use build_model::values::BuildTimeValue;
 use package::{Demand, integer, prepare, typed};
+use prepared_source::{PreparedValue, TargetInputs, ValueInputs};
 use source_compiler::representations::source_state::TypedTrees;
-use source_compiler::test_support::preparation::{
-    PreparedValue, TargetInputs, ValueInputs, prepare_typed_trees,
-};
+use source_compiler::test_support::preparation::prepare_typed_trees;
 use symbols::SymbolHandle;
 
 fn aliases(selected: &str) -> String {

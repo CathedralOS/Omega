@@ -19,9 +19,9 @@
 #[path = "support/dispatch_arms.rs"]
 mod program;
 
+use prepared_source::PreparedTypedTrees;
 use program::{GUARDED, Prepared, machine, prepare_source, subjectless_matches};
 use source_compiler::representations::source_state::expression::{BinaryOperator, ExpressionNode};
-use source_compiler::test_support::preparation::PreparedTypedTrees;
 use terminal_psi::{OperationKind, OperationResult, TerminalMachine, Terminator};
 
 fn fixture() -> Prepared {
