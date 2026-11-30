@@ -1,8 +1,9 @@
 # Bank Ledger
 
-A fixed-capacity transaction ledger using a `[i32; 8]` array. Combines
-deposit/withdraw operations (withdrawals stored as negatives), const-indexed
-array reads and writes, and a running-balance sum computed from all slots.
+A fixed-capacity transaction ledger using a `[i32 in Saturating; 8]` array.
+Combines deposit/withdraw operations (withdrawals stored as negatives),
+bounds-checked indexed array writes, and a running-balance sum computed from all
+slots.
 
 Transactions and expected balance:
 
@@ -22,11 +23,6 @@ omega --target windows_x86_64 --build-dir build samples/cli/systems/bank_ledger/
 ./build/omega-program.exe   # exit 70
 ```
 
-**Workaround noted:** a native miscompile triggers when a `let`-bound local (e.g.
-`let slot = count`) is passed as an argument to a nested dispatch state in
-repeated calls. The deposit machine therefore guards on `self.ledger.count`
-directly (post-increment) rather than forwarding a captured local.
-
-Exercises: `[i32; 8]` fixed array, const-indexed reads/writes in arithmetic
-sum, machine-to-machine call chaining (`withdraw` calls `deposit`),
-`[copy]`, multi-level dispatch states.
+Exercises: `[i32 in Saturating; 8]` fixed array, bounds-checked indexed writes,
+const-indexed reads in an arithmetic sum, machine-to-machine call chaining
+(`withdraw` calls `deposit`), and `[copy]`.
