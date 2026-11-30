@@ -27,10 +27,26 @@ impl CallableOpenings {
         selected_machines: Option<&[SymbolHandle]>,
         declaration_type_scopes: Option<&DeclarationTypeScopes>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let types = &program.tables.declarations.child_type_references;
         let mut captured = Self::default();
+        captured.include_machine_bindings(
+            program,
+            contracts,
+            selected_machines,
+            declaration_type_scopes,
+        )?;
+        Ok(captured)
+    }
+
+    pub(in crate::names) fn include_machine_bindings(
+        &mut self,
+        program: &SymbolResolvedTrees,
+        contracts: &[RuntimeCallableContractHandle],
+        selected_machines: Option<&[SymbolHandle]>,
+        declaration_type_scopes: Option<&DeclarationTypeScopes>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        let types = &program.tables.declarations.child_type_references;
         if contracts.is_empty() || types.package_openings.is_empty() {
-            return Ok(captured);
+            return Ok(());
         }
         let declarations = &program.tables.declarations.runtime_callable_contracts;
         crate::names::repeated_locals::inspect_machine_bindings(
@@ -42,24 +58,22 @@ impl CallableOpenings {
                     if visible.is_empty() || !declarations.is_valid(contract) {
                         return;
                     }
-                    let parameters = visible
-                        .iter()
-                        .map(|binding| TypeParameter {
-                            symbol: binding.symbol,
-                            name: binding.name.clone(),
-                            kind: TypeParameterKind::SomeType,
-                            bounds: Default::default(),
-                        })
-                        .collect::<Vec<_>>();
+                    let parameters = visible.iter().map(|binding| TypeParameter {
+                        symbol: binding.symbol,
+                        name: binding.name.clone(),
+                        kind: TypeParameterKind::SomeType,
+                        bounds: Default::default(),
+                    });
                     let index = contract.arena_index() as usize;
-                    if captured.0.len() <= index {
-                        captured.0.resize_with(index + 1, || None);
+                    if self.0.len() <= index {
+                        self.0.resize_with(index + 1, || None);
                     }
-                    captured.0[index] = Some((contract, parameters));
+                    let (_, stored) = self.0[index].get_or_insert_with(|| (contract, Vec::new()));
+                    stored.extend(parameters);
                 });
             },
         )?;
-        Ok(captured)
+        Ok(())
     }
 
     /// A callable in a record field sees only type witnesses bound before the field.

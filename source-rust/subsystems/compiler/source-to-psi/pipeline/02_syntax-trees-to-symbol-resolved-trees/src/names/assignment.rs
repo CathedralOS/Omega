@@ -67,6 +67,13 @@ fn assign_program_symbols(
         diagnostics.push(error);
         return diagnostics;
     }
+    assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
+    let mut callable_openings = runtime_callable_types::CallableOpenings::default();
+    assign_type_reference_symbols(program, symbols, &mut callable_openings);
+    // `DeclarationScopeIndex` reads resolved declaration type references
+    // (`domain.target_type` for `DomainDefinition::index_binders`,
+    // `conformance.trait_symbol`, and `row.declaring_trait`), so it must be
+    // built after `assign_type_reference_symbols` settles those headers.
     let declaration_scopes = match scopes::DeclarationScopeIndex::build(program, symbols) {
         Ok(scopes) => scopes,
         Err(errors) => {
@@ -74,20 +81,15 @@ fn assign_program_symbols(
             return diagnostics;
         }
     };
-    let mut callable_openings = match runtime_callable_types::CallableOpenings::of(
+    if let Err(errors) = callable_openings.include_machine_bindings(
         program,
         runtime_callable_contracts,
         None,
         Some(&declaration_scopes.declaration_type_scopes),
     ) {
-        Ok(openings) => openings,
-        Err(errors) => {
-            diagnostics.extend(errors);
-            return diagnostics;
-        }
-    };
-    assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
-    assign_type_reference_symbols(program, symbols, &mut callable_openings);
+        diagnostics.extend(errors);
+        return diagnostics;
+    }
     if let Err(errors) = runtime_callable_types::assign_signatures(
         program,
         symbols,
@@ -505,4 +507,57 @@ pub(crate) fn assign_body_symbols(
     lowerer.bound_package_openings = current.package_openings;
     lowerer.bound_runtime_callable_contracts = current.runtime_callable_contracts;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::source_resolved::types::{TypeConstraint, TypeReference};
+
+    #[test]
+    fn deferred_machine_signatures_resolve_generic_carrier_domain_const_indices() {
+        let source = "public data Unit [copy] { scale: i32; }
+public data Units {}
+public const Units::METER: Unit = Unit { scale: 1 };
+public domain<T, const U: Unit> T::Quantity<U>;
+public machine measure(left: i64 in Quantity<Units::METER>) -> i64 in Quantity<Units::METER> {
+    left
+}";
+        let frontier = crate::resolve(crate::tests::source_request(source)).unwrap();
+        let trees = frontier.trees();
+        let meter = trees
+            .const_declarations
+            .iter()
+            .find(|declaration| trees.symbols.name(declaration.symbol) == "Units::METER")
+            .expect("Units::METER constant")
+            .symbol;
+        let machine = trees
+            .machines
+            .iter()
+            .find(|machine| trees.symbols.name(machine.symbol) == "measure")
+            .expect("measure machine");
+        let entry =
+            trees.machine_state(*trees.machine_state_handles(machine.states).first().unwrap());
+        let param_type = &trees.state_parameters(entry.parameters)[0].type_reference;
+        let return_type = entry.return_type.as_ref().expect("return type");
+        for reference in [param_type, return_type] {
+            let TypeReference::Constrained(constrained) = reference else {
+                panic!("expected constrained type, got {reference:?}");
+            };
+            let [TypeConstraint::Domain(domain)] = trees
+                .tables
+                .types
+                .constraints
+                .span_or_empty(constrained.constraints)
+            else {
+                panic!("expected one Quantity domain constraint");
+            };
+            let [TypeReference::Named { symbol, name, .. }] =
+                trees.child_type_references(domain.arguments)
+            else {
+                panic!("expected one named domain index argument");
+            };
+            assert_eq!(name.as_str(), "Units::METER");
+            assert_eq!(*symbol, meter);
+        }
+    }
 }
