@@ -249,13 +249,15 @@ impl<'a> Storage<'a> {
                     )
                     .expect("u64 is valid"),
                 )),
-                (Shape::View, Segment::RuntimeIndex { .. }) => Shape::Scalar(ScalarType::Integer(
-                    semantic_vocabulary::IntegerType::new(
-                        semantic_vocabulary::IntegerSign::Unsigned,
-                        8,
-                    )
-                    .expect("u8 is valid"),
-                )),
+                (Shape::View, Segment::RuntimeIndex { .. } | Segment::AnyElement) => {
+                    Shape::Scalar(ScalarType::Integer(
+                        semantic_vocabulary::IntegerType::new(
+                            semantic_vocabulary::IntegerSign::Unsigned,
+                            8,
+                        )
+                        .expect("u8 is valid"),
+                    ))
+                }
                 (Shape::View, _) => {
                     return Err(self.foreign(concerns, "a place lies beneath a stored view"));
                 }
@@ -342,11 +344,13 @@ impl<'a> Storage<'a> {
                 (Shape::Payload(_), Segment::Case(_)) => {
                     return Err(self.foreign(concerns, "a case beneath a case"));
                 }
-                (Shape::Typed(owner), Segment::FixedIndex(_) | Segment::RuntimeIndex { .. })
-                    if matches!(
-                        self.declaration(owner, concerns)?.shape,
-                        StructuralTypeShape::ByteSequence(_)
-                    ) =>
+                (
+                    Shape::Typed(owner),
+                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
+                ) if matches!(
+                    self.declaration(owner, concerns)?.shape,
+                    StructuralTypeShape::ByteSequence(_)
+                ) =>
                 {
                     let StructuralTypeShape::ByteSequence(carrier) =
                         self.declaration(owner, concerns)?.shape
@@ -377,7 +381,10 @@ impl<'a> Storage<'a> {
                         .expect("u8 is valid"),
                     ))
                 }
-                (Shape::Typed(owner), Segment::FixedIndex(_) | Segment::RuntimeIndex { .. }) => {
+                (
+                    Shape::Typed(owner),
+                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
+                ) => {
                     let element = match self.declaration(owner, concerns)?.shape {
                         StructuralTypeShape::FixedArray {
                             element,
@@ -396,9 +403,18 @@ impl<'a> Storage<'a> {
                             length:
                                 terminal_psi::ArrayExtent::Parameter { .. }
                                 | terminal_psi::ArrayExtent::Application(_),
-                        } if matches!(segment, Segment::RuntimeIndex { .. }) => element,
+                        } if matches!(
+                            segment,
+                            Segment::RuntimeIndex { .. } | Segment::AnyElement
+                        ) =>
+                        {
+                            element
+                        }
                         StructuralTypeShape::ElementView { element, .. }
-                            if matches!(segment, Segment::RuntimeIndex { .. }) =>
+                            if matches!(
+                                segment,
+                                Segment::RuntimeIndex { .. } | Segment::AnyElement
+                            ) =>
                         {
                             element
                         }
@@ -415,7 +431,10 @@ impl<'a> Storage<'a> {
                         _ => Shape::Typed(element),
                     }
                 }
-                (Shape::Payload(_), Segment::FixedIndex(_) | Segment::RuntimeIndex { .. }) => {
+                (
+                    Shape::Payload(_),
+                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
+                ) => {
                     return Err(self.foreign(concerns, "an index is applied to a case namespace"));
                 }
                 (_, Segment::UnknownContents) => {

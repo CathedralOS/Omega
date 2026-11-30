@@ -13,9 +13,25 @@ use terminal_psi::StructuralPathSegment;
 pub type Position = (BlockId, u32);
 pub(crate) type AliasSources = BTreeMap<PlaceId, Vec<(PlaceId, Projection)>>;
 
+/// Writable referents carried by a call argument, split into exact static
+/// paths and writable `ElementView` descriptors whose elements carry writable
+/// referents (invalidated through their resolved backings).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CarriedWritableReferents {
+    pub exact: Vec<Vec<terminal_psi::ResolvedStructuralPathSegment>>,
+    pub element_views: Vec<Vec<terminal_psi::ResolvedStructuralPathSegment>>,
+}
+
+impl CarriedWritableReferents {
+    pub fn is_empty(&self) -> bool {
+        self.exact.is_empty() && self.element_views.is_empty()
+    }
+}
+
 /// The referents a callee can store into through the `@mutable` references
-/// carried by a value it receives with `access`: one path per reference,
-/// relative to the value and ending in `Referent`, outermost first.
+/// carried by a value it receives with `access`: exact paths relative to the
+/// value and ending in `Referent` (outermost first), plus any writable
+/// `ElementView` descriptors whose elements carry writable referents.
 /// Lowering writes each of them at a call that has no narrower frame,
 /// and the checker derives the same rows, because a caller's fact
 /// survives a call only when its storage is disjoint from the callee's
@@ -23,13 +39,13 @@ pub(crate) type AliasSources = BTreeMap<PlaceId, Vec<(PlaceId, Projection)>>;
 /// A shared or write-only borrow of the value grants no store through
 /// what it carries, and a shared reference grants none beneath it
 /// (loans.md, "Reborrow lineage and access"). `None` when the referents
-/// are not a finite list of exact paths: a recursive type, an array of
-/// open extent, or an exclusive view of values that carry references.
+/// are not a finite list of exact paths or view descriptors: a recursive
+/// type or an array of open extent carrying references.
 pub fn carried_exclusive_referents(
     types: &[terminal_psi::StructuralTypeDeclaration],
     structural_type: semantic_vocabulary::StructuralTypeId,
     access: terminal_psi::StructuralAccess,
-) -> Option<Vec<Vec<terminal_psi::ResolvedStructuralPathSegment>>> {
+) -> Option<CarriedWritableReferents> {
     carried_writable_referents(types, structural_type, access, false)
 }
 
@@ -38,19 +54,18 @@ pub fn carried_writable_referents(
     structural_type: semantic_vocabulary::StructuralTypeId,
     access: terminal_psi::StructuralAccess,
     upgrade: bool,
-) -> Option<Vec<Vec<terminal_psi::ResolvedStructuralPathSegment>>> {
+) -> Option<CarriedWritableReferents> {
     use terminal_psi::{
         ResolvedStructuralPathSegment as Segment, StructuralAccess, StructuralFieldType,
         StructuralTypeShape,
     };
-    type Paths = Vec<Vec<Segment>>;
 
     fn walk(
         types: &[terminal_psi::StructuralTypeDeclaration],
         structural_type: semantic_vocabulary::StructuralTypeId,
         active: &mut Vec<semantic_vocabulary::StructuralTypeId>,
         upgrade: bool,
-    ) -> Option<Paths> {
+    ) -> Option<CarriedWritableReferents> {
         if active.contains(&structural_type) || active.len() > 64 {
             return None;
         }
@@ -58,10 +73,19 @@ pub fn carried_writable_referents(
             declaration.id == structural_type
         })?;
         active.push(structural_type);
-        let mut found = Paths::new();
-        let beneath = |prefix: &[Segment], paths: Paths, found: &mut Paths| {
-            found.extend(
-                paths
+        let mut found = CarriedWritableReferents::default();
+        let beneath = |prefix: &[Segment],
+                       child: CarriedWritableReferents,
+                       found: &mut CarriedWritableReferents| {
+            found.exact.extend(
+                child
+                    .exact
+                    .into_iter()
+                    .map(|path| prefix.iter().copied().chain(path).collect()),
+            );
+            found.element_views.extend(
+                child
+                    .element_views
                     .into_iter()
                     .map(|path| prefix.iter().copied().chain(path).collect()),
             );
@@ -71,11 +95,11 @@ pub fn carried_writable_referents(
                 StructuralAccess::MutableBorrow | StructuralAccess::SharedBorrow
                     if upgrade || *access == StructuralAccess::MutableBorrow =>
                 {
-                    found.push(vec![Segment::Referent]);
+                    found.exact.push(vec![Segment::Referent]);
                     let paths = walk(types, *referent, active, upgrade)?;
                     beneath(&[Segment::Referent], paths, &mut found);
                 }
-                StructuralAccess::WriteOnlyBorrow => found.push(vec![Segment::Referent]),
+                StructuralAccess::WriteOnlyBorrow => found.exact.push(vec![Segment::Referent]),
                 _ => {}
             },
             StructuralTypeShape::FixedArray { element, length } => {
@@ -83,8 +107,16 @@ pub fn carried_writable_referents(
                 if !element.is_empty() {
                     let length = length.literal().filter(|length| *length <= 4096)?;
                     for index in 0..length {
-                        for path in &element {
-                            found.push(
+                        for path in &element.exact {
+                            found.exact.push(
+                                [Segment::FixedIndex(index)]
+                                    .into_iter()
+                                    .chain(path.iter().copied())
+                                    .collect(),
+                            );
+                        }
+                        for path in &element.element_views {
+                            found.element_views.push(
                                 [Segment::FixedIndex(index)]
                                     .into_iter()
                                     .chain(path.iter().copied())
@@ -97,10 +129,11 @@ pub fn carried_writable_referents(
             StructuralTypeShape::ElementView {
                 element,
                 access: Some(access),
-            } if (upgrade || *access == StructuralAccess::MutableBorrow)
-                && !walk(types, *element, active, upgrade)?.is_empty() =>
-            {
-                return None;
+            } if upgrade || *access == StructuralAccess::MutableBorrow => {
+                let element = walk(types, *element, active, upgrade)?;
+                if !element.is_empty() {
+                    found.element_views.push(Vec::new());
+                }
             }
             _ => {}
         }
@@ -130,7 +163,7 @@ pub fn carried_writable_referents(
         {
             walk(types, structural_type, &mut Vec::new(), upgrade)
         }
-        _ => Some(Vec::new()),
+        _ => Some(CarriedWritableReferents::default()),
     }
 }
 

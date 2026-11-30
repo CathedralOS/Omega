@@ -39,7 +39,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY.** (covers **DYNAMIC-IMPLEMENTATION-SELECTION-MIGRATION**) Carry dynamic implementations through [machine values and `some` packages](wiki/drafts/designs/machine_values_some.md).
   - Complete callable contracts, package openings, loans, envelopes, indirect lowering and codec migration on all hosts.
-  - Accept [named openings](wiki/spec/language/some_packages.md#naming-an-opened-witness) on parameters and local element borrows. Check a typed callback and its matching state, an unnamed opening, and refusals for a different element, an expired opening, an escaping witness and a binder on an ordinary generic argument.
 
 - **OWNING-SOME-PACKAGES.** Admit owned hidden state under `some` through uniform carriers ([design](wiki/drafts/designs/owning_some_packages.md)); after **RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY**.
   - Inductive uniformity over fields and stored-callable parameters/results; opened witnesses as construction witnesses; linear packages with by-value consuming operations; one owner family in `allocation` as the first customer.

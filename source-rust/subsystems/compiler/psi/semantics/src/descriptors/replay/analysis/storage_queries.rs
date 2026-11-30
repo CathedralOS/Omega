@@ -46,6 +46,110 @@ impl<'a> DescriptorAnalysis<'a> {
             .cloned()
     }
 
+    /// Resolve a storage location that addresses an element of a collection
+    /// or view via a captured runtime projection (such as `@mutable readers[i]`
+    /// on `readers: @mutable [Reader]`).
+    pub(crate) fn projected_storage_location(
+        &mut self,
+        identity: MachineId,
+        position: DescriptorPosition,
+        location: &DescriptorLocation,
+    ) -> Option<DescriptorLocation> {
+        self.replay.prepare_states(identity)?;
+        let machine = self.replay.machine(identity)?;
+        let state = self
+            .replay
+            .snapshots
+            .get(&identity)?
+            .ready()?
+            .state_at(&position)?;
+        let StorageResolution::Projected(DescriptorCallOrigin::Argument { source, projection }) =
+            Self::resolved_storage(&self.replay, machine, state, location)?
+        else {
+            return None;
+        };
+        let root_type = *machine.place_types.get(&source)?;
+        let raw = projection.captured_storage_path()?;
+        let mut path = Vec::with_capacity(raw.len());
+        let mut current = Some(root_type);
+        let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+        for segment in raw {
+            let owner = crate::exactly_one::exactly_one(self.replay.types.iter(), |decl| {
+                Some(decl.id) == current
+            })?;
+            match segment {
+                terminal_psi::StructuralPathSegment::Field(identity) => {
+                    let fields = match case_fields.take() {
+                        Some(fields) => fields,
+                        None => owner.shape.direct_fields()?,
+                    };
+                    let field = crate::exactly_one::exactly_one(fields.iter(), |field| {
+                        field.identity == identity && !field.relevance.is_erased()
+                    })?;
+                    path.push(DescriptorPathSegment::Field(field.id));
+                    current = match field.field_type {
+                        terminal_psi::StructuralFieldType::Structural(id) => Some(id),
+                        _ => None,
+                    };
+                }
+                terminal_psi::StructuralPathSegment::Case(id) if case_fields.is_none() => {
+                    let case =
+                        crate::exactly_one::exactly_one(owner.shape.sum_cases()?.iter(), |case| {
+                            case.id == id
+                        })?;
+                    case_fields = Some(case.fields.as_slice());
+                    path.push(DescriptorPathSegment::Case(id));
+                }
+                terminal_psi::StructuralPathSegment::FixedIndex(index) if case_fields.is_none() => {
+                    let element = match owner.shape {
+                        terminal_psi::StructuralTypeShape::FixedArray { element, length } => {
+                            if index >= length.literal()? {
+                                return None;
+                            }
+                            element
+                        }
+                        terminal_psi::StructuralTypeShape::ElementView { element, .. } => element,
+                        _ => return None,
+                    };
+                    current = Some(element);
+                    path.push(DescriptorPathSegment::FixedIndex(index));
+                }
+                terminal_psi::StructuralPathSegment::RuntimeIndex { index, .. }
+                    if case_fields.is_none() =>
+                {
+                    let element = match owner.shape {
+                        terminal_psi::StructuralTypeShape::FixedArray { element, .. }
+                        | terminal_psi::StructuralTypeShape::ElementView { element, .. } => element,
+                        _ => return None,
+                    };
+                    current = Some(element);
+                    path.push(DescriptorPathSegment::RuntimeIndex { selector: index });
+                }
+                terminal_psi::StructuralPathSegment::AllElements if case_fields.is_none() => {
+                    let element = match owner.shape {
+                        terminal_psi::StructuralTypeShape::FixedArray { element, .. }
+                        | terminal_psi::StructuralTypeShape::ElementView { element, .. } => element,
+                        _ => return None,
+                    };
+                    current = Some(element);
+                    path.push(DescriptorPathSegment::AnyElement);
+                }
+                terminal_psi::StructuralPathSegment::Referent if case_fields.is_none() => {
+                    let terminal_psi::StructuralTypeShape::Reference { referent, .. } = owner.shape
+                    else {
+                        return None;
+                    };
+                    current = Some(referent);
+                    path.push(DescriptorPathSegment::Referent);
+                }
+                _ => return None,
+            }
+        }
+        case_fields
+            .is_none()
+            .then_some(DescriptorLocation { root: source, path })
+    }
+
     /// The local homes actually held by a reference value before an operation.
     /// Only direct, complete addresses can justify handing back erased storage.
     /// Incoming values, opaque accounts and indirect projections require the

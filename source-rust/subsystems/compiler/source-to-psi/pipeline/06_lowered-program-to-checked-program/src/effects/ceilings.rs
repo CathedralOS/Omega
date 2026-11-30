@@ -550,8 +550,6 @@ impl Calls<'_> {
         CallableContractId,
         Vec<terminal_semantics::descriptor_lifetimes::DescriptorPathSegment>,
     )> {
-        use semantic_vocabulary::CanonicalStructuralPathSegment as Local;
-        use terminal_semantics::descriptor_lifetimes::DescriptorPathSegment as Step;
         if path.is_empty() {
             if let Some(terminal_psi::StructuralTypeShape::PrimitiveScalar(
                 semantic_vocabulary::ScalarType::Callable(contract),
@@ -569,23 +567,10 @@ impl Calls<'_> {
                 self.foreign("invokes names a structural parameter without a callable field")
             );
         }
-        let (contract, steps) =
-            terminal_semantics::callable_envelopes::projected_callable(self.module, root, path)
-                .ok_or_else(|| {
-                    self.foreign("invokes names no callable at this structural parameter path")
-                })?;
-        Ok((
-            contract,
-            steps
-                .into_iter()
-                .map(|step| match step {
-                    Local::Field(field) => Step::Field(field),
-                    Local::Case(case) => Step::Case(case),
-                    Local::FixedIndex(index) => Step::FixedIndex(index),
-                    Local::Referent => Step::Referent,
-                })
-                .collect(),
-        ))
+        terminal_semantics::callable_envelopes::projected_callable(self.module, root, path)
+            .ok_or_else(|| {
+                self.foreign("invokes names no callable at this structural parameter path")
+            })
     }
     fn parameter(
         &self,
@@ -646,10 +631,21 @@ impl Calls<'_> {
                 let invocation = body
                     .invocation(key)
                     .map_err(|reason| self.foreign(reason))?;
-                if invocation.scalar_arguments != call.inputs.arguments
-                    || invocation.structural_actual_types.get(lane)
-                        != Some(&(formal.structural_type, formal.access))
-                {
+                let actual_matches = invocation.structural_actual_types.get(lane).is_some_and(
+                    |&(actual_type, actual_access)| {
+                        (actual_type == formal.structural_type
+                            && terminal_psi::structural_access_covers(actual_access, formal.access))
+                            || terminal_semantics::descriptor_reborrow_matches(
+                                self.module.types.structural_types.iter(),
+                                actual_type,
+                                actual_access,
+                                Some(actual_access),
+                                formal.structural_type,
+                                formal.access,
+                            )
+                    },
+                );
+                if invocation.scalar_arguments != call.inputs.arguments || !actual_matches {
                     return Err(self.foreign(
                         "structural callable actual differs from its retained invocation",
                     ));

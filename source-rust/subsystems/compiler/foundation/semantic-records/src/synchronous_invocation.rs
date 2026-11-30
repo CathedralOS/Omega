@@ -1,7 +1,16 @@
-use crate::CanonicalStructuralPathSegment;
+/// Names in a published invocation step survive moving a declaration between artifacts.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum InvocationStep {
+    Field(String),
+    FixedIndex(u64),
+    Case(String),
+    Referent,
+    /// Any element of a collection view or fixed array (for example
+    /// `readers[i].read` on `readers: @mutable [Reader]`).
+    Element,
+}
 
-/// Names in a published path survive moving a declaration between artifacts.
-pub type InvocationPathSegment = CanonicalStructuralPathSegment<String, String>;
+pub type InvocationPathSegment = InvocationStep;
 
 /// Format an already-resolved field path for diagnostics, not for identity.
 pub fn display_invocation_path(path: &[InvocationPathSegment]) -> String {
@@ -19,6 +28,7 @@ pub fn display_invocation_path(path: &[InvocationPathSegment]) -> String {
                 let _ = write!(out, "[{index}]");
             }
             InvocationPathSegment::Referent => out.push_str(".*"),
+            InvocationPathSegment::Element => out.push_str("[*]"),
         }
     }
     out

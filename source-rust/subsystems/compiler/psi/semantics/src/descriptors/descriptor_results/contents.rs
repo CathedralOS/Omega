@@ -362,6 +362,7 @@ impl DescriptorContentsQuery {
                 DescriptorContentsStep::Address(
                     DescriptorPathSegment::RepresentationView { .. }
                     | DescriptorPathSegment::RuntimeIndex { .. }
+                    | DescriptorPathSegment::AnyElement
                     | DescriptorPathSegment::UnknownContents
                     | DescriptorPathSegment::Extent,
                 ) => return None,

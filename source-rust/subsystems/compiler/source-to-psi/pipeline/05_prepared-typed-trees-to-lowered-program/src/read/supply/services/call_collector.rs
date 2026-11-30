@@ -65,6 +65,11 @@ pub(super) fn callable_at(
                 };
                 ValueType::record(referent)
             }
+            Step::Element => match owner.shape {
+                StorageShape::FixedArray { element, .. }
+                | StorageShape::ElementView { element, .. } => ValueType::record(element),
+                _ => return None,
+            },
         };
     }
     let scalar = match ty {
@@ -271,14 +276,23 @@ impl<'a> CallCollector<'a> {
                 true
             }
             E::Index { base, index } => {
-                let E::Integer(index) = &index.kind else {
-                    return false;
-                };
-                let Ok(index) = (match index {
-                    semantic_vocabulary::IntegerValue::Unsigned(value) => u64::try_from(*value),
-                    semantic_vocabulary::IntegerValue::Signed(value) => u64::try_from(*value),
-                }) else {
-                    return false;
+                let is_fixed_array = matches!(
+                    base.result.as_ref(),
+                    Some(ValueType::Record(id, _, _))
+                        if matches!(
+                            self.records.get(*id).map(|record| &record.shape),
+                            Some(StorageShape::FixedArray { .. })
+                        )
+                );
+                let step = if is_fixed_array
+                    && let E::Integer(index) = &index.kind
+                    && let Ok(index) = match index {
+                        semantic_vocabulary::IntegerValue::Unsigned(value) => u64::try_from(*value),
+                        semantic_vocabulary::IntegerValue::Signed(value) => u64::try_from(*value),
+                    } {
+                    Step::FixedIndex(index)
+                } else {
+                    Step::Element
                 };
                 let cut = found.len();
                 if !self.traced(base, found) {
@@ -288,7 +302,7 @@ impl<'a> CallCollector<'a> {
                     if selection.borrows != 0 {
                         return false;
                     }
-                    selection.path.push(Step::FixedIndex(index));
+                    selection.path.push(step.clone());
                 }
                 true
             }

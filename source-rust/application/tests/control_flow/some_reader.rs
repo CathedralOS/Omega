@@ -152,3 +152,158 @@ fn named_opening_refuses_different_element_expired_opening_escape_and_ordinary_b
         assert!(report.contains(expected), "{label}: {report}");
     }
 }
+
+const SLICE_ELEMENT_SOURCE: &str = r#"data File { byte: u8; unused: u8; }
+data Socket { unused: u8; byte: u8; }
+
+data ReadInto<S> = machine(state: @mutable S, output: @mutable [u8]) -> u64
+    ensures result <= output.length
+    reaches none
+    crashes none;
+
+data Reader<'a, some S> {
+    state: @'a mutable S;
+    read: ReadInto<S>;
+}
+
+machine read_file(state: @mutable File, output: @mutable [u8]) -> u64
+ensures result <= output.length
+reaches none
+crashes none
+{
+    transition output.length > 0u64 {
+        true -> write_file(state, output),
+        false -> 0u64
+    }
+    machine write_file(state: @mutable File, output: @mutable [u8]) -> u64
+    requires output.length > 0u64
+    ensures result <= output.length
+    {
+        output[0] = state.byte;
+        1u64
+    }
+}
+
+machine read_socket(state: @mutable Socket, output: @mutable [u8]) -> u64
+ensures result <= output.length
+reaches none
+crashes none
+{
+    transition output.length > 0u64 {
+        true -> check_socket(state, output),
+        false -> 0u64
+    }
+    machine check_socket(state: @mutable Socket, output: @mutable [u8]) -> u64
+    requires output.length > 0u64
+    ensures result <= output.length
+    {
+        transition state.byte == 41u8 {
+            true -> write_byte(output, 42u8),
+            false -> write_byte(output, 0u8)
+        }
+    }
+    machine write_byte(output: @mutable [u8], value: u8) -> u64
+    requires output.length > 0u64
+    ensures result <= output.length
+    {
+        output[0] = value;
+        1u64
+    }
+}
+
+machine read_at(readers: @mutable [Reader], i: u64, output: @mutable [u8]) -> u64
+requires i < readers.length
+ensures result <= output.length
+{
+    let reader: @mutable Reader<some S> = @mutable readers[i];
+    let read: ReadInto<S> = reader.read;
+    (read)(reader.state, output)
+}
+
+machine check_index(i: u64, expected: u8) crashes Trap
+requires i < 2u64
+{
+    let mutable file: File = File { byte: 17u8, unused: 91u8 };
+    let mutable socket: Socket = Socket { unused: 93u8, byte: 41u8 };
+    let mutable readers: [Reader; 2] = [
+        Reader { state: @mutable file, read: read_file },
+        Reader { state: @mutable socket, read: read_socket }
+    ];
+    let mutable output: [u8; 2] = [0u8, 0u8];
+    let count: u64 = read_at(@mutable readers[..], i, @mutable output[..]);
+    let byte: u8 = output[0];
+    transition count == 1u64 && byte == expected {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+
+machine main() crashes Trap {
+    check_index(0u64, 17u8);
+    check_index(1u64, 42u8);
+}
+"#;
+
+#[test]
+fn named_opening_on_a_runtime_indexed_slice_element_dispatches_its_typed_callback() {
+    program::assert_silent_return(SLICE_ELEMENT_SOURCE);
+}
+
+#[test]
+fn runtime_indexed_slice_opening_refuses_different_element_and_expired_opening() {
+    let cases = [
+        (
+            "different runtime element",
+            SLICE_ELEMENT_SOURCE
+                .replace(
+                    "machine read_at(readers: @mutable [Reader], i: u64, output: @mutable [u8]) -> u64\nrequires i < readers.length",
+                    "machine read_at(readers: @mutable [Reader], i: u64, j: u64, output: @mutable [u8]) -> u64\nrequires i < readers.length && j < readers.length",
+                )
+                .replace("(read)(reader.state, output)", "(read)(readers[j].state, output)")
+                .replace("read_at(@mutable readers[..], i, @mutable output[..])", "read_at(@mutable readers[..], i, 1u64, @mutable output[..])"),
+            "typing argument types",
+        ),
+        (
+            "expired opening via slice element write",
+            SLICE_ELEMENT_SOURCE
+                .replace(
+                    "machine read_at(readers: @mutable [Reader], i: u64, output: @mutable [u8]) -> u64",
+                    "machine read_at(readers: @mutable [Reader], i: u64, next: Reader, output: @mutable [u8]) -> u64",
+                )
+                .replace(
+                    "(read)(reader.state, output)",
+                    "readers[i] = next;\n    (read)(reader.state, output)",
+                )
+                .replace(
+                    "read_at(@mutable readers[..], i, @mutable output[..])",
+                    "read_at(@mutable readers[..], i, Reader { state: @mutable socket, read: read_socket }, @mutable output[..])",
+                ),
+            "replacing the whole package invalidates a live dependent projection",
+        ),
+        (
+            "expired opening via dereference",
+            SLICE_ELEMENT_SOURCE
+                .replace(
+                    "machine read_at(readers: @mutable [Reader], i: u64, output: @mutable [u8]) -> u64",
+                    "machine read_at(readers: @mutable [Reader], i: u64, next: Reader, output: @mutable [u8]) -> u64",
+                )
+                .replace(
+                    "(read)(reader.state, output)",
+                    "$reader = next;\n    (read)(reader.state, output)",
+                )
+                .replace(
+                    "read_at(@mutable readers[..], i, @mutable output[..])",
+                    "read_at(@mutable readers[..], i, Reader { state: @mutable socket, read: read_socket }, @mutable output[..])",
+                ),
+            "replacing the whole package invalidates a live dependent projection",
+        ),
+    ];
+
+    for (label, source, expected) in cases {
+        let (output, report) = program::invoke(&source, &["--check"]);
+        assert!(!output.status.success(), "{label}: {report}");
+        assert!(report.contains(expected), "{label}: {report}");
+    }
+}

@@ -220,13 +220,13 @@ fn a_local_borrow_of_an_array_element_retains_the_invoked_field() {
         .next()
         .expect("forward publishes its only invocation");
     assert!(forwarded.next().is_none());
-    use semantic_vocabulary::CanonicalStructuralPathSegment::{Field, FixedIndex};
+    use semantic_vocabulary::InvocationPathSegment as Step;
     assert_eq!(
         envelope.envelope.invocations,
         vec![
             terminal_psi::TerminalCallableInvocation::ProjectedParameter {
                 parameter: 0,
-                path: vec![FixedIndex(1), Field("right".into())],
+                path: vec![Step::FixedIndex(1), Step::Field("right".into())],
             }
         ]
     );

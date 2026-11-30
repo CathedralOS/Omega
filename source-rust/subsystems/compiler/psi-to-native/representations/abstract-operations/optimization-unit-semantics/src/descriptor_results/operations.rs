@@ -867,22 +867,61 @@ where
             for alternative in alternatives {
                 step.derivations.push((alternative, destination.clone()));
             }
-        } else if let Some(source) = self.location(source.place, path, None) {
-            step.derivations.push((source.clone(), destination.clone()));
-            if self.slot_kind.tracks_references()
-                && matches!(operation, O::EstablishReference { .. })
-            {
+        } else if let Some(source_location) = self.location(source.place, path, None) {
+            step.derivations
+                .push((source_location.clone(), destination.clone()));
+            let captures_storage = match operation {
+                O::EstablishReference { .. } => true,
+                O::EstablishElementView { element, .. } => {
+                    terminal_semantics::runtime_structural_path_tip(
+                        self.types.iter(),
+                        *self.graph.place_types.get(&source.place)?,
+                        path,
+                    )
+                    .and_then(|collection| {
+                        terminal_semantics::collection_backing(
+                            self.types.iter(),
+                            collection.id,
+                            *element,
+                        )
+                    })
+                    .is_some_and(|backing| {
+                        matches!(
+                            backing.storage,
+                            terminal_semantics::CollectionStorage::Inline
+                        )
+                    })
+                }
+                _ => false,
+            };
+            if self.slot_kind.tracks_references() && captures_storage {
                 self.graph.storage_derivations.insert((
                     position,
-                    source.clone(),
+                    source_location.clone(),
                     destination.clone(),
                 ));
             }
             if let Some(projection) = projection {
                 self.graph
                     .projections
-                    .insert((position, source, destination.clone()), projection);
+                    .insert((position, source_location, destination.clone()), projection);
             }
+        } else if let Some(prefix_length) = path
+            .iter()
+            .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
+            && matches!(operation, O::EstablishReference { .. })
+            && let Some(source_location) = self.location(source.place, &path[..prefix_length], None)
+        {
+            let suffix = Projection::new(&path[prefix_length..]).at(position);
+            let combined = match projection {
+                Some(prefix) => prefix.then(&suffix),
+                None => suffix,
+            };
+            step.derivations
+                .push((source_location.clone(), destination.clone()));
+            self.graph
+                .projections
+                .insert((position, source_location, destination.clone()), combined);
         } else {
             step.may_escape = true;
         }

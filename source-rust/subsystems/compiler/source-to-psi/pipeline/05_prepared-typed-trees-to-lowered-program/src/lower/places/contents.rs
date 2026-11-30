@@ -844,7 +844,7 @@ fn segment_path_to_structural_carrier(
                 path.push(StructuralPathSegment::FixedIndex(index));
                 current = element;
             }
-            Segment::RuntimeIndex { .. } => {
+            Segment::RuntimeIndex { .. } | Segment::AnyElement => {
                 if case_fields.is_some() {
                     return None;
                 }
