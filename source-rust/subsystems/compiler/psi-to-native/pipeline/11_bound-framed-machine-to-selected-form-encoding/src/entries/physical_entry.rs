@@ -1,7 +1,7 @@
 //! Encode the checked switch to the physical entry stack.
-use crate::physical_stack_switch::encode;
+use super::physical_stack_switch::encode;
 use diagnostics::Diagnostic;
-pub use encoded_body::entries::EncodedPhysicalEntry;
+use encoded_body::entries::EncodedPhysicalEntry;
 use physical_recipes::physical_entry::PhysicalEntryParts;
 
 pub fn encode_physical_entry<Origin, Context>(

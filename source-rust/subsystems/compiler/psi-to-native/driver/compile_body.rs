@@ -56,7 +56,7 @@ pub(crate) enum OptimizedVerifiedPhysicalPipelineError {
     Selection(OptimizedSelectionPipelineError),
     RegisterAllocation(allocation::RegisterAllocationError),
     PostAllocationMachine(OptimizedPostAllocationMachinePipelineError),
-    Encoding(native_encoding::OptimizedSelectedFormEncodingError),
+    Encoding(encoding_admission::OptimizedSelectedFormEncodingError),
     Layout(placement::LayoutError),
     FunctionRelativeRealization(FunctionRelativeOptimizationRealizationError),
 }
@@ -249,7 +249,7 @@ pub(crate) fn prepare_physical_body(
 }
 
 pub(crate) struct EncodedBody {
-    program: native_encoding::EncodedFunctionBody<
+    program: encoded_body::EncodedFunctionBody<
         machine_code::layout::EncodedBodyPublication<installation_binding::BoundBodyPublication>,
     >,
     originals: Option<PhysicalPlanningOriginals>,
@@ -281,7 +281,7 @@ pub(crate) fn encode_physical_body(
         .timings
         .measure(
             StageMeta::new("Native 11", "BoundBody", "EncodedBody"),
-            || native_encoding::encode_bound_function_body(stage),
+            || native_encoding::encode(stage),
         )
         .map_err(|error| match error {
             native_encoding::FunctionBodyEncodingError::Encoding(error) => {

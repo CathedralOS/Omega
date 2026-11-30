@@ -42,7 +42,7 @@ pub(crate) struct PlannedPrivateBody {
 
 pub(super) type EncodedPrivateBody = PrivateBody<
     super::callable_objects::EncodedCallable,
-    native_encoding::callable_entry::EncodedPrivateEntry,
+    encoded_body::entries::EncodedPrivateEntry,
 >;
 pub(super) type LaidOutPrivateBody = PrivateBody<
     super::callable_objects::LaidOutCallable,
@@ -109,13 +109,12 @@ impl PlannedPrivateBody {
 impl BoundPrivateBody {
     pub(super) fn encode(self) -> Result<EncodedPrivateBody, Vec<Diagnostic>> {
         let callable = self.callable.encode()?;
-        let entry = native_encoding::callable_entry::encode_private_function_entry(self.entry)
-            .map_err(|error| {
-                realization_error(
-                    "callback entry ABI",
-                    format!("native entry transport: {error}"),
-                )
-            })?;
+        let entry = native_encoding::encode(self.entry).map_err(|error| {
+            realization_error(
+                "callback entry ABI",
+                format!("native entry transport: {error}"),
+            )
+        })?;
         Ok(PrivateBody { callable, entry })
     }
 }

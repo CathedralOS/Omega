@@ -504,8 +504,8 @@ mod tests {
         use machine_code::hosted_entry::{
             EntryFixupKind, EntrySymbol, HostedEntryMode, WINDOWS_RECEIVER_IMPORTS,
         };
-        use native_encoding::hosted_entry::encode_hosted_entry;
-        use native_encoding::imports::encode_import_program;
+        use native_encoding::test_support::encode_hosted_entry;
+        use native_encoding::test_support::encode_import_program;
         use native_object::{RelocationKind, SymbolKind};
 
         let target = target::NativeTarget::windows_arm64();
@@ -919,8 +919,8 @@ mod tests {
             FinalImageRelocation, FinalImageSection, FinalImageSymbol,
         };
         use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol, HostedEntryMode};
-        use native_encoding::hosted_entry::encode_hosted_entry;
-        use native_encoding::imports::encode_import_program;
+        use native_encoding::test_support::encode_hosted_entry;
+        use native_encoding::test_support::encode_import_program;
         use native_object::{RelocationKind, SymbolKind};
 
         let storage = [ReceiverStorage {

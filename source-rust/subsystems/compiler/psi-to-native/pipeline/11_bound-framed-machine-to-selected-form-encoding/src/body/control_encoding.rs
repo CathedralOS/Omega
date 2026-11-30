@@ -1,6 +1,6 @@
 //! Encode all legal branch forms before layout knows their displacements.
 
-use crate::OptimizedSelectedFormEncodingError as Error;
+use encoding_admission::OptimizedSelectedFormEncodingError as Error;
 use machine_code::{
     BranchDisplacementField as Field, EncodedBranchAlternative, EncodedControlAlternatives,
     SelectedFormDecodedFootprint,

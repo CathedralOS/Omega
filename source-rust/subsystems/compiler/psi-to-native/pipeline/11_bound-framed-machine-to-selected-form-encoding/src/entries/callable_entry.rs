@@ -1,6 +1,6 @@
 //! Encode an already selected callable bridge and preserve its exact entry contract.
-use crate::native_entry_bridge::encode_native_entry_bridge;
-pub use encoded_body::entries::{CallableEntryTransport, EncodedPrivateEntry};
+use super::native_entry_bridge::encode_native_entry_bridge;
+use encoded_body::entries::{CallableEntryTransport, EncodedPrivateEntry};
 use physical_recipes::native_entry_bridge::NativeEntryBridgeError;
 
 pub fn encode_callable_entry_transport<Origin>(

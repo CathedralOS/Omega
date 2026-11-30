@@ -1,5 +1,5 @@
 //! Encode a cooperative transfer between the stepping caller and its fixed worker.
-use crate::adapters::{AdapterEncodingError, encode_operation};
+use super::adapters::{AdapterEncodingError, encode_operation};
 use calling_conventions::MachineRegister;
 use physical_recipes::fixed_activation::{
     CALLER_CONTEXT, FixedTransferPlan, MXCSR, PENDING_PUBLICATION, PHASE, Phase, REPLY_DESTINATION,
@@ -26,7 +26,7 @@ pub fn encode<Origin>(
     let mut code = encode_stack(transfer.stack_top)?;
     // The start path calls this measured adapter on the worker stack. Only
     // the adapter's own call remains to be linked to the published entry.
-    let (adapter, worker_call) = crate::adapters::encode_instructions(&transfer.job)?;
+    let (adapter, worker_call) = super::adapters::encode_instructions(&transfer.job)?;
     let adapter_offset = code.step.len();
     patch_forward(&mut code.step, code.worker_call, adapter_offset)?;
     code.worker_call = adapter_offset
@@ -458,7 +458,7 @@ pub fn encode_call<Origin>(
                 .ok_or(AdapterEncodingError)?;
             code.extend(encoded.step);
             if let Some(bridge) = &call.entry_bridge {
-                let (bridge, callee) = crate::adapters::encode_instructions(bridge.instructions())?;
+                let (bridge, callee) = super::adapters::encode_instructions(bridge.instructions())?;
                 let at = code.len();
                 patch_forward(&mut code, field, at)?;
                 field = at.checked_add(callee).ok_or(AdapterEncodingError)?;

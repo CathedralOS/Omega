@@ -216,11 +216,11 @@ pub(crate) fn emit_realization_object(
     let runtime_provisions = runtime_provisions
         .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::encode));
     let hosted_entry = hosted_entry
-        .map(native_encoding::hosted_program::encode_hosted_program_entry)
+        .map(native_encoding::encode)
         .transpose()
         .map_err(|error| vec![error])?;
     let physical_entry = physical_entry
-        .map(native_encoding::physical_entry::encode_physical_entry)
+        .map(native_encoding::encode)
         .transpose()
         .map_err(|error| vec![error])?;
     let encoded = BodyRoster {

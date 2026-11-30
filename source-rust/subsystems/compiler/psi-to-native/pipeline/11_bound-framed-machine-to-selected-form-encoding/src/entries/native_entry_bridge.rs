@@ -26,7 +26,7 @@ pub fn encode_native_entry_bridge<Origin>(
     plan: NativeEntryBridgePlan<Origin>,
 ) -> Result<NativeEntryBridge<Origin>, Error> {
     let (bytes, call_field_offset) =
-        crate::adapters::encode_instructions(plan.instructions()).map_err(|_| Error::Encoding)?;
+        super::adapters::encode_instructions(plan.instructions()).map_err(|_| Error::Encoding)?;
     Ok(NativeEntryBridge {
         origin: std::marker::PhantomData,
         code: NativeEntryBridgeCode::from_recipe(plan, bytes, call_field_offset),

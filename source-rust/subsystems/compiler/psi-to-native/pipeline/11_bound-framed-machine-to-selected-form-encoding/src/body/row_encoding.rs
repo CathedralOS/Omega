@@ -69,7 +69,7 @@ use selected_instructions::{
 };
 use target::{Architecture, NativeTarget};
 
-use crate::OptimizedSelectedFormEncodingError as Error;
+use encoding_admission::OptimizedSelectedFormEncodingError as Error;
 use encoding_admission::{admits_address_operation, normalized_foreign_call_record, validate_size};
 
 macro_rules! selected_encoded_parts {
@@ -259,7 +259,7 @@ pub(super) fn encode_row(
             reject_unrouted_address(address)?;
             SelectedFormEncodedRowDraft::deferred(
                 DeferredControlEncodingReason::RequiresResolvedBranchLayout,
-                std::sync::Arc::new(crate::control_encoding::encode(
+                std::sync::Arc::new(super::control_encoding::encode(
                     target,
                     selected.kind,
                     machine,
@@ -1599,9 +1599,12 @@ mod tests {
                     local_storage_slots: Vec::new(),
                     blocks: Vec::new(),
                 };
-                let resolved = crate::frame_address::resolve(&function, None, &machine).unwrap();
-                crate::frame_address::validate_address(&function, None, &machine, resolved)
-                    .unwrap();
+                let resolved =
+                    encoding_admission::frame_address::resolve(&function, None, &machine).unwrap();
+                encoding_admission::frame_address::validate_address(
+                    &function, None, &machine, resolved,
+                )
+                .unwrap();
                 let mut encoded = SelectedFormEncodedRowStore::new();
                 let row = encode_fixture_row(
                     target,
@@ -1665,7 +1668,7 @@ mod tests {
                     byte_offset: 2,
                 };
                 assert!(
-                    crate::frame_address::validate_address(
+                    encoding_admission::frame_address::validate_address(
                         &function,
                         None,
                         &machine,
@@ -1679,7 +1682,8 @@ mod tests {
                     byte_offset: 2,
                 });
                 let foreign =
-                    crate::frame_address::resolve(&function, None, &foreign_machine).unwrap();
+                    encoding_admission::frame_address::resolve(&function, None, &foreign_machine)
+                        .unwrap();
                 assert!(matches!(
                     encode_fixture_row(
                         target,

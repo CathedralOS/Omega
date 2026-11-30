@@ -1,5 +1,5 @@
 //! Encode the checked physical stack transfer program and relocation fields.
-use crate::native_entry_bridge::{NativeEntryBridge, encode_native_entry_bridge};
+use super::native_entry_bridge::{NativeEntryBridge, encode_native_entry_bridge};
 use arena::Arena;
 use diagnostics::Diagnostic;
 use physical_recipes::physical_stack_switch::{
