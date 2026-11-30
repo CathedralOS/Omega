@@ -36,5 +36,5 @@ public X86CodeSegmentControl satisfies CodeSegmentControl {
 // own continuation without changing privilege or accepting a source address.
 boundary machine reload_code_segment<const Entries: u64>(
     gdt: @mutable [u64; Entries], selector: u16, scratch: @mutable [u8; 10]
-) -> u8 reaches |assembly|::MachineControl;
-boundary machine read_code_selector() -> u16 reaches |assembly|::MachineControl;
+) -> u8 reaches |assembly|::MachineControl crashes none;
+boundary machine read_code_selector() -> u16 reaches |assembly|::MachineControl crashes none;
