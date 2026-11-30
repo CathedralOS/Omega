@@ -12,7 +12,9 @@ pub use component::{
     AdmittedComponentProvider, admit_component_provider, invocation_progress_failure,
 };
 
-pub use terminal_semantics::synchronization::{PrivateWaitFailure, ProgressScope};
+pub use terminal_semantics::synchronization::{
+    PausedCall, PrivateWaitFailure, ProgressScope, ProgressStart,
+};
 
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use std::collections::{BTreeMap, BTreeSet};

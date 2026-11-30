@@ -1,3 +1,9 @@
 // Expected exit: 0
 // Build must prepare its explicitly named provider before reaching this product.
+use {omega}/language/core/extent.omg;
+
 machine main() {}
+
+// The alternate provider selects only this firmware entry. Linux then has no root.
+machine firmware(image: |extent|::Extent in Granted, initial_storage: |extent|::Extent in Granted)
+crashes Abort { crash Abort; }

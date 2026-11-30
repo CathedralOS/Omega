@@ -22,6 +22,6 @@ requires address::Bound == 18446744073709551616 {
     machine wrong_backing(builder: @mutable BuildPlan) {
         builder.product = BuildProduct::Application { name: "wrong_backing" };
         // This untaken binding must not become a requested Product target.
-        Build::bind(builder, uefi_x86_64::ProgramEntry, |app|::main);
+        Build::bind(builder, uefi_x86_64::ProgramEntry, |app|::firmware);
     }
 }

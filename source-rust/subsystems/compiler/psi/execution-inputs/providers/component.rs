@@ -209,12 +209,14 @@ pub fn admit_component_provider<'receiver>(
     })
 }
 
-/// Check the entry with its receiving scope and the actual installed provider bodies.
+/// Check calls from the supplied starting point with the installed provider bodies.
+/// A readiness starting point describes a conditional suffix. Only the receiving
+/// interpreter can attest that its own activation actually reached those sites.
 /// Only a selection admitted for this receiver can describe one of its calls.
 /// Missing, opaque and unrecognized suppliers leave that call unknown.
-pub fn invocation_progress_failure<'a, 'receiver>(
+pub fn invocation_progress_failure<'a, 'receiver, 'start>(
     receiver: impl Into<TerminalExecutionView<'receiver>>,
-    entry: MachineId,
+    start: impl Into<terminal_semantics::synchronization::ProgressStart<'start>>,
     scope: ProgressScope,
     installed: impl IntoIterator<Item = &'a AdmittedComponentProvider>,
     local: impl Fn(BoundaryMachineId) -> Option<MachineId>,
@@ -226,7 +228,7 @@ pub fn invocation_progress_failure<'a, 'receiver>(
         .filter(|supplier| supplier.receiver() == &identity)
         .collect();
     imports.sort_unstable_by_key(|supplier| supplier.receiving_boundary);
-    private_wait_failure(receiver.module(), entry, scope, |slot| {
+    private_wait_failure(receiver.module(), start, scope, |slot| {
         let first = imports.partition_point(|supplier| supplier.receiving_boundary < slot);
         let Some(supplier) = imports
             .get(first)

@@ -888,35 +888,42 @@ impl TerminalBuildActivation {
         error: terminal_interpreter::TerminalInstanceError,
     ) -> diagnostics::Diagnostic {
         use terminal_interpreter::{TerminalInstanceError, TerminalInterpretError};
-        if let TerminalInstanceError::Execution(TerminalInterpretError::ExecutionSite {
-            machine,
-            cause,
-            ..
-        }) = &error
-            && let TerminalInterpretError::EffectRejected {
-                operation,
-                rejection,
-            } = cause.as_ref()
-        {
-            let mut diagnostic = diagnostics::Diagnostic::error(&rejection.reason);
+        let site = match &error {
+            TerminalInstanceError::Synchronization(failure) => {
+                Some((failure.machine, failure.operation, failure.to_string()))
+            }
+            TerminalInstanceError::Execution(TerminalInterpretError::ExecutionSite {
+                machine,
+                cause,
+                ..
+            }) => match cause.as_ref() {
+                TerminalInterpretError::EffectRejected {
+                    operation,
+                    rejection,
+                } => Some((*machine, *operation, rejection.reason.clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((machine, operation, message)) = site {
+            let mut diagnostic = diagnostics::Diagnostic::error(message);
             let accepted = &self.host.accepted;
             if let Some(files) = accepted.source().symbols.source_map() {
                 // Build services run in toolchain helpers. Walk the actual callers
                 // so repeated uses of one helper still point at the call that ran.
                 use terminal_psi::CallSite;
-                diagnostic.source_span =
-                    std::iter::once((*machine, CallSite::Operation(*operation)))
-                        .chain(self.instance.caller_sites())
-                        .find_map(|(machine, site)| {
-                            let sources = accepted.closure().elaboration().sources.get(machine)?;
-                            let span = match site {
-                                CallSite::Operation(id) => sources.operations.get(id),
-                                CallSite::Edge(id) => sources.edges.get(id),
-                            }?
-                            .span()?;
-                            let file = files.file_at(span)?;
-                            (!file.origin.is_toolchain()).then_some(span)
-                        });
+                diagnostic.source_span = std::iter::once((machine, CallSite::Operation(operation)))
+                    .chain(self.instance.caller_sites())
+                    .find_map(|(machine, site)| {
+                        let sources = accepted.closure().elaboration().sources.get(machine)?;
+                        let span = match site {
+                            CallSite::Operation(id) => sources.operations.get(id),
+                            CallSite::Edge(id) => sources.edges.get(id),
+                        }?
+                        .span()?;
+                        let file = files.file_at(span)?;
+                        (!file.origin.is_toolchain()).then_some(span)
+                    });
                 package_compilation::attribute_diagnostics(
                     std::slice::from_mut(&mut diagnostic),
                     &files,
