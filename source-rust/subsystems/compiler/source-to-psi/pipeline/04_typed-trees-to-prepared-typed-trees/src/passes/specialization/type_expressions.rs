@@ -1,9 +1,12 @@
 //! Calls in a computed type operand select the same specialization as calls in a body.
 
-use super::{ExpressionNode, Site, SubtreeEdges, SymbolHandle, TypedTrees};
+use super::sites::Site;
+use crate::source_state::expression::ExpressionNode;
 use crate::source_state::references::collect_authored_program_type_occurrences;
 use crate::source_state::types::TypeReferenceNode;
+use crate::source_state::{SubtreeEdges, TypedTrees};
 use std::collections::HashSet;
+use symbols::SymbolHandle;
 
 pub(super) fn call_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
     let mut sites = Vec::new();

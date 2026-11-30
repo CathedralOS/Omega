@@ -4,7 +4,6 @@
 //! The callback must satisfy the library's published interface.
 
 use super::callable_binder::{Bound, satisfies_binder};
-use super::{Served, Stop, named_type, unserved};
 use crate::source_state::TypedTrees;
 use crate::source_state::data::{
     DataField, DataMember, MachineParameterContract, TypeParameterKind,
@@ -22,6 +21,7 @@ use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use language_core::ReferenceAccess;
 use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
 use symbols::{SymbolHandle, SymbolKind};
+use typed_trees::static_operand_binding::{Served, Stop, named_type, unserved};
 
 mod active_cases;
 

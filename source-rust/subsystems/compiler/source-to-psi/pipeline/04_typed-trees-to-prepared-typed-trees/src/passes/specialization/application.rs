@@ -1,0 +1,703 @@
+//! Call-site dispatch, static application closing, and copied-nested receipts.
+
+use crate::source_state::TypedTrees;
+use crate::source_state::data::TypeParameterKind;
+use crate::source_state::expression::StaticMachineArgument;
+use crate::source_state::references::StaticArgumentRole;
+use crate::source_state::static_applications::{
+    StaticMachineApplicationHandle, StaticMachineBindingValue,
+};
+use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+use symbols::SymbolHandle;
+use typed_trees::static_operand_binding::{Operand, Served, Stop, bind, unserved};
+
+use super::copy::generate;
+use super::installed_interrupts;
+use super::requirements::{apply_requirement, bind_callable_parameter, bind_requirement};
+use super::sites::{Applied, Site, entered_machine};
+use super::{GeneratedMachines, symbol_order};
+
+pub(super) fn serve(
+    program: &mut TypedTrees,
+    site: Site,
+    generated: &mut GeneratedMachines,
+) -> Served<()> {
+    let Some(applied) = site.applied(program) else {
+        return Ok(());
+    };
+    if applied.selected_otherwise {
+        return Ok(());
+    }
+    if !applied.application.is_valid() {
+        if let Some(contract) = program.retained_static_machine_contract(applied.target) {
+            let parameters = program.state_signature_type_parameters(contract.signature());
+            if !parameters.is_empty() {
+                return Err(Stop::Rejected(format!(
+                    "call to `{}` requires {} static argument(s) and received 0",
+                    program.symbols.name(applied.target),
+                    parameters.len(),
+                )));
+            }
+        }
+        return Ok(());
+    }
+    if program
+        .closed_requirement_application(applied.target)
+        .is_some()
+    {
+        program
+            .require_closed_requirement_call_application(applied.target, applied.application)
+            .map_err(unserved)?;
+        let reference = site.requirement_application(program);
+        if reference.is_valid() {
+            let owner = program
+                .expression_table
+                .static_machine_application(applied.application)
+                .lexical_owner;
+            let scope = program
+                .applied_requirement_scope(owner, reference)
+                .ok_or(unserved(
+                    "closed requirement call lost its trait application",
+                ))?;
+            if !program.requirement_application_matches_contract_scope(applied.target, &scope) {
+                return Err(unserved(
+                    "closed requirement call changed its trait application",
+                ));
+            }
+        }
+        return Ok(());
+    }
+    let mut arguments = program
+        .expression_table
+        .static_machine_application_arguments(applied.application)
+        .to_vec();
+    if let Some((declaration, _)) = entered_machine(program, applied.target)
+        && program
+            .preparable_bodyless_declaration(applied.target)
+            .map_err(unserved)?
+            .is_some()
+        && !program
+            .sealed_callable(declaration)
+            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+    {
+        installed_interrupts::prepare_registrar(program, site, &applied)?;
+        program
+            .prepare_bodyless_callable_application(applied.application, applied.target)
+            .map_err(unserved)?;
+        return Ok(());
+    }
+    if program.trait_machine_signature(applied.target).is_some() {
+        return apply_requirement(program, site, &applied, &arguments);
+    }
+    if let Some(contract) = program.retained_static_machine_contract(applied.target) {
+        let declaration = contract.signature().symbol;
+        let parameters = program
+            .state_signature_type_parameters(contract.signature())
+            .to_vec();
+        if !parameters.is_empty() || !arguments.is_empty() {
+            return bind_callable_parameter(
+                program,
+                &applied,
+                declaration,
+                &parameters,
+                &arguments,
+            );
+        }
+    }
+    if arguments.is_empty() {
+        if let Some((callee, _)) = entered_machine(program, applied.target)
+            && let Some(machine) = program.machine_by_symbol(callee)
+            && let Some(proof) =
+                program
+                    .machine_callable_parameters(machine)
+                    .iter()
+                    .find(|parameter| {
+                        matches!(parameter.kind, TypeParameterKind::Proof { .. })
+                            && program.symbols.symbols().nodes().is_valid(parameter.symbol)
+                            && program.symbols.get(parameter.symbol).parent == machine.symbol
+                    })
+        {
+            return Err(Stop::Rejected(format!(
+                "call to `{}` must explicitly supply the proof argument `{}`",
+                machine.name.as_str(),
+                proof.name.as_str()
+            )));
+        }
+        return Ok(());
+    }
+    // Only an application of a declared machine with parameters is a
+    // request to specialize. Static arguments given to anything else (a
+    // type query, a requirement of a trait) belong to whoever reads that
+    // call, and a call already entering a generated machine was served.
+    let Some((callee, names_state)) = entered_machine(program, applied.target) else {
+        return Ok(());
+    };
+    if program
+        .executable_application_template(callee)
+        .map_err(Stop::Defect)?
+        .is_some()
+        && program
+            .machine_by_symbol(callee)
+            .is_some_and(|machine| program.machine_callable_parameters(machine).is_empty())
+    {
+        return enter_generated(program, site, &applied, callee, &arguments);
+    }
+    let Some(machine) = program.machine_by_symbol(callee) else {
+        if program
+            .evidence_requirement_declaration(applied.target)
+            .is_ok_and(|requirement| requirement.is_some())
+        {
+            return bind_requirement(program, &applied, &arguments);
+        }
+        return apply_requirement(program, site, &applied, &arguments);
+    };
+    // Its type and value parameters, then each implementation parameter
+    // its bounds declare: the order a call's static arguments are given in.
+    let parameters = program.machine_callable_parameters(machine);
+    if parameters.is_empty() {
+        return Ok(());
+    }
+    // A declaration query reads its actual type or callable operand; it
+    // does not execute this generic declaration's placeholder body. Check
+    // that ownership only for requests that would otherwise specialize.
+    if let Some(call) = site.call(program)
+        && crate::source_state::reflection::construction::declaration_query_argument_role(
+            program, call,
+        ) == StaticArgumentRole::DeclarationDescription
+    {
+        return Ok(());
+    }
+    if parameters.len() != arguments.len() {
+        let old_len = arguments.len();
+        arguments = remaining_arguments(program, callee, &arguments)?;
+        let dropped = old_len.saturating_sub(arguments.len());
+        if dropped > 0 {
+            let entry = program
+                .expression_table
+                .static_machine_application_mut(applied.application);
+            let shifted = entry
+                .forwarded_machine_binders
+                .iter()
+                .filter_map(|&(pos, sym)| {
+                    pos.checked_sub(u32::try_from(dropped).ok()?)
+                        .map(|new_pos| (new_pos, sym))
+                })
+                .collect::<Vec<_>>();
+            entry.forwarded_machine_binders = shifted.into_boxed_slice();
+        }
+        program
+            .expression_table
+            .set_static_machine_application_arguments(applied.application, &arguments);
+        if let Some(call) = site.static_fields_mut(program) {
+            *call.arguments = arguments.clone().into_boxed_slice();
+        }
+        if parameters.len() != arguments.len() {
+            return Err(unserved(
+                "a static call needs one argument for each remaining binder",
+            ));
+        }
+    }
+    match specialize_application(
+        program,
+        callee,
+        &parameters,
+        applied.application,
+        &mut arguments,
+        generated,
+    )? {
+        Some((machine, state)) => site.enter(program, if names_state { state } else { machine }),
+        None => {
+            if let Some(call) = site.static_fields_mut(program) {
+                *call.arguments = arguments.into_boxed_slice();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Named callback applications and ordinary calls close through the same
+/// binding, contract and executable-entry receipts. No runtime environment is
+/// introduced when a callback supplies its own static arguments.
+pub(super) fn specialize_application(
+    program: &mut TypedTrees,
+    callee: SymbolHandle,
+    parameters: &[crate::source_state::data::TypeParameter],
+    application: StaticMachineApplicationHandle,
+    arguments: &mut [StaticMachineArgument],
+    generated: &mut GeneratedMachines,
+) -> Served<Option<(SymbolHandle, SymbolHandle)>> {
+    let mut open_callback = false;
+    for (parameter, argument) in parameters.iter().zip(arguments.iter_mut()) {
+        // An instantiated theorem citation, such as `above::<0u8>`, names the
+        // machine generated for those arguments, exactly as a callback does.
+        // Its contract is then the one checked against the alias; a citation
+        // left open here is still refused when stage 05 reads it.
+        let closes = match parameter.kind {
+            TypeParameterKind::Machine { .. } => true,
+            TypeParameterKind::Proof { .. } => {
+                argument.const_literal.is_none() && argument.evidence_projection.is_none()
+            }
+            _ => false,
+        };
+        if closes
+            && argument.application.is_some()
+            && !close_machine_argument(program, application, argument, generated)?
+            && matches!(parameter.kind, TypeParameterKind::Machine { .. })
+        {
+            open_callback = true;
+        }
+    }
+    program
+        .expression_table
+        .set_static_machine_application_arguments(application, arguments);
+    let supplying_owner = program
+        .expression_table
+        .static_machine_application(application)
+        .lexical_owner;
+    let mut operands = Vec::with_capacity(parameters.len());
+    for (parameter, argument) in parameters.iter().zip(arguments.iter()) {
+        if matches!(parameter.kind, TypeParameterKind::Proof { .. }) {
+            continue;
+        }
+        let operand =
+            Operand::read_after(program, parameter, argument, supplying_owner, &operands)?;
+        operands.push(operand);
+    }
+    Operand::require_nominal_callbacks(program, parameters, &operands, supplying_owner)?;
+    // Explicit groups keep the original callable's formals and the caller's
+    // supplying scope. Authenticate that relation before copying; absent groups
+    // still leave ordinary invocation lifetime inference to the call checker.
+    program
+        .static_application_lifetimes_for_declaration(application, callee)
+        .map_err(unserved)?;
+    program
+        .expression_table
+        .static_machine_application_mut(application)
+        .binding_declaration = callee;
+    if parameters
+        .iter()
+        .any(|parameter| matches!(parameter.kind, TypeParameterKind::Proof { .. }))
+    {
+        // Evidence keeps its declared position and actual citation. It never
+        // chooses a generated executable body or enters a specialization key.
+        let mut computational = operands.iter();
+        let bindings = parameters
+            .iter()
+            .zip(arguments.iter())
+            .map(|(parameter, argument)| {
+                let value = if matches!(parameter.kind, TypeParameterKind::Proof { .. }) {
+                    StaticMachineBindingValue::Proof(argument.clone())
+                } else {
+                    computational
+                        .next()
+                        .expect("every computational parameter was read above")
+                        .supplied_value(program, supplying_owner)?
+                };
+                Ok(
+                    crate::source_state::static_applications::StaticMachineBinding {
+                        parameter: parameter.symbol,
+                        value,
+                    },
+                )
+            })
+            .collect::<Served<Vec<_>>>()?;
+        program
+            .expression_table
+            .set_static_machine_application_bindings(application, &bindings);
+        return Ok(None);
+    }
+    bind(program, application, &operands)?;
+    if program
+        .compiler_primitive_schema(callee)
+        .map_err(|_| unserved("compiler primitive has no complete authenticated schema"))?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    // An argument that names a parameter of the enclosing generic machine
+    // leaves the application open: it is closed in each machine generated
+    // from that one, where the parameter is replaced.
+    // A helper can mention a map binder in its body or signature even
+    // when its own arguments are all concrete. Close it in the selected tree.
+    let open_map = program
+        .enclosing_source_conformance(callee)
+        .is_some_and(|map| !map.type_parameters.is_empty() || !map.lifetime_parameters.is_empty());
+    if open_map || open_callback || operands.iter().any(|operand| operand.is_open(program)) {
+        return Ok(None);
+    }
+    program
+        .prepare_static_callback_requirements(application)
+        .map_err(unserved)?;
+    let key = operands
+        .iter()
+        .map(|operand| operand.identity.clone())
+        .collect::<Vec<_>>();
+    let registration = program
+        .expression_table
+        .static_machine_application(application)
+        .registration_operation;
+    let requirement = program
+        .closed_requirement_application(registration)
+        .map(|closed| closed.signature.symbol);
+    let entry = generated.get_or_generate(callee, requirement, key, || {
+        generate(program, callee, application, &operands)
+    })?;
+    Ok(Some((entry.machine, entry.state)))
+}
+
+pub(super) fn close_machine_argument(
+    program: &mut TypedTrees,
+    supplying: StaticMachineApplicationHandle,
+    argument: &mut StaticMachineArgument,
+    generated: &mut GeneratedMachines,
+) -> Served<bool> {
+    let Some(selected) = argument.application.as_ref() else {
+        return Ok(true);
+    };
+    if selected.member.is_valid()
+        || !selected.lifetime_arguments.is_empty()
+        || argument.evidence_projection.is_some()
+        || argument.const_literal.is_some()
+        || (argument.type_reference.is_valid()
+            && !matches!(program.type_reference_table.type_reference(argument.type_reference),
+                TypeReferenceNode::Named { symbol, .. } if *symbol == argument.symbol))
+    {
+        return Err(unserved(
+            "a static callback application needs an exact named machine and its static arguments",
+        ));
+    }
+    let Some((callee, names_state)) = entered_machine(program, argument.symbol) else {
+        return Err(unserved(
+            "a static callback application has no declared machine",
+        ));
+    };
+    let machine = program.machine_by_symbol(callee).ok_or(unserved(
+        "a static callback application has no body-bearing declaration",
+    ))?;
+    if !machine.lifetime_parameters.is_empty() {
+        return Err(unserved(
+            "an applied callback needs its exact own lifetime application",
+        ));
+    }
+    let parameters = program.machine_callable_parameters(machine);
+    let selected_name = machine.name.clone();
+    let mut arguments = selected.arguments.to_vec();
+    if parameters.len() != arguments.len() {
+        arguments = remaining_arguments(program, callee, &arguments)?;
+    }
+    if parameters.len() != arguments.len() {
+        return Err(unserved(
+            "a static callback needs one argument for each declared binder",
+        ));
+    }
+    if parameters.is_empty() {
+        if program
+            .executable_application_template(callee)
+            .map_err(Stop::Defect)?
+            .is_none()
+        {
+            return Err(unserved(
+                "a static callback application binds no declared parameter",
+            ));
+        }
+        argument.type_reference = TypeReferenceHandle::invalid();
+        argument.application = None;
+        argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
+        return Ok(true);
+    }
+    let owner = program
+        .expression_table
+        .static_machine_application(supplying)
+        .lexical_owner;
+    let target = argument.path.last().cloned().unwrap_or(selected_name);
+    let application = program.expression_table.retain_static_machine_application(
+        argument.symbol,
+        target,
+        &arguments,
+    );
+    program
+        .expression_table
+        .static_machine_application_mut(application)
+        .lexical_owner = owner;
+    let Some((machine, state)) = specialize_application(
+        program,
+        callee,
+        &parameters,
+        application,
+        &mut arguments,
+        generated,
+    )?
+    else {
+        argument.authored_machine_application = application;
+        // Nested arguments may themselves have prepared open applications.
+        // Keep the exact tuple that produced the retained bindings.
+        argument
+            .application
+            .as_mut()
+            .ok_or(Stop::Defect("open callback lost its source application"))?
+            .arguments = arguments.into_boxed_slice();
+        return Ok(false);
+    };
+    // Its receipt now retains the complete application. The operand selects
+    // that exact executable entry and keeps the original authored occurrence.
+    argument.symbol = if names_state { state } else { machine };
+    argument.type_reference = TypeReferenceHandle::invalid();
+    argument.application = None;
+    argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
+    Ok(true)
+}
+
+/// A copied nested declaration has already received its enclosing arguments.
+/// Authenticate those arguments against its actual selection before removing
+/// them from this new call. Its independent binders keep their own arguments;
+/// the two applications retain the complete context through their receipts.
+fn remaining_arguments(
+    program: &mut TypedTrees,
+    callee: SymbolHandle,
+    arguments: &[StaticMachineArgument],
+) -> Served<Vec<StaticMachineArgument>> {
+    let (template, template_parameters, binding_application) = {
+        let mut rows = program.machine_specializations.for_instance(callee);
+        match (rows.next(), rows.next()) {
+            (Some(row), None) => (
+                row.template,
+                row.template_parameters,
+                row.binding_application,
+            ),
+            _ => {
+                return Err(unserved(
+                    "a static call has no unique enclosing application",
+                ));
+            }
+        }
+    };
+    let original = program.machine_by_symbol(template).ok_or(unserved(
+        "a nested application lost its original declaration",
+    ))?;
+    let original_parameters = program.machine_callable_parameters(original);
+    if original_parameters.len() != arguments.len() {
+        return Err(unserved(
+            "a nested application lost its complete source argument tuple",
+        ));
+    }
+    let application = program
+        .expression_table
+        .static_machine_application(binding_application);
+    let (owner, _) = entered_machine(program, application.registration_operation).ok_or(
+        unserved("a nested application lost its enclosing declaration"),
+    )?;
+    let source = program.machine_by_symbol(owner).ok_or(unserved(
+        "a nested application lost its enclosing declaration",
+    ))?;
+    let captured = program
+        .data_type_parameters
+        .span(template_parameters)
+        .ok_or(unserved(
+            "a nested application lost its captured binder roster",
+        ))?;
+    if !same_declared_binders(
+        program.machine_type_parameters(source).iter(),
+        captured.iter(),
+    ) {
+        return Err(unserved(
+            "a nested application changed its enclosing binder roster",
+        ));
+    }
+    let enclosing = program.machine_callable_parameters(source);
+    let mut positions = original_parameters
+        .iter()
+        .enumerate()
+        .map(|(position, parameter)| (symbol_order(parameter.symbol), position))
+        .collect::<Vec<_>>();
+    positions.sort_unstable_by_key(|(symbol, _)| *symbol);
+    if positions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(unserved("a nested application repeats a source binder"));
+    }
+    let position_for = |symbol| {
+        positions
+            .binary_search_by_key(&symbol_order(symbol), |(symbol, _)| *symbol)
+            .map(|position| positions[position].1)
+            .map_err(|_| unserved("a nested application has no argument for its binder"))
+    };
+    let enclosing_arguments = enclosing
+        .iter()
+        .map(|parameter| position_for(parameter.symbol).map(|position| arguments[position].clone()))
+        .collect::<Served<Vec<_>>>()?;
+    let machine = program
+        .machine_by_symbol(callee)
+        .ok_or(unserved("a nested application lost its copied declaration"))?;
+    let remaining = program
+        .machine_callable_parameters(machine)
+        .iter()
+        .map(|parameter| {
+            let position = position_for(program.symbols.get(parameter.symbol).generated_from)?;
+            let original = &original_parameters[position];
+            if parameter.kind != original.kind || parameter.bounds != original.bounds {
+                return Err(unserved(
+                    "a nested application changed its independent binder's properties",
+                ));
+            }
+            Ok(arguments[position].clone())
+        })
+        .collect::<Served<Vec<_>>>()?;
+    bound_arguments(
+        program,
+        &enclosing,
+        &enclosing,
+        binding_application,
+        &enclosing_arguments,
+    )?;
+    Ok(remaining)
+}
+
+/// A lexical child has already been copied at its enclosing application's
+/// arguments, while typing retained those arguments on the call too. Spend
+/// them only when they select that exact existing copy. The source application
+/// stays authored; no new specialization or caller fact is manufactured.
+fn enter_generated(
+    program: &mut TypedTrees,
+    site: Site,
+    applied: &Applied,
+    callee: SymbolHandle,
+    arguments: &[StaticMachineArgument],
+) -> Served<()> {
+    // The receipt table indexes instances; a duplicate receipt stays unserved.
+    let row = {
+        let mut receipts = program.machine_specializations.for_instance(callee);
+        match (receipts.next(), receipts.next()) {
+            (Some(row), None) => row,
+            _ => {
+                return Err(unserved(
+                    "a copied callable needs exactly one specialization receipt",
+                ));
+            }
+        }
+    };
+    let Some(template) = program.machine_by_symbol(row.template) else {
+        return Err(unserved(
+            "a copied callable receipt has no template machine",
+        ));
+    };
+    let parameters = program.machine_callable_parameters(template);
+    let table = &program.expression_table;
+    let selection = table.static_machine_application(row.binding_application);
+    let Some((owner, _)) = entered_machine(program, selection.registration_operation) else {
+        return Err(unserved(
+            "a copied callable selection does not enter an enclosing machine",
+        ));
+    };
+    let Some(source) = program.machine_by_symbol(owner) else {
+        return Err(unserved(
+            "a copied callable selection has no enclosing machine declaration",
+        ));
+    };
+    // The selection belongs to the original enclosing declaration, not an
+    // unrelated application with equal rendered arguments.
+    let captured = program
+        .data_type_parameters
+        .span(row.template_parameters)
+        .ok_or(unserved(
+            "a copied application lost its captured binder roster",
+        ))?;
+    if !same_declared_binders(
+        program.machine_type_parameters(source).iter(),
+        captured.iter(),
+    ) || program.symbols.get(callee).generated_from != row.template
+    {
+        return Err(unserved(
+            "a copied callable changed its captured binders or template origin",
+        ));
+    }
+    let mut lexical = row.template;
+    while lexical.is_valid() && lexical != owner {
+        lexical = program.symbols.get(lexical).parent;
+    }
+    if lexical != owner {
+        return Err(unserved(
+            "a copied callable template is outside its selected lexical owner",
+        ));
+    }
+    let source_parameters = program.machine_callable_parameters(source);
+    let operands = bound_arguments(
+        program,
+        &parameters,
+        &source_parameters,
+        row.binding_application,
+        arguments,
+    )?;
+    bind(program, applied.application, &operands)?;
+    site.enter(program, applied.target);
+    Ok(())
+}
+
+/// Capturing a binder preserves its declaration. Copying carrier and contract
+/// type references does not create another binder or another application.
+fn same_declared_binders<'a>(
+    left: impl Iterator<Item = &'a crate::source_state::data::TypeParameter>,
+    right: impl Iterator<Item = &'a crate::source_state::data::TypeParameter>,
+) -> bool {
+    left.map(|parameter| parameter.symbol)
+        .eq(right.map(|parameter| parameter.symbol))
+}
+
+/// Compare a requested tuple with the complete original selection, including
+/// unused binders. This only acknowledges an already supplied application;
+/// the caller separately authenticates its source association.
+pub(super) fn bound_arguments(
+    program: &mut TypedTrees,
+    parameters: &[crate::source_state::data::TypeParameter],
+    source_parameters: &[crate::source_state::data::TypeParameter],
+    selection: StaticMachineApplicationHandle,
+    arguments: &[StaticMachineArgument],
+) -> Served<Vec<Operand>> {
+    // A copied signature keeps these binder declarations even when its
+    // type-reference handles differ. The operand reads below still check the
+    // supplied and retained arguments under each receiving binder's kind.
+    if parameters.len() != arguments.len()
+        || !same_declared_binders(parameters.iter(), source_parameters.iter())
+    {
+        return Err(unserved(
+            "a captured static argument tuple does not match its declared binders",
+        ));
+    }
+    let table = &program.expression_table;
+    let actual_arguments = table.static_machine_application_arguments(selection);
+    let bindings = table.static_machine_application_bindings(selection);
+    if actual_arguments.len() != bindings.len() || bindings.len() != source_parameters.len() {
+        return Err(unserved(
+            "a captured selection has incomplete argument bindings",
+        ));
+    }
+    let mut selected = bindings
+        .iter()
+        .zip(actual_arguments)
+        .map(|(binding, argument)| (symbol_order(binding.parameter), argument.clone()))
+        .collect::<Vec<_>>();
+    selected.sort_unstable_by_key(|(symbol, _)| *symbol);
+    if selected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(unserved("a captured selection repeats a static binder"));
+    }
+    let supplying_owner = program
+        .expression_table
+        .static_machine_application(selection)
+        .lexical_owner;
+    let mut operands = Vec::with_capacity(parameters.len());
+    for (parameter, argument) in parameters.iter().zip(arguments) {
+        let position = selected
+            .binary_search_by_key(&symbol_order(parameter.symbol), |(symbol, _)| *symbol)
+            .map_err(|_| {
+                unserved("a captured selection has no argument for the requested binder")
+            })?;
+        let actual = &selected[position].1;
+        let operand = Operand::read(program, parameter, argument, supplying_owner)?;
+        let existing = Operand::read(program, parameter, actual, supplying_owner)?;
+        if operand.is_open(program) || operand.identity != existing.identity {
+            return Err(unserved(
+                "a captured static argument is open or differs from its selected value",
+            ));
+        }
+        operands.push(operand);
+    }
+    Operand::require_nominal_callbacks(program, parameters, &operands, supplying_owner)?;
+    Ok(operands)
+}

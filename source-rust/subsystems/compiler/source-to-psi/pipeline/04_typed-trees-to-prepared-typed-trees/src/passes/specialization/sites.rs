@@ -1,0 +1,241 @@
+//! Call-site discovery and target inspection for generic specialization.
+
+use crate::source_state::data::TypeParameterKind;
+use crate::source_state::domain::ProofFact;
+use crate::source_state::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
+use crate::source_state::references::StaticArgumentCall;
+use crate::source_state::statement::{StatementHandle, StatementNode};
+use crate::source_state::static_applications::StaticMachineApplicationHandle;
+use crate::source_state::types::TypeReferenceHandle;
+use crate::source_state::{StaticRequirementDispatch, SubtreeEdges, TypedTrees};
+use source_text::SourceSpan;
+use symbols::{SymbolHandle, SymbolKind};
+
+/// A call as the trees hold one: an expression, or a statement that
+/// discards the result.
+#[derive(Clone, Copy)]
+pub(super) enum Site {
+    Expression(ExpressionHandle),
+    Statement(StatementHandle),
+}
+
+/// What a call applies: its target, its static application, and whether the
+/// call is selected some other way, which is not this pass's request: a
+/// Build selection, or a requirement dispatch that does not enter the
+/// machine realizing the requirement. A dispatched call that does enter it
+/// (`Selected::value::<7>(7)` once `Selected` is known) applies that machine
+/// like any authored call. Declaration-query ownership is read before
+/// specializing.
+pub(super) struct Applied {
+    pub(super) target: SymbolHandle,
+    pub(super) application: StaticMachineApplicationHandle,
+    pub(super) selected_otherwise: bool,
+}
+
+impl Site {
+    pub(super) fn call(self, program: &TypedTrees) -> Option<StaticArgumentCall<'_>> {
+        match self {
+            Self::Expression(handle) => {
+                let ExpressionNode::Call(call) = program.expression_table.expression(handle) else {
+                    return None;
+                };
+                Some(StaticArgumentCall::Expression(handle, call))
+            }
+            Self::Statement(handle) => Some(StaticArgumentCall::Statement(
+                program.statement_table.statement(handle).as_call()?,
+            )),
+        }
+    }
+
+    pub(super) fn applied(self, program: &TypedTrees) -> Option<Applied> {
+        let call = self.call(program)?;
+        let elsewhere = |dispatch: &Option<StaticRequirementDispatch>, target| {
+            dispatch
+                .as_ref()
+                .is_some_and(|dispatch| dispatch.realization_state != target)
+        };
+        let (target, selected_otherwise) = match &call {
+            StaticArgumentCall::Expression(_, call) => (
+                call.target_symbol,
+                elsewhere(&call.static_requirement_dispatch, call.target_symbol),
+            ),
+            StaticArgumentCall::Statement(call) => (
+                call.target_symbol,
+                elsewhere(&call.static_requirement_dispatch, call.target_symbol),
+            ),
+        };
+        Some(Applied {
+            target,
+            application: call.application(),
+            selected_otherwise,
+        })
+    }
+
+    pub(super) fn source_span(self, program: &TypedTrees) -> SourceSpan {
+        match self {
+            Self::Expression(handle) => program.expression_table.source_span(handle),
+            Self::Statement(handle) => program
+                .statement_table
+                .statement(handle)
+                .as_call()
+                .map(|call| call.source_span)
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(super) fn requirement_application(self, program: &TypedTrees) -> TypeReferenceHandle {
+        match self.call(program) {
+            Some(StaticArgumentCall::Expression(_, call)) => call.requirement_application,
+            Some(StaticArgumentCall::Statement(_)) => TypeReferenceHandle::invalid(),
+            None => TypeReferenceHandle::invalid(),
+        }
+    }
+
+    pub(super) fn static_fields_mut(
+        self,
+        program: &mut TypedTrees,
+    ) -> Option<StaticCallFields<'_>> {
+        match self {
+            Self::Expression(handle) => {
+                let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle)
+                else {
+                    return None;
+                };
+                Some(StaticCallFields {
+                    target: &mut call.target_symbol,
+                    parameter: &mut call.static_machine_parameter,
+                    arguments: &mut call.machine_arguments,
+                    application: call.authored_machine_application,
+                })
+            }
+            Self::Statement(handle) => {
+                let StatementNode::Call(call) = program.statement_table.statement_mut(handle)
+                else {
+                    return None;
+                };
+                Some(StaticCallFields {
+                    target: &mut call.target_symbol,
+                    parameter: &mut call.static_machine_parameter,
+                    arguments: &mut call.machine_arguments,
+                    application: call.authored_machine_application,
+                })
+            }
+        }
+    }
+
+    /// A generated machine consumes the static arguments of the call that enters it.
+    pub(super) fn enter(self, program: &mut TypedTrees, target: SymbolHandle) {
+        if let Some(call) = self.static_fields_mut(program) {
+            *call.target = target;
+            *call.arguments = Box::new([]);
+        }
+    }
+}
+
+pub(super) struct StaticCallFields<'a> {
+    pub(super) target: &'a mut SymbolHandle,
+    pub(super) parameter: &'a mut SymbolHandle,
+    pub(super) arguments: &'a mut Box<[StaticMachineArgument]>,
+    pub(super) application: StaticMachineApplicationHandle,
+}
+
+/// Every call written in the bodies of the machine at `position`.
+pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
+    let machine = &program.machines()[position];
+    let mut sites = Vec::new();
+    for state in program.machine_states(machine) {
+        // A statement call inside a block value is a site of its own. The
+        // subtree walk below reaches a block's expressions from the
+        // statement that holds it.
+        for handle in program.body_statement_handles(state.statement_nodes) {
+            if program
+                .statement_table
+                .statement(handle)
+                .as_call()
+                .is_some()
+            {
+                sites.push(Site::Statement(handle));
+            }
+        }
+        for handle in state.statement_nodes.handles() {
+            let statement = program.statement_table.statement(handle);
+            for (_, root) in program.tables.expression_roots(statement) {
+                if !root.is_valid() {
+                    continue;
+                }
+                program.subtree_for_each(root, SubtreeEdges::default(), |handle, node| {
+                    if matches!(node, ExpressionNode::Call(_)) {
+                        sites.push(Site::Expression(handle));
+                    }
+                });
+            }
+        }
+        // A clause names the closed application of a machine generic over
+        // types or scalar constants, as a body does
+        // (`ensures |proof|::Identity::<Nat>(count::<u64>(nil), zero)`). A
+        // clause applying a machine generic over machines keeps naming the
+        // template, which the mathematical signature reads as one term.
+        for fact in program
+            .machine_contracts(machine)
+            .iter()
+            .chain(program.state_contracts(state))
+            .flat_map(|contract| program.proof_facts.span_or_empty(contract.facts))
+        {
+            let ProofFact::Expression(root) = fact else {
+                continue;
+            };
+            if !root.is_valid() {
+                continue;
+            }
+            clause_sites(program, *root, &mut sites);
+        }
+    }
+    sites
+}
+
+/// Prepare computational type and scalar arguments. An abstract operation
+/// supplied by a machine or evidence binder stays in the mathematical signature.
+pub(super) fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: &mut Vec<Site>) {
+    program.subtree_for_each(root, SubtreeEdges::default(), |handle, node| {
+        if let ExpressionNode::Call(call) = node
+            && let Some((symbol, _)) = entered_machine(program, call.target_symbol)
+            && let Some(machine) = program.machine_by_symbol(symbol)
+        {
+            let parameters = program.machine_type_parameters(machine);
+            if !parameters.is_empty()
+                && parameters.iter().all(|parameter| match parameter.kind {
+                    TypeParameterKind::Type => true,
+                    TypeParameterKind::Const { type_reference } => matches!(
+                        program
+                            .type_reference_table
+                            .primitive_type(type_reference, &program.symbols),
+                        Some(
+                            crate::source_state::types::PrimitiveType::Bool
+                                | crate::source_state::types::PrimitiveType::Integer(_)
+                        )
+                    ),
+                    _ => false,
+                })
+            {
+                sites.push(Site::Expression(handle));
+            }
+        }
+    });
+}
+
+/// The machine a call target enters, and whether the call named the
+/// machine's state (as an authored call does) rather than the machine.
+pub(super) fn entered_machine(
+    program: &TypedTrees,
+    target: SymbolHandle,
+) -> Option<(SymbolHandle, bool)> {
+    if !target.is_valid() || !program.symbols.symbols().nodes().is_valid(target) {
+        return None;
+    }
+    let symbol = program.symbols.get(target);
+    match symbol.kind {
+        SymbolKind::Machine => Some((target, false)),
+        SymbolKind::State => Some((symbol.parent, true)),
+        _ => None,
+    }
+}

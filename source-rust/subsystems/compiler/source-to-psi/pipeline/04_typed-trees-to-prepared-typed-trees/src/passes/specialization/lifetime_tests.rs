@@ -2,11 +2,21 @@
 //! its own lifetime binders and every call keeps its actual receiving regions.
 
 use super::*;
+use crate::source_state::data::TypeParameterKind;
+use crate::source_state::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
+use crate::source_state::machine::Machine;
+use crate::source_state::name::Identifier;
 use crate::source_state::signature::StateParameter;
-use crate::source_state::static_applications::StaticMachineLifetimeBinding;
+use crate::source_state::state::State;
+use crate::source_state::statement::StatementNode;
+use crate::source_state::static_applications::{
+    StaticMachineApplicationHandle, StaticMachineBindingValue, StaticMachineLifetimeBinding,
+};
 use crate::source_state::type_identity::LifetimeParameterIdentity as Region;
+use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
-use symbols::{BUILTIN_TYPE_COUNT, BuiltinTypeAtom, SymbolNameRef};
+use arena::HandleSpan;
+use symbols::{BUILTIN_TYPE_COUNT, BuiltinTypeAtom, SymbolKind, SymbolNameRef};
 
 struct Source {
     program: TypedTrees,
