@@ -509,6 +509,19 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                     .filter(|owner| owner.is_valid())
                 {
                     owned = true;
+                    // Lexicographic measure components name record field paths
+                    // (e.g. `outer`, `inner.remaining`) or builtin view spellings
+                    // (`Slice::Length`) rather than module-scope value bindings;
+                    // stage 05 validates them against the owner record or view table.
+                    if request == DeferredRequest::UndeclaredValueName
+                        && program.symbols.get(owner).kind == symbols::SymbolKind::Measure
+                        && program
+                            .measures()
+                            .iter()
+                            .any(|measure| measure.symbol == owner && measure.lexicographic)
+                    {
+                        continue;
+                    }
                     in_declarations.push((owner, request, source_span, bare, path.clone()));
                 }
                 if !owned {
