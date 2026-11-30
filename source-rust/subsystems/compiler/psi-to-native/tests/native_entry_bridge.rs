@@ -837,9 +837,7 @@ mod entry_tests {
         ] {
             let target = profile.native_target();
             assert!(
-                verified_optimization_input::hosted_receiver::supports_hosted_receiver_profile(
-                    profile
-                ),
+                program_entry_contracts::hosted_receiver::supports_hosted_receiver_profile(profile),
                 "{profile:?}"
             );
             let entry = plan_hosted_entry(target, HostedEntryMode::Receiver, &storage)
@@ -898,12 +896,12 @@ mod entry_tests {
             }
         }
         assert!(
-            !verified_optimization_input::hosted_receiver::supports_hosted_receiver_profile(
+            !program_entry_contracts::hosted_receiver::supports_hosted_receiver_profile(
                 target::TargetProfile::UefiX64
             )
         );
         assert!(
-            !verified_optimization_input::hosted_receiver::supports_hosted_receiver_profile(
+            !program_entry_contracts::hosted_receiver::supports_hosted_receiver_profile(
                 target::TargetProfile::MacosX64
             )
         );

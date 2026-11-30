@@ -1,7 +1,7 @@
 //! Join a hosted receiver's sealed semantic entry and private RAM to its physical ABI.
+use crate::{ProgramEntryPhysicalContractPlan, SelectedProgramEntrySignature};
 use diagnostics::Diagnostic;
-use program_entry_contracts::HostedReceiverCustody;
-use program_entry_contracts::{ProgramEntryPhysicalContractPlan, SelectedProgramEntrySignature};
+use program_entry_contracts_issuer::ProgramEntryContractIssuer;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedHostedReceiver {
@@ -12,72 +12,35 @@ pub struct AdmittedHostedReceiver {
 }
 
 impl AdmittedHostedReceiver {
-    pub fn admit(
-        target: target::NativeTarget,
-        profile: Option<target::TargetProfile>,
-        admission: &crate::EmissionAdmission,
-        function: Option<&target_vocabulary::publication::EmissionFunctionFacts>,
-        abi: Option<&target_operations::LegalizedFunctionAbi>,
-        entry: &crate::ValidatedNativeProgramEntrySettlement,
-    ) -> Result<Self, Diagnostic> {
-        let invalid = || invalid(target);
-        let physical = entry
-            .storage_entry()
-            .and_then(|storage| storage.physical_contract())
-            .ok_or_else(invalid)?;
-        if !physical_contract_matches(physical, target)
-            || profile != Some(physical.target_slot().owner)
-            || physical.target_slot() != entry.source().target_slot()
-        {
-            return Err(invalid());
+    pub fn issue(
+        _issuer: ProgramEntryContractIssuer,
+        source: SelectedProgramEntrySignature,
+        checked_entry: psi_publication_records::CheckedProgramEntryTerminalReceipt,
+        physical: ProgramEntryPhysicalContractPlan,
+        private_entry_ram: Vec<psi_entry_memory::CheckedPrivateEntryRamRecipe>,
+    ) -> Self {
+        Self {
+            source,
+            checked_entry,
+            physical,
+            private_entry_ram,
         }
-        validate_entry_arguments(
-            ReceiverArgumentInput {
-                target,
-                admission: admission.entry_facts(),
-                function: function.ok_or_else(invalid)?,
-                abi: abi.ok_or_else(invalid)?,
-            },
-            entry.source(),
-            entry.checked_entry(),
-            entry.private_entry_ram(),
-        )?;
-        Ok(Self {
-            source: entry.source().clone(),
-            checked_entry: entry.checked_entry().clone(),
-            physical: physical.clone(),
-            private_entry_ram: entry.private_entry_ram().to_vec(),
-        })
     }
-}
 
-impl AdmittedHostedReceiver {
     pub fn source(&self) -> &SelectedProgramEntrySignature {
         &self.source
     }
+
     pub fn checked_entry(&self) -> &psi_publication_records::CheckedProgramEntryTerminalReceipt {
         &self.checked_entry
     }
+
     pub fn physical_contract(&self) -> &ProgramEntryPhysicalContractPlan {
         &self.physical
     }
+
     pub fn private_entry_ram(&self) -> &[psi_entry_memory::CheckedPrivateEntryRamRecipe] {
         &self.private_entry_ram
-    }
-}
-
-impl HostedReceiverCustody for AdmittedHostedReceiver {
-    fn source(&self) -> &SelectedProgramEntrySignature {
-        self.source()
-    }
-    fn checked_entry(&self) -> &psi_publication_records::CheckedProgramEntryTerminalReceipt {
-        self.checked_entry()
-    }
-    fn physical_contract(&self) -> &ProgramEntryPhysicalContractPlan {
-        self.physical_contract()
-    }
-    fn private_entry_ram(&self) -> &[psi_entry_memory::CheckedPrivateEntryRamRecipe] {
-        self.private_entry_ram()
     }
 }
 
@@ -185,7 +148,7 @@ pub struct ReceiverArgumentInput<'a> {
     pub target: target::NativeTarget,
     pub admission: &'a target_vocabulary::publication::NativeEntryFacts,
     pub function: &'a target_vocabulary::publication::EmissionFunctionFacts,
-    pub abi: &'a target_operations::LegalizedFunctionAbi,
+    pub abi: &'a target_vocabulary::LegalizedFunctionAbi,
 }
 
 pub fn supports_hosted_receiver_profile(profile: target::TargetProfile) -> bool {

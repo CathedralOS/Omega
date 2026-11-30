@@ -6,7 +6,7 @@ use native_object::{ObjectSymbolHandle, RelocationOrigin, RelocationRecord, Sect
 
 pub type EncodedHostedProgramEntry = published_object::HostedProgramObject<
     physical_recipes::hosted_program::HostedProgramContext<
-        verified_optimization_input::hosted_receiver::AdmittedHostedReceiver,
+        program_entry_contracts::hosted_receiver::AdmittedHostedReceiver,
     >,
 >;
 pub fn bind_hosted_program_entry(

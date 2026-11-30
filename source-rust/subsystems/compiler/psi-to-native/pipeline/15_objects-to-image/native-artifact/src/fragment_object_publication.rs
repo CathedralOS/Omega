@@ -93,7 +93,7 @@ pub fn publish_fragment_object(
                         || !loan.referent.qualifications.is_empty()
                 })
             || !entry.private_entry_ram().is_empty()
-                && !(verified_optimization_input::hosted_receiver::supports_hosted_receiver_profile(
+                && !(program_entry_contracts::hosted_receiver::supports_hosted_receiver_profile(
                     entry.source().target_slot().owner,
                 ) && entry.source().target_slot().owner.native_realization()
                     == Some(object.target()))

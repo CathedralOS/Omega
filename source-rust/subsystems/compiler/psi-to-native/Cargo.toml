@@ -85,6 +85,7 @@ native-compiler = { path = ".", features = ["test-support"] }
 native-object = { path = "representations/object-file" }
 optimization-unit = { path = "representations/abstract-operations/optimization-unit" }
 legalized-operations = { path = "representations/target-operations/legalized-operations" }
+program-entry-contracts = { path = "representations/program-entry-contracts" }
 target-operations = { path = "representations/target-operations" }
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dev-dependencies]

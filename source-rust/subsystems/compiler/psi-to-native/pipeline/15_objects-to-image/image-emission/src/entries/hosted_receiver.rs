@@ -5,13 +5,9 @@ pub(crate) use instructions::validate_aarch64 as validate_aarch64_entry;
 use super::hosted_entry_storage::HostedEntryPartitions;
 use diagnostics::Diagnostic;
 use program_entry_contracts::SelectedProgramEntrySignature;
-use verified_optimization_input::hosted_receiver::AdmittedHostedReceiver;
-use verified_optimization_input::hosted_receiver::{
-    ReceiverArgumentInput, physical_contract_matches,
-};
-pub use verified_optimization_input::hosted_receiver::{
-    invalid, recipe_index_for_runtime_position,
-};
+use program_entry_contracts::hosted_receiver::AdmittedHostedReceiver;
+use program_entry_contracts::hosted_receiver::{ReceiverArgumentInput, physical_contract_matches};
+pub use program_entry_contracts::hosted_receiver::{invalid, recipe_index_for_runtime_position};
 
 pub(crate) fn validate_binding(
     artifact: &crate::ObjectArtifact,
@@ -54,7 +50,7 @@ fn validate_entry_arguments(
 ) -> Result<(), Diagnostic> {
     let (function, abi) = artifact.entry_facts()?;
     let admission = artifact.emission_facts().admission.entry_facts();
-    verified_optimization_input::hosted_receiver::validate_entry_arguments(
+    program_entry_contracts::hosted_receiver::validate_entry_arguments(
         ReceiverArgumentInput {
             target: artifact.target,
             admission,

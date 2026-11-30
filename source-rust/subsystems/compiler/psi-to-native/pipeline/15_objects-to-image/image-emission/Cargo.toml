@@ -17,8 +17,7 @@ physical-program = { path = "../../../representations/post-allocation-machine/bo
 installation-admission = { path = "../../../verification/installation-admission" }
 wire = { path = "../../../../../../foundation/wire" }
 target-vocabulary = { path = "../../../representations/target-operations/target-vocabulary" }
-verified-optimization-input = { path = "../../../representations/abstract-operations/verified-optimization-input" }
-provider-admission = { path = "../../../verification/provider-admission" }
+provider-cohorts = { path = "../../../verification/provider-admission/cohorts" }
 register-model = { path = "../../../targets/register-model" }
 post-allocation-machine = { path = "../../../representations/post-allocation-machine" }
 runtime-abi = { path = "../../../targets/runtime-abi" }

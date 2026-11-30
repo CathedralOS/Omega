@@ -63,39 +63,3 @@ pub(super) fn admission_belongs_to(
     };
     same_scope && admission == &lowering.emission_admission()
 }
-
-/// The final body and the selected physical adapter must be the same terminal
-/// machine. Keep just its ordinary entry, semantic entry and inbound formals.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdmittedPhysicalEntry(program_entry_contracts::PhysicalEntrySelection);
-impl AsRef<program_entry_contracts::PhysicalEntrySelection> for AdmittedPhysicalEntry {
-    fn as_ref(&self) -> &program_entry_contracts::PhysicalEntrySelection {
-        &self.0
-    }
-}
-
-pub fn admit_physical_entry(
-    admission: &EmissionAdmission,
-    entry: &crate::ValidatedNativeProgramEntrySettlement,
-) -> Result<AdmittedPhysicalEntry, &'static str> {
-    let adapter = entry
-        .physical_adapter()
-        .ok_or("physical entry has no selected adapter")?;
-    let checked = entry.checked_entry();
-    let entry_facts = admission.entry_facts();
-    if entry.source().target_slot().owner != target::TargetProfile::UefiX64
-        || adapter.terminal() != entry_facts.terminal
-        || checked.terminal_psi_identity() != entry_facts.terminal
-        || adapter.machine() != entry_facts.entry
-    {
-        return Err("physical entry changed its selected UEFI contract");
-    }
-    Ok(AdmittedPhysicalEntry(
-        program_entry_contracts::PhysicalEntrySelection {
-            psi: entry_facts.terminal,
-            adapter: adapter.machine(),
-            semantic_entry: checked.terminal_entry(),
-            inbound_ordinals: adapter.parameter_formals().to_vec(),
-        },
-    ))
-}

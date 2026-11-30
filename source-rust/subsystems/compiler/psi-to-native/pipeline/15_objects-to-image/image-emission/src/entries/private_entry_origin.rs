@@ -2,7 +2,7 @@ use crate::{
     FunctionFragmentObjectArtifactError as Error, ObjectArtifact, ObjectCompilerPrivateFunction,
 };
 use function_identity::MachineFunctionIdentity;
-use provider_admission::AdmittedCallbackEntry;
+use provider_cohorts::AdmittedCallbackEntry;
 use runtime_abi::static_interrupts::{InstalledInterruptEntryPlan, InstalledInterruptFrame};
 
 type EntryOrigin<'a> = (
@@ -11,7 +11,7 @@ type EntryOrigin<'a> = (
     bool,
     Option<InstalledInterruptEntryPlan>,
     Option<&'a installation_conditions::BootstrapEnvironmentAssumption>,
-    Option<&'a provider_admission::AdmittedInstalledInterruptScope>,
+    Option<&'a provider_cohorts::AdmittedInstalledInterruptScope>,
     OriginOwners<'a>,
 );
 
