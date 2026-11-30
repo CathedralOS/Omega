@@ -136,6 +136,7 @@ pub(crate) fn plan_then_apply<Plan: Send, Error>(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn plan_then_apply_with<Plan: Send, Error>(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],

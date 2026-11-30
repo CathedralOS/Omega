@@ -2643,7 +2643,7 @@ fn finish_storage(
     // blocks of no machine other than those in its descriptor graph
     // (`Plan::graphed_machines`). A refused walk names no graph, so it counts
     // as reading every machine.
-    lower::machine_order::plan_then_apply_with_reusable(
+    let (carried, dirty) = lower::machine_order::plan_then_apply_with_reusable(
         module,
         &elaboration.nominal_calls,
         parallel,
@@ -2671,7 +2671,14 @@ fn finish_storage(
         return Err(first);
     }
     lower::publish_write_frames(module, tables)?;
-    publication::claims::publish(diagnostic, module, &elaboration.nominal_calls, parallel)?;
+    publication::claims::publish(
+        diagnostic,
+        module,
+        &elaboration.nominal_calls,
+        carried,
+        &dirty,
+        parallel,
+    )?;
     // This is the emitted behavior before proving or publication. Keeping its
     // inventory here lets product consumers retain the exact judged module.
     module.execution.unoptimized_behavior = module
