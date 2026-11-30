@@ -751,3 +751,273 @@ machine build_entry() blocks crashes Abort crashes Trap {
         "pre-initialized signal enabling W1 must pass: {verdict:?}"
     );
 }
+
+#[test]
+fn redteam_diabolical_deadlocks() {
+    let assert_sync_rejected = |name: &str, verdict: &RouteVerdict| match verdict {
+        RouteVerdict::Rejected {
+            violations,
+            unproved,
+            ..
+        } if !violations.is_empty() || !unproved.is_empty() => {}
+        other => panic!("{name} must be rejected as a deadlock or unproved wait: {other:?}"),
+    };
+
+    // Attack 1: Mutual tail-call recursion ping <-> pong on held atomic flag.
+    let attack_1 = r#"
+data Flag { held: AtomicU32; }
+machine ping(flag: @Flag) {
+    transition flag.held.load(Receive) == 1u32 {
+        true -> pong(flag),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine pong(flag: @Flag) {
+    transition flag.held.load(Receive) == 1u32 {
+        true -> ping(flag),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine build_entry() {
+    let mutable flag: Flag;
+    flag.held.store(1, Publish);
+    ping(@flag);
+}
+"#;
+    let v1 = judge_build_published(attack_1, &[], terminal_codec::TerminalPublication::Portable)
+        .unwrap();
+    assert_sync_rejected("Attack 1: mutual recursion ping<->pong", &v1);
+
+    // Attack 2: Counter-incrementing infinite spin loop (changing scalar arg on retry).
+    let attack_2 = r#"
+data Flag { held: AtomicU32; }
+machine spin(flag: @Flag, ticks: u32) {
+    transition flag.held.load(Receive) == 1u32 {
+        true -> spin(flag, ticks +% 1u32),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine build_entry() {
+    let mutable flag: Flag;
+    flag.held.store(1, Publish);
+    spin(@flag, 0u32);
+}
+"#;
+    let v2 = judge_build_published(attack_2, &[], terminal_codec::TerminalPublication::Portable)
+        .unwrap();
+    assert_sync_rejected("Attack 2: counter-incrementing spin(flag, ticks +% 1)", &v2);
+
+    // Attack 3: Unmodeled wrapping expression + counter-incrementing spin loop.
+    let attack_3 = r#"
+data Flag { held: AtomicU32; }
+machine spin(flag: @Flag, ticks: u32) {
+    let observed: u32 = flag.held.load(Receive);
+    let transformed: u32 = (observed *% 3u32) +% 7u32;
+    transition transformed == 10u32 {
+        true -> spin(flag, ticks +% 1u32),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine build_entry() {
+    let mutable flag: Flag;
+    flag.held.store(1, Publish);
+    spin(@flag, 0u32);
+}
+"#;
+    let v3 = judge_build_published(attack_3, &[], terminal_codec::TerminalPublication::Portable)
+        .unwrap();
+    assert_sync_rejected("Attack 3: unmodeled wrapping expr + counter spin", &v3);
+
+    // Attack 4: Aliased same-lock reacquisition acquire_two(@lock, @lock).
+    let attack_4 = r#"
+data Lock { word: AtomicU32; }
+machine acquire(lock: @Lock) {
+    let prev: u32 = lock.word.swap(1, ReceivePublish);
+    transition prev == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine release(lock: @Lock) {
+    lock.word.store(0, Publish);
+}
+machine acquire_two(a: @Lock, b: @Lock) {
+    acquire(a);
+    acquire(b);
+    release(b);
+    release(a);
+}
+machine build_entry() {
+    let mutable lock: Lock;
+    lock.word.store(0, Publish);
+    acquire_two(@lock, @lock);
+}
+"#;
+    let v4 = judge_build_published(attack_4, &[], terminal_codec::TerminalPublication::Portable)
+        .unwrap();
+    assert_sync_rejected("Attack 4: aliased acquire_two(@lock, @lock)", &v4);
+
+    // Attack 5: Double acquire via mixed swap + bit-test on same lock.
+    let attack_5 = r#"
+data Lock { word: AtomicU32; }
+machine acquire_swap(lock: @Lock) {
+    let prev: u32 = lock.word.swap(1, ReceivePublish);
+    transition prev == 1u32 {
+        true -> acquire_swap(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine acquire_bit(lock: @Lock) {
+    transition (lock.word.load(Receive) & 1u32) != 0u32 {
+        true -> acquire_bit(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine build_entry() {
+    let mutable lock: Lock;
+    lock.word.store(0, Publish);
+    acquire_swap(@lock);
+    acquire_bit(@lock);
+}
+"#;
+    let v5 = judge_build_published(attack_5, &[], terminal_codec::TerminalPublication::Portable)
+        .unwrap();
+    assert_sync_rejected("Attack 5: mixed swap + bit-test acquire on same lock", &v5);
+
+    // Attack 6: Indirect/unmodeled retry via two-step swap helper returning a wrapped struct.
+    let attack_6 = r#"
+data Flag { held: AtomicU32; }
+data Wrap { busy: bool; }
+machine check_busy(flag: @Flag) -> Wrap {
+    let v: u32 = flag.held.load(Receive);
+    Wrap { busy: v == 1u32 }
+}
+machine spin_wrap(flag: @Flag) {
+    let w: Wrap = check_busy(flag);
+    transition w.busy {
+        true -> spin_wrap(flag),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine build_entry() {
+    let mutable flag: Flag;
+    flag.held.store(1, Publish);
+    spin_wrap(@flag);
+}
+"#;
+    let v6 = judge_build_published(attack_6, &[], terminal_codec::TerminalPublication::Portable)
+        .unwrap();
+    assert_sync_rejected("Attack 6: helper returning struct Wrap { busy: bool }", &v6);
+
+    // Attack 7: 3-way circular completion promise across 3 prepared activations.
+    let attack_7 = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Signal { ready: AtomicU32; }
+data Trio { a: Signal; b: Signal; c: Signal; }
+data TrioRef<'s> { trio: @'s Trio; }
+
+machine await_signal(sig: @Signal) {
+    transition sig.ready.load(Receive) == 0u32 {
+        true -> await_signal(sig),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine w1<'s>(input: TrioRef<'s>) -> u8 { await_signal(@input.trio.b); publish_signal(@input.trio.a); 1 }
+machine w2<'s>(input: TrioRef<'s>) -> u8 { await_signal(@input.trio.c); publish_signal(@input.trio.b); 2 }
+machine w3<'s>(input: TrioRef<'s>) -> u8 { await_signal(@input.trio.a); publish_signal(@input.trio.c); 3 }
+
+machine run_trio<'s>(trio: @'s Trio, s1: @'s mutable [u8], s2: @'s mutable [u8], s3: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: TrioRef<'s> = TrioRef { trio: trio };
+    let r1: u8 = match |activation|::prepare::<TrioRef<'s>, u8, w1, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<TrioRef<'s>, u8, w1>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: TrioRef<'s> = TrioRef { trio: trio };
+    let r2: u8 = match |activation|::prepare::<TrioRef<'s>, u8, w2, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<TrioRef<'s>, u8, w2>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i3: TrioRef<'s> = TrioRef { trio: trio };
+    let r3: u8 = match |activation|::prepare::<TrioRef<'s>, u8, w3, |task|::ActivationStorage::Fixed>(move i3, s3) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<TrioRef<'s>, u8, w3>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2 +% r3
+}
+
+machine build_entry() blocks crashes Abort crashes Trap {
+    let mutable trio: Trio;
+    trio.a.ready.store(0, Publish);
+    trio.b.ready.store(0, Publish);
+    trio.c.ready.store(0, Publish);
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let mutable s3: [u8; 65536];
+    let _: u8 = block run_trio(@trio, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
+}
+"#;
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("activation.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("foundation.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("run.omg"),
+        core!("task.omg"),
+    ];
+    let v7 = judge_build_published(
+        attack_7,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected("Attack 7: 3-way circular completion promise", &v7);
+}

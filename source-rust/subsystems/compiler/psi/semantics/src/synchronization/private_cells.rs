@@ -78,7 +78,9 @@ pub fn private_wait_failure<'a>(
     let mut paths = Frontier::default();
     if let Some((callers, parked, boundary)) = paused {
         match readiness::continuation(module, entry, callers, parked, boundary) {
-            Ok(path) => paths.queue(path),
+            Ok(path) => {
+                paths.queue(path);
+            }
             Err(failure) => return Some(failure),
         }
     } else {
@@ -134,6 +136,30 @@ pub fn private_wait_failure<'a>(
     let mut unproved = None;
     let mut bailed_out = false;
     let mut bailed_spin_site = None;
+    let record_unmodeled_spin = |stack: &[Rc<Frame<'_>>],
+                                 site: &mut Option<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::OperationId,
+    )>| {
+        if site.is_some() {
+            return;
+        }
+        for frame in stack.iter().rev() {
+            if may_spin(module, frame.machine)
+                && spin_observation(module, frame.machine).is_none()
+                && has_atomic_dependent_same_arg_cycle(module, frame.machine)
+                && let Some(op) = frame
+                    .block
+                    .operations
+                    .get(frame.position)
+                    .or_else(|| frame.block.operations.first())
+                    .or_else(|| frame.machine.operations().next())
+            {
+                *site = Some((frame.machine.id, op.id));
+                break;
+            }
+        }
+    };
     while let Some(mut path) = paths.next() {
         match advance(
             module,
@@ -145,8 +171,18 @@ pub fn private_wait_failure<'a>(
             scope,
             paused.is_some(),
         ) {
-            Some(Advance::Continue) => paths.queue(path),
-            Some(Advance::Fork(arms)) => path.fork(&arms, |arm| paths.queue(arm)),
+            Some(Advance::Continue) => {
+                let stack = path.stack.clone();
+                if !paths.queue(path) {
+                    record_unmodeled_spin(&stack, &mut bailed_spin_site);
+                }
+            }
+            Some(Advance::Fork(arms)) => path.fork(&arms, |arm| {
+                let stack = arm.stack.clone();
+                if !paths.queue(arm) {
+                    record_unmodeled_spin(&stack, &mut bailed_spin_site);
+                }
+            }),
             Some(Advance::Blocked(failure)) if failure.cause == ProgressFailure::Deadlock => {
                 return Some(failure);
             }
@@ -158,23 +194,7 @@ pub fn private_wait_failure<'a>(
                 let opaque_return = matches!(outcome, Some(Advance::OpaqueReturn));
                 if !opaque_return && !path.stack.is_empty() {
                     bailed_out = true;
-                    if bailed_spin_site.is_none() {
-                        for frame in path.stack.iter().rev() {
-                            if may_spin(module, frame.machine)
-                                && spin_observation(module, frame.machine).is_none()
-                                && has_atomic_dependent_same_arg_cycle(module, frame.machine)
-                                && let Some(op) = frame
-                                    .block
-                                    .operations
-                                    .get(frame.position)
-                                    .or_else(|| frame.block.operations.first())
-                                    .or_else(|| frame.machine.operations().next())
-                            {
-                                bailed_spin_site = Some((frame.machine.id, op.id));
-                                break;
-                            }
-                        }
-                    }
+                    record_unmodeled_spin(&path.stack, &mut bailed_spin_site);
                 }
                 if !opaque_return && !imported_obligations && paused.is_none() {
                     continue;
