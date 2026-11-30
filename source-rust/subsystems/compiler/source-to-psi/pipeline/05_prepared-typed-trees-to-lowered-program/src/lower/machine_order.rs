@@ -241,8 +241,7 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
     for (slot, machine) in module.machines.iter().enumerate() {
         slot_by_id[machine.id.get() as usize] = Some(slot);
     }
-    let mut callers: Vec<Vec<usize>> = vec![Vec::new(); count];
-    let mut remaining_callees = vec![0usize; count];
+    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); count];
     for (slot, machine) in module.machines.iter().enumerate() {
         let mut deps: Vec<usize> = machine
             .module_invocations()
@@ -256,28 +255,106 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
             .collect();
         deps.sort_unstable();
         deps.dedup();
-        remaining_callees[slot] = deps.len();
-        for callee_slot in deps {
-            callers[callee_slot].push(slot);
-        }
+        callees[slot] = deps;
     }
-    let mut frontier: Vec<usize> = (0..count)
-        .filter(|&slot| remaining_callees[slot] == 0)
-        .collect();
-    let mut scheduled = vec![false; count];
-    let mut waves: Vec<Vec<usize>> = Vec::new();
-    while !frontier.is_empty() {
-        let mut next = Vec::new();
-        for &slot in &frontier {
-            scheduled[slot] = true;
-            for &caller_slot in &callers[slot] {
-                remaining_callees[caller_slot] -= 1;
-                if remaining_callees[caller_slot] == 0 {
-                    next.push(caller_slot);
+
+    // Condense the direct call graph into Tarjan SCCs so mutually-recursive
+    // components and every caller above them still execute in parallel waves
+    // instead of falling back to the sequential `deferred` loop.
+    let mut index_of = vec![u32::MAX; count];
+    let mut lowlink = vec![0u32; count];
+    let mut on_stack = vec![false; count];
+    let mut tarjan_stack = Vec::new();
+    let mut call_stack: Vec<(usize, usize)> = Vec::new();
+    let mut scc_of = vec![usize::MAX; count];
+    let mut sccs: Vec<Vec<usize>> = Vec::new();
+    let mut next_index = 0u32;
+    for start in 0..count {
+        if index_of[start] != u32::MAX {
+            continue;
+        }
+        index_of[start] = next_index;
+        lowlink[start] = next_index;
+        next_index += 1;
+        tarjan_stack.push(start);
+        on_stack[start] = true;
+        call_stack.push((start, 0));
+        while let Some((v, edge_pos)) = call_stack.last_mut() {
+            let v = *v;
+            if *edge_pos < callees[v].len() {
+                let w = callees[v][*edge_pos];
+                *edge_pos += 1;
+                if index_of[w] == u32::MAX {
+                    index_of[w] = next_index;
+                    lowlink[w] = next_index;
+                    next_index += 1;
+                    tarjan_stack.push(w);
+                    on_stack[w] = true;
+                    call_stack.push((w, 0));
+                } else if on_stack[w] {
+                    lowlink[v] = lowlink[v].min(index_of[w]);
+                }
+            } else {
+                call_stack.pop();
+                if let Some(&(parent, _)) = call_stack.last() {
+                    lowlink[parent] = lowlink[parent].min(lowlink[v]);
+                }
+                if lowlink[v] == index_of[v] {
+                    let scc_id = sccs.len();
+                    let mut members = Vec::new();
+                    while let Some(member) = tarjan_stack.pop() {
+                        on_stack[member] = false;
+                        scc_of[member] = scc_id;
+                        members.push(member);
+                        if member == v {
+                            break;
+                        }
+                    }
+                    members.sort_unstable();
+                    sccs.push(members);
                 }
             }
         }
-        waves.push(frontier);
+    }
+
+    let scc_count = sccs.len();
+    let mut scc_callers: Vec<Vec<usize>> = vec![Vec::new(); scc_count];
+    let mut remaining_callees = vec![0usize; scc_count];
+    for (scc_id, members) in sccs.iter().enumerate() {
+        let mut deps = Vec::new();
+        for &slot in members {
+            for &callee_slot in &callees[slot] {
+                let dep_scc = scc_of[callee_slot];
+                if dep_scc != scc_id {
+                    deps.push(dep_scc);
+                }
+            }
+        }
+        deps.sort_unstable();
+        deps.dedup();
+        remaining_callees[scc_id] = deps.len();
+        for dep_scc in deps {
+            scc_callers[dep_scc].push(scc_id);
+        }
+    }
+    let mut frontier: Vec<usize> = (0..scc_count)
+        .filter(|&scc_id| remaining_callees[scc_id] == 0)
+        .collect();
+    let mut waves: Vec<Vec<usize>> = Vec::new();
+    while !frontier.is_empty() {
+        let mut next = Vec::new();
+        let mut wave_slots = Vec::new();
+        for &scc_id in &frontier {
+            wave_slots.extend_from_slice(&sccs[scc_id]);
+            for &caller_scc in &scc_callers[scc_id] {
+                remaining_callees[caller_scc] -= 1;
+                if remaining_callees[caller_scc] == 0 {
+                    next.push(caller_scc);
+                }
+            }
+        }
+        wave_slots.sort_unstable();
+        waves.push(wave_slots);
         frontier = next;
     }
 
@@ -297,9 +374,19 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
                 ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty_slots);
             let planned = if wave.len() >= 2 {
                 use rayon::prelude::*;
-                wave.into_par_iter()
+                let mut jobs: Vec<(usize, usize)> = wave.into_iter().enumerate().collect();
+                jobs.sort_unstable_by(|&(a_ord, a_idx), &(b_ord, b_idx)| {
+                    (module.machines[b_idx].blocks.len(), a_ord)
+                        .cmp(&(module.machines[a_idx].blocks.len(), b_ord))
+                });
+                let mut done: Vec<_> = jobs
+                    .into_par_iter()
                     .with_max_len(1)
-                    .map(|index| (index, plan(&walks, &module.machines[index])))
+                    .map(|(ord, index)| (ord, index, plan(&walks, &module.machines[index])))
+                    .collect();
+                done.sort_unstable_by_key(|(ord, ..)| *ord);
+                done.into_iter()
+                    .map(|(_, index, planned)| (index, planned))
                     .collect()
             } else {
                 wave.into_iter()
@@ -310,32 +397,46 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
         };
         carried = next_carried;
         dirty_slots.clear();
+        let mut wave_mutated = arena::IdSet::new();
+        let mut any_wave_mutated = false;
         for (index, planned) in planned_wave {
             let id = module.machines[index].id;
-            let ready = reads(&planned).is_some_and(|deps| {
-                deps.iter()
-                    .all(|dep| *dep == id || !unapplied.contains(*dep))
+            let my_scc = scc_of[index];
+            let deps = reads(&planned);
+            let ready = deps.is_some_and(|deps| {
+                deps.iter().all(|dep| {
+                    *dep == id
+                        || !unapplied.contains(*dep)
+                        || (*dep > id
+                            && slot_by_id
+                                .get(dep.get() as usize)
+                                .copied()
+                                .flatten()
+                                .is_some_and(|dep_slot| scc_of[dep_slot] == my_scc))
+                })
             });
             if ready {
-                if apply(
-                    &mut module.machines[index],
-                    &module.types.structural_types,
-                    planned,
-                )? {
-                    mutated.insert(id);
-                    any_mutated = true;
-                    dirty_slots.push(index);
+                let stale = any_wave_mutated
+                    && deps.is_none_or(|deps| deps.iter().any(|dep| wave_mutated.contains(*dep)));
+                if stale {
+                    deferred.push((index, None));
+                } else {
+                    if apply(
+                        &mut module.machines[index],
+                        &module.types.structural_types,
+                        planned,
+                    )? {
+                        mutated.insert(id);
+                        wave_mutated.insert(id);
+                        any_mutated = true;
+                        any_wave_mutated = true;
+                        dirty_slots.push(index);
+                    }
+                    unapplied.remove(id);
                 }
-                unapplied.remove(id);
             } else {
                 deferred.push((index, Some(planned)));
             }
-        }
-    }
-
-    for (slot, &was_scheduled) in scheduled.iter().enumerate() {
-        if !was_scheduled {
-            deferred.push((slot, None));
         }
     }
 
