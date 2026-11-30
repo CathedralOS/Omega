@@ -17,7 +17,6 @@ target-provider-admission = { path = "../target-providers" }
 psi-provider-selections = { path = "../../../psi/execution-inputs/providers" }
 psi-entry-memory = { path = "../../../psi/execution-inputs/entry-memory" }
 psi-target-layouts = { path = "../../../psi/execution-inputs/target-layouts" }
-service-surface = { path = "../../../psi/interfaces/service-surface" }
 application-identity = { path = "../../../psi/identities/applications" }
 numeric-literals = { path = "../../../foundation/numeric-literals" }
 arena = { path = "../../../../../foundation/arena" }
@@ -26,7 +25,6 @@ language-core = { path = "../../../foundation/language-core" }
 runtime-abi = { path = "../../targets/runtime-abi" }
 provider-correspondence = { path = "../provider-correspondence" }
 component-description = { path = "../component-description" }
-function-identity = { path = "../../representations/function-identity" }
 numerics = { path = "../../../foundation/numerics" }
 layout-plans = { path = "../../../psi/layouts/geometry" }
 target-vocabulary = { path = "../../representations/target-operations/target-vocabulary" }
@@ -42,3 +40,6 @@ terminal-codec = { path = "../../../psi/artifact/codec" }
 terminal-semantics = { path = "../../../psi/semantics" }
 calling-conventions = { path = "../../targets/calling-conventions" }
 target = { path = "../../targets/target" }
+
+[dev-dependencies]
+service-surface = { path = "../../../psi/interfaces/service-surface" }

@@ -35,7 +35,6 @@ target = { path = "../../targets/target" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 calling-conventions = { path = "../../targets/calling-conventions" }
 terminal-psi = { path = "../../../psi" }
-structural-storage = { path = "../../representations/structural-storage" }
 structural-storage-queries = { path = "../../representations/structural-storage/queries" }
 
 [dev-dependencies]
@@ -46,3 +45,4 @@ target-lowering = { package = "abstract-operations-to-target-operations", path =
 target-operations = { path = "../../representations/target-operations" }
 target-operations-to-selected-instructions = { path = ".", features = ["test-support"] }
 verified-optimization-input = { path = "../../representations/abstract-operations/verified-optimization-input" }
+structural-storage = { path = "../../representations/structural-storage" }

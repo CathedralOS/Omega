@@ -6,7 +6,6 @@ version.workspace = true
 
 [dependencies]
 function-identity = { path = "../../representations/function-identity" }
-target-x86_64 = { path = "../../targets/target-x86_64" }
 language-core = { path = "../../../foundation/language-core" }
 target-vocabulary = { path = "../../representations/target-operations/target-vocabulary" }
 terminal-psi = { path = "../../../psi" }

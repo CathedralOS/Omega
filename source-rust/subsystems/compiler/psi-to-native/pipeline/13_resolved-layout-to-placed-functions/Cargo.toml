@@ -18,11 +18,9 @@ register-homes = { path = "../../representations/register-homes" }
 selected-instructions = { path = "../../representations/selected-instructions" }
 optimization-core = { path = "../../representations/optimization-records" }
 target = { path = "../../targets/target" }
-calling-conventions = { path = "../../targets/calling-conventions" }
 machine-code = { path = "../../representations/machine-code" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
-terminal-psi = { path = "../../../psi" }
 
 post-allocation-machine = { path = "../../representations/post-allocation-machine" }
 
@@ -36,3 +34,5 @@ encoding-admission = { path = "../../representations/machine-code/encoding-admis
 isa-aarch64 = { path = "../../targets/isa-aarch64" }
 isa-x86_64 = { path = "../../targets/isa-x86_64" }
 layout-plans = { path = "../../../psi/layouts/geometry" }
+calling-conventions = { path = "../../targets/calling-conventions" }
+terminal-psi = { path = "../../../psi" }
