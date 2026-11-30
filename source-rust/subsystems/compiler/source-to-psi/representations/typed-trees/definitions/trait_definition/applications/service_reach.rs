@@ -93,24 +93,41 @@ impl TypedTrees {
                     }
                 }
                 TypeParameterKind::Type => {
-                    if matches!(
-                        self.type_reference_node(*argument),
-                        TypeReferenceNode::ConstExpression(_)
-                    ) || self
-                        .static_operand_from_type_reference(*argument)
-                        .is_ok_and(|operand| {
-                            self.data_type_parameter_by_symbol(operand.symbol)
-                                .is_some_and(|binder| {
-                                    matches!(
-                                        binder.kind,
-                                        TypeParameterKind::Const { .. }
-                                            | TypeParameterKind::Value { .. }
-                                    )
-                                })
-                                || self.const_declaration_by_symbol(operand.symbol).is_some()
-                        })
-                    {
+                    if self.type_argument_names_value(*argument) {
                         return Err("the boundary service type parameter received a value");
+                    }
+                }
+                TypeParameterKind::Machine { .. } => {
+                    let Ok(operand) = self.static_operand_from_type_reference(*argument) else {
+                        return Err(
+                            "the boundary service machine parameter requires a named machine",
+                        );
+                    };
+                    let valid_machine = operand.evidence_projection.is_none()
+                        && operand.const_literal.is_none()
+                        && operand.symbol.is_valid()
+                        && self.symbols.symbols().nodes().is_valid(operand.symbol)
+                        && (!operand.type_reference.is_valid()
+                            || matches!(
+                                self.type_reference_node(operand.type_reference),
+                                TypeReferenceNode::Named { symbol, .. }
+                                    if *symbol == operand.symbol
+                            ))
+                        && match self.symbols.get(operand.symbol).kind {
+                            symbols::SymbolKind::Machine
+                            | symbols::SymbolKind::State
+                            | symbols::SymbolKind::MachineParameter => true,
+                            symbols::SymbolKind::TypeParameter => self
+                                .data_type_parameter_by_symbol(operand.symbol)
+                                .is_some_and(|binder| {
+                                    matches!(binder.kind, TypeParameterKind::Machine { .. })
+                                }),
+                            _ => false,
+                        };
+                    if !valid_machine {
+                        return Err(
+                            "the boundary service machine parameter requires a named machine",
+                        );
                     }
                 }
                 _ => return Err("the applied service has an unsupported binder kind"),

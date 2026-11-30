@@ -207,3 +207,60 @@ fn a_requirement_family_description_names_its_owner_and_refuses_unprepared_argum
         "both declarations share a source revision"
     );
 }
+
+#[test]
+fn applied_service_accepts_machine_binder_arguments_and_rejects_types() {
+    let positive = crate::resolve_fixture(
+        r#"
+        data Table {}
+        machine check_a(table: @Table) -> bool reaches none terminates { true }
+        machine check_b(table: @Table) -> bool reaches none terminates { false }
+        boundary trait TableValidation<T, machine Valid>
+        requires machine Valid(table: @T) -> bool reaches none terminates;
+        {}
+        machine concrete_a() invokes TableValidation<Table, check_a> {}
+        machine concrete_b() invokes TableValidation<Table, check_b> {}
+        machine generic<T, machine Valid>()
+        requires machine Valid(table: @T) -> bool reaches none terminates;
+        invokes TableValidation<T, Valid> {}
+        "#,
+    );
+    let typed = crate::lower_symbol_resolved_trees(&positive).expect("machine binders accepted");
+    let invoked = |name: &str| {
+        let machine = typed
+            .machines()
+            .iter()
+            .find(|m| m.name.as_str() == name)
+            .unwrap();
+        let entry = typed
+            .signature_invokes
+            .span_or_empty(machine.invokes)
+            .iter()
+            .next()
+            .unwrap();
+        let AuthoredInvocationTarget::AppliedService(id) = entry.target else {
+            panic!("{name} lost its applied service");
+        };
+        typed.service_reaches.canonical_id(id)
+    };
+    assert_ne!(invoked("concrete_a"), invoked("concrete_b"));
+    assert_ne!(invoked("concrete_a"), invoked("generic"));
+
+    let negative = crate::resolve_fixture(
+        r#"
+        data Table {}
+        boundary trait TableValidation<T, machine Valid>
+        requires machine Valid(table: @T) -> bool reaches none terminates;
+        {}
+        machine invalid() invokes TableValidation<Table, Table> {}
+        "#,
+    );
+    let error = crate::lower_symbol_resolved_trees(&negative)
+        .expect_err("type argument to machine binder must fail");
+    assert!(
+        error
+            .message
+            .contains("machine parameter requires a named machine"),
+        "{error:?}"
+    );
+}

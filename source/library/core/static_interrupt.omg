@@ -105,7 +105,7 @@ public boundary machine X86StaticInterruptScope::run<
 requires GdtEntries >= 2 && GdtEntries <= 8192
 requires machine Valid(accepted: bool, table: @Table) -> bool reaches none terminates;
 reaches |assembly|::MachineControl + |assembly|::PortIo
-invokes StaticInterruptTableValidation invokes StaticInterruptWork
+invokes StaticInterruptTableValidation<Table, Valid> invokes StaticInterruptWork<Context>
 crashes Trap
 ensures result == false;
 
