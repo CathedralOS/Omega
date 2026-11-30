@@ -4,6 +4,7 @@ mod conformances;
 mod device_network_classification;
 mod domains;
 mod embedded_entry;
+mod file_handle_release_classification;
 mod fixed_image;
 #[path = "../../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;

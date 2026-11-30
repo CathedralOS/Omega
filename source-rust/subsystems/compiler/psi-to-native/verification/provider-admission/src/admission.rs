@@ -19,7 +19,7 @@ retained builtin proposals carry plan-index custody as proposals, never
 replacing independent native admission.
 */
 
-use crate::terminal_authority_policy::posix_imports;
+use crate::terminal_authority_policy::{file_handle_release, posix_imports};
 use crate::terminal_authority_review::reachability::{AuthorityGraph, ReachableAuthorityEdges};
 use crate::{
     AdmissionSource, AdmittedBoundaryExecution, AdmittedBoundarySettlement,
@@ -316,6 +316,14 @@ pub fn admit_native_providers<'request>(
     settlements.extend(run_settlements);
     mechanisms.extend(run_mechanisms);
     posix_imports::classify_checked_calls(
+        artifact,
+        input.plan(),
+        &settlements,
+        &mut mechanisms,
+        request.terminal_authority_policy,
+        &mut cohort_rows,
+    );
+    file_handle_release::classify_bounded_releases(
         artifact,
         input.plan(),
         &settlements,

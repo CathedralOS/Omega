@@ -17,6 +17,7 @@ argument contracts are never valid policy keys.
 
 mod classification;
 mod external_mechanisms;
+pub(crate) mod file_handle_release;
 mod host_cohorts;
 pub(crate) mod posix_imports;
 mod posix_operations;

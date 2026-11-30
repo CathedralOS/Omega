@@ -23,6 +23,14 @@ const CREATE_DIRECTORY: &[Class] = &[
     Class::FilesystemMetadataMutation,
 ];
 const SET_LENGTH: &[Class] = &[Class::FilesystemContentWrite];
+const FILESYSTEM_ALL: &[Class] = &[
+    Class::FilesystemContentRead,
+    Class::FilesystemContentWrite,
+    Class::FilesystemMetadataQuery,
+    Class::DirectoryEnumeration,
+    Class::FilesystemNamespaceMutation,
+    Class::FilesystemMetadataMutation,
+];
 
 fn linux_operation(target: TargetProfile, number: u32) -> Option<&'static [Class]> {
     if matches!(
@@ -43,7 +51,8 @@ fn linux_filesystem_classes(operation: Op) -> Option<&'static [Class]> {
         Op::Mkdirat => CREATE_DIRECTORY,
         Op::Ftruncate => SET_LENGTH,
         Op::Dup | Op::Fsync | Op::Fdatasync | Op::Lseek | Op::Flock => &[],
-        Op::Openat | Op::Close | Op::Pread64 | Op::Pwrite64 => return None,
+        Op::Openat => FILESYSTEM_ALL,
+        Op::Close | Op::Pread64 | Op::Pwrite64 => return None,
     })
 }
 
@@ -128,6 +137,9 @@ fn reviewed_import(
             (b"_mkdir", CREATE_DIRECTORY),
             (b"___getdirentries64", DIRECTORY),
             (b"_ftruncate", SET_LENGTH),
+            (b"_open", FILESYSTEM_ALL),
+            (b"___open", FILESYSTEM_ALL),
+            (b"_openat", FILESYSTEM_ALL),
             (b"__exit", &[Class::ProcessTermination]),
         ];
         let mut imports = Vec::with_capacity(operations.len() * 2 + 2);
