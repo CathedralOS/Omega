@@ -96,6 +96,164 @@ fn byte_view_home_retirement_passes_the_named_validator() {
 }
 
 #[test]
+fn two_borrow_provider_call_agrees_across_native_and_psi_and_passes_target_validator() {
+    let host = target::TargetProfile::from_omega_target_name(None)
+        .unwrap()
+        .target_name();
+    let binary_name = if cfg!(windows) {
+        "omega-program.exe"
+    } else {
+        "omega-program"
+    };
+    for (variant, signature) in [
+        ("elided", "write(left: @mutable i64, right: @mutable i64)"),
+        (
+            "named",
+            "write<'left, 'right>(left: @'left mutable i64, right: @'right mutable i64)",
+        ),
+    ] {
+        let directory = std::env::temp_dir().join(format!(
+            "omega-stage-validators-two-borrow-{variant}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let main_source = format!(
+            r#"boundary trait PairWrite {{
+    machine {signature} reaches none crashes none;
+}}
+
+PairWriter satisfies PairWrite {{
+    machine {signature} {{
+        left = 41;
+        right = 43;
+    }}
+}}
+
+machine main() crashes Trap {{
+    let mutable left: i64 = 17;
+    let mutable right: i64 = 23;
+    PairWrite::write(@mutable left, @mutable right);
+    transition left == 41 && right == 43 {{
+        true -> accepted(),
+        _ -> rejected()
+    }}
+    machine accepted() {{}}
+    machine rejected() {{ crash Trap; }}
+}}
+"#
+        );
+        let build_source = format!(
+            r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "two_borrow_{variant}" }};
+    Build::select_provider::<|app|::PairWrite, |app|::PairWriter>(builder, {host});
+    Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::main);
+    Build::bind(builder, {host}::ProgramEntry, |app|::main);
+}}
+"#
+        );
+        std::fs::write(directory.join("main.omg"), &main_source).unwrap();
+        std::fs::write(directory.join("build.omg"), &build_source).unwrap();
+        let report_path = directory.join("report.txt");
+        let build = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(["--validator", NAME, "--report-file"])
+            .arg(&report_path)
+            .args([
+                "--build-input",
+                "build.omg",
+                "--build-input",
+                "main.omg",
+                "build.omg",
+            ])
+            .current_dir(&directory)
+            .stdin(Stdio::null())
+            .output()
+            .expect("omega builds the two-borrow provider call");
+        let build_console = format!(
+            "{}{}",
+            String::from_utf8_lossy(&build.stdout),
+            String::from_utf8_lossy(&build.stderr),
+        );
+        let report = std::fs::read_to_string(&report_path).unwrap_or_default();
+        assert!(build.status.success(), "{variant}: {build_console}");
+        assert!(
+            build_console.lines().any(|line| line == row("passed")),
+            "{variant}: {build_console}"
+        );
+        assert!(
+            report.lines().any(|line| line == row("passed")),
+            "{variant}: {report}"
+        );
+
+        let native = Command::new(directory.join("build").join(binary_name))
+            .current_dir(&directory)
+            .stdin(Stdio::null())
+            .output()
+            .expect("native two-borrow provider binary executes on the host");
+        assert!(
+            native.status.success(),
+            "{variant}: native exit {:?}, stderr={}",
+            native.status.code(),
+            String::from_utf8_lossy(&native.stderr),
+        );
+
+        let psi = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args([
+                "run",
+                "--build-input",
+                "build.omg",
+                "--build-input",
+                "main.omg",
+                "build.omg",
+            ])
+            .current_dir(&directory)
+            .stdin(Stdio::null())
+            .output()
+            .expect("omega runs the two-borrow provider call under Psi");
+        let psi_console = format!(
+            "{}{}",
+            String::from_utf8_lossy(&psi.stdout),
+            String::from_utf8_lossy(&psi.stderr),
+        );
+        assert!(psi.status.success(), "{variant}: {psi_console}");
+        assert!(
+            psi_console.contains("Psi exit 0"),
+            "{variant}: {psi_console}"
+        );
+
+        // Negative twin: aliasing the same mutable storage for both borrows is refused.
+        std::fs::write(
+            directory.join("main.omg"),
+            main_source.replace(
+                "PairWrite::write(@mutable left, @mutable right);",
+                "PairWrite::write(@mutable left, @mutable left);",
+            ),
+        )
+        .unwrap();
+        let aliased = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args([
+                "--validator",
+                NAME,
+                "--build-input",
+                "build.omg",
+                "--build-input",
+                "main.omg",
+                "build.omg",
+            ])
+            .current_dir(&directory)
+            .stdin(Stdio::null())
+            .output()
+            .expect("omega rejects aliased mutable borrows");
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(
+            !aliased.status.success(),
+            "{variant}: aliased mutable borrows must be refused"
+        );
+    }
+}
+
+#[test]
 fn every_validator_reports_what_ran_and_what_was_inapplicable() {
     let (success, console, report) = compile("every", CASE_FIXTURE, &["--every-validator"]);
     assert!(success, "{console}");

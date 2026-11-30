@@ -355,6 +355,7 @@ pub fn verify_body_target_operations(
         current.working_program_for_validation(),
         optimized,
         current.lowering_facts(),
+        current.installation(),
     )
     .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
     let expected = current

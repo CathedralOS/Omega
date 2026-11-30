@@ -1,6 +1,9 @@
 use super::{TargetOperationPlan, TargetUnitOperation};
 use crate::preparation::LegalizationError;
-use target_operations::NativeCallOrigin;
+use operation_evidence::provider_calls::InstalledProviderCallEvidence;
+use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId};
+use std::collections::BTreeMap;
+use target_operations::{ExternalCompletionBinding, NativeCallOrigin, TargetControlTerminator};
 
 pub(crate) fn validate_boundary_origins(
     native: &TargetOperationPlan,
@@ -19,6 +22,21 @@ pub(crate) fn validate_boundary_origins(
     {
         return Err(LegalizationError::custody());
     }
+    let mut installed_calls: BTreeMap<
+        (MachineId, InvocationSite, BoundaryMachineId),
+        InstalledProviderCallEvidence,
+    > = BTreeMap::new();
+    if let Some(installation) = input.installation {
+        if installation.psi() != native.psi {
+            return Err(LegalizationError::custody());
+        }
+        for call in installation.installed_provider_calls() {
+            let key = (call.caller, call.invocation_site, call.boundary);
+            if installed_calls.insert(key, call).is_some() {
+                return Err(LegalizationError::custody());
+            }
+        }
+    }
     validate_qualified_numeric_executions(
         native,
         &input.module.interfaces.boundary_machines,
@@ -27,24 +45,122 @@ pub(crate) fn validate_boundary_origins(
     for function in &native.functions {
         for operation in function.graph.operations() {
             if let TargetUnitOperation::Call {
-                origin:
+                psi_operation,
+                origin,
+                target,
+                ..
+            } = operation
+            {
+                match origin {
+                    NativeCallOrigin::Authored => {}
                     NativeCallOrigin::ProgramEntry {
                         boundary,
                         entry,
                         source_signature,
                         ..
-                    },
-                target,
+                    } => {
+                        let binding = input.program_entry.ok_or_else(|| {
+                            LegalizationError::custody()
+                                .attributed(function.machine, Some(*psi_operation))
+                        })?;
+                        if binding.boundary != *boundary
+                            || binding.entry != *entry
+                            || binding.source_signature != *source_signature
+                            || *target != target_operations::NativeCallTarget::Machine(*entry)
+                        {
+                            return Err(LegalizationError::custody()
+                                .attributed(function.machine, Some(*psi_operation)));
+                        }
+                    }
+                    NativeCallOrigin::InstalledProvider {
+                        boundary,
+                        provider,
+                        completion_claim_sources,
+                        completion_receipts,
+                    } => {
+                        let key = (
+                            function.machine,
+                            InvocationSite::Operation(*psi_operation),
+                            *boundary,
+                        );
+                        let expected = installed_calls.get(&key).ok_or_else(|| {
+                            LegalizationError::custody()
+                                .attributed(function.machine, Some(*psi_operation))
+                        })?;
+                        if expected.provider != *provider
+                            || provider.boundary != *boundary
+                            || *target
+                                != target_operations::NativeCallTarget::Machine(
+                                    expected.provider.candidate,
+                                )
+                            || expected.completion_claim_sources != *completion_claim_sources
+                            || expected.completion_receipts != *completion_receipts
+                        {
+                            return Err(LegalizationError::custody()
+                                .attributed(function.machine, Some(*psi_operation)));
+                        }
+                    }
+                }
+            }
+        }
+        for block in &function.graph.blocks {
+            if let TargetControlTerminator::ExternalCompletion {
+                psi_edge,
+                boundary,
+                binding: ExternalCompletionBinding::Checked { callee, origin, .. },
                 ..
-            } = operation
+            } = &block.terminator
             {
-                let binding = input.program_entry.ok_or_else(LegalizationError::custody)?;
-                if binding.boundary != *boundary
-                    || binding.entry != *entry
-                    || binding.source_signature != *source_signature
-                    || *target != target_operations::NativeCallTarget::Machine(*entry)
-                {
-                    return Err(LegalizationError::custody());
+                match origin {
+                    NativeCallOrigin::Authored => {
+                        return Err(LegalizationError::custody().attributed(function.machine, None));
+                    }
+                    NativeCallOrigin::ProgramEntry {
+                        boundary: origin_boundary,
+                        entry,
+                        source_signature,
+                        ..
+                    } => {
+                        let binding = input.program_entry.ok_or_else(|| {
+                            LegalizationError::custody().attributed(function.machine, None)
+                        })?;
+                        if *origin_boundary != *boundary
+                            || binding.boundary != *boundary
+                            || binding.entry != *entry
+                            || binding.source_signature != *source_signature
+                            || *callee != *entry
+                        {
+                            return Err(
+                                LegalizationError::custody().attributed(function.machine, None)
+                            );
+                        }
+                    }
+                    NativeCallOrigin::InstalledProvider {
+                        boundary: origin_boundary,
+                        provider,
+                        completion_claim_sources,
+                        completion_receipts,
+                    } => {
+                        let key = (
+                            function.machine,
+                            InvocationSite::ExternalCompletion(*psi_edge),
+                            *boundary,
+                        );
+                        let expected = installed_calls.get(&key).ok_or_else(|| {
+                            LegalizationError::custody().attributed(function.machine, None)
+                        })?;
+                        if *origin_boundary != *boundary
+                            || expected.provider != *provider
+                            || provider.boundary != *boundary
+                            || *callee != expected.provider.candidate
+                            || expected.completion_claim_sources != *completion_claim_sources
+                            || expected.completion_receipts != *completion_receipts
+                        {
+                            return Err(
+                                LegalizationError::custody().attributed(function.machine, None)
+                            );
+                        }
+                    }
                 }
             }
         }

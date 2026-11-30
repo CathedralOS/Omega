@@ -305,6 +305,138 @@ fn reject_changed_entry_literal(
     );
 }
 
+fn reject_substituted_provider_record(
+    target: &target_lowering::replay::TargetOperationsForReplay,
+    entry: MachineId,
+) {
+    assert!(
+        target.installation().is_some(),
+        "an installed boundary call must retain its admitted provider installation"
+    );
+    let operation = OperationId::new(1).unwrap();
+    let optimized = target.optimized();
+
+    // 1. Substituting the provider record in TargetOperationPlan (even with a
+    // matching call target) is rejected against the admitted installation.
+    let mut substituted_target = target.working_program_for_validation().clone();
+    let function = substituted_target
+        .functions
+        .iter_mut()
+        .find(|function| function.machine == entry)
+        .expect("compiled entry has a target function");
+    let (origin, call_target) = function
+        .graph
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.operations)
+        .find_map(|instruction| match &mut instruction.kind {
+            target_operations::TargetUnitOperation::Call {
+                psi_operation,
+                origin,
+                target,
+                ..
+            } if *psi_operation == operation => Some((origin, target)),
+            _ => None,
+        })
+        .expect("compiled entry retained its installed provider call");
+    let target_operations::NativeCallOrigin::InstalledProvider { provider, .. } = origin else {
+        panic!("expected InstalledProvider origin, got {origin:?}");
+    };
+    let substitute_candidate = MachineId::new(provider.candidate.get() + 1).unwrap();
+    provider.candidate = substitute_candidate;
+    *call_target = target_operations::NativeCallTarget::Machine(substitute_candidate);
+
+    let error = target_lowering::test_support::verify_target_operation_plan_with_closed_module(
+        &substituted_target,
+        optimized.plan(),
+        optimized.unit(),
+        target.boundary_origins(),
+        target.lowering_facts().installed_interrupts(),
+        target.lowering_facts().closed_module(),
+    )
+    .expect_err("a substituted provider record in TargetOperationPlan must be rejected");
+    assert!(
+        matches!(
+            error,
+            target_lowering::replay::TargetOperationAuditError::SourceCustodyMismatch {
+                machine: Some(rejected_machine),
+                operation: Some(rejected_operation),
+                ..
+            } if rejected_machine == entry && rejected_operation == operation
+        ),
+        "{error:?}"
+    );
+
+    // 2. Omitting the admitted provider installation is rejected when the
+    // target plan contains an InstalledProvider call.
+    let missing_installation = target_lowering::replay::verify_execution_plan(
+        target.execution_plan(),
+        target.working_program_for_validation(),
+        optimized,
+        target.lowering_facts(),
+        None,
+    )
+    .expect_err("an InstalledProvider call without its admitted installation must be rejected");
+    assert!(
+        matches!(
+            missing_installation,
+            target_lowering::replay::TargetOperationAuditError::SourceCustodyMismatch {
+                machine: Some(rejected_machine),
+                operation: Some(rejected_operation),
+                ..
+            } if rejected_machine == entry && rejected_operation == operation
+        ),
+        "{missing_installation:?}"
+    );
+
+    // 3. Substituting the provider record inside the sealed PreparedExecutionPlan
+    // alone is rejected when verify_execution_plan compares against the target plan.
+    let mut substituted_plan = target.execution_plan().plan().clone();
+    let scalar_function = substituted_plan
+        .scalar_functions
+        .iter_mut()
+        .find(|function| function.machine == entry)
+        .expect("prepared plan contains the entry machine");
+    let call = scalar_function
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.instructions)
+        .find_map(|instruction| match &mut instruction.kind {
+            legalized_operations::LegalizedScalarInstructionKind::Call(call) => Some(call),
+            _ => None,
+        })
+        .expect("prepared entry contains the legalized provider call");
+    let target_operations::NativeCallOrigin::InstalledProvider { provider, .. } = &mut call.source
+    else {
+        panic!("expected InstalledProvider call source");
+    };
+    provider.candidate = substitute_candidate;
+    call.target = target_operations::NativeCallTarget::Machine(substitute_candidate);
+    let substituted_prepared = legalized_operations::PreparedExecutionPlan::seal(
+        substituted_plan,
+        target.execution_plan().receipt().validator(),
+    )
+    .expect("re-seal substituted execution plan for validator rejection check");
+    let plan_error = target_lowering::replay::verify_execution_plan(
+        &substituted_prepared,
+        target.working_program_for_validation(),
+        optimized,
+        target.lowering_facts(),
+        target.installation(),
+    )
+    .expect_err("a substituted provider record in PreparedExecutionPlan must be rejected");
+    assert!(
+        matches!(
+            plan_error,
+            target_lowering::replay::TargetOperationAuditError::PublishedPlanMismatch {
+                machine: Some(rejected_machine),
+                ..
+            } if rejected_machine == entry
+        ),
+        "{plan_error:?}"
+    );
+}
+
 /// The decisive checks on the plan stage 02 published for a compiled program.
 ///
 /// First the plan is selected with nothing but itself, its bound installations
@@ -331,6 +463,7 @@ fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: M
             target.working_program_for_validation(),
             target.optimized(),
             target.lowering_facts(),
+            target.installation(),
         )
     };
     let published = target.execution_plan();
@@ -878,6 +1011,11 @@ fn check_publication(
             check_published_plan(target, entry);
             if !through_boundary {
                 reject_changed_entry_literal(
+                    target.replay.as_ref().unwrap().target_for_correspondence(),
+                    entry,
+                );
+            } else {
+                reject_substituted_provider_record(
                     target.replay.as_ref().unwrap().target_for_correspondence(),
                     entry,
                 );
