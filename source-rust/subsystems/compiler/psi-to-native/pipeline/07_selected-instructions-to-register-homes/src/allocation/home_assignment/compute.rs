@@ -37,6 +37,35 @@ impl FunctionHomeReuse {
         std::mem::take(&mut self.pressure)
     }
 
+    pub(crate) fn insert_cached(
+        &mut self,
+        register_environment: TargetRegisterEnvironmentIdentity,
+        index: usize,
+        legality: Arc<FunctionAllocationLegality>,
+        ranges: Arc<FunctionLiveRanges>,
+        homes: FunctionRegisterHomes,
+    ) {
+        if self.register_environment != Some(register_environment) {
+            self.register_environment = Some(register_environment);
+            self.functions.clear();
+        }
+        if self.functions.len() <= index {
+            self.functions.resize_with(index + 1, || None);
+        }
+        self.functions[index] = Some(ReusableFunctionHomes {
+            legality,
+            ranges,
+            homes,
+        });
+    }
+
+    pub(crate) fn take_cached(&mut self, index: usize) -> Option<FunctionRegisterHomes> {
+        self.functions
+            .get_mut(index)
+            .and_then(Option::take)
+            .map(|entry| entry.homes)
+    }
+
     pub(crate) fn compute(
         &mut self,
         register_environment: TargetRegisterEnvironmentIdentity,

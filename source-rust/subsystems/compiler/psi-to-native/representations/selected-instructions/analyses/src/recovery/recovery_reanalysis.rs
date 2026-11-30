@@ -177,9 +177,64 @@ impl UnsealedRecoveryFacts {
         Ok(next)
     }
 
+    pub fn single_function(
+        &self,
+        selected: Arc<selected_instructions::SelectedInstructionPlan>,
+        index: usize,
+    ) -> Self {
+        Self {
+            selected,
+            availability: self.availability,
+            liveness_functions: vec![Arc::clone(&self.liveness_functions[index])],
+            liveness_materialized: vec![self.liveness_materialized[index]],
+            range_functions: vec![Arc::clone(&self.range_functions[index])],
+            legality_functions: vec![Arc::clone(&self.legality_functions[index])],
+        }
+    }
+
+    pub fn into_single_function(
+        mut self,
+    ) -> (
+        Arc<selected_instructions::FunctionLiveness>,
+        bool,
+        Arc<selected_instructions::FunctionLiveRanges>,
+        Arc<register_homes::FunctionAllocationLegality>,
+    ) {
+        (
+            self.liveness_functions.swap_remove(0),
+            self.liveness_materialized.swap_remove(0),
+            self.range_functions.swap_remove(0),
+            self.legality_functions.swap_remove(0),
+        )
+    }
+
+    pub fn replace_functions(
+        mut self,
+        selected: Arc<selected_instructions::SelectedInstructionPlan>,
+        updates: impl IntoIterator<
+            Item = (
+                usize,
+                Arc<selected_instructions::FunctionLiveness>,
+                bool,
+                Arc<selected_instructions::FunctionLiveRanges>,
+                Arc<register_homes::FunctionAllocationLegality>,
+            ),
+        >,
+    ) -> Self {
+        self.selected = selected;
+        for (index, liveness, materialized, ranges, legality) in updates {
+            self.liveness_functions[index] = liveness;
+            self.liveness_materialized[index] = materialized;
+            self.range_functions[index] = ranges;
+            self.legality_functions[index] = legality;
+        }
+        self
+    }
+
     fn belongs_to(&self, selected: &impl SelectedProgramView) -> bool {
         let count = selected.selected_plan().functions.len();
-        *self.selected == *selected.selected_plan()
+        (Arc::ptr_eq(&self.selected, &selected.shared_selected_plan())
+            || *self.selected == *selected.selected_plan())
             && self.liveness_functions.len() == count
             && self.liveness_materialized.len() == count
             && self.range_functions.len() == count
@@ -211,8 +266,27 @@ impl UnsealedRecoveryFacts {
         let anchor_plan = anchor_selected.selected_plan();
         let next_plan = selected.selected_plan();
         let mut liveness_functions = self.liveness_functions;
-        for (index, materialized) in self.liveness_materialized.into_iter().enumerate() {
-            if !materialized {
+        let unmaterialized: Vec<usize> = self
+            .liveness_materialized
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, materialized)| (!materialized).then_some(index))
+            .collect();
+        if unmaterialized.len() >= 2 && worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            let computed: Vec<_> = unmaterialized
+                .into_par_iter()
+                .map(|index| {
+                    liveness::compute::compute_function(index, &next_plan.functions[index])
+                        .map(|full| (index, Arc::new(full)))
+                        .map_err(|_| AllocationLegalityError::RootMismatch)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            for (index, full) in computed {
+                liveness_functions[index] = full;
+            }
+        } else {
+            for index in unmaterialized {
                 let full = liveness::compute::compute_function(index, &next_plan.functions[index])
                     .map_err(|_| AllocationLegalityError::RootMismatch)?;
                 liveness_functions[index] = Arc::new(full);

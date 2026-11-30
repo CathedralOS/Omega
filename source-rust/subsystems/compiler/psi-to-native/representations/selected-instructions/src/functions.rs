@@ -168,6 +168,26 @@ impl SelectedFunctions {
             .zip(other.entry(index))
             .is_some_and(|(left, right)| Arc::ptr_eq(left, right))
     }
+
+    pub fn shared_at(&self, index: usize) -> Option<Arc<SelectedFunction>> {
+        self.entry(index).map(Arc::clone)
+    }
+
+    pub fn from_single_shared(function: Arc<SelectedFunction>) -> Self {
+        Self {
+            pages: vec![FunctionPage::new(vec![function])],
+            len: 1,
+        }
+    }
+
+    pub fn replace_shared(&mut self, index: usize, function: Arc<SelectedFunction>) -> bool {
+        if let Some(slot) = self.detach_entry(index) {
+            *slot = function;
+            true
+        } else {
+            false
+        }
+    }
 }
 
 pub struct Iter<'storage> {

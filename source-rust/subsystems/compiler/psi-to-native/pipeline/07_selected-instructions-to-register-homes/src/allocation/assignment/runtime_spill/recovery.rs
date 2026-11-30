@@ -964,6 +964,423 @@ fn publish_recovery(
     })
 }
 
+fn remap_home_error_function(
+    error: crate::allocation::RegisterHomeError,
+    function: usize,
+) -> crate::allocation::RegisterHomeError {
+    use crate::allocation::RegisterHomeError;
+    match error {
+        RegisterHomeError::RootMismatch => RegisterHomeError::RootMismatch,
+        RegisterHomeError::FunctionMismatch { .. } => {
+            RegisterHomeError::FunctionMismatch { function }
+        }
+        RegisterHomeError::VirtualRegisterMismatch { register, .. } => {
+            RegisterHomeError::VirtualRegisterMismatch { function, register }
+        }
+        RegisterHomeError::UnresolvedEntryTransitions {
+            register, count, ..
+        } => RegisterHomeError::UnresolvedEntryTransitions {
+            function,
+            register,
+            count,
+        },
+        RegisterHomeError::NoLivePoints { register, .. } => {
+            RegisterHomeError::NoLivePoints { function, register }
+        }
+        RegisterHomeError::IntervalOverflow { register, .. } => {
+            RegisterHomeError::IntervalOverflow { function, register }
+        }
+        RegisterHomeError::NoCommonCandidate { register, .. } => {
+            RegisterHomeError::NoCommonCandidate { function, register }
+        }
+        RegisterHomeError::UnknownOrIncompatibleView { register, view, .. } => {
+            RegisterHomeError::UnknownOrIncompatibleView {
+                function,
+                register,
+                view,
+            }
+        }
+        RegisterHomeError::NoCompatibleHome { register, .. } => {
+            RegisterHomeError::NoCompatibleHome { function, register }
+        }
+        RegisterHomeError::UnsupportedTiedTopology { instruction, .. } => {
+            RegisterHomeError::UnsupportedTiedTopology {
+                function,
+                instruction,
+            }
+        }
+        RegisterHomeError::UnsupportedEdgeTransfer { edge, .. } => {
+            RegisterHomeError::UnsupportedEdgeTransfer { function, edge }
+        }
+        RegisterHomeError::TiedRegistersInterfere { lower, higher, .. } => {
+            RegisterHomeError::TiedRegistersInterfere {
+                function,
+                lower,
+                higher,
+            }
+        }
+        RegisterHomeError::NoCommonTiedComponent {
+            leader,
+            member_count,
+            ..
+        } => RegisterHomeError::NoCommonTiedComponent {
+            function,
+            leader,
+            member_count,
+        },
+    }
+}
+
+struct SingleFunctionRecovered {
+    func_idx: usize,
+    function: std::sync::Arc<selected_instructions::SelectedFunction>,
+    liveness: std::sync::Arc<selected_instructions::FunctionLiveness>,
+    materialized: bool,
+    ranges: std::sync::Arc<selected_instructions::FunctionLiveRanges>,
+    legality: std::sync::Arc<register_homes::FunctionAllocationLegality>,
+    homes: crate::allocation::FunctionRegisterHomes,
+    recorded: Vec<PostAllocationSelectedTransformation>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn recover_single_function(
+    func_idx: usize,
+    initial_program: selected_instructions::SelectedProgram,
+    initial_facts: UnsealedRecoveryFacts,
+    initial_failure: crate::allocation::RegisterHomeError,
+    mut pending_pressure: Vec<crate::allocation::RegisterHomeError>,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    availability: &ValidatedAllocatorAvailability,
+    budget: OptimizationWorkBudget,
+) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+    let mut home_reuse = FunctionHomeReuse::default();
+    let mut recorded = Vec::new();
+    let mut failure = initial_failure;
+    let mut current = RuntimeSpillStepRewrite::Merged(initial_program);
+    let mut analysis_source = current.clone();
+    let mut current_facts = initial_facts;
+    let mut batch_indices: std::collections::BTreeMap<usize, BatchFunctionIndex> =
+        std::collections::BTreeMap::new();
+    let mut rosters: std::collections::BTreeMap<usize, FunctionRoster> =
+        std::collections::BTreeMap::new();
+    let finish = |rewrite: RuntimeSpillStepRewrite,
+                  unsealed: UnsealedRecoveryFacts,
+                  home_reuse: &mut FunctionHomeReuse,
+                  recorded: Vec<PostAllocationSelectedTransformation>|
+     -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+        let function = rewrite
+            .transformed()
+            .functions
+            .shared_at(0)
+            .expect("single-function recovery plan holds one function");
+        let (liveness, materialized, ranges, legality) = unsealed.into_single_function();
+        let homes = match home_reuse.take_cached(0) {
+            Some(homes) => homes,
+            None => crate::allocation::assignment::home_assignment::compute::compute_function(
+                0,
+                &legality,
+                &ranges,
+                environment.physical(),
+                None,
+            )
+            .map_err(|err| {
+                RuntimeSpillAllocationError::Homes(remap_home_error_function(err, func_idx))
+            })?,
+        };
+        Ok(SingleFunctionRecovered {
+            func_idx,
+            function,
+            liveness,
+            materialized,
+            ranges,
+            legality,
+            homes,
+            recorded,
+        })
+    };
+    loop {
+        let selected = current.selected();
+        let failure_function = match &failure {
+            crate::allocation::RegisterHomeError::NoCompatibleHome { function, .. }
+            | crate::allocation::RegisterHomeError::NoCommonCandidate { function, .. }
+            | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
+                function, ..
+            } => Some(*function),
+            _ => None,
+        };
+        if let Some(f) = failure_function
+            && !batch_indices.contains_key(&f)
+            && let Some(func_ranges) = current_facts.range_functions().get(f)
+        {
+            batch_indices.insert(f, BatchFunctionIndex::new(func_ranges));
+        }
+        let domain =
+            FailedDomain::of_indexed(&failure, current_facts.range_functions(), &batch_indices);
+        let Some(pressured) = domain.as_ref().map(FailedDomain::function).or({
+            if let crate::allocation::RegisterHomeError::NoCommonCandidate { function, .. } =
+                &failure
+            {
+                Some(*function)
+            } else {
+                None
+            }
+        }) else {
+            break;
+        };
+        let old_vreg_len = selected
+            .plan()
+            .functions
+            .get(pressured)
+            .map_or(0, |body| body.virtual_registers.len());
+        let roster: &mut FunctionRoster = rosters.entry(pressured).or_insert_with(|| {
+            FunctionRoster::new(pressured, candidates(selected.plan(), pressured))
+        });
+        let mut dominance = None;
+        let split = admissible_split_indexed(
+            domain.as_ref(),
+            roster,
+            &selected,
+            environment,
+            budget,
+            &mut dominance,
+        )?;
+        let before_use = if split.is_none() {
+            if let crate::allocation::RegisterHomeError::NoCommonCandidate { function, register } =
+                &failure
+            {
+                match ValidatedRuntimeSplit::before_fixed_use(
+                    &selected,
+                    *function,
+                    VirtualRegisterId(*register),
+                    environment,
+                    budget,
+                ) {
+                    Ok(split) => Some(split),
+                    Err(error) if error.is_inadmissible() => None,
+                    Err(error) => return Err(RuntimeSpillAllocationError::Split(error)),
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let mut failed_crossing = None;
+        let rewritten_candidate;
+        let rewrite = if let Some(split) = before_use {
+            rewritten_candidate = if let crate::allocation::RegisterHomeError::NoCommonCandidate {
+                function,
+                register,
+            } = failure
+            {
+                (function, VirtualRegisterId(register))
+            } else {
+                unreachable!("before-use split belongs to an intrinsic failure")
+            };
+            RuntimeSpillStepRewrite::Split(split)
+        } else if let Some((candidate, split)) = split {
+            rewritten_candidate = candidate;
+            roster.remove_register(candidate.1);
+            if let Some(body) = split.transformed().functions.get(pressured)
+                && let Some(appended) = body.virtual_registers.get(old_vreg_len..)
+            {
+                roster.extend(
+                    appended
+                        .iter()
+                        .filter(|register| is_recovery_candidate(body, register))
+                        .map(|register| (pressured, register.id)),
+                );
+            }
+            RuntimeSpillStepRewrite::Split(split)
+        } else {
+            let Some((function, register)) =
+                select_roster_candidate(&failure, roster, domain.as_ref())
+            else {
+                if *selected.selected_plan() != *analysis_source.selected().selected_plan() {
+                    drop(domain);
+                    batch_indices.clear();
+                    let unsealed = reanalyze_unsealed(
+                        environment,
+                        availability,
+                        &analysis_source.selected(),
+                        &current_facts,
+                        &selected,
+                    )?;
+                    match home_reuse.probe_all(
+                        environment.identity(),
+                        unsealed.legality_functions(),
+                        unsealed.range_functions(),
+                        environment.physical(),
+                    ) {
+                        Ok(()) => {
+                            return finish(current, unsealed, &mut home_reuse, recorded);
+                        }
+                        Err(error) if error.admits_runtime_recovery() => {
+                            failure = error;
+                            current_facts = unsealed;
+                            analysis_source = current.clone();
+                            pending_pressure = home_reuse.take_pressure();
+                            pending_pressure.reverse();
+                            pending_pressure.pop();
+                            continue;
+                        }
+                        Err(error) => {
+                            return Err(RuntimeSpillAllocationError::Homes(
+                                remap_home_error_function(error, func_idx),
+                            ));
+                        }
+                    }
+                }
+                break;
+            };
+            roster.remove_register(register);
+            rewritten_candidate = (function, register);
+            let dominance = step_dominance(&mut dominance, &selected, function)?;
+
+            match rematerialize_selected_runtime_value(
+                &selected,
+                function,
+                register,
+                environment,
+                budget,
+                dominance,
+            ) {
+                Ok(rewrite) => RuntimeSpillStepRewrite::Rematerialization(rewrite),
+                Err(_) => {
+                    let mut bounded_already = None;
+                    if pending_pressure.is_empty() {
+                        match spill_selected_runtime_value_with_crossing_status(
+                            &selected,
+                            function,
+                            register,
+                            environment,
+                            budget,
+                            RuntimeSpillSpanPolicy::UnitWriteCrossing,
+                            dominance,
+                        ) {
+                            Ok((crossing, false)) => {
+                                bounded_already = Some(crossing);
+                            }
+                            Ok((crossing, true)) => {
+                                let probe = reanalyze_unsealed(
+                                    environment,
+                                    availability,
+                                    &analysis_source.selected(),
+                                    &current_facts,
+                                    &SelectedProgramRef::new(&crossing),
+                                )?;
+                                match home_reuse.probe_all(
+                                    environment.identity(),
+                                    probe.legality_functions(),
+                                    probe.range_functions(),
+                                    environment.physical(),
+                                ) {
+                                    Ok(()) => {
+                                        let rewrite = RuntimeSpillStepRewrite::Spill(crossing);
+                                        recorded.push(rewrite.transformation());
+                                        return finish(rewrite, probe, &mut home_reuse, recorded);
+                                    }
+                                    Err(error) if error.admits_runtime_recovery() => {
+                                        failed_crossing = Some(SpillPressureProbe {
+                                            rewrite: crossing,
+                                            facts: probe,
+                                            failure: error,
+                                        });
+                                    }
+                                    Err(error) => {
+                                        return Err(RuntimeSpillAllocationError::Homes(
+                                            remap_home_error_function(error, func_idx),
+                                        ));
+                                    }
+                                }
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    if let Some(rewrite) = bounded_already {
+                        RuntimeSpillStepRewrite::Spill(rewrite)
+                    } else {
+                        match spill_selected_runtime_value(
+                            &selected,
+                            function,
+                            register,
+                            environment,
+                            budget,
+                            dominance,
+                        ) {
+                            Ok(rewrite) => RuntimeSpillStepRewrite::Spill(rewrite),
+                            Err(error) if inadmissible(&error) => continue,
+                            Err(error) => {
+                                return Err(RuntimeSpillAllocationError::Rewrite(error));
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        if let Some(domain) = &domain {
+            domain.retain_unrelieved(rewritten_candidate.1, &mut pending_pressure);
+        } else {
+            pending_pressure.clear();
+        }
+        if let Some(next_failure) = pending_pressure.pop() {
+            recorded.push(rewrite.transformation());
+            current = rewrite;
+            failure = next_failure;
+            continue;
+        }
+        drop(domain);
+        batch_indices.clear();
+        let reused_pressure = match &rewrite {
+            RuntimeSpillStepRewrite::Spill(bounded) => {
+                failed_crossing.and_then(|probe| probe.reuse_for(bounded))
+            }
+            _ => None,
+        };
+        let (unsealed, probe_result) = if let Some((unsealed, pressure)) = reused_pressure {
+            (unsealed, Err(pressure))
+        } else {
+            let unsealed = reanalyze_unsealed(
+                environment,
+                availability,
+                &analysis_source.selected(),
+                &current_facts,
+                &rewrite.selected(),
+            )?;
+            let probe_result = home_reuse.probe_all(
+                environment.identity(),
+                unsealed.legality_functions(),
+                unsealed.range_functions(),
+                environment.physical(),
+            );
+            (unsealed, probe_result)
+        };
+        recorded.push(rewrite.transformation());
+        match probe_result {
+            Ok(()) => {
+                return finish(rewrite, unsealed, &mut home_reuse, recorded);
+            }
+            Err(error) if error.admits_runtime_recovery() => {
+                failure = error;
+                current_facts = unsealed;
+                current = rewrite;
+                analysis_source = current.clone();
+                pending_pressure = home_reuse.take_pressure();
+                pending_pressure.reverse();
+                pending_pressure.pop();
+            }
+            Err(error) => {
+                return Err(RuntimeSpillAllocationError::Homes(
+                    remap_home_error_function(error, func_idx),
+                ));
+            }
+        }
+    }
+    Err(RuntimeSpillAllocationError::Homes(
+        remap_home_error_function(failure, func_idx),
+    ))
+}
+
 fn recover_over(
     source: RuntimeSpillSource,
     mut home_reuse: FunctionHomeReuse,
@@ -990,6 +1407,204 @@ fn recover_over(
         )
     }?;
     let mut recorded = vec![rewrite.transformation()];
+    let count = initial_facts.legality_functions().len();
+    if count >= 2 {
+        let legality_functions = initial_facts.legality_functions();
+        let range_functions = initial_facts.range_functions();
+        if legality_functions.len() != range_functions.len() {
+            return Err(RuntimeSpillAllocationError::Homes(
+                crate::allocation::RegisterHomeError::RootMismatch,
+            ));
+        }
+        let physical = environment.physical();
+        let check_one = |index: usize| {
+            let legality = &legality_functions[index];
+            let ranges = &range_functions[index];
+            if legality.machine != ranges.machine {
+                return (
+                    index,
+                    Err(crate::allocation::RegisterHomeError::FunctionMismatch { function: index }),
+                    Vec::new(),
+                );
+            }
+            let mut local_pressure = Vec::new();
+            let res = crate::allocation::assignment::home_assignment::compute::compute_function(
+                0,
+                legality,
+                ranges,
+                physical,
+                Some(&mut local_pressure),
+            );
+            (index, res, local_pressure)
+        };
+        let initial_results: Vec<_> = if worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            let mut jobs: Vec<(usize, usize)> = range_functions
+                .iter()
+                .enumerate()
+                .map(|(idx, r)| (idx, r.virtual_registers.len()))
+                .collect();
+            jobs.sort_unstable_by(|&(a_idx, a_len), &(b_idx, b_len)| {
+                (b_len, a_idx).cmp(&(a_len, b_idx))
+            });
+            let mut done: Vec<_> = jobs
+                .into_par_iter()
+                .with_max_len(1)
+                .map(|(idx, _)| check_one(idx))
+                .collect();
+            done.sort_unstable_by_key(|(idx, _, _)| *idx);
+            done
+        } else {
+            (0..count).map(check_one).collect()
+        };
+        let env_id = environment.identity();
+        let mut failing = Vec::new();
+        for (index, res, mut local_pressure) in initial_results {
+            match res {
+                Ok(homes) => {
+                    home_reuse.insert_cached(
+                        env_id,
+                        index,
+                        std::sync::Arc::clone(&legality_functions[index]),
+                        std::sync::Arc::clone(&range_functions[index]),
+                        homes,
+                    );
+                }
+                Err(err) if err.admits_runtime_recovery() => {
+                    local_pressure.reverse();
+                    local_pressure.pop();
+                    failing.push((index, err, local_pressure));
+                }
+                Err(err) => {
+                    return Err(RuntimeSpillAllocationError::Homes(
+                        remap_home_error_function(err, index),
+                    ));
+                }
+            }
+        }
+        if failing.is_empty() {
+            return publish_recovery(source, rewrite, initial_facts, &mut home_reuse, &recorded);
+        }
+        let base_selected = rewrite.selected();
+        let base_plan = base_selected.selected_plan();
+        let opt_unit = base_selected.optimization_unit_identity();
+        let work_sched = base_selected.work_schedule_identity();
+        let build_job = |(func_idx, err, pending): (
+            usize,
+            crate::allocation::RegisterHomeError,
+            Vec<crate::allocation::RegisterHomeError>,
+        )| {
+            let func_arc = base_plan
+                .functions
+                .shared_at(func_idx)
+                .expect("failing function index in bounds");
+            let single_plan = std::sync::Arc::new(SelectedInstructionPlan {
+                contracts: std::sync::Arc::clone(&base_plan.contracts),
+                psi: base_plan.psi,
+                work_schedule: base_plan.work_schedule,
+                target: base_plan.target,
+                entry: base_plan.entry,
+                functions: selected_instructions::SelectedFunctions::from_single_shared(func_arc),
+            });
+            let single_facts =
+                initial_facts.single_function(std::sync::Arc::clone(&single_plan), func_idx);
+            let single_program = selected_instructions::SelectedProgram {
+                plan: single_plan,
+                optimization_unit: opt_unit,
+                work_schedule: work_sched,
+            };
+            (func_idx, single_program, single_facts, err, pending)
+        };
+        let mut recovered: Vec<(
+            usize,
+            Result<SingleFunctionRecovered, RuntimeSpillAllocationError>,
+        )> = if worker_budget::current_workers() > 1 && failing.len() >= 2 {
+            use rayon::prelude::*;
+            failing.sort_unstable_by(|a, b| {
+                let a_len = range_functions[a.0].virtual_registers.len();
+                let b_len = range_functions[b.0].virtual_registers.len();
+                (b_len, a.0).cmp(&(a_len, b.0))
+            });
+            let jobs: Vec<_> = failing.into_iter().map(build_job).collect();
+            jobs.into_par_iter()
+                .with_max_len(1)
+                .map(|(func_idx, prog, facts, err, pending)| {
+                    (
+                        func_idx,
+                        recover_single_function(
+                            func_idx,
+                            prog,
+                            facts,
+                            err,
+                            pending,
+                            environment,
+                            availability,
+                            budget,
+                        ),
+                    )
+                })
+                .collect()
+        } else {
+            failing
+                .into_iter()
+                .map(build_job)
+                .map(|(func_idx, prog, facts, err, pending)| {
+                    (
+                        func_idx,
+                        recover_single_function(
+                            func_idx,
+                            prog,
+                            facts,
+                            err,
+                            pending,
+                            environment,
+                            availability,
+                            budget,
+                        ),
+                    )
+                })
+                .collect()
+        };
+        recovered.sort_unstable_by_key(|(func_idx, _)| *func_idx);
+        let mut merged_plan = base_plan.clone();
+        let mut fact_updates = Vec::with_capacity(recovered.len());
+        for (_, item) in recovered {
+            let item = item?;
+            merged_plan
+                .functions
+                .replace_shared(item.func_idx, item.function);
+            home_reuse.insert_cached(
+                env_id,
+                item.func_idx,
+                std::sync::Arc::clone(&item.legality),
+                std::sync::Arc::clone(&item.ranges),
+                item.homes,
+            );
+            recorded.extend(item.recorded);
+            fact_updates.push((
+                item.func_idx,
+                item.liveness,
+                item.materialized,
+                item.ranges,
+                item.legality,
+            ));
+        }
+        let merged_plan_arc = std::sync::Arc::new(merged_plan);
+        let merged_facts =
+            initial_facts.replace_functions(std::sync::Arc::clone(&merged_plan_arc), fact_updates);
+        let merged_program = selected_instructions::SelectedProgram {
+            plan: merged_plan_arc,
+            optimization_unit: opt_unit,
+            work_schedule: work_sched,
+        };
+        return publish_recovery(
+            source,
+            RuntimeSpillStepRewrite::Merged(merged_program),
+            merged_facts,
+            &mut home_reuse,
+            &recorded,
+        );
+    }
     let mut failure = match home_reuse.probe_all(
         environment.identity(),
         initial_facts.legality_functions(),
