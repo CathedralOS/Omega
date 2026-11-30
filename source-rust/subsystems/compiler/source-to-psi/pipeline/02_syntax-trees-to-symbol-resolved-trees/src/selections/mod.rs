@@ -87,50 +87,50 @@ pub(crate) fn finalize_authored_selections(lowerer: &mut Lowerer) -> Result<(), 
         .flat_map(|declaration| [declaration.initializer, declaration.authored_initializer])
         .filter(|expression| expression.is_valid())
         .collect::<Vec<_>>();
-    bind_named_implementation_const_calls(&mut lowerer.symbol_resolved_trees, &const_roots)
-        .map_err(|message| vec![Diagnostic::error(message)])?;
+    if !const_roots.is_empty() {
+        bind_named_implementation_const_calls(&mut lowerer.symbol_resolved_trees, &const_roots)
+            .map_err(|message| vec![Diagnostic::error(message)])?;
+    }
     authored_selections::normalize_case_membership_facts(
         &mut lowerer.symbol_resolved_trees,
         &lowerer.pending_authored_proof_memberships,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
+    let first_roots = lowerer.seed_roots();
+    let first_storage = lowerer.seed_storage();
+    let seeded_completed = lowerer
+        .seed
+        .is_some()
+        .then(|| crate::resolution::SelectedMachines::new(&lowerer.completed_machines));
     let expression_work = lowerer
         .symbol_resolved_trees
         .tables
         .bodies
         .expressions
-        .iter_expressions()
-        .filter_map(|(expression, _)| {
-            lowerer
-                .seed
-                .as_ref()
-                .is_none_or(|seed| {
-                    !seed
-                        .source
-                        .tables
-                        .bodies
-                        .expressions
-                        .expression_is_valid(expression)
-                })
-                .then_some(expression)
-        })
+        .iter_expressions_from(first_storage.expressions)
+        .map(|(expression, _)| expression)
         .collect::<Vec<_>>();
-    conformance_blocks::bind_named_implementation_values(
-        &mut lowerer.symbol_resolved_trees,
-        &expression_work,
-    )
-    .map_err(|diagnostic| vec![diagnostic])?;
-    signature_free_requirements::bind_reflected_requirement_paths(
-        &mut lowerer.symbol_resolved_trees,
-        &expression_work,
-    )
-    .map_err(|diagnostic| vec![diagnostic])?;
+    if !expression_work.is_empty() {
+        conformance_blocks::bind_named_implementation_values(
+            &mut lowerer.symbol_resolved_trees,
+            &expression_work,
+        )
+        .map_err(|diagnostic| vec![diagnostic])?;
+        signature_free_requirements::bind_reflected_requirement_paths(
+            &mut lowerer.symbol_resolved_trees,
+            &expression_work,
+        )
+        .map_err(|diagnostic| vec![diagnostic])?;
+    }
     authored_selections::finalize_authored_expression_selections(
         &mut lowerer.symbol_resolved_trees,
         &expression_work,
         &lowerer.pending_authored_expressions,
         &lowerer.pending_authored_proof_memberships,
         &lowerer.projected_alias_calls,
+        first_roots,
+        first_storage.signature_contracts,
+        seeded_completed.as_ref(),
     )
     .map_err(|diagnostic| vec![diagnostic])?;
     Ok(())
@@ -144,55 +144,86 @@ pub(crate) fn finalize_authored_selections(lowerer: &mut Lowerer) -> Result<(), 
     work and routes conformance member requirement calls over those tables.
 */
 pub(crate) fn finalize(lowerer: &mut Lowerer) -> Result<(), Vec<Diagnostic>> {
-    let compatibility =
-        validate_signature_free_requirement_compatibility(&lowerer.symbol_resolved_trees);
+    let pure_body = lowerer.is_pure_body_completion();
+    let first_roots = lowerer.seed_roots();
+    let first_storage = lowerer.seed_storage();
+    let compatibility = validate_signature_free_requirement_compatibility(
+        &lowerer.symbol_resolved_trees,
+        first_storage.data_type_parameters,
+        first_roots.domain_definitions,
+    );
     if !compatibility.is_empty() {
         return Err(compatibility);
     }
-    normalize_nominal_machine_parameter_requirements(&mut lowerer.symbol_resolved_trees)?;
-    normalize_trait_machine_requirement_arguments(&mut lowerer.symbol_resolved_trees)
-        .map_err(|diagnostic| vec![diagnostic])?;
-    evidence_forwardings::bind_evidence_forwarding_owners(&mut lowerer.symbol_resolved_trees);
-    let pending_signature_reaches = lowerer.pending_signature_reaches()?;
-    let machine_ordinals =
+    normalize_nominal_machine_parameter_requirements(
+        &mut lowerer.symbol_resolved_trees,
+        first_storage.data_type_parameters,
+        pure_body,
+    )?;
+    normalize_trait_machine_requirement_arguments(
+        &mut lowerer.symbol_resolved_trees,
+        first_roots.conformances,
+    )
+    .map_err(|diagnostic| vec![diagnostic])?;
+    evidence_forwardings::bind_evidence_forwarding_owners(
+        &mut lowerer.symbol_resolved_trees,
+        first_storage.evidence_forwardings,
+    );
+    let machine_ordinals = if pure_body {
+        (0..lowerer.symbol_resolved_trees.machines.len())
+            .map(Some)
+            .collect()
+    } else {
         conformance_blocks::normalize_closed_conformance_blocks(&mut lowerer.symbol_resolved_trees)
-            .map_err(|diagnostic| vec![diagnostic])?;
-    static_arguments::bind(&mut lowerer.symbol_resolved_trees)
-        .map_err(|diagnostic| vec![diagnostic])?;
-    lowerer.pending_machine_bodies.retain_mut(|pending| {
-        match machine_ordinals
-            .get(pending.machine_ordinal)
-            .copied()
-            .flatten()
-        {
-            Some(ordinal) => {
-                pending.machine_ordinal = ordinal;
-                true
+            .map_err(|diagnostic| vec![diagnostic])?
+    };
+    static_arguments::bind(
+        &mut lowerer.symbol_resolved_trees,
+        first_storage,
+        first_roots,
+    )
+    .map_err(|diagnostic| vec![diagnostic])?;
+    if !pure_body {
+        lowerer.declaration_scopes = None;
+        lowerer.pending_machine_bodies.retain_mut(|pending| {
+            match machine_ordinals
+                .get(pending.machine_ordinal)
+                .copied()
+                .flatten()
+            {
+                Some(ordinal) => {
+                    pending.machine_ordinal = ordinal;
+                    true
+                }
+                None => false,
             }
-            None => false,
-        }
-    });
-    finalize_conformance_reference_selections(&mut lowerer.symbol_resolved_trees)
-        .map_err(|diagnostic| vec![diagnostic])?;
-    let seed = lowerer.seed.take();
-    let predecessor = seed.as_ref().map(|seed| seed.source.as_ref());
+        });
+    }
+    finalize_conformance_reference_selections(
+        &mut lowerer.symbol_resolved_trees,
+        first_roots.conformances,
+    )
+    .map_err(|diagnostic| vec![diagnostic])?;
+    let seeded = lowerer.seed.is_some();
     domain_establishment::normalize_domain_establishment_routes(
         &mut lowerer.symbol_resolved_trees,
-        predecessor,
+        first_roots.domain_definitions,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
     service_reaches::normalize_service_reaches(
         &mut lowerer.symbol_resolved_trees,
         &machine_ordinals,
         &lowerer.pending_machine_service_reaches,
-        &pending_signature_reaches,
-        predecessor,
+        &lowerer.pending_signature_service_reaches,
+        seeded,
+        first_roots,
+        first_storage,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
     crate::resolution::names::bind_service_application_arguments(
         &mut lowerer.symbol_resolved_trees,
-        predecessor.map_or(0, |base| base.service_reaches.definitions().len()),
-        predecessor.map_or(0, |base| base.traits.len()),
+        first_storage.service_reach_definitions,
+        first_roots.traits,
     )?;
     Ok(())
 }

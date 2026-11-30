@@ -450,11 +450,11 @@ fn next_demand_batch_for_request(
         // One authored file may implement several stages, each with different imports.
         require_imports(&batch)?;
     } else {
-        // Every batch pays for a whole-program `finish_resolution`, and the call
-        // graph only reveals one layer per batch. Take the other pending bodies
-        // of each demanded body's file with it: files are cohesive, so this
-        // turns tens of one-body batches into a few file-sized ones while still
-        // leaving the files nothing reaches unread.
+        // Each batch pays for a demand-closure round, and the call graph only
+        // reveals one layer per batch. Take the other pending bodies of each
+        // demanded body's file with it: files are cohesive, so this turns tens
+        // of one-body batches into a few file-sized ones while still leaving
+        // the files nothing reaches unread.
         let symbols = &frontier.trees().symbols;
         let mut files: Vec<source_text::SourceId> = batch
             .iter()
@@ -540,10 +540,9 @@ fn resolve_eager_bodies(
             }
             frontier = timings
                 .record_result(stages::RESOLVE, || {
-                    frontier.complete_machine_bodies(&selected)
+                    frontier.advance_machine_bodies(&selected)
                 })
-                .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?
-                .into_resolved_frontier();
+                .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
         }
     }
     let mut completed_roots = CompletedRoots::default();
@@ -564,10 +563,9 @@ fn resolve_eager_bodies(
         }
         frontier = timings
             .record_result(stages::RESOLVE, || {
-                frontier.complete_machine_bodies(&selected)
+                frontier.advance_machine_bodies(&selected)
             })
-            .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?
-            .into_resolved_frontier();
+            .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
     }
 }
 

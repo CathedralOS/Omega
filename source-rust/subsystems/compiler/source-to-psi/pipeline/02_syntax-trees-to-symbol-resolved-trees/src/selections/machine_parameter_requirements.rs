@@ -24,10 +24,17 @@ use diagnostics::Diagnostic;
 */
 pub(crate) fn normalize_nominal_machine_parameter_requirements(
     program: &mut SymbolResolvedTrees,
+    first_type_parameter: usize,
+    pure_body_completion: bool,
 ) -> Result<(), Vec<Diagnostic>> {
     let mut replacements = Vec::new();
 
-    for (handle, parameter) in program.tables.declarations.data_type_parameters.iter() {
+    for (handle, parameter) in program
+        .tables
+        .declarations
+        .data_type_parameters
+        .iter_from(first_type_parameter)
+    {
         let Some((requirement, trait_arguments, rendered)) =
             super::authored_nominal_requirement(parameter)
         else {
@@ -56,6 +63,10 @@ pub(crate) fn normalize_nominal_machine_parameter_requirements(
             requirement.clone(),
             *trait_arguments,
         ));
+    }
+
+    if replacements.is_empty() && pure_body_completion {
+        return Ok(());
     }
 
     for (handle, trait_definition, requirement, authored_path, trait_arguments) in replacements {
@@ -87,10 +98,14 @@ pub(crate) fn normalize_nominal_machine_parameter_requirements(
 */
 pub(crate) fn normalize_trait_machine_requirement_arguments(
     program: &mut SymbolResolvedTrees,
+    first_conformance: usize,
 ) -> Result<(), Diagnostic> {
+    if program.conformances.len() <= first_conformance {
+        return Ok(());
+    }
     let mut replacements = Vec::new();
 
-    for conformance in &program.conformances {
+    for conformance in program.conformances.iter().skip(first_conformance) {
         let Some(trait_definition) = program.trait_definition(conformance.trait_symbol) else {
             continue;
         };

@@ -10,28 +10,12 @@
 
 use crate::source_resolved::SymbolResolvedTrees;
 
-pub(crate) fn bind_evidence_forwarding_owners(program: &mut SymbolResolvedTrees) {
-    let mut owners = Vec::new();
-    let mut incoming_evidence_names = Vec::new();
-    for (machine_root_index, machine) in program.machines.iter().enumerate() {
-        incoming_evidence_names.extend(program.machine_contracts(machine).iter().filter_map(
-            |contract| {
-                (contract.kind
-                    == crate::source_resolved::signature::SignatureContractKind::Requires)
-                    .then_some(contract.binding.as_ref())
-                    .flatten()
-                    .map(|binding| (machine.symbol, binding.as_str().to_owned()))
-            },
-        ));
-        for state_handle in program.machine_state_handles(machine.states) {
-            let state = program.machine_state(*state_handle);
-            owners.push((
-                machine_root_index,
-                state.name.as_str().to_owned(),
-                machine.symbol,
-                state.symbol,
-            ));
-        }
+pub(crate) fn bind_evidence_forwarding_owners(
+    program: &mut SymbolResolvedTrees,
+    first_forwarding: usize,
+) {
+    if program.evidence_forwardings.len() <= first_forwarding {
+        return;
     }
     let named_implementations = program
         .conformances
@@ -43,25 +27,52 @@ pub(crate) fn bind_evidence_forwarding_owners(program: &mut SymbolResolvedTrees)
                 .map(|alias| (alias.as_str().to_owned(), conformance.symbol))
         })
         .collect::<Vec<_>>();
-    for forwarding in &mut program.evidence_forwardings {
-        if let Some((_, _, machine_symbol, state_symbol)) =
-            owners
-                .iter()
-                .find(|(machine_root_index, state_name, _, _)| {
-                    *machine_root_index == forwarding.machine_root_index
-                        && state_name == forwarding.state_name.as_str()
-                })
-        {
-            forwarding.machine_symbol = *machine_symbol;
-            forwarding.state_symbol = *state_symbol;
-        }
-        if !incoming_evidence_names.iter().any(|(machine, name)| {
-            *machine == forwarding.machine_symbol && name == forwarding.source.as_str()
-        }) {
-            forwarding.source_conformance =
+    let resolved: Vec<_> = program.evidence_forwardings[first_forwarding..]
+        .iter()
+        .map(|forwarding| {
+            let mut machine_symbol = forwarding.machine_symbol;
+            let mut state_symbol = forwarding.state_symbol;
+            if let Some(machine) = program.machines.iter().nth(forwarding.machine_root_index)
+                && let Some(state_handle) = program
+                    .machine_state_handles(machine.states)
+                    .iter()
+                    .find(|&&handle| {
+                        program.machine_state(handle).name.as_str()
+                            == forwarding.state_name.as_str()
+                    })
+            {
+                machine_symbol = machine.symbol;
+                state_symbol = program.machine_state(*state_handle).symbol;
+            }
+            let is_incoming = program
+                .machine(machine_symbol)
+                .into_iter()
+                .flat_map(|machine| program.machine_contracts(machine))
+                .any(|contract| {
+                    contract.kind
+                        == crate::source_resolved::signature::SignatureContractKind::Requires
+                        && contract
+                            .binding
+                            .as_ref()
+                            .is_some_and(|binding| binding.as_str() == forwarding.source.as_str())
+                });
+            let source_conformance = if is_incoming {
+                forwarding.source_conformance
+            } else {
                 named_implementations.iter().find_map(|(alias, symbol)| {
                     (alias == forwarding.source.as_str()).then_some(*symbol)
-                });
-        }
+                })
+            };
+            (machine_symbol, state_symbol, source_conformance)
+        })
+        .collect();
+    for (forwarding, (machine_symbol, state_symbol, source_conformance)) in program
+        .evidence_forwardings[first_forwarding..]
+        .iter_mut()
+        .zip(resolved)
+    {
+        forwarding.machine_symbol = machine_symbol;
+        forwarding.state_symbol = state_symbol;
+        forwarding.source_conformance = source_conformance;
     }
 }

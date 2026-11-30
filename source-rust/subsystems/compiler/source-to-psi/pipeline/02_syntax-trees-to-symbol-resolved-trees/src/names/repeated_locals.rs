@@ -21,26 +21,50 @@ use crate::source_resolved::types::{PackageOpening, TypeReference, TypeReference
 use crate::source_resolved::{GenericBindingOverlap, SymbolResolvedTrees};
 use diagnostics::Diagnostic;
 
-pub(super) fn check_bindings(
+pub(super) fn check_bindings_for_machines(
     program: &SymbolResolvedTrees,
+    selected_machines: &[symbols::SymbolHandle],
+    declaration_type_scopes: Option<&DeclarationTypeScopes>,
 ) -> Result<Vec<GenericBindingOverlap>, Vec<Diagnostic>> {
-    inspect_bindings(program, &mut |_, _| {})
+    inspect_machine_bindings(
+        program,
+        Some(selected_machines),
+        declaration_type_scopes,
+        &mut |_, _| {},
+    )
 }
 
 /// Each visited annotation sees the formal openings of its state and the
 /// local openings that were introduced before it in the same lexical block.
-pub(super) fn inspect_bindings(
+pub(super) fn inspect_machine_bindings(
     program: &SymbolResolvedTrees,
+    selected_machines: Option<&[symbols::SymbolHandle]>,
+    declaration_type_scopes: Option<&DeclarationTypeScopes>,
     annotation: &mut dyn FnMut(&TypeReference, &[&PackageOpening]),
 ) -> Result<Vec<GenericBindingOverlap>, Vec<Diagnostic>> {
+    if selected_machines.is_some_and(|selected| selected.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let selected = selected_machines.map(crate::resolution::SelectedMachines::new);
     let symbols = &program.symbols;
     let declarations = &program.tables.declarations;
     let expressions = &program.tables.bodies.expressions;
     let mut diagnostics = Vec::new();
     let mut overlaps = Vec::new();
-    let inherited = DeclarationTypeScopes::of(program)?;
+    let owned_scopes;
+    let inherited = match declaration_type_scopes {
+        Some(scopes) => scopes,
+        None => {
+            owned_scopes = DeclarationTypeScopes::of(program)?;
+            &owned_scopes
+        }
+    };
     for definition in program.machines.iter() {
-        if !definition.symbol.is_valid() {
+        if !definition.symbol.is_valid()
+            || selected
+                .as_ref()
+                .is_some_and(|selected| !selected.contains(definition.symbol))
+        {
             continue;
         }
         let machine = symbols.name(definition.symbol);

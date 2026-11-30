@@ -1204,6 +1204,7 @@ mod assignment {
         for (owner, target, arguments) in applications {
             let local = runtime_callable_types::owner_parameters(
                 program,
+                &program.symbols,
                 &captured,
                 &Default::default(),
                 owner,

@@ -2208,6 +2208,13 @@ capture #2 = #2
             self.nodes.expressions.iter()
         }
 
+        pub fn iter_expressions_from(
+            &self,
+            start: usize,
+        ) -> impl Iterator<Item = (ExpressionHandle, &ExpressionNode)> {
+            self.nodes.expressions.iter_from(start)
+        }
+
         pub fn expression_handles(
             &self,
             span: HandleSpan<ExpressionHandle>,
@@ -2242,6 +2249,10 @@ capture #2 = #2
 
         pub fn expression_count(&self) -> usize {
             self.nodes.expressions.len()
+        }
+
+        pub fn expression_slot_count(&self) -> usize {
+            self.nodes.expressions.storage_slice().len()
         }
 
         pub fn display_name(&self, handle: ExpressionHandle) -> String {

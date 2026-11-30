@@ -226,12 +226,16 @@ fn resolved_symbols_share_authored_declaration(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn finalize_authored_expression_selections(
     program: &mut SymbolResolvedTrees,
     work: &[ExpressionHandle],
     pending: &[PendingAuthoredExpression],
     pending_proof_memberships: &[PendingAuthoredProofMembership],
     projected_alias_calls: &[ExpressionHandle],
+    first_roots: crate::resolution::lowering::lowerer::RootWatermarks,
+    first_signature_contract: usize,
+    seeded_completed_machines: Option<&crate::resolution::SelectedMachines>,
 ) -> Result<(), Diagnostic> {
     for pending_expression in pending {
         if body_expressions(program).authored_expression_exposure(pending_expression.expression)
@@ -260,7 +264,12 @@ pub(crate) fn finalize_authored_expression_selections(
         })
         .collect::<Vec<_>>();
 
-    finalize_expression_groups(program, authored_expressions, ExpressionOrigin::Authored)?;
+    finalize_expression_groups(
+        program,
+        authored_expressions,
+        ExpressionOrigin::Authored,
+        first_signature_contract,
+    )?;
 
     for pending in pending_proof_memberships {
         if let ProofFact::Expression(expression) =
@@ -320,14 +329,22 @@ pub(crate) fn finalize_authored_expression_selections(
         membership.authored_domain_selection = Some(occurrence);
     }
 
-    for candidate in conformance_bound_candidates(program) {
+    for candidate in conformance_bound_candidates(program, first_roots) {
         record_unattached_candidate(program, candidate)?;
     }
 
-    finalize_authored_statement_call_selections(program)?;
+    finalize_authored_statement_call_selections(
+        program,
+        first_roots.machines,
+        seeded_completed_machines,
+    )?;
 
-    finalize_statement_static_argument_selections(program)?;
-    attach_projected_alias_calls(program, projected_alias_calls)
+    finalize_statement_static_argument_selections(
+        program,
+        first_roots.machines,
+        seeded_completed_machines,
+    )?;
+    attach_projected_alias_calls(program, projected_alias_calls, first_signature_contract)
 }
 
 pub(super) fn normalize_case_membership_facts(
@@ -487,10 +504,18 @@ fn collect_authored_statement_call_candidates(
 
 fn finalize_authored_statement_call_selections(
     program: &mut SymbolResolvedTrees,
+    first_machine: usize,
+    seeded_completed_machines: Option<&crate::resolution::SelectedMachines>,
 ) -> Result<(), Diagnostic> {
     use crate::declaration_selection::AuthoredDeclarationSelectionExposure as Exposure;
     let mut candidates = Vec::new();
-    for machine in program.machines.iter() {
+    for (ordinal, machine) in program.machines.iter().enumerate() {
+        if ordinal < first_machine
+            && seeded_completed_machines
+                .is_some_and(|completed| !completed.contains(machine.symbol))
+        {
+            continue;
+        }
         for state_handle in program.machine_state_handles(machine.states) {
             let state = program.machine_state(*state_handle);
             collect_authored_statement_call_candidates(
@@ -738,12 +763,17 @@ pub(super) fn finalize_normalized_static_operands(
 */
 pub(crate) fn finalize_conformance_reference_selections(
     program: &mut SymbolResolvedTrees,
+    first_conformance: usize,
 ) -> Result<(), Diagnostic> {
     use crate::declaration_selection::AuthoredDeclarationSelectionExposure as Exposure;
 
+    if program.conformances.len() <= first_conformance {
+        return Ok(());
+    }
     let selections = program
         .conformances
         .iter()
+        .skip(first_conformance)
         .flat_map(|conformance| {
             conformance.rows.iter().filter_map(|row| {
                 row.authored_realization_source_span
@@ -831,18 +861,21 @@ fn selection_already_recorded(
         })
 }
 
-fn conformance_bound_candidates(program: &SymbolResolvedTrees) -> Vec<UnattachedCandidate> {
+fn conformance_bound_candidates(
+    program: &SymbolResolvedTrees,
+    first_roots: crate::resolution::lowering::lowerer::RootWatermarks,
+) -> Vec<UnattachedCandidate> {
     use crate::declaration_selection::AuthoredDeclarationSelectionExposure as Exposure;
 
     let mut candidates = Vec::new();
-    for machine in program.machines.iter() {
+    for machine in program.machines.iter().skip(first_roots.machines) {
         collect_conformance_bound_candidates(
             &machine.conformance_bounds,
             machine.interface_exposure,
             &mut candidates,
         );
     }
-    for trait_definition in program.traits.iter() {
+    for trait_definition in program.traits.iter().skip(first_roots.traits) {
         collect_conformance_bound_candidates(
             &trait_definition.conformance_bounds,
             if trait_definition.is_public {
@@ -853,7 +886,11 @@ fn conformance_bound_candidates(program: &SymbolResolvedTrees) -> Vec<Unattached
             &mut candidates,
         );
     }
-    for data_definition in program.data_definitions.iter() {
+    for data_definition in program
+        .data_definitions
+        .iter()
+        .skip(first_roots.data_definitions)
+    {
         let Some(selection) = data_definition
             .quotient
             .as_ref()
@@ -895,11 +932,19 @@ fn collect_conformance_bound_candidates(
 
 fn finalize_statement_static_argument_selections(
     program: &mut SymbolResolvedTrees,
+    first_machine: usize,
+    seeded_completed_machines: Option<&crate::resolution::SelectedMachines>,
 ) -> Result<(), Diagnostic> {
     use crate::declaration_selection::AuthoredDeclarationSelectionExposure as Exposure;
     use crate::source_resolved::statement::Statement;
     let mut sites = Vec::new();
-    for machine in program.machines.iter() {
+    for (ordinal, machine) in program.machines.iter().enumerate() {
+        if ordinal < first_machine
+            && seeded_completed_machines
+                .is_some_and(|completed| !completed.contains(machine.symbol))
+        {
+            continue;
+        }
         for state in program.machine_state_handles(machine.states) {
             let statements = program.machine_state(*state).construction_statement_span();
             collect_statement_static_sites(
@@ -1128,9 +1173,15 @@ fn collect_statement_static_argument_candidates(
 */
 fn contract_clause_expression_handles(
     program: &SymbolResolvedTrees,
+    first_signature_contract: usize,
 ) -> HashSet<ExpressionHandle, arena::BuildIndexHasher> {
     let mut handles = HashSet::default();
-    for (_, contract) in program.tables.declarations.signature_contracts.iter() {
+    for (_, contract) in program
+        .tables
+        .declarations
+        .signature_contracts
+        .iter_from(first_signature_contract)
+    {
         for fact in resolved_declarations(program)
             .proof_facts
             .span_or_empty(contract.facts)
@@ -1642,7 +1693,7 @@ pub(crate) fn finalize_constant_expression_selections(
                 .map(|exposure| (expression, exposure))
         })
         .collect();
-    finalize_expression_groups(program, expressions, ExpressionOrigin::Authored)
+    finalize_expression_groups(program, expressions, ExpressionOrigin::Authored, 0)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1656,6 +1707,7 @@ enum ExpressionOrigin {
 fn attach_projected_alias_calls(
     program: &mut SymbolResolvedTrees,
     projected: &[ExpressionHandle],
+    first_signature_contract: usize,
 ) -> Result<(), Diagnostic> {
     let table = body_expressions(program);
     let mut expressions = Vec::new();
@@ -1680,15 +1732,25 @@ fn attach_projected_alias_calls(
     if expressions.is_empty() {
         return Ok(());
     }
-    finalize_expression_groups(program, expressions, ExpressionOrigin::AliasExpansion)
+    finalize_expression_groups(
+        program,
+        expressions,
+        ExpressionOrigin::AliasExpansion,
+        first_signature_contract,
+    )
 }
 
 fn finalize_expression_groups(
     program: &mut SymbolResolvedTrees,
     authored_expressions: Vec<(ExpressionHandle, Exposure)>,
     origin: ExpressionOrigin,
+    first_signature_contract: usize,
 ) -> Result<(), Diagnostic> {
-    let contract_clause_expressions = contract_clause_expression_handles(program);
+    if authored_expressions.is_empty() {
+        return Ok(());
+    }
+    let contract_clause_expressions =
+        contract_clause_expression_handles(program, first_signature_contract);
     let mut operand_nodes = Vec::new();
     for &(expression, _) in &authored_expressions {
         if crate::resolution::names::type_predicates::is_type_predicate(program, expression)

@@ -172,6 +172,9 @@ fn index_deferred(
     });
     let supplied_operand_owners = take(&mut lowerer.supplied_operand_owners);
     let declaration_inputs = take(&mut lowerer.declaration_inputs);
+    let declaration_scopes = crate::resolution::names::scopes::RetainedDeclarationScopes(
+        lowerer.declaration_scopes.take(),
+    );
     Ok(DeferredResolvedFrontier {
         syntax,
         trees: Arc::new(lowerer.into_trees()),
@@ -186,6 +189,7 @@ fn index_deferred(
         const_resolution_mode,
         structural_type_equations_pending,
         equation_sources,
+        declaration_scopes,
     })
 }
 
@@ -208,37 +212,44 @@ fn finish_resolution(
     syntax: &SyntaxTrees,
     completed_machines: &[SymbolHandle],
 ) -> Result<(), Vec<Diagnostic>> {
-    let predecessor = lowerer.seed.as_ref().map(|seed| Arc::clone(&seed.source));
-    settle_resolution(lowerer, syntax)?;
+    let seed = lowerer.seed;
+    let first_signature_contract = lowerer.seed_storage().signature_contracts;
+    let pure_body = settle_resolution(lowerer, syntax)?;
     let mut completed_machines = completed_machines.to_vec();
     completed_machines.extend_from_slice(&lowerer.completed_machines);
-    let symbol_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
     let mut completed_keys = completed_machines
         .iter()
         .map(|symbol| symbol_key(*symbol))
         .collect::<Vec<_>>();
     completed_keys.sort_unstable();
+    let first_machine = seed.map_or(0, |seed| seed.roots.machines);
     let machines = lowerer
         .symbol_resolved_trees
         .machines
         .iter()
-        .filter(|machine| {
-            predecessor
-                .as_ref()
-                .is_none_or(|previous| previous.machine(machine.symbol).is_none())
+        .enumerate()
+        .filter(|(ordinal, machine)| {
+            *ordinal >= first_machine
                 || completed_keys
                     .binary_search(&symbol_key(machine.symbol))
                     .is_ok()
         })
-        .map(|machine| machine.symbol)
+        .map(|(_, machine)| machine.symbol)
         .collect::<Vec<_>>();
-    match predecessor {
-        Some(predecessor) => lowerer
+    match seed {
+        Some(seed) => lowerer
             .symbol_resolved_trees
-            .append_completed_body_tables(&predecessor, &completed_machines),
+            .append_completed_body_tables(seed.table_append_frontier(), &completed_machines),
         None => lowerer.symbol_resolved_trees.rebuild_tables(),
     }
-    finish_resolved_tables(lowerer, &machines)?;
+    let headers_rewalked = !pure_body || lowerer.added_body_states;
+    finish_resolved_tables(
+        lowerer,
+        &machines,
+        pure_body,
+        headers_rewalked,
+        first_signature_contract,
+    )?;
     selections::callable_inference::infer(
         &mut lowerer.symbol_resolved_trees,
         &lowerer.pending_callable_types,
@@ -251,7 +262,7 @@ fn finish_resolution(
     Shared name, obligation and declaration settlement precedes both complete
     table normalization and append-only authored implementation completion.
 */
-fn settle_resolution(lowerer: &mut Lowerer, syntax: &SyntaxTrees) -> Result<(), Vec<Diagnostic>> {
+fn settle_resolution(lowerer: &mut Lowerer, syntax: &SyntaxTrees) -> Result<bool, Vec<Diagnostic>> {
     deferred_bodies::complete_callable_type_dependencies(lowerer, syntax)?;
     constants::finalize_const_declarations(
         syntax,
@@ -260,7 +271,10 @@ fn settle_resolution(lowerer: &mut Lowerer, syntax: &SyntaxTrees) -> Result<(), 
     )
     .map_err(|diagnostic| vec![diagnostic])?;
     deferred_bodies::complete_initializer_receipt_dependencies(lowerer, syntax)?;
-    resolve_machine_domain_homes(&mut lowerer.symbol_resolved_trees)?;
+    let pure_body = lowerer.is_pure_body_completion();
+    if !pure_body {
+        resolve_machine_domain_homes(&mut lowerer.symbol_resolved_trees)?;
+    }
     constants::finalize(lowerer)?;
     selections::finalize_authored_selections(lowerer)?;
     let expressions = lowerer
@@ -272,30 +286,36 @@ fn settle_resolution(lowerer: &mut Lowerer, syntax: &SyntaxTrees) -> Result<(), 
 
     constants::finalize_operator_obligations(lowerer)?;
     selections::finalize(lowerer)?;
-    reject_duplicate_direct_token_bindings(&mut lowerer.symbol_resolved_trees)?;
-    crate::resolution::names::member_namespaces::reject_member_collisions(
-        &lowerer.symbol_resolved_trees,
-    )?;
-    crate::resolution::names::public_interfaces::reject_private_types_in_public_signatures(
-        &lowerer.symbol_resolved_trees,
-    )?;
-    Ok(())
+    if !pure_body {
+        reject_duplicate_direct_token_bindings(&mut lowerer.symbol_resolved_trees)?;
+        crate::resolution::names::member_namespaces::reject_member_collisions(
+            &lowerer.symbol_resolved_trees,
+        )?;
+        crate::resolution::names::public_interfaces::reject_private_types_in_public_signatures(
+            &lowerer.symbol_resolved_trees,
+        )?;
+    }
+    Ok(pure_body)
 }
 
 fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
-struct SelectedMachines(Vec<(u32, u32)>);
+pub(crate) struct SelectedMachines(Vec<(u32, u32)>);
 
 impl SelectedMachines {
-    fn new(machines: &[SymbolHandle]) -> Self {
+    pub(crate) fn new(machines: &[SymbolHandle]) -> Self {
         let mut keys = machines.iter().copied().map(symbol_key).collect::<Vec<_>>();
         keys.sort_unstable();
         Self(keys)
     }
 
-    fn contains(&self, symbol: SymbolHandle) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn contains(&self, symbol: SymbolHandle) -> bool {
         self.0.binary_search(&symbol_key(symbol)).is_ok()
     }
 }
@@ -303,19 +323,41 @@ impl SelectedMachines {
 fn finish_resolved_tables(
     lowerer: &mut Lowerer,
     machines: &[SymbolHandle],
+    pure_body: bool,
+    headers_rewalked: bool,
+    first_signature_contract: usize,
 ) -> Result<(), Vec<Diagnostic>> {
     let work = SelectedMachines::new(machines);
-    route_conformance_requirement_calls(&mut lowerer.symbol_resolved_trees, &work)?;
-    route_named_implementation_calls(&mut lowerer.symbol_resolved_trees, &work);
-    crate::resolution::names::target_machine_families::bind(&mut lowerer.symbol_resolved_trees)?;
-    bind_sibling_calls(&mut lowerer.symbol_resolved_trees, machines);
+    route_conformance_requirement_calls(
+        &mut lowerer.symbol_resolved_trees,
+        &work,
+        headers_rewalked,
+    )?;
+    route_named_implementation_calls(
+        &mut lowerer.symbol_resolved_trees,
+        &work,
+        headers_rewalked,
+        first_signature_contract,
+    );
+    if !pure_body {
+        crate::resolution::names::target_machine_families::bind(
+            &mut lowerer.symbol_resolved_trees,
+        )?;
+    }
+    bind_sibling_calls(
+        &mut lowerer.symbol_resolved_trees,
+        machines,
+        headers_rewalked,
+    );
     crate::resolution::names::recursive_tail_calls::normalize(
         &mut lowerer.symbol_resolved_trees,
         machines,
     );
-    crate::resolution::names::target_machine_families::prepare_premises(
-        &mut lowerer.symbol_resolved_trees,
-    )?;
+    if !pure_body {
+        crate::resolution::names::target_machine_families::prepare_premises(
+            &mut lowerer.symbol_resolved_trees,
+        )?;
+    }
     Ok(())
 }
 

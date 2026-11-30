@@ -57,14 +57,20 @@ struct AuthoredRouteResolution {
 */
 pub(crate) fn normalize_domain_establishment_routes(
     program: &mut SymbolResolvedTrees,
-    retained: Option<&SymbolResolvedTrees>,
+    first_domain: usize,
 ) -> Result<(), Diagnostic> {
+    if first_domain >= program.domain_definitions.len() {
+        return Ok(());
+    }
     let mut resolutions = Vec::new();
-    collect_authored_requirement_routes(program, retained, &mut resolutions)?;
-    let policies = select_access_policies(program, retained)?;
+    collect_authored_requirement_routes(program, first_domain, &mut resolutions)?;
+    let policies = select_access_policies(program, first_domain)?;
 
+    let mut ordinal = 0;
     program.domain_definitions.for_each_mut(|domain| {
-        if retained.is_some_and(|base| base.domain_definition_by_symbol(domain.symbol).is_some()) {
+        let current = ordinal;
+        ordinal += 1;
+        if current < first_domain {
             return;
         }
         if let Some(policy) = &mut domain.access_policy
@@ -100,13 +106,10 @@ pub(crate) fn normalize_domain_establishment_routes(
 */
 fn select_access_policies(
     program: &SymbolResolvedTrees,
-    retained: Option<&SymbolResolvedTrees>,
+    first_domain: usize,
 ) -> Result<Vec<(SymbolHandle, SymbolHandle)>, Diagnostic> {
     let mut selected = Vec::new();
-    for domain in &program.domain_definitions {
-        if retained.is_some_and(|base| base.domain_definition_by_symbol(domain.symbol).is_some()) {
-            continue;
-        }
+    for domain in program.domain_definitions.iter().skip(first_domain) {
         let Some(policy) = &domain.access_policy else {
             continue;
         };
@@ -189,13 +192,10 @@ fn record_route_selection_once(
 
 fn collect_authored_requirement_routes(
     program: &SymbolResolvedTrees,
-    retained: Option<&SymbolResolvedTrees>,
+    first_domain: usize,
     resolutions: &mut Vec<AuthoredRouteResolution>,
 ) -> Result<(), Diagnostic> {
-    for domain in &program.domain_definitions {
-        if retained.is_some_and(|base| base.domain_definition_by_symbol(domain.symbol).is_some()) {
-            continue;
-        }
+    for domain in program.domain_definitions.iter().skip(first_domain) {
         if domain.alias.is_some() && !domain.authored_routes.is_empty() {
             return Err(Diagnostic::error(format!(
                 "domain alias `{}` cannot author establishment routes; routes belong to its atomic declarations",

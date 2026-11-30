@@ -11,75 +11,78 @@ pub(crate) fn bind_constant_uses(
     authored: &[crate::resolution::lowering::lowerer::PendingAuthoredExpression],
     selections: &mut Vec<crate::resolution::lowering::lowerer::PendingConstSelection>,
     mode: crate::resolution::lowering::lowerer::ConstResolutionMode,
+    validate_declarations: bool,
 ) -> Result<(), Diagnostic> {
     use crate::source_resolved::expression::ExpressionNode;
-    let declarations = program
-        .roots
-        .const_declarations
-        .iter()
-        .map(|declaration| declaration.symbol)
-        .collect::<Vec<_>>();
-    for (ordinal, symbol) in declarations.iter().enumerate() {
-        if declarations[..ordinal].iter().any(|other| {
-            program.symbols.name(*other) == program.symbols.name(*symbol)
-                && program.symbols.same_symbol_source_package(*other, *symbol)
-                && !program.symbols.source_scopes_separate(*other, *symbol)
-        }) {
-            return Err(Diagnostic::error(format!(
-                "duplicate const `{}`",
-                program.symbols.display_path(*symbol, "::")
-            ))
-            .with_source_span(
-                program
-                    .symbols
-                    .symbol_source_span(*symbol)
-                    .unwrap_or_default(),
-            ));
-        }
-        if let Some((carrier, case)) = program.symbols.name(*symbol).rsplit_once("::") {
-            let reference = program
-                .symbols
-                .symbol_source_span(*symbol)
-                .unwrap_or_default();
-            if let Some(data) = program
-                .symbols
-                .find_top_level_by_name_and_kinds_from_source(
-                    carrier,
-                    &[SymbolKind::Data],
-                    reference,
-                )
-                && program
-                    .symbols
-                    .find_child_by_name_and_kind(data, case, SymbolKind::Variant)
-                    .is_some()
-            {
-                return Err(Diagnostic::error(format!(
-                    "const `{}` collides with the case `{case}`",
-                    program.symbols.display_path(*symbol, "::")
-                ))
-                .with_source_span(reference));
-            }
-        } else if program
-            .data_definitions
+    if validate_declarations {
+        let declarations = program
+            .roots
+            .const_declarations
             .iter()
             .map(|declaration| declaration.symbol)
-            .chain(program.machines.iter().map(|machine| machine.symbol))
-            .any(|other| {
-                program.symbols.name(other) == program.symbols.name(*symbol)
-                    && program.symbols.same_symbol_source_package(other, *symbol)
-                    && !program.symbols.source_scopes_separate(other, *symbol)
-            })
-        {
-            return Err(Diagnostic::error(format!(
-                "free-floating const `{}` collides with a declaration in the same namespace",
-                program.symbols.display_path(*symbol, "::")
-            ))
-            .with_source_span(
-                program
+            .collect::<Vec<_>>();
+        for (ordinal, symbol) in declarations.iter().enumerate() {
+            if declarations[..ordinal].iter().any(|other| {
+                program.symbols.name(*other) == program.symbols.name(*symbol)
+                    && program.symbols.same_symbol_source_package(*other, *symbol)
+                    && !program.symbols.source_scopes_separate(*other, *symbol)
+            }) {
+                return Err(Diagnostic::error(format!(
+                    "duplicate const `{}`",
+                    program.symbols.display_path(*symbol, "::")
+                ))
+                .with_source_span(
+                    program
+                        .symbols
+                        .symbol_source_span(*symbol)
+                        .unwrap_or_default(),
+                ));
+            }
+            if let Some((carrier, case)) = program.symbols.name(*symbol).rsplit_once("::") {
+                let reference = program
                     .symbols
                     .symbol_source_span(*symbol)
-                    .unwrap_or_default(),
-            ));
+                    .unwrap_or_default();
+                if let Some(data) = program
+                    .symbols
+                    .find_top_level_by_name_and_kinds_from_source(
+                        carrier,
+                        &[SymbolKind::Data],
+                        reference,
+                    )
+                    && program
+                        .symbols
+                        .find_child_by_name_and_kind(data, case, SymbolKind::Variant)
+                        .is_some()
+                {
+                    return Err(Diagnostic::error(format!(
+                        "const `{}` collides with the case `{case}`",
+                        program.symbols.display_path(*symbol, "::")
+                    ))
+                    .with_source_span(reference));
+                }
+            } else if program
+                .data_definitions
+                .iter()
+                .map(|declaration| declaration.symbol)
+                .chain(program.machines.iter().map(|machine| machine.symbol))
+                .any(|other| {
+                    program.symbols.name(other) == program.symbols.name(*symbol)
+                        && program.symbols.same_symbol_source_package(other, *symbol)
+                        && !program.symbols.source_scopes_separate(other, *symbol)
+                })
+            {
+                return Err(Diagnostic::error(format!(
+                    "free-floating const `{}` collides with a declaration in the same namespace",
+                    program.symbols.display_path(*symbol, "::")
+                ))
+                .with_source_span(
+                    program
+                        .symbols
+                        .symbol_source_span(*symbol)
+                        .unwrap_or_default(),
+                ));
+            }
         }
     }
     for occurrence in authored {

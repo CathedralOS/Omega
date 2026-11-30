@@ -209,6 +209,7 @@ pub struct DeferredResolvedFrontier {
         rows and are recorded afresh for each demanded implementation batch.
     */
     pub(super) equation_sources: Option<SourceLinks>,
+    pub(super) declaration_scopes: crate::resolution::names::scopes::RetainedDeclarationScopes,
 }
 
 impl PartialEq for DeferredResolvedFrontier {
@@ -227,6 +228,7 @@ impl PartialEq for DeferredResolvedFrontier {
             const_resolution_mode,
             structural_type_equations_pending,
             equation_sources,
+            declaration_scopes: _,
         } = self;
         syntax == &other.syntax
             && trees == &other.trees
@@ -272,9 +274,7 @@ impl DeferredResolvedFrontier {
             if selected.is_empty() {
                 return Ok(Arc::unwrap_or_clone(self.trees));
             }
-            self = self
-                .complete_machine_bodies(&selected)?
-                .into_resolved_frontier();
+            self = self.advance_machine_bodies(&selected)?;
         }
     }
 
@@ -309,6 +309,7 @@ impl DeferredResolvedFrontier {
             .activate_sources(Arc::clone(&sources), bindings.clone())?;
         self.sources = Some(sources);
         self.bindings = bindings;
+        self.declaration_scopes = Default::default();
         Ok((self, activation))
     }
 
@@ -721,9 +722,28 @@ impl DeferredResolvedFrontier {
         retained frontier or change which source its next consumer receives.
     */
     pub fn complete_machine_bodies(
-        mut self,
+        self,
         selected: &[SymbolHandle],
     ) -> Result<ResolvedBodyCompletion, Vec<Diagnostic>> {
+        let predecessor = Arc::clone(&self.trees);
+        let frontier = predecessor.authored_selection_extension_frontier();
+        let successor = self.advance_machine_bodies(selected)?;
+        Ok(ResolvedBodyCompletion {
+            successor,
+            predecessor,
+            frontier,
+            selected: selected.to_vec(),
+        })
+    }
+
+    /// Complete `selected` bodies and return the advanced frontier without
+    /// retaining a separate predecessor snapshot. When this frontier uniquely
+    /// owns its resolved trees and carries no pending structural-equation
+    /// completion loop, the resolved arenas advance in place.
+    pub fn advance_machine_bodies(
+        self,
+        selected: &[SymbolHandle],
+    ) -> Result<Self, Vec<Diagnostic>> {
         let positions = PendingPositions::new(&self.trees, &self.pending);
         let mut taken = std::collections::BTreeSet::new();
         let mut pending = Vec::new();
@@ -743,60 +763,93 @@ impl DeferredResolvedFrontier {
             taken.insert(key);
             pending.push(body.clone());
         }
-        let predecessor = self.trees.clone();
-        let frontier = predecessor.authored_selection_extension_frontier();
-        let syntax_frontier = self.syntax.root_item_handles().len();
-        let seed = || -> Result<Lowerer, Vec<Diagnostic>> {
-            let mut lowerer = Lowerer::new(self.sources.clone(), self.bindings.clone());
-            lowerer.seed_resolved_base(Arc::clone(&self.trees))?;
-            lowerer.supplied_operand_owners = self.supplied_operand_owners.clone();
-            lowerer.declaration_inputs = self.declaration_inputs.clone();
-            lowerer.constant_selection = Some(self.selection.clone());
-            lowerer.hoist_counter = self.hoist_counter;
-            lowerer.const_resolution_mode = self.const_resolution_mode;
-            lowerer.structural_type_equations_pending = self.structural_type_equations_pending;
-            lowerer.equation_sources = self.equation_sources.clone();
-            Ok(lowerer)
-        };
+        let Self {
+            mut syntax,
+            trees,
+            pending: mut remaining_pending,
+            mut pending_type_inputs,
+            supplied_operand_owners,
+            declaration_inputs,
+            selection,
+            sources,
+            bindings,
+            hoist_counter,
+            const_resolution_mode,
+            structural_type_equations_pending,
+            equation_sources,
+            declaration_scopes,
+        } = self;
+        let syntax_frontier = syntax.root_item_handles().len();
         let run = |lowerer: &mut Lowerer, syntax: &SyntaxTrees| -> Result<(), Vec<Diagnostic>> {
             append_generated_declarations(lowerer, syntax, syntax_frontier)?;
             lower_selected_bodies(lowerer, syntax, &pending, selected)?;
             super::finish_resolution(lowerer, syntax, selected)
         };
-        let mut lowerer = if self.equation_sources.is_some() {
-            machine_equations::resolve_completing_calls(&mut self.syntax, seed, run)?
+        let (mut lowerer, selection) = if equation_sources.is_some() {
+            let seed = || -> Result<Lowerer, Vec<Diagnostic>> {
+                let mut lowerer = Lowerer::new(sources.clone(), bindings.clone());
+                lowerer.seed_resolved_base(Arc::clone(&trees))?;
+                lowerer.supplied_operand_owners = supplied_operand_owners.clone();
+                lowerer.declaration_inputs = declaration_inputs.clone();
+                lowerer.constant_selection = Some(selection.clone());
+                lowerer.hoist_counter = hoist_counter;
+                lowerer.const_resolution_mode = const_resolution_mode;
+                lowerer.structural_type_equations_pending = structural_type_equations_pending;
+                lowerer.equation_sources = equation_sources.clone();
+                lowerer.declaration_scopes = declaration_scopes.0.clone();
+                Ok(lowerer)
+            };
+            let lowerer = machine_equations::resolve_completing_calls(&mut syntax, seed, run)?;
+            (lowerer, selection)
         } else {
-            let mut lowerer = seed()?;
-            run(&mut lowerer, &self.syntax)?;
-            lowerer
+            let mut lowerer = Lowerer::new(sources.clone(), bindings.clone());
+            lowerer.seed_resolved_base(trees)?;
+            lowerer.supplied_operand_owners = supplied_operand_owners;
+            lowerer.declaration_inputs = declaration_inputs;
+            lowerer.constant_selection = Some(selection);
+            lowerer.hoist_counter = hoist_counter;
+            lowerer.const_resolution_mode = const_resolution_mode;
+            lowerer.structural_type_equations_pending = structural_type_equations_pending;
+            lowerer.declaration_scopes = declaration_scopes.0;
+            run(&mut lowerer, &syntax)?;
+            let selection = lowerer.take_constant_selection()?;
+            (lowerer, selection)
         };
         let hoist_counter = lowerer.hoist_counter;
-        self.supplied_operand_owners = take(&mut lowerer.supplied_operand_owners);
-        self.declaration_inputs = take(&mut lowerer.declaration_inputs);
-        self.pending.append(&mut lowerer.pending_machine_bodies);
-        self.equation_sources = lowerer.equation_sources.take().map(|mut links| {
+        let supplied_operand_owners = take(&mut lowerer.supplied_operand_owners);
+        let declaration_inputs = take(&mut lowerer.declaration_inputs);
+        remaining_pending.append(&mut lowerer.pending_machine_bodies);
+        let equation_sources = lowerer.equation_sources.take().map(|mut links| {
             links.expressions.clear();
             links.statements.clear();
             links
         });
-        self.pending_type_inputs
-            .extend(crate::resolution::lowering::type_inputs::bind(
-                &lowerer.symbol_resolved_trees,
-                &lowerer.pending_type_inputs,
-            )?);
-        let trees = lowerer.into_trees();
-        self.trees = Arc::new(trees);
-        self.hoist_counter = hoist_counter;
-        self.pending.retain(|body| {
-            !taken.contains(&symbol_key(
-                self.trees.machines[body.machine_ordinal].symbol,
-            ))
+        let declaration_scopes = crate::resolution::names::scopes::RetainedDeclarationScopes(
+            lowerer.declaration_scopes.take(),
+        );
+        pending_type_inputs.extend(crate::resolution::lowering::type_inputs::bind(
+            &lowerer.symbol_resolved_trees,
+            &lowerer.pending_type_inputs,
+        )?);
+        let trees = Arc::new(lowerer.into_trees());
+        remaining_pending.retain(|body| {
+            !taken.contains(&symbol_key(trees.machines[body.machine_ordinal].symbol))
         });
-        Ok(ResolvedBodyCompletion {
-            successor: self,
-            predecessor,
-            frontier,
-            selected: selected.to_vec(),
+        Ok(Self {
+            syntax,
+            trees,
+            pending: remaining_pending,
+            pending_type_inputs,
+            supplied_operand_owners,
+            declaration_inputs,
+            selection,
+            sources,
+            bindings,
+            hoist_counter,
+            const_resolution_mode,
+            structural_type_equations_pending,
+            equation_sources,
+            declaration_scopes,
         })
     }
 }
@@ -1091,5 +1144,197 @@ mod tests {
         let completed_snapshot = completed.as_ref().clone();
         assert!(second.complete_machine_bodies(&pending[..1]).is_err());
         assert_eq!(completed.as_ref(), &completed_snapshot);
+    }
+
+    #[test]
+    fn incremental_single_machine_completion_matches_eager_resolution() {
+        let source_text = r#"
+            const OFFSET: u64 = 3u64;
+            boundary trait Clock {
+                machine tick() -> u64 reaches none crashes none;
+            }
+            data ClockStep = machine(x: u64) -> u64 reaches Clock;
+            trait Reading {
+                machine read(value: u64) -> u64;
+                machine forward(value: u64) -> u64 { Reading::read(value) }
+            }
+            First satisfies Reading {
+                machine read(value: u64) -> u64 { value + OFFSET }
+            }
+            data StepFn = machine(value: u64) -> u64;
+            machine increment(value: u64) -> u64 { value + 1u64 }
+            machine apply<const Step: StepFn>(value: u64) -> u64 {
+                Step(value)
+            }
+            machine via_reader<Reader satisfies Reading>(value: u64) -> u64 {
+                Reader::forward(value)
+            }
+            machine audited(value: u64) -> u64
+            reaches Clock
+            ensures result == increment(value)
+            {
+                let callback: ClockStep = audited;
+                let routed: u64 = First::forward(value);
+                let generic_routed: u64 = via_reader::<First>(routed);
+                let stepped: u64 = apply::<increment>(generic_routed);
+                callback(stepped)
+            }
+        "#;
+        let tokens = crate::resolution::frontend_fixture::Lexer::new(source_text)
+            .tokenize()
+            .unwrap();
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source_id = sources
+            .add(
+                "incremental_equivalence/main.omg".into(),
+                source_text.to_owned(),
+            )
+            .source_id;
+        let syntax =
+            crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
+                .unwrap();
+        let request = || super::super::ResolutionRequest {
+            syntax: syntax.clone(),
+            sources: Some(std::sync::Arc::new(sources.clone())),
+            top_level_bindings: Vec::new(),
+            retained_base: None,
+        };
+        let eager =
+            super::super::resolve_deferred_with_entry_files(request(), &[source_id]).unwrap();
+        assert_eq!(eager.pending_machines().count(), 0);
+
+        let complete_one_by_one = |use_advance: bool| {
+            let mut frontier = super::super::resolve_deferred(request()).unwrap();
+            assert!(frontier.pending_machines().count() >= 4);
+            loop {
+                let Some(machine) = frontier.pending_machines().next() else {
+                    break;
+                };
+                frontier = if use_advance {
+                    frontier.advance_machine_bodies(&[machine]).unwrap()
+                } else {
+                    let predecessor = frontier.shared_trees();
+                    let snapshot = predecessor.as_ref().clone();
+                    let next = frontier
+                        .complete_machine_bodies(&[machine])
+                        .unwrap()
+                        .into_resolved_frontier();
+                    assert_eq!(predecessor.as_ref(), &snapshot);
+                    next
+                };
+            }
+            frontier
+        };
+
+        let summary = |trees: &super::SymbolResolvedTrees| {
+            let mut machine_reaches = trees
+                .machines
+                .iter()
+                .map(|machine| {
+                    format!(
+                        "{}:{:?}:{:?}",
+                        machine.name.as_str(),
+                        machine.body_status,
+                        trees.service_reach_rows.services(machine.service_reach_row),
+                    )
+                })
+                .collect::<Vec<_>>();
+            machine_reaches.sort();
+            let mut calls = trees
+                .tables
+                .bodies
+                .expressions
+                .iter_expressions()
+                .filter_map(|(_, node)| match node {
+                    crate::source_resolved::expression::ExpressionNode::Call(call) => {
+                        Some(format!(
+                            "{:?}:{}",
+                            call.target.source_span(),
+                            trees.symbols.display_path(call.target_symbol, "::"),
+                        ))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            calls.sort();
+            let mut selections = trees
+                .authored_declaration_selections()
+                .iter()
+                .map(|row| {
+                    format!(
+                        "{:?}:{:?}:{:?}:{:?}",
+                        row.source_span(),
+                        row.exposure(),
+                        row.kind(),
+                        row.target(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            selections.sort();
+            (
+                machine_reaches,
+                calls,
+                selections,
+                trees.service_reaches.clone(),
+                trees.authored_service_reach_rows.clone(),
+                trees.evidence_forwardings.clone(),
+                trees.generic_binding_overlaps.clone(),
+                trees.pending_token_shape_comparisons.clone(),
+            )
+        };
+
+        let expected = summary(eager.trees());
+        for use_advance in [false, true] {
+            let incremental = complete_one_by_one(use_advance);
+            assert_eq!(summary(incremental.trees()), expected);
+        }
+    }
+
+    #[test]
+    fn repeated_completion_batches_do_not_duplicate_pending_token_shape_comparisons() {
+        let source_text = r#"
+            data Boxed { value: u64; }
+            data TwoA = machine(arr: [u8; 1 + 1]) -> u64;
+            data TwoB = machine(arr: [u8; 2]) -> u64;
+            machine + Boxed::add_a(left: Boxed, right: TwoA) -> Boxed { left }
+            machine + Boxed::add_b(left: Boxed, right: TwoB) -> Boxed { left }
+            machine first(value: u64) -> u64 { value + 1u64 }
+            machine second(value: u64) -> u64 { value + 2u64 }
+        "#;
+        let tokens = crate::resolution::frontend_fixture::Lexer::new(source_text)
+            .tokenize()
+            .unwrap();
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source_id = sources
+            .add("token_comparisons/main.omg".into(), source_text.to_owned())
+            .source_id;
+        let syntax =
+            crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
+                .unwrap();
+        let request = || super::super::ResolutionRequest {
+            syntax: syntax.clone(),
+            sources: Some(std::sync::Arc::new(sources.clone())),
+            top_level_bindings: Vec::new(),
+            retained_base: None,
+        };
+        let eager =
+            super::super::resolve_deferred_with_entry_files(request(), &[source_id]).unwrap();
+        let mut frontier = super::super::resolve_deferred(request()).unwrap();
+        let pending: Vec<_> = frontier.pending_machines().collect();
+        assert_eq!(pending.len(), 4);
+        for machine in pending {
+            frontier = frontier
+                .complete_machine_bodies(&[machine])
+                .unwrap()
+                .into_resolved_frontier();
+        }
+        assert_eq!(
+            frontier.trees().pending_token_shape_comparisons,
+            eager.trees().pending_token_shape_comparisons,
+        );
+        assert!(
+            !frontier.trees().pending_token_shape_comparisons.is_empty(),
+            "generic and concrete token bindings must queue one typed shape comparison"
+        );
     }
 }

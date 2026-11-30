@@ -12,23 +12,15 @@ use crate::source_symbols::{SymbolLookup, SymbolTable};
 use diagnostics::Diagnostic;
 use symbols::{SymbolHandle, SymbolKind};
 
-pub(super) fn validate(program: &SymbolResolvedTrees) -> Result<(), Vec<Diagnostic>> {
+pub(super) fn validate_from(
+    program: &SymbolResolvedTrees,
+    first_expression: usize,
+    first_statement: usize,
+) -> Result<(), Vec<Diagnostic>> {
     let symbols = &program.symbols;
     let expressions = &program.tables.bodies.expressions;
     let declarations = &program.tables.declarations;
-    let mut record_parameters = declarations
-        .data_type_parameters
-        .iter()
-        .filter(|(_, parameter)| {
-            supplies_record(
-                symbols,
-                Some(&declarations.child_type_references),
-                parameter,
-            )
-        })
-        .map(|(_, parameter)| symbol_key(parameter.symbol))
-        .collect::<Vec<_>>();
-    record_parameters.sort_unstable();
+    let mut record_parameters: Option<Vec<(u32, u32)>> = None;
 
     let mut diagnostics = Vec::new();
     let mut check = |receiver: SymbolHandle,
@@ -36,10 +28,25 @@ pub(super) fn validate(program: &SymbolResolvedTrees) -> Result<(), Vec<Diagnost
                      target: &DiagnosticName,
                      check_nested: bool| {
         let local_record = receiver.is_valid()
-            && (record_parameters
-                .binary_search(&symbol_key(receiver))
-                .is_ok()
-                || symbols.get(receiver).kind == SymbolKind::ConformanceParameter);
+            && (symbols.get(receiver).kind == SymbolKind::ConformanceParameter || {
+                let parameters = record_parameters.get_or_insert_with(|| {
+                    let mut parameters = declarations
+                        .data_type_parameters
+                        .iter()
+                        .filter(|(_, parameter)| {
+                            supplies_record(
+                                symbols,
+                                Some(&declarations.child_type_references),
+                                parameter,
+                            )
+                        })
+                        .map(|(_, parameter)| symbol_key(parameter.symbol))
+                        .collect::<Vec<_>>();
+                    parameters.sort_unstable();
+                    parameters
+                });
+                parameters.binary_search(&symbol_key(receiver)).is_ok()
+            });
         if let Some(prefix) = prefix
             && let Some(error) = competing_call_owners(symbols, prefix, local_record)
         {
@@ -59,7 +66,7 @@ pub(super) fn validate(program: &SymbolResolvedTrees) -> Result<(), Vec<Diagnost
             )).with_source_span(target.source_span()));
         }
     };
-    for (_, node) in expressions.iter_expressions() {
+    for (_, node) in expressions.iter_expressions_from(first_expression) {
         let ExpressionNode::Call(call) = node else {
             continue;
         };
@@ -85,7 +92,7 @@ pub(super) fn validate(program: &SymbolResolvedTrees) -> Result<(), Vec<Diagnost
             !call.target_symbol.is_valid(),
         );
     }
-    for (_, statement) in declarations.state_statements.iter() {
+    for (_, statement) in declarations.state_statements.iter_from(first_statement) {
         match statement {
             Statement::Call(call) => {
                 let prefix = match declarations
