@@ -1051,8 +1051,9 @@ impl Program<'_> {
             let signature = &declaration.signature;
             let envelope = &declaration.envelope;
             let policy = Policy {
-                reach: matches!(signature.reaches, crate::Ceiling::Authored(_))
-                    .then(|| envelope.service_reach.clone()),
+                reach: (declaration.selection.is_none()
+                    && matches!(signature.reaches, crate::Ceiling::Authored(_)))
+                .then(|| envelope.service_reach.clone()),
                 invokes: matches!(signature.invokes, crate::Ceiling::Authored(_))
                     .then(|| envelope.invocations.clone()),
                 suspends: signature.operational.suspension,
@@ -1096,24 +1097,20 @@ impl Program<'_> {
             .signature_invokes
             .span(signature.invokes)
             .ok_or_else(|| unavailable(id, "requirement policy has a stale invocation span"))?;
-        // A concrete member determines open and installation-bound rows. A
-        // fixed ceiling on the requirement remains its own applied contract.
-        let reach =
-            if signature.service_reach_is_installation_bound && source_owner != signature.symbol {
-                crate::publication::reach::written_ceiling(self.typed, id, source_owner)?
-            } else {
-                match crate::publication::reach::authored_source_ceiling(
-                    self.typed,
-                    id,
-                    signature.symbol,
-                    signature.service_reach_row,
-                )? {
-                    None if source_owner != signature.symbol => {
-                        crate::publication::reach::written_ceiling(self.typed, id, source_owner)?
-                    }
-                    declared => declared,
-                }
-            };
+        // A requirement's written reach is a ceiling on admitted
+        // implementations (`effects.md`, `conformances.md`). A concrete
+        // member keeps its own authored ceiling or inferred body reach,
+        // while the requirement itself keeps its declared bound.
+        let reach = if source_owner != signature.symbol {
+            crate::publication::reach::written_ceiling(self.typed, id, source_owner)?
+        } else {
+            crate::publication::reach::authored_source_ceiling(
+                self.typed,
+                id,
+                signature.symbol,
+                signature.service_reach_row,
+            )?
+        };
         let policy = Policy {
             reach,
             invokes: Some(invocations(self.typed, id, authored, parameters)?),

@@ -157,23 +157,34 @@ impl Operand {
                     .static_record_schema(*type_reference, program.symbols.get(parameter).parent)
                     .is_some() =>
             {
-                let selected = named_static_record(program, parameter, *type_reference, argument)?;
+                let selected = named_static_record(
+                    program,
+                    parameter,
+                    *type_reference,
+                    argument,
+                    supplying_owner,
+                    earlier,
+                )?;
                 let reference = program
                     .static_operand_type_reference(argument)
                     .map_err(unserved)?;
-                let identity = if program.symbols.get(selected).kind == SymbolKind::TypeParameter {
-                    Identity::Declaration(selected)
-                } else {
-                    let sources = source_admission::source_identity::toolchain_source_identities(
-                        program.symbols.source_files(),
-                    )
-                    .map_err(|_| unserved("a static record lost its exact source registry"))?;
-                    let value = program
-                        .canonical_operation_record_value(selected, &sources)
-                        .map_err(unserved)?;
-                    Identity::Value(value.index_identity().ok_or(unserved(
-                        "a static record lost its canonical value identity",
-                    ))?)
+                let identity = match selected {
+                    StaticRecordSelection::Parameter(parameter) => Identity::Declaration(parameter),
+                    StaticRecordSelection::Target(target) => {
+                        let sources =
+                            source_admission::source_identity::toolchain_source_identities(
+                                program.symbols.source_files(),
+                            )
+                            .map_err(|_| {
+                                unserved("a static record lost its exact source registry")
+                            })?;
+                        let value = program
+                            .canonical_static_record_target_value(target, &sources)
+                            .map_err(unserved)?;
+                        Identity::Value(value.index_identity().ok_or(unserved(
+                            "a static record lost its canonical value identity",
+                        ))?)
+                    }
                 };
                 (identity, StaticMachineBindingValue::Const(reference))
             }
@@ -702,6 +713,12 @@ fn bound_arguments_match(
     Ok(true)
 }
 
+/// What a static record operand resolves to before specialization.
+enum StaticRecordSelection {
+    Parameter(SymbolHandle),
+    Target(crate::source_state::trait_definition::StaticRecordTarget),
+}
+
 /// Compare a selected operation record against the complete schema of its receiving binder.
 pub fn require_static_record_schema(
     program: &TypedTrees,
@@ -721,7 +738,9 @@ fn named_static_record(
     parameter: SymbolHandle,
     declared_type: TypeReferenceHandle,
     argument: &StaticMachineArgument,
-) -> Served<SymbolHandle> {
+    supplying_owner: SymbolHandle,
+    earlier: &[Operand],
+) -> Served<StaticRecordSelection> {
     if !only_a_name(program, argument)
         || argument.const_literal.is_some()
         || !program.symbols.symbols().nodes().is_valid(argument.symbol)
@@ -730,20 +749,35 @@ fn named_static_record(
             "a static record operand needs its exact named value",
         ));
     }
+    let owner = program.symbols.get(parameter).parent;
     let required = program
-        .static_record_schema(declared_type, program.symbols.get(parameter).parent)
+        .static_record_schema(declared_type, owner)
         .ok_or(unserved(
             "a static record parameter lost its exact declared schema",
         ))?;
-    // When the declared schema mentions another parameter of the same
-    // declaration (such as `use_map<T, const E: Render<T>>`), check the trait
-    // family here and defer exact application matching to
-    // `Operand::require_static_records` once the full tuple is read.
+    let earlier_bindings = earlier
+        .iter()
+        .filter_map(|operand| match &operand.value {
+            StaticMachineBindingValue::Type(reference)
+            | StaticMachineBindingValue::Const(reference) => reference
+                .is_valid()
+                .then_some((operand.parameter, *reference)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     let closed_schema = crate::source_state::domain::index_argument_is_closed_with_substitutions(
         program,
         declared_type,
-        &[],
+        &earlier_bindings,
     );
+    let required = if !earlier_bindings.is_empty() && closed_schema {
+        required
+            .clone()
+            .under_invocation(program, owner, supplying_owner, &earlier_bindings, &[])
+            .unwrap_or(required)
+    } else {
+        required
+    };
     selected_static_record(program, &required, argument.symbol, closed_schema)
 }
 
@@ -752,7 +786,7 @@ fn selected_static_record(
     required: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
     symbol: SymbolHandle,
     closed_schema: bool,
-) -> Served<SymbolHandle> {
+) -> Served<StaticRecordSelection> {
     if program.symbols.get(symbol).kind == SymbolKind::TypeParameter {
         let declaration = program
             .data_type_parameter_by_symbol(symbol)
@@ -777,37 +811,23 @@ fn selected_static_record(
                 "a forwarded static record has another declared schema".into(),
             ));
         }
-        return Ok(symbol);
+        return Ok(StaticRecordSelection::Parameter(symbol));
     }
-    let selected = program.conformance_by_symbol(symbol).ok_or(unserved(
-        "a static record operand has no named record declaration",
-    ))?;
-    if !selected.lifetime_parameters.is_empty()
-        || !program.conformance_type_parameters(selected).is_empty()
-    {
-        return Err(unserved(
-            "a static record operand needs its complete closed application",
-        ));
+    match program.resolve_static_record_target(symbol, required, closed_schema) {
+        Ok((target, _, _)) => Ok(StaticRecordSelection::Target(target)),
+        Err(reason) => {
+            if program
+                .trait_definition_by_symbol(symbol)
+                .is_some_and(|trait_| trait_.is_boundary)
+                || program.conformance_by_symbol(symbol).is_some()
+                || program.const_declaration_by_symbol(symbol).is_some()
+            {
+                Err(Stop::Rejected(reason))
+            } else {
+                Err(unserved(reason))
+            }
+        }
     }
-    let actual = crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
-        program, selected,
-    )
-    .ok_or(unserved(
-        "a static record operand lost its complete schema application",
-    ))?;
-    let matches = if closed_schema {
-        required.same_application(program, &actual)
-    } else {
-        required.declaration.symbol == actual.declaration.symbol
-    };
-    if !matches {
-        return Err(Stop::Rejected(
-            "a static record operand has another declared schema".into(),
-        ));
-    }
-    // This nominates the exact value only. Ordinary named-record checking
-    // owns the complete schema, member refinement and construction obligations.
-    Ok(program.implementation_value_head(symbol))
 }
 
 /// A type binder's `[copy]` or `[linear]` property fixes the multiplicity

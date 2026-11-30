@@ -1,7 +1,7 @@
 //! Trait declarations, requirement scopes and selected conformance applications.
 
 mod record_values;
-pub use record_values::NamedRecordSelection;
+pub use record_values::{NamedRecordSelection, StaticRecordTarget};
 mod supply;
 pub use supply::Supply;
 pub(crate) mod applications;

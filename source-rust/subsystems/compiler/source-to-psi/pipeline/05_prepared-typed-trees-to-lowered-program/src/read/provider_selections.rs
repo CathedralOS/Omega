@@ -196,6 +196,12 @@ impl<'source> Program<'source> {
                         "provider lost its checked conformance questions",
                     )
                 })?;
+            let scope_boundary_owners = projection::inherited_scopes(typed, scope.clone())
+                .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?
+                .into_iter()
+                .filter(|inherited| inherited.declaration.is_boundary)
+                .map(|inherited| inherited.declaration.symbol)
+                .collect::<Vec<_>>();
             let mut members = Vec::new();
             for question in questions {
                 let (
@@ -211,17 +217,20 @@ impl<'source> Program<'source> {
                 ) {
                     continue;
                 }
-                let requirement = self
-                    .boundaries
-                    .rows
-                    .get(candidate.boundary)
-                    .ok_or_else(|| {
-                        crate::read::unavailable(
-                            context,
-                            "provider lost its exact receiving header",
-                        )
-                    })?
-                    .source;
+                let boundary_row =
+                    self.boundaries
+                        .rows
+                        .get(candidate.boundary)
+                        .ok_or_else(|| {
+                            crate::read::unavailable(
+                                context,
+                                "provider lost its exact receiving header",
+                            )
+                        })?;
+                if !scope_boundary_owners.contains(&boundary_row.owner) {
+                    continue;
+                }
+                let requirement = boundary_row.source;
                 let row = crate::SuppliedRequirement {
                     provider,
                     requirement,

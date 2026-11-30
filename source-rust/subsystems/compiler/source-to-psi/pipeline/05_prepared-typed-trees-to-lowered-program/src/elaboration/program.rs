@@ -920,6 +920,7 @@ pub(super) fn lower_program_with_parallel<'source>(
             tables,
             sources,
             boundaries: IdTable::default(),
+            boundary_owners: IdTable::default(),
             names: IdTable::default(),
             domain_sources: qualifications.domain_sources,
             machines: IdTable::default(),

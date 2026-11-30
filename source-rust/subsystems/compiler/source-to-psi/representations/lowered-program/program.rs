@@ -244,6 +244,11 @@ pub struct Elaboration {
     /// for raw bodies. Publication reads it to tell which boundary calls
     /// are operations of a toolchain Build protocol.
     pub boundaries: IdTable<semantic_vocabulary::BoundaryMachineId, SymbolHandle>,
+    /// The boundary slot trait or top-level requirement owning each
+    /// `BoundaryMachineId`. For a requirement inherited from an ordinary
+    /// parent trait into a boundary trait, this names that boundary slot
+    /// rather than the ordinary declaring trait.
+    pub boundary_owners: IdTable<semantic_vocabulary::BoundaryMachineId, SymbolHandle>,
     /// What diagnostics call each machine's constructs, read from the typed
     /// trees (`names`). Empty for bodies lowered without typed trees
     /// (`lower_bodies`): a message then names identities only.

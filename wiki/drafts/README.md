@@ -85,8 +85,6 @@ superseded run is not a current correctness or performance claim.
 - [Build libraries and services](designs/build_library_and_service_inputs.md) compares parent-supplied imports, staged source, recorded inputs and live host delegation.
 - [Required issuance choice](designs/required_issuance_choice.md): explicit
   establishment policy and review; delete when its implementation task closes.
-- [Boundary slots as static implementations](designs/boundary_slot_implementation_views.md):
-  preserve requirement routing through ordinary static views; delete on delivery.
 - [`invokes` as an entry ceiling](designs/invokes_entry_ceiling.md): callback and
   inbound-entry demands separate from provider plumbing; delete after migration.
 - [Required automatic discharge](designs/required_automatic_discharge.md):

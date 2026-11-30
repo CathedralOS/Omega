@@ -445,6 +445,38 @@ impl<'source> Questions<'source> {
                         )));
                     }
                 }
+                if let TargetMachineCallable::Boundary(boundary) = target {
+                    let elaboration = &self.source.closure().elaboration();
+                    let owner_slot = elaboration.boundary_owners.get(boundary).copied();
+                    let declaring_trait = typed
+                        .trait_machine_signature(selected)
+                        .map(|(trait_definition, _)| trait_definition.symbol);
+                    if let Some(slot) = owner_slot
+                        && declaring_trait.is_some()
+                        && owner_slot != declaring_trait
+                    {
+                        let checked = self
+                            .module
+                            .boundary_machine(boundary)
+                            .and_then(|row| row.declaration.as_ref())
+                            .and_then(|decl| {
+                                self.module
+                                    .identities
+                                    .text(decl.source.semantic_declaration)
+                            })
+                            .ok_or_else(|| {
+                                refused("checked boundary lost its semantic identity")
+                            })?;
+                        let declaration = self.declarations.slot_boundary_declaration(
+                            &mut self.output,
+                            boundary,
+                            slot,
+                            selected,
+                            checked,
+                        )?;
+                        return Ok(SelectionReference::Declaration(declaration));
+                    }
+                }
                 self.declarations.symbol_reference(
                     &mut self.output,
                     owner,
@@ -1008,7 +1040,36 @@ impl<'source> Questions<'source> {
             }
         }
         for (boundary, symbol) in elaboration.boundaries.iter() {
-            let declaration = self.declarations.declaration(&mut self.output, *symbol)?;
+            let owner = elaboration.boundary_owners.get(boundary).copied();
+            let declaring_trait = self
+                .source
+                .source()
+                .trait_machine_signature(*symbol)
+                .map(|(trait_definition, _)| trait_definition.symbol);
+            let declaration = if let Some(slot) = owner
+                && declaring_trait.is_some()
+                && owner != declaring_trait
+            {
+                let checked = self
+                    .module
+                    .boundary_machine(boundary)
+                    .and_then(|row| row.declaration.as_ref())
+                    .and_then(|decl| {
+                        self.module
+                            .identities
+                            .text(decl.source.semantic_declaration)
+                    })
+                    .ok_or_else(|| refused("checked boundary lost its semantic identity"))?;
+                self.declarations.slot_boundary_declaration(
+                    &mut self.output,
+                    boundary,
+                    slot,
+                    *symbol,
+                    checked,
+                )?
+            } else {
+                self.declarations.declaration(&mut self.output, *symbol)?
+            };
             self.output.joins.push(SelectionJoin::Boundary {
                 declaration,
                 boundary,

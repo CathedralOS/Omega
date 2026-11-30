@@ -64,7 +64,7 @@ fn a_const_argument_still_owes_its_declared_requirement() {
 }
 
 #[test]
-fn a_generic_default_helper_keeps_the_public_service_ceiling_of_a_pure_implementation() {
+fn a_generic_default_helper_uses_the_selected_implementations_published_service_ceiling() {
     let source = "
         public boundary trait Console {}
         trait Step { machine next(value: u64) -> u64 reaches Console; }
@@ -74,14 +74,36 @@ fn a_generic_default_helper_keeps_the_public_service_ceiling_of_a_pure_implement
                 machine forward<U>() -> u64 reaches HELPER_REACH { next(7u64) }
             }
         }
-        Numbers satisfies Relay { machine next(value: u64) -> u64 reaches none { value } }
+        Numbers satisfies Relay { machine next(value: u64) -> u64 reaches IMPL_REACH { value } }
         machine main() reaches Console { _ = Numbers::run(); }
     ";
-    let (output, report) =
-        program::invoke(&source.replace("HELPER_REACH", "Console"), &["--check"]);
+    // A written requirement reach is a ceiling (`conformances.md`, `effects.md`):
+    // an ordinary implementation that writes `reaches none` publishes empty reach,
+    // so the helper with `reaches none` succeeds.
+    let (output, report) = program::invoke(
+        &source
+            .replace("IMPL_REACH", "none")
+            .replace("HELPER_REACH", "none"),
+        &["--check"],
+    );
     assert!(output.status.success(), "{report}");
 
-    let (output, report) = program::invoke(&source.replace("HELPER_REACH", "none"), &["--check"]);
+    // When the implementation publishes `Console`, the helper must allow `Console`
+    // and rejects `reaches none` at the sibling call.
+    let (output, report) = program::invoke(
+        &source
+            .replace("IMPL_REACH", "Console")
+            .replace("HELPER_REACH", "Console"),
+        &["--check"],
+    );
+    assert!(output.status.success(), "{report}");
+
+    let (output, report) = program::invoke(
+        &source
+            .replace("IMPL_REACH", "Console")
+            .replace("HELPER_REACH", "none"),
+        &["--check"],
+    );
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains(

@@ -223,10 +223,23 @@ pub(in crate::resolution::names) fn resolve_call_target_symbol(
 
             return SymbolHandle::invalid();
         }
-        if matches!(
-            receiver_kind,
-            SymbolKind::Trait | SymbolKind::ConformanceParameter
-        ) {
+        if receiver_kind == SymbolKind::Trait {
+            let direct = child_symbol_by_kinds(
+                symbols,
+                receiver_symbol,
+                &[SymbolKind::State],
+                target.as_str(),
+            );
+            if direct.is_valid() {
+                return direct;
+            }
+            return machine.lexical_requirements.select_in(
+                symbols,
+                receiver_symbol,
+                target.as_str(),
+            );
+        }
+        if receiver_kind == SymbolKind::ConformanceParameter {
             return child_symbol_by_kinds(
                 symbols,
                 receiver_symbol,
@@ -394,7 +407,11 @@ pub(in crate::resolution::names) fn resolve_static_machine_argument_symbol(
     match role {
         BinderRole::Type => return top_level(&[SymbolKind::BuiltinType, SymbolKind::Data]),
         BinderRole::Value => {
-            let named = top_level(&[SymbolKind::Const, SymbolKind::Conformance]);
+            let named = top_level(&[
+                SymbolKind::Const,
+                SymbolKind::Conformance,
+                SymbolKind::Trait,
+            ]);
             if named.is_valid() || owner.is_empty() {
                 return named;
             }
@@ -419,7 +436,11 @@ pub(in crate::resolution::names) fn resolve_static_machine_argument_symbol(
                     return binding;
                 }
             }
-            return top_level(&[SymbolKind::Conformance]);
+            return top_level(&[
+                SymbolKind::Conformance,
+                SymbolKind::Trait,
+                SymbolKind::Const,
+            ]);
         }
         BinderRole::Callable => {
             if owner.is_empty() {
@@ -484,7 +505,7 @@ pub(in crate::resolution::names) fn resolve_static_machine_argument_symbol(
         _ => {}
     }
     if owner.is_empty() {
-        return match crate::resolution::names::lookup::lexical_declaration_lookup(
+        let local_machine = match crate::resolution::names::lookup::lexical_declaration_lookup(
             symbols,
             machine_symbol,
             target.as_str(),
@@ -493,16 +514,19 @@ pub(in crate::resolution::names) fn resolve_static_machine_argument_symbol(
             SymbolLookup::Unique(declaration) => {
                 machine_entry_symbol(symbols, declaration, target.as_str())
             }
-            SymbolLookup::Ambiguous { .. } => SymbolHandle::invalid(),
+            SymbolLookup::Ambiguous { .. } => return SymbolHandle::invalid(),
             SymbolLookup::NotFound => resolve_free_machine_entry_state_symbol(symbols, target),
         };
+        if local_machine.is_valid() {
+            return local_machine;
+        }
+        return top_level(&[SymbolKind::Trait]);
     }
     let machine = top_level(&[SymbolKind::Machine]);
     if machine.is_valid() {
-        machine_entry_symbol(symbols, machine, target.as_str())
-    } else {
-        machine
+        return machine_entry_symbol(symbols, machine, target.as_str());
     }
+    top_level(&[SymbolKind::Trait])
 }
 
 /*
