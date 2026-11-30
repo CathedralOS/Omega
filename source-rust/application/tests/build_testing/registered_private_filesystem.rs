@@ -4,6 +4,7 @@
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
+    all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "windows", target_arch = "x86_64")
 ))]
 
@@ -15,6 +16,10 @@ const BUILD: &str = include_str!("../fixtures/build/run/private_filesystem_group
 #[cfg(target_os = "linux")]
 const PROGRAM: &str = include_str!("../fixtures/build/run/private_filesystem_group/main.omg");
 
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "windows", target_arch = "x86_64")
+))]
 fn run_with(build: &str, program: &str, target: &str, extra_flags: &[&str]) -> Output {
     let directory = TemporaryDirectory::create("omega-private-files", false).unwrap();
     let root = directory.path();
@@ -490,5 +495,570 @@ machine main() {}
                 "{row}"
             );
         }
+    }
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+mod delegated_filesystem_targets {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn repository_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("repository root")
+            .to_path_buf()
+    }
+
+    fn host_target() -> &'static str {
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            "macos_arm64"
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            "linux_x86_64"
+        } else {
+            "linux_arm64"
+        }
+    }
+
+    fn system_private_build(system_path: &str, target: &str, extra_group: &str) -> String {
+        format!(
+            r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+use {{omega}}/language/core/filesystem_authority.omg as authority;
+
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "system_private_fs_tests" }};
+    let system: DependencyDescription = |dependency|::from_source(Source::Path {{
+        location: "{system_path}"
+    }});
+    let allowed: [BoundaryServiceReference; 6] = [
+        Build::service::<|authority|::FilesystemContentRead>(builder),
+        Build::service::<|authority|::FilesystemContentWrite>(builder),
+        Build::service::<|authority|::FilesystemMetadataQuery>(builder),
+        Build::service::<|authority|::FilesystemMetadataMutation>(builder),
+        Build::service::<|authority|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|authority|::DirectoryEnumeration>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+    let group: TestGroup = builder.tests.group::<|app|::Checks::file>();
+    group.inputs.private_filesystem = true;
+    TestGroup::seed_file(group, "seed.txt", "S");
+    TestGroup::expect_file(group, "seed.txt", "S");
+    TestGroup::expect_missing(group, "missing");
+{extra_group}
+}}
+"#
+        )
+    }
+
+    const SYSTEM_PRIVATE_MAIN: &str = r#"use {omega}/language/core/filesystem_authority.omg as authority;
+
+public trait Checks {
+    machine file()
+    blocks
+    reaches |authority|::DirectoryEnumeration
+        + |authority|::FilesystemContentRead
+        + |authority|::FilesystemContentWrite
+        + |authority|::FilesystemMetadataMutation
+        + |authority|::FilesystemMetadataQuery
+        + |authority|::FilesystemNamespaceMutation
+    crashes Trap;
+}
+
+machine main() {}
+"#;
+
+    const SYSTEM_PRIVATE_TESTS: &str = r#"use main.omg as app;
+use {omega}/language/core/filesystem_authority.omg as authority;
+use {system}/filesystem.omg;
+use {system}/filesystem_host.omg as paths;
+
+machine first_file() satisfies |app|::Checks::file {
+    block exercise(65u8);
+}
+
+machine second_file() satisfies |app|::Checks::file {
+    block exercise(66u8);
+}
+
+machine exercise(value: u8)
+blocks
+reaches |authority|::DirectoryEnumeration
+    + |authority|::FilesystemContentRead
+    + |authority|::FilesystemContentWrite
+    + |authority|::FilesystemMetadataMutation
+    + |authority|::FilesystemMetadataQuery
+    + |authority|::FilesystemNamespaceMutation
+crashes Trap
+{
+    let made: |filesystem|::UnitResult = block |filesystem|::Filesystem::create_dir("sub" as + |paths|::Path);
+    transition made {
+        |filesystem|::UnitResult::Ok -> block create_file(value),
+        _ -> failed()
+    }
+
+    machine create_file(value: u8) {
+        let opened: |filesystem|::OpenResult = block |filesystem|::Filesystem::create_new("sub/note.txt" as + |paths|::Path);
+        transition opened {
+            |filesystem|::OpenResult::Ok { file } -> block write_file(file, value),
+            _ -> failed()
+        }
+    }
+
+    machine write_file(file: |filesystem|::File, value: u8) {
+        let payload: [u8; 1] = [value];
+        let written: |filesystem|::IoResult = block |filesystem|::Filesystem::write(file, @payload[..]);
+        let closed: |filesystem|::UnitResult = block |filesystem|::Filesystem::close(file);
+        transition written {
+            |filesystem|::IoResult::Ok { count } -> block check_write(count, closed, value),
+            _ -> failed()
+        }
+    }
+
+    machine check_write(count: u64, closed: |filesystem|::UnitResult, value: u8) {
+        transition closed {
+            |filesystem|::UnitResult::Ok -> block check_count(count, value),
+            _ -> failed()
+        }
+    }
+
+    machine check_count(count: u64, value: u8) {
+        transition count == 1 {
+            true -> block child_observe(value),
+            _ -> failed()
+        }
+    }
+
+    machine failed() crashes Trap { crash Trap; }
+}
+
+// Child helper observes writes, metadata, directories, and canonicalization
+// through the delegated private filesystem view.
+machine child_observe(expected: u8)
+blocks
+reaches |authority|::DirectoryEnumeration
+    + |authority|::FilesystemContentRead
+    + |authority|::FilesystemContentWrite
+    + |authority|::FilesystemMetadataMutation
+    + |authority|::FilesystemMetadataQuery
+    + |authority|::FilesystemNamespaceMutation
+crashes Trap
+{
+    let mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let read: |filesystem|::IoResult = block |filesystem|::Filesystem::read_all("sub/note.txt" as + |paths|::Path, @mutable buf[..], 4);
+    transition read {
+        |filesystem|::IoResult::Ok { count } -> block check_bytes(count, buf[0], expected),
+        _ -> failed()
+    }
+
+    machine check_bytes(count: u64, byte: u8, expected: u8) {
+        transition count == 1 && byte == expected {
+            true -> block check_meta(),
+            _ -> failed()
+        }
+    }
+
+    machine check_meta() {
+        let found: |filesystem|::MetadataResult = block |filesystem|::Filesystem::metadata_path("sub/note.txt" as + |paths|::Path);
+        transition found {
+            |filesystem|::MetadataResult::Ok { meta } -> block check_meta_len(meta),
+            _ -> failed()
+        }
+    }
+
+    machine check_meta_len(meta: |filesystem|::Metadata) {
+        transition meta.length == 1 {
+            true -> block check_dir(),
+            _ -> failed()
+        }
+    }
+
+    machine check_dir() {
+        let entries: |filesystem|::IoResult = block |filesystem|::Filesystem::read_dir_count("sub" as + |paths|::Path);
+        transition entries {
+            |filesystem|::IoResult::Ok { count } -> block check_dir_count(count),
+            _ -> failed()
+        }
+    }
+
+    machine check_dir_count(count: u64) {
+        transition count == 1 {
+            true -> block check_canonical(),
+            _ -> failed()
+        }
+    }
+
+    machine check_canonical() {
+        let mutable canonical: [u8; 64];
+        let resolved: |filesystem|::UnitResult = block |filesystem|::Filesystem::canonicalize("sub/../sub/./note.txt" as + |paths|::Path, @mutable canonical[..]);
+        transition resolved {
+            |filesystem|::UnitResult::Ok -> block check_canonical_bytes(canonical),
+            _ -> failed()
+        }
+    }
+
+    machine check_canonical_bytes(canonical: [u8; 64]) {
+        // Expect "/sub/note.txt\0"
+        transition canonical[0] == 47u8
+            && canonical[1] == 115u8
+            && canonical[2] == 117u8
+            && canonical[3] == 98u8
+            && canonical[4] == 47u8
+            && canonical[5] == 110u8
+            && canonical[6] == 111u8
+            && canonical[7] == 116u8
+            && canonical[8] == 101u8
+            && canonical[9] == 46u8
+            && canonical[10] == 116u8
+            && canonical[11] == 120u8
+            && canonical[12] == 116u8
+            && canonical[13] == 0u8
+        {
+            true -> block check_missing_canonical(),
+            _ -> failed()
+        }
+    }
+
+    machine check_missing_canonical() {
+        let mutable canonical: [u8; 64];
+        let missing: |filesystem|::UnitResult = block |filesystem|::Filesystem::canonicalize("missing" as + |paths|::Path, @mutable canonical[..]);
+        transition missing {
+            |filesystem|::UnitResult::Error { kind } -> check_not_found(kind),
+            _ -> failed()
+        }
+    }
+
+    machine check_not_found(kind: |filesystem|::ErrorKind) {
+        transition kind {
+            |filesystem|::ErrorKind::NotFound -> passed(),
+            _ -> failed()
+        }
+    }
+
+    machine passed() {}
+    machine failed() crashes Trap { crash Trap; }
+}
+"#;
+
+    fn run_system_private(
+        build: &str,
+        main_src: &str,
+        tests_src: &str,
+        target: &str,
+        extra_flags: &[&str],
+    ) -> Output {
+        let directory = TemporaryDirectory::create("omega-system-private-files", false).unwrap();
+        let root = directory.path();
+        std::fs::write(root.join("build.omg"), build).unwrap();
+        std::fs::write(root.join("main.omg"), main_src).unwrap();
+        std::fs::write(root.join("fs_tests.omg"), tests_src).unwrap();
+        std::fs::write(root.join("note.txt"), b"host sentinel").unwrap();
+        let mut args = vec!["build"];
+        args.extend(extra_flags);
+        args.extend(["--target", target, "build.omg"]);
+        let result = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(&args)
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(
+            std::fs::read(root.join("note.txt")).unwrap(),
+            b"host sentinel"
+        );
+        result
+    }
+
+    #[test]
+    fn system_private_filesystem_exercises_canonicalize_metadata_directories_and_io() {
+        let system_path = repository_root()
+            .join("source/library/system")
+            .to_string_lossy()
+            .into_owned();
+
+        // Exercise both Linux (including glibc `realpath` + `__errno_location`)
+        // and macOS ARM64 (`libSystem` `_realpath`, `___error`, metadata, dirs, I/O).
+        for target in ["linux_x86_64", "macos_arm64"] {
+            let build = system_private_build(&system_path, target, "");
+            let available = run_system_private(
+                &build,
+                SYSTEM_PRIVATE_MAIN,
+                SYSTEM_PRIVATE_TESTS,
+                target,
+                &[],
+            );
+            let report = String::from_utf8_lossy(&available.stderr);
+            assert!(available.status.success(), "target={target}\n{report}");
+            for test in ["first_file", "second_file"] {
+                let row = report
+                    .lines()
+                    .find(|row| row.contains(&format!("test `{test}` in group `Checks::file`")))
+                    .unwrap_or_else(|| panic!("target={target}\n{report}"));
+                assert!(row.contains("passed on Psi interpreter"), "{row}");
+                if target == "macos_arm64" {
+                    assert!(
+                        row.contains("the target has no private filesystem adapter")
+                            || row.contains("its target does not execute on this host"),
+                        "{row}"
+                    );
+                } else if cfg!(target_os = "macos") {
+                    assert!(
+                        row.contains("its target does not execute on this host"),
+                        "{row}"
+                    );
+                }
+            }
+
+            // On macOS, --compare-tests must explicitly report unavailable native comparison
+            // rather than silently passing.
+            if cfg!(target_os = "macos") {
+                let compared = run_system_private(
+                    &build,
+                    SYSTEM_PRIVATE_MAIN,
+                    SYSTEM_PRIVATE_TESTS,
+                    target,
+                    &["--compare-tests"],
+                );
+                let compare_report = String::from_utf8_lossy(&compared.stderr);
+                assert!(
+                    !compared.status.success(),
+                    "target={target}\n{compare_report}"
+                );
+                for test in ["first_file", "second_file"] {
+                    let row = compare_report
+                        .lines()
+                        .find(|row| row.contains(&format!("test `{test}` in group `Checks::file`")))
+                        .unwrap_or_else(|| panic!("target={target}\n{compare_report}"));
+                    assert!(
+                        row.contains("passed on Psi interpreter")
+                            && row.contains("native/Psi comparison unavailable"),
+                        "{row}"
+                    );
+                }
+            }
+        }
+
+        // A sibling group without `private_filesystem = true` requesting raw host backing
+        // must be rejected before test effects.
+        let target = host_target();
+        let build = system_private_build(
+            &system_path,
+            target,
+            "    _ = builder.tests.group::<|app|::Checks::ungranted>();",
+        );
+        let main_with_ungranted = SYSTEM_PRIVATE_MAIN.replace(
+            "public trait Checks {",
+            "public trait Checks {\n    machine ungranted() blocks reaches |authority|::FilesystemMetadataQuery crashes Trap;",
+        );
+        let tests_with_ungranted = format!(
+            "{SYSTEM_PRIVATE_TESTS}\nmachine ungranted_child() satisfies |app|::Checks::ungranted {{\n    let mutable buf: [u8; 64];\n    _ = block |filesystem|::Filesystem::canonicalize(\"seed.txt\" as + |paths|::Path, @mutable buf[..]);\n}}\n"
+        );
+        let rejected = run_system_private(
+            &build,
+            &main_with_ungranted,
+            &tests_with_ungranted,
+            target,
+            &[],
+        );
+        assert!(!rejected.status.success());
+        let output = String::from_utf8_lossy(&rejected.stderr);
+        let row = output
+            .lines()
+            .find(|row| row.contains("test `ungranted_child` in group `Checks::ungranted`"))
+            .unwrap_or_else(|| panic!("{output}"));
+        assert!(
+            row.contains("cannot be produced") && row.contains("isolated execution"),
+            "{row}"
+        );
+    }
+
+    #[test]
+    fn delegated_filesystem_provider_compares_native_and_psi_with_child_view_and_app_retention() {
+        let target = host_target();
+        let kit_build = format!(
+            r#"use main.omg as kit;
+
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Package {{ name: "delegated_fs_kit" }};
+    Build::select_provider::<|kit|::DelegatedFs, |kit|::DefaultFs>(builder, {target});
+}}
+"#
+        );
+        const KIT_MAIN: &str = r#"public data VirtualFs [copy] {
+    created: bool;
+    stored: u8;
+}
+
+public boundary trait DelegatedFs {
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none crashes none;
+    machine read_byte(fs: @VirtualFs) -> u8 reaches none crashes none;
+}
+
+public DefaultFs satisfies DelegatedFs {
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none crashes none {
+        let _unused: u8 = byte;
+        let _flag: bool = fs.created;
+        false
+    }
+    machine read_byte(fs: @VirtualFs) -> u8 reaches none crashes none {
+        let _flag: bool = fs.created;
+        11u8
+    }
+}
+
+public ApplicationFs satisfies DelegatedFs {
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none crashes none {
+        let _unused: u8 = byte;
+        let _flag: bool = fs.created;
+        false
+    }
+    machine read_byte(fs: @VirtualFs) -> u8 reaches none crashes none {
+        let _flag: bool = fs.created;
+        99u8
+    }
+}
+
+public TestPrivateFs satisfies DelegatedFs {
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none crashes none {
+        transition fs.created {
+            true -> false,
+            false -> create(fs, byte)
+        }
+        machine create(fs: @mutable VirtualFs, value: u8) -> bool {
+            fs.created = true;
+            fs.stored = value;
+            true
+        }
+    }
+    machine read_byte(fs: @VirtualFs) -> u8 reaches none crashes none { fs.stored }
+}
+"#;
+        let app_build = format!(
+            r#"use main.omg as app;
+use {{delegated_fs_kit}}/main.omg as fs_kit;
+use {{omega}}/build/dependency.omg;
+
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "delegated_fs_app" }};
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: "kit" }}));
+    Build::select_provider::<|fs_kit|::DelegatedFs, |fs_kit|::ApplicationFs>(builder, {target}, CompositionMode::Fused);
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+    let fs_group: TestGroup = builder.tests.group::<|app|::Checks::file>();
+    Build::select_provider::<|fs_kit|::DelegatedFs, |fs_kit|::TestPrivateFs>(builder, {target}, fs_group);
+    _ = builder.tests.group::<|app|::Checks::pure>();
+}}
+"#
+        );
+        const APP_MAIN: &str = r#"use {delegated_fs_kit}/main.omg as fs_kit;
+
+trait Checks {
+    machine file() reaches none crashes Trap;
+    machine pure() reaches none crashes Trap;
+}
+
+machine first_file() satisfies Checks::file {
+    write_and_delegate(65u8);
+}
+
+machine second_file() satisfies Checks::file {
+    write_and_delegate(66u8);
+}
+
+machine write_and_delegate(value: u8) reaches none crashes Trap {
+    let mutable fs: |fs_kit|::VirtualFs = |fs_kit|::VirtualFs { created: false, stored: 0u8 };
+    let created: bool = |fs_kit|::DelegatedFs::create_exclusive_and_write(@mutable fs, value);
+    let duplicate: bool = |fs_kit|::DelegatedFs::create_exclusive_and_write(@mutable fs, 0u8);
+    transition created && !duplicate {
+        true -> child_observe(@fs, value),
+        false -> failed()
+    }
+    machine failed() crashes Trap { crash Trap; }
+}
+
+machine child_observe(fs: @|fs_kit|::VirtualFs, expected: u8) reaches none crashes Trap {
+    let observed: u8 = |fs_kit|::DelegatedFs::read_byte(fs);
+    transition observed == expected {
+        true -> passed(),
+        false -> failed()
+    }
+    machine passed() {}
+    machine failed() crashes Trap { crash Trap; }
+}
+
+machine pure_check() satisfies Checks::pure {
+    transition 2u32 + 3u32 == 5u32 {
+        true -> passed(),
+        false -> failed()
+    }
+    machine passed() {}
+    machine failed() crashes Trap { crash Trap; }
+}
+
+// Application root must retain ApplicationFs (99u8), not TestPrivateFs.
+machine main() crashes Trap {
+    let fs: |fs_kit|::VirtualFs = |fs_kit|::VirtualFs { created: false, stored: 0u8 };
+    let actual: u8 = |fs_kit|::DelegatedFs::read_byte(@fs);
+    transition actual == 99u8 {
+        true -> passed(),
+        false -> failed()
+    }
+    machine passed() {}
+    machine failed() crashes Trap { crash Trap; }
+}
+"#;
+
+        let directory = TemporaryDirectory::create("omega-delegated-fs", false).unwrap();
+        let root = directory.path();
+        let outputs = TemporaryDirectory::create("omega-delegated-fs-out", false).unwrap();
+        std::fs::create_dir(root.join("kit")).unwrap();
+        std::fs::write(root.join("kit/build.omg"), &kit_build).unwrap();
+        std::fs::write(root.join("kit/main.omg"), KIT_MAIN).unwrap();
+        std::fs::write(root.join("build.omg"), &app_build).unwrap();
+        std::fs::write(root.join("main.omg"), APP_MAIN).unwrap();
+        std::fs::write(root.join("note.txt"), b"host sentinel").unwrap();
+
+        let build = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(["build", "--compare-tests", "--build-dir"])
+            .arg(outputs.path())
+            .args(["--target", target, "build.omg"])
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&build.stderr);
+        assert!(build.status.success(), "{stderr}");
+        for (test, group) in [
+            ("first_file", "Checks::file"),
+            ("second_file", "Checks::file"),
+            ("pure_check", "Checks::pure"),
+        ] {
+            let row = stderr
+                .lines()
+                .find(|row| row.contains(&format!("test `{test}` in group `{group}`")))
+                .unwrap_or_else(|| panic!("{stderr}"));
+            assert!(
+                row.contains("passed on Psi interpreter")
+                    && row.contains("native/Psi comparison agrees"),
+                "{row}"
+            );
+        }
+        assert_eq!(
+            std::fs::read(root.join("note.txt")).unwrap(),
+            b"host sentinel"
+        );
+
+        let app_status = Command::new(outputs.path().join("omega-program"))
+            .stdin(Stdio::null())
+            .status()
+            .expect("the published application runs");
+        assert!(app_status.success(), "application exited with {app_status}");
     }
 }

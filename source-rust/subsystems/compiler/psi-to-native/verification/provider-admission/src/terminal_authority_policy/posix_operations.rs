@@ -112,6 +112,7 @@ fn reviewed_import(
             (b"_fstat", METADATA),
             (b"_fstatat", METADATA),
             (b"_readlink", METADATA),
+            (b"_realpath", METADATA),
             (b"_chmod", SET_METADATA),
             (b"_fchmod", SET_METADATA),
             (b"_futimens", SET_METADATA),
@@ -146,22 +147,29 @@ fn reviewed_import(
                 });
             }
         }
-        for (target, version) in [
-            (LinuxX64, b"GLIBC_2.2.5".as_slice()),
-            (LinuxArm64, b"GLIBC_2.17"),
+        for (target, symbol, version, classes) in [
+            (
+                LinuxX64,
+                b"__errno_location".as_slice(),
+                b"GLIBC_2.2.5".as_slice(),
+                &[][..],
+            ),
+            (LinuxArm64, b"__errno_location", b"GLIBC_2.17", &[]),
+            (LinuxX64, b"realpath", b"GLIBC_2.3", METADATA),
+            (LinuxArm64, b"realpath", b"GLIBC_2.17", METADATA),
         ] {
             let locator = target::normalize_foreign_locator(
                 target::ForeignLocatorCandidate::ElfVersioned {
                     object: b"libc.so.6".to_vec(),
-                    symbol: b"__errno_location".to_vec(),
+                    symbol: symbol.to_vec(),
                     version: version.to_vec(),
                 },
                 target,
             )
-            .expect("reviewed glibc error-state import");
+            .expect("reviewed glibc filesystem import");
             imports.push(PosixImport {
                 locator: locator.identity_digest(),
-                classes: &[],
+                classes,
             });
         }
         imports

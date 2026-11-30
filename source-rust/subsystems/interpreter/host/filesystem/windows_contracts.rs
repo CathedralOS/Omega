@@ -16,6 +16,7 @@ use terminal_psi::{BoundaryMachineDeclaration, BoundaryMachineResult, Structural
 pub(super) struct Contract {
     pub effect: Effect,
     pub symbol: &'static [u8],
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub parameters: &'static [Formal],
 }
 
