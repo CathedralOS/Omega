@@ -1,0 +1,337 @@
+//! `ClauseBindings` implementation for symbolic declaration formation scopes.
+
+use semantic_vocabulary::{
+    CanonicalStructuralPathSegment as Segment, ContentPlaceVersion as Version, PlaceId,
+    Proposition, ScalarTerm, ScalarType, StructuralCaseId, ValueId,
+};
+use terminal_psi::StructuralAccess;
+use terminal_semantics::CanonicalScalarGoal;
+use terminal_semantics::substitution::clauses::ClauseBindings;
+
+use super::scope::{BindingError, Observation, Scope};
+
+impl ClauseBindings for Scope<'_, '_> {
+    type Error = BindingError;
+    fn requires_complete_terms(&self) -> bool {
+        true
+    }
+    fn validate_float_meaning_source(&mut self, _source: &ScalarTerm) -> Result<(), Self::Error> {
+        // Formation checks a symbolic declaration equation. It mints no
+        // concrete projection or runtime owner. Actual call imports perform
+        // source correspondence after their ordinary argument substitution.
+        Ok(())
+    }
+    fn value(&mut self, id: ValueId, ty: ScalarType) -> Result<ScalarTerm, BindingError> {
+        let mut candidates = self
+            .inputs
+            .iter()
+            .copied()
+            .chain(self.result.filter(|_| self.completion))
+            .filter(|value| value.id == id);
+        let value = candidates
+            .next()
+            .ok_or("contract value has no declared input or available result")?;
+        if candidates.next().is_some() || value.scalar_type != ty {
+            return Err("contract value has ambiguous or inconsistent declaration".into());
+        }
+        let ty = self.remap_scalar_type(ty)?;
+        self.observe(Observation::Input(id), ty)
+    }
+
+    fn field(
+        &mut self,
+        version: Version,
+        place: PlaceId,
+        path: &[Segment],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, BindingError> {
+        let (index, root) = self.root(place)?;
+        let path = self.subject_path(path);
+        if version == Version::Entry && !root.has_entry {
+            return Err("contract result or data subject has no entry observation".into());
+        }
+        // A nominal view element does not prove that the element exists.
+        // Fixed arrays carry their extent; open views need a separate bound.
+        for (depth, segment) in path.iter().enumerate() {
+            if matches!(segment, Segment::FixedIndex(_)) {
+                let prefix = terminal_semantics::canonical_structural_path_tip(
+                    self.module.types.structural_types.iter(),
+                    root.ty,
+                    &path[..depth],
+                )
+                .ok_or("contract index lost its exact declared collection")?;
+                if !matches!(
+                    prefix.shape,
+                    terminal_psi::StructuralTypeShape::FixedArray { .. }
+                ) {
+                    return Err(
+                        "contract view index needs an established extent observation".into(),
+                    );
+                }
+            }
+        }
+        let found = terminal_semantics::canonical_primitive_read_type(
+            self.module.types.structural_types.iter(),
+            root.ty,
+            &path,
+        )
+        .ok_or("contract field is not an admitted scalar projection")?;
+        if found != ty {
+            return Err("contract field scalar type differs from its declaration".into());
+        }
+        let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
+        let version = if root.has_entry && (!self.completion || !live || version == Version::Entry)
+        {
+            Version::Entry
+        } else {
+            Version::Current
+        };
+        self.observe(Observation::Field(version, index, path.into_owned()), ty)
+    }
+
+    fn structural_read(
+        &mut self,
+        place: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, BindingError> {
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarReadProjection};
+        use terminal_psi::ArrayExtent;
+        let (root_index, root) = self.root(place)?;
+        let path = self
+            .subject_prefix
+            .iter()
+            .copied()
+            .map(ScalarReadProjection::from)
+            .chain(path.iter().cloned())
+            .collect::<Vec<_>>();
+        if path.last() == Some(&ScalarReadProjection::Alignment) {
+            if root.access == StructuralAccess::WriteOnlyBorrow {
+                return Err("location alignment requires a readable storage root".into());
+            }
+            if path
+                .iter()
+                .any(|step| matches!(step, ScalarReadProjection::Static(Segment::Case(_))))
+            {
+                // This scope does not bind an active case. The payload has
+                // storage only while its own case is selected.
+                return Err("location alignment of a payload needs its active case".into());
+            }
+        }
+        let mut indices = Vec::new();
+        let actual = terminal_semantics::structural_read_type_with_extents(
+            self.module.types.structural_types.iter(),
+            root.ty,
+            &path,
+            |position, extent| indices.push((position, extent)),
+        )
+        .ok_or("contract observation has no readable scalar at its indexed path")?;
+        if actual != ty {
+            return Err("indexed contract scalar differs from its declaration".into());
+        }
+        let count = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a carrier");
+        for (position, extent) in indices {
+            let index = match &path[position] {
+                ScalarReadProjection::Index(term) => term.as_ref().clone(),
+                ScalarReadProjection::Static(Segment::FixedIndex(index)) => ScalarTerm::Integer {
+                    scalar_type: count,
+                    value: IntegerValue::Unsigned(u128::from(*index)),
+                },
+                _ => return Err("contract collection selector is absent".into()),
+            };
+            let length = match extent {
+                Some(ArrayExtent::Literal(length)) => ScalarTerm::Integer {
+                    scalar_type: count,
+                    value: IntegerValue::Unsigned(u128::from(length)),
+                },
+                Some(ArrayExtent::Parameter { owner, value }) if owner == self.diagnostic => {
+                    let ty = self
+                        .inputs
+                        .iter()
+                        .find(|row| row.id == value)
+                        .ok_or("indexed contract extent has no declared input")?
+                        .scalar_type;
+                    self.value(value, ty)?
+                }
+                Some(ArrayExtent::Application(id)) => {
+                    let scalar_type = self
+                        .module
+                        .scalars
+                        .scalar_applications
+                        .declaration(id)
+                        .and_then(|application| application.scalar_type())
+                        .ok_or("indexed contract extent has no declared application")?;
+                    ScalarTerm::Application {
+                        application: id,
+                        scalar_type,
+                    }
+                }
+                Some(ArrayExtent::Parameter { .. }) => {
+                    return Err("indexed contract extent belongs to a different declaration".into());
+                }
+                None => {
+                    // Its current count, observed on the same descriptor, bounds a view.
+                    let descriptor = path[..position]
+                        .iter()
+                        .map(|part| match part {
+                            ScalarReadProjection::Static(segment) => Some(*segment),
+                            ScalarReadProjection::Referent => Some(Segment::Referent),
+                            _ => None,
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or("indexed descriptor needs its own extent observation")?;
+                    self.descriptor_extent(root_index, root, descriptor, count)?
+                }
+            };
+            self.prove_requirement(
+                &terminal_semantics::scalar_index_bound(index, length)
+                    .ok_or("contract index has no integer count bound")?,
+                "contract index is not proved within its collection extent",
+            )?;
+        }
+        let live = root.access != StructuralAccess::Owned
+            || path.contains(&ScalarReadProjection::Referent);
+        let version = if root.has_entry && (!self.completion || !live) {
+            Version::Entry
+        } else {
+            Version::Current
+        };
+        self.observe(Observation::Indexed(version, root_index, path), ty)
+    }
+
+    fn extent(
+        &mut self,
+        place: PlaceId,
+        path: &[Segment],
+        ty: semantic_vocabulary::IntegerType,
+    ) -> Result<ScalarTerm, BindingError> {
+        let (index, root) = self.root(place)?;
+        let path = self.subject_path(path).into_owned();
+        self.descriptor_extent(index, root, path, ty)
+    }
+
+    fn byte_predicate(
+        &mut self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        place: PlaceId,
+        path: &[Segment],
+    ) -> Result<ScalarTerm, BindingError> {
+        let (index, root) = self.root(place)?;
+        let path = self.subject_path(path);
+        // A declaration shape does not establish a selected case or a view's
+        // runtime index. Those partial paths need their own observations.
+        for (depth, segment) in path.iter().enumerate() {
+            match segment {
+                Segment::Case(_) => {
+                    return Err("contract byte predicate needs an exact selected case".into());
+                }
+                Segment::FixedIndex(index) => {
+                    let prefix = terminal_semantics::canonical_structural_path_tip(
+                        self.module.types.structural_types.iter(),
+                        root.ty,
+                        &path[..depth],
+                    )
+                    .ok_or("contract byte predicate index has no exact declared collection")?;
+                    if !matches!(prefix.shape,
+                        terminal_psi::StructuralTypeShape::FixedArray { ref length, .. }
+                            if length.literal().is_some_and(|length| *index < length))
+                    {
+                        return Err(
+                            "contract byte predicate index needs a closed in-bounds array".into(),
+                        );
+                    }
+                }
+                Segment::Field(_) | Segment::Referent => {}
+            }
+        }
+        // Inline byte fields carry their descriptor on the actual field row;
+        // they need not have a separately materialized structural type row.
+        let inline = match path.split_last() {
+            Some((Segment::Field(field), prefix)) => {
+                terminal_semantics::observed_field_declaration(
+                    self.module.types.structural_types.iter(),
+                    root.ty,
+                    prefix,
+                    *field,
+                )
+                .is_some_and(|field| field.field_type.byte_sequence_carrier().is_some())
+            }
+            _ => false,
+        };
+        let declared = terminal_semantics::canonical_structural_path_tip(
+            self.module.types.structural_types.iter(),
+            root.ty,
+            &path,
+        )
+        .is_some_and(|selected| {
+            terminal_semantics::byte_predicate_carrier(
+                self.module.types.structural_types.iter(),
+                selected.id,
+            )
+        });
+        if !inline && !declared {
+            return Err(
+                "contract byte predicate has no exact byte descriptor or u8 array carrier".into(),
+            );
+        }
+        // These are private logical observations, never a runtime read or a
+        // grant of access. Actual storage availability remains independently
+        // checked. Completion cannot reuse an entry predicate of live backing.
+        let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
+        let version = if root.has_entry && (!self.completion || !live) {
+            Version::Entry
+        } else {
+            Version::Current
+        };
+        self.observe(
+            Observation::BytePredicate(version, index, path.into_owned(), predicate),
+            ScalarType::Boolean,
+        )
+    }
+
+    fn case(
+        &mut self,
+        _: PlaceId,
+        _: &[Segment],
+        _: StructuralCaseId,
+    ) -> Result<crate::CaseAnswer, BindingError> {
+        Err("partial contract under a case requires its exact case observation".into())
+    }
+
+    fn computed(&mut self, mut term: ScalarTerm) -> Result<ScalarTerm, BindingError> {
+        if let ScalarTerm::IntegerExactCast {
+            source_type,
+            target_type,
+            ..
+        } = &mut term
+        {
+            *source_type = self.remap_integer_type(*source_type)?;
+            *target_type = self.remap_integer_type(*target_type)?;
+        }
+        // The result's carrier range is unavailable while proving formation.
+        // Only the already formed operands can justify the new computation.
+        term.visit_terms(|subject: &ScalarTerm| {
+            if let Some(bound) = terminal_semantics::layout_observation_bound(
+                &self.module.scalars.scalar_applications,
+                subject,
+            ) && !self.facts.equations.contains(&bound)
+            {
+                self.facts.equations.push(bound);
+            }
+        });
+        if let Some(goal) = CanonicalScalarGoal::for_term(&term).map_err(|_| {
+            BindingError::Unsupported("contract computation has inconsistent scalar semantics")
+        })? {
+            let goal = goal.kernel_proposition().map_err(|_| {
+                BindingError::Unsupported("contract arithmetic has no canonical scalar goal")
+            })?;
+            self.prove(&goal)?;
+        }
+        let value = self.observe(Observation::Computed(term.clone()), term.scalar_type())?;
+        let equation = Proposition::Equal(value.clone(), term);
+        if !self.facts.equations.contains(&equation) {
+            self.facts.equations.push(equation);
+        }
+        Ok(value)
+    }
+}
