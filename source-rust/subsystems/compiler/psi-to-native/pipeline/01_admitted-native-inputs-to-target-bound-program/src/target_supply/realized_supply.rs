@@ -346,7 +346,8 @@ impl SelectedProviderRealization {
                     .as_deref()
                     .filter(|owner| !owner.is_empty())
                     .ok_or("selected checked provider has no exact choosing declaration")?;
-                let candidates = target_provider_admission::selected_provider_candidate_rows(plan, module)?;
+                let candidates =
+                    target_provider_admission::selected_provider_candidate_rows(plan, module)?;
                 if candidates
                     .iter()
                     .any(|row| row.candidate_positions.is_empty())
@@ -418,6 +419,40 @@ impl SelectedProviderRealization {
         }
         let plans =
             build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(plans)?;
+        let mut independent = Vec::new();
+        for realization in &realizations {
+            let Some(import) = realization.component.as_ref() else {
+                continue;
+            };
+            let mut candidates = Vec::with_capacity(import.calls().len());
+            for call in import.calls() {
+                let boundary = module
+                    .boundary_machine(call.receiving_boundary())
+                    .ok_or("independent component call lost its receiving boundary declaration")?;
+                let requirement = module
+                    .identities
+                    .text(boundary.identity)
+                    .filter(|text| !text.is_empty())
+                    .ok_or("independent component call lost its receiving requirement identity")?;
+                candidates.push((requirement.to_owned(), call.candidate()));
+            }
+            let outgoing_requirements = import
+                .component()
+                .outgoing()
+                .iter()
+                .filter(|row| {
+                    row.class == component_description::records::OutgoingAuthorityClass::BoundaryRequirement
+                })
+                .map(|row| row.identity.clone())
+                .collect();
+            independent.push(target_provider_admission::IndependentProviderModule {
+                plan_digest: import.plan(),
+                module: import.component().module(),
+                candidates,
+                outgoing_requirements,
+            });
+        }
+        target_provider_admission::validate_provider_composition(module, &plans, &independent)?;
         Ok(Self {
             program,
             target: Some(target.to_owned()),

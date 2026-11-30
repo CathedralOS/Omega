@@ -1,12 +1,68 @@
 /*
-Receiving executable admission validates the whole-plan synchronous invocation
-graph across concrete provider selections, so a selected slot joins exactly
-one plan and no selected cycle is admitted, while opaque rows keep their
-declared ceilings.
+Receiving executable admission validates the whole-plan synchronous composition
+graph across concrete provider selections:
+1. Complete-graph acyclicity across every selected provider's realization
+   inventory (`ProgramToProvider` calls) and synchronous `invokes` edges.
+2. Reachable entry-ceiling coverage: every synchronous entry reachable through
+   the selected providers' possible edges fits the calling requirement's
+   published `invokes` ceiling.
+Both checks rerun whenever a provider is replaced.
 */
 
 use build_providers::plans::{ProviderBinding, ProviderPlan};
 use service_surface::ServiceSynchronousInvocation;
+use std::collections::BTreeSet;
+
+/// One synchronous entry identity (`invokes` target) carried through composition.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SynchronousEntryIdentity {
+    /// Canonical application identity (or declaration path for authored rows).
+    pub application: String,
+    /// Authored trait declaration path when distinct from `application`.
+    pub declaration: Option<String>,
+    /// Owning package identity of the entry trait, when known.
+    pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
+}
+
+impl SynchronousEntryIdentity {
+    pub fn covered_by(&self, allowed: &[ServiceSynchronousInvocation]) -> bool {
+        allowed.iter().any(|entry| match entry {
+            ServiceSynchronousInvocation::Service(name) => {
+                *name == self.application
+                    || self
+                        .declaration
+                        .as_deref()
+                        .is_some_and(|declaration| declaration == name)
+            }
+            ServiceSynchronousInvocation::Parameter(_)
+            | ServiceSynchronousInvocation::ProjectedParameter { .. } => false,
+        })
+    }
+
+    pub fn display_name(&self) -> &str {
+        self.declaration.as_deref().unwrap_or(&self.application)
+    }
+
+    pub(crate) fn as_boundary_target(&self) -> SynchronousBoundaryTarget {
+        match (&self.declaration, self.package) {
+            (Some(declaration), package) => SynchronousBoundaryTarget::Application {
+                declaration: declaration.clone(),
+                package,
+                application: Some(self.application.clone()),
+            },
+            (None, package) => SynchronousBoundaryTarget::Application {
+                declaration: self.application.clone(),
+                package,
+                application: None,
+            },
+        }
+    }
+}
+
+pub(crate) struct ProviderRowInvocationFacts {
+    pub targets: Vec<SynchronousBoundaryTarget>,
+    pub direct_entries: Vec<SynchronousEntryIdentity>,
+}
 
 pub(crate) enum SynchronousBoundaryTarget {
     Application {
@@ -16,6 +72,7 @@ pub(crate) enum SynchronousBoundaryTarget {
     },
     Selected {
         plan: build_providers::plans::ProviderPlanDigest,
+        requirement: Option<String>,
         label: String,
     },
 }
@@ -26,17 +83,34 @@ impl SynchronousBoundaryTarget {
         match self {
             Self::Selected { plan, .. } => target.identity_digest() == *plan,
             Self::Application {
+                declaration,
                 package,
                 application: Some(application),
-                ..
-            } => schema
-                .declaration
-                .receiver_applications
-                .iter()
-                .any(|receiver| {
-                    schema.identity_text(receiver.application) == application
-                        && receiver.trait_package_identity == *package
-                }),
+            } => {
+                let matches_application =
+                    schema
+                        .declaration
+                        .receiver_applications
+                        .iter()
+                        .any(|receiver| {
+                            schema.identity_text(receiver.application) == application
+                                && (package.is_none()
+                                    || receiver.trait_package_identity == *package)
+                        });
+                let matches_unparameterized =
+                    schema
+                        .declaration
+                        .receiver_applications
+                        .iter()
+                        .any(|receiver| {
+                            receiver.argument_identities.is_empty()
+                                && receiver.lifetime_argument_identities.is_empty()
+                                && schema.identity_text(receiver.trait_name) == declaration
+                                && (package.is_none()
+                                    || receiver.trait_package_identity == *package)
+                        });
+                matches_application || matches_unparameterized
+            }
             Self::Application {
                 declaration,
                 package,
@@ -58,6 +132,22 @@ impl SynchronousBoundaryTarget {
         }
     }
 
+    fn target_row(&self, target: &ProviderPlan) -> Option<usize> {
+        let Self::Selected {
+            requirement: Some(requirement),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let mut matching = target.rows.iter().enumerate().filter(|(_, row)| {
+            target.identities.text(row.requirement_identity) == requirement
+                || target.identities.text(row.declared_requirement_identity) == requirement
+        });
+        let (index, _) = matching.next()?;
+        matching.next().is_none().then_some(index)
+    }
+
     fn description(&self) -> &str {
         match self {
             Self::Application {
@@ -70,16 +160,26 @@ impl SynchronousBoundaryTarget {
     }
 }
 
-pub(crate) fn validate_selected_synchronous_invocation_cycles<'plan>(
+struct RowComposition<'plan> {
+    plan_index: usize,
+    requirement: &'plan str,
+    allowed_entries: &'plan [ServiceSynchronousInvocation],
+    direct_entries: Vec<SynchronousEntryIdentity>,
+    edges: Vec<(usize, Option<usize>)>,
+}
+
+pub(crate) fn validate_selected_synchronous_composition<'plan>(
     selected_plans: impl IntoIterator<Item = &'plan ProviderPlan>,
-    mut checked_targets: impl FnMut(
+    mut checked_row_facts: impl FnMut(
         &ProviderPlan,
         &build_providers::plans::ProviderPlanRow,
     )
-        -> Result<Vec<SynchronousBoundaryTarget>, diagnostics::Diagnostic>,
+        -> Result<ProviderRowInvocationFacts, diagnostics::Diagnostic>,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
     let selected = exact_selected_synchronous_plans(selected_plans)?;
-    let mut edges = vec![Vec::<usize>::new(); selected.len()];
+    let mut plan_edges = vec![Vec::<usize>::new(); selected.len()];
+    let mut rows_by_plan: Vec<Vec<RowComposition<'plan>>> =
+        selected.iter().map(|_| Vec::new()).collect();
     let mut diagnostics = Vec::new();
     for (source_index, source) in selected.iter().enumerate() {
         let mut applications = source
@@ -120,30 +220,54 @@ pub(crate) fn validate_selected_synchronous_invocation_cycles<'plan>(
                 )));
                 continue;
             };
+            if let Err(reason) = ServiceSynchronousInvocation::validate_entries(
+                &method.synchronous_invocations,
+                method.parameter_count,
+            ) {
+                diagnostics.push(diagnostics::Diagnostic::error(format!(
+                    "ProviderPlan `{}` exact overload `{}`: {reason}",
+                    source.name,
+                    source.schema.identity_text(method.requirement_identity),
+                )));
+                continue;
+            }
             // The iteration already names the selected call. Several closed
             // calls can share this declared method without sharing a binding.
             let row = binding;
-            let target_names = match &row.binding {
-                ProviderBinding::CheckedAdapter { .. } => checked_targets(source, row),
-                _ => exact_authored_invocations(source, method).map(|targets| {
-                    targets
-                        .into_iter()
+            let facts = match &row.binding {
+                ProviderBinding::CheckedAdapter { .. } => checked_row_facts(source, row),
+                _ => exact_authored_invocations(source, method).map(|entries| {
+                    let targets = entries
+                        .iter()
                         .map(|declaration| SynchronousBoundaryTarget::Application {
-                            declaration,
+                            declaration: declaration.clone(),
                             package: None,
                             application: None,
                         })
-                        .collect()
+                        .collect();
+                    let direct_entries = entries
+                        .into_iter()
+                        .map(|application| SynchronousEntryIdentity {
+                            application,
+                            declaration: None,
+                            package: None,
+                        })
+                        .collect();
+                    ProviderRowInvocationFacts {
+                        targets,
+                        direct_entries,
+                    }
                 }),
             };
-            let target_names = match target_names {
-                Ok(target_names) => target_names,
+            let facts = match facts {
+                Ok(facts) => facts,
                 Err(diagnostic) => {
                     diagnostics.push(diagnostic);
                     continue;
                 }
             };
-            for invoked in target_names {
+            let mut row_edges = Vec::new();
+            for invoked in facts.targets {
                 let matching_targets = selected
                     .iter()
                     .enumerate()
@@ -151,10 +275,15 @@ pub(crate) fn validate_selected_synchronous_invocation_cycles<'plan>(
                     .collect::<Vec<_>>();
                 match matching_targets.as_slice() {
                     [] => {}
-                    [(target_index, _)] if !edges[source_index].contains(target_index) => {
-                        edges[source_index].push(*target_index);
+                    [(target_index, target_plan)] => {
+                        if !plan_edges[source_index].contains(target_index) {
+                            plan_edges[source_index].push(*target_index);
+                        }
+                        let edge = (*target_index, invoked.target_row(target_plan));
+                        if !row_edges.contains(&edge) {
+                            row_edges.push(edge);
+                        }
                     }
-                    [_] => {}
                     _ => diagnostics.push(diagnostics::Diagnostic::error(format!(
                         "selected synchronous invocation `{}` from `{}::{}` is ambiguous across {} package-qualified boundary slots",
                         invoked.description(),
@@ -164,17 +293,26 @@ pub(crate) fn validate_selected_synchronous_invocation_cycles<'plan>(
                     ))),
                 }
             }
+            rows_by_plan[source_index].push(RowComposition {
+                plan_index: source_index,
+                requirement: source.schema.identity_text(method.requirement_identity),
+                allowed_entries: &method.synchronous_invocations,
+                direct_entries: facts.direct_entries,
+                edges: row_edges,
+            });
         }
     }
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
 
+    // Check 1: the complete realized graph of possible edges (realization
+    // inventories and synchronous `invokes` edges combined) must be acyclic.
     let mut color = vec![0u8; selected.len()];
     let mut path = Vec::new();
     for start in 0..selected.len() {
         if color[start] == 0
-            && let Some(cycle) = synchronous_cycle_from(start, &edges, &mut color, &mut path)
+            && let Some(cycle) = synchronous_cycle_from(start, &plan_edges, &mut color, &mut path)
         {
             let names = cycle
                 .iter()
@@ -193,7 +331,63 @@ pub(crate) fn validate_selected_synchronous_invocation_cycles<'plan>(
             ))]);
         }
     }
+
+    // Check 2: every synchronous entry reachable through the selected providers'
+    // possible edges must fit the calling requirement's `invokes` ceiling.
+    for (plan_index, rows) in rows_by_plan.iter().enumerate() {
+        for (row_index, row) in rows.iter().enumerate() {
+            let reachable = reachable_entries(&rows_by_plan, plan_index, row_index);
+            for entry in reachable {
+                if !entry.covered_by(row.allowed_entries) {
+                    diagnostics.push(diagnostics::Diagnostic::error(format!(
+                        "selected provider `{}` for `{}` reaches synchronous entry `{}`, which exceeds the requirement's `invokes` ceiling",
+                        selected[row.plan_index].name,
+                        row.requirement,
+                        entry.display_name(),
+                    )));
+                }
+            }
+        }
+    }
+    if !diagnostics.is_empty() {
+        return Err(diagnostics);
+    }
     Ok(())
+}
+
+fn reachable_entries(
+    rows_by_plan: &[Vec<RowComposition<'_>>],
+    start_plan: usize,
+    start_row: usize,
+) -> BTreeSet<SynchronousEntryIdentity> {
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![(start_plan, start_row)];
+    let mut entries = BTreeSet::new();
+    while let Some((plan_index, row_index)) = stack.pop() {
+        if !visited.insert((plan_index, row_index)) {
+            continue;
+        }
+        let Some(row) = rows_by_plan
+            .get(plan_index)
+            .and_then(|rows| rows.get(row_index))
+        else {
+            continue;
+        };
+        entries.extend(row.direct_entries.iter().cloned());
+        for &(target_plan, target_row) in &row.edges {
+            match target_row {
+                Some(row_index) => stack.push((target_plan, row_index)),
+                None => {
+                    if let Some(rows) = rows_by_plan.get(target_plan) {
+                        for row_index in 0..rows.len() {
+                            stack.push((target_plan, row_index));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    entries
 }
 
 fn exact_selected_synchronous_plans<'plan>(
