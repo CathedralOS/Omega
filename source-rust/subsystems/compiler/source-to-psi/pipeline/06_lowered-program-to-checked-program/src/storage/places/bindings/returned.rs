@@ -1,0 +1,346 @@
+use super::super::*;
+
+/// Input substitution and returned storage share the existing clause binding
+/// interface. The result uses its actual returned storage, and borrowed inputs
+/// use their captured storage at completion. Owned inputs and explicit entry
+/// reads keep the input observation. All use the same checked storage walk.
+pub(crate) struct Returned<'s, 'a, Inputs> {
+    pub(in crate::storage::places) inputs: Inputs,
+    pub(in crate::storage::places) input_formals:
+        &'s [terminal_psi::StructuralParameterDeclaration],
+    pub(in crate::storage::places) storage: &'s Storage<'a>,
+    pub(in crate::storage::places) tables: &'s MachineTables,
+    pub(in crate::storage::places) structural: Option<(PlaceId, Lineage)>,
+    pub(in crate::storage::places) scalar: Option<(ValueId, ValueId)>,
+    pub(in crate::storage::places) point: ProgramPoint,
+    pub(in crate::storage::places) concerns: Construct,
+}
+
+/// Keep the actual place selected when the invocation's arguments were
+/// evaluated. A completion read changes its observation point, never the
+/// argument or the reference identity it follows.
+pub(crate) trait InputPlaces<'a>: crate::Bindings<Error = crate::Unbound> {
+    fn references(&mut self) -> &mut DescriptorAnalysis<'a>;
+    fn input_place(
+        &self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<Lineage, crate::Unbound>;
+}
+
+impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
+    pub(in crate::storage::places) fn formal_access(
+        &self,
+        root: PlaceId,
+    ) -> Result<terminal_psi::StructuralAccess, crate::Unbound> {
+        terminal_psi::StructuralParameterDeclaration::find_by_place(self.input_formals, root)
+            .map(|formal| formal.access)
+            .ok_or(crate::Unbound::Unsupported(
+                "a completion clause names storage that is no formal",
+            ))
+    }
+
+    pub(in crate::storage::places) fn result_place(&self, root: PlaceId) -> Option<&Lineage> {
+        let (declared, actual) = self.structural.as_ref()?;
+        (*declared == root || (actual.segments.is_empty() && actual.root == root)).then_some(actual)
+    }
+
+    /// The data subject a clause of the result names when `root` is the
+    /// declared structural result, and `None` for any other storage.
+    pub(in crate::storage::places) fn result_subject(
+        &self,
+        root: PlaceId,
+    ) -> Result<Option<PlaceId>, crate::Unbound> {
+        if self.result_place(root).is_none() {
+            return Ok(None);
+        }
+        terminal_check_tables::program::self_place()
+            .map(Some)
+            .ok_or(crate::Unbound::Unsupported("data subject identity"))
+    }
+
+    pub(in crate::storage::places) fn owned_inputs(
+        &mut self,
+        root: PlaceId,
+    ) -> Result<&mut Inputs, crate::Unbound> {
+        if self.formal_access(root)? != terminal_psi::StructuralAccess::Owned {
+            return Err(crate::Unbound::Unsupported(
+                "borrowed completion storage has no post-call observation",
+            ));
+        }
+        Ok(&mut self.inputs)
+    }
+
+    pub(in crate::storage::places) fn held(&mut self) -> Result<Held<'_, 'a>, crate::Unbound> {
+        let (_, place) = self.structural.as_ref().ok_or(crate::Unbound::Unsupported(
+            "no structural result correspondence",
+        ))?;
+        let (block, up_to) = self
+            .storage
+            .graph
+            .locate(self.point)
+            .map_err(crate::Unbound::Refused)?;
+        Ok(Held {
+            point: Some(self.point),
+            storage: self.storage,
+            references: self.inputs.references(),
+            tables: self.tables,
+            place,
+            block,
+            up_to,
+            concerns: self.concerns,
+        })
+    }
+
+    pub(in crate::storage::places) fn held_at<'p>(
+        &'p mut self,
+        place: &'p Lineage,
+    ) -> Result<Held<'p, 'a>, crate::Unbound> {
+        let (block, up_to) = self
+            .storage
+            .graph
+            .locate(self.point)
+            .map_err(crate::Unbound::Refused)?;
+        Ok(Held {
+            point: Some(self.point),
+            storage: self.storage,
+            references: self.inputs.references(),
+            tables: self.tables,
+            place,
+            block,
+            up_to,
+            concerns: self.concerns,
+        })
+    }
+}
+
+impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
+    type Error = crate::Unbound;
+
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        if self
+            .structural
+            .as_ref()
+            .is_some_and(|(declared, _)| *declared == subject.root())
+        {
+            return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                self.whole_input(subject.root())?,
+                subject.path().to_vec(),
+            ));
+        }
+        self.formal_access(subject.root())?;
+        self.inputs.identity_input(subject)
+    }
+    fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
+        if let Some((declared, actual)) = self.structural.clone()
+            && declared == root
+            && actual.segments.is_empty()
+        {
+            let (block, up_to) = self
+                .storage
+                .graph
+                .locate(self.point)
+                .map_err(crate::Unbound::Refused)?;
+            let mut trace = self.storage.budget();
+            trace.observations = Observations::WholeInput;
+            if let Ok(Reached::Input(origin)) = self.storage.reaching(
+                self.inputs.references(),
+                self.tables,
+                Asked::Contents(&actual),
+                (block, up_to),
+                &mut trace,
+                self.concerns,
+            ) {
+                return Ok(origin);
+            }
+            return Ok(actual.root);
+        }
+        let _ = self.formal_access(root)?;
+        self.inputs.whole_input(root)
+    }
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
+        self.storage.validate_float_meaning_source(source)
+    }
+
+    fn value(
+        &mut self,
+        id: ValueId,
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        if let Some((formal, actual)) = self.scalar
+            && id == formal
+        {
+            if self.tables.values.get(actual).map(|row| row.scalar_type) != Some(scalar_type) {
+                return Err(crate::Unbound::Unsupported(
+                    "returned scalar type differs from its contract",
+                ));
+            }
+            return Ok(ScalarTerm::value(actual, scalar_type));
+        }
+        self.inputs.value(id, scalar_type)
+    }
+    fn field(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        if let Some(subject) = self.result_subject(root)? {
+            if version == semantic_vocabulary::ContentPlaceVersion::Entry {
+                return Err(crate::Unbound::Unsupported(
+                    "a result has no invocation-entry contents",
+                ));
+            }
+            return self.held()?.field(version, subject, path, scalar_type);
+        }
+        let access = self.formal_access(root)?;
+        if version == semantic_vocabulary::ContentPlaceVersion::Entry
+            || access == terminal_psi::StructuralAccess::Owned
+        {
+            return self.inputs.field(version, root, path, scalar_type);
+        }
+        let actual = self.inputs.input_place(root, path)?;
+        let subject = terminal_check_tables::program::self_place()
+            .ok_or(crate::Unbound::Unsupported("data subject identity"))?;
+        self.held_at(&actual)?.field(
+            semantic_vocabulary::ContentPlaceVersion::Current,
+            subject,
+            &[],
+            scalar_type,
+        )
+    }
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, _)) = path.split_last() {
+            if self
+                .structural
+                .as_ref()
+                .is_some_and(|(declared, _)| *declared == root)
+            {
+                return Err(crate::Unbound::Unproved(
+                    "the returned storage needs its own alignment correspondence",
+                ));
+            }
+            // A loan keeps its location through completion. The input binding
+            // accepts the correspondence only if the selected address is stable.
+            return self.inputs.structural_read(root, path, ty);
+        }
+        // The selectors have already been substituted into this activation.
+        // Resolve the returned storage or the actual borrowed input at completion.
+        let (actual, shared_input) = if let Some(result) = self.result_place(root) {
+            (result.clone(), false)
+        } else {
+            let access = self.formal_access(root)?;
+            if access == StructuralAccess::Owned {
+                return self.inputs.structural_read(root, path, ty);
+            }
+            if !terminal_psi::structural_access_covers(access, StructuralAccess::SharedBorrow) {
+                return Err(crate::Unbound::Unsupported(
+                    "a clause reads a write-only input",
+                ));
+            }
+            (
+                self.inputs.input_place(root, &[])?,
+                access == StructuralAccess::SharedBorrow,
+            )
+        };
+        let observed = indexed_place(
+            self.storage,
+            self.inputs.references(),
+            self.tables,
+            actual,
+            path,
+            self.point,
+        )
+        .and_then(|leaf| self.held_at(&leaf)?.observation(&leaf, ty));
+        match observed {
+            Err(crate::Unbound::Unproved(_)) if shared_input => {
+                self.inputs.structural_read(root, path, ty)
+            }
+            other => other,
+        }
+    }
+
+    fn field_alternatives(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+        if let Some(subject) = self.result_subject(root)? {
+            if version == semantic_vocabulary::ContentPlaceVersion::Entry {
+                return Err(crate::Unbound::Unsupported(
+                    "a result has no invocation-entry contents",
+                ));
+            }
+            return self
+                .held()?
+                .field_alternatives(version, subject, path, scalar_type);
+        }
+        let access = self.formal_access(root)?;
+        if version == semantic_vocabulary::ContentPlaceVersion::Entry
+            || access == StructuralAccess::Owned
+        {
+            return self
+                .inputs
+                .field_alternatives(version, root, path, scalar_type);
+        }
+        let actual = self.inputs.input_place(root, path)?;
+        self.held_at(&actual)?
+            .observation_alternatives(&actual, scalar_type)
+    }
+
+    fn extent(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: semantic_vocabulary::IntegerType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        if let Some(subject) = self.result_subject(root)? {
+            return self.held()?.extent(subject, path, scalar_type);
+        }
+        if self.formal_access(root)? == terminal_psi::StructuralAccess::Owned {
+            return self.inputs.extent(root, path, scalar_type);
+        }
+        let actual = self.inputs.input_place(root, path)?;
+        self.held_at(&actual)?.extent_of(&actual, scalar_type)
+    }
+    /// A shared input view shows at completion the bytes it showed at entry:
+    /// nothing writes through a shared borrow.
+    fn byte_predicate(
+        &mut self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        if let Some(subject) = self.result_subject(root)? {
+            return self.held()?.byte_predicate(predicate, subject, path);
+        }
+        if self.formal_access(root)? != terminal_psi::StructuralAccess::SharedBorrow {
+            return Err(crate::Unbound::Unsupported(
+                "a byte predicate at completion of other than a shared input view",
+            ));
+        }
+        self.inputs.byte_predicate(predicate, root, path)
+    }
+    fn case(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Result<crate::CaseAnswer, crate::Unbound> {
+        if let Some(subject) = self.result_subject(root)? {
+            return self.held()?.case(subject, path, case);
+        }
+        self.owned_inputs(root)?.case(root, path, case)
+    }
+}

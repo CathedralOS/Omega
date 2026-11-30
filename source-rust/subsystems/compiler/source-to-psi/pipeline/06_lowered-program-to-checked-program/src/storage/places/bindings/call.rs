@@ -1,0 +1,646 @@
+use super::super::*;
+use super::call_observations::canonical_segment;
+
+/// See `Storage::at_call`.
+pub(crate) struct AtCall<'s, 'a> {
+    pub(in crate::storage::places) storage: &'s Storage<'a>,
+    pub(in crate::storage::places) references: &'s mut DescriptorAnalysis<'a>,
+    pub(in crate::storage::places) tables: &'s MachineTables,
+    pub(in crate::storage::places) scalars: Vec<ValueId>,
+    /// The record actuals, in the callee's structural lane order.
+    pub(in crate::storage::places) places: Vec<Lineage>,
+    pub(in crate::storage::places) callee_formals:
+        &'s [terminal_psi::StructuralParameterDeclaration],
+    pub(in crate::storage::places) extent_owner: Option<MachineId>,
+    pub(in crate::storage::places) block: BlockId,
+    pub(in crate::storage::places) up_to: usize,
+    pub(in crate::storage::places) concerns: Construct,
+}
+
+/// A logical application's subjects, each read where its edge leaves.
+pub(in crate::storage::places) struct TheoremSubjects<'t, 's, 'a> {
+    pub(in crate::storage::places) subjects: &'t [ScalarTerm],
+    /// Each sum subject's place in the contract, and the sum formal of this
+    /// machine the application gives it.
+    pub(in crate::storage::places) sums: &'t [(PlaceId, PlaceId)],
+    pub(in crate::storage::places) held: AtCall<'s, 'a>,
+}
+
+impl TheoremSubjects<'_, '_, '_> {
+    pub(in crate::storage::places) fn is_formal(&self, place: PlaceId) -> bool {
+        self.held
+            .callee_formals
+            .iter()
+            .any(|formal| formal.place == place)
+    }
+
+    /// The place at `path` beneath a sum this machine establishes, read in
+    /// place as a record it establishes is.
+    pub(in crate::storage::places) fn established(
+        &self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<Lineage, crate::Unbound> {
+        let storage = self.held.storage;
+        let concerns = self.held.concerns;
+        let base = Lineage {
+            root,
+            segments: Vec::new(),
+        };
+        let established =
+            storage
+                .projection_type(&base, concerns)
+                .ok_or(crate::Unbound::Unsupported(
+                    "logical sum subject has no type",
+                ))?;
+        storage.actual_projection(&base, established, path, concerns)
+    }
+
+    pub(in crate::storage::places) fn sum(&self, root: PlaceId) -> Result<PlaceId, crate::Unbound> {
+        self.sums
+            .iter()
+            .find(|(subject, _)| *subject == root)
+            .map(|&(_, actual)| actual)
+            .ok_or(crate::Unbound::Unsupported(
+                "a logical contract's clause observes storage",
+            ))
+    }
+}
+
+impl crate::Bindings for TheoremSubjects<'_, '_, '_> {
+    type Error = crate::Unbound;
+
+    fn value(
+        &mut self,
+        id: ValueId,
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let subject = usize::try_from(id.get() - 1)
+            .ok()
+            .and_then(|position| self.subjects.get(position))
+            .filter(|subject| subject.scalar_type() == scalar_type)
+            .ok_or(crate::Unbound::Unsupported(
+                "logical clause names a subject the application does not supply",
+            ))?;
+        match subject {
+            ScalarTerm::IntegerField {
+                version,
+                root,
+                path,
+                ..
+            }
+            | ScalarTerm::BooleanField {
+                version,
+                root,
+                path,
+            }
+            | ScalarTerm::IeeeFloatField {
+                version,
+                root,
+                path,
+                ..
+            } if self
+                .held
+                .callee_formals
+                .iter()
+                .any(|formal| formal.place == *root) =>
+            {
+                crate::Bindings::field(&mut self.held, *version, *root, path, scalar_type)
+            }
+            // A record this machine establishes is read in place: its
+            // contents reaching the edge are the subject's value.
+            ScalarTerm::IntegerField { root, path, .. }
+            | ScalarTerm::BooleanField { root, path, .. }
+            | ScalarTerm::IeeeFloatField { root, path, .. } => {
+                let storage = self.held.storage;
+                let concerns = self.held.concerns;
+                let base = Lineage {
+                    root: *root,
+                    segments: Vec::new(),
+                };
+                let established =
+                    storage
+                        .projection_type(&base, concerns)
+                        .ok_or(crate::Unbound::Unsupported(
+                            "logical data subject's record has no type",
+                        ))?;
+                let place = storage.actual_projection(&base, established, path, concerns)?;
+                self.held.held_at(&place).observation(&place, scalar_type)
+            }
+            other => Ok(other.clone()),
+        }
+    }
+
+    // A sum subject's case and payloads are those of the sum the application
+    // gives it, held where the edge leaves: a formal's through the call-site
+    // bindings, and an established sum's read in place.
+    fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, crate::Unbound> {
+        let actual = self.sum(root)?;
+        if !self.is_formal(actual) {
+            return Ok(actual);
+        }
+        crate::Bindings::whole_input(&mut self.held, actual)
+    }
+
+    fn field(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let actual = self.sum(root)?;
+        if self.is_formal(actual) {
+            return crate::Bindings::field(&mut self.held, version, actual, path, scalar_type);
+        }
+        let place = self.established(actual, path)?;
+        self.held.held_at(&place).observation(&place, scalar_type)
+    }
+
+    fn case(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Result<CaseAnswer, crate::Unbound> {
+        let actual = self
+            .sum(root)
+            .map_err(|_| crate::Unbound::Unsupported("a logical contract's clause tests a case"))?;
+        if self.is_formal(actual) {
+            return crate::Bindings::case(&mut self.held, actual, path, case);
+        }
+        let place = self.established(actual, path)?;
+        self.held
+            .held_at(&place)
+            .case_at(&place, case)
+            .map_err(crate::Unbound::Refused)?
+            .ok_or(crate::Unbound::Unproved(
+                "nothing says which case the sum a theorem is applied to holds there",
+            ))
+    }
+}
+
+impl<'a> AtCall<'_, 'a> {
+    pub(in crate::storage::places) fn actual(
+        &self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<Lineage, crate::Unbound> {
+        // The callee's root is one of its record formals; the actual is the
+        // place at the same position of the structural lane.
+        let formal = self
+            .callee_formals
+            .iter()
+            .find(|parameter| parameter.place == root)
+            .ok_or(crate::Unbound::Unsupported(
+                "clause names storage that is no record formal of the callee",
+            ))?;
+        self.storage.actual_projection(
+            self.contract_actual(formal)?,
+            formal.structural_type,
+            path,
+            self.concerns,
+        )
+    }
+
+    pub(in crate::storage::places) fn readable_actual(
+        &self,
+        formal: &terminal_psi::StructuralParameterDeclaration,
+    ) -> Result<&Lineage, crate::Unbound> {
+        if !terminal_psi::structural_access_covers(
+            formal.access,
+            terminal_psi::StructuralAccess::SharedBorrow,
+        ) {
+            return Err(crate::Unbound::Unsupported(
+                "a clause reads a write-only input",
+            ));
+        }
+        self.contract_actual(formal)
+    }
+
+    pub(in crate::storage::places) fn contract_actual(
+        &self,
+        formal: &terminal_psi::StructuralParameterDeclaration,
+    ) -> Result<&Lineage, crate::Unbound> {
+        usize::try_from(formal.position)
+            .ok()
+            .and_then(|position| self.places.get(position))
+            .ok_or(crate::Unbound::Unsupported(
+                "clause names storage that is no record formal of the callee",
+            ))
+    }
+
+    pub(crate) fn observations(&mut self) -> CallObservations<'_, 'a> {
+        let mut readable = Vec::new();
+        for (position, formal) in self.callee_formals.iter().enumerate() {
+            let Ok(actual) = self.readable_actual(formal) else {
+                continue;
+            };
+            let mut place = actual.clone();
+            for _ in 0..=self.storage.lowered.structural_places.len() {
+                let source = self.transfer_source(&place);
+                readable.push((place, position));
+                let Some(source) = source else {
+                    break;
+                };
+                place = source;
+            }
+        }
+        readable.sort_unstable();
+        CallObservations {
+            storage: self.storage,
+            references: self.references,
+            tables: self.tables,
+            callee_formals: self.callee_formals,
+            block: self.block,
+            up_to: self.up_to,
+            concerns: self.concerns,
+            readable,
+            places: &self.places,
+            extents: None,
+            contents: BTreeMap::new(),
+            projections: None,
+            terms: Vec::new(),
+        }
+    }
+
+    /// Trace the whole value at a root through copies and incoming edges
+    /// to the input or operation that established it.
+    pub(in crate::storage::places) fn reaching_whole_root(
+        &mut self,
+        root: PlaceId,
+    ) -> Result<Reached, crate::Unbound> {
+        let whole = Lineage {
+            root,
+            segments: Vec::new(),
+        };
+        let mut trace = self.storage.budget();
+        trace.observations = Observations::WholeInput;
+        self.storage
+            .reaching(
+                self.references,
+                self.tables,
+                Asked::Contents(&whole),
+                (self.block, self.up_to),
+                &mut trace,
+                self.concerns,
+            )
+            .map_err(crate::Unbound::Refused)
+    }
+
+    /// An inline cell of a caller input that still holds its entry
+    /// contents: a shared input always, a `@mutable` one when its whole
+    /// contents reach this call from entry unchanged. A clause may name that
+    /// cell even if no operation captures its index.
+    pub(in crate::storage::places) fn entry_input_read(
+        &mut self,
+        actual: &Lineage,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<Option<ScalarTerm>, crate::Unbound> {
+        let reached = self.reaching_whole_root(actual.root)?;
+        let contents = if reached == Reached::Input(actual.root) {
+            EntryContents::Unwritten
+        } else {
+            EntryContents::MaybeWritten
+        };
+        if let Some(read) = self
+            .storage
+            .entry_read(self.tables, actual, path, ty, contents)
+        {
+            return Ok(Some(read));
+        }
+        // An actual whose whole value is still another input's entry value,
+        // such as a slice lent on unchanged, names that input's storage. The
+        // copy carries the descriptor, not the storage behind it, so the
+        // source's own contents are traced separately: a `@mutable` source
+        // is named only where no write has reached it on any path.
+        let Reached::Input(source) = reached else {
+            return Ok(None);
+        };
+        if source == actual.root {
+            return Ok(None);
+        }
+        let source_reached = self.reaching_whole_root(source)?;
+        let contents = if source_reached == Reached::Input(source) {
+            EntryContents::Unwritten
+        } else {
+            EntryContents::MaybeWritten
+        };
+        let source = Lineage {
+            root: source,
+            segments: actual.segments.clone(),
+        };
+        Ok(self
+            .storage
+            .entry_read(self.tables, &source, path, ty, contents))
+    }
+
+    /// Find the source named by the operation that established this actual.
+    /// This only nominates a formal path. Its current contents are still
+    /// checked at the actual, so copies do not carry facts across overwrites.
+    pub(in crate::storage::places) fn transfer_source(&self, place: &Lineage) -> Option<Lineage> {
+        let storage = self.storage;
+        let StructuralPlaceKind::OperationResult { producer, .. } =
+            storage.root_kind(place.root, self.concerns).ok()?
+        else {
+            return None;
+        };
+        let point = storage
+            .graph
+            .locate(ProgramPoint::AfterOperation(producer))
+            .ok()?;
+        let start = storage
+            .log
+            .partition_point(|row| (row.block, row.position) < point);
+        storage.log[start..]
+            .iter()
+            .take_while(|row| (row.block, row.position) == point)
+            .find_map(|row| {
+                if row.backing.place.root != place.root || !row.backing.place.segments.is_empty() {
+                    return None;
+                }
+                let Stored::Moved(source) = &row.stored else {
+                    return None;
+                };
+                let mut source = source.clone();
+                source.segments.extend_from_slice(&place.segments);
+                (source != *place).then_some(source)
+            })
+    }
+
+    pub(in crate::storage::places) fn held_at<'p>(
+        &'p mut self,
+        place: &'p Lineage,
+    ) -> Held<'p, 'a> {
+        Held {
+            point: None,
+            storage: self.storage,
+            references: self.references,
+            tables: self.tables,
+            place,
+            block: self.block,
+            up_to: self.up_to,
+            concerns: self.concerns,
+        }
+    }
+}
+
+impl crate::Bindings for AtCall<'_, '_> {
+    type Error = crate::Unbound;
+
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        let actual = self.actual(subject.root(), subject.path())?;
+        let mut trace = self.storage.budget();
+        trace.observations = Observations::WholeInput;
+        let origin = match self
+            .storage
+            .reaching(
+                self.references,
+                self.tables,
+                Asked::Contents(&actual),
+                (self.block, self.up_to),
+                &mut trace,
+                self.concerns,
+            )
+            .map_err(crate::Unbound::Refused)?
+        {
+            Reached::Input(root) => {
+                return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                    root,
+                    Vec::new(),
+                ));
+            }
+            Reached::InputProjection(exact) => {
+                lineage(self.storage.machine, &self.tables.places, exact)
+                    .map_err(crate::Unbound::Refused)?
+            }
+            _ if actual.segments.is_empty() => actual,
+            _ => {
+                return Err(crate::Unbound::Unproved(
+                    "no single input supplies this projected value",
+                ));
+            }
+        };
+        let path = origin
+            .segments
+            .iter()
+            .map(canonical_segment)
+            .collect::<Option<Vec<_>>>()
+            .ok_or(crate::Unbound::Unproved(
+                "an identity operand has no static input path",
+            ))?;
+        Ok(semantic_vocabulary::StructuralCaseSubject::new(
+            origin.root,
+            path,
+        ))
+    }
+    fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
+        let actual = self.actual(root, &[])?;
+        let mut trace = self.storage.budget();
+        trace.observations = Observations::WholeInput;
+        match self
+            .storage
+            .reaching(
+                self.references,
+                self.tables,
+                Asked::Contents(&actual),
+                (self.block, self.up_to),
+                &mut trace,
+                self.concerns,
+            )
+            .map_err(crate::Unbound::Refused)?
+        {
+            Reached::Input(parameter) => Ok(parameter),
+            _ if actual.segments.is_empty() => Ok(actual.root),
+            _ => Err(crate::Unbound::Unproved(
+                "no single input supplies this whole value",
+            )),
+        }
+    }
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
+        self.storage.validate_float_meaning_source(source)
+    }
+
+    fn value(
+        &mut self,
+        id: ValueId,
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        crate::scalar_actual(&self.scalars, self.tables, id, scalar_type)
+    }
+
+    fn field(
+        &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let actual = self.actual(root, path)?;
+        self.held_at(&actual).observation(&actual, scalar_type)
+    }
+
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let formal =
+            terminal_psi::StructuralParameterDeclaration::find_by_place(self.callee_formals, root)
+                .ok_or(crate::Unbound::Unsupported(
+                    "indexed contract has no structural formal",
+                ))?;
+        let actual = self.readable_actual(formal)?.clone();
+        if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
+            path.split_last()
+        {
+            return self.bind_call_alignment(&actual, formal, location, ty);
+        }
+        let actual_type = self.storage.projection_type(&actual, self.concerns);
+        if actual_type != Some(formal.structural_type)
+            && !actual_type.is_some_and(|actual_type| {
+                self.storage
+                    .reads_as_lent_view(actual_type, formal.structural_type)
+            })
+            && !actual_type
+                .zip(self.extent_owner)
+                .is_some_and(|(actual_type, owner)| {
+                    self.storage.module.machine(owner).is_some_and(|callee| {
+                        terminal_semantics::calls::const_array_argument_matches(
+                            self.storage.module,
+                            self.storage.lowered,
+                            callee,
+                            &self.scalars,
+                            actual_type,
+                            formal.structural_type,
+                        )
+                    })
+                })
+        {
+            return Err(crate::Unbound::Unproved(
+                "indexed contract formal and actual need corresponding element projections",
+            ));
+        }
+        let at = self
+            .storage
+            .block_point(self.block, self.up_to)
+            .map_err(crate::Unbound::Refused)?;
+        let observed = indexed_place(
+            self.storage,
+            self.references,
+            self.tables,
+            actual.clone(),
+            path,
+            at,
+        )
+        .and_then(|leaf| self.held_at(&leaf).observation(&leaf, ty));
+        match observed {
+            Err(error @ crate::Unbound::Unproved(_)) => {
+                if let Some(read) = self.entry_input_read(&actual, path, ty)? {
+                    return Ok(read);
+                }
+                if actual.segments.is_empty()
+                    && let [semantic_vocabulary::ScalarReadProjection::Index(term)] = path
+                    && let ScalarType::Integer(integer) = ty
+                    && !integer.is_address()
+                    && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                    && integer.bits() == Some(8)
+                    && let Some(index) = index_literal(self.storage, self.tables, term)
+                        .and_then(read_selectors::fixed_index)
+                    && let Some(byte) = self
+                        .storage
+                        .literal_byte_at(actual.root, index, self.concerns)
+                        .map_err(crate::Unbound::Refused)?
+                {
+                    return ScalarTerm::integer(
+                        integer,
+                        semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte)),
+                    )
+                    .map_err(|err| {
+                        crate::Unbound::Refused(self.storage.foreign(
+                            self.concerns,
+                            &format!("invalid literal byte scalar: {err:?}"),
+                        ))
+                    });
+                }
+                Err(error)
+            }
+            other => other,
+        }
+    }
+
+    fn field_alternatives(
+        &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+        let actual = self.actual(root, path)?;
+        self.held_at(&actual)
+            .observation_alternatives(&actual, scalar_type)
+    }
+
+    fn extent(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: semantic_vocabulary::IntegerType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let actual = self.actual(root, path)?;
+        self.held_at(&actual).extent_of(&actual, scalar_type)
+    }
+
+    fn byte_predicate(
+        &mut self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let actual = self.actual(root, path)?;
+        self.storage.byte_source_at(
+            self.references,
+            self.tables,
+            predicate,
+            &actual,
+            self.concerns,
+            (self.block, self.up_to),
+        )
+    }
+
+    fn case(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Result<crate::CaseAnswer, crate::Unbound> {
+        // A callee's `requires` that tests a case is owed like any other
+        // clause: what was stored in the argument must show that case.
+        let actual = self.actual(root, path)?;
+        self.held_at(&actual)
+            .case_at(&actual, case)
+            .map_err(crate::Unbound::Refused)?
+            .ok_or(crate::Unbound::Unproved(
+                "nothing says which case the argument a requires clause tests holds at this call",
+            ))
+    }
+}
+
+impl<'a> InputPlaces<'a> for AtCall<'_, 'a> {
+    fn references(&mut self) -> &mut DescriptorAnalysis<'a> {
+        self.references
+    }
+
+    fn input_place(
+        &self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<Lineage, crate::Unbound> {
+        self.actual(root, path)
+    }
+}

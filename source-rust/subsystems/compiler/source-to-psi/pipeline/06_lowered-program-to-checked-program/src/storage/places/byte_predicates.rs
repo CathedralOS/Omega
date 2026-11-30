@@ -1,0 +1,685 @@
+use super::*;
+
+impl<'a> Storage<'a> {
+    /// Judge primitive byte-domain establishment from the exact source.
+    /// Cast edges, copies and moves owe their new qualifications at their
+    /// producer, even when nothing later consumes the result. A field store owes the field's
+    /// predicates, independently of its storage and loan obligations.
+    /// Exact literal bytes, declared qualified inputs and supported descriptor
+    /// producers supply predicates through the shared source-free owner.
+    pub(crate) fn byte_predicate_establishments(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        references: &mut DescriptorAnalysis<'a>,
+    ) -> Checked<Vec<StorageUse>> {
+        let mut verdicts = Vec::new();
+        let changes =
+            terminal_semantics::structural_qualifications::byte_qualification_change_judgments_in(
+                module,
+                self.lowered,
+                references,
+            )
+            .map_err(|error| self.unsupported(Construct::Machine, error.detail))?;
+        for (edge, established) in changes {
+            if !established {
+                let concerns = Construct::Edge(edge);
+                verdicts.push(StorageUse {
+                    at: concerns,
+                    verdict: Err(refusal(
+                        RefusalReason::Unestablished,
+                        self.machine,
+                        concerns,
+                        "a byte transfer's source does not establish its primitive byte-domain \
+                             qualifications",
+                    )),
+                });
+            }
+        }
+        for block in &self.lowered.blocks {
+            for operation in &block.operations {
+                let concerns = Construct::Operation(operation.id);
+                let establishment = self.byte_literal_establishment(module, operation).and_then(
+                    |()| match terminal_semantics::byte_transfer_qualifications_hold(
+                        module,
+                        self.lowered,
+                        operation,
+                    ) {
+                        Ok(None | Some(true)) => Ok(()),
+                        Ok(Some(false)) => Err(refusal(
+                            RefusalReason::Unestablished,
+                            self.machine,
+                            concerns,
+                            "a byte transfer's source does not establish its primitive byte-domain \
+                                 qualifications",
+                        )),
+                        Err(reason) => Err(self.unsupported(concerns, reason)),
+                    },
+                );
+                if let Err(refused) = establishment {
+                    verdicts.push(StorageUse {
+                        at: concerns,
+                        verdict: Err(refused),
+                    });
+                    continue;
+                }
+                for (predicates, source) in self.predicate_view_sources(operation, concerns)? {
+                    let supplied = terminal_semantics::byte_sequence_argument_predicates(
+                        module,
+                        self.lowered,
+                        &source,
+                    );
+                    let verdict = match supplied {
+                        Some(supplied) if supplied.implies(predicates) => Ok(()),
+                        Some(_) => Err(refusal(
+                            RefusalReason::Unestablished,
+                            self.machine,
+                            concerns,
+                            "a byte view is stored into a field of a byte domain, and the bytes \
+                             it shows are not in that domain",
+                        )),
+                        None => Err(self.unsupported(
+                            concerns,
+                            &format!(
+                                "a byte view stored into a field of a byte domain has no \
+                                 reconstructed source predicates: {source:?}",
+                            ),
+                        )),
+                    };
+                    if let Err(refused) = verdict {
+                        verdicts.push(StorageUse {
+                            at: concerns,
+                            verdict: Err(refused),
+                        });
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(verdicts)
+    }
+
+    pub(in crate::storage::places) fn byte_literal_establishment(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        operation: &Operation,
+    ) -> Checked<()> {
+        let OperationKind::EstablishByteSequenceLiteral {
+            destination,
+            bytes,
+            qualifications,
+        } = &operation.kind
+        else {
+            return Ok(());
+        };
+        let concerns = Construct::Operation(operation.id);
+        let StructuralPlaceKind::ByteSequenceLiteral {
+            structural_type, ..
+        } = self.root_kind(*destination, concerns)?
+        else {
+            return Err(self.foreign(concerns, "a byte literal has no declared literal root"));
+        };
+        if terminal_semantics::byte_qualification_predicates_in(
+            module.types.structural_domains.iter(),
+            structural_type,
+            qualifications,
+        )
+        .is_none()
+        {
+            return Err(self.unsupported(
+                concerns,
+                &format!(
+                    "byte literal qualifications do not name exact pure primitive byte domains: \
+                     carrier {structural_type:?}, domains {qualifications:?}",
+                ),
+            ));
+        }
+        if !terminal_semantics::byte_literal_qualifications_hold(
+            &module.types.structural_domains,
+            structural_type,
+            qualifications,
+            bytes,
+        ) {
+            return Err(refusal(
+                RefusalReason::Unestablished,
+                self.machine,
+                concerns,
+                "a byte literal's contents do not establish its primitive byte-domain qualifications",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The fields of a byte domain an operation stores a view into, each
+    /// with the field's predicates and the view's source.
+    pub(in crate::storage::places) fn predicate_view_sources(
+        &self,
+        operation: &'a Operation,
+        concerns: Construct,
+    ) -> Checked<Vec<(terminal_psi::ByteSequencePredicateSet, StructuralArgument)>> {
+        let in_fields = |fields: &[StructuralFieldDeclaration], field| {
+            fields
+                .iter()
+                .find(|declared| declared.id == field)
+                .map(|declared| declared.field_type.byte_predicates())
+                .ok_or_else(|| self.foreign(concerns, "a field is not of the type it names"))
+        };
+        let carrier_fields = |destination, path: &[StructuralPathSegment]| {
+            let carrier = self.stored_at(destination, path, concerns)?;
+            match self.shape(&carrier, concerns)? {
+                Shape::Typed(owner) => match &self.declaration(owner, concerns)?.shape {
+                    StructuralTypeShape::Record { fields, .. } => Ok(fields.as_slice()),
+                    _ => Err(self.foreign(concerns, "a field store into no record")),
+                },
+                Shape::Payload(case) => Ok(case.fields.as_slice()),
+                _ => Err(self.foreign(concerns, "a field store into no record")),
+            }
+        };
+        let mut found = Vec::new();
+        let mut initialized = |fields: &[StructuralFieldDeclaration],
+                               initializers: &[terminal_psi::RecordFieldInitializer]|
+         -> Checked<()> {
+            for initializer in initializers {
+                if let terminal_psi::RecordFieldValue::Structural(source) = &initializer.value {
+                    let predicates = in_fields(fields, initializer.field)?;
+                    if !predicates.is_empty() {
+                        found.push((predicates, source.clone()));
+                    }
+                }
+            }
+            Ok(())
+        };
+        match &operation.kind {
+            OperationKind::EstablishRecord { fields } => {
+                let built = self.produced_type(operation, concerns)?;
+                let StructuralTypeShape::Record {
+                    fields: declared, ..
+                } = &self.declaration(built, concerns)?.shape
+                else {
+                    return Err(self.foreign(concerns, "a record literal of no record type"));
+                };
+                initialized(declared, fields)?;
+            }
+            OperationKind::EstablishStructuralCase {
+                result_case,
+                fields,
+            } => {
+                let built = self.produced_type(operation, concerns)?;
+                let StructuralTypeShape::Sum { cases } = &self.declaration(built, concerns)?.shape
+                else {
+                    return Err(self.foreign(concerns, "a case literal of no sum type"));
+                };
+                let case = cases
+                    .iter()
+                    .find(|case| case.id == *result_case)
+                    .ok_or_else(|| self.foreign(concerns, "a case is not of the sum it builds"))?;
+                initialized(&case.fields, fields)?;
+            }
+            OperationKind::StoreStructuralField {
+                destination,
+                path,
+                field: Some(field),
+                value,
+                ..
+            } => {
+                let predicates = in_fields(carrier_fields(*destination, path)?, *field)?;
+                if !predicates.is_empty() {
+                    found.push((predicates, value.clone()));
+                }
+            }
+            OperationKind::StructuralByteViewFieldStore {
+                destination,
+                path,
+                field: Some(field),
+                source,
+                ..
+            } => {
+                let predicates = in_fields(carrier_fields(*destination, path)?, *field)?;
+                if !predicates.is_empty() {
+                    found.push((
+                        predicates,
+                        StructuralArgument::whole(
+                            *source,
+                            terminal_psi::StructuralAccess::SharedBorrow,
+                        ),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        Ok(found)
+    }
+
+    /// The structural type an operation's result is established as.
+    pub(in crate::storage::places) fn produced_type(
+        &self,
+        operation: &Operation,
+        concerns: Construct,
+    ) -> Checked<StructuralTypeId> {
+        operation
+            .result
+            .structural()
+            .map(|result| result.structural_type)
+            .ok_or_else(|| self.foreign(concerns, "a literal with no structural result"))
+    }
+
+    /// Descriptor replay uses a checked block boundary. Graph ordering names
+    /// the terminator with a sentinel rather than an operation offset.
+    pub(in crate::storage::places) fn descriptor_position(
+        &self,
+        position: (BlockId, usize),
+    ) -> Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition> {
+        let end = self.block(position.0).ok()?.operations.len();
+        let before = if position.1 == usize::MAX {
+            end
+        } else {
+            position.1
+        };
+        (before <= end)
+            .then_some(before)
+            .and_then(|before| u32::try_from(before).ok())
+            .map(|before| (position.0, before))
+    }
+
+    /// Resolve the predicate from the exact immutable descriptor source.
+    /// Shared inputs remain symbolic entry requirements; a produced view may
+    /// use only reconstructed source facts or its authenticated callee contract.
+    pub(in crate::storage::places) fn byte_source_at(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        actual: &Lineage,
+        concerns: Construct,
+        position: (BlockId, usize),
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        if !actual.segments.is_empty() {
+            // Follow the selected descriptor through field stores and copies.
+            // A different value on any arrival prevents a common answer.
+            let mut trace = self.budget();
+            trace.observations = Observations::BytePredicate(predicate);
+            let reached = self
+                .reaching(
+                    references,
+                    tables,
+                    Asked::Contents(actual),
+                    position,
+                    &mut trace,
+                    concerns,
+                )
+                .map_err(crate::Unbound::Refused)?;
+            return match reached {
+                Reached::BytePredicate(holds) => Ok(ScalarTerm::Boolean(holds)),
+                _ => Err(crate::Unbound::Unproved(
+                    "the stored byte view has no established predicate on every path",
+                )),
+            };
+        }
+        let mut required = terminal_psi::ByteSequencePredicateSet::EMPTY;
+        required.insert(predicate);
+        if let Some(at) = self.descriptor_position(position)
+            && terminal_semantics::incoming_byte_sequence_argument_predicates(
+                self.module,
+                self.lowered,
+                references,
+                at,
+                &StructuralArgument::whole(actual.root, StructuralAccess::SharedBorrow),
+            )
+            .is_some_and(|facts| facts.implies(required))
+        {
+            return Ok(ScalarTerm::Boolean(true));
+        }
+        self.byte_source(predicate, actual.root, concerns)
+    }
+
+    pub(in crate::storage::places) fn byte_source(
+        &self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        place: PlaceId,
+        concerns: Construct,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let mut states = IdTable::from_rows(
+            self.lowered
+                .structural_places
+                .iter()
+                .map(|place| (place.id, BytePredicateState::Unseen)),
+        )
+        .map_err(|_| {
+            crate::Unbound::Unsupported("byte source places are not dense in declaration order")
+        })?;
+        self.byte_source_with(predicate, place, concerns, &mut states)
+    }
+
+    pub(in crate::storage::places) fn byte_source_with(
+        &self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        place: PlaceId,
+        concerns: Construct,
+        states: &mut IdTable<PlaceId, BytePredicateState>,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let state = states.get_mut(place).ok_or(crate::Unbound::Unsupported(
+            "a byte source names no declared place",
+        ))?;
+        match state {
+            BytePredicateState::Resolved(result) => return Ok(result.clone()),
+            BytePredicateState::Visiting => {
+                return Err(crate::Unbound::Unsupported(
+                    "a byte predicate of a view copied in a cycle",
+                ));
+            }
+            BytePredicateState::Unseen => *state = BytePredicateState::Visiting,
+        }
+        let refused = crate::Unbound::Refused;
+        let establishes_predicate = || {
+            terminal_semantics::byte_sequence_source_predicates(self.module, self.lowered, place)
+                .is_some_and(|facts| facts.predicates().any(|fact| fact.implies(predicate)))
+        };
+        let result = match self.root_kind(place, concerns).map_err(refused)? {
+            StructuralPlaceKind::ByteSequenceLiteral { .. } => {
+                let bytes = self
+                    .literal_bytes(place, concerns)
+                    .map_err(refused)?
+                    .ok_or(crate::Unbound::Unsupported(
+                        "a byte literal has no exact establishment",
+                    ))?;
+                ScalarTerm::Boolean(predicate.holds_for(bytes))
+            }
+            StructuralPlaceKind::Parameter { .. } => {
+                let shared = self
+                    .lowered
+                    .structural_parameter(place)
+                    .is_some_and(|formal| {
+                        formal.access == StructuralAccess::SharedBorrow
+                            && self
+                                .module
+                                .structural_type(formal.structural_type)
+                                .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
+                    });
+                if !shared {
+                    return Err(crate::Unbound::Unsupported(
+                        "a byte predicate of an input that is not an immutable shared byte view",
+                    ));
+                }
+                ScalarTerm::byte_sequence_predicate(predicate, place, Vec::new())
+            }
+            StructuralPlaceKind::BlockParameter { .. } => {
+                let formal = terminal_semantics::arrival_parameter(self.lowered, place).ok_or(
+                    crate::Unbound::Unsupported("a byte arrival has no exact formal"),
+                )?;
+                if !self
+                    .module
+                    .structural_type(formal.structural_type)
+                    .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
+                {
+                    return Err(crate::Unbound::Unsupported(
+                        "a byte arrival is not a shared view",
+                    ));
+                }
+                // A declared type can forget a domain on a cast. The bytes
+                // still establish the predicate if every incoming view did.
+                if establishes_predicate() {
+                    ScalarTerm::Boolean(true)
+                } else {
+                    ScalarTerm::byte_sequence_predicate(predicate, place, Vec::new())
+                }
+            }
+            StructuralPlaceKind::OperationResult { producer, .. } => {
+                let operation = self.operation(producer, concerns).map_err(refused)?;
+                let source = match &operation.kind {
+                    OperationKind::MoveStructuralValue { source } if source.path.is_empty() => {
+                        Some(source.place)
+                    }
+                    OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
+                        Some(*source)
+                    }
+                    _ => None,
+                };
+                if let Some(source) = source {
+                    self.byte_source_with(predicate, source, concerns, states)?
+                } else if matches!(
+                    operation.kind,
+                    terminal_psi::call_structural_pair_pattern!(..)
+                        | OperationKind::CallMachine { .. }
+                        | OperationKind::ByteSequenceSubslice { .. }
+                ) {
+                    if establishes_predicate() {
+                        ScalarTerm::Boolean(true)
+                    } else if matches!(operation.kind, OperationKind::ByteSequenceSubslice { .. })
+                        && self
+                            .module
+                            .structural_type(self.root_type(place, concerns).map_err(refused)?)
+                            .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
+                    {
+                        // The operation contributes only a conditional premise
+                        // from its exact source; no annotation proves this term.
+                        ScalarTerm::byte_sequence_predicate(predicate, place, Vec::new())
+                    } else {
+                        return Err(crate::Unbound::Unsupported(
+                            "a byte result does not establish this predicate",
+                        ));
+                    }
+                } else {
+                    return Err(crate::Unbound::Unsupported(
+                        "a byte result has no admitted predicate source",
+                    ));
+                }
+            }
+            _ => {
+                return Err(crate::Unbound::Unsupported(
+                    "a byte predicate has no established source",
+                ));
+            }
+        };
+        *states.get_mut(place).ok_or(crate::Unbound::Unsupported(
+            "a byte source lost its declared place",
+        ))? = BytePredicateState::Resolved(result.clone());
+        Ok(result)
+    }
+
+    /// A shared subslice inherits window-preserving predicates; an exact whole
+    /// window also preserves UTF-8 and other predicates of the entire source.
+    /// Keep the source condition in the proof: an annotation grants no fact.
+    pub(crate) fn subslice_predicate_premises(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        operation: &Operation,
+    ) -> Checked<Vec<Proposition>> {
+        use semantic_vocabulary::ByteSequencePredicate;
+
+        let OperationKind::ByteSequenceSubslice { source, .. } = &operation.kind else {
+            return Ok(Vec::new());
+        };
+        let concerns = Construct::Operation(operation.id);
+        let result = operation
+            .result
+            .structural()
+            .ok_or_else(|| self.foreign(concerns, "a byte subslice has no structural result"))?;
+        if !self
+            .declaration(result.structural_type, concerns)?
+            .shape
+            .is_shared_readable_byte_view()
+        {
+            return Ok(Vec::new());
+        }
+        let whole = terminal_semantics::byte_subslice_is_whole(self.lowered, operation);
+        let source = self.argument(source, concerns)?;
+        let (block, after) = self
+            .graph
+            .locate(ProgramPoint::AfterOperation(operation.id))?;
+        let before = after
+            .checked_sub(1)
+            .ok_or_else(|| self.foreign(concerns, "a byte subslice has no producer position"))?;
+        let mut known = Vec::new();
+        for predicate in ByteSequencePredicate::ALL {
+            if !whole && !predicate.is_subslice_preserving() {
+                continue;
+            }
+            let term = match self.byte_source_at(
+                references,
+                tables,
+                predicate,
+                &source,
+                concerns,
+                (block, before),
+            ) {
+                Ok(term) => term,
+                Err(crate::Unbound::Refused(refusal)) => return Err(refusal),
+                Err(_) => continue,
+            };
+            for inherited in ByteSequencePredicate::ALL {
+                if predicate.implies(inherited) {
+                    let destination =
+                        ScalarTerm::byte_sequence_predicate(inherited, result.place, Vec::new());
+                    known.push(Proposition::Implication {
+                        premise: Box::new(Proposition::Equal(
+                            term.clone(),
+                            ScalarTerm::Boolean(true),
+                        )),
+                        conclusion: Box::new(Proposition::Equal(
+                            destination,
+                            ScalarTerm::Boolean(true),
+                        )),
+                    });
+                }
+            }
+        }
+        Ok(known)
+    }
+
+    /// The octets of the literal whose home is `place`, when `place` is a
+    /// literal's home and exactly one operation establishes it.
+    pub(in crate::storage::places) fn literal_bytes(
+        &self,
+        place: PlaceId,
+        concerns: Construct,
+    ) -> Checked<Option<&'a [u8]>> {
+        if !matches!(
+            self.root_kind(place, concerns)?,
+            StructuralPlaceKind::ByteSequenceLiteral { .. }
+        ) {
+            return Ok(None);
+        }
+        let mut producers = self.lowered.blocks.iter().flat_map(|block| {
+            block
+                .operations
+                .iter()
+                .filter_map(|operation| match &operation.kind {
+                    OperationKind::EstablishByteSequenceLiteral {
+                        destination, bytes, ..
+                    } if *destination == place => Some(bytes.as_slice()),
+                    _ => None,
+                })
+        });
+        match (producers.next(), producers.next()) {
+            (Some(bytes), None) => Ok(Some(bytes)),
+            _ => Ok(None),
+        }
+    }
+
+    /// The exact byte at `index` of a shared byte view when every arrival into
+    /// `place` comes directly from byte-sequence literals (through whole moves,
+    /// copies, or cast/join block parameters) that agree on that byte.
+    pub(in crate::storage::places) fn literal_byte_at(
+        &self,
+        place: PlaceId,
+        index: u64,
+        concerns: Construct,
+    ) -> Checked<Option<u8>> {
+        let Some(offset) = usize::try_from(index).ok() else {
+            return Ok(None);
+        };
+        let mut visiting = Vec::new();
+        self.literal_byte_at_with(place, offset, concerns, &mut visiting)
+    }
+
+    pub(in crate::storage::places) fn literal_byte_at_with(
+        &self,
+        place: PlaceId,
+        offset: usize,
+        concerns: Construct,
+        visiting: &mut Vec<PlaceId>,
+    ) -> Checked<Option<u8>> {
+        if visiting.contains(&place) {
+            return Ok(None);
+        }
+        visiting.push(place);
+        let result = match self.root_kind(place, concerns)? {
+            StructuralPlaceKind::ByteSequenceLiteral { .. } => Ok(self
+                .literal_bytes(place, concerns)?
+                .and_then(|bytes| bytes.get(offset).copied())),
+            StructuralPlaceKind::OperationResult { producer, .. } => {
+                let operation = self.operation(producer, concerns)?;
+                match &operation.kind {
+                    OperationKind::MoveStructuralValue { source } if source.path.is_empty() => {
+                        self.literal_byte_at_with(source.place, offset, concerns, visiting)
+                    }
+                    OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
+                        self.literal_byte_at_with(*source, offset, concerns, visiting)
+                    }
+                    _ => Ok(None),
+                }
+            }
+            StructuralPlaceKind::BlockParameter { block, position } => {
+                let Ok(position) = usize::try_from(position) else {
+                    visiting.pop();
+                    return Ok(None);
+                };
+                let mut agreed: Option<u8> = None;
+                let mut saw_arrival = false;
+                for source_block in &self.lowered.blocks {
+                    let arrivals: Vec<&[StructuralArgument]> = match &source_block.terminator {
+                        Terminator::Jump {
+                            target,
+                            structural_arguments,
+                            ..
+                        } if *target == block => vec![structural_arguments.as_slice()],
+                        Terminator::Conditional {
+                            when_true,
+                            when_false,
+                            ..
+                        } => [when_true, when_false]
+                            .into_iter()
+                            .filter(|edge| edge.target == block)
+                            .map(|edge| edge.structural_arguments.as_slice())
+                            .collect(),
+                        Terminator::StructuralCase { cases, .. } => cases
+                            .iter()
+                            .filter(|edge| edge.target == block)
+                            .map(|edge| edge.structural_arguments.as_slice())
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    for args in arrivals {
+                        saw_arrival = true;
+                        let Some(arg) = args.get(position) else {
+                            visiting.pop();
+                            return Ok(None);
+                        };
+                        if !arg.path.is_empty() {
+                            visiting.pop();
+                            return Ok(None);
+                        }
+                        let Some(byte) =
+                            self.literal_byte_at_with(arg.place, offset, concerns, visiting)?
+                        else {
+                            visiting.pop();
+                            return Ok(None);
+                        };
+                        if let Some(previous) = agreed {
+                            if previous != byte {
+                                visiting.pop();
+                                return Ok(None);
+                            }
+                        } else {
+                            agreed = Some(byte);
+                        }
+                    }
+                }
+                Ok(saw_arrival.then_some(agreed).flatten())
+            }
+            _ => Ok(None),
+        };
+        visiting.pop();
+        result
+    }
+}
