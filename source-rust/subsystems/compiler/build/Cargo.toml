@@ -58,7 +58,9 @@ terminal-work = { path = "../psi/semantics/work" }
 native-artifact = { path = "../psi-to-native/pipeline/15_objects-to-image/native-artifact" }
 component-description = { path = "../psi-to-native/verification/component-description" }
 review-evidence = { path = "../../package-manager/review/evidence", features = ["full-policy-recovery"] }
+psi-entry-memory = { path = "../psi/execution-inputs/entry-memory" }
 psi-provider-selections = { path = "../psi/execution-inputs/providers" }
+psi-target-layouts = { path = "../psi/execution-inputs/target-layouts" }
 artifact-lowering = { package = "target-bound-program-to-abstract-operations", path = "../psi-to-native/pipeline/02_target-bound-program-to-abstract-operations", features = ["test-support"] }
 provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "../psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program" }
 filesystem-authority = { path = "evaluation/authority/filesystem" }
