@@ -564,6 +564,25 @@ impl<'program> Program<'program> {
                         "ordinary contract trait inherits a boundary service",
                     ));
                 }
+                for signature in typed.trait_machine_signatures(view.declaration) {
+                    if let Err(missing) = typed.requirement_has_closed_boundary_contract(signature)
+                    {
+                        let span = typed
+                            .symbols
+                            .symbol_provenance_source_span(scope.declaration.symbol)
+                            .unwrap_or_default();
+                        return Err(crate::reject(
+                            context,
+                            crate::SourceOrigin::of(span),
+                            format!(
+                                "boundary trait `{}` inherits ordinary requirement `{}::{}` which {missing}",
+                                scope.declaration.name.as_str(),
+                                view.declaration.name.as_str(),
+                                signature.name.as_str(),
+                            ),
+                        ));
+                    }
+                }
             } else if view.declaration.symbol != scope.declaration.symbol {
                 // Each parent keeps its own schema. Authenticate its supplied
                 // types in that parent's application before the existing
@@ -644,9 +663,9 @@ impl<'program> Program<'program> {
                 continue;
             }
             if !declaration.machines.is_empty() {
-                return Err(unavailable(
-                    "inherited boundary calls need an admitted contract owner",
-                ));
+                for requirement in typed.trait_machine_signatures(declaration) {
+                    self.require_closed_callable(context, requirement, "boundary requirement")?;
+                }
             }
             if Some(declaration.symbol) == selected_calling {
                 continue;
@@ -920,6 +939,19 @@ impl<'program> Program<'program> {
         if schema.is_boundary && self.is_generic_conformance(declaration) {
             self.generic_conformance_witnesses(context, declaration)?;
         }
+        let conformance_root = application.clone();
+        let conformance_boundary_slots = if schema.is_boundary {
+            crate::source_state::service_declarations::projection::inherited_scopes(
+                typed,
+                conformance_root.clone(),
+            )
+            .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?
+            .into_iter()
+            .filter(|scope| scope.declaration.is_boundary)
+            .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let mut questions = Vec::with_capacity(declaration.rows.len());
         for member in implementation_members(typed, context, declaration, application)? {
             let application = &member.receiver;
@@ -1019,6 +1051,7 @@ impl<'program> Program<'program> {
                         .push(super::FixedContract::Interface(machine));
                     SourceImplementation::Machine(machine)
                 };
+                let is_boundary_member = application.declaration.is_boundary || schema.is_boundary;
                 let scope = self.applied_scope(context, application)?;
                 // The requirement's clauses name this implementation's rows.
                 let outer = self.witness_conformance.replace(symbol);
@@ -1026,7 +1059,7 @@ impl<'program> Program<'program> {
                     context,
                     applied_requirement,
                     scope,
-                    application.declaration.is_boundary,
+                    is_boundary_member,
                     false,
                 );
                 self.witness_conformance = outer;
@@ -1042,8 +1075,9 @@ impl<'program> Program<'program> {
                         "conformance requirement retains an unapplied abstract carrier",
                     ));
                 }
-                let provider = if application.declaration.is_boundary
-                    && matches!(implementation, SourceImplementation::Machine(_))
+                let envelope =
+                    self.static_envelope(context, applied_requirement, is_boundary_member)?;
+                if is_boundary_member && matches!(implementation, SourceImplementation::Machine(_))
                 {
                     let requirement = if typed
                         .closed_requirement_application(applied_requirement.symbol)
@@ -1074,14 +1108,6 @@ impl<'program> Program<'program> {
                         }
                         selected.signature.symbol
                     };
-                    let (boundary, _) = self
-                        .read_boundary_declaration(context, requirement)?
-                        .ok_or_else(|| {
-                            crate::read::unavailable(
-                                context,
-                                "boundary implementation lost its genuine required header",
-                            )
-                        })?;
                     let mut templates = typed
                         .machine_specializations
                         .iter()
@@ -1096,50 +1122,87 @@ impl<'program> Program<'program> {
                         ));
                     }
                     let original = self.required_machine(context, template, "provider template")?;
-                    Some(StaticProviderCandidate {
-                        boundary,
-                        declaration: symbol,
-                        provider_identity: match selected_identity {
-                            Some(identity) => identity.to_owned(),
-                            None => typed
-                                .normalized_hermetic_symbol_identity(
-                                    typed.implementation_value_head(symbol),
-                                )
-                                .map_err(|reason| crate::read::unavailable(context, reason))?,
-                        },
-                        // The selection names the public method in the service schema.
-                        // Its boundary above identifies this particular checked call.
-                        source_requirement: typed.trait_requirement_callable_identity_text(
-                            application.declaration,
-                            required,
-                        ),
-                        source_candidate: typed
-                            .machine_callable_identity_text(original)
+                    let provider_identity = match selected_identity {
+                        Some(identity) => identity.to_owned(),
+                        None => typed
+                            .normalized_hermetic_symbol_identity(
+                                typed.implementation_value_head(symbol),
+                            )
+                            .map_err(|reason| crate::read::unavailable(context, reason))?,
+                    };
+                    let source_requirement = typed.trait_requirement_callable_identity_text(
+                        application.declaration,
+                        required,
+                    );
+                    let source_candidate = typed
+                        .machine_callable_identity_text(original)
+                        .ok_or_else(|| {
+                            crate::read::unavailable(
+                                context,
+                                "provider body has no original callable identity",
+                            )
+                        })?;
+                    let package = typed.symbols.symbol_package_identity(template);
+                    let target_slots: Vec<Option<SymbolHandle>> =
+                        if application.declaration.is_boundary {
+                            vec![None]
+                        } else {
+                            conformance_boundary_slots
+                                .iter()
+                                .filter(|slot| {
+                                    slot.declaring_scope(typed, application.declaration.symbol)
+                                        .is_some_and(|inherited| {
+                                            inherited.same_application(typed, application)
+                                        })
+                                })
+                                .map(|slot| Some(slot.declaration.symbol))
+                                .collect()
+                        };
+                    if target_slots.is_empty() {
+                        return Err(crate::read::unavailable(
+                            context,
+                            "boundary implementation lost its owning boundary slot",
+                        ));
+                    }
+                    for slot in target_slots {
+                        let (boundary, _) = self
+                            .read_slot_boundary_declaration(context, slot, requirement)?
                             .ok_or_else(|| {
                                 crate::read::unavailable(
                                     context,
-                                    "provider body has no original callable identity",
+                                    "boundary implementation lost its genuine required header",
                                 )
-                            })?,
-                        package: typed.symbols.symbol_package_identity(template),
-                    })
+                            })?;
+                        questions.push(SourceConformance {
+                            declaration: symbol,
+                            requirement: applied_requirement.symbol,
+                            application: application_identity.clone(),
+                            implementation,
+                            captured_scalars: Vec::new(),
+                            signature: signature.clone(),
+                            envelope: envelope.clone(),
+                            provider: Some(StaticProviderCandidate {
+                                boundary,
+                                declaration: symbol,
+                                provider_identity: provider_identity.clone(),
+                                source_requirement: source_requirement.clone(),
+                                source_candidate: source_candidate.clone(),
+                                package,
+                            }),
+                        });
+                    }
                 } else {
-                    None
-                };
-                questions.push(SourceConformance {
-                    declaration: symbol,
-                    requirement: applied_requirement.symbol,
-                    application: application_identity.clone(),
-                    implementation,
-                    captured_scalars: Vec::new(),
-                    signature,
-                    envelope: self.static_envelope(
-                        context,
-                        applied_requirement,
-                        application.declaration.is_boundary,
-                    )?,
-                    provider,
-                });
+                    questions.push(SourceConformance {
+                        declaration: symbol,
+                        requirement: applied_requirement.symbol,
+                        application: application_identity.clone(),
+                        implementation,
+                        captured_scalars: Vec::new(),
+                        signature,
+                        envelope,
+                        provider: None,
+                    });
+                }
             }
         }
         let start = self.static_contracts.conformances.len();
@@ -1439,6 +1502,32 @@ mod parent_contract_tests {
             ..Default::default()
         });
         let context = MachineId::new(1).unwrap();
+        let mut open_program = Program::new(&typed, false);
+        let refusal = open_program
+            .selected_declarations(context, &[boundary])
+            .expect_err(
+                "an ordinary parent leaving reaches open must reject at the boundary trait",
+            );
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::Violation
+        );
+        assert!(refusal.detail.contains("reaches"), "{}", refusal.detail);
+
+        // Once the ordinary parent closes its reaches and crashes clauses,
+        // the boundary slot admits it as a closed inherited contract.
+        let no_services = typed.service_reach_rows.intern(Vec::new());
+        typed.authored_service_reach_rows.push(
+            crate::source_state::signature::AuthoredServiceReachRow {
+                owner: method,
+                keyword_source_spans: vec![SourceSpan::new(source, Span::new(5, 11))],
+                targets: Vec::new(),
+                installation_bound: false,
+            },
+        );
+        let signature = typed.trait_machine_signatures.get_mut(machines.start());
+        signature.service_reach_row = no_services;
+        signature.declares_no_crash_route = true;
         let mut program = Program::new(&typed, false);
         program.selected_declarations(context, &[boundary]).unwrap();
         assert_eq!(program.services.len(), 1);
@@ -1447,17 +1536,11 @@ mod parent_contract_tests {
         }));
         assert_eq!(program.boundary_parent_contracts.len(), 1);
         let mut policies = super::super::calling::SourceCallingPolicies::default();
-        let refusal = program
+        program
             .prepare_calling_policies(context, None, &mut policies)
-            .expect_err("an ordinary parent cannot disappear without its contract owner");
-        assert_eq!(
-            refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
-        );
-        assert!(
-            program
-                .require_complete_boundary_parent_contracts(context, &policies)
-                .is_err()
-        );
+            .unwrap();
+        program
+            .require_complete_boundary_parent_contracts(context, &policies)
+            .unwrap();
     }
 }

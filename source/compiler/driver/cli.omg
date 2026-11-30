@@ -1,0 +1,671 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+This file implements MARK III's `build.omg` target/provider parser and
+standalone CLI driver (`driver/cli.omg`).
+
+Recognizes all 5 hosted targets:
+  - `TGT_LINUX_X86_64   = 1` (`linux_x86_64`)
+  - `TGT_LINUX_ARM64    = 2` (`linux_arm64`)
+  - `TGT_MACOS_ARM64    = 3` (`macos_arm64`)
+  - `TGT_WINDOWS_X86_64 = 4` (`windows_x86_64`)
+  - `TGT_WINDOWS_ARM64  = 5` (`windows_arm64`)
+
+Fail-closed build & CLI error codes:
+  - `CHK_BUILD_UNKNOWN_TARGET = 77`
+  - `CHK_BUILD_DUP_ENTRY      = 78`
+  - `CHK_BUILD_MISSING_ENTRY  = 79`
+
+CLI command dispatch (`wiki/spec/build/embedding.md`):
+  - `CMD_CHECK`: Pass 1 -> Pass 2 -> Pass 3 across all machines.
+  - `CMD_RUN`: Always lowers to `.psi` and interprets via `run_psi_module`
+    (`--target` selects target environment contracts, never native fallback).
+  - `CMD_BUILD`: Dispatches all 5 hosted targets (x86-64 / AArch64) with
+    optional `--emit-psi`.
+*/
+
+use lex/lexer.omg as lex;
+use arena/program.omg as arena;
+use arena/flat_ir.omg as fir;
+use pass1_index/index.omg as index;
+use pass2_lower/lower.omg as lower;
+use pass3_check/check.omg as chk;
+use pass4_psi/psi_wire.omg as psi;
+use pass4_emit/emit.omg as emit;
+use pass4_emit/emit_arm64.omg as a64;
+
+// --- Hosted Targets & Build Error Codes ---
+
+public const TGT_NONE: u8           = 0;
+public const TGT_LINUX_X86_64: u8   = 1;
+public const TGT_LINUX_ARM64: u8    = 2;
+public const TGT_MACOS_ARM64: u8    = 3;
+public const TGT_WINDOWS_X86_64: u8 = 4;
+public const TGT_WINDOWS_ARM64: u8  = 5;
+
+public const CHK_BUILD_UNKNOWN_TARGET: u8 = 77;
+public const CHK_BUILD_DUP_ENTRY: u8      = 78;
+public const CHK_BUILD_MISSING_ENTRY: u8  = 79;
+
+public const CMD_NONE: u8  = 0;
+public const CMD_CHECK: u8 = 1;
+public const CMD_RUN: u8   = 2;
+public const CMD_BUILD: u8 = 3;
+
+public data BuildConfig {
+    product_name_start: u64;
+    product_name_len: u64;
+    entry_src_start: u64;
+    entry_src_len: u64;
+    bound_targets: u8;            // Bitmask (1 << TGT_*) of bound ProgramEntry targets
+    target_entry_start: [u64; 6];
+    target_entry_len: [u64; 6];
+    provider_count: u64;
+    native_bind_count: u64;
+    err_code: u8;
+    err_pos: u64;
+    ok: bool;
+}
+
+public data CliRequest [copy] {
+    cmd: u8;
+    target: u8;
+    input_is_psi: bool;
+    emit_psi: bool;
+    max_psi_input_bytes: u64;
+    input_start: u64;
+    input_len: u64;
+    out_start: u64;
+    out_len: u64;
+    err_code: u8;
+    ok: bool;
+}
+
+public machine reset_build_config(cfg: @mutable BuildConfig) {
+    cfg.product_name_start = 0;
+    cfg.product_name_len = 0;
+    cfg.entry_src_start = 0;
+    cfg.entry_src_len = 0;
+    cfg.bound_targets = 0;
+    cfg.provider_count = 0;
+    cfg.native_bind_count = 0;
+    cfg.err_code = 0;
+    cfg.err_pos = 0;
+    cfg.ok = false;
+    cfg.target_entry_start[0] = 0; cfg.target_entry_len[0] = 0;
+    cfg.target_entry_start[1] = 0; cfg.target_entry_len[1] = 0;
+    cfg.target_entry_start[2] = 0; cfg.target_entry_len[2] = 0;
+    cfg.target_entry_start[3] = 0; cfg.target_entry_len[3] = 0;
+    cfg.target_entry_start[4] = 0; cfg.target_entry_len[4] = 0;
+    cfg.target_entry_start[5] = 0; cfg.target_entry_len[5] = 0;
+}
+
+// --- Span matching helpers ---
+
+machine span_eq(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool {
+    transition len == lit.length && start <= src.length && len <= src.length - start {
+        true -> walk(src, start, len, lit, 0),
+        _ -> false
+    }
+    machine walk(src: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, len <= src.length - start, len == lit.length {
+        transition i < len {
+            true -> step(src, start, len, lit, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, len <= src.length - start, len == lit.length, i < len {
+        transition src[start + i] == lit[i] {
+            true -> walk(src, start, len, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine parse_target_name(src: @[u8], start: u64, len: u64) -> u8 {
+    let t1: [u8; 12] = "linux_x86_64";
+    let t2: [u8; 11] = "linux_arm64";
+    let t3: [u8; 11] = "macos_arm64";
+    let t4: [u8; 14] = "windows_x86_64";
+    let t5: [u8; 13] = "windows_arm64";
+    transition {
+        span_eq(src, start, len, @t1[..]) -> TGT_LINUX_X86_64,
+        span_eq(src, start, len, @t2[..]) -> TGT_LINUX_ARM64,
+        span_eq(src, start, len, @t3[..]) -> TGT_MACOS_ARM64,
+        span_eq(src, start, len, @t4[..]) -> TGT_WINDOWS_X86_64,
+        span_eq(src, start, len, @t5[..]) -> TGT_WINDOWS_ARM64,
+        _ -> TGT_NONE
+    }
+}
+
+public machine target_bit(tgt: u8) -> u8 {
+    transition tgt {
+        1 -> 2,
+        2 -> 4,
+        3 -> 8,
+        4 -> 16,
+        5 -> 32,
+        _ -> 0
+    }
+}
+
+public machine validate_build_target(cfg: @BuildConfig, target: u8) -> u8 {
+    transition {
+        target < 1 || target > 5 -> CHK_BUILD_UNKNOWN_TARGET,
+        (cfg.bound_targets & target_bit(target)) == 0 -> CHK_BUILD_MISSING_ENTRY,
+        _ -> 0
+    }
+}
+
+// --- `build.omg` Parser (`parse_build_file`) ---
+
+// Process one Build::* call at token `idx` (`Build` `::` `method`). Returns next token index or 0 on error.
+machine parse_build_call(src: @[u8], ts: @|lex|::TokenStream, idx: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable) -> u64 {
+    let s_bind: [u8; 4] = "bind";
+    let s_sel: [u8; 15] = "select_provider";
+    let s_nat: [u8; 11] = "bind_native";
+    transition idx < 4094 && idx + 2 <= ts.count {
+        true -> dispatch_method(src, ts, idx, cfg, prov, @s_bind[..], @s_sel[..], @s_nat[..]),
+        _ -> (idx + 1)
+    }
+    machine dispatch_method(src: @[u8], ts: @|lex|::TokenStream, idx: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable, s_bind: @[u8], s_sel: @[u8], s_nat: @[u8]) -> u64
+    requires idx < 4094 {
+        let mtok: |lex|::Token = ts.tokens[idx + 2];
+        transition {
+            mtok.kind == |lex|::TOK_IDENT && span_eq(src, mtok.start, mtok.len, s_bind) -> do_bind(src, ts, idx + 3, cfg),
+            mtok.kind == |lex|::TOK_IDENT && span_eq(src, mtok.start, mtok.len, s_sel)  -> do_sel(cfg, prov, idx + 3),
+            mtok.kind == |lex|::TOK_IDENT && span_eq(src, mtok.start, mtok.len, s_nat)  -> do_nat(src, ts, idx + 3, cfg),
+            _ -> (idx + 3)
+        }
+    }
+    // Build::bind(builder, <target>::ProgramEntry, <entry>)
+    machine do_bind(src: @[u8], ts: @|lex|::TokenStream, i: u64, cfg: @mutable BuildConfig) -> u64 {
+        // Expect `(` `builder` `,` `<target>` `::` `ProgramEntry` `,` ...
+        transition i < 4090 && i + 6 <= ts.count {
+            true -> check_bind(src, ts, i, cfg),
+            _ -> fail_cfg(cfg, CHK_BUILD_UNKNOWN_TARGET, 0)
+        }
+    }
+    machine check_bind(src: @[u8], ts: @|lex|::TokenStream, i: u64, cfg: @mutable BuildConfig) -> u64
+    requires i < 4090 {
+        let ttok: |lex|::Token = ts.tokens[i + 3]; // `<target>` after `(`, `builder`, `,`
+        let c2: |lex|::Token   = ts.tokens[i + 4]; // `::`
+        let ptok: |lex|::Token = ts.tokens[i + 5]; // `ProgramEntry`
+        let s_pe: [u8; 12] = "ProgramEntry";
+        let tgt: u8 = parse_target_name(src, ttok.start, ttok.len);
+        transition {
+            c2.kind != |lex|::TOK_COLON2 || !span_eq(src, ptok.start, ptok.len, @s_pe[..]) -> fail_cfg(cfg, CHK_BUILD_UNKNOWN_TARGET, ttok.start),
+            tgt == TGT_NONE -> fail_cfg(cfg, CHK_BUILD_UNKNOWN_TARGET, ttok.start),
+            (cfg.bound_targets & target_bit(tgt)) != 0 -> fail_cfg(cfg, CHK_BUILD_DUP_ENTRY, ttok.start),
+            _ -> record_bind(ts, i, tgt, cfg)
+        }
+    }
+    machine record_bind(ts: @|lex|::TokenStream, i: u64, tgt: u8, cfg: @mutable BuildConfig) -> u64
+    requires i < 4090 {
+        transition tgt >= 1 && tgt <= 5 {
+            true -> write_bind(ts, i, tgt as u64, tgt, cfg),
+            _ -> fail_cfg(cfg, CHK_BUILD_UNKNOWN_TARGET, 0)
+        }
+    }
+    machine write_bind(ts: @|lex|::TokenStream, i: u64, ti: u64, tgt: u8, cfg: @mutable BuildConfig) -> u64
+    requires i < 4090, ti < 6 {
+        cfg.bound_targets = cfg.bound_targets | target_bit(tgt);
+        let etok: |lex|::Token = ts.tokens[i + 6];
+        cfg.target_entry_start[ti] = etok.start;
+        cfg.target_entry_len[ti] = etok.len;
+        i + 7
+    }
+    machine do_sel(cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable, i: u64) -> u64 {
+        cfg.provider_count = match cfg.provider_count < 64 { true -> cfg.provider_count + 1, _ -> cfg.provider_count };
+        prov.ok = true;
+        i
+    }
+    machine do_nat(src: @[u8], ts: @|lex|::TokenStream, i: u64, cfg: @mutable BuildConfig) -> u64 {
+        // Skip optional `::<Req>` and check target after `(builder,`
+        let next_i: u64 = find_lparen(ts, i);
+        transition next_i > 0 && next_i < 4093 && next_i + 3 <= ts.count {
+            true -> check_nat(src, ts, next_i, cfg),
+            _ -> i
+        }
+    }
+    machine check_nat(src: @[u8], ts: @|lex|::TokenStream, lp: u64, cfg: @mutable BuildConfig) -> u64
+    requires lp < 4093 {
+        let ttok: |lex|::Token = ts.tokens[lp + 3];
+        let tgt: u8 = parse_target_name(src, ttok.start, ttok.len);
+        transition tgt == TGT_NONE {
+            true -> fail_cfg(cfg, CHK_BUILD_UNKNOWN_TARGET, ttok.start),
+            _ -> ok_nat(cfg, lp + 4)
+        }
+    }
+    machine ok_nat(cfg: @mutable BuildConfig, next_i: u64) -> u64 {
+        cfg.native_bind_count = match cfg.native_bind_count < 64 { true -> cfg.native_bind_count + 1, _ -> cfg.native_bind_count };
+        next_i
+    }
+    machine find_lparen(ts: @|lex|::TokenStream, i: u64) -> u64 {
+        walk_lp(ts, i, 0)
+        machine walk_lp(ts: @|lex|::TokenStream, i: u64, steps: u64) -> u64 {
+            transition i < 4096 && steps < 16 {
+                true -> check_lp(ts, i, steps),
+                _ -> 0
+            }
+        }
+        machine check_lp(ts: @|lex|::TokenStream, i: u64, steps: u64) -> u64
+        requires i < 4096, steps < 16 {
+            transition steps < 4096 - i && i + steps <= ts.count {
+                true -> step_lp(ts, i, steps),
+                _ -> 0
+            }
+        }
+        machine step_lp(ts: @|lex|::TokenStream, i: u64, steps: u64) -> u64
+        requires i < 4096, steps < 16, steps < 4096 - i {
+            transition ts.tokens[i + steps].kind == |lex|::TOK_LPAREN {
+                true -> (i + steps),
+                _ -> walk_lp(ts, i, steps + 1)
+            }
+        }
+    }
+    machine fail_cfg(cfg: @mutable BuildConfig, code: u8, pos: u64) -> u64 {
+        cfg.err_code = code;
+        cfg.err_pos = pos;
+        cfg.ok = false;
+        0
+    }
+}
+
+public machine parse_build_file(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    cfg: @mutable BuildConfig,
+    prov: @mutable |arena|::ProviderTable
+) -> bool {
+    reset_build_config(cfg);
+    |arena|::reset_providers(prov, 0);
+    transition |lex|::lex_slice(src, ts) {
+        true -> walk(src, ts, 1, cfg, prov),
+        _ -> false
+    }
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, i: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable) -> bool {
+        transition i <= ts.count && i < 4096 {
+            true -> step(src, ts, i, cfg, prov),
+            _ -> finish(cfg)
+        }
+    }
+    machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable) -> bool
+    requires i < 4096 {
+        let next_i: u64 = process_tok(src, ts, i, cfg, prov);
+        transition next_i > 0 {
+            true -> walk(src, ts, next_i, cfg, prov),
+            _ -> false
+        }
+    }
+    machine process_tok(src: @[u8], ts: @|lex|::TokenStream, i: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable) -> u64
+    requires i < 4096 {
+        let t: |lex|::Token = ts.tokens[i];
+        let s_build: [u8; 5] = "Build";
+        transition {
+            t.kind == |lex|::TOK_USE && cfg.entry_src_len == 0 && i < 4095 && i + 1 <= ts.count -> rec_use(ts, i, cfg),
+            t.kind == |lex|::TOK_IDENT && span_eq(src, t.start, t.len, @s_build[..]) && i < 4095 && i + 1 <= ts.count -> check_build_c2(src, ts, i, cfg, prov),
+            _ -> (i + 1)
+        }
+    }
+    machine rec_use(ts: @|lex|::TokenStream, i: u64, cfg: @mutable BuildConfig) -> u64
+    requires i < 4095 {
+        let nt: |lex|::Token = ts.tokens[i + 1];
+        cfg.entry_src_start = nt.start;
+        cfg.entry_src_len = nt.len;
+        i + 2
+    }
+    machine check_build_c2(src: @[u8], ts: @|lex|::TokenStream, i: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable) -> u64
+    requires i < 4095 {
+        transition ts.tokens[i + 1].kind == |lex|::TOK_COLON2 {
+            true -> parse_build_call(src, ts, i, cfg, prov),
+            _ -> (i + 1)
+        }
+    }
+    machine finish(cfg: @mutable BuildConfig) -> bool {
+        cfg.ok = true;
+        true
+    }
+}
+
+// --- Standalone CLI Argument Parser (`parse_cli_line`) ---
+
+data WordSpan [copy] { start: u64; len: u64; next: u64; }
+
+machine next_word(line: @[u8], pos: u64) -> WordSpan {
+    let s: u64 = skip_ws(line, pos);
+    let e: u64 = scan_nw(line, s);
+    let l: u64 = match e >= s { true -> e - s, _ -> 0 };
+    WordSpan { start: s, len: l, next: e }
+    machine skip_ws(line: @[u8], p: u64) -> u64 {
+        transition p < line.length {
+            true -> step_ws(line, p),
+            _ -> p
+        }
+    }
+    machine step_ws(line: @[u8], p: u64) -> u64
+    requires p < line.length {
+        let b: u8 = line[p];
+        transition b == 32 || b == 9 || b == 10 || b == 13 {
+            true -> skip_ws(line, p + 1),
+            _ -> p
+        }
+    }
+    machine scan_nw(line: @[u8], p: u64) -> u64 {
+        transition p < line.length {
+            true -> step_nw(line, p),
+            _ -> p
+        }
+    }
+    machine step_nw(line: @[u8], p: u64) -> u64
+    requires p < line.length {
+        let b: u8 = line[p];
+        transition b == 32 || b == 9 || b == 10 || b == 13 {
+            true -> p,
+            _ -> scan_nw(line, p + 1)
+        }
+    }
+}
+
+machine ends_with_psi(src: @[u8], s: u64, l: u64) -> bool {
+    let suf: [u8; 4] = ".psi";
+    transition l >= 4 && s <= src.length && l <= src.length - s {
+        true -> span_eq(src, s + l - 4, 4, @suf[..]),
+        _ -> false
+    }
+}
+
+data ArgStep [copy] { req: CliRequest; next: u64; }
+
+machine consume_cli_arg(line: @[u8], w: WordSpan, req: CliRequest) -> ArgStep {
+    let f_tgt: [u8; 8] = "--target";
+    let f_psi: [u8; 10] = "--emit-psi";
+    transition {
+        span_eq(line, w.start, w.len, @f_tgt[..]) -> read_tgt(line, w.next, req),
+        span_eq(line, w.start, w.len, @f_psi[..]) -> read_emit_psi(line, w.next, req),
+        _ -> ArgStep {
+            req: CliRequest {
+                cmd: req.cmd, target: req.target,
+                input_is_psi: ends_with_psi(line, w.start, w.len),
+                emit_psi: req.emit_psi,
+                max_psi_input_bytes: req.max_psi_input_bytes,
+                input_start: w.start, input_len: w.len,
+                out_start: req.out_start, out_len: req.out_len,
+                err_code: 0, ok: true
+            },
+            next: w.next
+        }
+    }
+    machine read_tgt(line: @[u8], pos: u64, req: CliRequest) -> ArgStep {
+        let wt: WordSpan = next_word(line, pos);
+        let t: u8 = parse_target_name(line, wt.start, wt.len);
+        transition t != TGT_NONE {
+            true -> ArgStep {
+                req: CliRequest {
+                    cmd: req.cmd, target: t, input_is_psi: req.input_is_psi, emit_psi: req.emit_psi,
+                    max_psi_input_bytes: req.max_psi_input_bytes,
+                    input_start: req.input_start, input_len: req.input_len,
+                    out_start: req.out_start, out_len: req.out_len,
+                    err_code: 0, ok: true
+                },
+                next: wt.next
+            },
+            _ -> ArgStep {
+                req: CliRequest {
+                    cmd: req.cmd, target: TGT_NONE, input_is_psi: false, emit_psi: false,
+                    max_psi_input_bytes: req.max_psi_input_bytes,
+                    input_start: 0, input_len: 0, out_start: 0, out_len: 0,
+                    err_code: CHK_BUILD_UNKNOWN_TARGET, ok: false
+                },
+                next: wt.next
+            }
+        }
+    }
+    machine read_emit_psi(line: @[u8], pos: u64, req: CliRequest) -> ArgStep {
+        let wo: WordSpan = next_word(line, pos);
+        transition wo.len > 0 {
+            true -> ArgStep {
+                req: CliRequest {
+                    cmd: req.cmd, target: req.target, input_is_psi: req.input_is_psi, emit_psi: true,
+                    max_psi_input_bytes: req.max_psi_input_bytes,
+                    input_start: req.input_start, input_len: req.input_len,
+                    out_start: wo.start, out_len: wo.len,
+                    err_code: 0, ok: true
+                },
+                next: wo.next
+            },
+            _ -> ArgStep {
+                req: CliRequest {
+                    cmd: req.cmd, target: req.target, input_is_psi: false, emit_psi: false,
+                    max_psi_input_bytes: req.max_psi_input_bytes,
+                    input_start: 0, input_len: 0, out_start: 0, out_len: 0,
+                    err_code: CHK_BUILD_MISSING_ENTRY, ok: false
+                },
+                next: wo.next
+            }
+        }
+    }
+}
+
+public machine parse_cli_line(cmdline: @[u8], default_target: u8) -> CliRequest {
+    let init: CliRequest = CliRequest {
+        cmd: CMD_NONE,
+        target: default_target,
+        input_is_psi: false,
+        emit_psi: false,
+        max_psi_input_bytes: |psi|::PSI_MAX_BYTES,
+        input_start: 0,
+        input_len: 0,
+        out_start: 0,
+        out_len: 0,
+        err_code: 0,
+        ok: false
+    };
+    let w0: WordSpan = next_word(cmdline, 0);
+    transition w0.len > 0 {
+        true -> parse_cmd(cmdline, w0, init),
+        _ -> init
+    }
+    machine parse_cmd(line: @[u8], w0: WordSpan, req: CliRequest) -> CliRequest {
+        let s_chk: [u8; 5] = "check";
+        let s_dchk: [u8; 7] = "--check";
+        let s_run: [u8; 3] = "run";
+        let s_bld: [u8; 5] = "build";
+        let c: u8 = match span_eq(line, w0.start, w0.len, @s_chk[..]) || span_eq(line, w0.start, w0.len, @s_dchk[..]) {
+            true -> CMD_CHECK,
+            _ -> match span_eq(line, w0.start, w0.len, @s_run[..]) {
+                true -> CMD_RUN,
+                _ -> match span_eq(line, w0.start, w0.len, @s_bld[..]) {
+                    true -> CMD_BUILD,
+                    _ -> CMD_NONE
+                }
+            }
+        };
+        transition c != CMD_NONE {
+            true -> walk_args(line, w0.next, CliRequest {
+                cmd: c, target: req.target, input_is_psi: false, emit_psi: false,
+                max_psi_input_bytes: req.max_psi_input_bytes,
+                input_start: 0, input_len: 0, out_start: 0, out_len: 0, err_code: 0, ok: true
+            }),
+            _ -> req
+        }
+    }
+    machine walk_args(line: @[u8], pos: u64, req: CliRequest) -> CliRequest {
+        let w: WordSpan = next_word(line, pos);
+        transition w.len > 0 && req.ok {
+            true -> step_arg(line, w, req),
+            _ -> finalize_req(req)
+        }
+    }
+    machine step_arg(line: @[u8], w: WordSpan, req: CliRequest) -> CliRequest {
+        let st: ArgStep = consume_cli_arg(line, w, req);
+        transition { _ -> walk_args(line, st.next, st.req) }
+    }
+    machine finalize_req(req: CliRequest) -> CliRequest {
+        transition req.ok && req.input_len > 0 {
+            true -> req,
+            _ -> CliRequest {
+                cmd: req.cmd, target: req.target, input_is_psi: req.input_is_psi, emit_psi: req.emit_psi,
+                max_psi_input_bytes: req.max_psi_input_bytes,
+                input_start: 0, input_len: 0, out_start: 0, out_len: 0,
+                err_code: match req.err_code > 0 { true -> req.err_code, _ -> CHK_BUILD_MISSING_ENTRY },
+                ok: false
+            }
+        }
+    }
+}
+
+// --- Standalone Pipeline Dispatchers (Check / Run Psi / Build Target) ---
+
+machine is_main_decl_name(src: @[u8], s: u64, l: u64) -> bool {
+    let want: [u8; 4] = "main";
+    span_eq(src, s, l, @want[..])
+}
+
+public machine cli_check_source(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    transition |index|::scan_file(src, ts, prog) {
+        true -> walk(src, ts, prog, 1, ir, cs),
+        _ -> false
+    }
+    machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, ts, prog, did, ir, cs),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
+    requires did < 512 {
+        let is_m: bool = prog.decls[did].kind == |arena|::DECL_MACHINE;
+        let ok: bool = match is_m {
+            true -> |lower|::lower_machine(src, prog, did, ts, ir) && |chk|::check_machine(prog, ir, cs),
+            _ -> true
+        };
+        transition ok {
+            true -> walk(src, ts, prog, did + 1, ir, cs),
+            _ -> false
+        }
+    }
+}
+
+// Always lowers to canonical `.psi`, round-trips through `decode_psi_module`, and interprets via `run_psi_module`.
+public machine cli_run_source_psi(
+    src: @[u8],
+    budget: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    psi_mod: @mutable |psi|::PsiModule,
+    psi_buf: @mutable |psi|::PsiBuffer,
+    exec_st: @mutable |psi|::PsiExecState
+) -> |psi|::PsiExecResult {
+    |psi|::reset_psi_module(psi_mod);
+    transition |index|::scan_file(src, ts, prog) {
+        true -> walk(src, ts, prog, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, budget),
+        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    }
+    machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, ts, prog, did, main_id, ir, cs, psi_mod, psi_buf, exec_st, budget),
+            _ -> run_encoded(prog, main_id, psi_mod, psi_buf, exec_st, budget)
+        }
+    }
+    machine step(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult
+    requires did < 512 {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_m: bool = d.kind == |arena|::DECL_MACHINE;
+        let next_main: u64 = match is_m && is_main_decl_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
+        let ok: bool = match is_m {
+            true -> |lower|::lower_machine(src, prog, did, ts, ir)
+                && |chk|::check_machine(prog, ir, cs)
+                && |psi|::append_checked_ir_to_psi(ir, cs, psi_mod),
+            _ -> true
+        };
+        transition ok {
+            true -> walk(src, ts, prog, did + 1, next_main, ir, cs, psi_mod, psi_buf, exec_st, budget),
+            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        }
+    }
+    machine run_encoded(prog: @|arena|::ProgramArena, main_id: u64, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult {
+        psi_mod.entry_machine_id = main_id;
+        let ok: bool = main_id > 0
+            && |psi|::encode_psi_module(prog, psi_mod, psi_buf)
+            && |psi|::decode_psi_module(psi_buf, |psi|::PSI_MAX_BYTES, psi_mod);
+        transition ok {
+            true -> |psi|::run_psi_module(psi_mod, budget, exec_st),
+            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        }
+    }
+}
+
+// Compiles all machines in `src` into `out` for any of the 5 hosted targets. Returns `main` DeclId (>0) on success, 0 on failure.
+public machine cli_build_emit_code(
+    src: @[u8],
+    target: u8,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> u64 {
+    |emit|::reset_output(out);
+    transition target >= 1 && target <= 5 && |index|::scan_file(src, ts, prog) {
+        true -> walk(src, target, ts, prog, 1, 0, ir, cs, out),
+        _ -> 0
+    }
+    machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, target, ts, prog, did, main_id, ir, cs, out),
+            _ -> finish_patch(target, main_id, out)
+        }
+    }
+    machine step(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64
+    requires did < 512 {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_m: bool = d.kind == |arena|::DECL_MACHINE;
+        let next_main: u64 = match is_m && is_main_decl_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
+        let ok: bool = match is_m {
+            true -> emit_for_target(src, target, ts, prog, did, ir, cs, out),
+            _ -> true
+        };
+        transition ok {
+            true -> walk(src, target, ts, prog, did + 1, next_main, ir, cs, out),
+            _ -> 0
+        }
+    }
+    machine emit_for_target(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+        let lowered: bool = |lower|::lower_machine(src, prog, did, ts, ir) && |chk|::check_machine(prog, ir, cs);
+        transition lowered {
+            true -> dispatch_arch(target, prog, ir, cs, out),
+            _ -> false
+        }
+    }
+    machine dispatch_arch(target: u8, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+        transition target {
+            1 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out),
+            4 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out),
+            2 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out),
+            3 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out),
+            5 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_WIN_ARM64, out),
+            _ -> false
+        }
+    }
+    machine finish_patch(target: u8, main_id: u64, out: @mutable |emit|::OutputBuffer) -> u64 {
+        let is_x64: bool = target == TGT_LINUX_X86_64 || target == TGT_WINDOWS_X86_64;
+        let ok: bool = main_id > 0 && match is_x64 {
+            true -> |emit|::patch_call_fixups(out),
+            _ -> |a64|::patch_arm64_fixups(out)
+        };
+        transition ok {
+            true -> main_id,
+            _ -> 0
+        }
+    }
+}

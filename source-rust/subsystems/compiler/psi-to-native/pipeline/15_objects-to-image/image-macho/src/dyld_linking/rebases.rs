@@ -1,0 +1,163 @@
+use super::write_uleb128;
+use diagnostics::Diagnostic;
+use image::{
+    FinalImage, FinalImageLayout, FinalImageSection, FinalImageSymbolHandle,
+    final_image_symbol_address,
+};
+use native_object::RelocationKind;
+
+const REBASE_TYPE_POINTER: u8 = 1;
+const REBASE_OPCODE_DONE: u8 = 0x00;
+const REBASE_OPCODE_SET_TYPE_IMM: u8 = 0x10;
+const REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: u8 = 0x20;
+const REBASE_OPCODE_DO_REBASE_IMM_TIMES: u8 = 0x50;
+const POINTER_WIDTH: usize = 8;
+
+pub(crate) struct MachoRebaseInfo {
+    pub(crate) bytes: Vec<u8>,
+    sites: Vec<MachoRebaseSite>,
+}
+
+struct MachoRebaseSite {
+    offset: usize,
+    symbol: FinalImageSymbolHandle,
+    addend: i64,
+}
+
+impl MachoRebaseInfo {
+    pub(crate) fn validate_patched_preferred_pointers(
+        &self,
+        image: &FinalImage,
+        layout: &FinalImageLayout,
+    ) -> Result<Vec<crate::MachoRebasePointer>, Diagnostic> {
+        let mut pointers = Vec::with_capacity(self.sites.len());
+        for site in &self.sites {
+            let symbol_address = final_image_symbol_address(image, site.symbol, layout)
+                .ok_or_else(|| {
+                    Diagnostic::error(
+                        "Mach-O rebase site lost its exact internal symbol before publication",
+                    )
+                })?;
+            let expected = symbol_address
+                .checked_add_signed(site.addend)
+                .ok_or_else(|| {
+                    Diagnostic::error("Mach-O rebase preferred pointer overflows after addend")
+                })?;
+            let end = site
+                .offset
+                .checked_add(POINTER_WIDTH)
+                .ok_or_else(|| Diagnostic::error("Mach-O rebase pointer site overflows"))?;
+            let bytes = image.memory.data.get(site.offset..end).ok_or_else(|| {
+                Diagnostic::error("Mach-O rebase pointer site exceeds initialized data")
+            })?;
+            let actual = u64::from_le_bytes(bytes.try_into().map_err(|_| {
+                Diagnostic::error("Mach-O rebase pointer site has the wrong byte width")
+            })?);
+            if actual != expected {
+                return Err(Diagnostic::error(format!(
+                    "Mach-O rebase pointer at data byte {} does not match its preferred internal symbol address",
+                    site.offset
+                )));
+            }
+            pointers.push(crate::MachoRebasePointer {
+                data_offset: site.offset,
+                preferred_address: expected,
+            });
+        }
+        Ok(pointers)
+    }
+}
+
+pub(crate) fn macho_rebase_info_for_segment(
+    image: &FinalImage,
+    data_segment: u8,
+) -> Result<MachoRebaseInfo, Diagnostic> {
+    if data_segment > 0xf {
+        return Err(Diagnostic::error(
+            "Mach-O rebase segment index exceeds its four-bit immediate",
+        ));
+    }
+
+    let mut sites = Vec::new();
+    for (_, relocation) in image.relocation_table.relocations.iter() {
+        if relocation.kind != RelocationKind::Absolute64 {
+            continue;
+        }
+        if relocation.section != FinalImageSection::Data {
+            return Err(Diagnostic::error(format!(
+                "Mach-O internal pointer relocation targets unsupported section {:?}; expected initialized data",
+                relocation.section
+            )));
+        }
+        if relocation.byte_width != POINTER_WIDTH {
+            return Err(Diagnostic::error(format!(
+                "Mach-O internal pointer relocation at data byte {} has width {}, expected {POINTER_WIDTH}",
+                relocation.offset, relocation.byte_width
+            )));
+        }
+        if !relocation.offset.is_multiple_of(POINTER_WIDTH) {
+            return Err(Diagnostic::error(format!(
+                "Mach-O internal pointer relocation at data byte {} is not pointer-aligned",
+                relocation.offset
+            )));
+        }
+        let end = relocation
+            .offset
+            .checked_add(POINTER_WIDTH)
+            .ok_or_else(|| Diagnostic::error("Mach-O internal pointer relocation overflows"))?;
+        if end > image.memory.data.len() {
+            return Err(Diagnostic::error(format!(
+                "Mach-O internal pointer relocation at data byte {} exceeds initialized data",
+                relocation.offset
+            )));
+        }
+        if !image
+            .symbol_table
+            .symbols
+            .is_valid(relocation.symbol_handle)
+            || image
+                .symbol_table
+                .symbols
+                .get(relocation.symbol_handle)
+                .section
+                == FinalImageSection::None
+        {
+            return Err(Diagnostic::error(format!(
+                "Mach-O internal pointer relocation at data byte {} does not target an internal image symbol",
+                relocation.offset
+            )));
+        }
+        sites.push(MachoRebaseSite {
+            offset: relocation.offset,
+            symbol: relocation.symbol_handle,
+            addend: relocation.addend,
+        });
+    }
+    sites.sort_unstable_by_key(|site| site.offset);
+    if sites
+        .windows(2)
+        .any(|pair| pair[0].offset == pair[1].offset)
+    {
+        return Err(Diagnostic::error(
+            "Mach-O internal pointer relocations contain a duplicate data site",
+        ));
+    }
+    if sites.is_empty() {
+        return Ok(MachoRebaseInfo {
+            bytes: Vec::new(),
+            sites,
+        });
+    }
+
+    let mut bytes = vec![REBASE_OPCODE_SET_TYPE_IMM | REBASE_TYPE_POINTER];
+    for site in &sites {
+        bytes.push(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | data_segment);
+        write_uleb128(&mut bytes, site.offset as u64);
+        bytes.push(REBASE_OPCODE_DO_REBASE_IMM_TIMES | 1);
+    }
+    bytes.push(REBASE_OPCODE_DONE);
+    Ok(MachoRebaseInfo { bytes, sites })
+}
+
+#[cfg(test)]
+mod tests;

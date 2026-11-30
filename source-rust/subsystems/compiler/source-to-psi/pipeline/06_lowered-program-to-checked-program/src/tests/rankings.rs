@@ -761,3 +761,402 @@ machine entry(sig: @Signature) -> bool terminates crashes none {{ walk(sig, 0, 4
         "an index the guard does not bound must be refused on its bound: {negative:?}"
     );
 }
+
+fn judge_all(text: &str) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
+    super::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(text))
+}
+
+fn assert_all_accepted(text: &str, label: &str) {
+    let verdicts = judge_all(text);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "{label}: {:?}",
+        observed_verdicts(&verdicts)
+    );
+}
+
+fn assert_rank_rejected(text: &str, label: &str) {
+    let verdicts = judge_all(text);
+    assert!(
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Rejected { unproved, .. })
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::RankComparison { .. }))
+        ) || matches!(
+            verdict,
+            Ok(RouteVerdict::FallBack(refusal)) | Err(crate::CompilationRefusal::Elaboration(refusal))
+                if refusal.detail.contains("removing strict rank edges")
+        )),
+        "{label}: {:?}",
+        observed_verdicts(&verdicts)
+    );
+}
+
+#[test]
+fn declared_computed_measure_ranks_record_fields_and_rejects_non_descent() {
+    let source = r#"
+data Cursor { index: u64; limit: u64; }
+measure Remaining(c: Cursor) -> u64 { c.limit - c.index }
+machine scan(cursor: Cursor) -> u64
+requires cursor.index <= cursor.limit
+terminates by cursor -> Remaining
+crashes none {
+    transition cursor.index < cursor.limit {
+        true -> scan(Cursor { index: cursor.index + 1, limit: cursor.limit }),
+        false -> cursor.index
+    }
+}
+machine entry() -> u64 terminates crashes none {
+    scan(Cursor { index: 0, limit: 4 })
+}
+"#;
+    assert_all_accepted(source, "computed measure over record fields");
+    assert_rank_rejected(
+        &source.replace("cursor.index + 1", "cursor.index"),
+        "stalled computed measure",
+    );
+    let wrong_type = source.replace(
+        "terminates by cursor -> Remaining",
+        "terminates by cursor.index -> Remaining",
+    );
+    let verdicts = judge_all(&wrong_type);
+    assert!(
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::FallBack(refusal)) | Err(crate::CompilationRefusal::Elaboration(refusal))
+                if refusal.detail.contains("does not match its parameter type")
+        )),
+        "wrong subject type for computed measure: {:?}",
+        observed_verdicts(&verdicts)
+    );
+}
+
+#[test]
+fn declared_lexicographic_record_and_multi_subject_measures_prove_and_reject_order() {
+    let record_lex = r#"
+data Grid { r: u64; c: u64; }
+measure Grid::Order lexicographic { r, c }
+machine walk(grid: Grid) -> u64
+terminates by grid -> Grid::Order
+crashes none {
+    transition {
+        grid.c > 0 -> walk(Grid { r: grid.r, c: grid.c - 1 }),
+        grid.r > 0 -> walk(Grid { r: grid.r - 1, c: 10 }),
+        _ -> 0
+    }
+}
+machine entry() -> u64 terminates crashes none {
+    walk(Grid { r: 2, c: 3 })
+}
+"#;
+    assert_all_accepted(record_lex, "record lexicographic measure");
+    assert_rank_rejected(
+        &record_lex.replace("r: grid.r - 1, c: 10", "r: grid.r, c: 10"),
+        "record lexicographic non-descent",
+    );
+
+    let pair_lex = r#"
+measure PairLex lexicographic { |nat|::Nat::Descending, |nat|::Nat::Descending }
+machine ack_like(r: u64, c: u64) -> u64
+terminates by (r, c) -> PairLex
+crashes none {
+    transition {
+        c > 0 -> ack_like(r, c - 1),
+        r > 0 -> ack_like(r - 1, 10),
+        _ -> 0
+    }
+}
+machine entry() -> u64 terminates crashes none {
+    ack_like(2, 3)
+}
+"#;
+    assert_all_accepted(pair_lex, "multi-subject lexicographic measure");
+    assert_rank_rejected(
+        &pair_lex.replace("ack_like(r - 1, 10)", "ack_like(r, 10)"),
+        "multi-subject lexicographic non-descent",
+    );
+}
+
+#[test]
+fn measures_can_read_record_fields_including_nested_and_increasing_to() {
+    let field_desc = r#"
+data Inner { remaining: u64; }
+data State { inner: Inner; }
+machine walk(state: State) -> u64
+terminates by state.inner.remaining
+crashes none {
+    transition state.inner.remaining > 0 {
+        true -> walk(State { inner: Inner { remaining: state.inner.remaining - 1 } }),
+        false -> 0
+    }
+}
+machine entry() -> u64 terminates crashes none {
+    walk(State { inner: Inner { remaining: 3 } })
+}
+"#;
+    assert_all_accepted(field_desc, "nested record field measure");
+    assert_rank_rejected(
+        &field_desc.replace("state.inner.remaining - 1", "state.inner.remaining"),
+        "stalled nested record field measure",
+    );
+
+    let field_increasing = r#"
+data Window { cursor: u64; limit: u64; }
+machine scan(w: Window) -> u64
+terminates by w.cursor -> |nat|::Nat::IncreasingTo(w.limit) in 0..=w.limit
+crashes none {
+    transition w.cursor < w.limit {
+        true -> scan(Window { cursor: w.cursor + 1, limit: w.limit }),
+        false -> w.cursor
+    }
+}
+machine entry() -> u64 terminates crashes none {
+    scan(Window { cursor: 0, limit: 5 })
+}
+"#;
+    assert_all_accepted(field_increasing, "field IncreasingTo with range");
+    let shifted_bound = field_increasing.replace(
+        "Window { cursor: w.cursor + 1, limit: w.limit }",
+        "Window { cursor: w.cursor, limit: w.limit - 1 }",
+    );
+    let verdicts = judge_all(&shifted_bound);
+    assert!(
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Rejected { unproved, .. })
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::ArrivalInvariant { .. }))
+        )),
+        "changing a field IncreasingTo limit must reject: {:?}",
+        observed_verdicts(&verdicts)
+    );
+
+    let bad_range = field_increasing.replace("in 0..=w.limit", "in 1..=w.limit");
+    let verdicts = judge_all(&bad_range);
+    assert!(
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Rejected { unproved, .. } | RouteVerdict::Incomplete(unproved))
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::ArrivalInvariant { .. }))
+        )),
+        "IncreasingTo distance reaches 0 at limit, so 1..=limit must reject: {:?}",
+        observed_verdicts(&verdicts)
+    );
+
+    let slice_field = r#"
+data Holder<'a> { items: @'a [u8]; }
+machine drain<'a>(holder: Holder<'a>) -> u64
+terminates by holder.items
+crashes none {
+    transition holder.items.length > 0 {
+        true -> drain(Holder { items: @holder.items[1..] }),
+        false -> 0
+    }
+}
+machine entry(bytes: @[u8]) -> u64 terminates crashes none {
+    drain(Holder { items: bytes })
+}
+"#;
+    assert_all_accepted(slice_field, "slice record field default measure");
+    assert_rank_rejected(
+        &slice_field.replace("@holder.items[1..]", "holder.items"),
+        "stalled slice record field measure",
+    );
+
+    let bounded_distance = r#"
+machine scan(cursor: u64, limit: u64) -> u64
+terminates by (cursor, limit) -> |nat|::Nat::BoundedDistance
+crashes none {
+    transition cursor < limit {
+        true -> scan(cursor + 1, limit),
+        false -> cursor
+    }
+}
+machine entry() -> u64 terminates crashes none {
+    scan(0, 5)
+}
+"#;
+    assert_all_accepted(bounded_distance, "BoundedDistance pair measure");
+    assert_rank_rejected(
+        &bounded_distance.replace("scan(cursor + 1, limit)", "scan(cursor, limit)"),
+        "stalled BoundedDistance",
+    );
+}
+
+#[test]
+fn signed_measures_require_a_proved_floor_and_accept_bounded_ranges() {
+    let source = r#"
+machine countdown_signed(depth: i32, limit: i32) -> i32
+requires depth >= 0 && depth <= limit
+terminates by depth in 0..=limit
+crashes none {
+    transition depth > 0 {
+        true -> countdown_signed(depth - 1, limit),
+        false -> 0
+    }
+}
+machine entry() -> i32 terminates crashes none {
+    countdown_signed(4, 10)
+}
+"#;
+    assert_all_accepted(source, "signed countdown with 0..=limit range");
+    let negative_floor = r#"
+machine countdown_neg(depth: i32) -> i32
+requires depth >= -5 && depth <= 10
+terminates by depth in -5..=10
+crashes none {
+    transition depth > -5 {
+        true -> countdown_neg(depth - 1),
+        false -> 0
+    }
+}
+machine entry() -> i32 terminates crashes none {
+    countdown_neg(2)
+}
+"#;
+    assert_all_accepted(negative_floor, "signed countdown with -5..=10 floor");
+    let missing_floor = source.replace(
+        "requires depth >= 0 && depth <= limit",
+        "requires depth <= limit",
+    );
+    let verdicts = judge_all(&missing_floor);
+    assert!(
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Rejected { unproved, .. })
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::ArrivalInvariant { .. }))
+        )),
+        "signed countdown omitting lower floor must reject: {:?}",
+        observed_verdicts(&verdicts)
+    );
+    assert_rank_rejected(
+        &source.replace(
+            "countdown_signed(depth - 1, limit)",
+            "countdown_signed(depth, limit)",
+        ),
+        "signed countdown without descent",
+    );
+}
+
+#[test]
+fn address_measures_prove_descent_and_reject_non_descent() {
+    let descending = r#"
+machine walk_addr(addr: address, remaining: u64) -> address
+requires embed(addr) >= embed(remaining)
+terminates by addr
+crashes none {
+    transition remaining > 0 {
+        true -> walk_addr(addr - 1, remaining - 1),
+        false -> addr
+    }
+}
+machine entry(addr: address, remaining: u64) -> address
+requires embed(addr) >= embed(remaining)
+terminates crashes none {
+    walk_addr(addr, remaining)
+}
+"#;
+    assert_all_accepted(descending, "descending address measure");
+    assert_rank_rejected(
+        &descending.replace(
+            "walk_addr(addr - 1, remaining - 1)",
+            "walk_addr(addr, remaining - 1)",
+        ),
+        "stalled address measure",
+    );
+
+    let field_addr = r#"
+data AddrState { addr: address; remaining: u64; }
+machine walk_state(s: AddrState) -> address
+requires embed(s.addr) >= embed(s.remaining)
+terminates by s.addr
+crashes none {
+    transition s.remaining > 0 {
+        true -> walk_state(AddrState { addr: s.addr - 1, remaining: s.remaining - 1 }),
+        false -> s.addr
+    }
+}
+machine entry(addr: address, remaining: u64) -> address
+requires embed(addr) >= embed(remaining)
+terminates crashes none {
+    walk_state(AddrState { addr: addr, remaining: remaining })
+}
+"#;
+    assert_all_accepted(field_addr, "record field address measure");
+    assert_rank_rejected(
+        &field_addr.replace(
+            "addr: s.addr - 1, remaining: s.remaining - 1",
+            "addr: s.addr, remaining: s.remaining - 1",
+        ),
+        "stalled record field address measure",
+    );
+}
+
+#[test]
+fn width_generic_unsigned_and_bounded_signed_measures_check_under_width_proofs() {
+    let judge_generic = |text: &str| {
+        let typed = typed_with_ranking_catalog(text);
+        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[])
+            .expect("width-generic ranked loop prepares");
+        let entry = super::boundary_calls::entry(prepared.trees());
+        let form = crate::lowering::elaborate_generic(prepared.trees(), entry)
+            .expect("width-generic ranked loop elaborates");
+        judge(Ok(form)).expect("width-generic ranked loop has valid reconstruction")
+    };
+    let unsigned = r#"
+machine entry<const N: u64>(n: u<N>) -> u<N>
+requires N > 0u64
+terminates by n
+crashes none {
+    transition n > 0 {
+        true -> entry::<N>(n - 1),
+        false -> n
+    }
+}
+"#;
+    assert!(
+        matches!(judge_generic(unsigned), RouteVerdict::Accepted(_)),
+        "width-generic u<N> countdown must be accepted: {:?}",
+        judge_generic(unsigned)
+    );
+    let unsigned_no_width = unsigned.replace("requires N > 0u64", "");
+    assert!(
+        matches!(
+            judge_generic(&unsigned_no_width),
+            RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::IntegerWidthPositive { .. }))
+        ),
+        "u<N> without N > 0 must reject on width positivity"
+    );
+
+    let signed = r#"
+machine entry<const N: u64>(n: i<N>, limit: i<N>) -> i<N>
+requires N > 1u64 && n >= 0 && n <= limit
+terminates by n in 0..=limit
+crashes none {
+    transition n > 0 {
+        true -> entry::<N>(n - 1, limit),
+        false -> n
+    }
+}
+"#;
+    assert!(
+        matches!(judge_generic(signed), RouteVerdict::Accepted(_)),
+        "width-generic i<N> bounded countdown must be accepted: {:?}",
+        judge_generic(signed)
+    );
+    let signed_no_floor = signed.replace(
+        "requires N > 1u64 && n >= 0 && n <= limit",
+        "requires N > 1u64 && n <= limit",
+    );
+    assert!(
+        matches!(
+            judge_generic(&signed_no_floor),
+            RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::ArrivalInvariant { .. }))
+        ),
+        "i<N> without lower floor must reject on ArrivalInvariant"
+    );
+}

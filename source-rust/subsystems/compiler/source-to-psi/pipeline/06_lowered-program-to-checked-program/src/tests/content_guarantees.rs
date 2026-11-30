@@ -289,7 +289,7 @@ fn opening_a_qualified_partition_keeps_each_projection_on_its_original_claim() {
         )
     };
     let mut lowered = lower(include_str!(
-        "../../../../../../../../samples/cli/facts/independent_content_partition/local/main.omg"
+        "../../../../../../../../samples/cli/facts/core/independent_content_partition/local/main.omg"
     ))
     .unwrap();
     let machine = &lowered.module.machines[0];
@@ -308,7 +308,7 @@ fn opening_a_qualified_partition_keeps_each_projection_on_its_original_claim() {
     assert!(terminal_semantics::plain_affine::verify_claims_in(&lowered.module, id).is_err());
 
     let missing = lower(include_str!(
-        "../../../../../../../../samples/cli/facts/independent_content_partition/invalid_local/main.omg"
+        "../../../../../../../../samples/cli/facts/core/independent_content_partition/invalid_local/main.omg"
     ))
     .expect_err("one law cannot account for both domains");
     assert!(
@@ -321,7 +321,7 @@ fn opening_a_qualified_partition_keeps_each_projection_on_its_original_claim() {
 #[test]
 fn independently_qualified_intervals_cover_the_consumed_range_on_every_return() {
     const SOURCE: &str = include_str!(
-        "../../../../../../../../samples/cli/facts/independent_content_partition/local/main.omg"
+        "../../../../../../../../samples/cli/facts/core/independent_content_partition/local/main.omg"
     );
     let verify = |source: &str| -> Result<(), String> {
         let typed = with_content(source);
@@ -395,7 +395,7 @@ fn independently_qualified_intervals_cover_the_consumed_range_on_every_return() 
 #[test]
 fn joining_owned_intervals_keeps_every_constituent_claim_for_each_domain() {
     let split = include_str!(
-        "../../../../../../../../samples/cli/facts/independent_content_partition/local/main.omg"
+        "../../../../../../../../samples/cli/facts/core/independent_content_partition/local/main.omg"
     );
     let declarations = split.split_once("data Parts").unwrap().0;
     let join = r#"
@@ -485,7 +485,7 @@ ensures
 #[test]
 fn a_qualified_local_receives_the_content_of_the_value_stored_in_it() {
     let (declarations, _) = include_str!(
-        "../../../../../../../../samples/cli/facts/independent_content_partition/local/main.omg"
+        "../../../../../../../../samples/cli/facts/core/independent_content_partition/local/main.omg"
     )
     .split_once("data Parts")
     .unwrap();
@@ -523,7 +523,7 @@ machine hold(input: Region in {incoming}) -> Region in First & Second {{
 #[test]
 fn a_returned_record_retires_after_its_qualified_fields_move() {
     let (partition, _) = include_str!(
-        "../../../../../../../../samples/cli/facts/independent_content_partition/local/main.omg"
+        "../../../../../../../../samples/cli/facts/core/independent_content_partition/local/main.omg"
     )
     .split_once("machine exercise(")
     .unwrap();

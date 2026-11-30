@@ -125,13 +125,20 @@ impl Bindings {
 }
 
 /// Control-flow and rank identities are fixed by lowering. A rank that
-/// observes a borrowed descriptor also depends on the currently published
-/// callee write effects, so keep the exact interval that must preserve it.
+/// observes a borrowed descriptor or scalar field also depends on the currently
+/// published callee write effects, so keep the exact interval that must preserve it.
+#[derive(Clone, Copy)]
+enum ObservedStorageKind {
+    Extent,
+    ScalarField,
+}
+
 struct DescriptorInterval {
     source: StructuralArgument,
     block: BlockId,
     from: usize,
     until: usize,
+    kind: ObservedStorageKind,
     refusal: &'static str,
 }
 
@@ -147,13 +154,23 @@ impl Plan {
         references: &mut DescriptorAnalysis<'source>,
     ) -> Checked<std::sync::Arc<Bindings>> {
         for interval in &self.descriptors {
-            if !storage.rank_descriptor_kept(
-                references,
-                &interval.source,
-                interval.block,
-                interval.from,
-                interval.until,
-            )? {
+            let kept = match interval.kind {
+                ObservedStorageKind::Extent => storage.rank_descriptor_kept(
+                    references,
+                    &interval.source,
+                    interval.block,
+                    interval.from,
+                    interval.until,
+                )?,
+                ObservedStorageKind::ScalarField => storage.rank_scalar_field_kept(
+                    references,
+                    &interval.source,
+                    interval.block,
+                    interval.from,
+                    interval.until,
+                )?,
+            };
+            if !kept {
                 return Err(foreign(self.bindings.machine, interval.refusal));
             }
         }
@@ -273,15 +290,16 @@ pub(crate) fn form(
             .iter()
             .map(|rank| rank.integer_type)
             .collect::<Vec<_>>();
-        if carriers
-            .iter()
-            .any(|integer| integer.is_address() || integer.bits().is_none_or(|bits| bits == 0))
-        {
+        if carriers.iter().any(|integer| {
+            integer
+                .width()
+                .is_none_or(|width| matches!(width, semantic_vocabulary::IntegerWidth::Bits(0)))
+        }) {
             return Err(refusal(
                 RefusalReason::Unsupported,
                 machine.id,
                 Construct::Machine,
-                "ranking requires closed finite integer carriers, not addresses or parameter widths",
+                "ranking requires finite integer carriers",
             ));
         }
         let mut used = vec![false; cycle.observations.len() + 1];
@@ -755,17 +773,39 @@ pub(crate) fn goal(
     Ok(goal)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RankBinaryOp {
+    ExactAdd,
+    SaturatingAdd,
+    WrappingAdd,
+    ExactSubtract,
+    SaturatingSubtract,
+    WrappingSubtract,
+    ExactMultiply,
+    SaturatingMultiply,
+    WrappingMultiply,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum RankValue {
     Scalar(ValueId),
     Integer(IntegerValue),
     Application(semantic_vocabulary::ScalarApplicationId),
-    Difference {
+    Binary {
+        op: RankBinaryOp,
         left: Box<RankValue>,
         right: Box<RankValue>,
-        saturating: bool,
     },
     Length(
+        semantic_vocabulary::PlaceId,
+        Vec<terminal_psi::StructuralPathSegment>,
+    ),
+    FieldLength(
+        semantic_vocabulary::PlaceId,
+        Vec<terminal_psi::StructuralPathSegment>,
+        semantic_vocabulary::StructuralFieldId,
+    ),
+    ScalarField(
         semantic_vocabulary::PlaceId,
         Vec<terminal_psi::StructuralPathSegment>,
     ),
@@ -951,9 +991,43 @@ impl Normalize<'_> {
                             )),
                         }
                     }
-                    OperationKind::ExactIntegerSubtract { left, right, .. }
-                    | OperationKind::SaturatingIntegerSubtract { left, right } => {
-                        Ok(RankValue::Difference {
+                    OperationKind::ExactIntegerAdd { left, right, .. }
+                    | OperationKind::SaturatingIntegerAdd { left, right }
+                    | OperationKind::WrappingIntegerAdd { left, right }
+                    | OperationKind::ExactIntegerSubtract { left, right, .. }
+                    | OperationKind::SaturatingIntegerSubtract { left, right }
+                    | OperationKind::WrappingIntegerSubtract { left, right }
+                    | OperationKind::ExactIntegerMultiply { left, right, .. }
+                    | OperationKind::SaturatingIntegerMultiply { left, right }
+                    | OperationKind::WrappingIntegerMultiply { left, right } => {
+                        let op = match operation.kind {
+                            OperationKind::ExactIntegerAdd { .. } => RankBinaryOp::ExactAdd,
+                            OperationKind::SaturatingIntegerAdd { .. } => {
+                                RankBinaryOp::SaturatingAdd
+                            }
+                            OperationKind::WrappingIntegerAdd { .. } => RankBinaryOp::WrappingAdd,
+                            OperationKind::ExactIntegerSubtract { .. } => {
+                                RankBinaryOp::ExactSubtract
+                            }
+                            OperationKind::SaturatingIntegerSubtract { .. } => {
+                                RankBinaryOp::SaturatingSubtract
+                            }
+                            OperationKind::WrappingIntegerSubtract { .. } => {
+                                RankBinaryOp::WrappingSubtract
+                            }
+                            OperationKind::ExactIntegerMultiply { .. } => {
+                                RankBinaryOp::ExactMultiply
+                            }
+                            OperationKind::SaturatingIntegerMultiply { .. } => {
+                                RankBinaryOp::SaturatingMultiply
+                            }
+                            OperationKind::WrappingIntegerMultiply { .. } => {
+                                RankBinaryOp::WrappingMultiply
+                            }
+                            _ => unreachable!(),
+                        };
+                        Ok(RankValue::Binary {
+                            op,
                             left: Box::new(self.value(
                                 *left,
                                 substitution,
@@ -966,89 +1040,83 @@ impl Normalize<'_> {
                                 ProgramPoint::AfterOperation(producer),
                                 budget,
                             )?),
-                            saturating: matches!(
-                                operation.kind,
-                                OperationKind::SaturatingIntegerSubtract { .. }
-                            ),
                         })
                     }
                     OperationKind::ByteSequenceLength { source }
                     | OperationKind::ElementViewLength { source } => {
-                        let mut source = source.clone();
-                        if let Some((target, edge, _)) = substitution {
-                            if before.0 != target {
-                                return Err(foreign(
-                                    self.machine.id,
-                                    "target rank descriptor changes before its observation",
-                                ));
-                            }
-                            self.descriptors.push(DescriptorInterval {
-                                source: source.clone(),
-                                block: target,
-                                from: 0,
-                                until: before.1 - 1,
-                                refusal: "target rank descriptor changes before its observation",
-                            });
-                            if let semantic_vocabulary::StructuralPlaceKind::BlockParameter {
-                                block,
-                                position,
-                            } = self
-                                .machine
-                                .structural_places
-                                .get(usize::try_from(source.place.get() - 1).unwrap_or(usize::MAX))
-                                .filter(|place| place.id == source.place)
-                                .ok_or_else(|| {
-                                    foreign(self.machine.id, "rank descriptor has no root")
-                                })?
-                                .kind
-                                && block == target
-                            {
-                                let actual = edge_actuals(self.machine.id, self.arguments, edge)?
-                                    .1
-                                    .get(position as usize)
-                                    .ok_or_else(|| {
-                                        foreign(
-                                            self.machine.id,
-                                            "rank substitution lost its structural actual",
-                                        )
-                                    })?;
-                                source.path =
-                                    actual.path.iter().cloned().chain(source.path).collect();
-                                source.place = actual.place;
-                            }
-                        } else {
-                            let (block, last) = self.graph.locate(used)?;
-                            let end = self
-                                .machine
-                                .blocks
-                                .get(usize::try_from(block.get() - 1).unwrap_or(usize::MAX))
-                                .filter(|row| row.id == block)
-                                .ok_or_else(|| foreign(self.machine.id, "rank edge has no block"))?
-                                .operations
-                                .len()
-                                .min(last);
-                            if before.0 != block {
-                                return Err(foreign(
-                                    self.machine.id,
-                                    "successor descriptor changed after its rank observation",
-                                ));
-                            }
-                            self.descriptors.push(DescriptorInterval {
-                                source: source.clone(),
-                                block,
-                                from: before.1,
-                                until: end,
-                                refusal: "successor descriptor changed after its rank observation",
-                            });
-                        }
+                        let source = self.normalize_storage_observation(
+                            source.clone(),
+                            before,
+                            substitution,
+                            used,
+                            ObservedStorageKind::Extent,
+                        )?;
                         Ok(RankValue::Length(source.place, source.path))
+                    }
+                    OperationKind::StructuralByteSequenceFieldLength {
+                        source,
+                        path,
+                        field,
+                    } => {
+                        let root_type = self.root_type(*source)?;
+                        let declaration = terminal_semantics::projected_field_declaration(
+                            self.declarations.iter(),
+                            root_type,
+                            path,
+                            *field,
+                        )
+                        .ok_or_else(|| {
+                            foreign(self.machine.id, "field length rank names no declared field")
+                        })?;
+                        let mut full_path = path.clone();
+                        full_path.push(terminal_psi::StructuralPathSegment::Field(
+                            declaration.identity,
+                        ));
+                        let observed = StructuralArgument {
+                            place: *source,
+                            path: full_path,
+                            access: terminal_psi::StructuralAccess::SharedBorrow,
+                        };
+                        let mut resolved = self.normalize_storage_observation(
+                            observed,
+                            before,
+                            substitution,
+                            used,
+                            ObservedStorageKind::Extent,
+                        )?;
+                        if resolved.path.pop().is_none() {
+                            return Err(foreign(
+                                self.machine.id,
+                                "field length rank lost its final field segment",
+                            ));
+                        }
+                        Ok(RankValue::FieldLength(
+                            resolved.place,
+                            resolved.path,
+                            *field,
+                        ))
+                    }
+                    OperationKind::PrimitiveScalarRead { source, path } => {
+                        let observed = StructuralArgument {
+                            place: *source,
+                            path: path.clone(),
+                            access: terminal_psi::StructuralAccess::SharedBorrow,
+                        };
+                        let resolved = self.normalize_storage_observation(
+                            observed,
+                            before,
+                            substitution,
+                            used,
+                            ObservedStorageKind::ScalarField,
+                        )?;
+                        Ok(RankValue::ScalarField(resolved.place, resolved.path))
                     }
                     _ if substitution.is_none() => Ok(RankValue::Scalar(value)),
                     _ => Err(refusal(
                         RefusalReason::Unsupported,
                         self.machine.id,
                         Construct::Operation(producer),
-                        "ranking observation outside constants, exact subtraction and descriptor length",
+                        "ranking observation outside constants, integer arithmetic, field reads and descriptor length",
                     )),
                 }
             }
@@ -1057,5 +1125,139 @@ impl Normalize<'_> {
                 "ranking uses a non-executable value",
             )),
         }
+    }
+
+    fn root_type(
+        &self,
+        root: semantic_vocabulary::PlaceId,
+    ) -> Checked<semantic_vocabulary::StructuralTypeId> {
+        use semantic_vocabulary::StructuralPlaceKind;
+        let place = self
+            .machine
+            .structural_places
+            .get(usize::try_from(root.get() - 1).unwrap_or(usize::MAX))
+            .filter(|place| place.id == root)
+            .ok_or_else(|| foreign(self.machine.id, "rank descriptor has no root"))?;
+        match place.kind {
+            StructuralPlaceKind::OperationResult {
+                structural_type, ..
+            }
+            | StructuralPlaceKind::ByteSequenceLiteral {
+                structural_type, ..
+            }
+            | StructuralPlaceKind::TrivialAffineLocal {
+                structural_type, ..
+            } => Ok(structural_type),
+            StructuralPlaceKind::Parameter { position } => self
+                .machine
+                .structural_parameters
+                .iter()
+                .find(|parameter| parameter.position == position && parameter.place == root)
+                .map(|parameter| parameter.structural_type)
+                .ok_or_else(|| foreign(self.machine.id, "rank formal place has no declaration")),
+            StructuralPlaceKind::Result => match &self.machine.result {
+                terminal_psi::TerminalMachineResult::Structural(result) if result.place == root => {
+                    Ok(result.structural_type)
+                }
+                _ => Err(foreign(
+                    self.machine.id,
+                    "rank result place on a machine with none",
+                )),
+            },
+            StructuralPlaceKind::BlockParameter { block, position } => self
+                .machine
+                .blocks
+                .get(usize::try_from(block.get() - 1).unwrap_or(usize::MAX))
+                .filter(|row| row.id == block)
+                .and_then(|row| {
+                    row.structural_parameters
+                        .get(usize::try_from(position).unwrap_or(usize::MAX))
+                })
+                .filter(|parameter| parameter.position == position && parameter.place == root)
+                .map(|parameter| parameter.structural_type)
+                .ok_or_else(|| {
+                    foreign(
+                        self.machine.id,
+                        "rank block formal place has no declaration",
+                    )
+                }),
+            StructuralPlaceKind::ProviderAttachment { .. } => Err(foreign(
+                self.machine.id,
+                "rank descriptor root kind is unsupported",
+            )),
+        }
+    }
+
+    fn normalize_storage_observation(
+        &mut self,
+        mut source: StructuralArgument,
+        before: (BlockId, usize),
+        substitution: Option<(BlockId, EdgeId, &[ValueId])>,
+        used: ProgramPoint,
+        kind: ObservedStorageKind,
+    ) -> Checked<StructuralArgument> {
+        if let Some((target, edge, _)) = substitution {
+            if before.0 != target {
+                return Err(foreign(
+                    self.machine.id,
+                    "target rank storage changes before its observation",
+                ));
+            }
+            self.descriptors.push(DescriptorInterval {
+                source: source.clone(),
+                block: target,
+                from: 0,
+                until: before.1 - 1,
+                kind,
+                refusal: "target rank storage changes before its observation",
+            });
+            if let semantic_vocabulary::StructuralPlaceKind::BlockParameter { block, position } =
+                self.machine
+                    .structural_places
+                    .get(usize::try_from(source.place.get() - 1).unwrap_or(usize::MAX))
+                    .filter(|place| place.id == source.place)
+                    .ok_or_else(|| foreign(self.machine.id, "rank descriptor has no root"))?
+                    .kind
+                && block == target
+            {
+                let actual = edge_actuals(self.machine.id, self.arguments, edge)?
+                    .1
+                    .get(position as usize)
+                    .ok_or_else(|| {
+                        foreign(
+                            self.machine.id,
+                            "rank substitution lost its structural actual",
+                        )
+                    })?;
+                source.path = actual.path.iter().cloned().chain(source.path).collect();
+                source.place = actual.place;
+            }
+        } else {
+            let (block, last) = self.graph.locate(used)?;
+            let end = self
+                .machine
+                .blocks
+                .get(usize::try_from(block.get() - 1).unwrap_or(usize::MAX))
+                .filter(|row| row.id == block)
+                .ok_or_else(|| foreign(self.machine.id, "rank edge has no block"))?
+                .operations
+                .len()
+                .min(last);
+            if before.0 != block {
+                return Err(foreign(
+                    self.machine.id,
+                    "successor storage changed after its rank observation",
+                ));
+            }
+            self.descriptors.push(DescriptorInterval {
+                source: source.clone(),
+                block,
+                from: before.1,
+                until: end,
+                kind,
+                refusal: "successor storage changed after its rank observation",
+            });
+        }
+        Ok(source)
     }
 }

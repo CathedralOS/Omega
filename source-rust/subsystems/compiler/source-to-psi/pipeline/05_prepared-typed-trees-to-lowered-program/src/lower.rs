@@ -531,11 +531,12 @@ pub(crate) fn declaration_contract(
             .or_else(|| selected.map(|outcome| outcome.crash_routes.as_slice()))
             .unwrap_or_default()
             .to_vec(),
-        service_reach: match &signature.reaches {
-            crate::Ceiling::Authored(row) => row.clone(),
-            crate::Ceiling::Inferred => selected
-                .map(|outcome| outcome.service_reach.clone())
-                .unwrap_or_default(),
+        service_reach: match selected {
+            Some(outcome) => outcome.service_reach.clone(),
+            None => match &signature.reaches {
+                crate::Ceiling::Authored(row) => row.clone(),
+                crate::Ceiling::Inferred => Vec::new(),
+            },
         },
         synchronous_entries: match &signature.invokes {
             crate::Ceiling::Authored(row) => row.clone(),
@@ -573,6 +574,9 @@ pub(crate) fn declaration_contract(
         })
         .collect::<Checked<Vec<_>>>()?;
     let mut contract = contract_header(id, signature, formals, result, ensures, &outcome);
+    if selected.is_some() {
+        contract.declared_service_reach = Some(outcome.service_reach.clone());
+    }
     // A declaration publishes its normal-result memberships with its
     // content equations, as a machine does, so a conservation law over
     // `result in D` finds the domain it observes.
@@ -651,7 +655,7 @@ impl<'a> Lowering<'a> {
             fallthrough: None,
             block_ranks: IdTable::default(),
             active_rank: None,
-            member_rank_bound: None,
+            member_rank_bounds: Vec::new(),
             successor_ranks: Vec::new(),
         }
     }
@@ -1012,7 +1016,7 @@ struct Lowering<'a> {
     /// blocks. Tail transfers separately measure the successor's actual values.
     block_ranks: IdTable<BlockId, Option<Vec<terminal_psi::TerminalIntegerRankValue>>>,
     active_rank: Option<Vec<terminal_psi::TerminalIntegerRankValue>>,
-    member_rank_bound: Option<terminal_psi::TerminalIntegerRankValue>,
+    member_rank_bounds: Vec<terminal_psi::TerminalIntegerRankValue>,
     successor_ranks: Vec<(
         BlockId,
         MachineId,

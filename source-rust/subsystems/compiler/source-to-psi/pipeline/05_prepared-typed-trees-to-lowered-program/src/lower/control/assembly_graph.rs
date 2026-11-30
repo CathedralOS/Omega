@@ -5,15 +5,83 @@ blocks, edges, block parameters, and `ScalarBlockInvariant` checks.
 
 use std::collections::{BTreeSet, VecDeque};
 
-use semantic_vocabulary::{BlockId, Proposition, ValueId};
+use semantic_vocabulary::{
+    BlockId, CanonicalStructuralPathSegment, ContentPlaceVersion, PlaceId, Proposition, ScalarTerm,
+    ScalarType, StructuralCaseId, ValueId,
+};
 use terminal_check_tables::Checked;
 use terminal_check_tables::values::ValueOrigin;
+use terminal_semantics::substitution::clauses::{CaseAnswer, ClauseBindings, substitute_clause};
 
 use super::super::places::Bound;
 use super::super::{Lowering, Reached};
 use crate::SourceOrigin;
-use crate::body::{AssemblyGraphBlock, AssemblyGraphExit, Expression, ExpressionKind, Statement};
+use crate::body::{
+    AssemblyGraphBlock, AssemblyGraphExit, Expression, ExpressionKind, Statement, ValueType,
+};
 use crate::canonical;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AssemblyFieldParam {
+    formal_root: PlaceId,
+    slot: usize,
+    path: Vec<CanonicalStructuralPathSegment>,
+    scalar_type: ScalarType,
+}
+
+struct AssemblyClauseBindings<'a> {
+    actuals: &'a [ValueId],
+    field_params: &'a [(AssemblyFieldParam, ValueId)],
+}
+
+impl ClauseBindings for AssemblyClauseBindings<'_> {
+    type Error = &'static str;
+
+    fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Self::Error> {
+        let index = usize::try_from(id.get())
+            .ok()
+            .and_then(|pos| pos.checked_sub(1))
+            .ok_or("assembly clause names invalid scalar formal")?;
+        let actual = *self
+            .actuals
+            .get(index)
+            .ok_or("assembly clause names scalar formal outside scope")?;
+        Ok(ScalarTerm::Value {
+            id: actual,
+            scalar_type,
+        })
+    }
+
+    fn field(
+        &mut self,
+        version: ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        if version == ContentPlaceVersion::Current
+            && let Some((_, value)) = self
+                .field_params
+                .iter()
+                .find(|(param, _)| param.formal_root == root && param.path.as_slice() == path)
+        {
+            return Ok(ScalarTerm::Value {
+                id: *value,
+                scalar_type,
+            });
+        }
+        Err("assembly block clause names an unthreaded structural field")
+    }
+
+    fn case(
+        &mut self,
+        _root: PlaceId,
+        _path: &[CanonicalStructuralPathSegment],
+        _case: StructuralCaseId,
+    ) -> Result<CaseAnswer, Self::Error> {
+        Err("assembly block clause case test is outside checked scalar fields")
+    }
+}
 
 impl Lowering<'_> {
     pub(super) fn lower_assembly_graph(
@@ -149,6 +217,8 @@ impl Lowering<'_> {
         let mut block_ids = vec![None::<BlockId>; count];
         let mut block_param_slots = vec![Vec::<usize>::new(); count];
         let mut block_params = vec![Vec::<(usize, ValueId)>::new(); count];
+        let mut block_field_param_specs = vec![Vec::<AssemblyFieldParam>::new(); count];
+        let mut block_field_params = vec![Vec::<(AssemblyFieldParam, ValueId)>::new(); count];
 
         for (index, block) in blocks.iter().enumerate() {
             if !reachable[index] {
@@ -163,9 +233,15 @@ impl Lowering<'_> {
                     param_slots.push(slot);
                 }
             }
+            let mut field_specs = Vec::new();
             if !block.requires.is_empty() {
                 let referenced =
                     self.assembly_clause_slots(&block.requires, scalar_clause_slots, block.source)?;
+                field_specs = self.assembly_clause_fields(
+                    &block.requires,
+                    structural_clause_slots,
+                    block.source,
+                )?;
                 for &slot in &referenced {
                     if param_slots.contains(&slot) {
                         continue;
@@ -183,7 +259,7 @@ impl Lowering<'_> {
                 }
                 // Terminal Psi requires at least one runtime argument on edges
                 // entering a block with a `ScalarBlockInvariant`.
-                if param_slots.is_empty() {
+                if param_slots.is_empty() && field_specs.is_empty() {
                     for &slot in &referenced {
                         if !param_slots.contains(&slot) {
                             param_slots.push(slot);
@@ -196,8 +272,19 @@ impl Lowering<'_> {
                 let value = self.allocate_assembly_block_parameter(block_id, slot, params.len())?;
                 params.push((slot, value));
             }
+            let mut field_params = Vec::with_capacity(field_specs.len());
+            for spec in &field_specs {
+                let value = self.allocate_assembly_field_parameter(
+                    block_id,
+                    spec.scalar_type,
+                    params.len() + field_params.len(),
+                )?;
+                field_params.push((spec.clone(), value));
+            }
             block_param_slots[index] = param_slots;
             block_params[index] = params;
+            block_field_param_specs[index] = field_specs;
+            block_field_params[index] = field_params;
         }
 
         let exit_block = exit_reachable.then(|| self.block(source));
@@ -212,8 +299,6 @@ impl Lowering<'_> {
         }
 
         // 5. Install `ScalarBlockInvariant` on every reachable block with `requires`.
-        let structural_places =
-            self.assembly_structural_places(&entry_slots, structural_clause_slots);
         for (index, block) in blocks.iter().enumerate() {
             if !reachable[index] || block.requires.is_empty() {
                 continue;
@@ -223,8 +308,8 @@ impl Lowering<'_> {
                 &block.requires,
                 scalar_clause_slots,
                 &block_params[index],
+                &block_field_params[index],
                 &entry_slots,
-                &structural_places,
                 block.source,
             )?;
             self.invariants.push(terminal_psi::ScalarBlockInvariant {
@@ -243,7 +328,11 @@ impl Lowering<'_> {
 
         // 6. Jump from the enclosing block into block 0.
         let entry_id = block_ids[0].expect("block 0 is reachable");
-        let entry_args = self.assembly_edge_arguments(&block_param_slots[0], blocks[0].source)?;
+        let entry_args = self.assembly_edge_arguments(
+            &block_param_slots[0],
+            &block_field_param_specs[0],
+            blocks[0].source,
+        )?;
         self.jump(entry_id, entry_args, blocks[0].source)?;
 
         // 7. Lower each reachable block's statements, ensures, and terminator.
@@ -281,6 +370,11 @@ impl Lowering<'_> {
                 let ensures_block = self.block(block.source);
                 let referenced =
                     self.assembly_clause_slots(&block.ensures, scalar_clause_slots, block.source)?;
+                let ensures_field_specs = self.assembly_clause_fields(
+                    &block.ensures,
+                    structural_clause_slots,
+                    block.source,
+                )?;
                 let mut ensures_param_slots = Vec::new();
                 for &slot in &referenced {
                     if !self.is_immutable_machine_parameter(&self.slots, slot)
@@ -289,7 +383,7 @@ impl Lowering<'_> {
                         ensures_param_slots.push(slot);
                     }
                 }
-                if ensures_param_slots.is_empty() {
+                if ensures_param_slots.is_empty() && ensures_field_specs.is_empty() {
                     for &slot in &referenced {
                         if !ensures_param_slots.contains(&slot) {
                             ensures_param_slots.push(slot);
@@ -305,14 +399,21 @@ impl Lowering<'_> {
                     )?;
                     ensures_params.push((slot, value));
                 }
-                let current_places =
-                    self.assembly_structural_places(&self.slots, structural_clause_slots);
+                let mut ensures_field_params = Vec::with_capacity(ensures_field_specs.len());
+                for spec in &ensures_field_specs {
+                    let value = self.allocate_assembly_field_parameter(
+                        ensures_block,
+                        spec.scalar_type,
+                        ensures_params.len() + ensures_field_params.len(),
+                    )?;
+                    ensures_field_params.push((spec.clone(), value));
+                }
                 let predicate = self.substitute_assembly_clauses(
                     &block.ensures,
                     scalar_clause_slots,
                     &ensures_params,
+                    &ensures_field_params,
                     &self.slots,
-                    &current_places,
                     block.source,
                 )?;
                 self.invariants.push(terminal_psi::ScalarBlockInvariant {
@@ -327,36 +428,44 @@ impl Lowering<'_> {
                         block.label.clone(),
                     ),
                 ));
-                let ensures_args =
-                    self.assembly_edge_arguments(&ensures_param_slots, block.source)?;
+                let ensures_args = self.assembly_edge_arguments(
+                    &ensures_param_slots,
+                    &ensures_field_specs,
+                    block.source,
+                )?;
                 self.jump(ensures_block, ensures_args, block.source)?;
                 self.enter(ensures_block);
             }
 
-            let fallthrough_dest = |idx: usize| -> (BlockId, &[usize]) {
+            let fallthrough_dest = |idx: usize| -> (BlockId, &[usize], &[AssemblyFieldParam]) {
                 if idx + 1 < count {
                     (
                         block_ids[idx + 1].expect("fallthrough target is reachable"),
                         &block_param_slots[idx + 1],
+                        &block_field_param_specs[idx + 1],
                     )
                 } else {
                     (
                         exit_block.expect("exit block is reachable"),
                         &exit_param_slots,
+                        &[],
                     )
                 }
             };
 
             match block.exit {
                 AssemblyGraphExit::Fallthrough => {
-                    let (dest, params) = fallthrough_dest(index);
-                    let args = self.assembly_edge_arguments(params, block.source)?;
+                    let (dest, params, fields) = fallthrough_dest(index);
+                    let args = self.assembly_edge_arguments(params, fields, block.source)?;
                     self.jump(dest, args, block.source)?;
                 }
                 AssemblyGraphExit::Jump(target) => {
                     let dest = block_ids[target].expect("jump target is reachable");
-                    let args =
-                        self.assembly_edge_arguments(&block_param_slots[target], block.source)?;
+                    let args = self.assembly_edge_arguments(
+                        &block_param_slots[target],
+                        &block_field_param_specs[target],
+                        block.source,
+                    )?;
                     self.jump(dest, args, block.source)?;
                 }
                 AssemblyGraphExit::ZeroFlag {
@@ -372,10 +481,14 @@ impl Lowering<'_> {
                         ));
                     };
                     let taken_dest = block_ids[target].expect("branch target is reachable");
-                    let taken_args =
-                        self.assembly_edge_arguments(&block_param_slots[target], block.source)?;
-                    let (fall_dest, fall_params) = fallthrough_dest(index);
-                    let fall_args = self.assembly_edge_arguments(fall_params, block.source)?;
+                    let taken_args = self.assembly_edge_arguments(
+                        &block_param_slots[target],
+                        &block_field_param_specs[target],
+                        block.source,
+                    )?;
+                    let (fall_dest, fall_params, fall_fields) = fallthrough_dest(index);
+                    let fall_args =
+                        self.assembly_edge_arguments(fall_params, fall_fields, block.source)?;
                     if when_set {
                         self.branch(
                             cond,
@@ -438,6 +551,18 @@ impl Lowering<'_> {
         Ok(value)
     }
 
+    fn allocate_assembly_field_parameter(
+        &mut self,
+        block: BlockId,
+        scalar: ScalarType,
+        index: usize,
+    ) -> Checked<ValueId> {
+        let position = self.position(index)?;
+        let value = self.value(scalar, ValueOrigin::BlockParameter { block, position });
+        self.parameter(block, value, scalar)?;
+        Ok(value)
+    }
+
     fn assembly_clause_slots(
         &self,
         clauses: &[Proposition],
@@ -468,20 +593,64 @@ impl Lowering<'_> {
         Ok(referenced)
     }
 
-    fn assembly_structural_places(
+    fn assembly_clause_fields(
         &self,
-        slots: &[Option<Bound>],
+        clauses: &[Proposition],
         structural_clause_slots: &[usize],
-    ) -> Vec<Option<canonical::FormalStorage>> {
-        structural_clause_slots
-            .iter()
-            .map(|&slot| match slots.get(slot) {
-                Some(Some(Bound::Record(place) | Bound::Home(place))) => {
-                    Some(canonical::FormalStorage::whole(*place))
+        source: SourceOrigin,
+    ) -> Checked<Vec<AssemblyFieldParam>> {
+        let mut fields = Vec::new();
+        let mut unsupported = false;
+        for clause in clauses {
+            clause.visit_scalar_terms(|term| {
+                let (version, root, path) = match term {
+                    ScalarTerm::IntegerField {
+                        version,
+                        root,
+                        path,
+                        ..
+                    }
+                    | ScalarTerm::BooleanField {
+                        version,
+                        root,
+                        path,
+                    }
+                    | ScalarTerm::IeeeFloatField {
+                        version,
+                        root,
+                        path,
+                        ..
+                    } => (*version, *root, path),
+                    _ => return,
+                };
+                if version != ContentPlaceVersion::Current {
+                    unsupported = true;
+                    return;
                 }
-                _ => None,
-            })
-            .collect()
+                let index = usize::try_from(root.get() - 1).ok();
+                let Some(slot) = index.and_then(|i| structural_clause_slots.get(i).copied()) else {
+                    unsupported = true;
+                    return;
+                };
+                let candidate = AssemblyFieldParam {
+                    formal_root: root,
+                    slot,
+                    path: path.clone(),
+                    scalar_type: term.scalar_type(),
+                };
+                if !fields.contains(&candidate) {
+                    fields.push(candidate);
+                }
+            });
+        }
+        if unsupported {
+            return Err(crate::reject(
+                self.id,
+                source,
+                "assembly block clause names structural storage outside its checked scope",
+            ));
+        }
+        Ok(fields)
     }
 
     fn substitute_assembly_clauses(
@@ -489,8 +658,8 @@ impl Lowering<'_> {
         clauses: &[Proposition],
         scalar_clause_slots: &[usize],
         block_params: &[(usize, ValueId)],
+        field_params: &[(AssemblyFieldParam, ValueId)],
         slots: &[Option<Bound>],
-        structural_places: &[Option<canonical::FormalStorage>],
         source: SourceOrigin,
     ) -> Checked<Proposition> {
         let placeholder = ValueId::new(1).expect("nonzero value id");
@@ -526,13 +695,13 @@ impl Lowering<'_> {
                     "assembly block entry requires an initialized register on its incoming edge",
                 ));
             }
-            predicates.push(canonical::substitute_parameters(
-                clause,
-                &actuals,
-                structural_places,
-                &self.tables.values,
-                self.id,
-            )?);
+            let mut bindings = AssemblyClauseBindings {
+                actuals: &actuals,
+                field_params,
+            };
+            let substituted = substitute_clause(clause, &mut bindings)
+                .map_err(|detail| crate::reject(self.id, source, detail))?;
+            predicates.push(canonical::canonical_clause(substituted, self.id)?);
         }
         canonical::conjunction(predicates, self.id)
     }
@@ -540,9 +709,10 @@ impl Lowering<'_> {
     fn assembly_edge_arguments(
         &mut self,
         param_slots: &[usize],
+        field_params: &[AssemblyFieldParam],
         source: SourceOrigin,
     ) -> Checked<Vec<ValueId>> {
-        let mut arguments = Vec::with_capacity(param_slots.len());
+        let mut arguments = Vec::with_capacity(param_slots.len() + field_params.len());
         for &slot in param_slots {
             match *self.slot_mut(slot)? {
                 Some(Bound::Scalar(value)) => arguments.push(value),
@@ -572,6 +742,91 @@ impl Lowering<'_> {
                 }
             }
         }
+        for field in field_params {
+            arguments.push(self.load_assembly_field_argument(field, source)?);
+        }
         Ok(arguments)
+    }
+
+    fn load_assembly_field_argument(
+        &mut self,
+        field: &AssemblyFieldParam,
+        source: SourceOrigin,
+    ) -> Checked<ValueId> {
+        let mut current_type = self.slot_type(field.slot)?;
+        let mut expr = Expression {
+            call_context: None,
+            kind: ExpressionKind::Slot(field.slot),
+            result: Some(current_type),
+            source,
+        };
+        for segment in &field.path {
+            match segment {
+                CanonicalStructuralPathSegment::Field(field_id) => {
+                    let ValueType::Record(record, ..) = current_type else {
+                        return Err(self.internal("assembly field projection base is not a record"));
+                    };
+                    let (field_index, field_type) = self
+                        .record_type(record)?
+                        .fields()
+                        .iter()
+                        .enumerate()
+                        .find_map(|(idx, row)| {
+                            (row.id == *field_id).then_some((idx, row.value_type))
+                        })
+                        .ok_or_else(|| {
+                            self.internal("assembly field projection names no field of its record")
+                        })?;
+                    current_type = field_type;
+                    expr = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Field {
+                            base: Box::new(expr),
+                            field: field_index,
+                        },
+                        result: Some(current_type),
+                        source,
+                    };
+                }
+                CanonicalStructuralPathSegment::Referent => {
+                    let ValueType::Record(record, qualification, regions) = current_type else {
+                        return Err(
+                            self.internal("assembly referent projection base is not a reference")
+                        );
+                    };
+                    let crate::StorageShape::Reference { referent, .. } =
+                        self.record_type(record)?.shape
+                    else {
+                        return Err(
+                            self.internal("assembly referent projection is not a reference type")
+                        );
+                    };
+                    current_type = match self.record_type(referent)?.shape {
+                        crate::StorageShape::PrimitiveScalar {
+                            scalar_type,
+                            qualification,
+                        } => ValueType::Scalar(scalar_type, qualification),
+                        _ => ValueType::Record(referent, qualification, regions),
+                    };
+                    expr = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Referent(Box::new(expr)),
+                        result: Some(current_type),
+                        source,
+                    };
+                }
+                _ => {
+                    return Err(crate::reject(
+                        self.id,
+                        source,
+                        "assembly block clause structural projection is outside checked scalar fields",
+                    ));
+                }
+            }
+        }
+        match self.scalar(&expr)? {
+            Reached::Value(value) => Ok(value),
+            Reached::Ended(_) => Err(self.internal("loading assembly structural field terminated")),
+        }
     }
 }

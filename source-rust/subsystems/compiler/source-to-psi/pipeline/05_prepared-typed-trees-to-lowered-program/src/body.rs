@@ -660,8 +660,8 @@ pub struct Signature {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ranking {
     pub measures: Vec<Expression>,
-    /// IncreasingTo compares this expression at both ends of a recursive transfer.
-    pub fixed_bound: Option<Box<Expression>>,
+    /// IncreasingTo compares each fixed bound at both ends of a recursive transfer.
+    pub fixed_bounds: Vec<Expression>,
     pub range: Option<Box<RankRange>>,
 }
 
@@ -669,7 +669,7 @@ impl Ranking {
     pub fn without_range(measures: Vec<Expression>) -> Self {
         Self {
             measures,
-            fixed_bound: None,
+            fixed_bounds: Vec::new(),
             range: None,
         }
     }

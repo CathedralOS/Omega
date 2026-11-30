@@ -2847,15 +2847,12 @@ impl<'t> Program<'t> {
             signature.content_ensures = routed.content_ensures;
             names.requires = routed_names.requires;
             names.ensures = routed_names.ensures;
-            // An abstract requirement bounds the selected installation's
-            // resolved row. Its body keeps its own written ceiling or
-            // inference; replacing that with the abstract bound would
-            // reject a child whose wider bound resolves to a smaller row.
-            if !requirement.service_reach_is_installation_bound
-                && !matches!(routed.reaches, crate::Ceiling::Inferred)
-            {
-                signature.reaches = routed.reaches;
-            }
+            // A requirement's written reach is a ceiling on admitted
+            // implementations (`effects.md`, `conformances.md`). The member
+            // keeps its own authored ceiling or inferred body reach, and the
+            // conformance witness checks that it fits within `routed.reaches`.
+            // Boundary calls still publish the slot's requirement ceiling on
+            // `BoundaryMachineDeclaration`, never a narrower provider body.
             signature.invokes = routed.invokes;
             signature.operational = routed.operational;
             signature.termination = routed.termination;

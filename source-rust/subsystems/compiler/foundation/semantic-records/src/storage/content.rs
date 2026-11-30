@@ -1,0 +1,428 @@
+use std::collections::BTreeMap;
+
+use crate::{ContentDomainId, PlaceId, PropositionError, StructuralPlaceKind};
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct ContentAlgebra {
+    pub kind: ContentAlgebraKind,
+    pub parameter: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum ContentAlgebraKind {
+    IntervalSet,
+    CountedQuantity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct ContentProjectionIdentity {
+    pub domain: ContentDomainId,
+    pub projection_report_fingerprint: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum ContentProjectionScalar {
+    SubjectField(Vec<String>),
+    RuntimeScalarEmbedding(Vec<String>),
+    Natural(String),
+    Successor(Box<Self>),
+    Add(Box<Self>, Box<Self>),
+    Subtract(Box<Self>, Box<Self>),
+    Multiply(Box<Self>, Box<Self>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum ContentProjectionExpression {
+    IntervalSet(Vec<(ContentProjectionScalar, ContentProjectionScalar)>),
+    CountedQuantity(ContentProjectionScalar),
+}
+
+impl ContentProjectionScalar {
+    fn encode_report(&self, output: &mut Vec<u8>) {
+        match self {
+            Self::SubjectField(path) | Self::RuntimeScalarEmbedding(path) => {
+                output.push(if matches!(self, Self::SubjectField(_)) {
+                    1
+                } else {
+                    2
+                });
+                wire::codec_bytes::push_encoded(output, (path.len() as u64).to_le_bytes());
+                for segment in path {
+                    encode_fingerprint_string(segment, output);
+                }
+            }
+            Self::Natural(value) => {
+                output.push(3);
+                encode_fingerprint_string(value, output);
+            }
+            Self::Successor(value) => {
+                output.push(4);
+                value.encode_report(output);
+            }
+            Self::Add(left, right) | Self::Subtract(left, right) | Self::Multiply(left, right) => {
+                output.push(5);
+                output.push(match self {
+                    Self::Add(_, _) => 1,
+                    Self::Subtract(_, _) => 2,
+                    Self::Multiply(_, _) => 3,
+                    _ => unreachable!(),
+                });
+                left.encode_report(output);
+                right.encode_report(output);
+            }
+        }
+    }
+}
+
+impl ContentProjectionExpression {
+    /// Reports the canonical content projection checked against the published domain.
+    pub fn report_fingerprint(&self, algebra: &ContentAlgebra) -> u64 {
+        let mut bytes = vec![match algebra.kind {
+            ContentAlgebraKind::IntervalSet => 3,
+            ContentAlgebraKind::CountedQuantity => 2,
+        }];
+        encode_fingerprint_string(&algebra.parameter, &mut bytes);
+        match self {
+            Self::IntervalSet(members) => {
+                bytes.push(3);
+                wire::codec_bytes::push_encoded(&mut bytes, (members.len() as u64).to_le_bytes());
+                for (start, end) in members {
+                    start.encode_report(&mut bytes);
+                    end.encode_report(&mut bytes);
+                }
+            }
+            Self::CountedQuantity(magnitude) => {
+                bytes.push(2);
+                magnitude.encode_report(&mut bytes);
+            }
+        }
+        let mut hash = wire::fnv1a::Fnv1a::new();
+        hash.bytes(&bytes);
+        hash.finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum ContentPlaceVersion {
+    Entry,
+    Current,
+}
+
+// Content records encode case, field, then index in declaration order.
+// Service result paths compare and hash fields before cases.
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub enum ContentPlaceSegment<const FIELD_FIRST: bool = false> {
+    Case(String),
+    Field(String),
+    FixedIndex(u64),
+}
+
+impl<const FIELD_FIRST: bool> ContentPlaceSegment<FIELD_FIRST> {
+    fn ordinal(&self) -> isize {
+        match self {
+            Self::Case(_) => FIELD_FIRST as isize,
+            Self::Field(_) => (!FIELD_FIRST) as isize,
+            Self::FixedIndex(_) => 2,
+        }
+    }
+}
+
+impl<const FIELD_FIRST: bool> Ord for ContentPlaceSegment<FIELD_FIRST> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (Self::Case(left), Self::Case(right)) | (Self::Field(left), Self::Field(right)) => {
+                left.cmp(right)
+            }
+            (Self::FixedIndex(left), Self::FixedIndex(right)) => left.cmp(right),
+            _ => self.ordinal().cmp(&other.ordinal()),
+        }
+    }
+}
+
+impl<const FIELD_FIRST: bool> PartialOrd for ContentPlaceSegment<FIELD_FIRST> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<const FIELD_FIRST: bool> std::hash::Hash for ContentPlaceSegment<FIELD_FIRST> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // Rust's derived Hash writes its isize discriminant before the payload.
+        self.ordinal().hash(state);
+        match self {
+            Self::Case(name) | Self::Field(name) => name.hash(state),
+            Self::FixedIndex(index) => index.hash(state),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct ContentStructuralPlace {
+    pub version: ContentPlaceVersion,
+    pub root: PlaceId,
+    pub segments: Vec<ContentPlaceSegment>,
+}
+
+impl ContentStructuralPlace {
+    pub fn is_case_alternative(&self, other: &Self) -> bool {
+        self.root == other.root
+            && self.version == other.version
+            && self
+                .segments
+                .iter()
+                .zip(&other.segments)
+                .find(|(left, right)| left != right)
+                .is_some_and(|(left, right)| {
+                    matches!(
+                        (left, right),
+                        (ContentPlaceSegment::Case(_), ContentPlaceSegment::Case(_))
+                    )
+                })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum ContentTerm {
+    Projection {
+        projection: ContentProjectionIdentity,
+        subject: ContentStructuralPlace,
+    },
+    Separate(Vec<ContentTerm>),
+}
+
+impl ContentTerm {
+    pub fn separate(terms: impl IntoIterator<Item = Self>) -> Result<Self, PropositionError> {
+        let mut flattened = Vec::new();
+        for term in terms {
+            match term {
+                Self::Separate(children) => flattened.extend(children),
+                other => flattened.push(other),
+            }
+        }
+        flattened.sort();
+        if flattened.len() < 2 {
+            return Err(PropositionError::NonCanonicalContentSeparationArity(
+                flattened.len(),
+            ));
+        }
+        if flattened.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(PropositionError::NonCanonicalContentSeparationOrder);
+        }
+        Ok(Self::Separate(flattened))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct ContentConservation {
+    algebra: ContentAlgebra,
+    left: ContentTerm,
+    right: ContentTerm,
+}
+
+impl ContentConservation {
+    pub fn new(algebra: ContentAlgebra, left: ContentTerm, right: ContentTerm) -> Self {
+        if left <= right {
+            Self {
+                algebra,
+                left,
+                right,
+            }
+        } else {
+            Self {
+                algebra,
+                left: right,
+                right: left,
+            }
+        }
+    }
+
+    pub const fn algebra(&self) -> &ContentAlgebra {
+        &self.algebra
+    }
+
+    pub const fn left(&self) -> &ContentTerm {
+        &self.left
+    }
+
+    pub const fn right(&self) -> &ContentTerm {
+        &self.right
+    }
+
+    /// Visit the projection occurrences on both sides, including every separated operand.
+    pub fn try_for_each_projection<E>(
+        &self,
+        mut visit: impl FnMut(ContentProjectionIdentity, &ContentStructuralPlace) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut pending = vec![self.right(), self.left()];
+        while let Some(term) = pending.pop() {
+            match term {
+                ContentTerm::Projection {
+                    projection,
+                    subject,
+                } => visit(*projection, subject)?,
+                ContentTerm::Separate(terms) => pending.extend(terms.iter().rev()),
+            }
+        }
+        Ok(())
+    }
+
+    pub fn report_fingerprint(
+        &self,
+        place_kind: impl Fn(PlaceId) -> Option<StructuralPlaceKind>,
+    ) -> Option<u64> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"content-conservation-v1");
+        encode_fingerprint_algebra(self.algebra(), &mut bytes);
+        encode_fingerprint_term(self.left(), &place_kind, &mut bytes)?;
+        encode_fingerprint_term(self.right(), &place_kind, &mut bytes)?;
+        let mut hash = wire::fnv1a::Fnv1a::new();
+        hash.bytes(&bytes);
+        Some(hash.finish())
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), PropositionError> {
+        if self.algebra.parameter.is_empty() {
+            return Err(PropositionError::EmptyContentAlgebraParameter);
+        }
+        if self.left > self.right {
+            return Err(PropositionError::NonCanonicalContentEquationOrder);
+        }
+        validate_term(&self.left)?;
+        validate_term(&self.right)
+    }
+}
+
+pub fn content_conservation_report_fingerprint(
+    conservation: &ContentConservation,
+    structural_places: &BTreeMap<PlaceId, StructuralPlaceKind>,
+) -> Option<u64> {
+    conservation.report_fingerprint(|place| structural_places.get(&place).copied())
+}
+
+fn encode_fingerprint_algebra(algebra: &ContentAlgebra, output: &mut Vec<u8>) {
+    output.push(match algebra.kind {
+        ContentAlgebraKind::IntervalSet => 3,
+        ContentAlgebraKind::CountedQuantity => 2,
+    });
+    encode_fingerprint_string(&algebra.parameter, output);
+}
+
+fn encode_fingerprint_term(
+    term: &ContentTerm,
+    place_kind: &impl Fn(PlaceId) -> Option<StructuralPlaceKind>,
+    output: &mut Vec<u8>,
+) -> Option<()> {
+    match term {
+        ContentTerm::Projection {
+            projection,
+            subject,
+        } => {
+            output.push(1);
+            output.extend_from_slice(&u32::try_from(projection.domain.get()).ok()?.to_le_bytes());
+            crate::codec_bytes::push_encoded(
+                output,
+                projection.projection_report_fingerprint.to_le_bytes(),
+            );
+            output.push(match subject.version {
+                ContentPlaceVersion::Entry => 1,
+                ContentPlaceVersion::Current => 2,
+            });
+            match place_kind(subject.root)? {
+                StructuralPlaceKind::Parameter { position } => {
+                    output.push(1);
+                    crate::codec_bytes::push_encoded(output, position.to_le_bytes());
+                }
+                StructuralPlaceKind::Result => output.push(3),
+                StructuralPlaceKind::OperationResult {
+                    producer,
+                    structural_type,
+                } => {
+                    output.push(4);
+                    crate::codec_bytes::push_encoded(output, producer.get().to_le_bytes());
+                    crate::codec_bytes::push_encoded(output, structural_type.get().to_le_bytes());
+                }
+                StructuralPlaceKind::ByteSequenceLiteral { .. }
+                | StructuralPlaceKind::BlockParameter { .. }
+                | StructuralPlaceKind::ProviderAttachment { .. }
+                | StructuralPlaceKind::TrivialAffineLocal { .. } => return None,
+            }
+            crate::codec_bytes::push_encoded(output, (subject.segments.len() as u64).to_le_bytes());
+            for segment in &subject.segments {
+                match segment {
+                    ContentPlaceSegment::Case(name) => {
+                        output.push(3);
+                        encode_fingerprint_string(name, output);
+                    }
+                    ContentPlaceSegment::Field(name) => {
+                        output.push(1);
+                        encode_fingerprint_string(name, output);
+                    }
+                    ContentPlaceSegment::FixedIndex(index) => {
+                        output.push(2);
+                        crate::codec_bytes::push_encoded(output, index.to_le_bytes());
+                    }
+                }
+            }
+        }
+        ContentTerm::Separate(terms) => {
+            output.push(2);
+            crate::codec_bytes::push_encoded(output, (terms.len() as u64).to_le_bytes());
+            for term in terms {
+                encode_fingerprint_term(term, place_kind, output)?;
+            }
+        }
+    }
+    Some(())
+}
+
+pub fn encode_fingerprint_string(value: &str, output: &mut Vec<u8>) {
+    crate::codec_bytes::push_encoded(output, (value.len() as u64).to_le_bytes());
+    output.extend_from_slice(value.as_bytes());
+}
+
+fn validate_term(term: &ContentTerm) -> Result<(), PropositionError> {
+    let mut pending = vec![term];
+    while let Some(term) = pending.pop() {
+        match term {
+            ContentTerm::Projection {
+                projection,
+                subject,
+            } => {
+                if projection.projection_report_fingerprint == 0 {
+                    return Err(PropositionError::ZeroContentProjectionFingerprint);
+                }
+                if subject.segments.iter().any(
+                    |segment| matches!(segment, ContentPlaceSegment::Case(name) if name.is_empty()),
+                ) {
+                    return Err(PropositionError::EmptyContentCaseName);
+                }
+                if subject.segments.iter().any(
+                    |segment| matches!(segment, ContentPlaceSegment::Field(name) if name.is_empty()),
+                ) {
+                    return Err(PropositionError::EmptyContentFieldName);
+                }
+            }
+            ContentTerm::Separate(terms) => {
+                if terms.len() < 2 {
+                    return Err(PropositionError::NonCanonicalContentSeparationArity(
+                        terms.len(),
+                    ));
+                }
+                if terms
+                    .iter()
+                    .any(|term| matches!(term, ContentTerm::Separate(_)))
+                {
+                    return Err(PropositionError::NestedContentSeparation);
+                }
+                if terms.windows(2).any(|pair| pair[0] >= pair[1]) {
+                    return Err(PropositionError::NonCanonicalContentSeparationOrder);
+                }
+                pending.extend(terms.iter().rev());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

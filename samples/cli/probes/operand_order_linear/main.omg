@@ -11,13 +11,14 @@
 // ProcessExit provider.
 
 
+use {omega}/language/core/drop.omg;
 data Token [linear] dropped by drop_token { value: u64; }
 machine drop_token(token: @mutable Token) { token.value = 0; }
 
 data Holder { marker: u64; token: Token; }
 
 machine transform(value: u64, token: Token) -> Token {
-    drop(token);
+    |drop|::drop(token);
     Token { value: value }
 }
 
@@ -33,7 +34,7 @@ machine exercise(main: @mutable Main) {
     repair(@mutable holder);
     let value: u64 = holder.token.value;
     let outcome: bool = holder.marker == 19 && value == 41;
-    drop(holder.token);
+    |drop|::drop(holder.token);
     transition outcome {
         true -> pass(main),
         _ -> fail(main)

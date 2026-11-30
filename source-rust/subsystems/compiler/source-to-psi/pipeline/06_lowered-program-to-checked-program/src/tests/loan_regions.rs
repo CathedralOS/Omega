@@ -1,5 +1,5 @@
 //! One lifetime given the loans of two places. Read from source and run in
-//! the Psi interpreter: the products of `samples/cli/facts/
+//! the Psi interpreter: the products of `samples/cli/facts/extended/
 //! build_activation_borrow` choose between two cells their caller lent
 //! separately, `selected<'storage>(left: @'storage mutable Cell, right: @'storage
 //! mutable Cell, first)`.

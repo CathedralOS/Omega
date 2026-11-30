@@ -1,0 +1,173 @@
+use crate::region_extent::{ExtentKind, PlacedGap, PlacedRegion, Region};
+use crate::{FinalImage, FinalImageLayout};
+use diagnostics::Diagnostic;
+
+use super::executable_regions::byte_report_fingerprint;
+
+image_digest!(FinalInitializedDataDigest);
+image_digest!(PlacedDataRegionBytesDigest);
+image_digest!(PlacedDataGapBytesDigest);
+image_digest!(PlacedDataRegionInventoryDigest);
+
+const PLACED_DATA_REGION_BYTES_DOMAIN: &[u8] = b"omega.placed-data-region-bytes.sha256.v1\0";
+
+pub(crate) const DATA: ExtentKind = ExtentKind {
+    name: "initialized-data",
+    noun: "data",
+    whole: "",
+    exceeds: |length| format!("exceeds the {length}-byte extent"),
+    preceding: "a preceding region",
+    extent_domain: b"omega.final-initialized-data.sha256.v1\0",
+    region_domain: PLACED_DATA_REGION_BYTES_DOMAIN,
+    gap_domain: b"omega.placed-data-gap-bytes.sha256.v1\0",
+    inventory_domain: b"omega.placed-data-region-inventory.sha256.v1\0",
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinalDataRegionOrigin {
+    CompilerData,
+    ImportBindingSlot,
+    AlignmentPadding,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinalDataRegion {
+    pub origin: FinalDataRegionOrigin,
+    pub section_offset: usize,
+    pub byte_count: usize,
+    pub symbol: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedDataRegion {
+    pub origin: FinalDataRegionOrigin,
+    pub section_offset: usize,
+    pub address: u64,
+    pub byte_count: usize,
+    pub byte_digest: PlacedDataRegionBytesDigest,
+    pub byte_report_fingerprint: u64,
+    pub symbol: String,
+}
+
+pub type PlacedDataGap = PlacedGap<PlacedDataGapBytesDigest>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedDataRegionInventory {
+    pub data_address: u64,
+    pub data_byte_count: usize,
+    pub data_digest: FinalInitializedDataDigest,
+    pub data_report_fingerprint: u64,
+    pub inventory_digest: PlacedDataRegionInventoryDigest,
+    pub inventory_report_fingerprint: u64,
+    pub regions: Vec<PlacedDataRegion>,
+    pub unclassified_gaps: Vec<PlacedDataGap>,
+}
+
+region_rows!(FinalDataRegion, PlacedDataRegion);
+
+impl PlacedRegion for PlacedDataRegion {
+    type Digest = PlacedDataRegionBytesDigest;
+    fn address(&self) -> u64 {
+        self.address
+    }
+    fn byte_digest(&self) -> Self::Digest {
+        self.byte_digest
+    }
+    fn byte_report_fingerprint(&self) -> u64 {
+        self.byte_report_fingerprint
+    }
+    fn origin_tag(&self) -> u8 {
+        match self.origin {
+            FinalDataRegionOrigin::CompilerData => 1,
+            FinalDataRegionOrigin::ImportBindingSlot => 2,
+            FinalDataRegionOrigin::AlignmentPadding => 3,
+        }
+    }
+}
+
+impl PlacedDataRegionInventory {
+    pub fn empty() -> Self {
+        place_data_extent(&[], Vec::new(), 0, "initialized-data")
+            .expect("an empty initialized-data extent places")
+    }
+}
+
+pub fn place_data_regions(
+    image: &FinalImage,
+    layout: FinalImageLayout,
+) -> Result<PlacedDataRegionInventory, Diagnostic> {
+    place_data_extent(
+        &image.memory.data,
+        image.data_regions.clone(),
+        layout.data_address,
+        "initialized-data",
+    )
+}
+
+pub fn place_data_extent(
+    extent_bytes: &[u8],
+    mut regions: Vec<FinalDataRegion>,
+    base_address: u64,
+    extent_name: &'static str,
+) -> Result<PlacedDataRegionInventory, Diagnostic> {
+    regions.sort_by_key(|region| region.section_offset);
+    let (regions, unclassified_gaps) = DATA.place(
+        extent_name,
+        extent_bytes,
+        base_address,
+        regions,
+        |region, address, byte_digest, byte_report_fingerprint| PlacedDataRegion {
+            origin: region.origin,
+            section_offset: region.section_offset,
+            address,
+            byte_count: region.byte_count,
+            byte_digest,
+            byte_report_fingerprint,
+            symbol: region.symbol,
+        },
+    )?;
+    let data_digest = DATA.extent_digest(extent_bytes);
+    let data_report_fingerprint = byte_report_fingerprint(extent_bytes);
+    Ok(PlacedDataRegionInventory {
+        data_address: base_address,
+        data_byte_count: extent_bytes.len(),
+        data_digest,
+        data_report_fingerprint,
+        inventory_digest: DATA.inventory_digest(
+            base_address,
+            extent_bytes.len(),
+            data_digest,
+            &regions,
+            &unclassified_gaps,
+        ),
+        inventory_report_fingerprint: crate::region_extent::inventory_report_fingerprint(
+            base_address,
+            extent_bytes.len(),
+            data_report_fingerprint,
+            &regions,
+            &unclassified_gaps,
+        ),
+        regions,
+        unclassified_gaps,
+    })
+}
+
+pub fn validate_placed_data_region_inventory(
+    inventory: &PlacedDataRegionInventory,
+    final_data_bytes: &[u8],
+) -> Result<(), Diagnostic> {
+    DATA.replay(
+        inventory.data_address,
+        inventory.data_byte_count,
+        inventory.data_digest,
+        inventory.data_report_fingerprint,
+        &inventory.regions,
+        &inventory.unclassified_gaps,
+        inventory.inventory_digest,
+        inventory.inventory_report_fingerprint,
+        final_data_bytes,
+    )
+}
+
+#[cfg(test)]
+mod tests;

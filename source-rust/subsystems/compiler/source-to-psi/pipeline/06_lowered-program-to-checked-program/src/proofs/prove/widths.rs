@@ -98,19 +98,27 @@ fn width_exponent(count: &IntegerMathTerm) -> Option<ValueId> {
 }
 
 /// Whether the goal `left <= right` has the form this module proves: one
-/// side a value, a literal or the sum of two of them, the other an
-/// endpoint, and a parameter width named somewhere.
+/// side a value, a literal, a sum, or a difference of two of them, the other
+/// an endpoint, and a parameter width named somewhere.
 pub(super) fn covered(
     left: &IntegerMathTerm,
     right: &IntegerMathTerm,
     width: &dyn Fn(ValueId) -> bool,
 ) -> bool {
     (mentions_parameter_width(left, width) || mentions_parameter_width(right, width))
-        && (operands(left).is_some() || operands(right).is_some())
+        && (expression(left).is_some() || expression(right).is_some())
 }
 
-/// The operands of a sum the goal bounds: one leaf, or two added.
-fn operands(term: &IntegerMathTerm) -> Option<Vec<&IntegerMathTerm>> {
+#[derive(Clone, Copy)]
+enum WidthExpression<'a> {
+    Leaf(&'a IntegerMathTerm),
+    Add(&'a IntegerMathTerm, &'a IntegerMathTerm),
+    Subtract(&'a IntegerMathTerm, &'a IntegerMathTerm),
+}
+
+/// The bounded expression on one side of a width goal: one leaf, or a sum or
+/// difference of two leaves.
+fn expression(term: &IntegerMathTerm) -> Option<WidthExpression<'_>> {
     let leaf = |term: &IntegerMathTerm| {
         matches!(
             term,
@@ -119,10 +127,20 @@ fn operands(term: &IntegerMathTerm) -> Option<Vec<&IntegerMathTerm>> {
     };
     match term {
         IntegerMathTerm::Add(left, right) if leaf(left) && leaf(right) => {
-            Some(vec![left.as_ref(), right.as_ref()])
+            Some(WidthExpression::Add(left.as_ref(), right.as_ref()))
         }
-        term if leaf(term) => Some(vec![term]),
+        IntegerMathTerm::Subtract(left, right) if leaf(left) && leaf(right) => {
+            Some(WidthExpression::Subtract(left.as_ref(), right.as_ref()))
+        }
+        term if leaf(term) => Some(WidthExpression::Leaf(term)),
         _ => None,
+    }
+}
+
+fn flip_direction(direction: Direction) -> Direction {
+    match direction {
+        Direction::Upper => Direction::Lower,
+        Direction::Lower => Direction::Upper,
     }
 }
 
@@ -187,37 +205,76 @@ impl Prover<'_> {
         left: &IntegerMathTerm,
         right: &IntegerMathTerm,
     ) -> Result<ProofNode, Unproven> {
-        let (sum, direction) = match (operands(left), operands(right)) {
-            (Some(sum), _) => (sum, Direction::Upper),
-            (None, Some(sum)) => (sum, Direction::Lower),
-            (None, None) => return Err("a width goal over no sum of values"),
+        let mut attempts = Vec::with_capacity(2);
+        if let Some(expr) = expression(left) {
+            attempts.push((expr, Direction::Upper, right));
+        }
+        if let Some(expr) = expression(right) {
+            attempts.push((expr, Direction::Lower, left));
+        }
+        if attempts.is_empty() {
+            return Err("a width goal over no sum of values");
+        }
+        for (expr, direction, endpoint) in attempts {
+            if let Some(proof) = self.width_goal_directed(left, right, expr, direction, endpoint) {
+                return Ok(proof);
+            }
+        }
+        Err("no bound of the operands meets the width's endpoint")
+    }
+
+    fn width_goal_directed(
+        &mut self,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+        expr: WidthExpression<'_>,
+        direction: Direction,
+        endpoint: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        let totals: Vec<ProofNode> = match expr {
+            WidthExpression::Leaf(operand) => self.operand_bounds(operand, direction),
+            WidthExpression::Add(first, second) => {
+                let first_bounds = self.operand_bounds(first, direction);
+                let second_bounds = self.operand_bounds(second, direction);
+                first_bounds
+                    .iter()
+                    .flat_map(|a| second_bounds.iter().map(move |b| (a.clone(), b.clone())))
+                    .filter_map(|(a, b)| self.total_add(&a, &b, direction))
+                    .collect()
+            }
+            WidthExpression::Subtract(first, second) => {
+                let first_bounds = self.operand_bounds(first, direction);
+                let second_bounds = self.operand_bounds(second, flip_direction(direction));
+                first_bounds
+                    .iter()
+                    .flat_map(|a| second_bounds.iter().map(move |b| (a.clone(), b.clone())))
+                    .filter_map(|(a, b)| self.total_subtract(first, second, &a, &b, direction))
+                    .collect()
+            }
         };
-        let endpoint = match direction {
-            Direction::Upper => right,
-            Direction::Lower => left,
-        };
-        let candidates = sum
-            .iter()
-            .map(|operand| self.operand_bounds(operand, direction))
-            .collect::<Vec<_>>();
-        let combinations: Vec<Vec<&ProofNode>> = match candidates.as_slice() {
-            [only] => only.iter().map(|bound| vec![bound]).collect(),
-            [first, second] => first
-                .iter()
-                .flat_map(|a| second.iter().map(move |b| vec![a, b]))
-                .collect(),
-            _ => Vec::new(),
-        };
-        for bounds in combinations {
-            let Some(total) = self.total(&bounds, direction) else {
-                continue;
-            };
+        for total in totals {
             let Some((low, high)) = ends(&total) else {
                 continue;
             };
             let meet = match direction {
-                Direction::Upper => self.width_order(high, endpoint),
-                Direction::Lower => self.width_order(endpoint, low),
+                Direction::Upper => self.width_order(high, endpoint).or_else(|| {
+                    self.operand_bounds(endpoint, Direction::Lower)
+                        .into_iter()
+                        .find_map(|bound| {
+                            let (bound_low, _) = ends(&bound)?;
+                            let bridge = self.width_order(high, bound_low)?;
+                            chain_math(bridge, bound)
+                        })
+                }),
+                Direction::Lower => self.width_order(endpoint, low).or_else(|| {
+                    self.operand_bounds(endpoint, Direction::Upper)
+                        .into_iter()
+                        .find_map(|bound| {
+                            let (_, bound_high) = ends(&bound)?;
+                            let bridge = self.width_order(bound_high, low)?;
+                            chain_math(bound, bridge)
+                        })
+                }),
             };
             let Some(meet) = meet else {
                 continue;
@@ -229,10 +286,10 @@ impl Prover<'_> {
             if let Some(proof) = proof
                 && proof.conclusion == order(left.clone(), right.clone())
             {
-                return Ok(proof);
+                return Some(proof);
             }
         }
-        Err("no bound of the operands meets the width's endpoint")
+        None
     }
 
     /// `operand <= bound` (`bound <= operand` for `Lower`) for each bound
@@ -328,13 +385,10 @@ impl Prover<'_> {
                         ));
                     }
                 }
-                // An order against another value of the carrier, carried to
-                // that value's own endpoint.
+                // An order against another value or literal of the carrier,
+                // carried to that partner's bounds.
                 Proposition::LessThan(low, high) | Proposition::LessOrEqual(low, high)
-                    if low != high
-                        && matches!(low, ScalarTerm::Value { .. })
-                        && matches!(high, ScalarTerm::Value { .. })
-                        && low.scalar_type() == high.scalar_type() =>
+                    if low != high && low.scalar_type() == high.scalar_type() =>
                 {
                     let strict = matches!(proposition, Proposition::LessThan(..));
                     let other = match direction {
@@ -342,32 +396,213 @@ impl Prover<'_> {
                         Direction::Lower if high == subject => low,
                         _ => continue,
                     };
-                    let ScalarTerm::Value { id: other_id, .. } = other else {
-                        continue;
+                    let other_bounds: Vec<(IntegerMathTerm, ProofNode)> = match other {
+                        ScalarTerm::Value { id: other_id, .. } => {
+                            let other_value = IntegerMathTerm::MathValue {
+                                source_type: integer,
+                                value: *other_id,
+                            };
+                            let found = if depth > 0 {
+                                self.value_bounds(other, integer, direction, depth - 1)
+                            } else {
+                                self.carrier_endpoint(&other_value, integer, direction)
+                                    .into_iter()
+                                    .collect()
+                            };
+                            found
+                                .into_iter()
+                                .map(|endpoint| (other_value.clone(), endpoint))
+                                .collect()
+                        }
+                        ScalarTerm::Integer { .. } => {
+                            let other_value = lift(other);
+                            self.closed(order(other_value.clone(), other_value.clone()))
+                                .into_iter()
+                                .map(|endpoint| (other_value.clone(), endpoint))
+                                .collect()
+                        }
+                        ScalarTerm::IntegerExactCast {
+                            source_type,
+                            target_type,
+                            operand,
+                        } if matches!(operand.as_ref(), ScalarTerm::Integer { .. }) => {
+                            // `known.rs` unfolds `v_cast < n` into
+                            // `IntegerExactCast(literal) < n`. Rebind the
+                            // relation onto the cast value `v_cast` via
+                            // `ValueEqualityTransport` so its `IntegerCastBound`
+                            // supplies the exact literal bound.
+                            if let Some((cast_value, cast_id, equalities)) =
+                                self.rebind_cast_literal(*source_type, *target_type, operand)
+                            {
+                                let rebound_proposition = match (direction, strict) {
+                                    (Direction::Upper, true) => {
+                                        Proposition::LessThan(subject.clone(), cast_value.clone())
+                                    }
+                                    (Direction::Upper, false) => Proposition::LessOrEqual(
+                                        subject.clone(),
+                                        cast_value.clone(),
+                                    ),
+                                    (Direction::Lower, true) => {
+                                        Proposition::LessThan(cast_value.clone(), subject.clone())
+                                    }
+                                    (Direction::Lower, false) => Proposition::LessOrEqual(
+                                        cast_value.clone(),
+                                        subject.clone(),
+                                    ),
+                                };
+                                let rebound_relation = node(
+                                    rebound_proposition,
+                                    ProofRule::ValueEqualityTransport {
+                                        premise: Box::new(self.facts[index].proof(&self.facts)),
+                                        equalities,
+                                    },
+                                );
+                                let cast_math = IntegerMathTerm::MathValue {
+                                    source_type: integer,
+                                    value: cast_id,
+                                };
+                                let found = if depth > 0 {
+                                    self.value_bounds(&cast_value, integer, direction, depth - 1)
+                                } else {
+                                    self.carrier_endpoint(&cast_math, integer, direction)
+                                        .into_iter()
+                                        .collect()
+                                };
+                                for endpoint in found {
+                                    if let Some(bound) = self.relational_bound(
+                                        rebound_relation.clone(),
+                                        strict,
+                                        &value,
+                                        &cast_math,
+                                        endpoint,
+                                        direction,
+                                    ) {
+                                        bounds.push(bound);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        _ => continue,
                     };
-                    let other_value = IntegerMathTerm::MathValue {
-                        source_type: integer,
-                        value: *other_id,
+                    let relation = self.facts[index].proof(&self.facts);
+                    for (other_value, endpoint) in other_bounds {
+                        if let Some(bound) = self.relational_bound(
+                            relation.clone(),
+                            strict,
+                            &value,
+                            &other_value,
+                            endpoint,
+                            direction,
+                        ) {
+                            bounds.push(bound);
+                        }
+                    }
+                }
+                // A mathematical order against a literal or another value of the
+                // carrier (for example from a `requires n >= 0` clause or
+                // mixed-width comparison).
+                Proposition::IntegerMathLessThan(low, high)
+                | Proposition::IntegerMathLessOrEqual(low, high)
+                    if low != high =>
+                {
+                    let strict = matches!(proposition, Proposition::IntegerMathLessThan(..));
+                    let other = match direction {
+                        Direction::Upper if low == &value => high,
+                        Direction::Lower if high == &value => low,
+                        _ => continue,
                     };
-                    let Some(endpoint) = self.carrier_endpoint(&other_value, integer, direction)
-                    else {
-                        continue;
+                    let other_bounds: Vec<ProofNode> = match other {
+                        IntegerMathTerm::IntegerLiteral(_) => self
+                            .closed(order(other.clone(), other.clone()))
+                            .into_iter()
+                            .collect(),
+                        IntegerMathTerm::MathValue {
+                            source_type,
+                            value: other_id,
+                        } => {
+                            let other_scalar =
+                                ScalarTerm::value(*other_id, ScalarType::Integer(*source_type));
+                            if depth > 0 {
+                                self.value_bounds(&other_scalar, *source_type, direction, depth - 1)
+                            } else {
+                                self.carrier_endpoint(other, *source_type, direction)
+                                    .into_iter()
+                                    .collect()
+                            }
+                        }
+                        _ => continue,
                     };
-                    if let Some(bound) = self.relational_bound(
-                        self.facts[index].proof(&self.facts),
-                        strict,
-                        &value,
-                        &other_value,
-                        endpoint,
-                        direction,
-                    ) {
-                        bounds.push(bound);
+                    let relation = self.facts[index].proof(&self.facts);
+                    for endpoint in other_bounds {
+                        if let Some(bound) = self.relational_bound(
+                            relation.clone(),
+                            strict,
+                            &value,
+                            other,
+                            endpoint,
+                            direction,
+                        ) {
+                            bounds.push(bound);
+                        }
                     }
                 }
                 _ => {}
             }
         }
         bounds
+    }
+
+    /// Finds a value `v_cast` defined as `IntegerExactCast(v_lit)` where
+    /// `v_lit == literal`, returning `(v_cast, v_cast_id, [v_cast == cast(v_lit), v_lit == literal])`.
+    pub(super) fn rebind_cast_literal(
+        &self,
+        source_type: IntegerType,
+        target_type: IntegerType,
+        literal: &ScalarTerm,
+    ) -> Option<(ScalarTerm, ValueId, Vec<ProofNode>)> {
+        for index in 0..self.facts.len() {
+            let Proposition::Equal(
+                cast_val @ ScalarTerm::Value { id: cast_id, .. },
+                ScalarTerm::IntegerExactCast {
+                    source_type: actual_source,
+                    target_type: actual_target,
+                    operand,
+                },
+            ) = self.facts[index].proposition()
+            else {
+                continue;
+            };
+            if *actual_source != source_type || *actual_target != target_type {
+                continue;
+            }
+            if operand.as_ref() == literal {
+                return Some((
+                    cast_val.clone(),
+                    *cast_id,
+                    vec![self.facts[index].proof(&self.facts)],
+                ));
+            }
+            let ScalarTerm::Value { .. } = operand.as_ref() else {
+                continue;
+            };
+            for lit_index in 0..self.facts.len() {
+                let Proposition::Equal(lit_val, rhs) = self.facts[lit_index].proposition() else {
+                    continue;
+                };
+                if lit_val == operand.as_ref() && rhs == literal {
+                    return Some((
+                        cast_val.clone(),
+                        *cast_id,
+                        vec![
+                            self.facts[index].proof(&self.facts),
+                            self.facts[lit_index].proof(&self.facts),
+                        ],
+                    ));
+                }
+            }
+        }
+        None
     }
 
     /// `value <= endpoint - 1` from `value < other` and `other <= endpoint`
@@ -472,37 +707,85 @@ impl Prover<'_> {
 
     /// The bounds of a sum's operands added: `a + b <= A + B` from
     /// `a <= A` and `b <= B` (mirrored for `Lower`).
-    fn total(&mut self, bounds: &[&ProofNode], direction: Direction) -> Option<ProofNode> {
-        match bounds {
-            [only] => Some((*only).clone()),
-            [first, second] => {
-                // For `Upper`: a + b <= A + b, and b + A <= B + A.
-                let first_outer = match direction {
-                    Direction::Upper => ends(first)?.1.clone(),
-                    Direction::Lower => ends(first)?.0.clone(),
-                };
-                let second_inner = match direction {
-                    Direction::Upper => ends(second)?.0.clone(),
-                    Direction::Lower => ends(second)?.1.clone(),
-                };
-                let moved_first = translate((*first).clone(), second_inner.clone())?;
-                let moved_second = translate((*second).clone(), first_outer.clone())?;
-                match direction {
-                    Direction::Upper => {
-                        let (_, middle) = ends(&moved_first)?;
-                        let (start, _) = ends(&moved_second)?;
-                        let joined = self.closed(order(middle.clone(), start.clone()))?;
-                        chain_math(chain_math(moved_first, joined)?, moved_second)
-                    }
-                    Direction::Lower => {
-                        let (_, end) = ends(&moved_second)?;
-                        let (middle, _) = ends(&moved_first)?;
-                        let joined = self.closed(order(end.clone(), middle.clone()))?;
-                        chain_math(chain_math(moved_second, joined)?, moved_first)
-                    }
-                }
+    fn total_add(
+        &mut self,
+        first: &ProofNode,
+        second: &ProofNode,
+        direction: Direction,
+    ) -> Option<ProofNode> {
+        // For `Upper`: a + b <= A + b, and b + A <= B + A.
+        let first_outer = match direction {
+            Direction::Upper => ends(first)?.1.clone(),
+            Direction::Lower => ends(first)?.0.clone(),
+        };
+        let second_inner = match direction {
+            Direction::Upper => ends(second)?.0.clone(),
+            Direction::Lower => ends(second)?.1.clone(),
+        };
+        let moved_first = translate(first.clone(), second_inner)?;
+        let moved_second = translate(second.clone(), first_outer)?;
+        match direction {
+            Direction::Upper => {
+                let (_, middle) = ends(&moved_first)?;
+                let (start, _) = ends(&moved_second)?;
+                let joined = self.closed(order(middle.clone(), start.clone()))?;
+                chain_math(chain_math(moved_first, joined)?, moved_second)
             }
-            _ => None,
+            Direction::Lower => {
+                let (_, end) = ends(&moved_second)?;
+                let (middle, _) = ends(&moved_first)?;
+                let joined = self.closed(order(end.clone(), middle.clone()))?;
+                chain_math(chain_math(moved_second, joined)?, moved_first)
+            }
+        }
+    }
+
+    /// The bounds of a difference's operands combined:
+    /// - `Upper`: `a - b <= A - B` from `a <= A` and `B <= b`
+    /// - `Lower`: `A - B <= a - b` from `A <= a` and `b <= B`
+    fn total_subtract(
+        &mut self,
+        minuend: &IntegerMathTerm,
+        subtrahend: &IntegerMathTerm,
+        first: &ProofNode,
+        second: &ProofNode,
+        direction: Direction,
+    ) -> Option<ProofNode> {
+        let difference = subtract(minuend.clone(), subtrahend.clone());
+        let first_outer = match direction {
+            Direction::Upper => ends(first)?.1.clone(),
+            Direction::Lower => ends(first)?.0.clone(),
+        };
+        let second_outer = match direction {
+            Direction::Upper => ends(second)?.0.clone(),
+            Direction::Lower => ends(second)?.1.clone(),
+        };
+        let moved_first = translate(first.clone(), subtract(literal(0), subtrahend.clone()))?;
+        let moved_second = translate(
+            second.clone(),
+            subtract(first_outer, add(subtrahend.clone(), second_outer)),
+        )?;
+        match direction {
+            Direction::Upper => {
+                let (start, middle) = ends(&moved_first)?;
+                let (second_start, _) = ends(&moved_second)?;
+                let into = self.closed(order(difference, start.clone()))?;
+                let join = self.closed(order(middle.clone(), second_start.clone()))?;
+                chain_math(
+                    chain_math(chain_math(into, moved_first)?, join)?,
+                    moved_second,
+                )
+            }
+            Direction::Lower => {
+                let (_, second_end) = ends(&moved_second)?;
+                let (middle, end) = ends(&moved_first)?;
+                let join = self.closed(order(second_end.clone(), middle.clone()))?;
+                let out = self.closed(order(end.clone(), difference))?;
+                chain_math(
+                    chain_math(chain_math(moved_second, join)?, moved_first)?,
+                    out,
+                )
+            }
         }
     }
 

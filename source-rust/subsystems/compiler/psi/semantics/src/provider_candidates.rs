@@ -59,6 +59,7 @@ pub fn selected_candidate_positions(
                         module,
                         candidate.declaration_application,
                     )
+                    && boundary_slot_belongs_to_surface(query.surface, module, candidate.boundary)
             })
             .map(|(position, _)| position)
             .collect::<Vec<_>>();
@@ -152,6 +153,36 @@ pub fn selected_candidate_positions(
         }
     }
     Ok(selections)
+}
+
+fn boundary_slot_belongs_to_surface(
+    surface: &ServiceSurface,
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    if surface.receiver_applications.is_empty() {
+        return true;
+    }
+    let Some(service_id) = module
+        .boundary_machine(boundary)
+        .and_then(|declaration| declaration.owning_service)
+    else {
+        return true;
+    };
+    let Some(service_identity) = module
+        .interfaces
+        .services
+        .iter()
+        .find(|service| service.id == service_id)
+        .and_then(|service| module.identities.text(service.identity))
+    else {
+        return true;
+    };
+    surface.receiver_applications.iter().any(|application| {
+        let app = surface.identity_text(application.application);
+        let name = surface.identity_text(application.trait_name);
+        app == service_identity || name == service_identity
+    })
 }
 
 fn receiving_application_matches(

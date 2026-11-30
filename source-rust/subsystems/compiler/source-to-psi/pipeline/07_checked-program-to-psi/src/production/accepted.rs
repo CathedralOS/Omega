@@ -890,10 +890,19 @@ pub fn boundary_requirements_declared_for(
             })?;
             continue;
         }
-        let (owner, requirement) = source
+        let (declaring_owner, requirement) = source
             .trait_machine_signature(*symbol)
-            .filter(|(owner, requirement)| owner.is_boundary && requirement.symbol == *symbol)
+            .filter(|(_, requirement)| requirement.symbol == *symbol)
             .ok_or_else(|| lost("lost the boundary trait that owns a requirement"))?;
+        let slot_owner = elaboration
+            .boundary_owners
+            .get(boundary)
+            .copied()
+            .and_then(|owner| source.trait_definition_by_symbol(owner))
+            .filter(|owner| owner.is_boundary)
+            .or_else(|| declaring_owner.is_boundary.then_some(declaring_owner))
+            .ok_or_else(|| lost("lost the boundary trait that owns a requirement"))?;
+        let owner = slot_owner;
         let application = source
             .closed_requirement_application(*symbol)
             .map(|closed| {
@@ -901,7 +910,8 @@ pub fn boundary_requirements_declared_for(
                     .type_identity_text(closed.portable_trait_application_identity)
                     .filter(|identity| !identity.is_empty())
                     .ok_or_else(|| lost("lost the complete application of a boundary trait"))?;
-                let callable = source.trait_requirement_callable_identity_text(owner, requirement);
+                let callable =
+                    source.trait_requirement_callable_identity_text(declaring_owner, requirement);
                 if callable.is_empty() {
                     return Err(lost(
                         "lost the complete application of a boundary requirement",

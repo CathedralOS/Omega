@@ -1,12 +1,12 @@
 //! Project stack use from allocated instructions, frame geometry and closed
 //! call contracts, before any body or frame bytes are encoded.
 
-use super::{
+use crate::PhysicalFrameProgram;
+use crate::instruction_roster::SelectedInstructionRoster;
+use machine_code::physical_stack::{
     ForeignStackExtent, LocalStackExtent, PhysicalForeignStackCall, PhysicalStackCall,
     PhysicalStackFunction, PhysicalStackProgram,
 };
-use crate::PhysicalFrameProgram;
-use crate::instruction_roster::SelectedInstructionRoster;
 use selected_instructions::{MachineEncodedStackEffect, SelectedCallTarget};
 use semantic_vocabulary::InvocationSite;
 use target::Architecture;

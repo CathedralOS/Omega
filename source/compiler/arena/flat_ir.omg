@@ -1,0 +1,1213 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-28)
+
+This file is the anchor for `FlatIR` (Terminal Psi): the per-machine lowered
+representation produced by Pass 2 (`pass2_lower/lower.omg`), verified by Pass 3
+(`pass3_check/check.omg`), and emitted by Pass 4 (`pass4_emit/emit.omg`).
+
+`FlatIR` lives inside `ScratchArena` and is reset via `reset_flat_ir` after
+every machine finishes Pass 4.
+
+Core invariant — **Storage (`Place`) and Values (`Val`) are strictly separate**:
+  - A `Place` names a mutable or immutable storage location (parameter or local).
+  - A `Val` is an immutable SSA value produced by one `Inst`. Reading a `Place`
+    emits `OP_READ` producing a fresh `Val`. A later `OP_STORE` updates what
+    the `Place` holds, never what an earlier `Val` was.
+
+// :IrSentinelZero
+Slot 0 of `places[]`, `vals[]`, `insts[]`, and `blocks[]` is permanently
+reserved as an all-zero ZII sentinel. Live entries occupy `1..=count`.
+*/
+
+/*
+Scope Boundary
+
+This module owns ONLY the flat POD tables and append/reset helpers for one
+machine's `FlatIR`. It performs no parsing, type checking, proof checking, or
+code generation.
+*/
+
+/*
+Provenance
+
+Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
+Exercised by Layer 3 tests in `source/mark3/pass2_lower/lower_test.omg`.
+*/
+
+use arena/program.omg as arena;
+
+// --- Scaled FlatIR capacities (slot 0 = ZII sentinel) ---
+
+public const MAX_PLACES: u64 = 128;
+public const MAX_VALS: u64 = 512;
+public const MAX_INSTS: u64 = 512;
+public const MAX_BLOCKS: u64 = 32;
+public const MAX_CALL_ARGS: u64 = 128;
+public const PLACE_BUCKET_CAP: u64 = 256;
+
+// --- Builtin scalar TypeIds (0 = ZII sentinel / None) ---
+
+public const TY_NONE: u16 = 0;
+public const TY_UNIT: u16 = 1;
+public const TY_BOOL: u16 = 2;
+public const TY_U8: u16 = 3;
+public const TY_U32: u16 = 4;
+public const TY_U64: u16 = 5;
+public const TY_ARRAY: u16 = 6;      // Fixed array `[T; N]` (elem_type on Place, len = field_count).
+public const TY_BORROW: u16 = 7;     // Shared borrow `@T`.
+public const TY_BORROW_MUT: u16 = 8; // Mutable borrow `@mutable T`.
+public const TY_U16: u16 = 9;        // Unsigned 16-bit integer.
+public const TY_SLICE: u16 = 10;     // Borrowed slice `@[u8]`.
+public const TY_U32_WRAP: u16 = 11;  // `u32 in Wrapping`.
+public const TY_U64_WRAP: u16 = 12;  // `u64 in Wrapping`.
+public const TY_I8: u16 = 13;        // Signed 8-bit integer.
+public const TY_I16: u16 = 14;       // Signed 16-bit integer.
+public const TY_I32: u16 = 15;       // Signed 32-bit integer.
+public const TY_I64: u16 = 16;       // Signed 64-bit integer.
+public const TY_NEVER: u16 = 17;        // Bottom type `Never` (uninhabited, 0 bytes).
+public const TY_BORROW_WRITE: u16 = 18; // Write-only borrow `@write T`.
+public const TY_PROP: u16 = 19;         // |proof|::Strict<v> (0 bytes, TYF_ERASED).
+public const TY_INT: u16 = 20;          // Mathematical unbounded signed Int (0 bytes, TYF_ERASED).
+public const TY_NAT: u16 = 21;          // Mathematical unbounded Nat >= 0 (0 bytes, TYF_ERASED).
+public const TY_RAT: u16 = 22;          // Mathematical exact Rat (0 bytes, TYF_ERASED).
+public const TY_SQUASH: u16 = 23;       // |proof|::Squash<T> (0 bytes, TYF_ERASED).
+public const TY_ADDRESS: u16 = 24;      // Target address carrier `address` (8 bytes, align 8, COPY_COPY).
+public const TY_F32: u16 = 25;          // IEEE-754 binary32 float (4 bytes, align 4, COPY_COPY).
+public const TY_F64: u16 = 26;          // IEEE-754 binary64 float (8 bytes, align 8, COPY_COPY).
+public const TY_DATA_BASE: u16 = 100;   // User `data` decl_id (1..511) has TypeId = 100 + decl_id.
+public const TY_UINT_BASE: u16 = 1000;  // Width-indexed unsigned `u<N>` / `uN` (N not in {8,16,32,64}): 1000 + N.
+public const TY_SINT_BASE: u16 = 1100;  // Width-indexed signed `i<N>` / `iN` (N not in {8,16,32,64}): 1100 + N.
+public const TY_QUAL_BASE: u16 = 2000;  // Domain-qualified type `T in D1 & D2`: 2000 + qual_slot (1..=127).
+public const TY_LAYOUT_BASE: u16 = 3000; // LayoutStorage<T, Policy>: 3000 + prog.types[] TypeId (1..=255).
+
+public const ARITH_EXACT: u64 = 0; // Default Exact (static proof, zero runtime trap)
+public const ARITH_WRAP: u64 = 1;  // Wrapping (mod 2^W / count mod W)
+public const ARITH_SAT: u64 = 2;   // Saturating (clamp to [MIN, MAX])
+public const ARITH_TRAP: u64 = 3;  // Trapping (runtime `ud2` + CRASH_TRAP site)
+
+public const CLEANUP_CONFLICT: u64 = 18446744073709551615;
+
+public const INST_ERASED: u8 = 1; // Proof-only instruction (checked in Pass 3, skipped in Pass 4).
+public const INST_ACK_SUSPEND: u8 = 2; // Call site written with `suspend`.
+public const INST_ACK_BLOCK: u8 = 4;   // Call site written with `block`.
+
+public machine is_data_type(ty: u16) -> bool {
+    ty > TY_DATA_BASE && ty < TY_UINT_BASE
+}
+
+public machine data_decl_id(ty: u16) -> u64 {
+    transition ty > TY_DATA_BASE && ty < TY_UINT_BASE {
+        true -> (ty - TY_DATA_BASE) as u64,
+        _ -> 0
+    }
+}
+
+public machine is_uint_width(ty: u16) -> bool {
+    ty > TY_UINT_BASE && ty <= TY_UINT_BASE + 64
+}
+
+public machine is_sint_width(ty: u16) -> bool {
+    ty > TY_SINT_BASE && ty <= TY_SINT_BASE + 64
+}
+
+public machine width_int_tid(is_signed: bool, w: u64) -> u16 {
+    transition {
+        !is_signed && w == 8  -> TY_U8,
+        !is_signed && w == 16 -> TY_U16,
+        !is_signed && w == 32 -> TY_U32,
+        !is_signed && w == 64 -> TY_U64,
+        is_signed && w == 8   -> TY_I8,
+        is_signed && w == 16  -> TY_I16,
+        is_signed && w == 32  -> TY_I32,
+        is_signed && w == 64  -> TY_I64,
+        !is_signed && w >= 1 && w <= 64 -> (TY_UINT_BASE + (w as u16)),
+        is_signed && w >= 1 && w <= 64  -> (TY_SINT_BASE + (w as u16)),
+        _ -> TY_NONE
+    }
+}
+
+public machine int_bit_width(ty: u16) -> u64 {
+    transition ty {
+        2  -> 1,
+        3  -> 8,
+        13 -> 8,
+        9  -> 16,
+        14 -> 16,
+        4  -> 32,
+        11 -> 32,
+        15 -> 32,
+        5  -> 64,
+        12 -> 64,
+        16 -> 64,
+        _  -> width_other(ty)
+    }
+    machine width_other(ty: u16) -> u64 {
+        transition {
+            ty > TY_UINT_BASE && ty <= TY_UINT_BASE + 64 -> ((ty - TY_UINT_BASE) as u64),
+            ty > TY_SINT_BASE && ty <= TY_SINT_BASE + 64 -> ((ty - TY_SINT_BASE) as u64),
+            _ -> 0
+        }
+    }
+}
+
+public machine is_signed_type(ty: u16) -> bool {
+    transition ty {
+        13 -> true,
+        14 -> true,
+        15 -> true,
+        16 -> true,
+        _  -> is_sint_width(ty)
+    }
+}
+
+public machine is_borrow_type(ty: u16) -> bool {
+    transition ty {
+        7  -> true,
+        8  -> true,
+        18 -> true,
+        _  -> false
+    }
+}
+
+public machine is_math_type(ty: u16) -> bool {
+    ty >= TY_PROP && ty <= TY_SQUASH
+}
+
+public machine is_math_num_type(ty: u16) -> bool {
+    ty == TY_INT || ty == TY_NAT || ty == TY_RAT
+}
+
+public machine is_erased_type(prog: @|arena|::ProgramArena, ty: u16) -> bool {
+    transition {
+        ty >= TY_PROP && ty <= TY_SQUASH -> true,
+        ty > 0 && ty < 256 -> ((prog.types[ty].flags & |arena|::TYF_ERASED) != 0),
+        _ -> false
+    }
+}
+
+public machine is_qual_type(ty: u16) -> bool {
+    ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128
+}
+
+public machine is_layout_storage_type(ty: u16) -> bool {
+    ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + 256
+}
+
+public machine layout_storage_tid(ty: u16) -> u64 {
+    transition ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + 256 {
+        true -> (ty - TY_LAYOUT_BASE) as u64,
+        _ -> 0
+    }
+}
+
+public machine strip_domains(prog: @|arena|::ProgramArena, ty: u16) -> u16 {
+    transition {
+        ty == TY_U32_WRAP -> TY_U32,
+        ty == TY_U64_WRAP -> TY_U64,
+        ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_base(prog, (ty - TY_QUAL_BASE) as u64),
+        _ -> ty
+    }
+    machine read_base(prog: @|arena|::ProgramArena, slot: u64) -> u16
+    requires slot < 128 {
+        prog.qual_types[slot].base_ty
+    }
+}
+
+public machine type_domain_mask(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+    transition {
+        ty == TY_U32_WRAP || ty == TY_U64_WRAP -> |arena|::DOM_MASK_WRAPPING,
+        ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_mask(prog, (ty - TY_QUAL_BASE) as u64),
+        _ -> 0
+    }
+    machine read_mask(prog: @|arena|::ProgramArena, slot: u64) -> u64
+    requires slot < 128 {
+        prog.qual_types[slot].domain_mask
+    }
+}
+
+public machine type_cleanup_decl(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+    transition {
+        ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_q_cl(prog, (ty - TY_QUAL_BASE) as u64),
+        is_data_type(ty) -> read_d_cl(prog, data_decl_id(ty)),
+        _ -> 0
+    }
+    machine read_q_cl(prog: @|arena|::ProgramArena, slot: u64) -> u64
+    requires slot < 128 {
+        prog.qual_types[slot].cleanup_decl
+    }
+    machine read_d_cl(prog: @|arena|::ProgramArena, did: u64) -> u64 {
+        transition did > 0 && did < 512 {
+            true -> read_d(prog, did),
+            _ -> 0
+        }
+    }
+    machine read_d(prog: @|arena|::ProgramArena, did: u64) -> u64
+    requires did < 512 {
+        prog.decls[did].const_val
+    }
+}
+
+public machine policy_mode_from_mask(mask: u64) -> u64 {
+    let p: u64 = mask & |arena|::DOM_MASK_NUMERIC_POLICY;
+    transition {
+        p == |arena|::DOM_MASK_WRAPPING   -> ARITH_WRAP,
+        p == |arena|::DOM_MASK_SATURATING -> ARITH_SAT,
+        p == |arena|::DOM_MASK_TRAPPING   -> ARITH_TRAP,
+        _ -> ARITH_EXACT
+    }
+}
+
+// Resolve the unique `dropped by` cleanup DeclId across a carrier's default domain and all bits in `mask`.
+// Returns 0 if none, `decl_id` if unique, or CLEANUP_CONFLICT if two distinct non-zero cleanup decls exist.
+public machine resolve_mask_cleanup(prog: @|arena|::ProgramArena, base_ty: u16, mask: u64) -> u64 {
+    let base_cl: u64 = match is_data_type(base_ty) {
+        true -> type_cleanup_decl(prog, base_ty),
+        _ -> 0
+    };
+    transition (mask & (~7u64)) == 0 {
+        true -> base_cl,
+        _ -> walk(prog, mask, 4, base_cl)
+    }
+    machine walk(prog: @|arena|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64 {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> step(prog, mask, bit, cur),
+            _ -> cur
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64
+    requires bit >= 4, bit < 64 {
+        let bmask: u64 = |arena|::bit_u64(bit as u8);
+        let dcl: u64 = match (mask & bmask) != 0 { true -> prog.domains[bit].cleanup_decl, _ -> 0 };
+        transition {
+            dcl == 0 -> walk(prog, mask, bit + 1, cur),
+            cur == 0 || cur == dcl -> walk(prog, mask, bit + 1, dcl),
+            _ -> CLEANUP_CONFLICT
+        }
+    }
+}
+
+public machine mask_has_cleanup_domain(prog: @|arena|::ProgramArena, mask: u64) -> bool {
+    transition (mask & (~7u64)) == 0 {
+        true -> false,
+        _ -> walk(prog, mask, 4)
+    }
+    machine walk(prog: @|arena|::ProgramArena, mask: u64, bit: u64) -> bool {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> step(prog, mask, bit),
+            _ -> false
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, mask: u64, bit: u64) -> bool
+    requires bit >= 4, bit < 64 {
+        let bmask: u64 = |arena|::bit_u64(bit as u8);
+        transition (mask & bmask) != 0 && prog.domains[bit].cleanup_decl != 0 {
+            true -> true,
+            _ -> walk(prog, mask, bit + 1)
+        }
+    }
+}
+
+// True if any surviving domain bit in `survive_mask` has an ancestor in `rem_mask`.
+public machine has_orphaned_child(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64) -> bool {
+    transition (survive_mask & (~7u64)) == 0 || rem_mask == 0 {
+        true -> false,
+        _ -> walk(prog, survive_mask, rem_mask, 4)
+    }
+    machine walk(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64, bit: u64) -> bool {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> step(prog, survive_mask, rem_mask, bit),
+            _ -> false
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64, bit: u64) -> bool
+    requires bit >= 4, bit < 64 {
+        let bmask: u64 = |arena|::bit_u64(bit as u8);
+        let anc: u64 = prog.domains[bit].ancestor_mask;
+        transition (survive_mask & bmask) != 0 && (anc & rem_mask) != 0 {
+            true -> true,
+            _ -> walk(prog, survive_mask, rem_mask, bit + 1)
+        }
+    }
+}
+
+// Intern a normalized domain-qualified TypeId (base_ty must be unqualified).
+// Preserves TY_U32_WRAP / TY_U64_WRAP for backward compatibility.
+public machine intern_qual_type(prog: @mutable |arena|::ProgramArena, base_ty: u16, domain_mask: u64, cleanup_decl: u64) -> u16 {
+    transition {
+        domain_mask == 0 -> base_ty,
+        base_ty == TY_U32 && domain_mask == |arena|::DOM_MASK_WRAPPING -> TY_U32_WRAP,
+        base_ty == TY_U64 && domain_mask == |arena|::DOM_MASK_WRAPPING -> TY_U64_WRAP,
+        _ -> walk(prog, base_ty, domain_mask, cleanup_decl, 1)
+    }
+    machine walk(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64, i: u64) -> u16 {
+        transition i <= prog.qual_type_count && i < 128 {
+            true -> step(prog, base_ty, mask, cl, i),
+            _ -> append(prog, base_ty, mask, cl)
+        }
+    }
+    machine step(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64, i: u64) -> u16
+    requires i < 128 {
+        let q: |arena|::QualTypeEntry = prog.qual_types[i];
+        transition q.base_ty == base_ty && q.domain_mask == mask {
+            true -> (TY_QUAL_BASE + (i as u16)),
+            _ -> walk(prog, base_ty, mask, cl, i + 1)
+        }
+    }
+    machine append(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16 {
+        transition prog.qual_type_count < 127 {
+            true -> write_q(prog, base_ty, mask, cl),
+            _ -> TY_NONE
+        }
+    }
+    machine write_q(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16
+    requires prog.qual_type_count < 127 {
+        let next: u64 = prog.qual_type_count + 1;
+        prog.qual_types[next] = |arena|::QualTypeEntry { base_ty: base_ty, domain_mask: mask, cleanup_decl: cl };
+        prog.qual_type_count = next;
+        TY_QUAL_BASE + (next as u16)
+    }
+}
+
+public machine scalar_byte_size(ty: u16) -> u64 {
+    transition ty {
+        2  -> 1,
+        3  -> 1,
+        13 -> 1,
+        9  -> 2,
+        14 -> 2,
+        4  -> 4,
+        11 -> 4,
+        15 -> 4,
+        5  -> 8,
+        12 -> 8,
+        16 -> 8,
+        7  -> 8,
+        8  -> 8,
+        10 -> 8,
+        18 -> 8,
+        24 -> 8,
+        25 -> 4,
+        26 -> 8,
+        _  -> byte_size_other(ty)
+    }
+    machine byte_size_other(ty: u16) -> u64 {
+        let w: u64 = int_bit_width(ty);
+        transition w > 0 {
+            true -> |arena|::width_to_bytes(w),
+            _ -> 1
+        }
+    }
+}
+
+public machine scalar_align(ty: u16) -> u64 {
+    scalar_byte_size(ty)
+}
+
+public machine align_up(offset: u64, align: u64) -> u64 {
+    transition align > 1 && align <= 64 && offset <= 1000000 {
+        true -> (((offset + (align - 1)) / align) * align),
+        _ -> offset
+    }
+}
+
+// --- Place, Val, and Inst kind vocabularies (0 = ZII sentinel / None) ---
+
+public const PLACE_NONE: u8 = 0;
+public const PLACE_PARAM: u8 = 1;
+public const PLACE_LOCAL: u8 = 2;
+
+public const PLACE_ERASED: u8 = 1;
+
+public const VAL_NONE: u8 = 0;
+public const VAL_CONST_INT: u8 = 1;
+public const VAL_READ_PLACE: u8 = 2;
+public const VAL_OP_RESULT: u8 = 3;
+
+public const OP_NOP: u8 = 0;
+public const OP_CONST_INT: u8 = 1; // dst = ValId, imm = integer value
+public const OP_READ: u8 = 2;      // dst = ValId, arg0 = PlaceId
+public const OP_STORE: u8 = 3;     // dst = PlaceId, arg0 = ValId
+public const OP_ADD_TRAP: u8 = 4;  // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
+public const OP_SUB_TRAP: u8 = 5;  // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
+public const OP_RETURN: u8 = 6;    // arg0 = ValId (0 if Unit)
+public const OP_CMP_LT: u8 = 7;    // dst = ValId (bool), arg0 < arg1
+public const OP_CMP_LE: u8 = 8;    // dst = ValId (bool), arg0 <= arg1
+public const OP_CMP_EQ: u8 = 9;    // dst = ValId (bool), arg0 == arg1
+public const OP_CMP_NEQ: u8 = 10;  // dst = ValId (bool), arg0 != arg1
+public const OP_BRANCH: u8 = 11;   // arg0 = cond ValId, arg1 = true BlockId, imm = false BlockId
+public const OP_JUMP: u8 = 12;     // arg0 = target BlockId
+public const OP_CALL: u8 = 13;       // dst = ValId (or 0), arg0 = callee DeclId, arg1 = first_call_arg, imm = arg_count
+public const OP_FIELD_READ: u8 = 14;  // dst = ValId, arg0 = PlaceId, imm = 0-based field_index
+public const OP_FIELD_WRITE: u8 = 15; // dst = PlaceId, arg0 = ValId, imm = 0-based field_index
+public const OP_INDEX_READ: u8 = 16;  // dst = ValId, arg0 = array PlaceId, arg1 = idx ValId
+public const OP_INDEX_WRITE: u8 = 17; // dst = array PlaceId, arg0 = idx ValId, arg1 = val ValId
+public const OP_BORROW: u8 = 18;      // dst = ValId, arg0 = target PlaceId, imm = 0 (shared) / 1 (mutable)
+public const OP_MUL_TRAP: u8 = 19;    // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
+public const OP_DIV_TRAP: u8 = 20;    // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId (proves rhs_lo > 0)
+public const OP_MOD_TRAP: u8 = 21;    // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId (proves rhs_lo > 0)
+public const OP_BIT_AND: u8 = 22;     // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
+public const OP_BIT_OR: u8 = 23;      // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
+public const OP_CAST: u8 = 24;        // dst = ValId, arg0 = src ValId, type_id = target TypeId
+public const OP_SELECT: u8 = 25;      // dst = ValId, arg0 = cond ValId, arg1 = true ValId, imm = false ValId
+public const OP_SHL: u8 = 26;         // dst = ValId, arg0 << arg1 (proves arg1_hi < carrier_bits)
+public const OP_SHR: u8 = 27;         // dst = ValId, arg0 >> arg1 (proves arg1_hi < carrier_bits)
+public const OP_LOG_AND: u8 = 28;     // dst = ValId (bool), arg0 && arg1
+public const OP_LOG_OR: u8 = 29;      // dst = ValId (bool), arg0 || arg1
+public const OP_LOG_NOT: u8 = 30;     // dst = ValId (bool), !arg0
+public const OP_DEREF_FIELD_READ: u8 = 31;  // dst = ValId, arg0 = borrow PlaceId, imm = field_index
+public const OP_DEREF_FIELD_WRITE: u8 = 32; // dst = borrow PlaceId, arg0 = ValId, imm = field_index
+public const OP_ADD_WRAP: u8 = 33;    // dst = ValId, wrapping add (no overflow obligation)
+public const OP_SUB_WRAP: u8 = 34;    // dst = ValId, wrapping sub (no underflow obligation)
+public const OP_SLICE_LEN: u8 = 35;   // dst = ValId (u64), arg0 = slice PlaceId
+public const OP_SLICE_READ: u8 = 36;  // dst = ValId (u8), arg0 = slice PlaceId, arg1 = idx ValId
+public const OP_MAKE_SLICE: u8 = 37;    // dst = ValId (ptr to 16B hdr), arg0 = arr PlaceId, arg1 = hdr PlaceId, imm = len
+public const OP_IO_CALL: u8 = 38;       // dst = ValId, arg0 = ValId0 (or 0), arg1 = ValId1 (or 0), imm = IO_*
+public const OP_NEG_TRAP: u8 = 39;      // dst = ValId, arg0 = ValId (signed unary `-`, rejects -MIN)
+public const OP_BIT_NOT: u8 = 40;       // dst = ValId, arg0 = ValId (bitwise `~`)
+public const OP_BIT_XOR: u8 = 41;       // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId (bitwise `^`)
+public const OP_SLICE_WRITE: u8 = 42;   // dst = slice PlaceId, arg0 = idx ValId, arg1 = val ValId (`s[i] = v`)
+public const OP_MAKE_SUBSLICE: u8 = 43; // dst = ValId (ptr to 16B hdr), arg0 = arr PlaceId, arg1 = hdr PlaceId, imm = (lo_v << 8) | hi_v
+public const OP_MAKE_CASE: u8 = 44;     // dst = sum PlaceId, arg0 = first_call_arg, arg1 = field_count, imm = tag
+public const OP_GET_TAG: u8 = 45;       // dst = ValId (u8), arg0 = sum/borrow PlaceId, imm = is_deref
+public const OP_CASE_PAYLOAD: u8 = 46;  // dst = ValId, arg0 = sum/borrow PlaceId, arg1 = tag, imm = byte_off
+public const OP_UNREACHABLE: u8 = 47;   // Terminator: must be statically unreachable (else CHK_NON_EXHAUSTIVE)
+public const OP_ASSUME: u8 = 48;        // Erased: assume bool ValId arg0 == 1
+public const OP_ASSERT_REQ: u8 = 49;      // Erased: prove bool ValId arg0 == 1 (else CHK_CALL_PRECOND)
+public const OP_ASSERT_ENS: u8 = 50;      // Erased: prove bool ValId arg0 == 1 (else CHK_POSTCOND)
+public const OP_MOVE: u8 = 51;            // dst = ValId, arg0 = src PlaceId, imm = field_idx (FIELD_WHOLE = whole place)
+public const OP_BORROW_FIELD: u8 = 52;    // dst = ValId, arg0 = target PlaceId, arg1 = field_idx, imm = access (1=sh, 2=mut, 3=write)
+public const OP_REBORROW: u8 = 53;        // dst = ValId, arg0 = parent borrow PlaceId, arg1 = field_idx (or FIELD_WHOLE), imm = access (1/2/3)
+public const OP_DEREF_READ: u8 = 54;      // dst = ValId, arg0 = borrow PlaceId (`$r`)
+public const OP_DEREF_WRITE: u8 = 55;     // dst = borrow PlaceId, arg0 = ValId (`$r = v`)
+public const OP_DEREF_MOVE_FIELD: u8 = 56; // dst = ValId, arg0 = @mutable borrow PlaceId, imm = field_idx (opens restoration window)
+public const OP_CRASH: u8 = 57;            // arg0 = CRASH_TRAP (1) | CRASH_ABORT (2), arg1 = guard ValId (0 if unconditional)
+public const OP_PROCESS_EXIT: u8 = 58;     // arg0 = exit_code ValId (TY_I32)
+public const OP_ADMIT_DOMAIN: u8 = 59;     // dst = ValId, arg0 = src ValId, imm = added_mask, type_id = target TypeId
+public const OP_STRIP_DOMAIN: u8 = 60;     // dst = ValId, arg0 = src ValId, imm = removed_mask, type_id = target TypeId
+public const OP_DOMAIN_ASSERT: u8 = 61;    // INST_ERASED: arg0 = pred bool ValId, imm = domain_bit (must prove 1..=1)
+public const OP_RANK_CAPTURE: u8 = 62;     // INST_ERASED: arg0 = rank ValId, arg1 = comp_idx (0..3), imm = floor ValId (0 => const 0)
+public const OP_RANK_CHECK: u8 = 63;       // INST_ERASED: arg0 = callee_decl, arg1 = first call_args idx (next rank vals), imm = (edge_id << 8) | arity
+public const OP_EMBED: u8 = 64;            // INST_ERASED: dst = ValId(TY_INT), arg0 = comp_int ValId
+public const OP_MATH_BINOP: u8 = 65;       // INST_ERASED: dst = ValId, arg0 = lhs, arg1 = rhs, imm = MATH_OP_*
+public const OP_LEMMA_CALL: u8 = 66;       // INST_ERASED: arg0 = callee_decl, arg1 = first_call_arg, imm = arg_count
+public const OP_PROOF_ASSERT: u8 = 67;     // INST_ERASED: arg0 = PropId, imm = ASSERT_KIND_* (0=ensures,1=precond,2=ind,3=quant)
+public const OP_PROOF_ASSUME: u8 = 68;     // INST_ERASED: arg0 = PropId
+public const OP_SQUASH_INTRO: u8 = 69;     // INST_ERASED: dst = ValId(TY_SQUASH), arg0 = witness ValId
+public const OP_SQUASH_ELIM: u8 = 70;      // INST_ERASED: dst = ValId(witness), arg0 = squash ValId (strict goal only)
+public const OP_ATOMIC_LOAD: u8 = 71;      // dst = ValId, arg0 = ptr PlaceId/ValId, imm = ORD_*
+public const OP_ATOMIC_STORE: u8 = 72;     // arg0 = ptr PlaceId/ValId, arg1 = val ValId, imm = ORD_*
+public const OP_ATOMIC_SWAP: u8 = 73;      // dst = ValId(displaced), arg0 = ptr, arg1 = new ValId, imm = ORD_*
+public const OP_ATOMIC_CAS: u8 = 74;       // dst = ValId(outcome), arg0 = ptr, arg1 = call_args[exp, des], imm = (cas_kind<<8)|(fail_ord<<4)|succ_ord
+public const OP_ATOMIC_RMW: u8 = 75;       // dst = ValId(prior), arg0 = ptr, arg1 = rhs ValId, imm = (rmw_op<<4)|ORD_*
+public const OP_ATOMIC_FENCE: u8 = 76;     // imm = ORD_RECEIVE(1) | ORD_PUBLISH(2) | ORD_RECEIVE_PUBLISH(3)
+public const OP_NATIVE_BORROW_AT: u8 = 77; // dst = ValId(@T/@mutable T), arg0 = addr ValId(TY_ADDRESS), imm = ACCESS_SHARED(1)|ACCESS_MUT(2)
+public const OP_NATIVE_UPGRADE_MUT: u8 = 78; // dst = ValId(@mutable T), arg0 = shared_borrow PlaceId
+public const OP_EXTENT_SPLIT: u8 = 79;     // dst = ValId(Extent pair / right), arg0 = parent Extent PlaceId, arg1 = split_len ValId
+public const OP_EXTENT_MERGE: u8 = 80;     // dst = ValId(Extent), arg0 = left Extent PlaceId, arg1 = right Extent PlaceId
+public const OP_RECAST: u8 = 81;           // dst = ValId(@Target/@mut Target), arg0 = src Place/Val, type_id = dst Ty, imm = (flags<<8)|access
+public const OP_BYTE_VIEW_EST: u8 = 82;    // dst = ValId(hdr ptr), arg0 = src PlaceId, arg1 = hdr PlaceId, type_id = elem Ty, imm = (est_kind<<4)|access
+public const OP_WIRE_LOAD: u8 = 83;        // dst = ValId(scalar), arg0 = byte_slice PlaceId, arg1 = offset ValId, type_id = scalar Ty, imm = (byte_order<<8)|width
+public const OP_WIRE_STORE: u8 = 84;       // dst = byte_slice PlaceId, arg0 = offset ValId, arg1 = scalar ValId, type_id = scalar Ty, imm = (byte_order<<8)|width
+public const OP_BITS_EXTRACT: u8 = 85;     // dst = ValId, arg0 = container ValId, arg1 = src_lsb, imm = (dst_lsb<<16)|width
+public const OP_BITS_INSERT: u8 = 86;      // dst = container PlaceId, arg0 = field ValId, arg1 = src_lsb, imm = (dst_lsb<<16)|width
+public const OP_ALIGN_OF_LOC: u8 = 87;     // dst = ValId(TY_U64), arg0 = PlaceId/borrow ValId
+
+// OP_RECAST imm flags (imm >> 8):
+public const RECAST_FLAG_DEFERRED: u64     = 1; // Exclusive deferred-establishment window
+public const RECAST_FLAG_SLICE_TO_ARR: u64 = 2; // @[T] as @[T; N]
+public const RECAST_FLAG_ARR_TO_SLICE: u64 = 4; // @[T; N] as @[T]
+
+// OP_BYTE_VIEW_EST imm est_kind (imm >> 4):
+public const BV_WHOLE_COLL: u64     = 0; // @[T; N] -> @[T] (or u8 -> byte view)
+public const BV_WHOLE_REPR: u64     = 1; // @[S] -> @[T] exact tiling
+public const BV_REPR_BYTES: u64     = 2; // fixed byte backing [start..end) -> @[T] (call_args=[start, end])
+public const BV_TYPED_TO_BYTES: u64 = 3; // @T / @mutable T -> @[u8] / @mutable [u8]
+
+// Atomic ordering codes (proof-static imm values):
+public const ORD_NO_ORDERING: u64     = 0;
+public const ORD_RECEIVE: u64         = 1;
+public const ORD_PUBLISH: u64         = 2;
+public const ORD_RECEIVE_PUBLISH: u64 = 3;
+public const ORD_GLOBAL_ORDER: u64    = 4;
+public const ORD_INVALID: u64         = 255;
+
+// CAS kind (imm >> 8) & RMW op (imm >> 4):
+public const CAS_OBSERVE_DECISIVE: u64 = 0; // AtomicCompareExchange<T>
+public const CAS_OBSERVE_ONCE: u64     = 1; // AtomicCompareExchangeOnce<T>
+public const CAS_TRY_DECISIVE: u64     = 2; // AtomicTryExchange<T, Key>
+public const CAS_TRY_ONCE: u64         = 3; // AtomicTryExchangeOnce<T, Key>
+
+public const RMW_ADD: u64 = 0;
+public const RMW_SUB: u64 = 1;
+public const RMW_AND: u64 = 2;
+public const RMW_OR: u64  = 3;
+public const RMW_XOR: u64 = 4;
+
+public const MATH_OP_ADD: u64 = 1; // Int/Nat/Rat +
+public const MATH_OP_SUB: u64 = 2; // Int/Nat/Rat - (Nat checks rhs <= lhs)
+public const MATH_OP_MUL: u64 = 3; // Int/Nat/Rat *
+public const MATH_OP_DIV: u64 = 4; // Exact Rat / (checks rhs != 0, result TY_RAT)
+public const MATH_OP_ID: u64  = 5; // |proof|::Identity::<T>(arg0, arg1)
+
+public const ASSERT_KIND_ENSURES: u64 = 0;
+public const ASSERT_KIND_PRECOND: u64 = 1;
+public const ASSERT_KIND_IND: u64     = 2;
+public const ASSERT_KIND_QUANT: u64   = 3;
+
+public const MAX_PROPS: u64 = 256;
+
+public const PROP_NONE: u8      = 0;
+public const PROP_TRUE: u8      = 1;
+public const PROP_FALSE: u8     = 2;
+public const PROP_CMP: u8       = 3;  // a = lhs ValId, b = rhs ValId, aux = CMP_*
+public const PROP_AND: u8       = 4;  // a = left PropId, b = right PropId
+public const PROP_OR: u8        = 5;  // a = left PropId, b = right PropId
+public const PROP_NOT: u8       = 6;  // a = child PropId
+public const PROP_IMPLIES: u8   = 7;  // a = premise PropId, b = concl PropId
+public const PROP_FORALL: u8    = 8;  // a = binder PlaceId/var, b = body PropId, aux = domain TypeId
+public const PROP_EXISTS: u8    = 9;  // a = witness ValId, b = body PropId, aux = domain TypeId
+public const PROP_CALL_PRED: u8 = 10; // a = DECL_MATH_DEF DeclId, b = first_call_arg, aux = arg_count
+
+public const CMP_EQ: u16  = 1;
+public const CMP_NEQ: u16 = 2;
+public const CMP_LT: u16  = 3;
+public const CMP_LE: u16  = 4;
+public const CMP_GT: u16  = 5;
+public const CMP_GE: u16  = 6;
+public const CMP_ID: u16  = 7;
+
+public data ProofArena {
+    prop_kind: [u8; 256];   // PROP_*
+    prop_aux: [u16; 256];   // CMP_* / TypeId / arg_count
+    prop_a: [u32; 256];     // Left operand (ValId / PropId / DeclId)
+    prop_b: [u32; 256];     // Right operand (ValId / PropId / arg_slice)
+    prop_count: u16;        // Always <= 255
+}
+
+public const FIELD_WHOLE: u64 = 18446744073709551615;
+public const ACCESS_SHARED: u64 = 1;
+public const ACCESS_MUT: u64 = 2;
+public const ACCESS_WRITE: u64 = 3;
+
+public const IO_READ_IN: u64 = 1;     // __io_read_in() -> u64 (0..=16384)
+public const IO_WRITE_OUT: u64 = 2;   // __io_write_out(len: u64) -> u64 (requires len <= 16384)
+public const IO_IN_GET: u64 = 3;      // __io_in_get(idx: u64) -> u8 (requires idx < 16384)
+public const IO_OUT_SET: u64 = 4;     // __io_out_set(idx: u64, val: u8) -> Unit (requires idx < 16384)
+public const IO_OUT_GET: u64 = 5;     // __io_out_get(idx: u64) -> u8 (requires idx < 16384)
+
+// --- Flat POD records ---
+
+public data Place [copy] {
+    kind: u8;            // PLACE_* constant; 0 = None (ZII).
+    mutable_flag: u8;    // 1 = mutable (`let mutable` or `@mutable`), 0 = immutable.
+    copy_kind: u8;       // COPY_AFFINE(0), COPY_COPY(1), COPY_LINEAR(2).
+    lifetime_origin: u8; // For PLACE_PARAM borrows: 1..=param_count; for locals: 0.
+    type_id: u16;        // TY_* scalar/array/borrow/slice type or TY_DATA_BASE + decl_id.
+    elem_type: u16;      // Element scalar TypeId for TY_ARRAY/TY_SLICE, or pointee TypeId for TY_BORROW*.
+    name_start: u64;     // Byte offset of binding name in src.
+    name_len: u64;
+    byte_offset: u64;    // Low-address frame offset in bytes (`[rbp - byte_offset]`).
+    check_slot: u64;     // 1-based starting slot in Pass 3's tracking table (1..127).
+    field_count: u64;    // 1 for scalars/borrows; leaf count for `data`; N for `[T; N]`; 2 for slice hdr.
+}
+
+public data Val [copy] {
+    kind: u8;      // VAL_* constant; 0 = None (ZII).
+    type_id: u16;  // Exact resolved type of this immutable value.
+    def_inst: u64; // InstId that produced this Val.
+    src_tok: u64;  // Source byte offset for Pass 3 diagnostics.
+}
+
+public data Inst [copy] {
+    op: u8;       // OP_* constant; 0 = OP_NOP (ZII).
+    type_id: u16; // Result or store carrier type.
+    dst: u64;     // ValId (for value ops) or PlaceId (for OP_STORE).
+    arg0: u64;    // Primary operand (PlaceId or ValId).
+    arg1: u64;    // Secondary operand (ValId for binary ops).
+    imm: u64;     // Immediate integer payload (for OP_CONST_INT).
+    src_tok: u64; // Source byte offset for exact Pass 3 error reporting.
+}
+
+public data Block [copy] {
+    first_inst: u64; // Contiguous slice start in FlatIR.insts[].
+    inst_count: u64;
+    term_inst: u64;  // Terminating InstId (OP_RETURN, etc.).
+}
+
+public data FlatIR {
+    // Lowered representation for ONE machine (reset between machines):
+    places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
+    place_consumed: [u8; 128]; // 1 if place was moved or destructured (skipped by emit_scope_cleanups).
+    place_flags: [u8; 128];    // Parallel PLACE_* flags (PLACE_ERASED = 1; 0 = runtime).
+    place_buckets: [u16; 256]; // Open-addressed FNV-1a hash table keyed by Place name; 0 = empty.
+    dirty_buckets: [u8; 128];  // Indices written into place_buckets[] for O(active) reset_flat_ir.
+    dirty_bucket_count: u64;   // Always <= 128.
+    place_count: u64;     // Always <= 127.
+    frame_bytes: u64;     // Total packed/aligned frame bytes occupied by places[1..=place_count] (<= 8192).
+    check_slots: u64;     // Total Pass 3 check slots occupied by places[1..=place_count] (<= 127).
+    vals: [Val; 512];     // :IrSentinelZero — live entries 1..=val_count.
+    val_count: u64;       // Always <= 511.
+    insts: [Inst; 512];   // :IrSentinelZero — live entries 1..=inst_count.
+    inst_flags: [u8; 512]; // Parallel INST_* flags (INST_ERASED = 1, INST_ACK_SUSPEND = 2, INST_ACK_BLOCK = 4).
+    inst_contract: [u64; 512]; // Parallel boundary contract DeclId for OP_CALL (0 = use callee DeclId).
+    inst_invoke_bit: [u8; 512]; // Parallel 1-based callback invoke bit (1..63, 0 = none).
+    inst_count: u64;      // Always <= 511.
+    erased_mode: u8;      // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
+    has_borrow: u8;       // 1 if any borrow/reborrow/slice op was pushed (O(1) NLL gate in Pass 3).
+    blocks: [Block; 32];  // :IrSentinelZero — live entries 1..=block_count.
+    block_count: u64;     // Always <= 31.
+    cur_blk: u64;         // Active BlockId being appended to (0 if closed).
+    cur_blk_start: u64;   // First InstId of cur_blk (ir.inst_count + 1 when opened).
+    call_args: [u64; 128];     // :IrSentinelZero — ValIds passed to OP_CALL / OP_MAKE_CASE (1..=call_arg_count).
+    call_arg_offs: [u64; 128]; // Parallel byte offsets for OP_MAKE_CASE payload fields.
+    call_arg_count: u64;       // Always <= 127.
+
+    // Machine signature metadata:
+    decl_id: u64;  // Owning DeclId in ProgramArena (for entry `requires` seeding).
+    ret_type: u16; // Expected return TypeId from ProgramArena.Decl.
+
+    // Flat 1D SoA M11 proof proposition arena (O(1) reset per machine):
+    proof: ProofArena;
+
+    // Status & diagnostics:
+    err_pos: u64; // Source byte offset of first lowering error when ok == false.
+    err_kind: u8; // Optional CHK_* code for Pass 2 semantic refusals (e.g. CHK_ACK_MISSING).
+    ok: bool;     // True only if the entire machine lowered cleanly.
+}
+
+machine spans_equal_ir(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool {
+    transition {
+        a_l != b_l -> false,
+        a_l == 1 && a_s < src.length && b_s < src.length -> eq1(src, a_s, b_s),
+        a_l == 2 && a_s < 1000000000 && b_s < 1000000000 && a_s + 2 <= src.length && b_s + 2 <= src.length -> eq2(src, a_s, b_s),
+        a_l == 3 && a_s < 1000000000 && b_s < 1000000000 && a_s + 3 <= src.length && b_s + 3 <= src.length -> eq3(src, a_s, b_s),
+        a_l == 4 && a_s < 1000000000 && b_s < 1000000000 && a_s + 4 <= src.length && b_s + 4 <= src.length -> eq4(src, a_s, b_s),
+        a_s <= src.length && a_l <= src.length - a_s && b_s <= src.length && b_l <= src.length - b_s -> walk(src, a_s, b_s, a_l, 0),
+        _ -> false
+    }
+    machine eq1(src: @[u8], a: u64, b: u64) -> bool
+    requires a < src.length, b < src.length {
+        src[a] == src[b]
+    }
+    machine eq2(src: @[u8], a: u64, b: u64) -> bool
+    requires a < 1000000000, b < 1000000000, a + 2 <= src.length, b + 2 <= src.length {
+        src[a] == src[b] && src[a + 1] == src[b + 1]
+    }
+    machine eq3(src: @[u8], a: u64, b: u64) -> bool
+    requires a < 1000000000, b < 1000000000, a + 3 <= src.length, b + 3 <= src.length {
+        src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2]
+    }
+    machine eq4(src: @[u8], a: u64, b: u64) -> bool
+    requires a < 1000000000, b < 1000000000, a + 4 <= src.length, b + 4 <= src.length {
+        src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2] && src[a + 3] == src[b + 3]
+    }
+    machine walk(src: @[u8], a_s: u64, b_s: u64, len: u64, i: u64) -> bool
+    requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s {
+        transition i < len {
+            true -> step(src, a_s, b_s, len, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], a_s: u64, b_s: u64, len: u64, i: u64) -> bool
+    requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s, i < len {
+        transition src[a_s + i] == src[b_s + i] {
+            true -> walk(src, a_s, b_s, len, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine span_eq_lit_ir(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool {
+    transition l == lit.length && s <= src.length && l <= src.length - s {
+        true -> walk(src, s, lit, 0),
+        _ -> false
+    }
+    machine walk(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+    requires s <= src.length, lit.length <= src.length - s {
+        transition i < lit.length {
+            true -> step(src, s, lit, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+    requires s <= src.length, lit.length <= src.length - s, i < lit.length {
+        transition src[s + i] == lit[i] {
+            true -> walk(src, s, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Look up a domain name (e.g. `Wrapping`, `Positive`, `Positive::Small`, or `Carrier::Name`)
+// in `prog.domains[1..=domain_count]`. Prefers an exact `carrier_ty` match when `carrier_ty != 0`,
+// falling back to any matching user domain so the caller can diagnose `CHK_DOMAIN_MISMATCH`.
+public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64) -> u8 {
+    let k_wrap: [u8; 8] = "Wrapping";
+    let k_sat: [u8; 10] = "Saturating";
+    let k_trap: [u8; 8] = "Trapping";
+    transition {
+        span_eq_lit_ir(src, ns, nl, @k_wrap[..]) -> |arena|::DOM_BIT_WRAPPING,
+        span_eq_lit_ir(src, ns, nl, @k_sat[..])  -> |arena|::DOM_BIT_SATURATING,
+        span_eq_lit_ir(src, ns, nl, @k_trap[..]) -> |arena|::DOM_BIT_TRAPPING,
+        prog.domain_count >= 4 -> walk(src, prog, carrier_ty, ns, nl, 4, 0),
+        _ -> 0
+    }
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8 {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> step(src, prog, cty, ns, nl, bit, fallback),
+            _ -> fallback
+        }
+    }
+    machine step(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8
+    requires bit >= 4, bit < 64 {
+        let de: |arena|::DomainEntry = prog.domains[bit];
+        let did: u64 = de.decl_id;
+        let matched: bool = did > 0 && did < 512 && dom_entry_matches(src, prog, did, de, ns, nl);
+        let exact: bool = matched && (cty == 0 || de.carrier_ty == 0 || de.carrier_ty == cty);
+        let next_fb: u8 = match matched && fallback == 0 { true -> (bit as u8), _ -> fallback };
+        transition exact {
+            true -> (bit as u8),
+            _ -> walk(src, prog, cty, ns, nl, bit + 1, next_fb)
+        }
+    }
+    machine dom_entry_matches(src: @[u8], prog: @|arena|::ProgramArena, did: u64, de: |arena|::DomainEntry, ns: u64, nl: u64) -> bool
+    requires did < 512 {
+        let d: |arena|::Decl = prog.decls[did];
+        transition spans_equal_ir(src, d.name_start, d.name_len, ns, nl) {
+            true -> true,
+            _ -> check_pref(src, de.carrier_start, de.carrier_len, d.name_start, d.name_len, ns, nl)
+        }
+    }
+    machine check_pref(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64) -> bool {
+        transition cl > 0 && cl < 1000 && ns < 1000000000 && nl < 1000000000 && nl > cl + 2
+            && ns + cl < src.length && ns + cl + 1 < src.length && ns + cl + 2 <= src.length
+        {
+            true -> do_pref(src, cs, cl, ds, dl, ns, nl, ns + cl, ns + cl + 1, ns + cl + 2),
+            _ -> false
+        }
+    }
+    machine do_pref(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64, p0: u64, p1: u64, p2: u64) -> bool
+    requires cl < 1000, nl > cl + 2, p0 < src.length, p1 < src.length, p2 <= src.length {
+        src[p0] == 58 && src[p1] == 58
+            && spans_equal_ir(src, cs, cl, ns, cl)
+            && spans_equal_ir(src, ds, dl, p2, nl - (cl + 2))
+    }
+}
+
+machine place_matches_name(src: @[u8], ir: @FlatIR, pid: u64, name_s: u64, name_l: u64) -> bool {
+    transition pid > 0 && pid <= ir.place_count && pid < 128 {
+        true -> do_m(src, ir, pid, name_s, name_l),
+        _ -> false
+    }
+    machine do_m(src: @[u8], ir: @FlatIR, pid: u64, name_s: u64, name_l: u64) -> bool
+    requires pid < 128 {
+        let p: Place = ir.places[pid];
+        spans_equal_ir(src, p.name_start, p.name_len, name_s, name_l)
+    }
+}
+
+public machine index_place(src: @[u8], ir: @mutable FlatIR, pid: u64) {
+    transition pid > 0 && pid <= ir.place_count && pid < 128 {
+        true -> start_ins(src, ir, pid),
+        _ -> {}
+    }
+    machine start_ins(src: @[u8], ir: @mutable FlatIR, pid: u64)
+    requires pid < 128 {
+        let p: Place = ir.places[pid];
+        transition p.name_len > 0 {
+            true -> walk(ir, pid, |arena|::fnv1a_span(src, p.name_start, p.name_len) & 255, 0),
+            _ -> {}
+        }
+    }
+    machine walk(ir: @mutable FlatIR, pid: u64, slot: u64, steps: u64)
+    requires pid < 128, slot < 256 {
+        transition steps < 256 {
+            true -> step(ir, pid, slot, steps),
+            _ -> {}
+        }
+    }
+    machine step(ir: @mutable FlatIR, pid: u64, slot: u64, steps: u64)
+    requires pid < 128, slot < 256, steps < 256 {
+        transition ir.place_buckets[slot] == 0 {
+            true -> write_b(ir, pid, slot),
+            _ -> walk(ir, pid, (slot + 1) & 255, steps + 1)
+        }
+    }
+    machine write_b(ir: @mutable FlatIR, pid: u64, slot: u64)
+    requires pid < 128, slot < 256 {
+        ir.place_buckets[slot] = pid as u16;
+        let dc: u64 = ir.dirty_bucket_count;
+        match dc < 128 {
+            true -> { ir.dirty_buckets[dc] = slot as u8; ir.dirty_bucket_count = dc + 1; },
+            _ -> {}
+        };
+    }
+}
+
+public machine lookup_place_bucket(src: @[u8], ir: @FlatIR, name_s: u64, name_l: u64) -> u64 {
+    transition name_l > 0 {
+        true -> walk(src, ir, name_s, name_l, |arena|::fnv1a_span(src, name_s, name_l) & 255, 0),
+        _ -> 0
+    }
+    machine walk(src: @[u8], ir: @FlatIR, name_s: u64, name_l: u64, slot: u64, steps: u64) -> u64
+    requires slot < 256 {
+        transition steps < 256 {
+            true -> step(src, ir, name_s, name_l, slot, steps),
+            _ -> 0
+        }
+    }
+    machine step(src: @[u8], ir: @FlatIR, name_s: u64, name_l: u64, slot: u64, steps: u64) -> u64
+    requires slot < 256, steps < 256 {
+        let cur: u64 = ir.place_buckets[slot] as u64;
+        transition {
+            cur == 0 -> 0,
+            place_matches_name(src, ir, cur, name_s, name_l) -> cur,
+            cur < 128 -> walk(src, ir, name_s, name_l, (slot + 1) & 255, steps + 1),
+            _ -> 0
+        }
+    }
+}
+
+public machine reset_flat_ir(ir: @mutable FlatIR) {
+    let dbc: u64 = ir.dirty_bucket_count;
+    ir.place_count = 0;
+    ir.dirty_bucket_count = 0;
+    ir.frame_bytes = 0;
+    ir.check_slots = 0;
+    ir.val_count = 0;
+    ir.inst_count = 0;
+    ir.erased_mode = 0;
+    ir.has_borrow = 0;
+    ir.block_count = 0;
+    ir.cur_blk = 0;
+    ir.cur_blk_start = 0;
+    ir.call_arg_count = 0;
+    ir.decl_id = 0;
+    ir.ret_type = TY_NONE;
+    ir.proof.prop_count = 0;
+    ir.err_pos = 0;
+    ir.err_kind = 0;
+    ir.ok = false;
+    clear_dirty(ir, 0, dbc);
+
+    machine clear_dirty(ir: @mutable FlatIR, i: u64, lim: u64) {
+        transition i < lim && i < 128 {
+            true -> step_d(ir, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_d(ir: @mutable FlatIR, i: u64, lim: u64)
+    requires i < 128 {
+        let b: u64 = ir.dirty_buckets[i] as u64;
+        ir.place_buckets[b] = 0;
+        transition { _ -> clear_dirty(ir, i + 1, lim) }
+    }
+}
+
+public machine fail_ir(ir: @mutable FlatIR, pos: u64) -> bool {
+    ir.ok = false;
+    ir.err_pos = pos;
+    false
+}
+
+public machine fail_ir_kind(ir: @mutable FlatIR, kind: u8, pos: u64) -> bool {
+    ir.ok = false;
+    ir.err_kind = kind;
+    ir.err_pos = pos;
+    false
+}
+
+public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, align: u64, err_pos: u64) -> u64 {
+    let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
+    let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE { true -> 1, _ -> fc };
+    let eff_sz: u64 = match byte_size == 0 { true -> 1, _ -> byte_size };
+    let eff_al: u64 = match align == 0 { true -> 1, _ -> align };
+    let fb: u64 = ir.frame_bytes;
+    transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots && fb <= 8192 && eff_sz <= 4096 && eff_al <= 64 {
+        true -> check_frame(ir, p, fc, cslots, align_up(fb + eff_sz, eff_al), err_pos),
+        _ -> fail_p(ir, err_pos)
+    }
+    machine check_frame(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, end_off: u64, err_pos: u64) -> u64
+    requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots {
+        transition end_off > 0 && end_off <= 8192 {
+            true -> write_p(ir, p, fc, cslots, end_off),
+            _ -> fail_p(ir, err_pos)
+        }
+    }
+    machine write_p(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, end_off: u64) -> u64
+    requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots {
+        let next: u64 = ir.place_count + 1;
+        let cslot: u64 = ir.check_slots + 1;
+        ir.places[next] = Place {
+            kind: p.kind,
+            mutable_flag: p.mutable_flag,
+            copy_kind: p.copy_kind,
+            lifetime_origin: p.lifetime_origin,
+            type_id: p.type_id,
+            elem_type: p.elem_type,
+            name_start: p.name_start,
+            name_len: p.name_len,
+            byte_offset: end_off,
+            check_slot: cslot,
+            field_count: fc
+        };
+        ir.place_consumed[next] = 0;
+        ir.place_flags[next] = 0;
+        ir.place_count = next;
+        ir.frame_bytes = end_off;
+        ir.check_slots = ir.check_slots + cslots;
+        next
+    }
+    machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+// Allocate an [erased] place with 0 frame bytes (byte_offset = 0) and 1 Pass 3 check_slot.
+public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 {
+    let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
+    let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE { true -> 1, _ -> fc };
+    transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots {
+        true -> write_ep(ir, p, fc, cslots),
+        _ -> fail_ep(ir, err_pos)
+    }
+    machine write_ep(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64) -> u64
+    requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots {
+        let next: u64 = ir.place_count + 1;
+        let cslot: u64 = ir.check_slots + 1;
+        ir.places[next] = Place {
+            kind: p.kind,
+            mutable_flag: p.mutable_flag,
+            copy_kind: p.copy_kind,
+            lifetime_origin: p.lifetime_origin,
+            type_id: p.type_id,
+            elem_type: p.elem_type,
+            name_start: p.name_start,
+            name_len: p.name_len,
+            byte_offset: 0,
+            check_slot: cslot,
+            field_count: fc
+        };
+        ir.place_consumed[next] = 0;
+        ir.place_flags[next] = PLACE_ERASED;
+        ir.place_count = next;
+        ir.check_slots = ir.check_slots + cslots;
+        next
+    }
+    machine fail_ep(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine push_prop(ir: @mutable FlatIR, kind: u8, aux: u16, a: u32, b: u32) -> u16 {
+    let cur: u64 = ir.proof.prop_count as u64;
+    transition cur < 255 {
+        true -> write_pr(ir, kind, aux, a, b, cur),
+        _ -> 0
+    }
+    machine write_pr(ir: @mutable FlatIR, kind: u8, aux: u16, a: u32, b: u32, cur: u64) -> u16
+    requires cur < 255 {
+        let next: u64 = cur + 1;
+        ir.proof.prop_kind[next] = kind;
+        ir.proof.prop_aux[next] = aux;
+        ir.proof.prop_a[next] = a;
+        ir.proof.prop_b[next] = b;
+        ir.proof.prop_count = next as u16;
+        next as u16
+    }
+}
+
+public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 {
+    let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
+    let es: u64 = scalar_byte_size(p.elem_type);
+    transition {
+        p.type_id == TY_ARRAY && fc <= 1024 && es <= 8  -> push_place_sized(ir, p, es * fc, scalar_align(p.elem_type), err_pos),
+        p.type_id == TY_SLICE && p.kind == PLACE_PARAM  -> push_place_sized(ir, p, 24, 8, err_pos),
+        p.type_id == TY_SLICE && fc == 2                -> push_place_sized(ir, p, 16, 8, err_pos),
+        p.type_id == TY_SLICE                           -> push_place_sized(ir, p, 8, 8, err_pos),
+        _                                               -> push_place_sized(ir, p, scalar_byte_size(p.type_id), scalar_align(p.type_id), err_pos)
+    }
+}
+
+public machine push_val(ir: @mutable FlatIR, v: Val, err_pos: u64) -> u64 {
+    transition ir.val_count < 511 {
+        true -> write_v(ir, v),
+        _ -> fail_v(ir, err_pos)
+    }
+    machine write_v(ir: @mutable FlatIR, v: Val) -> u64
+    requires ir.val_count < 511 {
+        let next: u64 = ir.val_count + 1;
+        ir.vals[next] = v;
+        ir.val_count = next;
+        next
+    }
+    machine fail_v(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
+    transition ir.inst_count < 511 {
+        true -> write_i(ir, ins),
+        _ -> fail_i(ir, err_pos)
+    }
+    machine write_i(ir: @mutable FlatIR, ins: Inst) -> u64
+    requires ir.inst_count < 511 {
+        let next: u64 = ir.inst_count + 1;
+        ir.insts[next] = ins;
+        ir.inst_flags[next] = ir.erased_mode;
+        ir.inst_contract[next] = 0;
+        ir.inst_invoke_bit[next] = 0;
+        ir.inst_count = next;
+        match ins.op {
+            18 -> { ir.has_borrow = 1; },
+            37 -> { ir.has_borrow = 1; },
+            43 -> { ir.has_borrow = 1; },
+            52 -> { ir.has_borrow = 1; },
+            53 -> { ir.has_borrow = 1; },
+            _  -> {}
+        };
+        next
+    }
+    machine fail_i(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine push_block(ir: @mutable FlatIR, b: Block, err_pos: u64) -> u64 {
+    transition ir.block_count < 31 {
+        true -> write_b(ir, b),
+        _ -> fail_b(ir, err_pos)
+    }
+    machine write_b(ir: @mutable FlatIR, b: Block) -> u64
+    requires ir.block_count < 31 {
+        let next: u64 = ir.block_count + 1;
+        ir.blocks[next] = b;
+        ir.block_count = next;
+        next
+    }
+    machine fail_b(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine push_call_arg(ir: @mutable FlatIR, vid: u64, err_pos: u64) -> u64 {
+    transition ir.call_arg_count < 127 {
+        true -> write_ca(ir, vid),
+        _ -> fail_ca(ir, err_pos)
+    }
+    machine write_ca(ir: @mutable FlatIR, vid: u64) -> u64
+    requires ir.call_arg_count < 127 {
+        let next: u64 = ir.call_arg_count + 1;
+        ir.call_args[next] = vid;
+        ir.call_arg_offs[next] = 0;
+        ir.call_arg_count = next;
+        next
+    }
+    machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine push_call_arg_with_off(ir: @mutable FlatIR, vid: u64, byte_off: u64, err_pos: u64) -> u64 {
+    transition ir.call_arg_count < 127 {
+        true -> write_ca(ir, vid, byte_off),
+        _ -> fail_ca(ir, err_pos)
+    }
+    machine write_ca(ir: @mutable FlatIR, vid: u64, byte_off: u64) -> u64
+    requires ir.call_arg_count < 127 {
+        let next: u64 = ir.call_arg_count + 1;
+        ir.call_args[next] = vid;
+        ir.call_arg_offs[next] = byte_off;
+        ir.call_arg_count = next;
+        next
+    }
+    machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+// --- Open/close block & forward-edge patching helpers (strict DAG topological order) ---
+
+public machine open_block(ir: @mutable FlatIR, pos: u64) -> u64 {
+    let ic: u64 = ir.inst_count;
+    transition ic < 512 {
+        true -> do_open(ir, ic + 1, pos),
+        _ -> fail_open(ir, pos)
+    }
+    machine do_open(ir: @mutable FlatIR, start: u64, pos: u64) -> u64 {
+        let bid: u64 = push_block(ir, Block { first_inst: start, inst_count: 0, term_inst: 0 }, pos);
+        transition bid > 0 {
+            true -> set_open(ir, bid, start),
+            _ -> 0
+        }
+    }
+    machine set_open(ir: @mutable FlatIR, bid: u64, start: u64) -> u64 {
+        ir.cur_blk = bid;
+        ir.cur_blk_start = start;
+        bid
+    }
+    machine fail_open(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> bool {
+    let bid: u64 = ir.cur_blk;
+    let first: u64 = ir.cur_blk_start;
+    transition bid > 0 && bid <= ir.block_count && bid < 32 && term_inst >= first && term_inst <= ir.inst_count && term_inst < 512 {
+        true -> commit(ir, bid, first, term_inst),
+        _ -> fail_ir(ir, pos)
+    }
+    machine commit(ir: @mutable FlatIR, bid: u64, first: u64, term_inst: u64) -> bool
+    requires bid < 32, term_inst >= first, term_inst < 512 {
+        ir.blocks[bid] = Block { first_inst: first, inst_count: term_inst - first + 1, term_inst: term_inst };
+        ir.cur_blk = 0;
+        ir.cur_blk_start = 0;
+        true
+    }
+}
+
+public machine patch_jump(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 32 {
+        true -> write_j(ir, inst_id, target_blk),
+        _ -> false
+    }
+    machine write_j(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
+    requires inst_id < 512 {
+        ir.insts[inst_id].arg0 = target_blk;
+        true
+    }
+}
+
+public machine patch_branch_true(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 32 {
+        true -> write_bt(ir, inst_id, target_blk),
+        _ -> false
+    }
+    machine write_bt(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
+    requires inst_id < 512 {
+        ir.insts[inst_id].arg1 = target_blk;
+        true
+    }
+}
+
+public machine patch_branch_false(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 32 {
+        true -> write_bf(ir, inst_id, target_blk),
+        _ -> false
+    }
+    machine write_bf(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
+    requires inst_id < 512 {
+        ir.insts[inst_id].imm = target_blk;
+        true
+    }
+}

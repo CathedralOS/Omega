@@ -287,9 +287,16 @@ impl BoundaryNamespace {
                             .ok_or_else(|| refusal("native boundary lost its required source row"))?
                             .source
                     };
-                    let (owner, _) = reader
+                    let owner = reader
                         .typed
-                        .trait_machine_signature(required)
+                        .trait_definition_by_symbol(source.owner)
+                        .filter(|trait_| trait_.is_boundary)
+                        .or_else(|| {
+                            reader
+                                .typed
+                                .trait_machine_signature(required)
+                                .map(|(owner, _)| owner)
+                        })
                         .ok_or_else(|| refusal("boundary lost its exact service declaration"))?;
                     let service_declaration =
                         crate::source_state::service_declarations::service_declaration_commitment(

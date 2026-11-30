@@ -1,0 +1,316 @@
+use main.omg as backing;
+use bump/bump.omg as bump;
+use {omega}/language/core/allocator.omg as alloc;
+use {omega}/language/core/extent.omg as range;
+
+// Container storage management over qualified `Allocation` and explicit-instance
+// `Bump` allocators.
+//
+// Within-capacity operations (`open_allocated`, `push_slot_allocated`,
+// `pop_slot_allocated`, `close_allocated`, and their `BumpContainer`
+// counterparts) use only the backing already held and declare `reaches none`.
+//
+// Growth through a selected `Allocator<Backing, Rights, Reclamation>` composes
+// `Allocator::try_allocate` with `apply_growth_outcome`, returning the replaced
+// backing (on success) or rejected claim (on incompatible size) as a linear
+// value that the caller must return to the matching `Allocator`.
+//
+// Growth through an explicit-instance `Bump` allocator borrows `@mutable Bump`,
+// updates the monotonic cursor on success while returning the replaced backing
+// for caller-controlled release/reset, and leaves both container and allocator
+// unchanged on exhaustion.
+
+// --- Authorized selected `Allocator` container ---
+
+public data AllocatedContainer<'lifetime, Backing, Rights, Reclamation> [linear]
+requires
+    self.length <= self.capacity,
+    self.capacity <= 4611686018427387903,
+    self.storage.align > 0,
+    self.storage.extent.length == self.capacity * 4
+{
+    storage: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>;
+    length: u64;
+    capacity: u64;
+}
+
+public data AllocatedReplacement<'lifetime, Backing, Rights, Reclamation> {
+    case Grown(
+        container: AllocatedContainer<'lifetime, Backing, Rights, Reclamation>,
+        replaced: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>
+    );
+    case RejectedClaim(
+        container: AllocatedContainer<'lifetime, Backing, Rights, Reclamation>,
+        rejected_claim: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>,
+        reason: |alloc|::AllocationFailure
+    );
+    case Unchanged(
+        container: AllocatedContainer<'lifetime, Backing, Rights, Reclamation>,
+        reason: |alloc|::AllocationFailure
+    );
+}
+
+public machine open_allocated<'lifetime, Backing, Rights, Reclamation>(
+    claim: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>,
+    capacity: u64
+) -> AllocatedContainer<'lifetime, Backing, Rights, Reclamation>
+reaches none
+requires
+    capacity <= 4611686018427387903,
+    claim.extent.length == capacity * 4
+ensures
+    result.length == 0,
+    result.capacity == capacity,
+    result.storage.align == claim.align,
+    result.storage.extent.base == claim.extent.base,
+    result.storage.extent.length == claim.extent.length
+{
+    AllocatedContainer { storage: claim, length: 0, capacity: capacity }
+}
+
+public machine push_slot_allocated<'lifetime, Backing, Rights, Reclamation>(
+    container: AllocatedContainer<'lifetime, Backing, Rights, Reclamation>
+) -> AllocatedContainer<'lifetime, Backing, Rights, Reclamation>
+reaches none
+requires container.length < container.capacity
+ensures
+    result.length == container.length + 1,
+    result.capacity == container.capacity,
+    result.storage.align == container.storage.align,
+    result.storage.extent.base == container.storage.extent.base,
+    result.storage.extent.length == container.storage.extent.length
+{
+    let { storage, length, capacity } = move container;
+    AllocatedContainer { storage: storage, length: length + 1, capacity: capacity }
+}
+
+public machine pop_slot_allocated<'lifetime, Backing, Rights, Reclamation>(
+    container: AllocatedContainer<'lifetime, Backing, Rights, Reclamation>
+) -> AllocatedContainer<'lifetime, Backing, Rights, Reclamation>
+reaches none
+requires container.length > 0
+ensures
+    result.length == container.length - 1,
+    result.capacity == container.capacity,
+    result.storage.align == container.storage.align,
+    result.storage.extent.base == container.storage.extent.base,
+    result.storage.extent.length == container.storage.extent.length
+{
+    let { storage, length, capacity } = move container;
+    AllocatedContainer { storage: storage, length: length - 1, capacity: capacity }
+}
+
+public machine close_allocated<'lifetime, Backing, Rights, Reclamation>(
+    container: AllocatedContainer<'lifetime, Backing, Rights, Reclamation>
+) -> |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>
+reaches none
+ensures
+    result.align == container.storage.align,
+    result.extent.base == container.storage.extent.base,
+    result.extent.length == container.storage.extent.length
+{
+    let { storage, length as _, capacity as _ } = move container;
+    storage
+}
+
+// Apply the outcome of an authorized `Allocator::try_allocate` call to a
+// container. Every linear backing claim is accounted for:
+// - `Grown`: installs the new claim and returns the replaced backing for
+//   deallocation through the same allocator.
+// - `RejectedClaim`: preserves the original container and returns the
+//   mismatched claim for deallocation through the same allocator.
+// - `Unchanged`: preserves the original container when allocation was rejected.
+public machine apply_growth_outcome<'lifetime, Backing, Rights, Reclamation>(
+    container: AllocatedContainer<'lifetime, Backing, Rights, Reclamation>,
+    outcome: |alloc|::AllocationOutcome<|alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>>,
+    new_capacity: u64
+) -> AllocatedReplacement<'lifetime, Backing, Rights, Reclamation>
+reaches none
+requires
+    new_capacity <= 4611686018427387903,
+    new_capacity >= container.length
+{
+    let { storage, length, capacity } = move container;
+    transition outcome {
+        |alloc|::AllocationOutcome::Allocated { claim } ->
+            install_or_reject(storage, length, capacity, claim, new_capacity),
+        |alloc|::AllocationOutcome::Rejected { reason } ->
+            AllocatedReplacement::Unchanged {
+                container: AllocatedContainer { storage: storage, length: length, capacity: capacity },
+                reason: reason
+            }
+    }
+
+    machine install_or_reject(
+        old_storage: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>,
+        length: u64,
+        old_capacity: u64,
+        new_claim: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>,
+        new_capacity: u64
+    ) -> AllocatedReplacement<'lifetime, Backing, Rights, Reclamation>
+    requires
+        length <= old_capacity,
+        old_capacity <= 4611686018427387903,
+        old_storage.extent.length == old_capacity * 4,
+        new_capacity <= 4611686018427387903,
+        new_capacity >= length
+    {
+        transition new_claim.extent.length == new_capacity * 4 {
+            true -> AllocatedReplacement::Grown {
+                container: AllocatedContainer {
+                    storage: new_claim,
+                    length: length,
+                    capacity: new_capacity
+                },
+                replaced: old_storage
+            },
+            false -> AllocatedReplacement::RejectedClaim {
+                container: AllocatedContainer {
+                    storage: old_storage,
+                    length: length,
+                    capacity: old_capacity
+                },
+                rejected_claim: new_claim,
+                reason: |alloc|::AllocationFailure::IncompatibleBacking
+            }
+        }
+    }
+}
+
+// --- Explicit-instance `Bump` allocator container ---
+
+public data BumpContainer [linear]
+requires
+    self.length <= self.capacity,
+    self.capacity <= 4611686018427387903,
+    self.storage.length == self.capacity * 4
+{
+    storage: |backing|::VacantStorage;
+    length: u64;
+    capacity: u64;
+}
+
+public data BumpGrown {
+    container: BumpContainer;
+    retired_storage: |backing|::VacantStorage;
+}
+
+public data BumpGrowOutcome {
+    case Grown(container: BumpContainer, retired_storage: |backing|::VacantStorage);
+    case Exhausted(container: BumpContainer);
+}
+
+public machine open_bump(storage: |backing|::VacantStorage, capacity: u64) -> BumpContainer
+reaches none
+requires
+    capacity <= 4611686018427387903,
+    storage.length == capacity * 4
+ensures
+    result.length == 0,
+    result.capacity == capacity,
+    result.storage.base == storage.base,
+    result.storage.length == storage.length
+{
+    BumpContainer { storage: storage, length: 0, capacity: capacity }
+}
+
+public machine push_slot_bump(container: BumpContainer) -> BumpContainer
+reaches none
+requires container.length < container.capacity
+ensures
+    result.length == container.length + 1,
+    result.capacity == container.capacity,
+    result.storage.base == container.storage.base,
+    result.storage.length == container.storage.length
+{
+    let { storage, length, capacity } = move container;
+    BumpContainer { storage: storage, length: length + 1, capacity: capacity }
+}
+
+public machine close_bump(container: BumpContainer) -> |backing|::VacantStorage
+reaches none
+ensures
+    result.base == container.storage.base,
+    result.length == container.storage.length
+{
+    let { storage, length as _, capacity as _ } = move container;
+    storage
+}
+
+// Pre-proved growth against an explicit-instance `Bump` allocator.
+// Publishes exact cursor accounting and returns the replaced backing for
+// caller-controlled release and reset.
+public machine grow_with_bump(
+    container: BumpContainer,
+    strategy: @mutable |bump|::Bump,
+    new_capacity: u64,
+    available: u64
+) -> BumpGrown
+reaches none
+requires
+    new_capacity <= 4611686018427387903,
+    new_capacity >= container.length,
+    available == strategy.remaining,
+    new_capacity * 4 <= available
+ensures
+    strategy.remaining == available - new_capacity * 4,
+    strategy.tail.length == available - new_capacity * 4,
+    result.container.length == container.length,
+    result.container.capacity == new_capacity,
+    result.container.storage.base == old(strategy.tail.base),
+    result.container.storage.length == new_capacity * 4,
+    result.retired_storage.base == container.storage.base,
+    result.retired_storage.length == container.storage.length,
+    strategy.tail.length == 0 || embed(strategy.tail.base) == embed(result.container.storage.base) + embed(new_capacity * 4),
+    available == 0 || embed(result.container.storage.base) + embed(available) == embed(strategy.base) + embed(strategy.capacity)
+{
+    let { storage as old_storage, length, capacity as _ } = move container;
+    let replacement: |backing|::VacantStorage = |bump|::allocate(strategy, new_capacity * 4, available);
+    BumpGrown {
+        container: BumpContainer {
+            storage: replacement,
+            length: length,
+            capacity: new_capacity
+        },
+        retired_storage: old_storage
+    }
+}
+
+// Fallible growth against an explicit-instance `Bump` allocator.
+// Returns the replaced backing on success, or leaves both the container and
+// the bump allocator state unchanged on exhaustion.
+public machine try_grow_with_bump(
+    container: BumpContainer,
+    strategy: @mutable |bump|::Bump,
+    new_capacity: u64
+) -> BumpGrowOutcome
+reaches none
+requires
+    new_capacity <= 4611686018427387903,
+    new_capacity >= container.length
+{
+    let available: u64 = strategy.remaining;
+    transition new_capacity * 4 <= available {
+        true -> finish_grow(container, strategy, new_capacity, available),
+        false -> BumpGrowOutcome::Exhausted { container: container }
+    }
+
+    machine finish_grow(
+        container: BumpContainer,
+        strategy: @mutable |bump|::Bump,
+        new_capacity: u64,
+        available: u64
+    ) -> BumpGrowOutcome
+    requires
+        new_capacity <= 4611686018427387903,
+        new_capacity >= container.length,
+        available == strategy.remaining,
+        new_capacity * 4 <= available
+    {
+        let grown: BumpGrown = grow_with_bump(container, strategy, new_capacity, available);
+        BumpGrowOutcome::Grown {
+            container: grown.container,
+            retired_storage: grown.retired_storage
+        }
+    }
+}

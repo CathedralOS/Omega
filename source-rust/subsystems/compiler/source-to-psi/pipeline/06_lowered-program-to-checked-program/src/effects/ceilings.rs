@@ -1017,8 +1017,27 @@ fn judge_axes(
     let Some(first) = module.machines.first().map(|machine| machine.id) else {
         return Ok(Vec::new());
     };
-    terminal_semantics::callable_envelopes::validate_callable_operational_refinements(module)
+    terminal_semantics::callable_envelopes::validate_callable_envelope_catalog(module)
         .map_err(|reason| fault(first, reason))?;
+    if let Err((descriptor_id, machine, reason)) =
+        terminal_semantics::callable_envelopes::check_callable_descriptor_refinements(module)
+    {
+        let (site_machine, at) = module
+            .machines
+            .iter()
+            .find_map(|candidate| {
+                candidate.operations().find_map(|operation| {
+                    matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::SelectMachine { descriptor }
+                            if descriptor == descriptor_id
+                    )
+                    .then_some((candidate.id, Construct::Operation(operation.id)))
+                })
+            })
+            .unwrap_or((machine, Construct::Machine));
+        return Err(refusal(RefusalReason::Conflict, site_machine, at, reason));
+    }
     for requirement in &elaboration.requirements {
         if elaboration.requirement_ceilings.get(*requirement).is_none()
             || module.machine(*requirement).is_none()

@@ -127,7 +127,7 @@ pub(crate) struct Records<'a> {
     /// `field_identities[record][position]`: the field's index in the
     /// module's identity table. It is written into `StructuralLeafCopy`
     /// paths, which is the form Terminal Psi gives them; nothing compares it.
-    field_identities: IdTable<StructuralTypeId, Vec<TerminalIdentityIndex>>,
+    pub(super) field_identities: IdTable<StructuralTypeId, Vec<TerminalIdentityIndex>>,
     /// `payload_identities[sum][case][position]`: the same for a payload
     /// field.
     payload_identities: IdTable<StructuralTypeId, Vec<Vec<TerminalIdentityIndex>>>,
@@ -1801,7 +1801,7 @@ impl<'a> Lowering<'a> {
 
     /// Whether a field of this type is a byte field of its record, holding
     /// a shared view's descriptor (`declare`).
-    fn is_stored_view(&self, record: StructuralTypeId) -> Checked<bool> {
+    pub(super) fn is_stored_view(&self, record: StructuralTypeId) -> Checked<bool> {
         Ok(matches!(self.record_type(record)?.shape,
             StorageShape::ByteSequence(carrier) if is_stored_view(carrier)))
     }

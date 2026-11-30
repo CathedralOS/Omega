@@ -304,27 +304,53 @@ pub(crate) fn index_name(
         .and_then(|value| value.index_identity())
         .unwrap_or_else(|| rejected(context));
     }
-    if let Some(declaration) = program.const_declaration_by_symbol(symbol)
-        && let Some(encoding) = declaration
+    if let Some(declaration) = program.const_declaration_by_symbol(symbol) {
+        if let Ok(selected) = program.named_record_selection(declaration.symbol) {
+            let value = match selected.target {
+                crate::source_state::trait_definition::StaticRecordTarget::Implementation(
+                    conformance,
+                ) => match context.portable_machine_applications {
+                    Some(projection) => projection.record_value(program, conformance, context),
+                    None => super::portable_machine_applications::portable_operation_record_value_in_context(
+                        program, conformance, context,
+                    ),
+                },
+                crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
+                    slot,
+                    parent_trait,
+                } => super::portable_machine_applications::portable_boundary_slot_view_value_in_context(
+                    program,
+                    slot,
+                    parent_trait,
+                    context,
+                ),
+            };
+            return value
+                .ok()
+                .and_then(|value| value.index_identity())
+                .unwrap_or_else(|| rejected(context));
+        }
+        if let Some(encoding) = declaration
             .evaluated_value
             .as_ref()
             .and_then(|value| value.encoding())
-        && let Some(
-            DecodedCanonicalConstValue::Array { .. }
-            | DecodedCanonicalConstValue::Record { .. }
-            | DecodedCanonicalConstValue::Variant { .. },
-        ) = CanonicalConstValue::new("", encoding, "").decode_encoding()
-    {
-        return compound(
-            IndexForm::CanonicalConst,
-            [
-                atom(
-                    Label::Type,
-                    &program.normalized_type_identity_text(declaration.declared_type),
-                ),
-                atom(Label::Encoding, encoding),
-            ],
-        );
+            && let Some(
+                DecodedCanonicalConstValue::Array { .. }
+                | DecodedCanonicalConstValue::Record { .. }
+                | DecodedCanonicalConstValue::Variant { .. },
+            ) = CanonicalConstValue::new("", encoding, "").decode_encoding()
+        {
+            return compound(
+                IndexForm::CanonicalConst,
+                [
+                    atom(
+                        Label::Type,
+                        &program.normalized_type_identity_text(declaration.declared_type),
+                    ),
+                    atom(Label::Encoding, encoding),
+                ],
+            );
+        }
     }
     normalize_const_or_nominal_name(program, symbol, spelling, IndexForm::ConstName, context)
 }

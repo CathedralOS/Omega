@@ -850,6 +850,10 @@ impl<'t> Program<'t> {
             .typed
             .statement_table
             .expression_handles(call.arguments);
+        let slot = (call.receiver_root_symbol == call.receiver_symbol
+            && call.receiver.len() == 1
+            && self.names_requirement(call.target_symbol, call.receiver_symbol))
+        .then_some(call.receiver_symbol);
         let mut read = if let Some(selected) = named {
             self.named_call(
                 id,
@@ -859,9 +863,10 @@ impl<'t> Program<'t> {
                 (arguments, source, None),
             )
         } else {
-            self.call_selected(
+            self.call_selected_in_slot(
                 id,
                 slots,
+                slot,
                 call.target_symbol,
                 arguments,
                 source,
@@ -1050,13 +1055,17 @@ impl<'t> Program<'t> {
         // Qualification names a declaration without supplying an extra
         // runtime argument. Typing owns that distinction for named operators
         // and machines; trait requirements retain their exact owner relation.
+        let boundary_slot = if call.receiver.is_valid()
+            && let ExpressionNode::Name(path) = self.node(id, call.receiver)?
+            && self.names_requirement(call.target_symbol, path.symbol)
+        {
+            Some(path.symbol)
+        } else {
+            None
+        };
         let qualified = named.is_some()
             || self.typed.call_has_no_runtime_receiver_for_target(call)
-            || (call.receiver.is_valid()
-                && matches!(
-                    self.node(id, call.receiver)?,
-                    ExpressionNode::Name(path) if self.names_requirement(call.target_symbol, path.symbol)
-                ));
+            || boundary_slot.is_some();
         let mut abstract_service = None;
         if call.requirement_application.is_valid() && named.is_none() {
             if !self
@@ -1126,9 +1135,10 @@ impl<'t> Program<'t> {
                 (arguments, source, expected),
             )?
         } else {
-            self.call_selected(
+            self.call_selected_in_slot(
                 id,
                 slots,
+                boundary_slot,
                 call.target_symbol,
                 arguments,
                 source,
@@ -3483,18 +3493,26 @@ impl<'t> Program<'t> {
         expected: Option<crate::body::ValueType>,
         selection: Option<StaticMachineTarget>,
     ) -> Checked<Expression> {
-        match selection {
-            None => self.call(id, slots, target, arguments, source, expected),
-            Some(selection) => self.call_from(
-                id,
-                slots,
-                target,
-                arguments,
-                source,
-                expected,
-                Some(selection),
-            ),
-        }
+        self.call_selected_in_slot(
+            id, slots, None, target, arguments, source, expected, selection,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn call_selected_in_slot(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        slot: Option<SymbolHandle>,
+        target: SymbolHandle,
+        arguments: &[ExpressionHandle],
+        source: SourceOrigin,
+        expected: Option<crate::body::ValueType>,
+        selection: Option<StaticMachineTarget>,
+    ) -> Checked<Expression> {
+        self.call_from_in_slot(
+            id, slots, slot, target, arguments, source, expected, selection,
+        )
     }
 
     fn check_lent_actuals(
@@ -3694,10 +3712,28 @@ impl<'t> Program<'t> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn call_from(
         &mut self,
         id: MachineId,
         slots: &[Slot],
+        target: SymbolHandle,
+        arguments: &[ExpressionHandle],
+        source: SourceOrigin,
+        expected: Option<crate::body::ValueType>,
+        selection: Option<StaticMachineTarget>,
+    ) -> Checked<Expression> {
+        self.call_from_in_slot(
+            id, slots, None, target, arguments, source, expected, selection,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn call_from_in_slot(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        slot: Option<SymbolHandle>,
         target: SymbolHandle,
         arguments: &[ExpressionHandle],
         source: SourceOrigin,
@@ -3742,7 +3778,9 @@ impl<'t> Program<'t> {
         if let Some(observation) = self.byte_observation(id, slots, target, arguments, source)? {
             return Ok(observation);
         }
-        if let Some((boundary, signature)) = self.read_boundary_declaration(id, target)? {
+        if let Some((boundary, signature)) =
+            self.read_slot_boundary_declaration(id, slot, target)?
+        {
             return self.call_with_signature(
                 id,
                 slots,

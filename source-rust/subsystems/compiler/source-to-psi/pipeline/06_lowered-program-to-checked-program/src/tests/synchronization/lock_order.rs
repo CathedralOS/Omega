@@ -1147,3 +1147,477 @@ machine build_entry(i: u64, j: u64) requires i < 4u64 requires j < 4u64 {
         &v11,
     );
 }
+
+#[test]
+fn redteam_round3_concurrent_and_guard_deadlocks() {
+    let assert_sync_rejected = |name: &str, verdict: &RouteVerdict| match verdict {
+        RouteVerdict::Rejected {
+            violations,
+            unproved,
+            ..
+        } if !violations.is_empty() || !unproved.is_empty() => {}
+        other => panic!("{name} must be rejected as a deadlock or unproved wait: {other:?}"),
+    };
+    let assert_accepted = |name: &str, verdict: &RouteVerdict| {
+        assert!(
+            matches!(verdict, RouteVerdict::Accepted(_)),
+            "{name} positive twin must be accepted: {verdict:?}"
+        );
+    };
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("activation.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("foundation.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("run.omg"),
+        core!("task.omg"),
+    ];
+
+    // Attack 12: 3-way Dining Philosophers (A->B, B->C, C->A) across 3 prepared activations.
+    let dining_template = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Lock { word: AtomicU32; }
+data Table { a: Lock; b: Lock; c: Lock; }
+data TableRef<'s> { table: @'s Table; }
+
+machine acquire(lock: @Lock) {
+    let prev: u32 = lock.word.swap(1, ReceivePublish);
+    transition prev == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine release(lock: @Lock) { lock.word.store(0, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine phil1<'s>(r: TableRef<'s>) -> u8 {
+    acquire(@r.table.a); acquire(@r.table.b); release(@r.table.b); release(@r.table.a); 1
+}
+machine phil2<'s>(r: TableRef<'s>) -> u8 {
+    acquire(@r.table.b); acquire(@r.table.c); release(@r.table.c); release(@r.table.b); 2
+}
+machine phil3_cycle<'s>(r: TableRef<'s>) -> u8 {
+    acquire(@r.table.c); acquire(@r.table.a); release(@r.table.a); release(@r.table.c); 3
+}
+machine phil3_ordered<'s>(r: TableRef<'s>) -> u8 {
+    acquire(@r.table.a); acquire(@r.table.c); release(@r.table.c); release(@r.table.a); 3
+}
+
+machine run_dining<'s>(t: @'s Table, s1: @'s mutable [u8], s2: @'s mutable [u8], s3: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: TableRef<'s> = TableRef { table: t };
+    let r1: u8 = match |activation|::prepare::<TableRef<'s>, u8, phil1, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<TableRef<'s>, u8, phil1>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: TableRef<'s> = TableRef { table: t };
+    let r2: u8 = match |activation|::prepare::<TableRef<'s>, u8, phil2, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<TableRef<'s>, u8, phil2>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i3: TableRef<'s> = TableRef { table: t };
+    let r3: u8 = match |activation|::prepare::<TableRef<'s>, u8, THIRD_PHIL, |task|::ActivationStorage::Fixed>(move i3, s3) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<TableRef<'s>, u8, THIRD_PHIL>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2 +% r3
+}
+
+machine build_entry() blocks crashes Abort crashes Trap {
+    let mutable t: Table;
+    t.a.word.store(0, Publish);
+    t.b.word.store(0, Publish);
+    t.c.word.store(0, Publish);
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let mutable s3: [u8; 65536];
+    let _: u8 = block run_dining(@t, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
+}
+"#;
+    let v12_neg = judge_build_published(
+        &dining_template.replace("THIRD_PHIL", "phil3_cycle"),
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected("Attack 12: 3-way Dining Philosophers cycle", &v12_neg);
+    let v12_pos = judge_build_published(
+        &dining_template.replace("THIRD_PHIL", "phil3_ordered"),
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_accepted("Attack 12: ordered Dining Philosophers", &v12_pos);
+
+    // Attack 13: Mixed Lock + Signal wait-while-holding-lock deadlock in BOTH worker orders.
+    let mixed_template = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Lock { word: AtomicU32; }
+data Signal { ready: AtomicU32; }
+data Shared { lock: Lock; done: Signal; }
+data SharedRef<'s> { shared: @'s Shared; }
+
+machine acquire(lock: @Lock) {
+    let prev: u32 = lock.word.swap(1, ReceivePublish);
+    transition prev == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine release(lock: @Lock) { lock.word.store(0, Publish); }
+machine await_signal(sig: @Signal) {
+    transition sig.ready.load(Receive) == 0u32 {
+        true -> await_signal(sig),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine waiter_holding<'s>(r: SharedRef<'s>) -> u8 {
+    acquire(@r.shared.lock);
+    await_signal(@r.shared.done);
+    release(@r.shared.lock);
+    1
+}
+machine waiter_released<'s>(r: SharedRef<'s>) -> u8 {
+    acquire(@r.shared.lock);
+    release(@r.shared.lock);
+    await_signal(@r.shared.done);
+    1
+}
+machine notifier<'s>(r: SharedRef<'s>) -> u8 {
+    acquire(@r.shared.lock);
+    publish_signal(@r.shared.done);
+    release(@r.shared.lock);
+    2
+}
+
+machine run_pair<'s>(sh: @'s Shared, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: SharedRef<'s> = SharedRef { shared: sh };
+    let r1: u8 = match |activation|::prepare::<SharedRef<'s>, u8, FIRST_W, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<SharedRef<'s>, u8, FIRST_W>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: SharedRef<'s> = SharedRef { shared: sh };
+    let r2: u8 = match |activation|::prepare::<SharedRef<'s>, u8, SECOND_W, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<SharedRef<'s>, u8, SECOND_W>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2
+}
+
+machine build_entry() blocks crashes Abort crashes Trap {
+    let mutable sh: Shared;
+    sh.lock.word.store(0, Publish);
+    sh.done.ready.store(0, Publish);
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let _: u8 = block run_pair(@sh, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+}
+"#;
+    let v13_wn = judge_build_published(
+        &mixed_template
+            .replace("FIRST_W", "waiter_holding")
+            .replace("SECOND_W", "notifier"),
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "Attack 13a: Mixed Lock+Signal deadlock [waiter, notifier]",
+        &v13_wn,
+    );
+    let v13_nw = judge_build_published(
+        &mixed_template
+            .replace("FIRST_W", "notifier")
+            .replace("SECOND_W", "waiter_holding"),
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "Attack 13b: Mixed Lock+Signal deadlock [notifier, waiter]",
+        &v13_nw,
+    );
+    let v13_pos = judge_build_published(
+        &mixed_template
+            .replace("FIRST_W", "waiter_released")
+            .replace("SECOND_W", "notifier"),
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_accepted("Attack 13: Lock released before await", &v13_pos);
+
+    // Attack 14: Transitive 3-worker Lock-Signal-Lock deadlock:
+    // W1: acquire(L1); await(S1); release(L1)
+    // W2: await(S2); pub(S1)
+    // W3: acquire(L1); pub(S2); release(L1)
+    let attack_14 = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Lock { word: AtomicU32; }
+data Signal { ready: AtomicU32; }
+data Chain { lock: Lock; s1: Signal; s2: Signal; }
+data ChainRef<'s> { chain: @'s Chain; }
+
+machine acquire(lock: @Lock) {
+    let prev: u32 = lock.word.swap(1, ReceivePublish);
+    transition prev == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine release(lock: @Lock) { lock.word.store(0, Publish); }
+machine await_signal(sig: @Signal) {
+    transition sig.ready.load(Receive) == 0u32 {
+        true -> await_signal(sig),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine w1<'s>(r: ChainRef<'s>) -> u8 {
+    acquire(@r.chain.lock);
+    await_signal(@r.chain.s1);
+    release(@r.chain.lock);
+    1
+}
+machine w2<'s>(r: ChainRef<'s>) -> u8 {
+    await_signal(@r.chain.s2);
+    publish_signal(@r.chain.s1);
+    2
+}
+machine w3<'s>(r: ChainRef<'s>) -> u8 {
+    acquire(@r.chain.lock);
+    publish_signal(@r.chain.s2);
+    release(@r.chain.lock);
+    3
+}
+
+machine run_chain<'s>(c: @'s Chain, s1: @'s mutable [u8], s2: @'s mutable [u8], s3: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: ChainRef<'s> = ChainRef { chain: c };
+    let r1: u8 = match |activation|::prepare::<ChainRef<'s>, u8, w1, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<ChainRef<'s>, u8, w1>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: ChainRef<'s> = ChainRef { chain: c };
+    let r2: u8 = match |activation|::prepare::<ChainRef<'s>, u8, w2, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<ChainRef<'s>, u8, w2>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i3: ChainRef<'s> = ChainRef { chain: c };
+    let r3: u8 = match |activation|::prepare::<ChainRef<'s>, u8, w3, |task|::ActivationStorage::Fixed>(move i3, s3) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<ChainRef<'s>, u8, w3>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2 +% r3
+}
+
+machine build_entry() blocks crashes Abort crashes Trap {
+    let mutable c: Chain;
+    c.lock.word.store(0, Publish);
+    c.s1.ready.store(0, Publish);
+    c.s2.ready.store(0, Publish);
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let mutable s3: [u8; 65536];
+    let _: u8 = block run_chain(@c, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
+}
+"#;
+    let v14 = judge_build_published(
+        attack_14,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "Attack 14: Transitive 3-worker Lock-Signal-Lock deadlock",
+        &v14,
+    );
+
+    // Attack 15: Reentrant lock via owned Guard<'s> kept live across re-acquire
+    // (both direct `reentrant(@a)` and aliased `nested(@a, @a)`).
+    let guard_reentrant_neg = r#"
+data Lock { word: AtomicU32; }
+data Guard<'s> dropped by unlock { lock: @'s Lock; }
+
+machine acquire(lock: @Lock) {
+    let previous: u32 = lock.word.swap(1, ReceivePublish);
+    transition previous == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine unlock<'s>(guard: Guard<'s>) {
+    let { lock } = move guard;
+    lock.word.store(0, Publish);
+}
+machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> {
+    acquire(lock);
+    Guard { lock: lock }
+}
+machine nested<'s>(first: @'s Lock, second: @'s Lock) {
+    let g1: Guard<'s> = lock_guard(first);
+    let g2: Guard<'s> = lock_guard(second);
+    let _keep: Guard<'s> = move g1;
+}
+machine build_entry() {
+    let mutable a: Lock;
+    a.word.store(0, Publish);
+    nested(@a, @a);
+}
+"#;
+    let v15_neg = judge_build_published(
+        guard_reentrant_neg,
+        &[],
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "Attack 15: Aliased reentrant lock via live owned Guard",
+        &v15_neg,
+    );
+
+    let guard_reentrant_pos = r#"
+data Lock { word: AtomicU32; }
+data Guard<'s> dropped by unlock { lock: @'s Lock; }
+
+machine acquire(lock: @Lock) {
+    let previous: u32 = lock.word.swap(1, ReceivePublish);
+    transition previous == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine unlock<'s>(guard: Guard<'s>) {
+    let { lock } = move guard;
+    lock.word.store(0, Publish);
+}
+machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> {
+    acquire(lock);
+    Guard { lock: lock }
+}
+machine sequential<'s>(lock: @'s Lock) {
+    let g1: Guard<'s> = lock_guard(lock);
+    let g2: Guard<'s> = lock_guard(lock);
+}
+machine build_entry() {
+    let mutable a: Lock;
+    a.word.store(0, Publish);
+    sequential(@a);
+}
+"#;
+    let v15_pos = judge_build_published(
+        guard_reentrant_pos,
+        &[],
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_accepted("Attack 15: Sequential dropped owned Guard", &v15_pos);
+
+    // Attack 16: Conditional-branch lock leak across join before re-acquire.
+    let attack_16 = r#"
+data Lock { word: AtomicU32; }
+machine acquire(lock: @Lock) {
+    let previous: u32 = lock.word.swap(1, ReceivePublish);
+    transition previous == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine release(lock: @Lock) { lock.word.store(0, Publish); }
+machine build_entry(cond: bool) {
+    let mutable a: Lock;
+    a.word.store(0, Publish);
+    match cond {
+        true -> { acquire(@a); },
+        false -> {},
+    };
+    acquire(@a);
+    release(@a);
+}
+"#;
+    let v16 = judge_build_published(
+        attack_16,
+        &[],
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "Attack 16: Conditional-branch lock leak across join before re-acquire",
+        &v16,
+    );
+}

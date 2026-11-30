@@ -1,6 +1,8 @@
 //! Read the written assembly block, including its operands, contracts and labels.
 //! Instruction validity and target-specific effects are checked during declaration preparation.
-use crate::expressions::parse::parse_expression_handle;
+use crate::expressions::parse::{
+    parse_expression_handle, parse_expression_handle_without_struct_literals,
+};
 use crate::token_input::cursor::{Input, ParseResult};
 use crate::transitions::targets::parse_transition_block_target_handle;
 use arena::HandleSpan;
@@ -43,23 +45,55 @@ pub(crate) fn parse_asm_block_statement_handles<'tokens, 'source>(
             None
         };
         let mut instructions = Vec::new();
+        let mut adjacent = None;
         while !input.at_punctuation(PunctuationKind::RightBrace) && !assembly_label_starts(input) {
+            if label.is_none() && input.at_contextual("asm") {
+                break;
+            }
+            if label.is_none() && input.at_contextual("transition") {
+                let rest = input
+                    .take_contextual("transition")?
+                    .take_punctuation(PunctuationKind::Arrow, "->")?;
+                let (target, rest) = rest.take_identifier()?;
+                adjacent = Some(target);
+                input = rest.take_punctuation(PunctuationKind::Semicolon, ";")?;
+                break;
+            }
             let (instruction, rest) = parse_instruction(syntax, input)?;
             instructions.push(instruction);
             input = rest;
         }
-        if instructions.is_empty() {
+        if instructions.is_empty() && adjacent.is_none() {
             return Err(input.error_here("an asm block must contain at least one instruction"));
         }
+        let block_index = u32::try_from(blocks.len())
+            .map_err(|_| input.error_here("assembly block count exceeds u32"))?;
         blocks.push(AuthoredAssemblyBlock {
             parent: None,
-            adjacent: None,
+            adjacent,
             clobbers: None,
             label,
             requires: requires.into(),
             ensures: ensures.into(),
             instructions: instructions.into(),
         });
+        if blocks[block_index as usize].label.is_none() {
+            while input.at_contextual("asm") {
+                let rest = input
+                    .take_contextual("asm")?
+                    .take_keyword(KeywordKind::Machine, "machine")?;
+                let (name, rest) = rest.take_identifier()?;
+                let (nested_contract, rest) = parse_asm_contract(syntax, rest)?;
+                input = parse_machine_block(
+                    syntax,
+                    rest,
+                    &mut blocks,
+                    Some(block_index),
+                    Some(name),
+                    nested_contract,
+                )?;
+            }
+        }
         if input.at_punctuation(PunctuationKind::RightBrace) {
             break;
         }
@@ -275,7 +309,8 @@ fn parse_asm_contract<'tokens, 'source>(
                 AssemblyFactKind::Requires => "requires",
                 AssemblyFactKind::Ensures => "ensures",
             })?;
-            let (expression, rest) = parse_expression_handle(syntax_trees, input)?;
+            let (expression, rest) =
+                parse_expression_handle_without_struct_literals(syntax_trees, input)?;
             match kind {
                 AssemblyFactKind::Requires => contract.requires.push(expression),
                 AssemblyFactKind::Ensures => contract.ensures.push(expression),

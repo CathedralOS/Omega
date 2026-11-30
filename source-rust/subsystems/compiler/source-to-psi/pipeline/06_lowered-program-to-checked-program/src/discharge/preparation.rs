@@ -363,9 +363,9 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     let normal_guarantees =
         minted::follow_the_lowered_form(id, formed, lowered, tables, types, inhabitation, rows)?;
     theorems::validate(module, lowered, tables, graph)?;
-    // A machine check of the module the replays were built from reads the
-    // module's analyses. Inference checks a module it is still editing, so
-    // it builds this machine's closure and type index alone.
+    // Machine checks of the settled module read `summaries`'s analyses.
+    // Inference passes share a wave-scoped `ModuleAnalyses` carrying unaffected
+    // descriptor rows and callee summaries across contract edits.
     let shared = summaries.and_then(|summaries| {
         summaries
             .analyses(module)

@@ -123,15 +123,39 @@ pub fn finalize_callable_refinements(
     // even if its logical refinement already has retained certificates.
     // Abstract contract witnesses have no descriptor or nominal publication.
     if let Some(descriptor) = module.execution.callables.descriptors.first() {
-        terminal_semantics::callable_envelopes::validate_callable_operational_refinements(module)
+        terminal_semantics::callable_envelopes::validate_callable_envelope_catalog(module)
             .map_err(|detail| {
-            crate::refusal(
-                RefusalReason::ForeignIdentity,
-                descriptor.machine,
-                Construct::Machine,
+                crate::refusal(
+                    RefusalReason::ForeignIdentity,
+                    descriptor.machine,
+                    Construct::Machine,
+                    detail,
+                )
+            })?;
+        if let Err((descriptor_id, machine, detail)) =
+            terminal_semantics::callable_envelopes::check_callable_descriptor_refinements(module)
+        {
+            let (site_machine, at) = module
+                .machines
+                .iter()
+                .find_map(|candidate| {
+                    candidate.operations().find_map(|operation| {
+                        matches!(
+                            operation.kind,
+                            terminal_psi::OperationKind::SelectMachine { descriptor }
+                                if descriptor == descriptor_id
+                        )
+                        .then_some((candidate.id, Construct::Operation(operation.id)))
+                    })
+                })
+                .unwrap_or((machine, Construct::Machine));
+            return Err(crate::refusal(
+                RefusalReason::Conflict,
+                site_machine,
+                at,
                 detail,
-            )
-        })?;
+            ));
+        }
     }
     terminal_semantics::calls::callable_refinement::validate_callable_result_refinements(module)
         .map_err(|error| {

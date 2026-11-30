@@ -1031,7 +1031,8 @@ fn examine(
     crate::nominal_calls::validate(&elaboration).map_err(fall_back_or_defect)?;
     crate::static_reach::validate(&elaboration).map_err(fall_back_or_defect)?;
     crate::owned_cleanup::materialize(&mut elaboration).map_err(fall_back_or_defect)?;
-    let prepared = match crate::prepare_discharge(&mut elaboration, laws, identities, activity) {
+    let mut prepared = match crate::prepare_discharge(&mut elaboration, laws, identities, activity)
+    {
         Ok(prepared) => prepared,
         Err(refused) => {
             let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
@@ -1043,11 +1044,12 @@ fn examine(
             ));
         }
     };
-    // `prepare_discharge` made the last edit to the module before the
-    // rankings are published. Build the shared analyses once here, and let
-    // the affine check and every machine check read them.
-    let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
-        .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
+    // `prepare_discharge` made the last edit to the module before rankings are
+    // published. Rebind the reusable analyses carried through inference so the
+    // affine check and machine checks keep unaffected descriptor rows, call
+    // fences, and callee summaries.
+    let analyses = prepared
+        .take_analyses(&elaboration.module, &elaboration.nominal_calls)
         .map_err(|error| no_shared_analyses(&elaboration, error))?;
     let (affine_unestablished, verified) = check_affine(&elaboration, &analyses, further)?;
     let finished = crate::finish_discharge(
@@ -1438,11 +1440,17 @@ fn conclude(
                 .iter()
                 .find(|(id, _)| *id == obligation)
             {
-                Some((_, counterexample)) => format!(
-                    "does not follow from the premises in scope (counterexample: {})",
-                    describe::counterexample(&elaboration, machine, tables, counterexample)
-                ),
-                None => refused.detail.clone(),
+                Some((_, counterexample))
+                    if refused
+                        .detail
+                        .starts_with("does not follow from the premises in scope") =>
+                {
+                    format!(
+                        "does not follow from the premises in scope (counterexample: {})",
+                        describe::counterexample(&elaboration, machine, tables, counterexample)
+                    )
+                }
+                _ => refused.detail.clone(),
             };
             unproved.push(UnprovedObligation {
                 machine,

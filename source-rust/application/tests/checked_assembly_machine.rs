@@ -503,3 +503,52 @@ machine main() crashes Trap {
         "{refused_report}"
     );
 }
+
+#[test]
+fn inline_assembly_explicit_control_flow_and_structural_field_contracts() {
+    let positive = r#"
+const SEVEN: u64 = 7u64;
+data Counted [copy] requires length == 7 { length: u64; }
+machine main() crashes Trap {
+    let selected: Counted = Counted { length: 7 };
+    let mutable output: u64 = 99;
+    asm clobbers none {
+        mov output, selected.length;
+        transition -> done;
+
+        asm machine done requires output == SEVEN ensures output == selected.length && output == 7 {
+            nop
+        }
+    }
+    transition output == 7 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    let (run, report) = observations::run(
+        &stage_source(positive),
+        &["run", "--target", "linux_x86_64"],
+        &["main.omg"],
+    );
+    assert!(
+        run.status.success() && report.contains("Psi exit 0"),
+        "{report}"
+    );
+
+    let wrong_edge = positive.replace("transition -> done;", "transition -> missing;");
+    let (bad_edge, bad_edge_report) = check_x86_source(&wrong_edge);
+    assert!(
+        !bad_edge.status.success()
+            && bad_edge_report.contains("assembly transition requires an adjacent visible block"),
+        "{bad_edge_report}"
+    );
+
+    let wrong_fact = positive.replace("requires output == SEVEN", "requires output == 9");
+    let (bad_fact, bad_fact_report) = check_x86_source(&wrong_fact);
+    assert!(
+        !bad_fact.status.success()
+            && bad_fact_report.contains("entry requirement of assembly block")
+            && bad_fact_report.contains("done"),
+        "{bad_fact_report}"
+    );
+}

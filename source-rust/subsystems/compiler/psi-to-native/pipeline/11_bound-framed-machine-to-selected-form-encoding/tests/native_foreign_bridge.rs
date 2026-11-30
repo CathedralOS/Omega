@@ -213,7 +213,7 @@ fn actual_c_retention_stack_float_and_record_calls() {
         .ancestors()
         .nth(6)
         .unwrap()
-        .join("samples/cli/facts/foreign_retained_shared_borrow/fixture/provider.c");
+        .join("samples/cli/facts/extended/foreign_retained_shared_borrow/fixture/provider.c");
     let executable = directory.join(if cfg!(windows) { "probe.exe" } else { "probe" });
     let output = Command::new(std::env::var_os("CC").unwrap_or_else(|| {
         if cfg!(windows) {

@@ -1,0 +1,196 @@
+use semantic_vocabulary::{
+    IntegerCarrier, IntegerMathTerm, IntegerType, Proposition, ScalarTerm, ScalarType,
+};
+
+pub fn lift_fixed_integer_relation(proposition: &Proposition) -> Option<Proposition> {
+    let (kind, left, right) = match proposition {
+        Proposition::Equal(left, right) => (0, left, right),
+        Proposition::LessThan(left, right) => (1, left, right),
+        Proposition::LessOrEqual(left, right) => (2, left, right),
+        _ => return None,
+    };
+    crate::check_predicate_evaluation_size([proposition]).ok()?;
+    let mut left = lift_fixed_integer_term(left)?;
+    let mut right = lift_fixed_integer_term(right)?;
+    Some(match kind {
+        0 => {
+            if left > right {
+                std::mem::swap(&mut left, &mut right);
+            }
+            Proposition::IntegerMathEqual(left, right)
+        }
+        1 => Proposition::IntegerMathLessThan(left, right),
+        _ => Proposition::IntegerMathLessOrEqual(left, right),
+    })
+}
+
+pub fn lower_integer_math_relation(proposition: &Proposition) -> Option<Proposition> {
+    let (kind, left, right) = match proposition {
+        Proposition::IntegerMathEqual(left, right) => (0, left, right),
+        Proposition::IntegerMathLessThan(left, right) => (1, left, right),
+        Proposition::IntegerMathLessOrEqual(left, right) => (2, left, right),
+        _ => return None,
+    };
+    crate::check_predicate_evaluation_size([proposition]).ok()?;
+    let source_type = [left, right].into_iter().find_map(|term| match term {
+        IntegerMathTerm::MathValue { source_type, .. } => Some(*source_type),
+        IntegerMathTerm::Embed(term) => match term.scalar_type() {
+            ScalarType::Integer(integer) if exact_ring_carrier(&integer) => Some(integer),
+            _ => None,
+        },
+        _ => None,
+    })?;
+    let lower = |term: &IntegerMathTerm| match term {
+        IntegerMathTerm::MathValue {
+            source_type: actual,
+            value,
+        } if *actual == source_type => {
+            Some(ScalarTerm::value(*value, ScalarType::Integer(source_type)))
+        }
+        IntegerMathTerm::IntegerLiteral(literal) => {
+            ScalarTerm::integer(source_type, literal.as_integer_value(source_type)?).ok()
+        }
+        IntegerMathTerm::Embed(term)
+            if exact_ring_carrier(&source_type)
+                && term.scalar_type() == ScalarType::Integer(source_type) =>
+        {
+            Some(term.as_ref().clone())
+        }
+        _ => None,
+    };
+    let left = lower(left)?;
+    let right = lower(right)?;
+    Some(match kind {
+        0 => Proposition::Equal(left, right),
+        1 => Proposition::LessThan(left, right),
+        _ => Proposition::LessOrEqual(left, right),
+    })
+}
+
+pub(crate) fn propositions_match_under_integer_math_normalization(
+    retained: &Proposition,
+    requested: &Proposition,
+) -> bool {
+    retained == requested
+        || lift_fixed_integer_relation(retained).as_ref() == Some(requested)
+        || lower_integer_math_relation(retained).as_ref() == Some(requested)
+}
+
+fn lift_fixed_integer_term(term: &ScalarTerm) -> Option<IntegerMathTerm> {
+    exact_ring_carrier(&term.scalar_type().as_integer()?)
+        .then(|| IntegerMathTerm::embed(term.clone()))
+        .flatten()
+}
+
+fn exact_ring_carrier(scalar_type: &IntegerType) -> bool {
+    scalar_type.carrier() == IntegerCarrier::Fixed && !scalar_type.is_address()
+}
+
+pub(crate) fn lift_exact_integer_relation(
+    proposition: &Proposition,
+) -> Option<(IntegerMathTerm, IntegerMathTerm)> {
+    crate::check_predicate_evaluation_size([proposition]).ok()?;
+    let (left, right) = match proposition {
+        semantic_vocabulary::ordered_comparison_operands!(left, right) => (left, right),
+        _ => return None,
+    };
+    Some((
+        lift_exact_integer_term(left)?,
+        lift_exact_integer_term(right)?,
+    ))
+}
+
+pub(crate) fn lift_exact_integer_term(term: &ScalarTerm) -> Option<IntegerMathTerm> {
+    match term {
+        // Total widening changes the carrier, but preserves the integer.
+        // Partial and wrapping conversions cannot use this identity.
+        ScalarTerm::IntegerWiden {
+            source_type,
+            target_type,
+            operand,
+        } if exact_ring_carrier(source_type)
+            && exact_ring_carrier(target_type)
+            && source_type != target_type
+            && source_type.can_widen_to(*target_type)
+            && operand.scalar_type() == ScalarType::Integer(*source_type) =>
+        {
+            lift_exact_integer_term(operand)
+        }
+        ScalarTerm::ExactIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        } if left
+            .scalar_type()
+            .as_integer()
+            .zip(right.scalar_type().as_integer())
+            .is_some_and(|(left, right)| scalar_type.admits_exact_add_operands(left, right)) =>
+        {
+            Some(IntegerMathTerm::Add(
+                Box::new(lift_exact_integer_term(left)?),
+                Box::new(lift_exact_integer_term(right)?),
+            ))
+        }
+        ScalarTerm::ExactIntegerSubtract {
+            scalar_type,
+            left,
+            right,
+        } if left
+            .scalar_type()
+            .as_integer()
+            .zip(right.scalar_type().as_integer())
+            .is_some_and(|(left, right)| {
+                scalar_type.admits_exact_subtract_operands(left, right)
+            }) =>
+        {
+            Some(IntegerMathTerm::Subtract(
+                Box::new(lift_exact_integer_term(left)?),
+                Box::new(lift_exact_integer_term(right)?),
+            ))
+        }
+        ScalarTerm::ExactIntegerMultiply {
+            scalar_type,
+            left,
+            right,
+        } if exact_ring_carrier(scalar_type) => Some(IntegerMathTerm::Multiply(
+            Box::new(lift_exact_integer_term(left)?),
+            Box::new(lift_exact_integer_term(right)?),
+        )),
+        // An exact left shift completes only when `value * 2^count` is
+        // representable and the count lies below the width (Terminal
+        // semantics owes exactly that, over this same mathematical
+        // term), so the value it produces is that term, as an exact
+        // product's is its mathematical product.
+        ScalarTerm::ExactIntegerShiftLeft {
+            value_type,
+            count_type,
+            value,
+            count,
+        } if exact_ring_carrier(value_type) && exact_ring_carrier(count_type) => {
+            Some(IntegerMathTerm::ShiftLeft {
+                value: Box::new(lift_exact_integer_term(value)?),
+                count: Box::new(lift_exact_integer_term(count)?),
+            })
+        }
+        ScalarTerm::Value { .. } | ScalarTerm::Integer { .. } => {
+            let integer = term.scalar_type().as_integer()?;
+            (exact_ring_carrier(&integer) || integer.is_address())
+                .then(|| IntegerMathTerm::embed(term.clone()))
+                .flatten()
+        }
+        _ => None,
+    }
+}
+
+pub fn lift_exact_integer_order(proposition: &Proposition) -> Option<Proposition> {
+    let (left, right) = lift_exact_integer_relation(proposition)?;
+    proposition.validate().ok()?;
+    match proposition {
+        Proposition::LessThan(..) => Some(Proposition::IntegerMathLessThan(left, right)),
+        Proposition::LessOrEqual(..) => Some(Proposition::IntegerMathLessOrEqual(left, right)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

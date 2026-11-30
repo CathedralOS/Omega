@@ -682,8 +682,8 @@ fn folded_product(path: &Path, profile: TargetProfile) -> product_publication::C
 
 #[test]
 fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
-    let sample =
-        fixture_repository::root().join("samples/cli/facts/target_layout_derived_constant");
+    let sample = fixture_repository::root()
+        .join("samples/cli/facts/extended/target_layout_derived_constant");
     let temporary =
         platform_custody::temporary_directory::TemporaryDirectory::create("provider-fold", false)
             .unwrap();
@@ -2343,8 +2343,8 @@ fn selected_provider_review_keeps_a_guarded_crash_route_over_formal_positions() 
         PackagePolicyCrashGuard, PackageReviewContractExpression as Expression,
         PackageReviewCrashCause,
     };
-    let source =
-        fixture_repository::root().join("samples/cli/facts/indexed_crash_guard/target_body");
+    let source = fixture_repository::root()
+        .join("samples/cli/facts/extended/indexed_crash_guard/target_body");
     let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
         "review-guarded-crash",
         false,

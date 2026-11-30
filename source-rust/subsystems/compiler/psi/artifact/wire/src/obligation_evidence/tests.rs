@@ -1,0 +1,537 @@
+use semantic_vocabulary::EvidenceIdentity;
+use terminal_psi::{
+    CorrelatedAffineBranchWitness, PrimitiveJudgment, ProofNode, ProofRule, ProofSystemMarker,
+};
+
+use super::*;
+
+fn truth() -> ProofNode {
+    ProofNode {
+        conclusion: Proposition::Truth,
+        rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+    }
+}
+
+fn seal(proof: ProofNode) -> ObligationEvidenceSeal {
+    ObligationEvidenceSeal::seal(
+        MachineId::new(1).unwrap(),
+        ObligationId::new(2).unwrap(),
+        Proposition::Truth,
+        Vec::new(),
+        Vec::new(),
+        CertificateEnvelope {
+            identity: EvidenceIdentity::new(2).unwrap(),
+            proof_system_marker: ProofSystemMarker::CURRENT,
+            proof,
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_changed_part_no_longer_matches_its_fingerprint() {
+    let sealed = seal(truth());
+    assert!(sealed.intact().unwrap());
+    assert_ne!(sealed.fingerprint, [0; 32]);
+    let mut goal = sealed.clone();
+    goal.goal = Proposition::Falsehood;
+    assert!(!goal.intact().unwrap());
+    let mut hypotheses = sealed.clone();
+    hypotheses.assumptions.push(Proposition::Truth);
+    assert!(!hypotheses.intact().unwrap());
+    let mut obligation = sealed.clone();
+    obligation.obligation = ObligationId::new(3).unwrap();
+    assert!(!obligation.intact().unwrap());
+    let mut certificate = sealed;
+    certificate.certificate.proof = ProofNode {
+        conclusion: Proposition::Truth,
+        rule: ProofRule::ConjunctionIntroduction(vec![truth(), truth()]),
+    };
+    assert!(!certificate.intact().unwrap());
+}
+
+#[test]
+fn equal_certificates_encode_equally_and_distinct_rules_do_not() {
+    let assumption = |index| ProofNode {
+        conclusion: Proposition::Truth,
+        rule: ProofRule::Assumption { index },
+    };
+    let axiom = ProofNode {
+        conclusion: Proposition::Truth,
+        rule: ProofRule::SemanticAxiom { index: 0 },
+    };
+    assert_eq!(
+        canonical_certificate_bytes(&assumption(0)).unwrap(),
+        canonical_certificate_bytes(&assumption(0)).unwrap()
+    );
+    assert_ne!(
+        canonical_certificate_bytes(&assumption(0)).unwrap(),
+        canonical_certificate_bytes(&assumption(1)).unwrap()
+    );
+    assert_ne!(
+        canonical_certificate_bytes(&assumption(0)).unwrap(),
+        canonical_certificate_bytes(&axiom).unwrap()
+    );
+}
+
+#[test]
+fn ordered_rule_fingerprints_cover_each_child_order_and_family() {
+    let leaf = |index| ProofNode {
+        conclusion: Proposition::Truth,
+        rule: ProofRule::Assumption { index },
+    };
+    let mut encodings = Vec::new();
+    for meaning in [false, true] {
+        let children = vec![leaf(0), leaf(1)];
+        let proof = ProofNode {
+            conclusion: Proposition::Truth,
+            rule: if meaning {
+                ProofRule::FloatMeaningNormalization(children)
+            } else {
+                ProofRule::IeeeFloatOrderChain(children)
+            },
+        };
+        let original = canonical_certificate_bytes(&proof).unwrap();
+        encodings.push(original.clone());
+        for position in 0..2 {
+            let mut changed = proof.clone();
+            let (ProofRule::IeeeFloatOrderChain(children)
+            | ProofRule::FloatMeaningNormalization(children)) = &mut changed.rule
+            else {
+                unreachable!()
+            };
+            children[position].rule = ProofRule::Assumption { index: 7 };
+            assert_ne!(canonical_certificate_bytes(&changed).unwrap(), original);
+        }
+        let mut reversed = proof.clone();
+        let (ProofRule::IeeeFloatOrderChain(children)
+        | ProofRule::FloatMeaningNormalization(children)) = &mut reversed.rule
+        else {
+            unreachable!()
+        };
+        children.reverse();
+        assert_ne!(canonical_certificate_bytes(&reversed).unwrap(), original);
+        let mut shorter = proof;
+        let (ProofRule::IeeeFloatOrderChain(children)
+        | ProofRule::FloatMeaningNormalization(children)) = &mut shorter.rule
+        else {
+            unreachable!()
+        };
+        children.pop();
+        assert_ne!(canonical_certificate_bytes(&shorter).unwrap(), original);
+    }
+    assert_ne!(encodings[0], encodings[1]);
+    let mut closed = leaf(0);
+    closed.rule = ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation);
+    let encoded = canonical_certificate_bytes(&closed).unwrap();
+    closed.rule = ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation);
+    assert_ne!(canonical_certificate_bytes(&closed).unwrap(), encoded);
+}
+
+#[test]
+fn integer_float_exact_fingerprint_keeps_source_target_and_rule() {
+    use semantic_vocabulary::{
+        IeeeFloatFormat, IntegerSign, IntegerType, ScalarTerm, ScalarType, ValueId,
+    };
+    let goal = |raw, target| Proposition::IntegerIeeeFloatExact {
+        source: ScalarTerm::value(
+            ValueId::new(raw).unwrap(),
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+        ),
+        target,
+    };
+    let proof = |conclusion, rule| ProofNode { conclusion, rule };
+    let original = canonical_certificate_bytes(&proof(
+        goal(1, IeeeFloatFormat::Binary64),
+        ProofRule::IntegerFloatExact,
+    ))
+    .unwrap();
+    for changed in [
+        proof(
+            goal(2, IeeeFloatFormat::Binary64),
+            ProofRule::IntegerFloatExact,
+        ),
+        proof(
+            goal(1, IeeeFloatFormat::Binary32),
+            ProofRule::IntegerFloatExact,
+        ),
+        proof(
+            goal(1, IeeeFloatFormat::Binary64),
+            ProofRule::Primitive(PrimitiveJudgment::Truth),
+        ),
+    ] {
+        assert_ne!(canonical_certificate_bytes(&changed).unwrap(), original);
+    }
+}
+
+#[test]
+fn integer_conversion_fingerprint_keeps_each_premise_and_form() {
+    let leaf = |index| {
+        Box::new(ProofNode {
+            conclusion: Proposition::Truth,
+            rule: ProofRule::Assumption { index },
+        })
+    };
+    let proof = |first, second: Option<usize>| ProofNode {
+        conclusion: Proposition::Truth,
+        rule: ProofRule::FloatIntegerConversion {
+            premise: leaf(first),
+            computed: second.map(leaf),
+        },
+    };
+    let original = canonical_certificate_bytes(&proof(0, Some(1))).unwrap();
+    for changed in [
+        proof(7, Some(1)),
+        proof(0, Some(7)),
+        proof(1, Some(0)),
+        proof(0, None),
+    ] {
+        assert_ne!(canonical_certificate_bytes(&changed).unwrap(), original);
+    }
+    let mut closed = proof(0, None);
+    closed.rule = ProofRule::Primitive(PrimitiveJudgment::ClosedFloatIntegerRelation);
+    let integer = canonical_certificate_bytes(&closed).unwrap();
+    closed.rule = ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation);
+    assert_ne!(canonical_certificate_bytes(&closed).unwrap(), integer);
+}
+
+#[test]
+fn a_deep_certificate_encodes_without_host_stack_recursion() {
+    std::thread::spawn(|| {
+        let mut proof = truth();
+        for _ in 0..4096 {
+            proof = ProofNode {
+                conclusion: Proposition::Truth,
+                rule: ProofRule::EqualitySymmetry {
+                    equality: Box::new(proof),
+                },
+            };
+        }
+        let bytes = canonical_certificate_bytes(&proof).unwrap();
+        assert_eq!(&bytes[..4], &4097_u32.to_le_bytes());
+        assert_eq!(canonical_certificate_bytes(&proof).unwrap(), bytes);
+    })
+    .join()
+    .expect("certificate encoding uses an explicit stack");
+}
+
+#[test]
+fn shared_conjunctions_publish_every_citation_of_the_whole_premise() {
+    let children = [Proposition::Truth, Proposition::Falsehood];
+    let premise = std::sync::Arc::new(ProofNode {
+        conclusion: Proposition::Conjunction(children.to_vec()),
+        rule: ProofRule::Assumption { index: 0 },
+    });
+    let projections = children
+        .into_iter()
+        .enumerate()
+        .map(|(conjunct, conclusion)| ProofNode {
+            conclusion,
+            rule: ProofRule::ConjunctionElimination {
+                conjunction: premise.clone(),
+                conjunct,
+            },
+        })
+        .collect();
+    let proof = ProofNode {
+        conclusion: premise.conclusion.clone(),
+        rule: ProofRule::ConjunctionIntroduction(projections),
+    };
+    let bytes = canonical_certificate_bytes(&proof).unwrap();
+    // The root, both selections and both uses of the premise each get a row.
+    assert_eq!(&bytes[..4], &5_u32.to_le_bytes());
+}
+
+fn envelope(proof: ProofNode) -> CertificateEnvelope {
+    CertificateEnvelope {
+        identity: EvidenceIdentity::new(7).unwrap(),
+        proof_system_marker: ProofSystemMarker::CURRENT,
+        proof,
+    }
+}
+
+fn encoded_envelope(certificate: &CertificateEnvelope) -> Vec<u8> {
+    use crate::wire_fields::Field;
+    let mut writer = Writer::default();
+    Certificate::write(&mut writer, certificate).unwrap();
+    writer.finish()
+}
+
+/// The writer's tag for each rule. Neither match has a wildcard, so a new
+/// `ProofRule` or `PrimitiveJudgment` stops this test compiling until it
+/// is named here and listed in the round trip below, which then fails if
+/// the reader has no arm for it.
+fn rule_tag(rule: &ProofRule) -> u8 {
+    match rule {
+        ProofRule::ValueEqualityTransport { .. } => 0,
+        ProofRule::PredicateDenotation { .. } => 1,
+        ProofRule::Primitive(_) => 2,
+        ProofRule::SemanticAxiom { .. } => 3,
+        ProofRule::Assumption { .. } => 4,
+        ProofRule::ConjunctionIntroduction(_) => 5,
+        ProofRule::ConjunctionElimination { .. } => 6,
+        ProofRule::DisjunctionIntroduction { .. } => 7,
+        ProofRule::DisjunctionElimination { .. } => 8,
+        ProofRule::ImplicationIntroduction { .. } => 9,
+        ProofRule::ImplicationElimination { .. } => 10,
+        ProofRule::EqualityTransitivity { .. } => 11,
+        ProofRule::EqualitySymmetry { .. } => 12,
+        ProofRule::IntegerOrderWeakening { .. } => 13,
+        ProofRule::IntegerOrderDiscreteness { .. } => 14,
+        ProofRule::IntegerMathOrderTranslation { .. } => 15,
+        ProofRule::IntegerOrderAntisymmetry { .. } => 16,
+        ProofRule::IntegerSubtractOrder { .. } => 17,
+        ProofRule::IntegerAddOrder { .. } => 18,
+        ProofRule::IntegerSubtractAntitone { .. } => 19,
+        ProofRule::IntegerLessOrEqualTransitivity { .. } => 20,
+        ProofRule::IntegerStrictOrderTransitivity { .. } => 21,
+        ProofRule::IntegerOrderSubstitution { .. } => 22,
+        ProofRule::IntegerAffineBound { .. } => 23,
+        ProofRule::IntegerExactAddDefinitionBound { .. } => 24,
+        ProofRule::IntegerExactSubtractDefinitionBound { .. } => 25,
+        ProofRule::IntegerCastBound { .. } => 26,
+        ProofRule::IntegerCorrelatedForbiddenRoots { .. } => 27,
+        ProofRule::IntegerPowerOfTwoOrder { .. } => 28,
+        ProofRule::IeeeFloatOrderChain(_) => 29,
+        ProofRule::FloatMeaningNormalization(_) => 30,
+        ProofRule::FloatIntegerConversion { .. } => 31,
+        ProofRule::IntegerFloatExact => 32,
+        ProofRule::StructuralCaseExhaustion => 33,
+    }
+}
+
+fn judgment_tag(judgment: PrimitiveJudgment) -> u8 {
+    match judgment {
+        PrimitiveJudgment::Truth => 0,
+        PrimitiveJudgment::ReflexiveEquality => 1,
+        PrimitiveJudgment::ClosedIntegerRelation => 2,
+        PrimitiveJudgment::IntegerCarrierBound => 3,
+        PrimitiveJudgment::ClosedIeeeFloatRelation => 4,
+        PrimitiveJudgment::ClosedFloatIntegerRelation => 5,
+    }
+}
+
+fn assert_every_rule_and_judgment_is_listed(rules: &[ProofRule]) {
+    let mut tags = rules.iter().map(rule_tag).collect::<Vec<_>>();
+    tags.sort_unstable();
+    tags.dedup();
+    assert_eq!(tags, (0..=33).collect::<Vec<u8>>(), "a rule is missing");
+    let mut judgments = rules
+        .iter()
+        .filter_map(|rule| match rule {
+            ProofRule::Primitive(judgment) => Some(judgment_tag(*judgment)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    judgments.sort_unstable();
+    judgments.dedup();
+    assert_eq!(
+        judgments,
+        (0..=5).collect::<Vec<u8>>(),
+        "a judgment is missing"
+    );
+}
+
+#[test]
+fn complete_certificate_rules_and_witness_fields_round_trip() {
+    use crate::wire_fields::Field;
+    use terminal_psi::{
+        CorrelatedAffineStepWitness, IntegerAffineWitness, IntegerCastChainWitness,
+        IntegerCorrelatedForbiddenRootWitness,
+    };
+    let scalar = semantic_vocabulary::ScalarTerm::value(
+        semantic_vocabulary::ValueId::new(3).unwrap(),
+        semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        ),
+    );
+    let branch = || CorrelatedAffineBranchWitness {
+        root: scalar.clone(),
+        target: scalar.clone(),
+        steps: vec![
+            CorrelatedAffineStepWitness {
+                definition_axiom: 2,
+                literal_axiom: Some(4),
+            },
+            CorrelatedAffineStepWitness {
+                definition_axiom: 5,
+                literal_axiom: None,
+            },
+        ],
+    };
+    let child = || Box::new(truth());
+    let rules = vec![
+        ProofRule::ValueEqualityTransport {
+            premise: child(),
+            equalities: vec![truth(), truth()],
+        },
+        ProofRule::PredicateDenotation { premise: child() },
+        ProofRule::Primitive(PrimitiveJudgment::Truth),
+        ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+        ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+        ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound),
+        ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation),
+        ProofRule::Primitive(PrimitiveJudgment::ClosedFloatIntegerRelation),
+        ProofRule::SemanticAxiom { index: 9 },
+        ProofRule::Assumption { index: 11 },
+        ProofRule::ConjunctionIntroduction(vec![truth(), truth()]),
+        ProofRule::ConjunctionElimination {
+            conjunction: truth().into(),
+            conjunct: 1,
+        },
+        ProofRule::DisjunctionIntroduction {
+            disjunct: child(),
+            index: 2,
+        },
+        ProofRule::DisjunctionElimination {
+            disjunction: child(),
+            branches: vec![truth(), truth()],
+        },
+        ProofRule::ImplicationIntroduction { body: child() },
+        ProofRule::ImplicationElimination {
+            implication: child(),
+            premise: child(),
+        },
+        ProofRule::EqualityTransitivity {
+            left_equals_middle: child(),
+            middle_equals_right: child(),
+        },
+        ProofRule::EqualitySymmetry { equality: child() },
+        ProofRule::IntegerOrderWeakening { relation: child() },
+        ProofRule::IntegerOrderDiscreteness { relation: child() },
+        ProofRule::IntegerMathOrderTranslation {
+            relation: child(),
+            addend: semantic_vocabulary::IntegerMathTerm::embed(scalar.clone()).unwrap(),
+        },
+        ProofRule::IntegerOrderAntisymmetry {
+            forward: child(),
+            backward: child(),
+        },
+        ProofRule::IntegerSubtractOrder {
+            difference: child(),
+            positive: child(),
+        },
+        ProofRule::IntegerAddOrder {
+            sum: child(),
+            positive: child(),
+        },
+        ProofRule::IntegerSubtractAntitone {
+            smaller: child(),
+            larger: child(),
+            order: child(),
+        },
+        ProofRule::IntegerLessOrEqualTransitivity {
+            left_less_or_equal_middle: child(),
+            middle_less_or_equal_right: child(),
+        },
+        ProofRule::IntegerStrictOrderTransitivity {
+            left_to_middle: child(),
+            middle_to_right: child(),
+        },
+        ProofRule::IntegerOrderSubstitution {
+            relation: child(),
+            equality: child(),
+            endpoint: 1,
+        },
+        ProofRule::IntegerAffineBound {
+            root_bound: child(),
+            witness: IntegerAffineWitness {
+                root: scalar.clone(),
+                target: scalar.clone(),
+                definition_axioms: vec![1, 3],
+                literal_axioms: vec![None, Some(2)],
+            },
+        },
+        ProofRule::IntegerExactAddDefinitionBound {
+            left_bound: child(),
+            right_bound: child(),
+            definition_axiom: 7,
+        },
+        ProofRule::IntegerExactSubtractDefinitionBound {
+            left_bound: child(),
+            right_bound: child(),
+            definition_axiom: 8,
+        },
+        ProofRule::IntegerCastBound {
+            root_bound: child(),
+            witness: IntegerCastChainWitness {
+                root: scalar.clone(),
+                target: scalar.clone(),
+                definition_axioms: vec![2, 6],
+            },
+        },
+        ProofRule::IntegerCorrelatedForbiddenRoots {
+            witness: IntegerCorrelatedForbiddenRootWitness {
+                dividend: branch(),
+                divisor: branch(),
+                definition_axiom_count: 12,
+                lower_bound_axiom: 8,
+                upper_bound_axiom: 9,
+                conclusion: Proposition::Falsehood,
+            },
+        },
+        ProofRule::IntegerPowerOfTwoOrder { order: child() },
+        ProofRule::IeeeFloatOrderChain(vec![truth(), truth()]),
+        ProofRule::FloatMeaningNormalization(vec![truth(), truth()]),
+        ProofRule::FloatIntegerConversion {
+            premise: child(),
+            computed: None,
+        },
+        ProofRule::FloatIntegerConversion {
+            premise: child(),
+            computed: Some(child()),
+        },
+        ProofRule::IntegerFloatExact,
+        ProofRule::StructuralCaseExhaustion,
+    ];
+    assert_every_rule_and_judgment_is_listed(&rules);
+    for rule in rules {
+        // This checks wire preservation, independently of kernel validity.
+        let original = envelope(ProofNode {
+            conclusion: Proposition::Truth,
+            rule,
+        });
+        let bytes = encoded_envelope(&original);
+        let mut reader = Reader::new(&bytes);
+        let recovered = Certificate::read(&mut reader).unwrap();
+        assert_eq!(reader.remaining(), 0);
+        assert_eq!(recovered, original);
+        assert_eq!(encoded_envelope(&recovered), bytes);
+    }
+}
+
+#[test]
+fn certificate_decoder_rejects_marker_and_noncanonical_child_references() {
+    use crate::wire_fields::Field;
+    let mut bytes = encoded_envelope(&envelope(ProofNode {
+        conclusion: Proposition::Truth,
+        rule: ProofRule::ImplicationIntroduction {
+            body: Box::new(truth()),
+        },
+    }));
+    bytes[8..10].copy_from_slice(&0_u16.to_le_bytes());
+    assert!(Certificate::read(&mut Reader::new(&bytes)).is_err());
+    let mut bytes = encoded_envelope(&envelope(ProofNode {
+        conclusion: Proposition::Truth,
+        rule: ProofRule::ImplicationIntroduction {
+            body: Box::new(truth()),
+        },
+    }));
+    let last = bytes.len() - 4;
+    bytes[last..].copy_from_slice(&1_u32.to_le_bytes());
+    assert!(matches!(
+        Certificate::read(&mut Reader::new(&bytes)),
+        Err(CodecError::TermTableForwardReference(_))
+    ));
+    let mut bytes = encoded_envelope(&envelope(ProofNode {
+        conclusion: Proposition::Truth,
+        rule: ProofRule::ConjunctionIntroduction(vec![truth(), truth()]),
+    }));
+    let last = bytes.len() - 4;
+    bytes[last..].copy_from_slice(&0_u32.to_le_bytes());
+    assert!(matches!(
+        Certificate::read(&mut Reader::new(&bytes)),
+        Err(CodecError::NonCanonicalTermTable(_))
+    ));
+}

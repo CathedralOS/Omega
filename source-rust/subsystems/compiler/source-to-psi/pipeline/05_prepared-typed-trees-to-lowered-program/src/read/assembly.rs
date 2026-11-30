@@ -824,7 +824,7 @@ impl Program<'_> {
         let blocks = typed.statement_table.assembly_blocks(graph.blocks);
         if !blocks
             .iter()
-            .any(|block| matches!(block.exit, AssemblyExit::Adjacent | AssemblyExit::Return))
+            .any(|block| matches!(block.exit, AssemblyExit::Return))
         {
             return self.assembly_graph(id, owner, slots, graph, statements);
         }
@@ -1282,7 +1282,9 @@ impl Program<'_> {
                 ensures.push(self.clause(id, &scope, expression)?);
             }
             let exit = match block.exit {
-                AssemblyExit::Fallthrough => AssemblyGraphExit::Fallthrough,
+                AssemblyExit::Fallthrough | AssemblyExit::Adjacent => {
+                    AssemblyGraphExit::Fallthrough
+                }
                 AssemblyExit::Jump(target) => {
                     let target_index =
                         graph
@@ -1314,7 +1316,7 @@ impl Program<'_> {
                         "assembly transition to an enclosing Omega state",
                     ));
                 }
-                AssemblyExit::Adjacent | AssemblyExit::Return => unreachable!(),
+                AssemblyExit::Return => unreachable!(),
             };
             lowered_blocks.push(AssemblyGraphBlock {
                 label: block.label.as_str().to_owned(),

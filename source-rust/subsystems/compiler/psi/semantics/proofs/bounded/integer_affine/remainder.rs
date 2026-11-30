@@ -1,0 +1,785 @@
+use super::witness_checking::CheckedIntegerEndpointStep;
+use super::{
+    CheckedIntegerAffineForm, IntegerAffineBoundConversionError, IntegerAffineWitnessError,
+};
+use crate::integer_rules::closed_integer::big_integer_literal;
+use crate::integer_rules::fixed_integer::{fixed_integer_as_i128, fixed_integer_term};
+use bignum::BigInt;
+use semantic_vocabulary::{
+    IntegerCarrier, IntegerMathLiteral, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue,
+    Proposition, PropositionContext, ScalarTerm, ScalarType,
+};
+use terminal_psi::IntegerAffineWitness;
+
+pub(super) fn check_witness(
+    context: &PropositionContext,
+    semantic_axioms: &[Proposition],
+    witness: &IntegerAffineWitness,
+) -> Result<Option<CheckedIntegerAffineForm>, IntegerAffineWitnessError> {
+    let (expression, definition) = if witness.target.integer_remainder_operands().is_some() {
+        (&witness.target, None)
+    } else if let [position] = witness.definition_axioms.as_slice()
+        && let Some(Proposition::Equal(result, expression)) = semantic_axioms.get(*position)
+        && result == &witness.target
+        && matches!(result, ScalarTerm::Value { .. })
+    {
+        (expression, Some(*position))
+    } else {
+        return Ok(None);
+    };
+    let Some((integer_type, dividend, divisor)) = expression.integer_remainder_operands() else {
+        return Ok(None);
+    };
+    if divisor != &witness.root {
+        return Ok(None);
+    }
+    if integer_type.carrier() != IntegerCarrier::Fixed
+        || integer_type.sign() != IntegerSign::Unsigned
+    {
+        return Ok(None);
+    }
+    if !matches!(witness.root, ScalarTerm::Value { .. }) {
+        return Err(IntegerAffineWitnessError::RootNotValue);
+    }
+    if !matches!(
+        dividend,
+        ScalarTerm::Value { .. } | ScalarTerm::Integer { .. }
+    ) {
+        return Err(IntegerAffineWitnessError::TargetMismatch);
+    }
+    match definition {
+        None if !witness.definition_axioms.is_empty() || !witness.literal_axioms.is_empty() => {
+            return Err(IntegerAffineWitnessError::LiteralAxiomCountMismatch);
+        }
+        Some(position) => {
+            if witness.literal_axioms.as_slice() != [None] {
+                return Err(IntegerAffineWitnessError::LiteralAxiomCountMismatch);
+            }
+            if witness.target == witness.root || &witness.target == dividend {
+                return Err(IntegerAffineWitnessError::DefinitionShapeMismatch(position));
+            }
+        }
+        None => {}
+    }
+    if witness.root.scalar_type() != ScalarType::Integer(integer_type)
+        || witness.target.scalar_type() != ScalarType::Integer(integer_type)
+    {
+        return Err(IntegerAffineWitnessError::TargetTypeMismatch);
+    }
+    context
+        .validate(&Proposition::Equal(
+            witness.root.clone(),
+            expression.clone(),
+        ))
+        .map_err(IntegerAffineWitnessError::MalformedProposition)?;
+    if let Some(position) = definition {
+        context
+            .validate(&semantic_axioms[position])
+            .map_err(IntegerAffineWitnessError::MalformedProposition)?;
+    }
+    Ok(Some(CheckedIntegerAffineForm {
+        root: witness.root.clone(),
+        target: witness.target.clone(),
+        integer_type,
+        coefficient: 1,
+        offset: 0,
+        endpoint_steps: vec![CheckedIntegerEndpointStep::CorrelatedUnsignedRemainder],
+    }))
+}
+
+pub(super) fn map_bound(
+    form: &CheckedIntegerAffineForm,
+    root_bound: &Proposition,
+) -> Result<Proposition, IntegerAffineBoundConversionError> {
+    let (lower, divisor, expected) = match root_bound {
+        Proposition::LessThan(lower, divisor) => (lower, divisor, 0),
+        Proposition::LessOrEqual(lower, divisor) => (lower, divisor, 1),
+        _ => return Err(IntegerAffineBoundConversionError::RootBoundMismatch),
+    };
+    if divisor != form.root()
+        || !matches!(lower, ScalarTerm::Integer { scalar_type, value }
+        if *scalar_type == form.integer_type() && *value == IntegerValue::Unsigned(expected))
+    {
+        return Err(IntegerAffineBoundConversionError::RootBoundMismatch);
+    }
+    Ok(Proposition::LessThan(
+        form.target().clone(),
+        form.root().clone(),
+    ))
+}
+
+/// The remainder-within-dividend form: `result = dividend % divisor`, an
+/// exact remainder whose divisor is a value, rooted at the dividend.
+///
+/// A truncating remainder is zero or has its dividend's sign, and is no
+/// larger in magnitude, so it lies between zero and the dividend:
+/// `min(dividend, 0) <= result <= max(dividend, 0)`. That holds for every
+/// fixed carrier, signed or unsigned, at any width, wherever the
+/// remainder is defined, and its endpoints are endpoints of the dividend
+/// or zero, so no arithmetic here can overflow. `map_dividend_bound`
+/// requires the divisor proved positive or proved below minus one, which
+/// excludes a zero divisor and, by excluding every `-1`, the signed
+/// `MIN % -1`.
+///
+/// Provisional (`AcceptedProofRule::IntegerRemainderWithinDividend`): the
+/// kernel trusts this statement; the mathematical core does not derive
+/// it. A divisor that is a literal, or that a cited landing fixes to one,
+/// is the endpoint chain's `Remainder` step and is not matched here.
+///
+/// The same witness over an exact quotient is the
+/// quotient-at-most-dividend form (`map_quotient_relation`).
+pub(super) fn check_dividend_witness(
+    context: &PropositionContext,
+    semantic_axioms: &[Proposition],
+    witness: &IntegerAffineWitness,
+) -> Result<Option<CheckedIntegerAffineForm>, IntegerAffineWitnessError> {
+    let ([position], [None]) = (
+        witness.definition_axioms.as_slice(),
+        witness.literal_axioms.as_slice(),
+    ) else {
+        return Ok(None);
+    };
+    let Some(Proposition::Equal(result, expression)) = semantic_axioms.get(*position) else {
+        return Ok(None);
+    };
+    let (scalar_type, left, right, quotient) = match expression {
+        ScalarTerm::ExactIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        } => (scalar_type, left, right, false),
+        ScalarTerm::ExactIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        } => (scalar_type, left, right, true),
+        _ => return Ok(None),
+    };
+    let (dividend, divisor) = (left.as_ref(), right.as_ref());
+    let is_value = |term: &ScalarTerm| matches!(term, ScalarTerm::Value { .. });
+    if result != &witness.target
+        || dividend != &witness.root
+        || !is_value(result)
+        || !is_value(dividend)
+        || !is_value(divisor)
+        || scalar_type.carrier() != IntegerCarrier::Fixed
+    {
+        return Ok(None);
+    }
+    if result == dividend || result == divisor || dividend == divisor {
+        return Err(IntegerAffineWitnessError::DefinitionShapeMismatch(
+            *position,
+        ));
+    }
+    let carrier = ScalarType::Integer(*scalar_type);
+    if [result, dividend, divisor]
+        .iter()
+        .any(|term| term.scalar_type() != carrier)
+    {
+        return Err(IntegerAffineWitnessError::TargetTypeMismatch);
+    }
+    context
+        .validate(&semantic_axioms[*position])
+        .map_err(IntegerAffineWitnessError::MalformedProposition)?;
+    Ok(Some(CheckedIntegerAffineForm {
+        root: witness.root.clone(),
+        target: witness.target.clone(),
+        integer_type: *scalar_type,
+        coefficient: 1,
+        offset: 0,
+        endpoint_steps: vec![if quotient {
+            CheckedIntegerEndpointStep::QuotientAtMostDividend {
+                divisor: divisor.clone(),
+            }
+        } else {
+            CheckedIntegerEndpointStep::RemainderWithinDividend {
+                divisor: divisor.clone(),
+            }
+        }],
+    }))
+}
+
+/// The quotient-at-most-dividend form: for `result = dividend / divisor`,
+/// an exact quotient whose divisor is a value, the relation
+/// `result <= dividend`. `check_dividend_witness` checks the witness as
+/// it does a remainder's.
+///
+/// Dividing a nonnegative integer by a positive one, truncating, gives a
+/// quotient between zero and the dividend. The child is the conjunction,
+/// in this order, of `L <= dividend` for a literal `L >= 0` of the
+/// carrier and `0 < divisor`. The first is needed on a signed carrier,
+/// where a negative dividend has a quotient above it (`-4 / 2 == -2`),
+/// and is required on an unsigned one too, where the carrier's own lower
+/// bound supplies it. The second excludes a zero divisor and every
+/// negative one, and with them the signed `MIN / -1`. Both operands are
+/// nonnegative, so truncation toward zero and flooring agree. The
+/// conclusion relates two values of one fixed carrier at any width and
+/// computes no endpoint, so nothing here can overflow. Positive numerators
+/// divided by more than one strictly decrease. Zero numerators and unit
+/// divisors can instead preserve the result.
+///
+/// Provisional (`AcceptedProofRule::IntegerQuotientAtMostDividend`): the
+/// kernel trusts this statement; the mathematical core does not derive
+/// it.
+pub(super) fn map_quotient_relation(
+    form: &CheckedIntegerAffineForm,
+    root_bound: &Proposition,
+) -> Result<Proposition, IntegerAffineBoundConversionError> {
+    let mismatch = IntegerAffineBoundConversionError::RootBoundMismatch;
+    let [CheckedIntegerEndpointStep::QuotientAtMostDividend { divisor }] =
+        form.endpoint_steps.as_slice()
+    else {
+        return Err(mismatch);
+    };
+    let Proposition::Conjunction(parts) = root_bound else {
+        return Err(mismatch);
+    };
+    let literal = |term: &ScalarTerm| fixed_integer_as_i128(term, form.integer_type());
+    let quotient = form.target().clone();
+    let dividend = form.root();
+    match parts.as_slice() {
+        [
+            Proposition::LessOrEqual(lower, numerator),
+            Proposition::LessThan(zero, denominator),
+        ] if numerator == dividend
+            && denominator == divisor
+            && literal(lower).is_some_and(|value| value >= 0)
+            && literal(zero) == Some(0) =>
+        {
+            Ok(Proposition::LessOrEqual(quotient, dividend.clone()))
+        }
+        [
+            Proposition::LessThan(zero, numerator),
+            Proposition::LessThan(one, denominator),
+        ] if numerator == dividend
+            && denominator == divisor
+            && literal(zero) == Some(0)
+            && literal(one) == Some(1) =>
+        {
+            Ok(Proposition::LessThan(quotient, dividend.clone()))
+        }
+        _ => Err(mismatch),
+    }
+}
+
+/// The image of one bound on the dividend. The child is the conjunction
+/// of that bound, `dividend <= U` or `L <= dividend` against a literal of
+/// the carrier, and the divisor's premise, `0 < divisor` or
+/// `divisor < -1`, in that order. The image is `result <= max(U, 0)` or
+/// `min(L, 0) <= result`. A strict bound, a missing or weaker divisor
+/// premise (`0 <= divisor`, `divisor < 0`), or a premise about another
+/// value rejects.
+pub(super) fn map_dividend_bound(
+    form: &CheckedIntegerAffineForm,
+    root_bound: &Proposition,
+) -> Result<Proposition, IntegerAffineBoundConversionError> {
+    let mismatch = IntegerAffineBoundConversionError::RootBoundMismatch;
+    let [CheckedIntegerEndpointStep::RemainderWithinDividend { divisor }] =
+        form.endpoint_steps.as_slice()
+    else {
+        return Err(mismatch);
+    };
+    let Proposition::Conjunction(parts) = root_bound else {
+        return Err(mismatch);
+    };
+    let [dividend_bound, Proposition::LessThan(below, above)] = parts.as_slice() else {
+        return Err(mismatch);
+    };
+    let integer_type = form.integer_type();
+    let literal = |term: &ScalarTerm| fixed_integer_as_i128(term, integer_type);
+    let positive = literal(below) == Some(0) && above == divisor;
+    let below_minus_one = below == divisor && literal(above) == Some(-1);
+    if !positive && !below_minus_one {
+        return Err(mismatch);
+    }
+    let Proposition::LessOrEqual(left, right) = dividend_bound else {
+        return Err(IntegerAffineBoundConversionError::RootBoundNotLessOrEqual);
+    };
+    let term = |endpoint: i128| {
+        fixed_integer_term(integer_type, endpoint)
+            .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)
+    };
+    let endpoint = |term: &ScalarTerm| {
+        literal(term).ok_or(IntegerAffineBoundConversionError::RootBoundNotTypedLiteral)
+    };
+    if left == form.root() {
+        let upper = endpoint(right)?;
+        Ok(Proposition::LessOrEqual(
+            form.target().clone(),
+            term(upper.max(0))?,
+        ))
+    } else if right == form.root() {
+        let lower = endpoint(left)?;
+        Ok(Proposition::LessOrEqual(
+            term(lower.min(0))?,
+            form.target().clone(),
+        ))
+    } else {
+        Err(mismatch)
+    }
+}
+
+type VariableKey = (bool, Option<u16>, u64);
+type Polynomial = Vec<(Vec<VariableKey>, BigInt)>;
+
+const MAXIMUM_MULTIPLE_DEPTH: usize = 32;
+const MAXIMUM_MULTIPLE_NODES: usize = 64;
+const MAXIMUM_MULTIPLE_MONOMIALS: usize = 64;
+
+fn normalize_polynomial(mut terms: Polynomial) -> Option<Polynomial> {
+    terms.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut combined: Polynomial = Vec::with_capacity(terms.len());
+    for (monomial, coefficient) in terms {
+        if coefficient.is_zero() {
+            continue;
+        }
+        if let Some((previous, total)) = combined.last_mut()
+            && *previous == monomial
+        {
+            *total = total.add(&coefficient);
+            if total.is_zero() {
+                combined.pop();
+            }
+        } else {
+            combined.push((monomial, coefficient));
+        }
+    }
+    (combined.len() <= MAXIMUM_MULTIPLE_MONOMIALS).then_some(combined)
+}
+
+fn combine_polynomials(left: Polynomial, right: Polynomial, subtract: bool) -> Option<Polynomial> {
+    let mut terms = left;
+    terms.reserve(right.len());
+    for (monomial, coefficient) in right {
+        let signed = if subtract {
+            BigInt::zero().sub(&coefficient)
+        } else {
+            coefficient
+        };
+        terms.push((monomial, signed));
+    }
+    normalize_polynomial(terms)
+}
+
+fn multiply_polynomials(left: &Polynomial, right: &Polynomial) -> Option<Polynomial> {
+    if left.is_empty() || right.is_empty() {
+        return Some(Vec::new());
+    }
+    if left.len().saturating_mul(right.len()) > MAXIMUM_MULTIPLE_MONOMIALS * 4 {
+        return None;
+    }
+    let mut terms = Vec::with_capacity(left.len() * right.len());
+    for (left_vars, left_coeff) in left {
+        for (right_vars, right_coeff) in right {
+            let mut vars = Vec::with_capacity(left_vars.len() + right_vars.len());
+            vars.extend_from_slice(left_vars);
+            vars.extend_from_slice(right_vars);
+            vars.sort_unstable();
+            terms.push((vars, left_coeff.mul(right_coeff)));
+        }
+    }
+    normalize_polynomial(terms)
+}
+
+fn push_carrier_bounds(
+    required: &mut Vec<Proposition>,
+    carrier: IntegerType,
+    term: &IntegerMathTerm,
+) -> Option<()> {
+    let minimum = carrier.minimum_value()?;
+    let maximum = carrier.maximum_value()?;
+    for bound in [
+        Proposition::IntegerMathLessOrEqual(IntegerMathTerm::literal(minimum), term.clone()),
+        Proposition::IntegerMathLessOrEqual(term.clone(), IntegerMathTerm::literal(maximum)),
+    ] {
+        if !required.contains(&bound) {
+            required.push(bound);
+        }
+    }
+    Some(())
+}
+
+/// The integer-multiple remainder form: for an exact remainder by a
+/// nonzero literal divisor (excluding signed `-1`), when the dividend
+/// expands over exact add, subtract, multiply, widen and exact cast into a
+/// polynomial whose every coefficient is divisible by the divisor, the
+/// remainder is zero (`0 <= target` and `target <= 0`).
+///
+/// Provisional (`AcceptedProofRule::IntegerMultipleRemainder`): the kernel
+/// trusts this statement; the mathematical core does not derive it.
+/// Operations cited through `definition_axioms` already completed in the
+/// carrier; inline partial operations inside `dividend` owe their exact
+/// destination-carrier bounds in `root_bound`.
+pub(super) fn check_multiple_witness(
+    context: &PropositionContext,
+    semantic_axioms: &[Proposition],
+    witness: &IntegerAffineWitness,
+) -> Result<Option<CheckedIntegerAffineForm>, IntegerAffineWitnessError> {
+    if witness.root != witness.target {
+        return Ok(None);
+    }
+    let (scalar_type, dividend, divisor, upper_axiom, mark_last) = match &witness.target {
+        ScalarTerm::ExactIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        } => (
+            *scalar_type,
+            left.as_ref(),
+            right.as_ref(),
+            usize::MAX,
+            false,
+        ),
+        ScalarTerm::Value { .. } => {
+            let Some(&last_index) = witness.definition_axioms.last() else {
+                return Ok(None);
+            };
+            let Some(Proposition::Equal(
+                result,
+                ScalarTerm::ExactIntegerRemainder {
+                    scalar_type,
+                    left,
+                    right,
+                },
+            )) = semantic_axioms.get(last_index)
+            else {
+                return Ok(None);
+            };
+            if result != &witness.target {
+                return Ok(None);
+            }
+            if result == left.as_ref() || result == right.as_ref() {
+                return Err(IntegerAffineWitnessError::DefinitionShapeMismatch(
+                    last_index,
+                ));
+            }
+            (
+                *scalar_type,
+                left.as_ref(),
+                right.as_ref(),
+                last_index,
+                true,
+            )
+        }
+        _ => return Ok(None),
+    };
+    if scalar_type.carrier() != IntegerCarrier::Fixed || scalar_type.is_address() {
+        return Ok(None);
+    }
+    if witness.literal_axioms.len() != witness.definition_axioms.len() {
+        return Err(IntegerAffineWitnessError::LiteralAxiomCountMismatch);
+    }
+    if let Some((slot, _)) = witness
+        .literal_axioms
+        .iter()
+        .enumerate()
+        .find(|(_, landing)| landing.is_some())
+    {
+        return Err(IntegerAffineWitnessError::UnusedLiteralAxiom(
+            witness.definition_axioms[slot],
+        ));
+    }
+    if witness
+        .definition_axioms
+        .windows(2)
+        .any(|indices| indices[0] >= indices[1])
+    {
+        return Err(IntegerAffineWitnessError::NonCanonicalDefinitionOrder);
+    }
+    let mut definitions: Vec<(usize, &ScalarTerm, &ScalarTerm)> =
+        Vec::with_capacity(witness.definition_axioms.len());
+    for &index in &witness.definition_axioms {
+        let proposition = semantic_axioms
+            .get(index)
+            .ok_or(IntegerAffineWitnessError::UnknownSemanticAxiom(index))?;
+        context
+            .validate(proposition)
+            .map_err(IntegerAffineWitnessError::MalformedProposition)?;
+        let Proposition::Equal(left, right) = proposition else {
+            return Err(IntegerAffineWitnessError::DefinitionNotEquality(index));
+        };
+        if !matches!(left, ScalarTerm::Value { .. }) || left == right {
+            return Err(IntegerAffineWitnessError::DefinitionShapeMismatch(index));
+        }
+        definitions.push((index, left, right));
+    }
+    let carrier = ScalarType::Integer(scalar_type);
+    if [(&witness.target), dividend, divisor]
+        .into_iter()
+        .any(|term| term.scalar_type() != carrier)
+    {
+        return Err(IntegerAffineWitnessError::TargetTypeMismatch);
+    }
+    context
+        .validate(&Proposition::Equal(
+            witness.target.clone(),
+            witness.target.clone(),
+        ))
+        .map_err(IntegerAffineWitnessError::MalformedProposition)?;
+
+    let mut used = vec![false; definitions.len()];
+    if mark_last && let Some(last) = used.last_mut() {
+        *last = true;
+    }
+    let divisor_value = match divisor {
+        ScalarTerm::Integer {
+            scalar_type: actual,
+            value,
+        } if *actual == scalar_type => *value,
+        ScalarTerm::Value { .. } => {
+            let Some((
+                slot,
+                (
+                    _,
+                    _,
+                    ScalarTerm::Integer {
+                        scalar_type: actual,
+                        value,
+                    },
+                ),
+            )) = definitions
+                .iter()
+                .enumerate()
+                .find(|(_, (index, left, _))| *index < upper_axiom && *left == divisor)
+            else {
+                return Ok(None);
+            };
+            if *actual != scalar_type {
+                return Err(IntegerAffineWitnessError::TargetTypeMismatch);
+            }
+            used[slot] = true;
+            *value
+        }
+        _ => return Ok(None),
+    };
+    let divisor_big = big_integer_literal(IntegerMathLiteral::from_integer_value(divisor_value));
+    if divisor_big.is_zero() {
+        return Err(IntegerAffineWitnessError::ZeroDivisionLiteral);
+    }
+    if scalar_type.sign() == IntegerSign::Signed
+        && divisor_big.is_negative()
+        && divisor_big.magnitude_words() == [1]
+    {
+        return Ok(None);
+    }
+
+    struct Walk<'a> {
+        definitions: &'a [(usize, &'a ScalarTerm, &'a ScalarTerm)],
+        used: &'a mut [bool],
+        required_bounds: Vec<Proposition>,
+        nodes: usize,
+    }
+
+    impl Walk<'_> {
+        fn fixed_non_address(carrier: IntegerType) -> bool {
+            carrier.carrier() == IntegerCarrier::Fixed && !carrier.is_address()
+        }
+
+        fn expand(
+            &mut self,
+            term: &ScalarTerm,
+            authenticated: bool,
+            upper_axiom: usize,
+            depth: usize,
+        ) -> Option<(IntegerMathTerm, Polynomial)> {
+            self.nodes = self.nodes.checked_add(1)?;
+            if self.nodes > MAXIMUM_MULTIPLE_NODES || depth > MAXIMUM_MULTIPLE_DEPTH {
+                return None;
+            }
+            match term {
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Integer(ty),
+                } if Self::fixed_non_address(*ty) => {
+                    if let Some((slot, &(index, _, rhs))) = self
+                        .definitions
+                        .iter()
+                        .enumerate()
+                        .find(|(_, (index, left, _))| *index < upper_axiom && *left == term)
+                    {
+                        self.used[slot] = true;
+                        return self.expand(rhs, true, index, depth + 1);
+                    }
+                    let key = (ty.sign() == IntegerSign::Signed, ty.bits(), id.get());
+                    Some((
+                        IntegerMathTerm::MathValue {
+                            source_type: *ty,
+                            value: *id,
+                        },
+                        vec![(vec![key], BigInt::from_u64(1))],
+                    ))
+                }
+                ScalarTerm::Integer {
+                    scalar_type: ty,
+                    value,
+                } if Self::fixed_non_address(*ty) => {
+                    let constant =
+                        big_integer_literal(IntegerMathLiteral::from_integer_value(*value));
+                    let poly = if constant.is_zero() {
+                        Vec::new()
+                    } else {
+                        vec![(Vec::new(), constant)]
+                    };
+                    Some((IntegerMathTerm::literal(*value), poly))
+                }
+                ScalarTerm::IntegerWiden {
+                    source_type,
+                    target_type,
+                    operand,
+                } if Self::fixed_non_address(*source_type)
+                    && Self::fixed_non_address(*target_type)
+                    && source_type != target_type
+                    && source_type.can_widen_to(*target_type)
+                    && operand.scalar_type() == ScalarType::Integer(*source_type) =>
+                {
+                    self.expand(operand, false, upper_axiom, depth + 1)
+                }
+                ScalarTerm::IntegerExactCast {
+                    source_type,
+                    target_type,
+                    operand,
+                } if Self::fixed_non_address(*source_type)
+                    && Self::fixed_non_address(*target_type)
+                    && source_type.minimum_value().is_some()
+                    && target_type.minimum_value().is_some()
+                    && source_type != target_type
+                    && source_type.can_exact_cast_to(*target_type)
+                    && !source_type.can_widen_to(*target_type)
+                    && operand.scalar_type() == ScalarType::Integer(*source_type) =>
+                {
+                    let (math, poly) = self.expand(operand, false, upper_axiom, depth + 1)?;
+                    if !authenticated {
+                        push_carrier_bounds(&mut self.required_bounds, *target_type, &math)?;
+                    }
+                    Some((math, poly))
+                }
+                ScalarTerm::ExactIntegerAdd {
+                    scalar_type: ty,
+                    left,
+                    right,
+                }
+                | ScalarTerm::ExactIntegerSubtract {
+                    scalar_type: ty,
+                    left,
+                    right,
+                }
+                | ScalarTerm::ExactIntegerMultiply {
+                    scalar_type: ty,
+                    left,
+                    right,
+                } if Self::fixed_non_address(*ty)
+                    && ty.minimum_value().is_some()
+                    && left.scalar_type() == ScalarType::Integer(*ty)
+                    && right.scalar_type() == ScalarType::Integer(*ty) =>
+                {
+                    let (left_math, left_poly) =
+                        self.expand(left, false, upper_axiom, depth + 1)?;
+                    let (right_math, right_poly) =
+                        self.expand(right, false, upper_axiom, depth + 1)?;
+                    let (math, poly) = match term {
+                        ScalarTerm::ExactIntegerAdd { .. } => (
+                            IntegerMathTerm::Add(Box::new(left_math), Box::new(right_math)),
+                            combine_polynomials(left_poly, right_poly, false)?,
+                        ),
+                        ScalarTerm::ExactIntegerSubtract { .. } => (
+                            IntegerMathTerm::Subtract(Box::new(left_math), Box::new(right_math)),
+                            combine_polynomials(left_poly, right_poly, true)?,
+                        ),
+                        ScalarTerm::ExactIntegerMultiply { .. } => (
+                            IntegerMathTerm::Multiply(Box::new(left_math), Box::new(right_math)),
+                            multiply_polynomials(&left_poly, &right_poly)?,
+                        ),
+                        _ => unreachable!(),
+                    };
+                    if !authenticated {
+                        push_carrier_bounds(&mut self.required_bounds, *ty, &math)?;
+                    }
+                    Some((math, poly))
+                }
+                _ => None,
+            }
+        }
+    }
+
+    let mut walk = Walk {
+        definitions: &definitions,
+        used: &mut used,
+        required_bounds: Vec::new(),
+        nodes: 0,
+    };
+    let Some((_, poly)) = walk.expand(dividend, false, upper_axiom, 0) else {
+        return Ok(None);
+    };
+    let required_bounds = walk.required_bounds;
+    if let Some(slot) = used.iter().position(|used| !*used) {
+        return Err(IntegerAffineWitnessError::DefinitionShapeMismatch(
+            witness.definition_axioms[slot],
+        ));
+    }
+    let divisible = poly.iter().all(|(_, coefficient)| {
+        coefficient
+            .div_rem(&divisor_big)
+            .is_some_and(|(_, remainder)| remainder.is_zero())
+    });
+    if !divisible {
+        return Ok(None);
+    }
+    Ok(Some(CheckedIntegerAffineForm {
+        root: witness.root.clone(),
+        target: witness.target.clone(),
+        integer_type: scalar_type,
+        coefficient: 0,
+        offset: 0,
+        endpoint_steps: vec![CheckedIntegerEndpointStep::MultipleRemainder { required_bounds }],
+    }))
+}
+
+fn check_multiple_premise(
+    required: &[Proposition],
+    root_bound: &Proposition,
+) -> Result<(), IntegerAffineBoundConversionError> {
+    let matches = match required {
+        [] => *root_bound == Proposition::Truth,
+        [single] => root_bound == single,
+        many => {
+            matches!(root_bound, Proposition::Conjunction(parts) if parts.as_slice() == many)
+        }
+    };
+    matches
+        .then_some(())
+        .ok_or(IntegerAffineBoundConversionError::RootBoundMismatch)
+}
+
+pub(super) fn map_multiple_bound(
+    form: &CheckedIntegerAffineForm,
+    root_bound: &Proposition,
+) -> Result<Proposition, IntegerAffineBoundConversionError> {
+    let Some(required) = form.multiple_remainder_bounds() else {
+        return Err(IntegerAffineBoundConversionError::RootBoundMismatch);
+    };
+    check_multiple_premise(required, root_bound)?;
+    let zero = fixed_integer_term(form.integer_type(), 0)
+        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
+    Ok(Proposition::LessOrEqual(form.target().clone(), zero))
+}
+
+pub(super) fn check_multiple_bound(
+    form: &CheckedIntegerAffineForm,
+    required: &[Proposition],
+    root_bound: &Proposition,
+    conclusion: &Proposition,
+) -> Result<(), IntegerAffineBoundConversionError> {
+    check_multiple_premise(required, root_bound)?;
+    let zero = fixed_integer_term(form.integer_type(), 0)
+        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
+    if conclusion == &Proposition::LessOrEqual(form.target().clone(), zero.clone())
+        || conclusion == &Proposition::LessOrEqual(zero, form.target().clone())
+    {
+        Ok(())
+    } else {
+        Err(IntegerAffineBoundConversionError::ConclusionMismatch)
+    }
+}
+
+#[cfg(test)]
+mod tests;

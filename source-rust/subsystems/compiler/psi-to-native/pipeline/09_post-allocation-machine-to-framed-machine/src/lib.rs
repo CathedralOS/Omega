@@ -1,4 +1,17 @@
-//! Plan callee-save storage, stack layout and entry/exit protocols for allocated machine instructions.
+//! Plan callee-save storage, stack layout, and entry/exit protocols for
+//! allocated machine instructions through [`plan_function_frame`].
+//!
+//! [`plan_function_frame`] is the single frame-planning entry point for stage 09.
+//! The remaining public projection modules (`boundary_settlements`,
+//! `call_origins`, `foreign_call_plans`, `image_origins`, `instruction_roster`,
+//! `internal_call_plans`, `physical_facts`, and `stack_demand`) capture
+//! physical-program facts consumed by stage 09's nested `entry-planning` crate
+//! and independent published-object replay.
+//!
+//! Internal frame planning modules are not part of stage 09's public surface:
+//! ```compile_fail,E0603
+//! use post_allocation_machine_to_framed_machine::frame_protocol::PlannedTargetFrameProtocols;
+//! ```
 #![forbid(unsafe_code)]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -6,7 +19,7 @@ pub struct FrameRecipeOrigin(());
 
 mod assembly_returns;
 mod frame_layout;
-pub mod frame_protocol;
+mod frame_protocol;
 use frame_admission::frame_layout::{
     NonAuthoritativeCalleeSaveStorageError, NonAuthoritativeCalleeSaveStoragePolicy,
     TargetFrameLayoutError, TargetFrameLayoutPolicy,

@@ -1,0 +1,95 @@
+// Support file: Top-level layer-by-layer test dispatcher for MARK III.
+
+use lex/lexer.omg as lex;
+use lex/lexer_test.omg as lex_test;
+use arena/program.omg as arena;
+use arena/flat_ir.omg as fir;
+use pass1_index/index_test.omg as index_test;
+use pass1_5_mono/mono.omg as mono;
+use pass2_lower/lower_test.omg as lower_test;
+use pass3_check/check.omg as chk;
+use pass3_check/check_test.omg as check_test;
+use pass4_emit/emit.omg as emit;
+use pass4_emit/emit_test.omg as emit_test;
+use pass4_emit/pe64.omg as pe64;
+use pass4_emit/pe64_test.omg as pe64_test;
+use driver/m14_test.omg as m14_test;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+    let mutable ts: |lex|::TokenStream;
+    let mutable prog: |arena|::ProgramArena;
+    let mutable mono: |mono|::MonoTable;
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
+    let mutable out: |emit|::OutputBuffer;
+    let mutable img: |pe64|::Pe64Image;
+
+    |console|::Console::write_line("=== MARK III Layer Tests (Full 4-Pass + PE64 Pipeline) ===");
+
+    transition |lex_test|::run_all(@mutable ts) {
+        true -> run_layer2(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img),
+        _ -> fail("FAIL: Layer 1 (lex/lexer_test.omg)")
+    }
+
+    machine run_layer2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) {
+        |console|::Console::write_line("PASS [Layer 1 — lex/lexer_test.omg]: 12/12 groups passed");
+        transition |index_test|::run_all(ts, prog) {
+            true -> run_layer3(ts, prog, mono, ir, cs, out, img),
+            _ -> fail("FAIL: Layer 2 (pass1_index/index_test.omg)")
+        }
+    }
+
+    machine run_layer3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) {
+        |console|::Console::write_line("PASS [Layer 2 — pass1_index/index_test.omg]: 5/5 groups passed");
+        transition |lower_test|::run_all(ts, prog, mono, ir) {
+            true -> run_layer4(ts, prog, mono, ir, cs, out, img),
+            _ -> fail("FAIL: Layer 3 (pass2_lower/lower_test.omg)")
+        }
+    }
+
+    machine run_layer4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) {
+        |console|::Console::write_line("PASS [Layer 3 — pass2_lower/lower_test.omg]: 6/6 groups passed");
+        transition |check_test|::run_all(ts, prog, mono, ir, cs) {
+            true -> run_layer5(ts, prog, mono, ir, cs, out, img),
+            _ -> fail("FAIL: Layer 4 (pass3_check/check_test.omg)")
+        }
+    }
+
+    machine run_layer5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) {
+        |console|::Console::write_line("PASS [Layer 4 — pass3_check/check_test.omg]: 58/58 groups passed");
+        transition |emit_test|::run_all(ts, prog, mono, ir, cs, out) {
+            true -> run_layer6(ts, prog, mono, ir, cs, out, img),
+            _ -> fail("FAIL: Layer 5 (pass4_emit/emit_test.omg)")
+        }
+    }
+
+    machine run_layer6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) {
+        |console|::Console::write_line("PASS [Layer 5 — pass4_emit/emit_test.omg]: 12/12 groups passed");
+        transition |pe64_test|::run_all(ts, prog, mono, ir, cs, out, img) {
+            true -> run_layer7(ts, prog, ir, cs, out),
+            _ -> fail("FAIL: Layer 6 (pass4_emit/pe64_test.omg)")
+        }
+    }
+
+    machine run_layer7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) {
+        |console|::Console::write_line("PASS [Layer 6 — pass4_emit/pe64_test.omg + elf64]: 39/39 groups passed");
+        transition |m14_test|::run_all(ts, prog, ir, cs, out) {
+            true -> all_pass(),
+            _ -> fail("FAIL: Layer 7 (driver/m14_test.omg)")
+        }
+    }
+
+    machine all_pass() {
+        |console|::Console::write_line("PASS [Layer 7 — driver/m14_test.omg (Psi wire + ARM64 + CLI)]: 9/9 groups passed");
+        |console|::Console::write_line("ALL 7 MARK III LAYERS PASSED (141/141 groups).");
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+
+    machine fail(msg: @[u8]) {
+        |console|::Console::write_line(msg);
+        |process_exit|::ProcessExit::exit_process(1);
+    }
+}

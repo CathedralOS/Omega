@@ -255,21 +255,54 @@ fn selected_logical_providers(
                 });
                 continue;
             }
-            let first =
-                selected
-                    .first()
-                    .ok_or_else(|| ProviderSelectionError::MissingCheckedRow {
-                        provider_declaration: choice.provider_declaration,
-                        provider_identity: choice.provider_identity,
-                        schema_declaration: schema.declaration,
-                        schema_application: schema.application,
-                        requirement_identity: requirement.to_owned(),
-                    })?;
-            if selected.iter().any(|row| {
-                row.source_callable != first.source_callable
-                    || row.row.source_candidate_package_identity
-                        != first.row.source_candidate_package_identity
-            }) {
+            let chosen_for_schema = |candidate: &Candidate<'_>| {
+                if schema.surface.receiver_applications.is_empty() {
+                    return true;
+                }
+                let Some(service_id) = module
+                    .boundary_machine(candidate.row.boundary)
+                    .and_then(|declaration| declaration.owning_service)
+                else {
+                    return true;
+                };
+                let Some(service_identity) = module
+                    .interfaces
+                    .services
+                    .iter()
+                    .find(|service| service.id == service_id)
+                    .and_then(|service| module.identities.text(service.identity))
+                else {
+                    return true;
+                };
+                schema
+                    .surface
+                    .receiver_applications
+                    .iter()
+                    .any(|application| {
+                        let app = schema.surface.identity_text(application.application);
+                        let name = schema.surface.identity_text(application.trait_name);
+                        app == service_identity || name == service_identity
+                    })
+            };
+            let first = selected
+                .iter()
+                .find(|candidate| chosen_for_schema(candidate))
+                .ok_or_else(|| ProviderSelectionError::MissingCheckedRow {
+                    provider_declaration: choice.provider_declaration,
+                    provider_identity: choice.provider_identity,
+                    schema_declaration: schema.declaration,
+                    schema_application: schema.application,
+                    requirement_identity: requirement.to_owned(),
+                })?;
+            if selected
+                .iter()
+                .filter(|candidate| chosen_for_schema(candidate))
+                .any(|row| {
+                    row.source_callable != first.source_callable
+                        || row.row.source_candidate_package_identity
+                            != first.row.source_candidate_package_identity
+                })
+            {
                 return Err(format!("chosen provider `{provider}` has competing exact realizations for `{requirement}`").into());
             }
             if lifetime_families.binary_search(&requirement).is_ok() {
@@ -309,8 +342,40 @@ fn selected_logical_providers(
                 realization: LogicalRealization::Checked(positions),
             });
         }
+        let boundary_belongs_to_schema = |boundary: BoundaryMachineId| {
+            if schema.surface.receiver_applications.is_empty() {
+                return true;
+            }
+            let Some(service_id) = module
+                .boundary_machine(boundary)
+                .and_then(|declaration| declaration.owning_service)
+            else {
+                return true;
+            };
+            let Some(service_identity) = module
+                .interfaces
+                .services
+                .iter()
+                .find(|service| service.id == service_id)
+                .and_then(|service| module.identities.text(service.identity))
+            else {
+                return true;
+            };
+            schema
+                .surface
+                .receiver_applications
+                .iter()
+                .any(|application| {
+                    let app = schema.surface.identity_text(application.application);
+                    let name = schema.surface.identity_text(application.trait_name);
+                    app == service_identity || name == service_identity
+                })
+        };
         let mut covered = Vec::new();
         for &boundary in reached {
+            if !boundary_belongs_to_schema(boundary) {
+                continue;
+            }
             let declaration = module
                 .boundary_machine(boundary)
                 .ok_or("provider demand names an absent boundary")?;

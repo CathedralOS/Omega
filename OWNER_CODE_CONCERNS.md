@@ -75,10 +75,3 @@ framework or a list of unimplemented features.
 
 ## Entries
 
-<a id="every-machine-check-replays-the-summaries-of-all-its-callees-again"></a>
-### Inference replays callee summaries while machine contracts are changing
-- Category: 4. Re-deriving
-- Where: [input inference](source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/calls/entry_inputs.rs), [result inference](source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/calls/result_summaries.rs) and [callee summary replay](source-rust/subsystems/compiler/psi/semantics/src/descriptors/replay/engine.rs).
-- Saw: a caller being checked during inference can rebuild a summary another caller computed. Input inference publishes new entry requirements between callers. Result inference checks batches against the same contracts until it publishes a new guarantee. A summary can be reused only while the machine and all the callees it read still have the same relevant contracts. Checks of the settled module already share summaries.
-- Cost: three instrumented Windows checks of `samples/cli/arithmetic/popcount/main.omg` at `3f94bb48575f` rebuilt 453 summaries in input inference and 54 in result inference per check. Crash inference rebuilt none. Outermost uncached replays in these inference walks took a median 14.6 ms summed over workers. A speedup for the complete check has not been demonstrated.
-- Reported: 2026-11-25, Claude Code, while profiling source checking. Remeasured 2026-11-27, Codex, with the optimized development profile and six workers.

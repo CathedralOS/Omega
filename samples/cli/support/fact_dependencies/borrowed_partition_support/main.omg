@@ -3,6 +3,7 @@
 use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/nat.omg;
+use {omega}/language/core/drop.omg;
 
 public data ByteUnit {}
 public data Region [linear] dropped by drop_region { length: u64; }
@@ -50,8 +51,8 @@ requires first.length == 16 && second.length == 8 &&
 {
     let correct: bool = first.length == 16 && second.length == 8 &&
         strategy.tail.length == 24 && strategy.remaining == 24;
-    drop(first);
-    drop(second);
-    drop(strategy.tail);
+    |drop|::drop(first);
+    |drop|::drop(second);
+    |drop|::drop(strategy.tail);
     correct
 }

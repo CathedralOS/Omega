@@ -78,6 +78,8 @@ pub(super) struct Declarations<'source> {
     pub(super) identities: SymbolRows<DeclarationIdentity>,
     pub(super) contracts: SymbolRows<CallableScope>,
     pub(super) callable_declarations: HashMap<(SelectionPurpose, String), SelectionDeclarationId>,
+    pub(super) slot_boundaries:
+        arena::IdTable<semantic_vocabulary::BoundaryMachineId, Option<SelectionDeclarationId>>,
     pub(super) sources: Vec<(SelectionDeclarationId, source_text::SourceSpan)>,
     pub(super) core_operators: BTreeMap<CoreIntegerOperatorSignature, SelectionDeclarationId>,
 }
@@ -110,6 +112,17 @@ impl<'source> Declarations<'source> {
                 .boundary_machine(boundary)
                 .and_then(|boundary| boundary.declaration.as_ref())
                 .ok_or_else(|| refused("source boundary has no exact checked declaration"))?;
+            let owner = elaboration.boundary_owners.get(boundary).copied();
+            let declaring_trait = source
+                .source()
+                .trait_machine_signature(*symbol)
+                .map(|(trait_definition, _)| trait_definition.symbol);
+            // An ordinary trait requirement inherited by multiple boundary
+            // slots has one distinct slot-qualified boundary identity per slot,
+            // not a single 1:1 identity keyed by the parent requirement symbol.
+            if owner.is_some() && declaring_trait.is_some() && owner != declaring_trait {
+                continue;
+            }
             let identity = module
                 .identities
                 .text(declaration.source.semantic_declaration)
@@ -185,6 +198,7 @@ impl<'source> Declarations<'source> {
             identities,
             contracts,
             callable_declarations: HashMap::new(),
+            slot_boundaries: elaboration.boundaries.map(|_, _| None),
             sources: Vec::new(),
             core_operators: BTreeMap::new(),
         })
@@ -201,6 +215,7 @@ impl<'source> Declarations<'source> {
             identities: SymbolRows::new(count),
             contracts: SymbolRows::new(count),
             callable_declarations: HashMap::new(),
+            slot_boundaries: arena::IdTable::default(),
             sources: Vec::new(),
             core_operators: BTreeMap::new(),
         }
@@ -228,6 +243,49 @@ impl<'source> Declarations<'source> {
             purpose: SelectionPurpose::Product,
         });
         self.core_operators.insert(application, id);
+        Ok(id)
+    }
+
+    pub(super) fn slot_boundary_declaration(
+        &mut self,
+        output: &mut SelectionQuestions,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        slot: SymbolHandle,
+        requirement: SymbolHandle,
+        checked_identity: &str,
+    ) -> Result<SelectionDeclarationId, Diagnostic> {
+        if let Some(Some(id)) = self.slot_boundaries.get(boundary) {
+            return Ok(*id);
+        }
+        self.valid(slot, "boundary slot declaration")?;
+        self.valid(requirement, "inherited boundary requirement")?;
+        let custody =
+            lowered_source_publication::selection_questions::declaration_custody(self.typed, slot)
+                .map_err(refused)?;
+        let purpose = self.purpose(slot)?;
+        let span = self
+            .typed
+            .symbols
+            .symbol_provenance_source_span(slot)
+            .ok_or_else(|| refused("selected boundary slot has no retained source span"))?;
+        let name = format!(
+            "{}::{}",
+            self.typed.symbols.display_path(slot, "::"),
+            self.typed.symbols.name(requirement)
+        );
+        let id = output.declarations.push(SelectionDeclaration {
+            identity: checked_identity.to_owned(),
+            name,
+            custody,
+            purpose,
+            callable_identity: None,
+        });
+        self.sources.push((id, span));
+        let slot_entry = self
+            .slot_boundaries
+            .get_mut(boundary)
+            .ok_or_else(|| refused("selected boundary slot has no checked boundary row"))?;
+        *slot_entry = Some(id);
         Ok(id)
     }
 

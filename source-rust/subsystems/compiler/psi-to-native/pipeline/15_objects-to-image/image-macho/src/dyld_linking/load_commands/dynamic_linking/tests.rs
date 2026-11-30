@@ -1,0 +1,26 @@
+use super::{MachoDylib, write_macho_load_dylib_command};
+
+#[test]
+fn libsystem_command_size_matches_historical_constant() {
+    assert_eq!(MachoDylib::LIBSYSTEM.command_size(), 56);
+}
+
+#[test]
+fn dylib_command_is_self_describing_and_8_byte_aligned() {
+    for dylib in [MachoDylib::LIBSYSTEM, MachoDylib::LIBOBJC] {
+        let mut bytes = Vec::new();
+        write_macho_load_dylib_command(&mut bytes, &dylib);
+        assert_eq!(bytes.len(), dylib.command_size());
+        assert_eq!(bytes.len() % 8, 0);
+        assert_eq!(
+            u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize,
+            dylib.command_size()
+        );
+        assert_eq!(
+            u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+            0xc
+        );
+        assert!(bytes[24..].starts_with(dylib.path.as_ref()));
+        assert_eq!(bytes[24 + dylib.path.len()], 0);
+    }
+}

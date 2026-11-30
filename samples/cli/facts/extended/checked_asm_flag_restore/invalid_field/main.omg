@@ -1,0 +1,30 @@
+// A literal is not a saved-flags place.
+
+data Flags { saved: u64; }
+
+machine main() reaches MachineControl crashes Trap {
+    let mutable holder: Flags = Flags { saved: 0 };
+    restore(@mutable holder);
+    transition (holder.saved & 64u64) == 64u64 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() { crash Trap; }
+}
+
+machine restore(holder: @mutable Flags) reaches MachineControl crashes Trap {
+    asm clobbers rax, rflags, r10, r15 {
+        mov eax, 1;
+        sub eax, 1;
+        pushfq holder.saved;
+    }
+    asm clobbers r10, r15 {
+        popfq 0;
+        transition -> observed;
+
+        asm machine observed requires (holder.saved & 64u64) == 64u64 {
+            nop
+        }
+    }
+}

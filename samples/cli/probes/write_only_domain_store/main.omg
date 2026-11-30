@@ -12,9 +12,10 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/byte_observation/byte_observation.omg;
 domain [u8; 8]::Utf8
 requires
-    valid_utf8(self);
+    |byte_observation|::valid_utf8(@self[..]);
 
 data Tagged {
     label: [u8; 8] in Utf8;

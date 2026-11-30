@@ -14,9 +14,7 @@ pub(in crate::resolution::names) fn assign_measure_expression_symbols(
     let declarations = &mut program.tables.declarations;
     let expressions = &mut program.tables.bodies.expressions;
     for measure in &program.roots.measures {
-        let Some(parameter) = &measure.parameter else {
-            continue;
-        };
+        let parameters = measure.parameter.as_slice();
         let scope = MachineScope {
             attached_machines: &attached_machines,
             binder_roles: &binder_roles,
@@ -42,7 +40,7 @@ pub(in crate::resolution::names) fn assign_measure_expression_symbols(
         assign_expression_span_symbols(
             symbols,
             &scope,
-            std::slice::from_ref(parameter),
+            parameters,
             measure.symbol,
             expressions,
             &mut declarations.child_type_references,
