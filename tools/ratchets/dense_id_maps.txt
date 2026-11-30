@@ -77,7 +77,9 @@
 1 source-rust/subsystems/compiler/psi/artifact/wire/src/term_wire.rs
 2 source-rust/subsystems/compiler/psi/execution-inputs/providers/selections.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/admission/evidence.rs
-5 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation.rs
+2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation.rs
+1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs
+2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/elaboration.rs
 2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/integer_forbidden_root.rs
 4 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/integer_bound_rules.rs
