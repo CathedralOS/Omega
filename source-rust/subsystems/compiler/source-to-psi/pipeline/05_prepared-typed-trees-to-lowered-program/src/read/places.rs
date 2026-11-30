@@ -78,10 +78,21 @@ pub(super) struct RecordSource {
 }
 
 impl RecordSource {
-    /// Every field symbol of a record, its erased fields included: what a
-    /// record pattern accounts for.
-    fn record_members(&self) -> Vec<SymbolHandle> {
-        self.fields.iter().chain(&self.erased).copied().collect()
+    /// Every authored field symbol of a record, its authored erased fields
+    /// included: what a record pattern accounts for. Generic value-index
+    /// binders are type parameters, not record fields.
+    fn record_members(&self, declaration: &RecordType) -> Vec<SymbolHandle> {
+        self.fields
+            .iter()
+            .copied()
+            .chain(
+                self.erased
+                    .iter()
+                    .zip(&declaration.erased)
+                    .filter(|(_, erased)| !erased.value_index)
+                    .map(|(symbol, _)| *symbol),
+            )
+            .collect()
     }
 }
 
@@ -127,7 +138,7 @@ impl Program<'_> {
             let identity = source
                 .application
                 .as_ref()
-                .map(|applied| applied.type_identity(self.typed));
+                .map(|applied| applied.storage_type_identity(self.typed));
             self.record_applications
                 .entry((source.declaration.arena_index() as usize, identity))
                 .or_default()
@@ -561,7 +572,7 @@ impl Program<'_> {
         let known = if let Some(applied) = application.as_ref().filter(|_| symbol.is_valid()) {
             // A natural declaration can acquire an application after insertion.
             // Both buckets retain declaration order and the same binder checks.
-            [None, Some(applied.type_identity(typed))]
+            [None, Some(applied.storage_type_identity(typed))]
                 .into_iter()
                 .filter_map(|identity| {
                     self.record_applications
@@ -645,7 +656,7 @@ impl Program<'_> {
         // Terminal Psi's declaration needs a text identity; the typed trees
         // render it. Without one the declaration cannot be emitted.
         let identity = match &application {
-            Some(application) => Some(application.type_identity(typed)),
+            Some(application) => Some(application.storage_type_identity(typed)),
             None => typed.normalized_nominal_type_identity(symbol),
         }
         .and_then(|identity| typed.type_identity_text(identity))
@@ -770,6 +781,7 @@ impl Program<'_> {
                         type_identity: next.type_identity,
                         value_type: next.value_type,
                         evidence: next.evidence,
+                        value_index: false,
                         case: next.case,
                         position: next.position,
                     });
@@ -797,6 +809,41 @@ impl Program<'_> {
         }
         if erased.next().is_some() {
             return Err(unserved("erased field outside its record's authored order"));
+        }
+        if declared_cases.is_empty()
+            && application.is_some()
+            && let Some(template) = typed.unique_data_definition_by_symbol(symbol)
+        {
+            for parameter in typed.data_type_parameters(template) {
+                if !super::source_records::is_erased_value_index(typed, template, parameter) {
+                    continue;
+                }
+                let crate::source_state::data::TypeParameterKind::Value { type_reference } =
+                    parameter.kind
+                else {
+                    continue;
+                };
+                let scalar_type = self.scalar_type(id, type_reference)?;
+                let type_identity = typed
+                    .type_identity_text(typed.normalized_type_identity(type_reference))
+                    .filter(|identity| !identity.is_empty())
+                    .ok_or_else(|| unserved("value index without a type identity"))?;
+                self.fields_minted += 1;
+                let field = StructuralFieldId::new(self.fields_minted)
+                    .ok_or_else(|| unserved("field identity overflow"))?;
+                let position = declared.len() + erased_fields.len();
+                erased_fields.push(crate::body::ErasedField {
+                    id: field,
+                    identity: format!("value_index::{}", parameter.name.as_str()),
+                    type_identity,
+                    value_type: ValueType::plain(scalar_type),
+                    evidence: false,
+                    value_index: true,
+                    case: None,
+                    position,
+                });
+                erased_symbols.push(parameter.symbol);
+            }
         }
         let mut case_types = Vec::with_capacity(declared_cases.len());
         for (identity, fields) in declared_cases {
@@ -864,7 +911,13 @@ impl Program<'_> {
         let (bound, bound_owner) = if data.requires_facts.is_empty() {
             (Vec::new(), None)
         } else {
-            self.application_values(id, symbol, application.as_ref())?
+            self.application_values(
+                id,
+                symbol,
+                application.as_ref(),
+                &erased_fields,
+                &erased_symbols,
+            )?
         };
         let storage_owner = self.storage_constant_input_owner(id, &shape)?;
         let constant_input_owner = match (storage_owner, bound_owner) {
@@ -982,6 +1035,39 @@ impl Program<'_> {
                 field,
             )];
             requires.extend(self.field_predicates(id, &path, value_type)?);
+        }
+        let member_field_types: Vec<crate::source_state::types::TypeReferenceHandle> = typed
+            .data_members(data)
+            .iter()
+            .filter_map(|member| match member {
+                DataMember::Field(field) if !is_erased(field) => Some(field.type_reference),
+                _ => None,
+            })
+            .collect();
+        let declared_field_ids: Vec<(StructuralFieldId, ValueType)> = self
+            .records
+            .get(record)
+            .ok_or_else(|| unserved("record identity"))?
+            .fields()
+            .iter()
+            .map(|field| (field.id, field.value_type))
+            .collect();
+        for ((field_id, value_type), type_reference) in
+            declared_field_ids.into_iter().zip(member_field_types)
+        {
+            if let ValueType::Record(child_record, _, _) = value_type {
+                let path = [semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                    field_id,
+                )];
+                requires.extend(self.field_value_index_clauses(
+                    id,
+                    &scope,
+                    root,
+                    &path,
+                    child_record,
+                    type_reference,
+                )?);
+            }
         }
         // A payload's domain holds only of a value in its case
         // (data_and_literals.md: "case-dependent projections require
@@ -1235,6 +1321,8 @@ impl Program<'_> {
         id: MachineId,
         declaration: SymbolHandle,
         application: Option<&crate::source_state::SourceTypeApplication>,
+        erased_fields: &[crate::body::ErasedField],
+        erased_symbols: &[SymbolHandle],
     ) -> Checked<(
         Vec<(SymbolHandle, semantic_vocabulary::ScalarTerm)>,
         Option<MachineId>,
@@ -1256,6 +1344,48 @@ impl Program<'_> {
             else {
                 continue;
             };
+            if let Some(erased) =
+                erased_fields
+                    .iter()
+                    .zip(erased_symbols)
+                    .find_map(|(field, symbol)| {
+                        (field.value_index && *symbol == parameter.symbol).then_some(field)
+                    })
+            {
+                if !template.requires_facts.is_empty() {
+                    let root = crate::body::self_place()
+                        .ok_or_else(|| refuse_at(id, Unserved::Type("self place identity")))?;
+                    let scalar_type = erased.value_type.scalar().ok_or_else(|| {
+                        refuse_at(id, Unserved::Type("value index without a scalar carrier"))
+                    })?;
+                    let path = vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                        erased.id,
+                    )];
+                    let term = match scalar_type {
+                        ScalarType::Integer(scalar_type) => {
+                            semantic_vocabulary::ScalarTerm::IntegerField {
+                                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                                root,
+                                path,
+                                scalar_type,
+                            }
+                        }
+                        ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                            version: semantic_vocabulary::ContentPlaceVersion::Current,
+                            root,
+                            path,
+                        },
+                        _ => {
+                            return Err(refuse_at(
+                                id,
+                                Unserved::Type("value index has an unsupported scalar carrier"),
+                            ));
+                        }
+                    };
+                    bound.push((parameter.symbol, term));
+                }
+                continue;
+            }
             let Some((_, argument)) = application
                 .substitutions
                 .iter()
@@ -1572,7 +1702,8 @@ impl Program<'_> {
             .match_fields(local.pattern_fields);
         // Typing has replaced a `..` by one waived row for each field it
         // covers, so a `let` pattern's roster names every field.
-        record_roster_coverage(id, &source.record_members(), roster, false)?;
+        let declaration = self.data_type(id, record.record())?;
+        record_roster_coverage(id, &source.record_members(declaration), roster, false)?;
         let nominal = self
             .typed
             .unique_data_definition_by_symbol(source.declaration)
@@ -1668,7 +1799,13 @@ impl Program<'_> {
         {
             return Err(unserved("pattern that binds its case"));
         }
-        record_roster_coverage(id, &source.record_members(), roster, pattern.has_rest)?;
+        let declaration = self.data_type(id, record.record())?;
+        record_roster_coverage(
+            id,
+            &source.record_members(declaration),
+            roster,
+            pattern.has_rest,
+        )?;
         if !self.has_pattern_predicate(pattern) {
             return Ok(None);
         }
@@ -1933,7 +2070,7 @@ impl Program<'_> {
             .erased
             .iter()
             .enumerate()
-            .filter(|(_, erased)| erased.case == case)
+            .filter(|(_, erased)| erased.case == case && !erased.value_index)
             .map(|(position, _)| position)
             .collect();
         let declared: Vec<ValueType> = declared
@@ -2046,6 +2183,33 @@ impl Program<'_> {
                 }
             }
         }
+        if !self.record_value_indices(id, record)?.is_empty() {
+            let application = [
+                literal.application_type,
+                self.typed
+                    .expression_table
+                    .constructed_value_type_reference(expression),
+                self.typed
+                    .expression_const_declaration(expression)
+                    .map_err(spelling)?
+                    .map_or_else(
+                        crate::source_state::types::TypeReferenceHandle::invalid,
+                        |constant| constant.declared_type,
+                    ),
+            ]
+            .into_iter()
+            .find(|reference| reference.is_valid())
+            .ok_or_else(|| {
+                unserved("value-indexed record literal without its complete application")
+            })?;
+            erased_terms.extend(self.value_index_expressions(
+                id,
+                slots,
+                record,
+                application,
+                source,
+            )?);
+        }
         Ok(Expression {
             call_context: None,
             kind: match case {
@@ -2063,6 +2227,370 @@ impl Program<'_> {
             result: Some(result),
             source,
         })
+    }
+
+    pub(super) fn record_value_indices(
+        &self,
+        id: MachineId,
+        record: StructuralTypeId,
+    ) -> Checked<Vec<(SymbolHandle, StructuralFieldId, ScalarType)>> {
+        let data = self.data_type(id, record)?;
+        let source = self.source(id, record)?;
+        let mut found = Vec::new();
+        for (symbol, erased) in source.erased.iter().zip(&data.erased) {
+            if erased.value_index {
+                let scalar = erased.value_type.scalar().ok_or_else(|| {
+                    refuse_at(id, Unserved::Type("value index without a scalar carrier"))
+                })?;
+                found.push((*symbol, erased.id, scalar));
+            }
+        }
+        Ok(found)
+    }
+
+    fn value_index_argument_references(
+        &self,
+        id: MachineId,
+        record: StructuralTypeId,
+        reference: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<
+        Vec<(
+            StructuralFieldId,
+            ScalarType,
+            crate::source_state::types::TypeReferenceHandle,
+            std::sync::Arc<crate::source_state::SourceTypeScope>,
+        )>,
+    > {
+        let indices = self.record_value_indices(id, record)?;
+        if indices.is_empty() {
+            return Ok(Vec::new());
+        }
+        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let mut supplied = self
+            .source_scope
+            .supplied_type_reference(self.typed, reference)
+            .map_err(unserved)?;
+        loop {
+            let unconstrained = self
+                .typed
+                .type_reference_table
+                .unconstrained_type_reference(supplied.reference);
+            let semantic = self.semantic_reference(unconstrained, id)?;
+            let next = supplied
+                .scope
+                .supplied_type_reference(self.typed, semantic)
+                .map_err(unserved)?;
+            match self
+                .typed
+                .type_reference_table
+                .type_reference(next.reference)
+            {
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if let Some(origin) = self
+                        .typed
+                        .data_definition_by_symbol(*symbol)
+                        .and_then(|data| data.generic_instance)
+                    {
+                        supplied = crate::source_state::SourceTypeApplication {
+                            reference: origin,
+                            scope: next.scope,
+                            substitutions: Vec::new(),
+                        };
+                        continue;
+                    }
+                    return Err(unserved(
+                        "value-indexed record application lost its generic arguments",
+                    ));
+                }
+                TypeReferenceNode::Generic {
+                    base_symbol,
+                    arguments,
+                    ..
+                } => {
+                    let template = self
+                        .typed
+                        .unique_data_definition_by_symbol(*base_symbol)
+                        .ok_or_else(|| {
+                            unserved("value-indexed record application lost its template")
+                        })?;
+                    let parameters = self.typed.data_type_parameters(template);
+                    let args = self
+                        .typed
+                        .type_reference_table
+                        .type_reference_handles(*arguments);
+                    if parameters.len() != args.len() {
+                        return Err(unserved(
+                            "value-indexed record application has an incomplete argument tuple",
+                        ));
+                    }
+                    let mut out = Vec::with_capacity(indices.len());
+                    for (param_symbol, field_id, scalar_type) in indices {
+                        let (_, &arg) = parameters
+                            .iter()
+                            .zip(args)
+                            .find(|(parameter, _)| parameter.symbol == param_symbol)
+                            .ok_or_else(|| {
+                                unserved("value-indexed record application missed a value binder")
+                            })?;
+                        out.push((field_id, scalar_type, arg, next.scope.clone()));
+                    }
+                    return Ok(out);
+                }
+                _ => {
+                    return Err(unserved(
+                        "value-indexed record application is not a generic record type",
+                    ));
+                }
+            }
+        }
+    }
+
+    pub(super) fn value_index_expressions(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        record: StructuralTypeId,
+        reference: crate::source_state::types::TypeReferenceHandle,
+        source: SourceOrigin,
+    ) -> Checked<Vec<(StructuralFieldId, Expression)>> {
+        let arguments = self.value_index_argument_references(id, record, reference)?;
+        let mut out = Vec::with_capacity(arguments.len());
+        for (field_id, scalar_type, arg, arg_scope) in arguments {
+            let outer = std::mem::replace(&mut self.source_scope, arg_scope);
+            let read = self.read_value_index_expression(id, slots, arg, scalar_type, source);
+            self.source_scope = outer;
+            out.push((field_id, read?));
+        }
+        Ok(out)
+    }
+
+    pub(super) fn require_value_indices(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        operand: Expression,
+        destination_reference: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<Expression> {
+        let Some(ValueType::Record(record, _, _)) = operand.result else {
+            return Ok(operand);
+        };
+        if self.record_value_indices(id, record)?.is_empty() {
+            return Ok(operand);
+        }
+        let source = operand.source;
+        let indices = self
+            .value_index_expressions(id, slots, record, destination_reference, source)?
+            .into_iter()
+            .map(|(field, expr)| (field, crate::body::ValueIndexExpectation::Expression(expr)))
+            .collect::<Vec<_>>();
+        if indices.is_empty() {
+            return Ok(operand);
+        }
+        let result = operand.result;
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::RequireValueIndices {
+                operand: Box::new(operand),
+                indices,
+            },
+            result,
+            source,
+        })
+    }
+
+    fn read_value_index_expression(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        argument: crate::source_state::types::TypeReferenceHandle,
+        expected: ScalarType,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let supplied = self
+            .source_scope
+            .supplied_type_reference(self.typed, argument)
+            .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+        let reference = supplied.reference;
+        match self.typed.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
+                if let Some(slot_index) = slots.iter().rposition(|slot| slot.symbol == *symbol) {
+                    let slot = &slots[slot_index];
+                    let Some(actual) = slot.value_type.scalar() else {
+                        return Err(crate::reject(
+                            id,
+                            source,
+                            "value index argument must have its binder's scalar type",
+                        ));
+                    };
+                    if actual != expected {
+                        return Err(crate::reject(
+                            id,
+                            source,
+                            "value index argument has another scalar carrier than its binder",
+                        ));
+                    }
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Slot(slot_index),
+                        result: Some(ValueType::plain(expected)),
+                        source,
+                    });
+                }
+            }
+            TypeReferenceNode::ConstExpression(expr) => {
+                if let Ok(term) = self.erased_term(id, slots, *expr, Some(expected)) {
+                    if term.result.and_then(ValueType::scalar) != Some(expected) {
+                        return Err(crate::reject(
+                            id,
+                            source,
+                            "value index argument has another scalar carrier than its binder",
+                        ));
+                    }
+                    return Ok(term);
+                }
+            }
+            _ => {}
+        }
+        let term = self.bound_scalar_value(id, expected, reference, true)?;
+        match term {
+            semantic_vocabulary::ScalarTerm::Integer { value, .. } => Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(value),
+                result: Some(ValueType::plain(expected)),
+                source,
+            }),
+            semantic_vocabulary::ScalarTerm::Boolean(value) => Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(value),
+                result: Some(ValueType::plain(expected)),
+                source,
+            }),
+            semantic_vocabulary::ScalarTerm::Value { .. } => {
+                if let TypeReferenceNode::Named { symbol, .. } =
+                    self.typed.type_reference_table.type_reference(reference)
+                    && let Some(slot_index) = slots.iter().rposition(|slot| slot.symbol == *symbol)
+                {
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Slot(slot_index),
+                        result: Some(ValueType::plain(expected)),
+                        source,
+                    });
+                }
+                Err(refuse_at(
+                    id,
+                    Unserved::Type("value index references an unavailable scalar input"),
+                ))
+            }
+            _ => Err(refuse_at(
+                id,
+                Unserved::Type("value index did not resolve to a scalar term"),
+            )),
+        }
+    }
+
+    pub(super) fn field_value_index_clauses(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        root: semantic_vocabulary::PlaceId,
+        prefix: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+        record: StructuralTypeId,
+        reference: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<Vec<semantic_vocabulary::Proposition>> {
+        let arguments = self.value_index_argument_references(id, record, reference)?;
+        let mut clauses = Vec::with_capacity(arguments.len());
+        for (field_id, scalar_type, arg, arg_scope) in arguments {
+            let outer = std::mem::replace(&mut self.source_scope, arg_scope);
+            let expected = (|| -> Checked<semantic_vocabulary::ScalarTerm> {
+                let supplied = self
+                    .source_scope
+                    .supplied_type_reference(self.typed, arg)
+                    .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+                let reference = supplied.reference;
+                match self.typed.type_reference_table.type_reference(reference) {
+                    TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
+                        if let Some((_, term)) =
+                            scope.bound.iter().find(|(bound, _)| bound == symbol)
+                        {
+                            if term.scalar_type() != scalar_type {
+                                return Err(crate::reject(
+                                    id,
+                                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                                    "value index argument has another scalar carrier than its binder",
+                                ));
+                            }
+                            return Ok(term.clone());
+                        }
+                        if let Some(position) =
+                            scope.slots.iter().rposition(|slot| slot.symbol == *symbol)
+                        {
+                            let slot = &scope.slots[position];
+                            if slot.value_type.scalar() != Some(scalar_type) {
+                                return Err(crate::reject(
+                                    id,
+                                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                                    "value index argument has another scalar carrier than its binder",
+                                ));
+                            }
+                            if let Some(value) = scope.values.get(position).copied().flatten() {
+                                return Ok(semantic_vocabulary::ScalarTerm::value(
+                                    value,
+                                    scalar_type,
+                                ));
+                            }
+                        }
+                    }
+                    TypeReferenceNode::ConstExpression(expr) => {
+                        if let Ok(term) = self.clause_term(
+                            id,
+                            scope,
+                            *expr,
+                            super::clause_terms::ClauseUse::Scalar(Some(scalar_type)),
+                        ) && let Ok((term, _)) = term.scalar(id)
+                        {
+                            if term.scalar_type() != scalar_type {
+                                return Err(crate::reject(
+                                    id,
+                                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                                    "value index argument has another scalar carrier than its binder",
+                                ));
+                            }
+                            return Ok(term);
+                        }
+                    }
+                    _ => {}
+                }
+                self.bound_scalar_value(id, scalar_type, reference, true)
+            })();
+            self.source_scope = outer;
+            let expected = expected?;
+            let mut path = prefix.to_vec();
+            path.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                field_id,
+            ));
+            let actual = match scalar_type {
+                ScalarType::Integer(scalar_type) => semantic_vocabulary::ScalarTerm::IntegerField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root,
+                    path,
+                    scalar_type,
+                },
+                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root,
+                    path,
+                },
+                _ => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Type("value index has an unsupported scalar carrier"),
+                    ));
+                }
+            };
+            clauses.push(canonical::equal(actual, expected, id)?);
+        }
+        Ok(clauses)
     }
 
     /// A literal in an executable body and a record returned to a predicate

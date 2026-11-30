@@ -624,6 +624,7 @@ impl<'a> Lowering<'a> {
             point: None,
             slots: vec![None; slot_types.len()],
             erased_applications: Vec::new(),
+            place_value_indices: std::collections::HashMap::new(),
             selected: Vec::new(),
             observed: Vec::new(),
             scalar_subjects: Vec::new(),
@@ -960,6 +961,12 @@ struct Lowering<'a> {
     point: Option<ProgramPoint>,
     slots: Vec<Option<Bound>>,
     erased_applications: Vec<semantic_vocabulary::ScalarTerm>,
+    /// Captured erased value-index terms per structural root, so reassigning
+    /// a mutable runtime-indexed local checks against its original index.
+    place_value_indices: std::collections::HashMap<
+        (PlaceId, semantic_vocabulary::StructuralFieldId),
+        semantic_vocabulary::ScalarTerm,
+    >,
     /// The dispatch arms the open block lies in, outermost first: for a case
     /// arm the sum it selected on, the case, and the block parameter each
     /// scalar payload field arrived as.

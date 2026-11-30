@@ -377,6 +377,11 @@ pub struct ErasedField {
     /// (`read::families`); a running machine passes it as a witness nothing
     /// reads.
     pub evidence: bool,
+    /// True when this erased field stands for an independent runtime-capable
+    /// `Value` binder of the data declaration (`data Index<Limit: u32>`),
+    /// rather than an authored `[erased]` field. Construction supplies it
+    /// from the type application's argument rather than a literal field.
+    pub value_index: bool,
     /// The case whose payload it belongs to, or `None` for a record field.
     pub case: Option<usize>,
     /// Its position among the authored members of its record or payload,
@@ -1377,6 +1382,12 @@ pub enum PackedIntegerOperation {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum ValueIndexExpectation {
+    Expression(Expression),
+    SameAsSlot(usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum ExpressionKind {
     /// Operand indices refer to the event's source evaluation order.
     Atomic(AtomicOperation),
@@ -1621,6 +1632,13 @@ pub enum ExpressionKind {
         clauses: Vec<Proposition>,
         /// The condition the cast must establish, for a diagnostic.
         stated: terminal_check_tables::program::EstablishedCondition,
+    },
+    /// Require that a runtime-indexed record operand's erased value-index
+    /// fields equal the destination application's index expressions at this
+    /// program point (`generics.md`, "Runtime index identity and storage").
+    RequireValueIndices {
+        operand: Box<Expression>,
+        indices: Vec<(StructuralFieldId, ValueIndexExpectation)>,
     },
     /// `&&` when `conjunction`, else `||`: the right operand runs only when
     /// the left does not decide the result.

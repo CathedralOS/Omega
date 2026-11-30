@@ -4356,6 +4356,57 @@ impl<'t> Program<'t> {
                 ensures_text.push(text);
             }
         }
+        // A runtime-indexed record formal or result ties its erased value-index
+        // fields to the application's actual arguments at entry and return.
+        for (position, formal) in formals.iter().enumerate() {
+            let slot = &slots[position];
+            let ValueType::Record(record, _, _) = slot.value_type else {
+                continue;
+            };
+            if slot.erased || self.record_value_indices(id, record)?.is_empty() {
+                continue;
+            }
+            let reference = match self
+                .typed
+                .type_reference_table
+                .type_reference(formal.type_reference)
+            {
+                TypeReferenceNode::Reference { referee, .. } if slot.borrowed.is_some() => *referee,
+                _ => formal.type_reference,
+            };
+            let root = super::contracts::formal_place(id, &slots, position)?;
+            for clause in
+                self.field_value_index_clauses(id, &required, root, &[], record, reference)?
+            {
+                if !requires.contains(&clause) {
+                    requires.push(clause);
+                    requires_text.push(crate::ClauseText::default());
+                }
+            }
+            if slot.borrowed == Some(language_core::ReferenceAccess::Mutable) {
+                for clause in
+                    self.field_value_index_clauses(id, &exit, root, &[], record, reference)?
+                {
+                    if !ensures.contains(&clause) {
+                        ensures.push(clause);
+                        ensures_text.push(crate::ClauseText::default());
+                    }
+                }
+            }
+        }
+        if let Some(ValueType::Record(record, _, _)) = result
+            && !self.record_value_indices(id, record)?.is_empty()
+            && let ResultTerm::Structural(root, _) = exit.result
+        {
+            for clause in
+                self.field_value_index_clauses(id, &exit, root, &[], record, return_type)?
+            {
+                if !ensures.contains(&clause) {
+                    ensures.push(clause);
+                    ensures_text.push(crate::ClauseText::default());
+                }
+            }
+        }
         // effects.md: "On a public checked body omitted `crashes` means no
         // crash route, exactly as `crashes none`. Private checked bodies may
         // omit any of the three to request inference." An authored
@@ -5510,7 +5561,8 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::NativeBorrow { operand, .. }
         | ExpressionKind::Referent(operand)
-        | ExpressionKind::Establish { operand, .. } => {
+        | ExpressionKind::Establish { operand, .. }
+        | ExpressionKind::RequireValueIndices { operand, .. } => {
             spans(operand, binder, out);
         }
         ExpressionKind::Call {

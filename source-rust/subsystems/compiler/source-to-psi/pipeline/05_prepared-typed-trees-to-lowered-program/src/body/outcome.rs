@@ -640,7 +640,10 @@ impl<'b> Walk<'b> {
             | ExpressionKind::Requalify(operand)
             | ExpressionKind::NativeBorrow { operand, .. }
             | ExpressionKind::Referent(operand)
-            | ExpressionKind::Establish { operand, .. } => self.expression(machine, operand),
+            | ExpressionKind::Establish { operand, .. }
+            | ExpressionKind::RequireValueIndices { operand, .. } => {
+                self.expression(machine, operand)
+            }
             ExpressionKind::Field { base, .. }
             | ExpressionKind::StorageLocation { place: base, .. }
             | ExpressionKind::CollectionMeasure { base, .. }

@@ -1182,6 +1182,7 @@ fn expression_homes<'b>(
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::Establish { operand, .. }
+        | ExpressionKind::RequireValueIndices { operand, .. }
         | ExpressionKind::NativeBorrow { operand, .. }
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Field { base: operand, .. }
@@ -2453,6 +2454,231 @@ impl<'a> Lowering<'a> {
         }))
     }
 
+    fn require_value_indices(
+        &mut self,
+        operand: &Expression,
+        indices: &[(
+            semantic_vocabulary::StructuralFieldId,
+            crate::body::ValueIndexExpectation,
+        )],
+        expression: &Expression,
+    ) -> Evaluation<Located> {
+        let Some(ValueType::Record(record, qualification, _)) = expression.result else {
+            return Err(self.internal("a value-index check has no record result"));
+        };
+        let (whole, projected) = self.memberships(record, qualification)?;
+        let value = continuing!(self.record(operand));
+        let mut expected_terms = Vec::with_capacity(indices.len());
+        for (field, expectation) in indices {
+            let term = match expectation {
+                crate::body::ValueIndexExpectation::Expression(expected) => {
+                    self.witness(expected)?.term(&self.erased_applications)
+                }
+                crate::body::ValueIndexExpectation::SameAsSlot(slot) => {
+                    let Some(Bound::Record(dest_root)) = *self.slot_mut(*slot)? else {
+                        return Err(
+                            self.internal("reassigned value-indexed slot has no bound record root")
+                        );
+                    };
+                    if let Some(captured) = self.place_value_indices.get(&(dest_root, *field)) {
+                        captured.clone()
+                    } else {
+                        let scalar_type = self
+                            .record_type(record)?
+                            .erased
+                            .iter()
+                            .find(|erased| erased.id == *field)
+                            .and_then(|erased| erased.value_type.scalar())
+                            .ok_or_else(|| {
+                                self.internal("reassigned value-index field has no scalar carrier")
+                            })?;
+                        let path =
+                            vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                                *field,
+                            )];
+                        match scalar_type {
+                            ScalarType::Integer(scalar_type) => {
+                                semantic_vocabulary::ScalarTerm::IntegerField {
+                                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                                    root: dest_root,
+                                    path,
+                                    scalar_type,
+                                }
+                            }
+                            ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                                root: dest_root,
+                                path,
+                            },
+                            _ => {
+                                return Err(
+                                    self.internal("value index has an unsupported scalar carrier")
+                                );
+                            }
+                        }
+                    }
+                }
+            };
+            expected_terms.push((*field, term));
+        }
+        let check = self.block(expression.source);
+        let (place, exact) = self.root(
+            StructuralPlaceKind::BlockParameter {
+                block: check,
+                position: 0,
+            },
+            record,
+        )?;
+        for (field, term) in &expected_terms {
+            self.place_value_indices
+                .insert((place, *field), term.clone());
+        }
+        // Pass every referenced scalar ValueId as a scalar block parameter of
+        // `check` so the block invariant names only in-scope parameters.
+        let mut scalar_args: Vec<(semantic_vocabulary::ValueId, ScalarType)> = Vec::new();
+        for (_, term) in &expected_terms {
+            collect_scalar_value_ids(term, &mut scalar_args);
+        }
+        let mut arg_ids = Vec::with_capacity(scalar_args.len());
+        let mut remap = Vec::with_capacity(scalar_args.len());
+        for (position, (original, scalar_type)) in scalar_args.into_iter().enumerate() {
+            let param = self.value(
+                scalar_type,
+                ValueOrigin::BlockParameter {
+                    block: check,
+                    position: position as u32,
+                },
+            );
+            self.parameter(check, param, scalar_type)?;
+            arg_ids.push(original);
+            remap.push((original, param));
+        }
+        for (_, term) in &mut expected_terms {
+            remap_scalar_value_ids(term, &remap);
+        }
+        let parameter = terminal_psi::StructuralParameterDeclaration {
+            place,
+            position: 0,
+            structural_type: record,
+            multiplicity: self.held_multiplicity(value, record)?,
+            access: StructuralAccess::Owned,
+            qualifications: whole,
+            projected_qualifications: projected,
+            additional_input_qualifications: Vec::new(),
+        };
+        let id = self.id;
+        self.blocks
+            .get_mut(check)
+            .ok_or(Refusal {
+                reason: RefusalReason::ForeignIdentity,
+                site: terminal_check_tables::RefusalSite::Machine(id, Construct::Block(check)),
+                source_span: None,
+                detail: String::from("a value-index check block is past its function"),
+                obligation: None,
+            })?
+            .structural_parameters
+            .push(parameter);
+        let subject = crate::body::self_place()
+            .ok_or_else(|| self.internal("value-index subject place identity"))?;
+        let mut predicate = Vec::with_capacity(expected_terms.len());
+        for (field, expected) in expected_terms {
+            let scalar_type = expected.scalar_type();
+            let path = vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                field,
+            )];
+            let self_field = match scalar_type {
+                ScalarType::Integer(scalar_type) => semantic_vocabulary::ScalarTerm::IntegerField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: subject,
+                    path: path.clone(),
+                    scalar_type,
+                },
+                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: subject,
+                    path: path.clone(),
+                },
+                _ => {
+                    return Err(self.internal("value index has an unsupported scalar carrier"));
+                }
+            };
+            self.name_clause_contents(
+                &semantic_vocabulary::Proposition::Equal(self_field.clone(), self_field),
+                &[(subject, exact)],
+                None,
+            )?;
+            let actual = match scalar_type {
+                ScalarType::Integer(scalar_type) => semantic_vocabulary::ScalarTerm::IntegerField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: place,
+                    path,
+                    scalar_type,
+                },
+                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: place,
+                    path,
+                },
+                _ => unreachable!("checked above"),
+            };
+            predicate.push(crate::canonical::equal(actual, expected, id)?);
+        }
+        self.invariants.push(terminal_psi::ScalarBlockInvariant {
+            machine: id,
+            header: check,
+            predicate: crate::canonical::conjunction(predicate, id)?,
+            arrivals: Vec::new(),
+        });
+        self.jump_with_structural(
+            check,
+            arg_ids,
+            vec![StructuralArgument::whole(value, StructuralAccess::Owned)],
+            expression.source,
+        )?;
+        self.enter(check);
+        Ok(Reached::Value(Located {
+            root: place,
+            place: exact,
+            path: Vec::new(),
+            record,
+            fresh: true,
+        }))
+    }
+}
+
+fn collect_scalar_value_ids(
+    term: &semantic_vocabulary::ScalarTerm,
+    out: &mut Vec<(semantic_vocabulary::ValueId, ScalarType)>,
+) {
+    let mut pending = vec![term];
+    while let Some(current) = pending.pop() {
+        if let semantic_vocabulary::ScalarTerm::Value { id, scalar_type } = *current {
+            if !out.iter().any(|(existing, _)| *existing == id) {
+                out.push((id, scalar_type));
+            }
+        } else {
+            pending.extend(current.operands());
+        }
+    }
+}
+
+fn remap_scalar_value_ids(
+    term: &mut semantic_vocabulary::ScalarTerm,
+    remap: &[(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId)],
+) {
+    let mut pending = vec![term];
+    while let Some(current) = pending.pop() {
+        if let semantic_vocabulary::ScalarTerm::Value { id, .. } = current {
+            if let Some((_, replacement)) = remap.iter().find(|(original, _)| original == id) {
+                *id = *replacement;
+            }
+        } else {
+            pending.extend(current.operands_mut());
+        }
+    }
+}
+
+impl<'a> Lowering<'a> {
     /// The multiplicity the root `value` was declared with, which a cast
     /// passes on unchanged: a freshly formed reference owns its loan and is
     /// affine although its type permits copies
@@ -3320,6 +3546,9 @@ impl<'a> Lowering<'a> {
                 clauses,
                 stated,
             } => self.requalify(operand, expression, clauses, Some(stated)),
+            ExpressionKind::RequireValueIndices { operand, indices } => {
+                self.require_value_indices(operand, indices, expression)
+            }
             ExpressionKind::Borrow { access, place, .. } => {
                 let StorageShape::Reference {
                     referent,
@@ -4273,9 +4502,11 @@ impl<'a> Lowering<'a> {
                 },
             });
         }
+        let mut captured_erased = Vec::with_capacity(erased.len());
         for (field, expression) in erased {
             let witness = self.witness(expression)?;
             let term = witness.term(&self.erased_applications);
+            captured_erased.push((*field, term.clone()));
             self.tables
                 .erased_field_terms
                 .push(terminal_check_tables::ErasedFieldTerm {
@@ -4292,6 +4523,9 @@ impl<'a> Lowering<'a> {
                 fields: initializers,
             },
         )?;
+        for (field, term) in captured_erased {
+            self.place_value_indices.insert((root, field), term);
+        }
         let at = ProgramPoint::AfterOperation(operation);
         for (field, operand) in roster {
             let leaf = self.project(exact, Segment::Field(field.id))?;

@@ -1811,6 +1811,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         | E::CollectionMeasure { base, .. }
         | E::ByteSequencePredicate { base, .. }
         | E::Establish { operand: base, .. }
+        | E::RequireValueIndices { operand: base, .. }
         | E::Payload { base, .. }
         | E::IsCase { subject: base, .. }
         | E::Not(base)
