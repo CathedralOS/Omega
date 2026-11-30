@@ -1747,7 +1747,7 @@ pub(crate) fn check<'a>(
                         let mut verdicts = Vec::with_capacity(items.len());
                         for (slot, index, obligation, edge, point, prop) in items {
                             let verdict = match knowledge {
-                                Ok(knowledge) => crate::decide_indexed_cached(
+                                Ok(knowledge) => crate::decide_indexed_with_arrivals(
                                     context,
                                     graph,
                                     tables_ref,
