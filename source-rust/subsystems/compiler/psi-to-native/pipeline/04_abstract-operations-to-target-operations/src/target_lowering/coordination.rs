@@ -172,9 +172,102 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
             reason: "function metadata roster differs",
         });
     }
+    let lower_one = |types: &StructuralTypeLookup<'_>,
+                     (function, optimized): (
+        &abstract_operations::AbstractFunction,
+        &optimization_unit::PsiOptimizationFunction,
+    )| {
+        if function.machine != optimized.machine {
+            return Err(LoweringError::FunctionContract {
+                machine: function.machine,
+                reason: "function metadata identity differs",
+            });
+        }
+        let mut lowered = lower_function(
+            function,
+            optimized,
+            target,
+            profile,
+            &functions_by_machine,
+            &plan.dynamic_dispatch,
+            &plan.callables,
+            borrowed_reference_sources
+                .get(&function.machine)
+                .cloned()
+                .unwrap_or_default(),
+            stored_reference_effects.clone(),
+            &scalar_abis,
+            types,
+            &boundary_machines,
+            &settlements_by_boundary,
+            &installed_by_call,
+            &native_callbacks_by_operation,
+            verified_input.map(|input| input.installed_interrupts()),
+        )
+        .inspect_err(|error| {
+            if std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some()
+                && matches!(error, LoweringError::InvalidStructuralValueInput { reason, .. }
+                    if *reason == "view discard has no affine descriptor carrier")
+            {
+                let declaration = verified_input.and_then(|input| {
+                    let module = input.module();
+                    let declaration = module.machine(function.machine)?.declaration.as_ref()?;
+                    Some((
+                        module.identities.text(declaration.machine.identity()),
+                        module.identities.text(declaration.state.identity()),
+                        module.identities.text(declaration.callable),
+                    ))
+                });
+                eprintln!(
+                    "descriptor-discard catalog machine={:?} entry={:?} declaration={declaration:?} result={:?}",
+                    function.machine, function.entry, function.result,
+                );
+            }
+        })?;
+        if let Some(plan) =
+            verified_input.and_then(|facts| facts.assembly_call_plan(function.machine))
+        {
+            lowered.assembly_return = Some(plan.result);
+            lowered
+                .assembly_register_versions
+                .clone_from(&plan.assembly_register_versions);
+        }
+        lowered.scalar_abi = scalar_abis.get(&function.machine).cloned();
+        lowered.mixed_structural_scalar_abi =
+            mixed_structural_scalar_abis.get(&function.machine).cloned();
+        Ok::<TargetFunction, LoweringError>(lowered)
+    };
+    let functions = if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
+        use rayon::prelude::*;
+        plan.functions
+            .par_iter()
+            .zip(unit.functions.par_iter())
+            .map_init(
+                || {
+                    StructuralTypeLookup::new(
+                        &plan.structural_types,
+                        target,
+                        verified_input,
+                        borrowed_layouts.layouts(),
+                    )
+                    .expect("structural types already validated")
+                },
+                |types, pair| lower_one(types, pair),
+            )
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        plan.functions
+            .iter()
+            .zip(&unit.functions)
+            .map(|pair| lower_one(&structural_types, pair))
+            .collect::<Result<Vec<_>, _>>()?
+    };
     let mut target_plan = TargetOperationPlan {
         publication: crate::preparation::capture_source_publication(plan).map_err(|reason| {
-            LoweringError::Publication { machine: plan.entry, reason }
+            LoweringError::Publication {
+                machine: plan.entry,
+                reason,
+            }
         })?,
         borrowed_storage_layouts: borrowed_layouts.clone(),
         psi: plan.psi,
@@ -185,67 +278,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
             .values()
             .flat_map(|callbacks| callbacks.iter().cloned())
             .collect(),
-        functions: plan
-            .functions
-            .iter()
-            .zip(&unit.functions)
-            .map(|(function, optimized)| {
-                if function.machine != optimized.machine {
-                    return Err(LoweringError::FunctionContract {
-                        machine: function.machine,
-                        reason: "function metadata identity differs",
-                    });
-                }
-                let mut lowered = lower_function(
-                    function,
-                    optimized,
-                    target,
-                    profile,
-                    &functions_by_machine,
-                    &plan.dynamic_dispatch,
-                    &plan.callables,
-                    borrowed_reference_sources
-                        .get(&function.machine)
-                        .cloned()
-                        .unwrap_or_default(),
-                    stored_reference_effects.clone(),
-                    &scalar_abis,
-                    &structural_types,
-                    &boundary_machines,
-                    &settlements_by_boundary,
-                    &installed_by_call,
-                    &native_callbacks_by_operation,
-                    verified_input.map(|input| input.installed_interrupts()),
-                ).inspect_err(|error| {
-                    if std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some()
-                        && matches!(error, LoweringError::InvalidStructuralValueInput { reason, .. }
-                            if *reason == "view discard has no affine descriptor carrier")
-                    {
-                        let declaration = verified_input.and_then(|input| {
-                            let module = input.module();
-                            let declaration = module.machine(function.machine)?.declaration.as_ref()?;
-                            Some((
-                                module.identities.text(declaration.machine.identity()),
-                                module.identities.text(declaration.state.identity()),
-                                module.identities.text(declaration.callable),
-                            ))
-                        });
-                        eprintln!(
-                            "descriptor-discard catalog machine={:?} entry={:?} declaration={declaration:?} result={:?}",
-                            function.machine, function.entry, function.result,
-                        );
-                    }
-                })?;
-                if let Some(plan) = verified_input.and_then(|facts| facts.assembly_call_plan(function.machine)) {
-                    lowered.assembly_return = Some(plan.result);
-                    lowered.assembly_register_versions.clone_from(&plan.assembly_register_versions);
-                }
-                lowered.scalar_abi = scalar_abis.get(&function.machine).cloned();
-                lowered.mixed_structural_scalar_abi =
-                    mixed_structural_scalar_abis.get(&function.machine).cloned();
-                Ok::<TargetFunction, LoweringError>(lowered)
-            })
-            .collect::<Result<Vec<_>, _>>()?,
+        functions,
     };
     super::function_contract::retain(plan, unit, &mut target_plan)?;
     super::call_result_origins::retain(

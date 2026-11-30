@@ -67,11 +67,21 @@ fn abstract_graph_with_slots<'function, 'boundary>(
     callables: &terminal_psi::TerminalCallableCatalog,
     slot_kind: kernel::DescriptorSlotKind,
 ) -> Option<Vec<DescriptorMachine>> {
-    let functions = functions
-        .into_iter()
-        .map(reconstruct_psi_optimization_function_seed)
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
+    let raw_functions = functions.into_iter().collect::<Vec<_>>();
+    let functions = if worker_budget::current_workers() > 1 && raw_functions.len() >= 2 {
+        use rayon::prelude::*;
+        raw_functions
+            .par_iter()
+            .map(|f| reconstruct_psi_optimization_function_seed(f))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?
+    } else {
+        raw_functions
+            .into_iter()
+            .map(reconstruct_psi_optimization_function_seed)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?
+    };
     catalog_graph(
         functions.iter(),
         boundaries,
@@ -93,14 +103,25 @@ pub fn abstract_reference_catalog_graph_with_boundary_preservation<'function, 'b
     operation: impl for<'node> Fn(
         &PsiOptimizationFunction,
         &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>,
-    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool,
+    ) -> Option<Cow<'node, O>>
+    + Sync,
+    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
 ) -> Option<Vec<DescriptorMachine>> {
-    let functions = functions
-        .into_iter()
-        .map(reconstruct_psi_optimization_function_seed)
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
+    let raw_functions = functions.into_iter().collect::<Vec<_>>();
+    let functions = if worker_budget::current_workers() > 1 && raw_functions.len() >= 2 {
+        use rayon::prelude::*;
+        raw_functions
+            .par_iter()
+            .map(|f| reconstruct_psi_optimization_function_seed(f))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?
+    } else {
+        raw_functions
+            .into_iter()
+            .map(reconstruct_psi_optimization_function_seed)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?
+    };
     optimized_reference_catalog_graph_with_boundary_preservation(
         functions.iter(),
         boundaries,
@@ -121,7 +142,8 @@ pub fn optimized_catalog_graph<'function, 'boundary>(
     operation: impl for<'node> Fn(
         &PsiOptimizationFunction,
         &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>,
+    ) -> Option<Cow<'node, O>>
+    + Sync,
 ) -> Option<Vec<DescriptorMachine>> {
     catalog_graph(
         functions,
@@ -144,7 +166,8 @@ pub fn optimized_reference_catalog_graph<'function, 'boundary>(
     operation: impl for<'node> Fn(
         &PsiOptimizationFunction,
         &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>,
+    ) -> Option<Cow<'node, O>>
+    + Sync,
 ) -> Option<Vec<DescriptorMachine>> {
     optimized_reference_catalog_graph_with_boundary_preservation(
         functions,
@@ -166,8 +189,9 @@ pub fn optimized_reference_catalog_graph_with_boundary_preservation<'function, '
     operation: impl for<'node> Fn(
         &PsiOptimizationFunction,
         &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>,
-    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool,
+    ) -> Option<Cow<'node, O>>
+    + Sync,
+    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
 ) -> Option<Vec<DescriptorMachine>> {
     catalog_graph(
         functions,
@@ -190,25 +214,30 @@ fn catalog_graph<'function, 'boundary>(
     operation: impl for<'node> Fn(
         &PsiOptimizationFunction,
         &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>,
+    ) -> Option<Cow<'node, O>>
+    + Sync,
     slot_kind: kernel::DescriptorSlotKind,
-    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool,
+    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
 ) -> Option<Vec<DescriptorMachine>> {
     let functions = functions.into_iter().collect::<Vec<_>>();
     let boundaries = boundaries.into_iter().collect::<Vec<_>>();
+    let mut identities = BTreeSet::new();
+    for function in &functions {
+        if !identities.insert(function.machine) {
+            return None;
+        }
+    }
     let track_native_address_effects = functions.iter().any(|function| {
         function
             .block_nodes()
             .any(|node| matches!(node.operation, O::BorrowAt { .. }))
     });
-    let build = |selector_graph: Option<&[DescriptorMachine]>| {
-        let mut identities = BTreeSet::new();
+    let parallel = worker_budget::current_workers() > 1 && functions.len() >= 2;
+    let initial = if parallel {
+        use rayon::prelude::*;
         functions
-            .iter()
+            .par_iter()
             .map(|function| {
-                if !identities.insert(function.machine) {
-                    return None;
-                }
                 adapt(
                     types,
                     &boundaries,
@@ -219,29 +248,99 @@ fn catalog_graph<'function, 'boundary>(
                     &operation,
                     slot_kind,
                     &preserves_boundary,
-                    selector_graph,
+                    None,
                     track_native_address_effects,
                 )
             })
-            .collect::<Option<Vec<_>>>()
-    };
-    let initial = build(None)?;
-    if !functions.iter().any(|function| {
-        function.block_nodes().any(|node| {
-            operation(function, node).is_some_and(|operation| {
-                matches!(
-                    operation.as_ref(),
-                    O::CallStructural {
-                        callee: abstract_operations::AbstractCallTarget::Dynamic { .. },
-                        ..
-                    }
+            .collect::<Option<Vec<_>>>()?
+    } else {
+        functions
+            .iter()
+            .map(|function| {
+                adapt(
+                    types,
+                    &boundaries,
+                    dynamic_dispatch,
+                    callables,
+                    &functions,
+                    function,
+                    &operation,
+                    slot_kind,
+                    &preserves_boundary,
+                    None,
+                    track_native_address_effects,
                 )
             })
+            .collect::<Option<Vec<_>>>()?
+    };
+    let dynamic_indices: Vec<usize> = functions
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, function)| {
+            function
+                .block_nodes()
+                .any(|node| {
+                    operation(function, node).is_some_and(|op| {
+                        matches!(
+                            op.as_ref(),
+                            O::CallStructural {
+                                callee: abstract_operations::AbstractCallTarget::Dynamic { .. },
+                                ..
+                            }
+                        )
+                    })
+                })
+                .then_some(idx)
         })
-    }) {
+        .collect();
+    if dynamic_indices.is_empty() {
         return Some(initial);
     }
-    build(Some(&initial))
+    let updated = if parallel && dynamic_indices.len() >= 2 {
+        use rayon::prelude::*;
+        dynamic_indices
+            .par_iter()
+            .map(|&idx| {
+                adapt(
+                    types,
+                    &boundaries,
+                    dynamic_dispatch,
+                    callables,
+                    &functions,
+                    functions[idx],
+                    &operation,
+                    slot_kind,
+                    &preserves_boundary,
+                    Some(&initial),
+                    track_native_address_effects,
+                )
+            })
+            .collect::<Option<Vec<_>>>()?
+    } else {
+        dynamic_indices
+            .iter()
+            .map(|&idx| {
+                adapt(
+                    types,
+                    &boundaries,
+                    dynamic_dispatch,
+                    callables,
+                    &functions,
+                    functions[idx],
+                    &operation,
+                    slot_kind,
+                    &preserves_boundary,
+                    Some(&initial),
+                    track_native_address_effects,
+                )
+            })
+            .collect::<Option<Vec<_>>>()?
+    };
+    let mut result = initial;
+    for (idx, machine) in dynamic_indices.into_iter().zip(updated) {
+        result[idx] = machine;
+    }
+    Some(result)
 }
 
 fn record_escaped_invocation(

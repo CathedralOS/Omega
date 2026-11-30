@@ -35,6 +35,7 @@ dependencies = [
  "optimization-unit-semantics",
  "provider-admission",
  "psi-target-layouts",
+ "rayon",
  "runtime-abi",
  "semantic-vocabulary",
  "structural-storage",
@@ -47,6 +48,7 @@ dependencies = [
  "terminal-semantics",
  "terminal-work",
  "verified-optimization-input",
+ "worker-budget",
 ]
 
 [[package]]
@@ -1956,10 +1958,12 @@ version = "0.1.0"
 dependencies = [
  "abstract-operations",
  "optimization-unit",
+ "rayon",
  "semantic-vocabulary",
  "structural-storage-queries",
  "terminal-psi",
  "terminal-semantics",
+ "worker-budget",
 ]
 
 [[package]]
