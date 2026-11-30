@@ -285,8 +285,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .snapshots
             .get(&identity)
             .and_then(|cached| cached.ready())
-            .map(|prepared| &prepared.before)
-            .and_then(|states| states.get(&position))
+            .and_then(|prepared| prepared.state_at(&position))
         else {
             return FlowFeasibility::Unknown;
         };
@@ -309,8 +308,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .snapshots
             .get(&identity)
             .and_then(|cached| cached.ready())
-            .map(|prepared| &prepared.before)
-            .and_then(|states| states.get(&position))
+            .and_then(|prepared| prepared.state_at(&position))
         else {
             return false;
         };
@@ -333,8 +331,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .snapshots
             .get(&identity)?
             .ready()?
-            .before
-            .get(&position)?;
+            .state_at(&position)?;
         super::case_flow::established_case(
             &self.replay,
             machine,
@@ -510,8 +507,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .snapshots
             .get(&identity)?
             .ready()?
-            .before
-            .get(&position)?;
+            .state_at(&position)?;
         Self::resolved_storage(&self.replay, machine, state, location)?
             .local_coordinate()
             .cloned()
@@ -534,8 +530,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .snapshots
             .get(&identity)?
             .ready()?
-            .before
-            .get(&at)?;
+            .state_at(&at)?;
         let values = self.replay.read(machine, state, slot)?;
         if values.is_empty() {
             return None;
@@ -674,7 +669,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .snapshots
             .get(&machine.id)
             .and_then(|row| row.ready())
-            .and_then(|ready| ready.before.get(&position))
+            .and_then(|ready| ready.state_at(&position))
             .ok_or(detail)?;
         self.replay.checked_storage_family_if_active(
             graph,
@@ -726,7 +721,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .snapshots
             .get(&identity)
             .and_then(|cached| cached.ready())
-            .and_then(|ready| ready.before.get(&position))
+            .and_then(|ready| ready.state_at(&position))
             .ok_or("captured storage position has no reachable snapshot")?;
         let resolution = Self::resolved_storage(&self.replay, machine, state, location)
             .or_else(|| Self::local_input_home(location, &package_homes))
@@ -760,7 +755,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .snapshots
             .get(&identity)
             .and_then(|cached| cached.ready())
-            .and_then(|ready| ready.before.get(&position))
+            .and_then(|ready| ready.state_at(&position))
             .ok_or("borrowed argument has no reachable formation snapshot")?;
         let root = *machine
             .place_types
@@ -874,9 +869,13 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Option<Vec<DescriptorLocation>> {
         self.replay.prepare_states(identity)?;
         let machine = self.replay.machine(identity)?;
-        let states = &self.replay.snapshots.get(&identity)?.ready()?.before;
-        self.replay
-            .storage_origins(machine, states.get(&position)?, location)
+        let state = self
+            .replay
+            .snapshots
+            .get(&identity)?
+            .ready()?
+            .state_at(&position)?;
+        self.replay.storage_origins(machine, state, location)
     }
 
     /// A write matters even if the old value is restored before return.
@@ -1046,9 +1045,14 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Option<Vec<DescriptorPayloadTarget>> {
         self.replay.prepare_states(identity)?;
         let machine = self.replay.machine(identity)?;
-        let states = &self.replay.snapshots.get(&identity)?.ready()?.before;
+        let state = self
+            .replay
+            .snapshots
+            .get(&identity)?
+            .ready()?
+            .state_at(&position)?;
         self.replay
-            .contents_targets(machine, states.get(&position)?, query)
+            .contents_targets(machine, state, query)
             .map(|targets| targets.into_iter().collect())
     }
 
@@ -1133,11 +1137,14 @@ impl<'a> DescriptorAnalysis<'a> {
     ) -> Option<Vec<DescriptorSourceOrigin>> {
         self.replay.prepare_states(identity)?;
         let machine = self.replay.machine(identity)?;
-        let states = &self.replay.snapshots.get(&identity)?.ready()?.before;
-        self.replay.symbolic(
-            machine,
-            read(&self.replay, machine, states.get(&position)?)?,
-        )
+        let state = self
+            .replay
+            .snapshots
+            .get(&identity)?
+            .ready()?
+            .state_at(&position)?;
+        self.replay
+            .symbolic(machine, read(&self.replay, machine, state)?)
     }
 
     /// The address of a reference inside a borrowed slice is distinct from
@@ -1340,15 +1347,14 @@ impl<'a> DescriptorAnalysis<'a> {
             .replay
             .machine(identity)
             .ok_or_else(|| format!("{}: descriptor machine is absent", context()))?;
-        let states = self
+        let prepared = self
             .replay
             .snapshots
             .get(&identity)
             .and_then(|cached| cached.ready())
-            .map(|prepared| &prepared.before)
             .ok_or_else(|| format!("{}: descriptor snapshots are absent", context()))?;
-        let state = states
-            .get(&position)
+        let state = prepared
+            .state_at(&position)
             .ok_or_else(|| format!("{}: the query point is unreachable", context()))?;
         let value = self.replay.read(machine, state, location);
         let missing_value = value.is_none();
@@ -1434,8 +1440,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .snapshots
             .get(&identity)?
             .ready()?
-            .before
-            .get(&position)?;
+            .state_at(&position)?;
         self.replay.symbolic(
             machine,
             self.replay
@@ -2010,12 +2015,12 @@ impl<'a> DescriptorAnalysis<'a> {
             .replay
             .machine(identity)
             .ok_or_else(|| incomplete(None))?;
-        let states = self
+        let (states, pruned_states) = self
             .replay
             .snapshots
             .get(&identity)
             .and_then(|cached| cached.ready())
-            .map(|prepared| prepared.before.clone())
+            .map(|prepared| (prepared.before.clone(), prepared.pruned_before.clone()))
             .ok_or_else(|| incomplete(None))?;
         let mut flow = machine.flow.clone();
         let normal_exits = machine
@@ -2024,7 +2029,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .copied()
             .collect::<BTreeSet<_>>();
         for (position, step) in &mut flow {
-            let Some(before) = states.get(position) else {
+            let Some(before) = states.get(position).or_else(|| pruned_states.get(position)) else {
                 continue;
             };
             self.resolve_copied_fields(machine, *position, before, step);
@@ -2695,6 +2700,27 @@ impl<'a> DescriptorAnalysis<'a> {
                     }
                 };
                 let pair = (canonical(&source)?, destination.clone());
+                if spatial
+                    && matches!(origin, DescriptorStoredOrigin::Parameter { .. })
+                    && residence_rules.is_some()
+                    && let Some(referent_at) = pair
+                        .0
+                        .path
+                        .iter()
+                        .position(|segment| matches!(segment, DescriptorPathSegment::Referent))
+                {
+                    // When canonicalization cannot resolve past a `Referent`
+                    // (for example, a reference to a runtime-indexed element),
+                    // the call derives from the lending descriptor's address
+                    // rather than capturing new inline storage from the
+                    // reference place itself.
+                    let descriptor = DescriptorLocation {
+                        root: pair.0.root,
+                        path: pair.0.path[..referent_at].to_vec(),
+                    };
+                    step.derivations.push((descriptor, destination.clone()));
+                    continue;
+                }
                 if spatial
                     && matches!(origin, DescriptorStoredOrigin::Parameter { .. })
                     && let Some(rules) = residence_rules.as_deref_mut()

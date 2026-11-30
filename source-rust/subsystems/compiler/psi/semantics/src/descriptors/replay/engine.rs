@@ -515,6 +515,11 @@ fn direct_target_summary(target: &DescriptorInvocationTarget) -> Option<Summary>
 /// for its cleanup-action or normal-exit history.
 pub(crate) struct PreparedStates {
     pub(crate) before: Arc<States>,
+    /// Pre-operation snapshots for case-pruned (provably unreachable) blocks,
+    /// kept separate from `before` so frames, summaries, effects, and
+    /// reachability stay strictly over reachable executions while per-position
+    /// loan and storage checks on exhaustive arms still see live outer borrows.
+    pub(crate) pruned_before: States,
     pub(crate) arrivals: States,
     pub(crate) invocations: InvocationStates,
     pub(crate) normal_exits: States,
@@ -523,6 +528,14 @@ pub(crate) struct PreparedStates {
     pub(crate) callees: Vec<MachineId>,
     #[cfg(test)]
     visits: usize,
+}
+
+impl PreparedStates {
+    pub(crate) fn state_at(&self, position: &DescriptorPosition) -> Option<&State> {
+        self.before
+            .get(position)
+            .or_else(|| self.pruned_before.get(position))
+    }
 }
 
 pub(crate) enum PreparedStateCache {
@@ -648,6 +661,7 @@ pub(crate) struct DescriptorReadDepth<'state> {
     depth: std::cell::Cell<usize>,
     pub(super) captured: std::cell::Cell<Option<(MachineId, DescriptorPosition)>>,
     pub(super) history: Option<(&'state DescriptorMachine, &'state States)>,
+    pub(super) history_fallback: Option<&'state States>,
     pub(super) live: Option<(&'state DescriptorMachine, &'state State)>,
 }
 
@@ -666,6 +680,20 @@ impl<'state> DescriptorReadDepth<'state> {
     ) -> Self {
         Self {
             history: history.map(|history| (machine, history)),
+            live: Some((machine, live)),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn at_with_fallback(
+        machine: &'state DescriptorMachine,
+        live: &'state State,
+        history: &'state States,
+        fallback: &'state States,
+    ) -> Self {
+        Self {
+            history: Some((machine, history)),
+            history_fallback: Some(fallback),
             live: Some((machine, live)),
             ..Default::default()
         }
@@ -3443,18 +3471,30 @@ impl<'a> Replay<'a> {
         source: &NativeAddressObservation,
         reads: &DescriptorReadDepth<'_>,
     ) -> Value {
-        let history = reads
-            .history
-            .filter(|(owner, _)| owner.id == machine.id)
-            .map(|(_, rows)| rows)
-            .or_else(|| {
-                self.snapshots
-                    .get(&machine.id)?
-                    .ready()
-                    .map(|prepared| prepared.before.as_ref())
+        let (state, history, fallback) = if let Some((owner, primary)) =
+            reads.history.filter(|(owner, _)| owner.id == machine.id)
+        {
+            let state = primary.get(&source.at).or_else(|| {
+                reads
+                    .history_fallback
+                    .and_then(|extra| extra.get(&source.at))
             })?;
-        let state = history.get(&source.at)?;
-        let observed = DescriptorReadDepth::at(machine, state, Some(history));
+            (state, Some((owner, primary)), reads.history_fallback)
+        } else {
+            let prepared = self.snapshots.get(&machine.id)?.ready()?;
+            let state = prepared.state_at(&source.at)?;
+            (
+                state,
+                Some((machine, prepared.before.as_ref())),
+                Some(&prepared.pruned_before),
+            )
+        };
+        let observed = DescriptorReadDepth {
+            history,
+            history_fallback: fallback,
+            live: Some((machine, state)),
+            ..Default::default()
+        };
         if source.storage_address {
             let value = self.capture_storage(machine, state, &source.location, &observed);
             self.project(machine, value, source.projection.as_ref())
@@ -4209,6 +4249,7 @@ impl<'a> Replay<'a> {
         edge: Option<semantic_vocabulary::EdgeId>,
         mut current: State,
         history: &States,
+        history_fallback: Option<&States>,
         depth: usize,
         case_storage: &super::case_flow::Storage,
         snapshots: &mut InvocationStates,
@@ -4243,7 +4284,12 @@ impl<'a> Replay<'a> {
             }
             previous = Some(action_ordinal);
             snapshots.insert((position, call.owner), current.clone());
-            let reads = DescriptorReadDepth::at(machine, &current, Some(history));
+            let reads = match history_fallback {
+                Some(fallback) => {
+                    DescriptorReadDepth::at_with_fallback(machine, &current, history, fallback)
+                }
+                None => DescriptorReadDepth::at(machine, &current, Some(history)),
+            };
             let mut after = current.clone();
             self.apply_invocation(
                 machine,
@@ -4270,7 +4316,7 @@ impl<'a> Replay<'a> {
         match owner {
             DescriptorInvocationOwner::Operation(_)
             | DescriptorInvocationOwner::InvokeNoNormal(_) => {
-                self.snapshots.get(&machine)?.ready()?.before.get(&position)
+                self.snapshots.get(&machine)?.ready()?.state_at(&position)
             }
             DescriptorInvocationOwner::Cleanup { .. } => self
                 .snapshots
@@ -4392,6 +4438,7 @@ impl<'a> Replay<'a> {
         let mut arrivals = States::new();
         let mut invocation_states = InvocationStates::new();
         let mut normal_exits = States::new();
+        let mut pruned_edges: BTreeMap<(DescriptorPosition, usize), State> = BTreeMap::new();
         // Visit a branch join after its acyclic predecessors. A backedge still
         // requeues a changed state, and several arrivals only queue it once.
         let ranks: BTreeMap<_, _> = order
@@ -4571,6 +4618,7 @@ impl<'a> Replay<'a> {
                     calls.first().copied(),
                     after.clone(),
                     &states,
+                    None,
                     depth,
                     &case_storage,
                     &mut invocation_states,
@@ -4613,6 +4661,9 @@ impl<'a> Replay<'a> {
                     .and_then(|cases| cases.get(ordinal))
                     && !super::case_flow::select(self, machine, &mut selected, predicate, *truth)?
                 {
+                    if self.call_inputs.is_none() {
+                        pruned_edges.insert((position, ordinal), selected);
+                    }
                     continue;
                 }
                 *failure = incomplete(
@@ -4625,6 +4676,7 @@ impl<'a> Replay<'a> {
                     edge.edge,
                     selected.clone(),
                     &states,
+                    None,
                     depth,
                     &case_storage,
                     &mut invocation_states,
@@ -4650,6 +4702,18 @@ impl<'a> Replay<'a> {
                 }
             }
         }
+        let pruned_before = self.replay_pruned_case_arms(
+            machine,
+            &order,
+            &ranks,
+            &states,
+            pruned_edges,
+            depth,
+            &case_storage,
+            &normal_exit_positions,
+            &mut arrivals,
+            &mut invocation_states,
+        );
         let states = Arc::new(states);
         let mut callees = self
             .requested
@@ -4662,6 +4726,7 @@ impl<'a> Replay<'a> {
             identity,
             PreparedStateCache::Ready(PreparedStates {
                 before: states.clone(),
+                pruned_before,
                 arrivals,
                 invocations: invocation_states,
                 normal_exits,
@@ -4671,6 +4736,305 @@ impl<'a> Replay<'a> {
             }),
         );
         Some(states)
+    }
+
+    /// Populate fallback snapshots for blocks reached only through case-pruned
+    /// edges (for example, an exhaustive match arm on a callee whose current
+    /// body returns only one variant). Never mutates `reachable` or
+    /// `normal_exits`, so summaries, frames, and reachable joins stay exact.
+    #[allow(clippy::too_many_arguments)]
+    fn replay_pruned_case_arms(
+        &mut self,
+        machine: &DescriptorMachine,
+        order: &[DescriptorPosition],
+        ranks: &BTreeMap<DescriptorPosition, usize>,
+        reachable: &States,
+        pruned_edges: BTreeMap<(DescriptorPosition, usize), State>,
+        depth: usize,
+        case_storage: &super::case_flow::Storage,
+        normal_exit_positions: &BTreeSet<DescriptorPosition>,
+        arrivals: &mut States,
+        invocation_states: &mut InvocationStates,
+    ) -> States {
+        if pruned_edges.is_empty() {
+            return States::new();
+        }
+        let mut pruned = States::new();
+        let mut pending = BTreeSet::new();
+        for ((position, ordinal), mut selected) in pruned_edges {
+            let Some(step) = machine.flow.get(&position) else {
+                continue;
+            };
+            let Some(edge) = step.successors.get(ordinal) else {
+                continue;
+            };
+            if reachable.contains_key(&edge.target) {
+                continue;
+            }
+            if let Some((predicate, truth)) = machine
+                .case_successors
+                .get(&position)
+                .and_then(|cases| cases.get(ordinal))
+                && super::case_flow::assume(self, machine, &mut selected, predicate, *truth)
+                    .is_none()
+            {
+                continue;
+            }
+            let Some(completed) = self.apply_cleanup_calls(
+                machine,
+                position,
+                edge.edge,
+                selected.clone(),
+                reachable,
+                Some(&pruned),
+                depth,
+                case_storage,
+                invocation_states,
+            ) else {
+                continue;
+            };
+            let carried = {
+                let reads =
+                    DescriptorReadDepth::at_with_fallback(machine, &selected, reachable, &pruned);
+                let Some(carried) =
+                    self.transfer_edge(machine, &selected, &completed, edge, case_storage, &reads)
+                else {
+                    continue;
+                };
+                carried
+            };
+            match pruned.get_mut(&edge.target) {
+                None => {
+                    pruned.insert(edge.target, carried);
+                    pending.insert(ranks[&edge.target]);
+                }
+                Some(existing) => {
+                    if merge_state(existing, &carried) {
+                        pending.insert(ranks[&edge.target]);
+                    }
+                }
+            }
+        }
+        let mut visits = 0usize;
+        let visit_bound = machine.flow.len().saturating_mul(64).max(256);
+        while let Some(rank) = pending.pop_last() {
+            let position = order[rank];
+            if reachable.contains_key(&position) {
+                continue;
+            }
+            visits += 1;
+            if visits > visit_bound {
+                break;
+            }
+            let Some(before) = pruned.get(&position).cloned() else {
+                continue;
+            };
+            let Some(step) = machine.flow.get(&position) else {
+                continue;
+            };
+            let Some(after) = (|| {
+                let reads =
+                    DescriptorReadDepth::at_with_fallback(machine, &before, reachable, &pruned);
+                let mut after = self.transfer(
+                    machine,
+                    &before,
+                    &step.definitions,
+                    &step.consumed,
+                    step.derivations
+                        .iter()
+                        .map(|(source, destination)| (source, destination)),
+                    super::case_flow::Transfer::Operation {
+                        position,
+                        reads: &reads,
+                    },
+                    case_storage,
+                )?;
+                after.contents_invalidated |=
+                    machine.unresolved_contents_writes.contains(&position);
+                if machine.unresolved_contents_writes.contains(&position)
+                    || machine
+                        .direct_call(position)
+                        .is_some_and(|call| !call.argument_contents.iter().all(Option::is_some))
+                {
+                    after.cases = Arc::default();
+                }
+                if let Some(constructors) = machine.case_constructors.get(&position) {
+                    for constructor in constructors {
+                        super::case_flow::establish(self, machine, &mut after, constructor)?;
+                    }
+                }
+                if let Some(transfers) = machine.contents_transfers.get(&position) {
+                    self.transfer_contents(
+                        machine,
+                        &before,
+                        &mut after,
+                        transfers,
+                        &step.derivations,
+                        &reads,
+                    );
+                }
+                if let Some(origins) = machine.originations.get(&position) {
+                    let completed = Some((machine.id, (position.0, position.1.checked_add(1)?)));
+                    for (location, origin) in origins {
+                        let origin = if matches!(origin, DescriptorCallOrigin::Argument { source, projection } if *source == location.root && location.path.is_empty() && projection == &Projection::new(&[]))
+                            && machine.place_types.get(&location.root).is_some_and(|ty| {
+                                !self.is_descriptor(*ty)
+                                    || machine
+                                        .sequence_construction(self.types, location.root, completed)
+                                        .is_some()
+                            }) {
+                            Origin::Storage(location.clone())
+                        } else {
+                            Origin::Backing(origin.clone())
+                        };
+                        after
+                            .slots_mut()
+                            .insert(location.clone(), Some(BTreeSet::from([origin])));
+                    }
+                }
+                if let Some(formation) = step.native_borrow.as_deref() {
+                    let (destination, sources) = formation;
+                    let mut values = BTreeSet::new();
+                    if let Some(issued) = machine.originations.get(&position) {
+                        for (location, origin) in issued {
+                            if location == destination
+                                && matches!(origin, DescriptorCallOrigin::NativeAddress { .. })
+                            {
+                                values.insert(Origin::Backing(origin.clone()));
+                            }
+                        }
+                    }
+                    for source in sources {
+                        values.extend(self.observed_native_source(machine, source, &reads)?);
+                    }
+                    after.slots_mut().insert(destination.clone(), Some(values));
+                }
+                if let Some(call) = machine.direct_call(position)
+                    && call.argument_contents.iter().all(Option::is_some)
+                    && self
+                        .apply_invocation(
+                            machine,
+                            &before,
+                            &mut after,
+                            call,
+                            depth,
+                            case_storage,
+                            &reads,
+                        )
+                        .is_err()
+                {
+                    return None;
+                }
+                Some(after)
+            })() else {
+                continue;
+            };
+            if step.successors.iter().any(|edge| {
+                edge.bindings
+                    .iter()
+                    .any(|binding| matches!(binding.source, DescriptorFlowSource::Contents(_)))
+            }) {
+                arrivals.insert(position, after.clone());
+            }
+            if normal_exit_positions.contains(&position) {
+                let calls = machine
+                    .calls
+                    .get(&position)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|call| match call.owner {
+                        DescriptorInvocationOwner::Cleanup { edge, .. } => Some(edge),
+                        _ => None,
+                    })
+                    .collect::<BTreeSet<_>>();
+                if calls.len() <= 1 {
+                    let _ = self.apply_cleanup_calls(
+                        machine,
+                        position,
+                        calls.first().copied(),
+                        after.clone(),
+                        reachable,
+                        Some(&pruned),
+                        depth,
+                        case_storage,
+                        invocation_states,
+                    );
+                }
+            }
+            for (ordinal, edge) in step.successors.iter().enumerate() {
+                if reachable.contains_key(&edge.target) || !machine.flow.contains_key(&edge.target)
+                {
+                    continue;
+                }
+                let mut selected = after.clone();
+                if let Some((predicate, truth)) = machine
+                    .case_successors
+                    .get(&position)
+                    .and_then(|cases| cases.get(ordinal))
+                {
+                    match super::case_flow::select(self, machine, &mut selected, predicate, *truth)
+                    {
+                        Some(true) => {}
+                        Some(false) => {
+                            if super::case_flow::assume(
+                                self,
+                                machine,
+                                &mut selected,
+                                predicate,
+                                *truth,
+                            )
+                            .is_none()
+                            {
+                                continue;
+                            }
+                        }
+                        None => continue,
+                    }
+                }
+                let Some(completed) = self.apply_cleanup_calls(
+                    machine,
+                    position,
+                    edge.edge,
+                    selected.clone(),
+                    reachable,
+                    Some(&pruned),
+                    depth,
+                    case_storage,
+                    invocation_states,
+                ) else {
+                    continue;
+                };
+                let carried = {
+                    let reads = DescriptorReadDepth::at_with_fallback(
+                        machine, &selected, reachable, &pruned,
+                    );
+                    let Some(carried) = self.transfer_edge(
+                        machine,
+                        &selected,
+                        &completed,
+                        edge,
+                        case_storage,
+                        &reads,
+                    ) else {
+                        continue;
+                    };
+                    carried
+                };
+                match pruned.get_mut(&edge.target) {
+                    None => {
+                        pruned.insert(edge.target, carried);
+                        pending.insert(ranks[&edge.target]);
+                    }
+                    Some(existing) => {
+                        if merge_state(existing, &carried) {
+                            pending.insert(ranks[&edge.target]);
+                        }
+                    }
+                }
+            }
+        }
+        pruned
     }
 
     pub(crate) fn prepare_states(&mut self, identity: MachineId) -> Option<()> {

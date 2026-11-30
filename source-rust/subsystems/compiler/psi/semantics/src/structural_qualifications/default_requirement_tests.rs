@@ -543,3 +543,33 @@ fn sparse_snapshot_names_the_read_index_and_each_explicit_qualification() {
     );
     assert_eq!(defaults.declared(|_, _, _| None).unwrap().len(), 4097);
 }
+
+#[test]
+fn declared_snapshot_seeds_and_snapshot_at_avoid_expanding_fixed_arrays() {
+    use StructuralPathSegment::FixedIndex;
+
+    let mut types = types(4096);
+    types[0].shape = StructuralTypeShape::Record {
+        fields: Vec::new(),
+        storage: terminal_psi::StructuralRecordStorage::Packed,
+    };
+    types[0].requires.push(Proposition::Truth);
+    let domains = [domain(types[0].id)];
+    let mut machine = machine();
+    machine.structural_parameters[0]
+        .projected_qualifications
+        .push(StructuralPathQualification {
+            path: vec![FixedIndex(11)],
+            domain: domains[0].id,
+        });
+    let defaults = DefaultRequirements::new(&types, &domains, &machine).unwrap();
+    let seeds = defaults.declared_snapshot_seeds().unwrap();
+    assert_eq!(
+        seeds,
+        vec![(PlaceId::new(2).unwrap(), vec![FixedIndex(11)], types[0].id)]
+    );
+    let clauses = defaults
+        .snapshot_at(PlaceId::new(2).unwrap(), &[FixedIndex(11)], types[0].id)
+        .unwrap();
+    assert_eq!(clauses.len(), 2);
+}
