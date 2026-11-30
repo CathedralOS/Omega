@@ -2269,6 +2269,7 @@ version = "0.1.0"
 name = "project-build"
 version = "0.1.0"
 dependencies = [
+ "access-vocabulary",
  "admitted-native-inputs-to-target-bound-program",
  "arena",
  "artifacts",

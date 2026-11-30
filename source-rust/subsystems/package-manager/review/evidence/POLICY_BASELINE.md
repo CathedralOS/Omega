@@ -77,6 +77,13 @@ Every declaration in the set must be satisfied. A permitted route for one
 constituent supplies no permission for another. Versions 61 through 70 retain
 the names and direct routes they recorded. Their inherited issuance is unknown.
 
+Version 74 retains the evaluated `AccessPolicy` rules on each public domain and
+each alias or inherited constituent atom: the policy implementation, whole-subject
+and field reader/writer caller rules (with static application identity when
+specialized), and per-field observation demands (`Inaccessible`, `Stable`,
+`External`, or `Atomic` with `Exported`/`BindingPrivate` exposure). Versions 73
+and earlier cannot record domain access plans.
+
 Domain establishment routes tell checked and boundary
 requirements apart from exact machines. Each machine route keeps its package
 owner and full normalized callable declaration identity. Public routes can be

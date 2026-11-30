@@ -16,11 +16,14 @@ use crate::record::{
     PackagePolicyMachineParameterContract, PackagePolicyMachineParameterSignature,
     PackagePolicyOperatorShape, PackagePolicyPublicApi, PackagePolicyTraitRequirement,
     PackagePolicyTraitShape, PackagePolicyTypeParameter, PackagePolicyTypeParameterKind,
-    PackageReviewBorrowOrigin, PackageReviewDataKind, PackageReviewDomainAtom,
-    PackageReviewDomainClassification, PackageReviewDomainRequirements,
-    PackageReviewDomainSemanticRole, PackageReviewParameterQualification,
-    PackageReviewPropositionParameterSignature, PackageReviewPropositionParameterValue,
-    PackageReviewReturnedBorrowOrigin,
+    PackageReviewBorrowOrigin, PackageReviewDataKind, PackageReviewDomainAccessCaller,
+    PackageReviewDomainAccessCallerRule, PackageReviewDomainAccessExposure,
+    PackageReviewDomainAccessPlan, PackageReviewDomainAccessRegion, PackageReviewDomainAtom,
+    PackageReviewDomainClassification, PackageReviewDomainExternalRead,
+    PackageReviewDomainFieldObservation, PackageReviewDomainObservationDemand,
+    PackageReviewDomainRequirements, PackageReviewDomainSemanticRole,
+    PackageReviewParameterQualification, PackageReviewPropositionParameterSignature,
+    PackageReviewPropositionParameterValue, PackageReviewReturnedBorrowOrigin,
 };
 
 pub(in crate::encoding::recovery) fn public_api(
@@ -285,6 +288,13 @@ pub(in crate::encoding::recovery) fn domain_shape(
                             arguments: reader.sequence(8, type_identity)?,
                             issuance: reader
                                 .option(|reader| reader.sequence(42, establishment_route))?,
+                            access_plan: if version
+                                >= crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS
+                            {
+                                reader.option(domain_access_plan)?
+                            } else {
+                                None
+                            },
                         })
                     })?;
                     if tag == 2 {
@@ -307,5 +317,91 @@ pub(in crate::encoding::recovery) fn domain_shape(
             }))
         })?,
         issuance: reader.option(|reader| reader.sequence(42, establishment_route))?,
+        access_plan: if version >= crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS {
+            reader.option(domain_access_plan)?
+        } else {
+            None
+        },
+    })
+}
+
+fn domain_access_plan(reader: &mut Reader<'_>) -> Result<PackageReviewDomainAccessPlan, Error> {
+    Ok(PackageReviewDomainAccessPlan {
+        policy: nominal(reader)?,
+        readers: reader.sequence(42, domain_access_caller_rule)?,
+        writers: reader.sequence(42, domain_access_caller_rule)?,
+        observations: reader.sequence(42, domain_field_observation)?,
+    })
+}
+
+fn domain_access_caller_rule(
+    reader: &mut Reader<'_>,
+) -> Result<PackageReviewDomainAccessCallerRule, Error> {
+    let region = super::tag!(reader => {
+        0 => PackageReviewDomainAccessRegion::Subject,
+        1 => PackageReviewDomainAccessRegion::Field {
+            case_name: reader.option(Reader::string)?,
+            field_name: reader.string()?,
+        },
+    });
+    let callers = reader.sequence(42, |reader| {
+        Ok(PackageReviewDomainAccessCaller {
+            route: establishment_route(reader)?,
+            application: reader.option(Reader::string)?,
+        })
+    })?;
+    Ok(PackageReviewDomainAccessCallerRule { region, callers })
+}
+
+fn domain_access_exposure(
+    reader: &mut Reader<'_>,
+) -> Result<PackageReviewDomainAccessExposure, Error> {
+    Ok(super::tag!(reader => {
+        0 => PackageReviewDomainAccessExposure::Exported,
+        1 => PackageReviewDomainAccessExposure::BindingPrivate,
+    }))
+}
+
+fn domain_field_observation(
+    reader: &mut Reader<'_>,
+) -> Result<PackageReviewDomainFieldObservation, Error> {
+    Ok(PackageReviewDomainFieldObservation {
+        case_name: reader.option(Reader::string)?,
+        field_name: reader.string()?,
+        demand: reader.option(|reader| {
+            Ok(super::tag!(reader => {
+                0 => PackageReviewDomainObservationDemand::Stable {
+                    read: reader.boolean()?,
+                    take: reader.boolean()?,
+                    write: reader.boolean()?,
+                    swap: reader.boolean()?,
+                    exposure: domain_access_exposure(reader)?,
+                },
+                1 => PackageReviewDomainObservationDemand::External {
+                    read: super::tag!(reader => {
+                        0 => PackageReviewDomainExternalRead::None,
+                        1 => PackageReviewDomainExternalRead::Read,
+                        2 => PackageReviewDomainExternalRead::Take,
+                    }),
+                    write: reader.boolean()?,
+                    exposure: domain_access_exposure(reader)?,
+                },
+                2 => PackageReviewDomainObservationDemand::Atomic {
+                    load: reader.boolean()?,
+                    store: reader.boolean()?,
+                    fetch_add: reader.boolean()?,
+                    fetch_sub: reader.boolean()?,
+                    fetch_xor: reader.boolean()?,
+                    fetch_or: reader.boolean()?,
+                    fetch_and: reader.boolean()?,
+                    swap: reader.boolean()?,
+                    compare_exchange: reader.boolean()?,
+                    compare_exchange_once: reader.boolean()?,
+                    try_exchange: reader.boolean()?,
+                    try_exchange_once: reader.boolean()?,
+                    exposure: domain_access_exposure(reader)?,
+                },
+            }))
+        })?,
     })
 }
