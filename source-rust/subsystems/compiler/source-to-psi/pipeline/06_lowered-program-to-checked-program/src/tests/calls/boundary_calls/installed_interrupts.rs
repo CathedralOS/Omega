@@ -964,3 +964,302 @@ crashes none
         "ordinary machine must not dispose linear acknowledgement via raw port write: {non_provider_result:?}"
     );
 }
+
+#[test]
+fn generic_registrar_provider_defers_open_registration_and_checks_nominal_callback_selection() {
+    use crate::RouteVerdict;
+    use crate::tests::build_purpose::symbol;
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("assembly_model.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("interrupt.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+        core!("static_interrupt.omg"),
+    ];
+    let fixture = |impl_fatal_trait: &str| {
+        format!(
+            r#"use {{omega}}/language/core/assembly.omg;
+use {{omega}}/language/core/interrupt.omg;
+use {{omega}}/language/core/layout.omg;
+use {{omega}}/language/core/never.omg;
+use {{omega}}/language/core/static_interrupt.omg;
+
+public data InterruptContext {{ value: u64; }}
+
+public boundary trait FatalVector {{
+    machine enter(context: @InterruptContext) reaches none crashes Abort ensures false;
+}}
+public boundary trait OtherFatalVector {{
+    machine enter(context: @InterruptContext) reaches none crashes Abort ensures false;
+}}
+public boundary trait TimerVector {{
+    machine enter(
+        context: @InterruptContext,
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    crashes Trap;
+}}
+
+FatalHandler satisfies FatalVector {{
+    machine enter(context: @InterruptContext) reaches none crashes Abort ensures false {{
+        crash Abort;
+    }}
+}}
+TimerHandler satisfies TimerVector {{
+    machine enter(
+        context: @InterruptContext,
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    crashes Trap
+    {{
+        |static_interrupt|::complete_installed_interrupt::<Ack::complete>(acknowledgement);
+    }}
+}}
+
+Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {{
+    machine complete(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::PortIo
+    crashes none
+    {{
+        asm {{ out 0x20, 0x20 }}
+    }}
+}}
+
+public data InterruptTable {{ value: u64; }}
+TableLayout satisfies |layout|::FixedLayout<InterruptTable> {{
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none crashes none terminates
+    {{
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
+        let base: |layout|::LayoutPlan = |layout|::LayoutPlan {{
+            entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8
+        }};
+        |layout|::layout_plan_place_private::<TimerSlot>(base, 8)
+    }}
+}}
+TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, TimerVector::enter> {{}}
+
+public machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none crashes none terminates {{
+    !accepted || table.value == 1u64
+}}
+Validator satisfies |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table> {{
+    machine validate(table: @InterruptTable) -> bool reaches none crashes none ensures valid_table(result, table) {{
+        transition table.value == 1u64 {{
+            true -> true,
+            false -> false
+        }}
+    }}
+}}
+machine halt_forever() -> |never|::Never reaches |assembly|::MachineControl crashes Trap {{
+    asm {{ hlt }}
+    halt_forever()
+}}
+Work satisfies |static_interrupt|::StaticInterruptWork<InterruptContext> {{
+    machine run(context: @InterruptContext) -> |never|::Never
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    crashes Trap
+    {{
+        halt_forever()
+    }}
+}}
+
+public boundary trait Registrar {{
+    machine install<
+        const Fatal: FatalVector::enter,
+        const Timer: TimerVector::enter
+    >(
+        table: @mutable InterruptTable,
+        gdt: @mutable [u64; 2],
+        task_state: @[u8; 104],
+        stacks: @mutable [|static_interrupt|::StaticInterruptStack],
+        arrivals: @[|static_interrupt|::StaticInterruptArrival],
+        context: @InterruptContext
+    ) -> bool
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
+    invokes |static_interrupt|::StaticInterruptWork<InterruptContext>
+    crashes Trap
+    ensures result == false;
+}}
+
+public CheckedRegistrar satisfies Registrar {{
+    machine install<
+        const Fatal: {impl_fatal_trait}::enter,
+        const Timer: TimerVector::enter
+    >(
+        table: @mutable InterruptTable,
+        gdt: @mutable [u64; 2],
+        task_state: @[u8; 104],
+        stacks: @mutable [|static_interrupt|::StaticInterruptStack],
+        arrivals: @[|static_interrupt|::StaticInterruptArrival],
+        context: @InterruptContext
+    ) -> bool
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
+    invokes |static_interrupt|::StaticInterruptWork<InterruptContext>
+    crashes Trap
+    ensures result == false
+    {{
+        |static_interrupt|::X86StaticInterruptScope::run::<
+            Registrar::install<Fatal, Timer>,
+            TimerSlot,
+            InterruptTable,
+            InterruptContext,
+            valid_table,
+            Validator::validate,
+            Work::run,
+            Ack::complete,
+            2
+        >(table, gdt, task_state, stacks, arrivals, context)
+    }}
+}}
+
+machine main(
+    table: @mutable InterruptTable,
+    gdt: @mutable [u64; 2],
+    task_state: @[u8; 104],
+    stacks: @mutable [|static_interrupt|::StaticInterruptStack],
+    arrivals: @[|static_interrupt|::StaticInterruptArrival],
+    context: @InterruptContext
+) -> bool
+reaches |assembly|::MachineControl + |assembly|::PortIo + Registrar
+invokes Registrar
+invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
+invokes |static_interrupt|::StaticInterruptWork<InterruptContext>
+crashes Trap
+{{
+    Registrar::install::<FatalHandler::enter, TimerHandler::enter>(
+        table, gdt, task_state, stacks, arrivals, context
+    )
+}}
+"#
+        )
+    };
+
+    let lower_and_judge =
+        |text: &str| -> Result<Vec<Result<RouteVerdict, crate::CompilationRefusal>>, String> {
+            let program = frontier_with_core(text, "", DependencyScope::Product, &core);
+            let slot = program
+                .traits
+                .iter()
+                .find(|(_, t)| program.symbols.name(t.symbol) == "Registrar")
+                .unwrap()
+                .1
+                .symbol;
+            let provider = program
+                .conformances
+                .iter()
+                .find(|(_, c)| program.symbols.name(c.symbol) == "CheckedRegistrar")
+                .unwrap()
+                .1
+                .symbol;
+            let prepared = crate::preparation::prepare_typed_trees(
+                program,
+                &[],
+                &[crate::preparation::SelectedDeclaration::Provider(
+                    crate::preparation::SelectedProvider {
+                        declaration: provider,
+                        application: None,
+                    },
+                )],
+            )
+            .map_err(|error| format!("prepare: {error:?}"))?;
+            let entry = symbol(prepared.trees(), "main");
+            let lowered = crate::lowering::prepare_compilation(
+                &prepared,
+                crate::lowering::Compilation {
+                    calling: None,
+                    providers: None,
+                    declaration_metadata: &[],
+                    entries: &[entry],
+                    subjects: &[],
+                    purpose: DependencyScope::Product,
+                    selected: &[],
+                    bindings: &[],
+                    supplies: &[crate::lowering::Supply { slot, provider }],
+                },
+                terminal_codec::TerminalPublication::Portable,
+            )
+            .map_err(|error| format!("lower: {error:?}"))?;
+            Ok(crate::judge_compilation(lowered.program))
+        };
+
+    let positive = lower_and_judge(&fixture("FatalVector"))
+        .expect("generic registrar provider with matching nominal callbacks must lower");
+    assert!(
+        positive
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "generic registrar provider and specialized call must accept: {positive:?}"
+    );
+
+    // Negative twin 1: forwarding a mismatched nominal callback trait into
+    // `X86StaticInterruptScope::run` is refused during Stage 04 preparation.
+    let mismatched_forwarded = lower_and_judge(&fixture("OtherFatalVector"));
+    match mismatched_forwarded {
+        Err(detail) => assert!(
+            detail.contains("forwarded callback `Fatal` has another requirement binding"),
+            "mismatched forwarded nominal callback must refuse during preparation, got: {detail}"
+        ),
+        Ok(verdicts) => {
+            panic!("mismatched nominal callback trait must be refused, got verdicts: {verdicts:?}")
+        }
+    }
+
+    // Negative twin 2: a provider method with a mismatched nominal callback
+    // trait checked directly as a generic provider (without a call-site
+    // specialization) reaches Stage 05 `provider_methods` and is refused for
+    // disagreeing on nominal callback selection.
+    let non_forwarding_mismatch = fixture("OtherFatalVector")
+        .replace(
+            "|static_interrupt|::X86StaticInterruptScope::run::<\n            Registrar::install<Fatal, Timer>,\n            TimerSlot,\n            InterruptTable,\n            InterruptContext,\n            valid_table,\n            Validator::validate,\n            Work::run,\n            Ack::complete,\n            2\n        >(table, gdt, task_state, stacks, arrivals, context)",
+            "false",
+        )
+        .replace(
+            "Registrar::install::<FatalHandler::enter, TimerHandler::enter>(\n        table, gdt, task_state, stacks, arrivals, context\n    )",
+            "false",
+        );
+    let mismatched_provider = lower_and_judge(&non_forwarding_mismatch)
+        .expect("non-forwarding mismatch reaches Stage 05 generic provider check");
+    assert!(
+        mismatched_provider.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::FallBack(refusal))
+                if refusal.detail.contains(
+                    "the method and its requirement need the same nominal callback selection"
+                )
+        )),
+        "mismatched nominal callback trait must refuse in Stage 05, got: {mismatched_provider:?}"
+    );
+}
