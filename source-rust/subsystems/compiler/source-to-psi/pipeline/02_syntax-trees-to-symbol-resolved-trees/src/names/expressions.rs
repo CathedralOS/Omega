@@ -52,7 +52,6 @@ mod references {
     use crate::source_resolved::name::DiagnosticName;
     use crate::source_resolved::signature::StateParameter;
     use crate::source_resolved::statement::Statement;
-    use crate::source_resolved::types::TypeReference;
 
     /*
         The spelled member names of a `self`-rooted receiver path, root -> leaf
@@ -143,13 +142,14 @@ mod references {
         machine.attached_call_target(symbols, leaf_type, target)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn assign_call_symbol(
         symbols: &SymbolTable,
         machine: &MachineScope<'_>,
         parameters: &[StateParameter],
         state_symbol: SymbolHandle,
         expression_table: &mut ExpressionTable,
-        child_type_references: &arena::Arena<TypeReference>,
+        child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
         receiver: ExpressionHandle,
         call: &TableCallExpression,
         expression: ExpressionHandle,
@@ -196,6 +196,7 @@ mod references {
                 symbols,
                 machine,
                 state_symbol,
+                child_type_references,
                 &call.target,
                 target_symbol,
                 call.receiver.is_valid(),

@@ -19,7 +19,13 @@ pub(super) fn validate(program: &SymbolResolvedTrees) -> Result<(), Vec<Diagnost
     let mut record_parameters = declarations
         .data_type_parameters
         .iter()
-        .filter(|(_, parameter)| supplies_record(symbols, parameter))
+        .filter(|(_, parameter)| {
+            supplies_record(
+                symbols,
+                Some(&declarations.child_type_references),
+                parameter,
+            )
+        })
         .map(|(_, parameter)| symbol_key(parameter.symbol))
         .collect::<Vec<_>>();
     record_parameters.sort_unstable();
@@ -126,13 +132,23 @@ pub(super) fn validate(program: &SymbolResolvedTrees) -> Result<(), Vec<Diagnost
     }
 }
 
-fn supplies_record(symbols: &SymbolTable, parameter: &TypeParameter) -> bool {
+fn supplies_record(
+    symbols: &SymbolTable,
+    child_types: Option<&crate::source_resolved::types::TypeReferenceArena>,
+    parameter: &TypeParameter,
+) -> bool {
     let TypeParameterKind::Const { type_reference } = &parameter.kind else {
         return false;
     };
     let mut reference = type_reference;
-    while let TypeReference::AliasUse { expansion, .. } = reference {
-        reference = expansion;
+    loop {
+        match reference {
+            TypeReference::AliasUse { expansion, .. } => reference = expansion,
+            TypeReference::Constrained(constrained) if let Some(child_types) = child_types => {
+                reference = child_types.get(constrained.base_type);
+            }
+            _ => break,
+        }
     }
     let schema = match reference {
         TypeReference::Named { symbol, .. } => *symbol,
@@ -202,7 +218,7 @@ pub(super) fn static_call_prefix(
                         parameter.kind,
                         TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
                     )
-                    && !supplies_record(symbols, parameter)
+                    && !supplies_record(symbols, None, parameter)
             }) => {}
         _ => return StaticCallPrefix::KeepReceiver,
     }

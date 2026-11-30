@@ -421,6 +421,53 @@ mod calls {
                     target.as_str(),
                 );
             }
+            BinderRole::Implementation => {
+                if owner.is_empty() {
+                    let binding = child_symbol_by_kinds(
+                        symbols,
+                        machine_symbol,
+                        &[SymbolKind::ConformanceParameter],
+                        target.as_str(),
+                    );
+                    if binding.is_valid() {
+                        return binding;
+                    }
+                }
+                return top_level(&[SymbolKind::Conformance]);
+            }
+            BinderRole::Callable => {
+                if owner.is_empty() {
+                    let binding = child_symbol_by_kinds(
+                        symbols,
+                        machine_symbol,
+                        &[SymbolKind::MachineParameter],
+                        target.as_str(),
+                    );
+                    if binding.is_valid() {
+                        return binding;
+                    }
+                    return match crate::resolution::names::lookup::lexical_declaration_lookup(
+                        symbols,
+                        machine_symbol,
+                        target.as_str(),
+                        &[SymbolKind::Machine],
+                    ) {
+                        SymbolLookup::Unique(declaration) => {
+                            machine_entry_symbol(symbols, declaration, target.as_str())
+                        }
+                        SymbolLookup::Ambiguous { .. } => SymbolHandle::invalid(),
+                        SymbolLookup::NotFound => {
+                            resolve_free_machine_entry_state_symbol(symbols, target)
+                        }
+                    };
+                }
+                let machine = top_level(&[SymbolKind::Machine]);
+                return if machine.is_valid() {
+                    machine_entry_symbol(symbols, machine, target.as_str())
+                } else {
+                    machine
+                };
+            }
             BinderRole::Declaration => {}
         }
         if owner.is_empty() {
@@ -583,6 +630,7 @@ mod calls {
         symbols: &SymbolTable,
         machine: &MachineScope<'_>,
         subjects: SymbolHandle,
+        child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
         argument: &mut StaticMachineArgument,
         role: BinderRole,
     ) {
@@ -591,7 +639,27 @@ mod calls {
             || argument.const_literal.is_some()
         {
             argument.symbol = SymbolHandle::invalid();
+            if argument.type_reference.is_valid()
+                && matches!(role, BinderRole::Callable | BinderRole::Implementation)
+                && let crate::source_resolved::types::TypeReference::Named { symbol, name, .. } =
+                    child_type_references.get_mut(argument.type_reference)
+            {
+                let selected =
+                    crate::resolution::names::type_references::resolve_non_value_slot_argument(
+                        symbols,
+                        machine.symbol,
+                        machine.type_parameters,
+                        role,
+                        name,
+                    );
+                if selected.is_valid() {
+                    *symbol = selected;
+                }
+            }
             projected_constant(symbols, machine.symbol, argument);
+            if matches!(role, BinderRole::Callable | BinderRole::Implementation) {
+                assign_projected_value_symbol(symbols, machine, subjects, argument);
+            }
         } else {
             let name = match argument.path.as_ref() {
                 [name] => Some(name),
@@ -599,7 +667,30 @@ mod calls {
             };
             let binder = name.and_then(|name| {
                 machine.type_parameters.iter().find(|parameter| {
-                    parameter.name == *name && BinderRole::of(&parameter.kind) == role
+                    parameter.name == *name
+                        && match role {
+                            BinderRole::Type => {
+                                crate::resolution::names::type_references::introduces_type(
+                                    symbols,
+                                    &parameter.kind,
+                                )
+                            }
+                            BinderRole::Value => matches!(
+                                parameter.kind,
+                                TypeParameterKind::Const { .. }
+                                    | TypeParameterKind::Value { .. }
+                                    | TypeParameterKind::Implementation
+                            ),
+                            BinderRole::Implementation => matches!(
+                                parameter.kind,
+                                TypeParameterKind::Implementation | TypeParameterKind::Const { .. }
+                            ),
+                            BinderRole::Callable => matches!(
+                                parameter.kind,
+                                TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. }
+                            ),
+                            BinderRole::Declaration => true,
+                        }
                 })
             });
             let subject = match (role, name) {
@@ -647,10 +738,12 @@ mod calls {
         declaration. `subjects` is the state whose runtime values a value
         argument may name, including the owning contract's explicit parameters.
     */
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::resolution::names) fn assign_call_static_argument_symbol(
         symbols: &SymbolTable,
         machine: &MachineScope<'_>,
         subjects: SymbolHandle,
+        child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
         target_symbol: SymbolHandle,
         position: usize,
         argument: &mut StaticMachineArgument,
@@ -662,7 +755,14 @@ mod calls {
             machine.binder_roles.role(symbols, target_symbol, position)
         };
         if role != BinderRole::Declaration {
-            assign_role_argument_symbol(symbols, machine, subjects, argument, role);
+            assign_role_argument_symbol(
+                symbols,
+                machine,
+                subjects,
+                child_type_references,
+                argument,
+                role,
+            );
             return;
         }
         assign_static_argument_symbols(
@@ -776,10 +876,12 @@ mod calls {
         they fill (`assign_call_static_argument_symbol`). Body expression calls
         and statement calls share this one owner.
     */
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::resolution::names) fn assign_call_machine_argument_symbols(
         symbols: &SymbolTable,
         machine: &super::super::scopes::MachineScope<'_>,
         state_symbol: SymbolHandle,
+        child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
         target: &crate::source_resolved::name::DiagnosticName,
         target_symbol: SymbolHandle,
         has_receiver: bool,
@@ -833,6 +935,7 @@ mod calls {
                         symbols,
                         machine,
                         state_symbol,
+                        child_type_references,
                         argument,
                         BinderRole::Type,
                     );
@@ -855,6 +958,7 @@ mod calls {
                     symbols,
                     machine,
                     state_symbol,
+                    child_type_references,
                     target_symbol,
                     index,
                     argument,

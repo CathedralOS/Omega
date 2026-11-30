@@ -320,12 +320,15 @@ fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> 
     The role a generic binder gives the static argument written for it
     (`wiki/spec/language/modules.md#builtin-type-names`): a type binder
     reads a type, `const N: u64` or a runtime value binder reads a value,
-    and the remaining binders select a declaration.
+    a callable binder reads a machine, an implementation binder reads an
+    operation record, and the remaining binders select a declaration.
 */
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BinderRole {
     Type,
     Value,
+    Callable,
+    Implementation,
     Declaration,
 }
 
@@ -335,10 +338,9 @@ impl BinderRole {
         match kind {
             TypeParameterKind::Type | TypeParameterKind::SomeType => Self::Type,
             TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => Self::Value,
-            TypeParameterKind::Implementation
-            | TypeParameterKind::Machine { .. }
-            | TypeParameterKind::Proof { .. }
-            | TypeParameterKind::Proposition { .. } => Self::Declaration,
+            TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. } => Self::Callable,
+            TypeParameterKind::Implementation => Self::Implementation,
+            TypeParameterKind::Proposition { .. } => Self::Declaration,
         }
     }
 }

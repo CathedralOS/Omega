@@ -61,6 +61,11 @@ pub(crate) fn validate(syntax: &SyntaxTrees) -> Result<(), Vec<Diagnostic>> {
             refuse(&parameter.name, "generic type binder");
         }
     }
+    for (_, reference) in syntax.type_references.iter_type_references() {
+        if let syntax_trees::types::TypeReferenceNode::SomeOpening(name) = reference {
+            refuse(name, "package opening type binder");
+        }
+    }
     if diagnostics.is_empty() {
         Ok(())
     } else {

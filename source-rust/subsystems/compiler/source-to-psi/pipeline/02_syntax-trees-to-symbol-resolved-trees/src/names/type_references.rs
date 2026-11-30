@@ -17,7 +17,6 @@ mod assignment {
     };
     use crate::resolution::names::targets::resolve_free_machine_entry_state_symbol;
     use crate::source_resolved::data::DataMember;
-    use crate::source_resolved::data::MachineParameterContract;
     use crate::source_resolved::data::TypeParameter;
     use crate::source_resolved::data::TypeParameterKind;
     use crate::source_resolved::expression::StaticMachineArgument;
@@ -208,9 +207,7 @@ mod assignment {
         let machines = trait_parameter_slots(program, |parameter| {
             matches!(
                 parameter.kind,
-                TypeParameterKind::Machine {
-                    contract: MachineParameterContract::RequirementIdentity
-                }
+                TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. }
             )
         });
         for scope in scopes {
@@ -253,9 +250,7 @@ mod assignment {
         let trait_machine_identity_slots = trait_parameter_slots(program, |parameter| {
             matches!(
                 parameter.kind,
-                TypeParameterKind::Machine {
-                    contract: MachineParameterContract::RequirementIdentity
-                }
+                TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. }
             )
         });
         let type_constraints = &program.tables.types.constraints;
@@ -1265,8 +1260,9 @@ mod assignment {
     /*
         A name in type position reads only the type role
         (`wiki/spec/language/modules.md#builtin-type-names`): a generic binder
-        that introduces a value, such as `const N: u64`, never hides a type, so
-        with `const i: u64` in scope `i` here is still the builtin type.
+        that introduces a value, callable or operation record never hides a type,
+        so with `const u32: Player` or `const u32: Transform` in scope `u32` here
+        is still the builtin type.
     */
     fn resolve_type_symbol(
         symbols: &SymbolTable,
@@ -1278,13 +1274,30 @@ mod assignment {
             .rev()
             .find(|parameter| {
                 parameter.name.as_str() == name.as_str()
-                    && (!introduces_value(&parameter.kind)
-                        || matches!(&parameter.kind, TypeParameterKind::Value {
-                            type_reference: TypeReference::Generic(application),
-                        } if symbols.universe_sort_for_symbol(application.base_symbol).is_some()))
+                    && introduces_type(symbols, &parameter.kind)
             })
             .map(|parameter| parameter.symbol)
             .unwrap_or_else(|| top_level_type_symbol_for_source(symbols, name))
+    }
+
+    pub(in crate::resolution::names) fn introduces_type(
+        symbols: &SymbolTable,
+        kind: &TypeParameterKind,
+    ) -> bool {
+        match kind {
+            TypeParameterKind::Type | TypeParameterKind::SomeType => true,
+            TypeParameterKind::Value {
+                type_reference: TypeReference::Generic(application),
+            } => symbols
+                .universe_sort_for_symbol(application.base_symbol)
+                .is_some(),
+            TypeParameterKind::Implementation
+            | TypeParameterKind::Const { .. }
+            | TypeParameterKind::Value { .. }
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. } => false,
+        }
     }
 
     /*
@@ -1768,7 +1781,10 @@ mod value_expressions {
         if target.is_valid()
             && let Some(declaration) = scope.traits.iter().find(|row| row.symbol == target)
         {
-            bind_named_value_arguments(
+            bind_named_slot_arguments(
+                symbols,
+                scope.symbol,
+                scope.type_parameters,
                 scope
                     .data_type_parameters
                     .span_or_empty(declaration.type_parameters),
@@ -1814,15 +1830,23 @@ mod value_expressions {
             return;
         }
         if let Some(parameters) = declared(generic.base_symbol) {
-            bind_named_value_arguments(&parameters, child_types, generic.arguments, |name| {
-                binders
-                    .iter()
-                    .find(|binder| {
-                        binder.name.as_str() == name.as_str()
-                            && super::assignment::introduces_value(&binder.kind)
-                    })
-                    .map(|binder| binder.symbol)
-            });
+            bind_named_slot_arguments(
+                symbols,
+                SymbolHandle::invalid(),
+                binders,
+                &parameters,
+                child_types,
+                generic.arguments,
+                |name| {
+                    binders
+                        .iter()
+                        .find(|binder| {
+                            binder.name.as_str() == name.as_str()
+                                && super::assignment::introduces_value(&binder.kind)
+                        })
+                        .map(|binder| binder.symbol)
+                },
+            );
         }
         for handle in generic.arguments.handles() {
             let nested = child_types.get(handle).clone();
@@ -1837,22 +1861,84 @@ mod value_expressions {
         }
     }
 
-    /// The selected declaration determines which operands are values. Resolve a
-    /// bare name in one of those positions in the scope that supplied the operand.
-    pub(in crate::resolution::names) fn bind_named_value_arguments(
+    /// The selected declaration determines each non-type argument slot's role:
+    /// values read through `value_lookup`, while callable and implementation
+    /// slots read matching binders or declarations without letting types hide them.
+    pub(in crate::resolution::names) fn bind_named_slot_arguments(
+        symbols: &SymbolTable,
+        scope_symbol: SymbolHandle,
+        local_type_parameters: &[crate::source_resolved::data::TypeParameter],
         parameters: &[crate::source_resolved::data::TypeParameter],
         child_types: &mut crate::source_resolved::types::TypeReferenceArena,
         arguments: arena::HandleSpan<TypeReference>,
-        lookup: impl Fn(&DiagnosticName) -> Option<SymbolHandle>,
+        value_lookup: impl Fn(&DiagnosticName) -> Option<SymbolHandle>,
     ) {
+        use crate::resolution::names::scopes::BinderRole;
         for (formal, actual) in parameters.iter().zip(arguments.handles()) {
-            if super::assignment::introduces_value(&formal.kind)
-                && let TypeReference::Named { symbol, name, .. } = child_types.get_mut(actual)
-                && let Some(selected) = lookup(name)
-            {
-                *symbol = selected;
+            let TypeReference::Named { symbol, name, .. } = child_types.get_mut(actual) else {
+                continue;
+            };
+            match BinderRole::of(&formal.kind) {
+                BinderRole::Value => {
+                    if let Some(selected) = value_lookup(name) {
+                        *symbol = selected;
+                    }
+                }
+                role @ (BinderRole::Callable | BinderRole::Implementation) => {
+                    let selected = resolve_non_value_slot_argument(
+                        symbols,
+                        scope_symbol,
+                        local_type_parameters,
+                        role,
+                        name,
+                    );
+                    if selected.is_valid() {
+                        *symbol = selected;
+                    }
+                }
+                BinderRole::Type | BinderRole::Declaration => {}
             }
         }
+    }
+
+    pub(in crate::resolution::names) fn resolve_non_value_slot_argument(
+        symbols: &SymbolTable,
+        scope_symbol: SymbolHandle,
+        local_type_parameters: &[crate::source_resolved::data::TypeParameter],
+        role: crate::resolution::names::scopes::BinderRole,
+        name: &DiagnosticName,
+    ) -> SymbolHandle {
+        use crate::resolution::names::scopes::BinderRole;
+        use crate::source_resolved::data::TypeParameterKind;
+        let members = name
+            .as_str()
+            .split("::")
+            .map(|member| DiagnosticName::from_str(member, name.source_span()))
+            .collect::<Vec<_>>();
+        if let [single] = members.as_slice()
+            && let Some(binder) = local_type_parameters.iter().rev().find(|parameter| {
+                parameter.name.as_str() == single.as_str()
+                    && match role {
+                        BinderRole::Callable => matches!(
+                            parameter.kind,
+                            TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. }
+                        ),
+                        BinderRole::Implementation => matches!(
+                            parameter.kind,
+                            TypeParameterKind::Implementation | TypeParameterKind::Const { .. }
+                        ),
+                        _ => false,
+                    }
+            })
+        {
+            return binder.symbol;
+        }
+        crate::resolution::names::targets::resolve_static_machine_argument_symbol(
+            symbols,
+            scope_symbol,
+            &members,
+            role,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2008,7 +2094,10 @@ mod value_expressions {
                     _ => None,
                 };
                 if let Some(header) = header {
-                    bind_named_value_arguments(
+                    bind_named_slot_arguments(
+                        symbols,
+                        machine.symbol,
+                        machine.type_parameters,
                         machine.data_type_parameters.span_or_empty(header),
                         child_types,
                         generic.arguments,
@@ -2191,28 +2280,68 @@ mod value_expressions {
             else {
                 continue;
             };
-            if *role != crate::resolution::names::scopes::BinderRole::Value
-                || !name.is_source_backed()
-            {
+            if !name.is_source_backed() {
                 continue;
             }
-            let selected = if declaration_references.contains(&name.source_span()) {
-                Some(
-                    crate::resolution::names::lookup::top_level_symbol_for_source(
-                        symbols,
-                        SymbolKind::Const,
-                        name,
-                    ),
-                )
-            } else if supplied_operand_owner.is_valid() {
-                machine
-                    .supplied_scope(*supplied_operand_owner)
-                    .and_then(|scope| resolve_index_subject(symbols, &scope, &[], name))
-            } else {
-                resolve_index_subject(symbols, machine, parameters, name)
-            };
-            if let Some(selected) = selected {
-                *symbol = selected;
+            match role {
+                crate::resolution::names::scopes::BinderRole::Value => {
+                    let selected = if declaration_references.contains(&name.source_span()) {
+                        Some(
+                            crate::resolution::names::lookup::top_level_symbol_for_source(
+                                symbols,
+                                SymbolKind::Const,
+                                name,
+                            ),
+                        )
+                    } else if supplied_operand_owner.is_valid() {
+                        machine
+                            .supplied_scope(*supplied_operand_owner)
+                            .and_then(|scope| resolve_index_subject(symbols, &scope, &[], name))
+                    } else {
+                        resolve_index_subject(symbols, machine, parameters, name)
+                    };
+                    if let Some(selected) = selected {
+                        *symbol = selected;
+                    }
+                }
+                role @ (crate::resolution::names::scopes::BinderRole::Callable
+                | crate::resolution::names::scopes::BinderRole::Implementation) => {
+                    let selected = if declaration_references.contains(&name.source_span()) {
+                        resolve_non_value_slot_argument(
+                            symbols,
+                            SymbolHandle::invalid(),
+                            &[],
+                            *role,
+                            name,
+                        )
+                    } else if supplied_operand_owner.is_valid() {
+                        machine
+                            .supplied_scope(*supplied_operand_owner)
+                            .map(|scope| {
+                                resolve_non_value_slot_argument(
+                                    symbols,
+                                    scope.symbol,
+                                    scope.type_parameters,
+                                    *role,
+                                    name,
+                                )
+                            })
+                            .unwrap_or_default()
+                    } else {
+                        resolve_non_value_slot_argument(
+                            symbols,
+                            machine.symbol,
+                            machine.type_parameters,
+                            *role,
+                            name,
+                        )
+                    };
+                    if selected.is_valid() {
+                        *symbol = selected;
+                    }
+                }
+                crate::resolution::names::scopes::BinderRole::Type
+                | crate::resolution::names::scopes::BinderRole::Declaration => {}
             }
         }
     }
@@ -2556,8 +2685,8 @@ mod value_expressions {
 pub(super) use value_expressions::{
     assign_declaration_type_value_expression_symbols, assign_domain_index_values,
     assign_type_argument_value_expression_symbols, assign_type_value_expression_symbols,
-    bind_binder_value_arguments, bind_named_value_arguments, reassign_type_reference_symbols,
-    reassign_type_reference_symbols_and_values,
+    bind_binder_value_arguments, bind_named_slot_arguments, reassign_type_reference_symbols,
+    reassign_type_reference_symbols_and_values, resolve_non_value_slot_argument,
 };
 
 pub(super) use assignment::{
@@ -2567,7 +2696,7 @@ pub(super) use assignment::{
     assign_trait_implementation_argument_symbols,
     assign_type_reference_argument_symbols_with_constraints,
     assign_type_reference_symbol_with_locals_and_constraints, assign_type_reference_symbols,
-    assign_type_reference_with_definitions, introduces_value, resolve_value_in_type_symbol,
+    assign_type_reference_with_definitions, introduces_type, resolve_value_in_type_symbol,
 };
 pub(super) use queries::call_target_for_type_reference;
 
