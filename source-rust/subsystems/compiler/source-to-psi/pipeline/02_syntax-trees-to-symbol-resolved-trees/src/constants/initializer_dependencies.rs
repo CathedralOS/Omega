@@ -28,8 +28,62 @@ use crate::source_resolved::{
 use arena::Handle;
 use language_core::data_layout_queries::is_data_layout_query_spelling;
 use source_text::SourceSpan;
+use std::collections::{HashMap, HashSet};
 use std::iter::once;
 use symbols::{SymbolHandle, SymbolKind};
+
+#[inline]
+fn sym_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
+#[inline]
+fn span_key(span: SourceSpan) -> (usize, usize, usize) {
+    (span.source_id.0, span.span.start, span.span.end)
+}
+
+#[derive(Default)]
+struct OrderedSymbolSet {
+    order: Vec<SymbolHandle>,
+    seen: HashSet<(u32, u32)>,
+}
+
+impl OrderedSymbolSet {
+    fn contains(&self, symbol: SymbolHandle) -> bool {
+        self.seen.contains(&sym_key(symbol))
+    }
+
+    fn insert(&mut self, symbol: SymbolHandle) -> bool {
+        if self.seen.insert(sym_key(symbol)) {
+            self.order.push(symbol);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn iter(&self) -> std::slice::Iter<'_, SymbolHandle> {
+        self.order.iter()
+    }
+
+    fn into_vec(self) -> Vec<SymbolHandle> {
+        self.order
+    }
+}
+
+fn build_unique_index<'program, T>(
+    capacity: usize,
+    items: impl Iterator<Item = &'program T>,
+    symbol_of: impl Fn(&T) -> SymbolHandle,
+) -> HashMap<(u32, u32), Result<&'program T, ()>> {
+    let mut map = HashMap::with_capacity(capacity);
+    for item in items {
+        map.entry(sym_key(symbol_of(item)))
+            .and_modify(|slot| *slot = Err(()))
+            .or_insert(Ok(item));
+    }
+    map
+}
 
 mod types {
     /*
@@ -55,28 +109,22 @@ mod types {
             symbol: SymbolHandle,
             reference: SourceSpan,
         ) -> Result<(), String> {
-            let mut declarations = self
-                .program
-                .const_declarations
-                .iter()
-                .filter(|declaration| declaration.symbol == symbol);
-            let declaration = declarations
-                .next()
-                .ok_or("constant dependency lost its retained declaration")?;
-            if declarations.next().is_some() {
-                return Err("constant dependency has ambiguous declaration custody".to_owned());
-            }
+            let declaration = self.lookup_const(symbol)?;
             let source = self
                 .program
                 .symbols
                 .symbol_source_span(symbol)
                 .ok_or("constant dependency lost its declaration source")?;
-            let dependency = (reference, source);
-            if !self.dependencies.constants.contains(&dependency) {
-                self.dependencies.constants.push(dependency);
+            if self.deferred_machines.is_none() {
+                let dependency = (reference, source);
+                if self
+                    .seen_constants
+                    .insert((super::span_key(reference), super::span_key(source)))
+                {
+                    self.dependencies.constants.push(dependency);
+                }
             }
-            if self.follow_dependencies && !self.expanded_constants.contains(&symbol) {
-                self.expanded_constants.push(symbol);
+            if self.follow_dependencies && self.expanded_constants.insert(symbol) {
                 if let Some(declared_type) = &declaration.declared_type {
                     self.types.push(DependencyWork {
                         value: declared_type,
@@ -328,11 +376,10 @@ mod types {
                         .fixed_core_declaration_for_symbol(symbol)
                         .is_some()
                     || self.program.symbols.builtin_type_member(symbol).is_some()
-                    || self.visited_type_declarations.contains(&symbol)
+                    || !self.visited_type_declarations.insert(symbol)
                 {
                     return Ok(());
                 }
-                self.visited_type_declarations.push(symbol);
                 return if kind == SymbolKind::MathematicalDefinition {
                     self.mathematical_declaration(symbol)
                 } else {
@@ -343,7 +390,7 @@ mod types {
                 return self.conformance_declaration(symbol);
             }
             if self.program.symbols.get(symbol).kind == SymbolKind::TypeAlias {
-                if !self.follow_dependencies || self.visited_type_declarations.contains(&symbol) {
+                if !self.follow_dependencies || self.visited_type_declarations.contains(symbol) {
                     return Ok(());
                 }
                 let mut aliases = self
@@ -359,7 +406,7 @@ mod types {
                         "constant dependency has ambiguous alias declaration custody".into(),
                     );
                 }
-                self.visited_type_declarations.push(symbol);
+                self.visited_type_declarations.insert(symbol);
                 self.type_parameters(alias.type_parameters)?;
                 for bound in &alias.conformance_bounds {
                     self.type_arguments(bound.arguments)?;
@@ -369,22 +416,11 @@ mod types {
             }
             if !self.follow_dependencies
                 || self.program.symbols.get(symbol).kind != SymbolKind::Data
-                || self.visited_type_declarations.contains(&symbol)
+                || !self.visited_type_declarations.insert(symbol)
             {
                 return Ok(());
             }
-            self.visited_type_declarations.push(symbol);
-            let mut definitions = self
-                .program
-                .data_definitions
-                .iter()
-                .filter(|definition| definition.symbol == symbol);
-            let definition = definitions
-                .next()
-                .ok_or("constant dependency lost its selected data declaration")?;
-            if definitions.next().is_some() {
-                return Err("constant dependency has ambiguous data declaration custody".to_owned());
-            }
+            let definition = self.lookup_data(symbol)?;
             self.type_parameters(definition.type_parameters)?;
             if self.purpose == super::DependencyPurpose::DeclarationReadiness {
                 if let Some(application) = &definition.generic_instance {
@@ -429,7 +465,7 @@ mod types {
         fn conformance_declaration(&mut self, symbol: SymbolHandle) -> Result<(), String> {
             if !self.follow_dependencies
                 || self.purpose != super::DependencyPurpose::DeclarationReadiness
-                || self.visited_type_declarations.contains(&symbol)
+                || self.visited_type_declarations.contains(symbol)
             {
                 return Ok(());
             }
@@ -444,7 +480,7 @@ mod types {
                     "constant dependency lost its exact selected implementation declaration".into(),
                 );
             };
-            self.visited_type_declarations.push(symbol);
+            self.visited_type_declarations.insert(symbol);
             self.type_parameters(definition.type_parameters)?;
             self.type_arguments(definition.arguments)?;
             for row in &definition.rows {
@@ -690,17 +726,17 @@ pub(crate) fn collect_machine_body_demand(
     // next root, so shared callees are traversed only once.
     let mut pending = std::mem::take(&mut collector.available_machines);
     while let Some(machine) = pending.pop() {
-        if !collector.visited_machines.contains(&machine) {
+        if !collector.visited_machines.contains(machine) {
             collector.machines.push(machine);
             collector.collect()?;
             pending.append(&mut collector.available_machines);
         }
     }
     Ok(ResolvedMachineBodyDemand {
-        machines: collector.visited_machines,
+        machines: collector.visited_machines.into_vec(),
         deferred_machines: collector.deferred_machines.unwrap_or_default(),
-        traits: collector.visited_traits,
-        type_declarations: collector.visited_type_declarations,
+        traits: collector.visited_traits.into_vec(),
+        type_declarations: collector.visited_type_declarations.into_vec(),
     })
 }
 
@@ -733,8 +769,8 @@ pub(crate) fn collect_declaration(
         .visited_machines
         .iter()
         .chain(&collector.available_machines)
-        .chain(&collector.visited_type_declarations)
-        .chain(&collector.expanded_constants)
+        .chain(collector.visited_type_declarations.iter())
+        .chain(collector.expanded_constants.iter())
     {
         let declaration = collector.program.symbols.get(*symbol);
         let namespace = if declaration.kind == SymbolKind::Machine {
@@ -891,16 +927,21 @@ impl<Value> DependencyWork<Value> {
     everything reached so far.
 */
 struct WorkSet<Node> {
-    rows: Vec<DependencyWork<Handle<Node>>>,
+    rows: HashSet<(u32, u32, u32, u32)>,
+    _marker: std::marker::PhantomData<Node>,
 }
 
 impl<Node> Default for WorkSet<Node> {
     fn default() -> Self {
-        Self { rows: Vec::new() }
+        Self {
+            rows: HashSet::new(),
+            _marker: std::marker::PhantomData,
+        }
     }
 }
 
 impl<Node> WorkSet<Node> {
+    #[inline]
     fn key(work: &DependencyWork<Handle<Node>>) -> (u32, u32, u32, u32) {
         (
             work.value.arena_index(),
@@ -910,16 +951,14 @@ impl<Node> WorkSet<Node> {
         )
     }
 
+    #[inline]
     fn contains(&self, work: &DependencyWork<Handle<Node>>) -> bool {
-        self.rows
-            .binary_search_by_key(&Self::key(work), Self::key)
-            .is_ok()
+        self.rows.contains(&Self::key(work))
     }
 
+    #[inline]
     fn insert(&mut self, work: DependencyWork<Handle<Node>>) {
-        if let Err(position) = self.rows.binary_search_by_key(&Self::key(&work), Self::key) {
-            self.rows.insert(position, work);
-        }
+        self.rows.insert(Self::key(&work));
     }
 }
 
@@ -950,12 +989,27 @@ struct Collector<'program, 'selection> {
     available_machines: Vec<SymbolHandle>,
     types: Vec<DependencyWork<&'program TypeReference>>,
     visited_type_children: WorkSet<TypeReference>,
-    visited_type_declarations: Vec<SymbolHandle>,
-    visited_traits: Vec<SymbolHandle>,
-    expanded_constants: Vec<SymbolHandle>,
+    visited_type_declarations: OrderedSymbolSet,
+    visited_traits: OrderedSymbolSet,
+    expanded_constants: OrderedSymbolSet,
     visited_expressions: WorkSet<ExpressionNode>,
     visited_initializer_expressions: WorkSet<ExpressionNode>,
-    visited_machines: Vec<SymbolHandle>,
+    visited_machines: OrderedSymbolSet,
+    seen_constants: HashSet<((usize, usize, usize), (usize, usize, usize))>,
+    seen_calls: HashSet<((usize, usize, usize), (usize, usize, usize))>,
+    seen_call_targets: HashSet<((usize, usize, usize), (usize, usize, usize), (u32, u32))>,
+    machine_index:
+        Option<HashMap<(u32, u32), Result<&'program crate::source_resolved::machine::Machine, ()>>>,
+    const_index: Option<
+        HashMap<
+            (u32, u32),
+            Result<&'program crate::source_resolved::constant::ConstDeclaration, ()>,
+        >,
+    >,
+    data_index: Option<
+        HashMap<(u32, u32), Result<&'program crate::source_resolved::data::DataDefinition, ()>>,
+    >,
+    trait_requirements: Option<HashSet<((u32, u32), (u32, u32))>>,
     /*
         Only a retained-body owner can request an incomplete dependency frontier.
         Ordinary initializer collection requires every reached body to exist.
@@ -988,18 +1042,130 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             available_machines: Vec::new(),
             types: Vec::new(),
             visited_type_children: WorkSet::default(),
-            visited_type_declarations: Vec::new(),
-            visited_traits: Vec::new(),
-            expanded_constants: Vec::new(),
+            visited_type_declarations: OrderedSymbolSet::default(),
+            visited_traits: OrderedSymbolSet::default(),
+            expanded_constants: OrderedSymbolSet::default(),
             visited_expressions: WorkSet::default(),
             visited_initializer_expressions: WorkSet::default(),
-            visited_machines: Vec::new(),
+            visited_machines: OrderedSymbolSet::default(),
+            seen_constants: HashSet::new(),
+            seen_calls: HashSet::new(),
+            seen_call_targets: HashSet::new(),
+            machine_index: None,
+            const_index: None,
+            data_index: None,
+            trait_requirements: None,
             deferred_machines: None,
             follow_dependencies: true,
             purpose: DependencyPurpose::Authored,
             selected_calls: None,
             selections: None,
         }
+    }
+
+    fn lookup_const(
+        &mut self,
+        symbol: SymbolHandle,
+    ) -> Result<&'program crate::source_resolved::constant::ConstDeclaration, String> {
+        let arena = &self.program.const_declarations;
+        if arena.len() > 16 {
+            let index = self
+                .const_index
+                .get_or_insert_with(|| build_unique_index(arena.len(), arena.iter(), |d| d.symbol));
+            return match index.get(&sym_key(symbol)) {
+                Some(Ok(decl)) => Ok(*decl),
+                Some(Err(())) => {
+                    Err("constant dependency has ambiguous declaration custody".to_owned())
+                }
+                None => Err("constant dependency lost its retained declaration".to_owned()),
+            };
+        }
+        let mut declarations = arena.iter().filter(|d| d.symbol == symbol);
+        let declaration = declarations
+            .next()
+            .ok_or("constant dependency lost its retained declaration")?;
+        if declarations.next().is_some() {
+            return Err("constant dependency has ambiguous declaration custody".to_owned());
+        }
+        Ok(declaration)
+    }
+
+    fn lookup_data(
+        &mut self,
+        symbol: SymbolHandle,
+    ) -> Result<&'program crate::source_resolved::data::DataDefinition, String> {
+        let arena = &self.program.data_definitions;
+        if arena.len() > 16 {
+            let index = self
+                .data_index
+                .get_or_insert_with(|| build_unique_index(arena.len(), arena.iter(), |d| d.symbol));
+            return match index.get(&sym_key(symbol)) {
+                Some(Ok(def)) => Ok(*def),
+                Some(Err(())) => {
+                    Err("constant dependency has ambiguous data declaration custody".to_owned())
+                }
+                None => Err("constant dependency lost its selected data declaration".to_owned()),
+            };
+        }
+        let mut definitions = arena.iter().filter(|d| d.symbol == symbol);
+        let definition = definitions
+            .next()
+            .ok_or("constant dependency lost its selected data declaration")?;
+        if definitions.next().is_some() {
+            return Err("constant dependency has ambiguous data declaration custody".to_owned());
+        }
+        Ok(definition)
+    }
+
+    fn lookup_machine(
+        &mut self,
+        symbol: SymbolHandle,
+        missing_err: &'static str,
+        ambiguous_err: &'static str,
+    ) -> Result<&'program crate::source_resolved::machine::Machine, String> {
+        let arena = &self.program.machines;
+        if arena.len() > 16 {
+            let index = self
+                .machine_index
+                .get_or_insert_with(|| build_unique_index(arena.len(), arena.iter(), |m| m.symbol));
+            return match index.get(&sym_key(symbol)) {
+                Some(Ok(machine)) => Ok(*machine),
+                Some(Err(())) => Err(ambiguous_err.to_owned()),
+                None => Err(missing_err.to_owned()),
+            };
+        }
+        let mut machines = arena.iter().filter(|m| m.symbol == symbol);
+        let machine = machines.next().ok_or(missing_err)?;
+        if machines.next().is_some() {
+            return Err(ambiguous_err.to_owned());
+        }
+        Ok(machine)
+    }
+
+    fn is_trait_requirement(&mut self, parent: SymbolHandle, target: SymbolHandle) -> bool {
+        let arena = &self.program.traits;
+        if arena.len() > 16 {
+            let program = self.program;
+            let set = self.trait_requirements.get_or_insert_with(|| {
+                let mut set = HashSet::new();
+                for def in arena.iter() {
+                    let parent_key = sym_key(def.symbol);
+                    for req in program.trait_machine_signatures(def.machines) {
+                        set.insert((parent_key, sym_key(req.symbol)));
+                    }
+                }
+                set
+            });
+            return set.contains(&(sym_key(parent), sym_key(target)));
+        }
+        arena.iter().any(|definition| {
+            definition.symbol == parent
+                && self
+                    .program
+                    .trait_machine_signatures(definition.machines)
+                    .iter()
+                    .any(|requirement| requirement.symbol == target)
+        })
     }
 
     fn expression_work(&self, value: ExpressionHandle) -> DependencyWork<ExpressionHandle> {
@@ -1068,10 +1234,9 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                 }
                 self.expression(expression)?;
             } else if let Some(machine) = self.machines.pop() {
-                if self.visited_machines.contains(&machine) {
+                if !self.visited_machines.insert(machine) {
                     continue;
                 }
-                self.visited_machines.push(machine);
                 self.machine(machine)?;
             } else if let Some(work) = self.types.pop() {
                 self.lexical_owner = work.lexical_owner;
@@ -1083,19 +1248,10 @@ impl<'program, 'selection> Collector<'program, 'selection> {
 
     fn call(&mut self, target: SymbolHandle, reference: SourceSpan) -> Result<(), String> {
         let symbol = self.program.symbols.get(target);
-        let trait_requirement = symbol.kind == SymbolKind::State
-            && self.program.traits.iter().any(|definition| {
-                definition.symbol == symbol.parent
-                    && self
-                        .program
-                        .trait_machine_signatures(definition.machines)
-                        .iter()
-                        .any(|requirement| requirement.symbol == target)
-            });
+        let trait_requirement =
+            symbol.kind == SymbolKind::State && self.is_trait_requirement(symbol.parent, target);
         if trait_requirement {
-            if !self.visited_traits.contains(&symbol.parent) {
-                self.visited_traits.push(symbol.parent);
-            }
+            self.visited_traits.insert(symbol.parent);
             self.dependencies.pending_target_observation = true;
             return self.record_logical_call(target, reference);
         }
@@ -1130,40 +1286,43 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             }
         };
         let declaration = call_declaration_source(self.program, target)?;
-        let selection = (reference, declaration);
-        if !self.dependencies.calls.contains(&selection) {
-            self.dependencies.calls.push(selection);
-        }
-        let target = if symbol.kind == SymbolKind::Machine && self.deferred_machines.is_none() {
-            let mut owners = self
-                .program
-                .machines
-                .iter()
-                .filter(|owner| owner.symbol == machine);
-            let owner = owners
-                .next()
-                .ok_or("constant callable selection lost its machine")?;
-            if owners.next().is_some() {
-                return Err("constant callable selection has ambiguous machine identity".into());
+        if self.deferred_machines.is_none() {
+            let selection = (reference, declaration);
+            if self
+                .seen_calls
+                .insert((span_key(reference), span_key(declaration)))
+            {
+                self.dependencies.calls.push(selection);
             }
-            let states = self.program.machine_state_handles(owner.states);
-            if states.len() != owner.states.len() {
-                return Err("constant callable selection has stale machine states".into());
+            let target = if symbol.kind == SymbolKind::Machine {
+                let owner = self.lookup_machine(
+                    machine,
+                    "constant callable selection lost its machine",
+                    "constant callable selection has ambiguous machine identity",
+                )?;
+                let states = self.program.machine_state_handles(owner.states);
+                if states.len() != owner.states.len() {
+                    return Err("constant callable selection has stale machine states".into());
+                }
+                let entry = states
+                    .first()
+                    .ok_or("constant callable selection has no entry state")?;
+                self.program.machine_state(*entry).symbol
+            } else {
+                target
+            };
+            let dependency = AuthoredCallDependency {
+                reference,
+                declaration,
+                target,
+            };
+            if self.seen_call_targets.insert((
+                span_key(reference),
+                span_key(declaration),
+                sym_key(target),
+            )) {
+                self.dependencies.call_targets.push(dependency);
             }
-            let entry = states
-                .first()
-                .ok_or("constant callable selection has no entry state")?;
-            self.program.machine_state(*entry).symbol
-        } else {
-            target
-        };
-        let dependency = AuthoredCallDependency {
-            reference,
-            declaration,
-            target,
-        };
-        if !self.dependencies.call_targets.contains(&dependency) {
-            self.dependencies.call_targets.push(dependency);
         }
         if self.follow_dependencies {
             self.machines.push(machine);
@@ -1177,17 +1336,26 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         reference: SourceSpan,
     ) -> Result<(), String> {
         let declaration = selected_declaration_source(self.program, target)?;
-        let selection = (reference, declaration);
-        if !self.dependencies.calls.contains(&selection) {
-            self.dependencies.calls.push(selection);
-        }
-        let dependency = AuthoredCallDependency {
-            reference,
-            declaration,
-            target,
-        };
-        if !self.dependencies.call_targets.contains(&dependency) {
-            self.dependencies.call_targets.push(dependency);
+        if self.deferred_machines.is_none() {
+            let selection = (reference, declaration);
+            if self
+                .seen_calls
+                .insert((span_key(reference), span_key(declaration)))
+            {
+                self.dependencies.calls.push(selection);
+            }
+            let dependency = AuthoredCallDependency {
+                reference,
+                declaration,
+                target,
+            };
+            if self.seen_call_targets.insert((
+                span_key(reference),
+                span_key(declaration),
+                sym_key(target),
+            )) {
+                self.dependencies.call_targets.push(dependency);
+            }
         }
         Ok(())
     }
@@ -1647,16 +1815,11 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         use crate::source_resolved::statement::{Statement, TransitionGuard, TransitionTarget};
         self.lexical_owner = symbol;
         let program = self.program;
-        let mut machines = program
-            .machines
-            .iter()
-            .filter(|machine| machine.symbol == symbol);
-        let machine = machines
-            .next()
-            .ok_or("constant dependency call lost its machine body")?;
-        if machines.next().is_some() {
-            return Err("constant dependency machine is ambiguous".to_owned());
-        }
+        let machine = self.lookup_machine(
+            symbol,
+            "constant dependency call lost its machine body",
+            "constant dependency machine is ambiguous",
+        )?;
         self.contracts(machine.contracts)?;
         if machine.target_family_interface {
             self.dependencies.pending_target_observation = true;
