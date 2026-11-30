@@ -453,7 +453,7 @@ fn select(name: &str, plan: &AbstractOperationPlan, target: TargetOperationPlan)
             .all(|(_, body)| body.invocations.is_empty()),
         "{name}: the sum-layout fixture has no call occurrences"
     );
-    let callable_bindings = verified_optimization_input::NativeCallableBindings::default();
+    let callable_bindings = NativeCallableBindings::default();
     let prepared = prepare_fixture_execution_plan(
         &target,
         &unit,

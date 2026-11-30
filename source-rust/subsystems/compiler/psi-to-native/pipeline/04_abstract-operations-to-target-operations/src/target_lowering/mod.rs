@@ -424,9 +424,9 @@ pub(crate) mod optimized {
             lowering_facts.module(),
         )
         .ok_or_else(custody)?;
-        let callable_bindings = lowering_facts
-            .callable_bindings(program)
-            .map_err(|reason| {
+        let callable_bindings =
+            crate::preparation::NativeCallableBindings::from_target_plan(lowering_facts, program)
+                .map_err(|reason| {
                 LoweringError::Preparation(Box::new(
                     crate::preparation::TargetOperationAuditError::CallableBindings { reason },
                 ))

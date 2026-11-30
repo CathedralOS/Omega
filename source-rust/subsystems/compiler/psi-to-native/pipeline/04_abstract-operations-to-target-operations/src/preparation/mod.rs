@@ -139,6 +139,8 @@ pub(crate) mod native_geometry {
 }
 pub(crate) use legalized_operations::structural_inputs;
 
+mod callable_bindings;
+pub use callable_bindings::NativeCallableBindings;
 mod callable_invocations;
 pub use callable_invocations::PreparedCallableInvocations;
 mod publication;

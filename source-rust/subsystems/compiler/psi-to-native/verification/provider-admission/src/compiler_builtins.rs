@@ -25,7 +25,7 @@ use native_intrinsics::CompilerAccessorScalarOperation;
 use semantic_vocabulary::{
     BoundaryCompletion, ClosedScalarType, ExternalCompletionKind, IeeeFloatFormat, IntegerSign,
 };
-use target_operations::{
+use target_vocabulary::{
     BoundarySettlementRealization, CompilerBuiltinExecution, HostedExitProcessI32Realization,
     HostedReadByteRealization, HostedWriteByteI32Realization,
     NearestIeeeFloatArithmeticRealization,
@@ -151,7 +151,7 @@ pub(super) fn settle_compiler_builtins<'request>(
             mechanism: mechanism.into(),
         });
         if execution == CompilerBuiltinExecution::HostedExitProcessI32
-            && let Some(import) = target_operations::CompilerImport::process_exit(request.profile)
+            && let Some(import) = target_vocabulary::CompilerImport::process_exit(request.profile)
         {
             if terminal_semantics::closed_conformances::hosted_primitive_requirement(
                 input.module(),
@@ -238,7 +238,7 @@ pub(super) fn settle_compiler_builtins<'request>(
                         "program image observation requires the exact UEFI address-result boundary",
                     )]);
                 }
-                target_operations::BoundaryRealization::ProgramImageRetainedSuffixStart
+                target_vocabulary::BoundaryRealization::ProgramImageRetainedSuffixStart
             }
             CompilerBuiltinExecution::AccessorScalarAccess {
                 contract,
@@ -281,7 +281,7 @@ pub(super) fn settle_compiler_builtins<'request>(
                         "placed scalar execution substituted its sealed operation or requested unsupported destructive take",
                     )]);
                 }
-                target_operations::AccessorScalarAccessRealization { contract, demand }.into()
+                target_vocabulary::AccessorScalarAccessRealization { contract, demand }.into()
             }
             CompilerBuiltinExecution::HostedExitProcessI32
                 if HostedExitProcessI32Realization::supports_target(request.target()) =>
@@ -317,7 +317,7 @@ pub(super) fn settle_compiler_builtins<'request>(
             }
             CompilerBuiltinExecution::NearestIeeeFloatArithmetic { operation, format } => {
                 let x86_scalar_fma = request.x86_scalar_fma_provider.filter(|_| {
-                    operation == target_operations::IeeeFloatArithmeticOperation::FusedMultiplyAdd
+                    operation == target_vocabulary::IeeeFloatArithmeticOperation::FusedMultiplyAdd
                         && request.target().architecture == target::Architecture::X86_64
                 });
                 float_arithmetic_realization(
@@ -397,7 +397,7 @@ fn admit_x86_fma_features(
     let mut diagnostics = Vec::new();
     for builtin in builtins {
         let CompilerBuiltinExecution::NearestIeeeFloatArithmetic {
-            operation: target_operations::IeeeFloatArithmeticOperation::FusedMultiplyAdd,
+            operation: target_vocabulary::IeeeFloatArithmeticOperation::FusedMultiplyAdd,
             format,
         } = builtin.settled.execution()
         else {

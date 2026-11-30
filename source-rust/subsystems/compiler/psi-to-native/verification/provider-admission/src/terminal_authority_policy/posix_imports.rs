@@ -9,7 +9,7 @@ pub(super) use contracts::Contract;
 use semantic_vocabulary::{
     BoundaryMachineId, InvocationSite, TerminalAuthorityDisposition, ValueId,
 };
-use target_operations::BoundarySettlementRealization;
+use target_vocabulary::BoundarySettlementRealization;
 use terminal_authority_receipts::{
     CheckedSyscallArgumentContractIdentity, NormalizedForeignTerminalMechanismIdentity,
     TerminalMechanismIdentity,

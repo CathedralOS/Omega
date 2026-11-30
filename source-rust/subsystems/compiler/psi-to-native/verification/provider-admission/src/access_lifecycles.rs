@@ -145,8 +145,8 @@ pub(super) fn settle_native_lifecycles<'execution>(
                 settlements.push(AdmittedBoundarySettlement {
                     boundary: plan.boundary,
                     execution: AdmittedBoundaryExecution::CompilerBuiltin(settled),
-                    realization: target_operations::BoundarySettlementRealization::Builtin(
-                        target_operations::BoundaryRealization::AccessLifecycle {
+                    realization: target_vocabulary::BoundarySettlementRealization::Builtin(
+                        target_vocabulary::BoundaryRealization::AccessLifecycle {
                             boundary: plan.boundary,
                         },
                     ),
@@ -217,8 +217,8 @@ pub(super) fn settle_empty_releases<'execution>(
         settlements.push(AdmittedBoundarySettlement {
             boundary: boundary.id,
             execution: AdmittedBoundaryExecution::CompilerBuiltin(settled),
-            realization: target_operations::BoundarySettlementRealization::Builtin(
-                target_operations::BoundaryRealization::EmptyRunRelease,
+            realization: target_vocabulary::BoundarySettlementRealization::Builtin(
+                target_vocabulary::BoundaryRealization::EmptyRunRelease,
             ),
         });
         mechanisms.push(AdmittedTerminalMechanism {

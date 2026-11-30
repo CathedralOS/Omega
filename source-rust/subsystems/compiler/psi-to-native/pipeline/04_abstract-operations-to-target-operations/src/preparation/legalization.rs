@@ -571,8 +571,7 @@ pub fn verify_execution_plan(
     let origins = crate::preparation::BoundaryOriginFacts::from_lowering(lowering);
     let installed_interrupts = lowering.installed_interrupts();
     let closed_module = lowering.closed_module();
-    let callable_bindings = lowering
-        .callable_bindings(target)
+    let callable_bindings = super::NativeCallableBindings::from_target_plan(lowering, target)
         .map_err(|reason| LegalizationError::CallableBindings { reason })?;
     let mismatch = |machine, part| LegalizationError::PublishedPlanMismatch { machine, part };
     let closed_types = crate::preparation::native_geometry::accepted_types(

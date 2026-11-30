@@ -15,7 +15,7 @@ pub(crate) fn settle<'execution>(
     Vec<diagnostics::Diagnostic>,
 > {
     use crate::AdmittedBoundaryExecution;
-    use target_operations::{
+    use target_vocabulary::{
         BoundarySettlementRealization, NormalizedForeignCallBinding,
         NormalizedForeignCallMechanism, NormalizedForeignExecution, NormalizedSystemCallBinding,
     };
@@ -97,7 +97,7 @@ pub(crate) fn settle<'execution>(
             EvaluatedNativeBinding::FunctionField(field) => {
                 let dispatch = native_binding_admission::function_field_dispatch(module, contract.boundary(), field, application)
                     .map_err(refuse)?;
-                let source = target_operations::TableBindingSource::BuildBinding {
+                let source = target_vocabulary::TableBindingSource::BuildBinding {
                     stack: contract.caller_stack(execution).map_err(refuse)?,
                     receipt, requirement_identity: requirement.to_owned(),
                 };

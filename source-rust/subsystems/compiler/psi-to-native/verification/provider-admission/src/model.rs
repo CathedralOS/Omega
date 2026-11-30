@@ -10,7 +10,7 @@
 
 use crate::ProviderExecutionEvidence;
 use semantic_vocabulary::BoundaryMachineId;
-use target_operations::{BoundaryRealization, BoundarySettlementRealization};
+use target_vocabulary::{BoundaryRealization, BoundarySettlementRealization};
 
 use super::{TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy};
 
@@ -43,12 +43,12 @@ macro_rules! builtin_native_realization_conversion {
     };
 }
 
-builtin_native_realization_conversion!(target_operations::MetadataOnlyPortRealization);
-builtin_native_realization_conversion!(target_operations::DirectPortReadU8Realization);
-builtin_native_realization_conversion!(target_operations::LinuxWriteLineRealization);
-builtin_native_realization_conversion!(target_operations::HostedExitProcessI32Realization);
-builtin_native_realization_conversion!(target_operations::HostedReadByteRealization);
-builtin_native_realization_conversion!(target_operations::ClaimCompletionOnlyRealization);
+builtin_native_realization_conversion!(target_vocabulary::MetadataOnlyPortRealization);
+builtin_native_realization_conversion!(target_vocabulary::DirectPortReadU8Realization);
+builtin_native_realization_conversion!(target_vocabulary::LinuxWriteLineRealization);
+builtin_native_realization_conversion!(target_vocabulary::HostedExitProcessI32Realization);
+builtin_native_realization_conversion!(target_vocabulary::HostedReadByteRealization);
+builtin_native_realization_conversion!(target_vocabulary::ClaimCompletionOnlyRealization);
 
 #[derive(Debug, Clone, Copy)]
 pub struct NativeProviderSettlement<'execution> {
@@ -108,7 +108,7 @@ pub enum AdmittedBoundaryExecution<'execution> {
     Provider(&'execution dyn crate::ProviderExecutionEvidence),
     CompilerBuiltin(super::SettledCompilerBuiltin),
     NativeBinding {
-        execution: target_operations::NativeBindingExecution,
+        execution: target_vocabulary::NativeBindingExecution,
         schema: build_providers::plans::ServiceSchemaDigest,
     },
 }

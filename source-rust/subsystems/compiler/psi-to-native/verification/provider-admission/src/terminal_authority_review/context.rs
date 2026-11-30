@@ -24,9 +24,9 @@ use crate::{
 
 struct AdmittedMechanismRow<'a> {
     mechanism: TerminalMechanismIdentity,
-    foreign: Option<&'a target_operations::NormalizedForeignCallBinding>,
+    foreign: Option<&'a target_vocabulary::NormalizedForeignCallBinding>,
     native_binding: Option<(
-        target_operations::NativeBindingExecution,
+        target_vocabulary::NativeBindingExecution,
         build_providers::plans::ServiceSchemaDigest,
     )>,
 }
@@ -110,7 +110,7 @@ impl<'a> ReviewContext<'a> {
                     return Err("native binding has competing admitted executions".into());
                 }
             }
-            if let target_operations::BoundarySettlementRealization::NormalizedForeignCall(
+            if let target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(
                 binding,
             ) = &settlement.realization
             {
@@ -120,7 +120,7 @@ impl<'a> ReviewContext<'a> {
                 // needs exactly that execution for this receiving boundary.
                 if matches!(
                     binding.mechanism,
-                    target_operations::NormalizedForeignCallMechanism::Component { .. }
+                    target_vocabulary::NormalizedForeignCallMechanism::Component { .. }
                 ) {
                     if !components.iter().any(|component| {
                         matches!(
@@ -178,7 +178,7 @@ impl<'a> ReviewContext<'a> {
         &self,
         boundary: BoundaryMachineId,
     ) -> Option<(
-        target_operations::NativeBindingExecution,
+        target_vocabulary::NativeBindingExecution,
         build_providers::plans::ServiceSchemaDigest,
     )> {
         self.mechanisms
