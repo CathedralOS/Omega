@@ -108,7 +108,11 @@ fn judge_fixture(
     compilation: lowering::Compilation<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Result<AcceptedTerminalSource, Vec<diagnostics::Diagnostic>> {
-    let lowered = lowering::lower_for_publication(source, compilation, publication)?;
+    let lowered = lowering::lower(lowering::CompilationLowering {
+        owner: source,
+        compilation,
+        publication,
+    })?;
     let (judgment, _) =
         checking::judge_publication(lowered, Default::default(), Default::default())?;
     AcceptedTerminalSource::from_judgment(judgment)

@@ -113,7 +113,7 @@ pub(super) fn prepare_export(
         ));
     }
     Ok(ProviderSelectionInput {
-        use_as: prepared_typed_trees_to_lowered_program::provider_selections::ProviderUse::Export,
+        use_as: lowered_source_publication::provider_selections::ProviderUse::Export,
         schema: scope.environment(),
         provider: provider.symbol,
         provider_application,
@@ -558,7 +558,7 @@ pub(crate) fn prepare_in_scope(
             }
             selected_candidates.push(index);
             selections.push(ProviderSelectionInput {
-                use_as: prepared_typed_trees_to_lowered_program::provider_selections::ProviderUse::Selection {
+                use_as: lowered_source_publication::provider_selections::ProviderUse::Selection {
                     target: target.to_owned(), composition_mode: origin.source.composition_mode,
                 },
                 schema: candidate.scope.clone(),

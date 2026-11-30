@@ -18,7 +18,7 @@ use terminal_check_tables::Checked;
 
 use super::Program;
 
-pub use lowered_source_publication::{CallingPolicySelections, ProgramEntryContractSelection};
+pub(crate) use lowered_source_publication::CallingPolicySelections;
 
 #[derive(Default)]
 pub(crate) struct SourceCallingPolicies {

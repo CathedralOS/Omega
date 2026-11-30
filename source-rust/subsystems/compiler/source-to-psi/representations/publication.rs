@@ -12,4 +12,4 @@ pub use checked_program_to_psi::{
 
 pub use checked_program_to_psi::DeclaredBoundaryRequirement;
 pub use prepared_source::ConstantRead;
-pub use prepared_typed_trees_to_lowered_program::{RequirementInvocation, RequirementService};
+pub use lowered_source_publication::{RequirementInvocation, RequirementService};
