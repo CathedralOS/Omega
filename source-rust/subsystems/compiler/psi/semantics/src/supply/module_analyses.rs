@@ -149,6 +149,11 @@ type ZeroedCaseRows = Vec<(Vec<DescriptorPathSegment>, StructuralCaseId)>;
 /// The resolved paths do not depend on the root place, so the first request
 /// for a type fills its row and every later root reuses it. Rows fill through
 /// `OnceLock`, so threads that share the bundle may ask concurrently.
+pub(crate) struct ReusableZeroedCases {
+    types: crate::descriptor_lifetimes::locations::ReusableStructuralTypeIndex,
+    by_position: Box<[OnceLock<ZeroedCaseRows>]>,
+}
+
 pub(crate) struct ZeroedCases<'m> {
     types: StructuralTypeIndex<'m>,
     by_position: Box<[OnceLock<ZeroedCaseRows>]>,
@@ -159,6 +164,26 @@ impl<'m> ZeroedCases<'m> {
         let types = StructuralTypeIndex::new(types);
         let by_position = (0..types.len()).map(|_| OnceLock::new()).collect();
         Self { types, by_position }
+    }
+
+    pub(crate) fn into_reusable(self) -> ReusableZeroedCases {
+        ReusableZeroedCases {
+            types: self.types.into_reusable(),
+            by_position: self.by_position,
+        }
+    }
+
+    pub(crate) fn from_reusable(
+        types: &'m [StructuralTypeDeclaration],
+        carried: ReusableZeroedCases,
+    ) -> Self {
+        if types.len() != carried.by_position.len() {
+            return Self::new(types);
+        }
+        Self {
+            types: StructuralTypeIndex::from_reusable(types, carried.types),
+            by_position: carried.by_position,
+        }
     }
 
     pub(crate) fn types(&self) -> &StructuralTypeIndex<'m> {
@@ -502,6 +527,8 @@ pub struct ModuleAnalyses<'m> {
 pub struct ReusableModuleAnalyses {
     tracks_native_addresses: bool,
     machine_slots: MachineSlots,
+    zeroed_cases: ReusableZeroedCases,
+    dynamic_slots: OnceLock<Box<[usize]>>,
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
     replays: Option<crate::descriptors::replay::module_summaries::ReusableSummaries>,
     fences: crate::plain_affine::ReusableCallFences,
@@ -553,6 +580,8 @@ impl<'m> ModuleAnalyses<'m> {
         ReusableModuleAnalyses {
             tracks_native_addresses: self.tracks_native_addresses,
             machine_slots: self.machine_slots,
+            zeroed_cases: self.zeroed_cases.into_reusable(),
+            dynamic_slots: self.dynamic_slots,
             rows: self.rows,
             replays: self
                 .replays
@@ -601,14 +630,22 @@ impl<'m> ModuleAnalyses<'m> {
             .iter()
             .map(|(_, slot)| &module.machines[*slot])
             .collect();
+        let dynamic_slots = if mutated_slots.is_empty() {
+            carried.dynamic_slots
+        } else {
+            OnceLock::new()
+        };
         Ok(Self {
             tracks_native_addresses: carried.tracks_native_addresses,
             module,
             nominal_calls: &[],
             machine_slots: carried.machine_slots,
             roster,
-            zeroed_cases: ZeroedCases::new(&module.types.structural_types),
-            dynamic_slots: OnceLock::new(),
+            zeroed_cases: ZeroedCases::from_reusable(
+                &module.types.structural_types,
+                carried.zeroed_cases,
+            ),
+            dynamic_slots,
             clause_operations: carried.clause_operations,
             rows: carried.rows,
             replays,
