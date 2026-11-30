@@ -6,12 +6,22 @@ use source_admission::SourceFile;
 use source_text::{SourceSpan, Span};
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(super) struct DeclarationLookup {
     author: SourceFile,
     span: Span,
     alias: Option<String>,
 }
+
+impl PartialEq for DeclarationLookup {
+    fn eq(&self, other: &Self) -> bool {
+        // `span` only constructs the author's `SourceSpan`; file resolution and
+        // package ownership depend solely on the authoring `SourceFile` and alias.
+        self.author == other.author && self.alias == other.alias
+    }
+}
+
+impl Eq for DeclarationLookup {}
 
 impl ProductQueryInputs {
     pub fn with_declaration_path(mut self, author: &SourceFile, span: Span, path: &[u8]) -> Self {
@@ -59,6 +69,12 @@ impl ProductQueryInputs {
 
     pub(crate) fn successor_entry(&self) -> Option<&build_declarations::BuildEntryPath> {
         self.successor.as_ref()
+    }
+
+    pub fn without_declarations(&self) -> Self {
+        let mut base = self.clone();
+        base.declarations.clear();
+        base
     }
 }
 

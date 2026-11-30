@@ -53,11 +53,19 @@ pub struct PreparedPlanningStage {
 }
 
 #[derive(Clone)]
+struct PreparedProductQuery {
+    inputs: ProductQueryInputs,
+    base_inputs: ProductQueryInputs,
+    frontier: source_compiler::ProductDeclarationFrontier,
+    declarations: ProductDeclarations,
+}
+
+#[derive(Clone)]
 pub(crate) struct PlanningSource {
     pub(crate) file_imports: source_compiler::FileImportAdvisories,
     pub(crate) declaration_usage: source_compiler::DeclarationUsageAdvisories,
     query_authors: Option<Arc<SourceMap>>,
-    query_declarations: Option<(ProductQueryInputs, ProductDeclarations)>,
+    query_declarations: Vec<PreparedProductQuery>,
     pub(crate) deferred: DeferredProductSources,
     pub(crate) preparation: SourcePreparation,
     pub(crate) timings: CompileTimings,
@@ -411,7 +419,7 @@ pub fn prepare(
             declaration_usage,
             supplied_libraries,
             query_authors: interval.program.symbols.source_map(),
-            query_declarations: None,
+            query_declarations: Vec::new(),
             deferred: deferred(assembled)?,
             preparation,
             timings,
