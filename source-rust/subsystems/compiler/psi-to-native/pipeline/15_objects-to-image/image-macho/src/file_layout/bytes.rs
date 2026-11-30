@@ -1,4 +1,4 @@
-pub(crate) use image::codec_bytes::{write_u32, write_u64};
+pub(crate) use ::wire::codec_bytes::{write_u32, write_u64};
 
 pub(crate) fn write_be_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend(value.to_be_bytes());

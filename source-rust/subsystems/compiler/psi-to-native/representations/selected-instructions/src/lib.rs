@@ -44,9 +44,7 @@
   selected optimization, and register allocation carry across stage receipts.
 */
 
-pub(crate) mod codec_bytes {
-    pub(crate) use ::wire::codec_bytes::push_encoded;
-}
+pub(crate) use ::wire::codec_bytes;
 
 pub(crate) use ::wire::digest_encoder;
 

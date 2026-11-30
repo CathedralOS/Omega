@@ -57,17 +57,7 @@ macro_rules! identity_newtype {
     };
 }
 
-pub(crate) mod codec_bytes {
-    pub(crate) use ::wire::codec_bytes::push_encoded;
-
-    pub(crate) fn length(bytes: &mut Vec<u8>, value: usize, artifact: &'static str) {
-        bytes.extend_from_slice(
-            &u64::try_from(value)
-                .unwrap_or_else(|_| panic!("{artifact} length fits u64"))
-                .to_le_bytes(),
-        );
-    }
-}
+pub(crate) use ::wire::codec_bytes;
 
 pub mod constraints;
 pub mod post_allocation_manifest;
