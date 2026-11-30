@@ -257,7 +257,7 @@ fn emit_body_with_target<'execution>(
 }
 
 fn reject_changed_entry_literal(
-    target: &verified_optimization_input::publication::target_replay::TargetOperationsForReplay,
+    target: &target_lowering::replay::TargetOperationsForReplay,
     entry: MachineId,
 ) {
     // Keep the compiled operation and result paired with their optimized

@@ -377,7 +377,7 @@ pub(crate) mod optimized {
         let mut facts = crate::emission_facts::project(&optimized, &lowering_facts);
         let replay = if retain_original {
             Some(
-                verified_optimization_input::publication::target_replay::retain_target_operations(
+                crate::target_replay::retain_target_operations(
                     &mut facts,
                     optimized,
                     lowering_facts,

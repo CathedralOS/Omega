@@ -918,7 +918,7 @@ const PLAN_VALIDATOR_CALLERS: &[&str] = &[
 
 /// The target-operation accessor for its working program.
 const WORKING_PROGRAM_ACCESSORS: &[&str] = &["working_program_for_validation"];
-const TARGET_REPLAY_RECORD: &str = "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input/src/publication/target_replay.rs";
+const TARGET_REPLAY_RECORD: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_replay.rs";
 /// Binding belongs to the driver after preparation, not to setters on the
 /// prepared stage output. Neither the old definitions nor callers may return.
 const RETIRED_INSTALLATION_SETTERS: &[&str] = &[
@@ -1182,7 +1182,7 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         root,
         &["retain_target_operations"],
         &["source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_lowering/mod.rs"],
-        &[(TARGET_REPLAY_RECORD, "pub fn retain_target_operations(")],
+        &[(TARGET_REPLAY_RECORD, "pub(crate) fn retain_target_operations(")],
         "only native program planning can issue the archived target with its emitted facts",
     ));
     errors.extend(call_violations(

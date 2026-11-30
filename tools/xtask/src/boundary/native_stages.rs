@@ -311,9 +311,7 @@ pub(super) fn rules() -> Vec<Rule> {
         forbidden: vec![],
         forbidden_packages: STAGE_04_FORMS.to_vec(),
         reason: "crates outside stages 04-05 must not depend on stage 04 target-operations forms; read target-vocabulary instead",
-        except_package: Some(native!(
-            "/representations/abstract-operations/verified-optimization-input"
-        )),
+        except_package: None,
         except_owners: vec![],
         allowed: vec![],
     });
@@ -756,7 +754,8 @@ mod tests {
     fn stage_04_forms_stay_isolated_from_earlier_stages_verification_and_physical_representations()
     {
         let vocabulary = native!("/representations/target-operations/target-vocabulary");
-        let optimization_unit = native!("/representations/abstract-operations/optimization-unit");
+        let verified_input =
+            native!("/representations/abstract-operations/verified-optimization-input");
         let provider_admission = native!("/verification/provider-admission");
         let post_allocation = native!("/representations/post-allocation-machine");
         let metadata = Metadata {
@@ -772,8 +771,8 @@ mod tests {
                     ],
                 ),
                 pkg(
-                    "optimization-unit",
-                    optimization_unit,
+                    "verified-input",
+                    verified_input,
                     &[
                         ("vocab", vocabulary, None),
                         ("target-ops", STAGE_04_FORMS[0], None),
