@@ -160,12 +160,14 @@ pub(super) fn publish(
             if checked.execution != CheckedBoundaryExecution::StaticInterruptInstall {
                 continue;
             }
-            let site_index = sites
-                .iter()
-                .find_map(|&(owner, op, index)| {
-                    (owner == machine.id && op == operation.id).then_some(index)
-                })
-                .ok_or("interrupt installation call lost its retained registrar metadata")?;
+            let Some(site_index) = sites.iter().find_map(|&(owner, op, index)| {
+                (owner == machine.id && op == operation.id).then_some(index)
+            }) else {
+                if program.checking_generic_entry(machine.id) {
+                    continue;
+                }
+                return Err("interrupt installation call lost its retained registrar metadata");
+            };
             let source = program
                 .installed_interrupts
                 .get(site_index)

@@ -177,14 +177,54 @@ impl<'program> Program<'program> {
         implementation: &'program crate::source_state::data::MachineParameterContract,
     ) -> Checked<()> {
         use crate::source_state::data::MachineParameterContract;
-        if !matches!(
-            (required, implementation),
+        let same_nominal = match (required, implementation) {
+            (MachineParameterContract::Structural(_), MachineParameterContract::Structural(_))
+            | (
+                MachineParameterContract::RequirementIdentity,
+                MachineParameterContract::RequirementIdentity,
+            ) => true,
             (
-                MachineParameterContract::Structural(_),
-                MachineParameterContract::Structural(_)
-            )
-        ) && required != implementation
-        {
+                MachineParameterContract::Nominal {
+                    receiving_trait: req_receiving,
+                    receiving_arguments: req_receiving_args,
+                    trait_definition: req_trait,
+                    requirement: req_requirement,
+                    trait_arguments: req_trait_args,
+                    ..
+                },
+                MachineParameterContract::Nominal {
+                    receiving_trait: impl_receiving,
+                    receiving_arguments: impl_receiving_args,
+                    trait_definition: impl_trait,
+                    requirement: impl_requirement,
+                    trait_arguments: impl_trait_args,
+                    ..
+                },
+            ) if req_receiving == impl_receiving
+                && req_trait == impl_trait
+                && req_requirement == impl_requirement
+                && req_receiving_args.len() == impl_receiving_args.len()
+                && req_trait_args.len() == impl_trait_args.len() =>
+            {
+                let mut arguments_match = true;
+                for (left, right) in req_receiving_args
+                    .iter()
+                    .chain(req_trait_args.iter())
+                    .zip(impl_receiving_args.iter().chain(impl_trait_args.iter()))
+                {
+                    if *left == *right {
+                        continue;
+                    }
+                    if self.value_type(context, *left)? != self.value_type(context, *right)? {
+                        arguments_match = false;
+                        break;
+                    }
+                }
+                arguments_match
+            }
+            _ => false,
+        };
+        if !same_nominal {
             return Err(crate::read::unavailable(
                 context,
                 "the method and its requirement need the same nominal callback selection",

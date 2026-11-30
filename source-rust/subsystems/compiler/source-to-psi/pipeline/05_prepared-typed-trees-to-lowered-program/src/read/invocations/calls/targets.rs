@@ -222,7 +222,7 @@ impl<'t> Program<'t> {
     /// A finite alternative still checks a generic declaration's body. Its
     /// type bindings happen to be concrete; calls use the same generic
     /// contracts as a form whose binders remain rigid.
-    pub(super) fn checking_generic_entry(&self, id: MachineId) -> bool {
+    pub(crate) fn checking_generic_entry(&self, id: MachineId) -> bool {
         ((self.rigid || self.alternative.is_some())
             && (id.get() == 1
                 || self
