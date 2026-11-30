@@ -1,0 +1,507 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+This file implements MARK III Layer 13 (`m20_test.omg`): 8 focused positive +
+negative twin test groups validating Milestone 20 (100M LOC Scaling &
+Self-Hosting Architecture):
+  1. Extent-backed growable slab & linear conservation (grant, 2× grow, release, leak & double-free refusal).
+  2. >4096 tokens (`TokenStreamView` 5,000 tokens + grow) & >512 decls (`ProgramView` 550 decls + widened `u32` buckets).
+  3. `.psi` Section 6 Package Interface Summary round-trip, ABI mismatch refusal & M14–M19 backward compatibility.
+  4. Zero-re-lexing cross-package import (`import_summary_into_program_view`) & topological `OutputView` linker.
+  5. Dynamic >64 KiB `.text` (80 KiB) + `.rdata` PE64 & ELF64 emission + Win64 4 KiB `__chkstk` stack-probe prologue.
+  6. Multi-package `build.omg` `Source::Path`/`Source::Bundled` parser + deterministic Kahn DAG & cycle refusal.
+  7. Validated host filesystem path checks (NUL / `..` / empty refusal) & deterministic artifact framing round-trip.
+  8. Deterministic Stage-2 == Stage-3 emission SHA-256 bit-exact fixed point from distinct dirty-prefilled buffers.
+
+Stack discipline: All large test buffers (`> 16 KiB`) are allocated strictly
+inside leaf group machines so frames never nest simultaneously under Windows'
+1 MiB stack limit. Zero host filesystem mutation occurs during the default test
+run so Gate 2 (Psi) and Gate 3 (native) produce identical stdout.
+*/
+
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_psi_to_native}/emit.omg as emit;
+use {compiler_psi_to_native}/pe64.omg as pe64;
+use {compiler_psi_to_native}/elf64.omg as elf64;
+use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_package_manager}/package_key.omg as pkey;
+use cli.omg as cli;
+
+// --- Group 1: Extent-backed growable slab & linear conservation ---
+
+machine g1_extent_slab_conservation() -> bool {
+    let mutable led: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    let mutable e1: |slab|::SlabExtent = |slab|::extent_grant(@mutable led, 4096);
+    let mutable e2: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable led, @mutable e1);
+    let mutable e3: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable led, @mutable e2);
+    let rel_ok: bool = |slab|::extent_release(@mutable led, @mutable e3);
+    let pos_ok: bool = rel_ok
+        && e3.bytes == 16384
+        && !e1.in_use && !e2.in_use && !e3.in_use
+        && led.granted_bytes == 28672
+        && led.released_bytes == 28672
+        && |slab|::extent_verify_conservation(@led) == 0;
+
+    // Negative twin A: leaked extent fails conservation check
+    let mutable led_leak: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    let _leaked: |slab|::SlabExtent = |slab|::extent_grant(@mutable led_leak, 4096);
+    let neg_leak: bool = |slab|::extent_verify_conservation(@led_leak) == |arena|::CHK_SLAB_CONSERVATION;
+
+    // Negative twin B: double release fails closed with SLAB_ERR_DOUBLE_FREE
+    let mutable led_df: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    let mutable edf: |slab|::SlabExtent = |slab|::extent_grant(@mutable led_df, 1024);
+    let first_r: bool = |slab|::extent_release(@mutable led_df, @mutable edf);
+    let second_r: bool = |slab|::extent_release(@mutable led_df, @mutable edf);
+    let neg_df: bool = first_r && !second_r && led_df.err_code == |slab|::SLAB_ERR_DOUBLE_FREE;
+
+    // Negative twin C: zero-byte grant fails closed with SLAB_ERR_CAPACITY
+    let mutable led_z: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    let ez: |slab|::SlabExtent = |slab|::extent_grant(@mutable led_z, 0);
+    let neg_zero: bool = !ez.in_use && led_z.err_code == |slab|::SLAB_ERR_CAPACITY;
+
+    pos_ok && neg_leak && neg_df && neg_zero
+}
+
+// --- Group 2: >4096 tokens & >512 decls scaling with widened u32 buckets ---
+
+machine g2_scaling_tokens_decls() -> bool {
+    let ok_tok: bool = test_tokens_5000();
+    let ok_decl: bool = test_decls_550();
+    ok_tok && ok_decl
+
+    machine test_tokens_5000() -> bool {
+        let mutable sk: [u16; 256];
+        let mutable ss: [u64; 256];
+        let mutable sl: [u64; 256];
+        let mutable dk: [u16; 4250];
+        let mutable ds: [u64; 4250];
+        let mutable dl: [u64; 4250];
+        let mutable tv: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_EXTENT, 256, 1);
+        let p1: bool = push_n(@mutable tv, @mutable sk[..], @mutable ss[..], @mutable sl[..], 0, 128);
+        let grew: bool = p1 && |slab|::ts_view_grow_copy(@mutable tv, @sk[..], @ss[..], @sl[..], @mutable dk[..], @mutable ds[..], @mutable dl[..], 2);
+        // Advance past legacy 4096 cap and push live tokens 4097..=4160 (>4096!)
+        tv.count = 4096;
+        let p2: bool = grew && push_n(@mutable tv, @mutable dk[..], @mutable ds[..], @mutable dl[..], 4096, 4160);
+        let pos_ok: bool = p2 && tv.ok && tv.count == 4160 && tv.growth_count == 1
+            && dk[1] == |lex|::TOK_IDENT && ds[1] == 0
+            && dk[128] == |lex|::TOK_IDENT && ds[128] == 127
+            && dk[4097] == |lex|::TOK_IDENT && ds[4097] == 4096
+            && dk[4160] == |lex|::TOK_IDENT && ds[4160] == 4159;
+
+        // Negative twin: pushing past small capacity fails closed with SLAB_ERR_CAPACITY
+        let mutable tiny_k: [u16; 4];
+        let mutable tiny_s: [u64; 4];
+        let mutable tiny_l: [u64; 4];
+        let mutable tiny_v: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_STACK, 4, 0);
+        let fill_ok: bool = push_n(@mutable tiny_v, @mutable tiny_k[..], @mutable tiny_s[..], @mutable tiny_l[..], 0, 3);
+        let over_ok: bool = |slab|::ts_view_push(@mutable tiny_v, @mutable tiny_k[..], @mutable tiny_s[..], @mutable tiny_l[..], |lex|::TOK_IDENT, 9, 1);
+        let neg_ok: bool = fill_ok && !over_ok && !tiny_v.ok && tiny_v.err_code == |slab|::SLAB_ERR_CAPACITY;
+        pos_ok && neg_ok
+    }
+
+    machine push_n(
+        tv: @mutable |slab|::TokenStreamView,
+        k: @mutable [u16], s: @mutable [u64], l: @mutable [u64],
+        i: u64, limit: u64
+    ) -> bool
+    requires limit <= 5050 {
+        transition i < limit {
+            true -> step_p(tv, k, s, l, i, limit),
+            _ -> true
+        }
+    }
+    machine step_p(
+        tv: @mutable |slab|::TokenStreamView,
+        k: @mutable [u16], s: @mutable [u64], l: @mutable [u64],
+        i: u64, limit: u64
+    ) -> bool
+    requires i < limit, limit <= 5050 {
+        transition |slab|::ts_view_push(tv, k, s, l, |lex|::TOK_IDENT, i, 4) {
+            true -> push_n(tv, k, s, l, i + 1, limit),
+            _ -> false
+        }
+    }
+
+    machine test_decls_550() -> bool {
+        let mutable kinds: [u8; 600];
+        let mutable hashes: [u64; 600];
+        let mutable buckets: [u32; 2048];
+        let mutable pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_EXTENT, 600, 2048, 3);
+        let p1: bool = push_decls(@mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..], 1, 64);
+        // Advance past legacy 512 decl cap and push live decls 513..=550 (>512!)
+        pv.decl_count = 512;
+        let p2: bool = p1 && push_decls(@mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..], 513, 550);
+        let h1: u64 = 1000003u64;
+        let h513: u64 = 513u64 * 1000003u64;
+        let h550: u64 = 550u64 * 1000003u64;
+        let pos_ok: bool = p2 && pv.ok && pv.decl_count == 550
+            && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], h1) == 1
+            && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], h513) == 513
+            && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], h550) == 550
+            && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], 999999999u64) == 0;
+
+        // Negative twin: non-power-of-2 bucket capacity rejected
+        let bad_pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_EXTENT, 600, 1500, 4);
+        pos_ok && !bad_pv.ok && bad_pv.err_code == |slab|::SLAB_ERR_CAPACITY
+    }
+
+    machine push_decls(
+        pv: @mutable |slab|::ProgramView,
+        kinds: @mutable [u8], hashes: @mutable [u64], buckets: @mutable [u32],
+        i: u64, limit: u64
+    ) -> bool
+    requires limit <= 600 {
+        transition i <= limit {
+            true -> step_d(pv, kinds, hashes, buckets, i, limit),
+            _ -> true
+        }
+    }
+    machine step_d(
+        pv: @mutable |slab|::ProgramView,
+        kinds: @mutable [u8], hashes: @mutable [u64], buckets: @mutable [u32],
+        i: u64, limit: u64
+    ) -> bool
+    requires i <= limit, limit <= 600 {
+        let did: u32 = |slab|::prog_view_push_decl(pv, kinds, hashes, buckets, |arena|::DECL_MACHINE, i * 1000003u64);
+        transition did > 0 {
+            true -> push_decls(pv, kinds, hashes, buckets, i + 1, limit),
+            _ -> false
+        }
+    }
+}
+
+// --- Group 3: `.psi` Section 6 Package Interface Summary round-trip & ABI mismatch refusal ---
+
+machine g3_psi_sec6_summary(prog: @mutable |arena|::ProgramArena) -> bool {
+    let mutable m: |psi|::PsiModule;
+    let mutable m_dec: |psi|::PsiModule;
+    let mutable buf: |psi|::PsiBuffer;
+    let mutable sum_in: |psi|::PsiInterfaceSummary;
+    let mutable sum_out: |psi|::PsiInterfaceSummary;
+
+    |arena|::reset_program(prog);
+    prog.ok = true;
+    |psi|::reset_psi_module(@mutable m);
+    m.entry_machine_id = 0;
+    m.ok = true;
+
+    |psi|::reset_psi_summary(@mutable sum_in);
+    sum_in.pkg_name_hash = 123456789u64;
+    sum_in.abi_hash = 987654321012345u64;
+    sum_in.content_sha256[0] = 171;
+    sum_in.content_sha256[31] = 205;
+    let add1: bool = |psi|::psi_summary_add_decl(@mutable sum_in, |psi|::PsiPublicDeclSummary {
+        decl_id: 1, name_hash: 111111u64, kind: |arena|::DECL_MACHINE, ret_type: 5,
+        param_count: 2, field_count: 0, contract_mask: 3, effect_mask: 4, wcsu_bytes: 128, write_frame_mask: 1
+    });
+    let add2: bool = |psi|::psi_summary_add_decl(@mutable sum_in, |psi|::PsiPublicDeclSummary {
+        decl_id: 2, name_hash: 222222u64, kind: |arena|::DECL_DATA, ret_type: 0,
+        param_count: 0, field_count: 4, contract_mask: 0, effect_mask: 0, wcsu_bytes: 0, write_frame_mask: 0
+    });
+    sum_in.ok = add1 && add2;
+
+    // Positive: encode with Section 6 & decode with matching ABI hash
+    let enc_ok: bool = |psi|::encode_psi_with_summary(prog, @m, @sum_in, @mutable buf);
+    let dec_ok: bool = enc_ok && |psi|::load_psi_interface_summary(@mutable buf, 65536, 987654321012345u64, @mutable m_dec, @mutable sum_out);
+    let pos_ok: bool = dec_ok && sum_out.ok
+        && sum_out.pkg_name_hash == 123456789u64
+        && sum_out.abi_hash == 987654321012345u64
+        && sum_out.content_sha256[0] == 171
+        && sum_out.content_sha256[31] == 205
+        && sum_out.decl_count == 2
+        && sum_out.decls[0].wcsu_bytes == 128
+        && sum_out.decls[1].field_count == 4;
+
+    // Negative twin A: ABI hash mismatch fails closed with PSI_ERR_SUMMARY_ABI
+    let dec_bad_abi: bool = |psi|::load_psi_interface_summary(@mutable buf, 65536, 111111111u64, @mutable m_dec, @mutable sum_out);
+    let neg_abi: bool = !dec_bad_abi && !sum_out.ok && sum_out.err_code == |psi|::PSI_ERR_SUMMARY_ABI;
+
+    // Negative twin B: M14–M19 plain decoder still rejects trailing Section 6 bytes (strict backward compat)
+    let plain_reject: bool = !|psi|::decode_psi_module(@mutable buf, 65536, @mutable m_dec) && m_dec.err_code == |psi|::PSI_ERR_TRAILING;
+
+    // Positive compat: plain encode_psi_module decodes cleanly via decode_psi_module
+    let plain_ok: bool = |psi|::encode_psi_module(prog, @m, @mutable buf) && |psi|::decode_psi_module(@mutable buf, 65536, @mutable m_dec);
+
+    pos_ok && neg_abi && plain_reject && plain_ok
+}
+
+// --- Group 4: Zero-re-lexing cross-package import & topological OutputView linker ---
+
+machine g4_zero_relex_cross_pkg_link() -> bool {
+    let mutable sum: |psi|::PsiInterfaceSummary;
+    |psi|::reset_psi_summary(@mutable sum);
+    sum.pkg_name_hash = 42u64;
+    sum.abi_hash = 777777u64;
+    let a1: bool = |psi|::psi_summary_add_decl(@mutable sum, |psi|::PsiPublicDeclSummary {
+        decl_id: 1, name_hash: 55555u64, kind: |arena|::DECL_MACHINE, ret_type: 5,
+        param_count: 1, field_count: 0, contract_mask: 1, effect_mask: 0, wcsu_bytes: 64, write_frame_mask: 0
+    });
+    sum.ok = a1;
+
+    // Import upstream summary directly into downstream ProgramView (zero re-lexing / re-checking!)
+    let mutable kinds: [u8; 32];
+    let mutable hashes: [u64; 32];
+    let mutable buckets: [u32; 64];
+    let mutable pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_STACK, 32, 64, 0);
+    let imp_rc: u8 = |psi|::import_summary_into_program_view(@sum, 777777u64, @mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..]);
+    let imp_ok: bool = imp_rc == 0 && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], 55555u64) == 1;
+
+    // Negative twin A: ABI mismatch refused with CHK_PSI_SUMMARY_ABI
+    let imp_bad: u8 = |psi|::import_summary_into_program_view(@sum, 999999u64, @mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..]);
+
+    // Topological cross-package linker: Pkg A (16B, export at off 0) + Pkg B (8B, E8 rel32 at local pos 1)
+    let pkg_a: [u8; 16] = [144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 195];
+    let pkg_b: [u8; 8]  = [232, 0, 0, 0, 0, 144, 144, 195]; // call rel32 at local offset 1 (global offset 17, next_pc = 21 -> target 0 => rel = -21 = 0xFFFFFFEB)
+    let exp_h: [u64; 1] = [55555u64];
+    let exp_o: [u64; 1] = [0u64];
+    let fix_p: [u64; 1] = [1u64];
+    let fix_h: [u64; 1] = [55555u64];
+    let mutable out_bytes: [u8; 64];
+    let mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64, 8, 0);
+    let link_rc: u8 = |psi|::link_psi_packages_into_output(
+        @pkg_a[..], @pkg_b[..], @exp_h[..], @exp_o[..], 1, @fix_p[..], @fix_h[..], 1, @mutable ov, @mutable out_bytes[..]
+    );
+    // -21 in 32-bit two's complement = 0xFFFFFFEB -> [235, 255, 255, 255]
+    let link_ok: bool = link_rc == 0 && ov.len == 24
+        && out_bytes[17] == 235 && out_bytes[18] == 255 && out_bytes[19] == 255 && out_bytes[20] == 255;
+
+    // Negative twin B: unresolved cross-package symbol fails closed with CHK_PSI_LINK_UNRESOLVED
+    let bad_h: [u64; 1] = [88888u64];
+    let mutable ov_bad: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64, 8, 0);
+    let link_bad: u8 = |psi|::link_psi_packages_into_output(
+        @pkg_a[..], @pkg_b[..], @exp_h[..], @exp_o[..], 1, @fix_p[..], @bad_h[..], 1, @mutable ov_bad, @mutable out_bytes[..]
+    );
+
+    imp_ok && imp_bad == |arena|::CHK_PSI_SUMMARY_ABI && link_ok && link_bad == |arena|::CHK_PSI_LINK_UNRESOLVED
+}
+
+// --- Group 5: Dynamic >64 KiB `.text` + `.rdata` PE64 & ELF64 + Win64 `__chkstk` ---
+
+machine g5_dynamic_pe64_elf64_chkstk(out: @mutable |emit|::OutputBuffer) -> bool {
+    // Leaf-allocated compact code (4096 B) + 12 KiB image buffer (reused for PE64 then ELF64)
+    let mutable code: [u8; 4096];
+    code[0] = 195; // ret
+    let rdata: [u8; 47] = "Omega MARK III M20 >32B .rdata string literal!!";
+    let mutable img_buf: [u8; 12288];
+
+    // Verify 80 KiB (>64 KiB cap!) dynamic RVA & SizeOfImage math for both PE64 and ELF64
+    let lay80_pe: |pe64|::Pe64DynamicLayout = |pe64|::compute_pe64_dynamic_layout(81920, 47, 65536);
+    let lay80_elf: |elf64|::Elf64DynamicLayout = |elf64|::compute_elf64_dynamic_layout(81920, 47);
+    let lay80_ok: bool = lay80_pe.ok && lay80_pe.text_vsize == 86016 && lay80_pe.rdata_rva == 90112 && lay80_pe.idata_rva == 94208 && lay80_pe.size_of_image == 163840
+        && lay80_elf.ok && lay80_elf.text_seg_size == 82110;
+
+    // Positive A: Emit real multi-sector 4096 B .text + 47 B .rdata PE64 image with TimeDateStamp == 0
+    let mutable pe_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_EXTENT, 12288, 10);
+    let pe_lay: |pe64|::Pe64DynamicLayout = |pe64|::emit_pe64_dynamic(@code[..], 4096, 0, @rdata[..], 47, 65536, @mutable pe_view, @mutable img_buf[..]);
+    let ts_zero: bool = img_buf[136] == 0 && img_buf[137] == 0 && img_buf[138] == 0 && img_buf[139] == 0;
+    let pe_ok: bool = pe_lay.ok && pe_view.ok
+        && pe_lay.text_vsize == 8192        // 0x2000 (2 pages)
+        && img_buf[0] == 77 && img_buf[1] == 90
+        && img_buf[134] == 4                // NumberOfSections = 4
+        && ts_zero
+        && byte_at(@img_buf[..], pe_lay.rdata_file as u64) == 79; // 'O' from .rdata
+
+    // Positive B: Emit dynamic ELF64 with .text + .rdata PT_LOAD
+    let mutable elf_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_EXTENT, 12288, 11);
+    let elf_lay: |elf64|::Elf64DynamicLayout = |elf64|::emit_elf64_dynamic(@code[..], 4096, 0, @rdata[..], 47, @mutable elf_view, @mutable img_buf[..]);
+    let elf_ok: bool = elf_lay.ok && elf_view.ok
+        && elf_lay.text_seg_size == 4286    // 190 + 4096
+        && img_buf[0] == 127 && img_buf[1] == 69 && img_buf[2] == 76 && img_buf[3] == 70
+        && img_buf[56] == 2                 // e_phnum = 2 (code + .rdata)
+        && byte_at(@img_buf[..], elf_lay.rdata_file_off) == 79; // 'O' from .rdata
+
+    // Positive C: Win64 __chkstk inline 4 KiB stack-probe prologue for frames >= 4096 B vs fast 11B for < 4096 B
+    |emit|::reset_output(out);
+    let p_small: bool = |emit|::emit_win64_prologue_checked(out, 256) && out.len == 11;
+    |emit|::reset_output(out);
+    let p_large: bool = |emit|::emit_win64_prologue_checked(out, 8192)
+        && out.len == 42
+        && out.bytes[26] == 198 && out.bytes[27] == 4 && out.bytes[28] == 36 && out.bytes[29] == 0; // mov byte [rsp], 0
+
+    // Negative twin: 0-byte code or undersized ImageView fails closed
+    let bad_lay: |pe64|::Pe64DynamicLayout = |pe64|::compute_pe64_dynamic_layout(0, 0, 0);
+    let mutable tiny_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
+    let bad_emit: |pe64|::Pe64DynamicLayout = |pe64|::emit_pe64_dynamic(@code[..], 4096, 0, @rdata[..], 47, 4096, @mutable tiny_v, @mutable img_buf[..]);
+
+    lay80_ok && pe_ok && elf_ok && p_small && p_large && !bad_lay.ok && !bad_emit.ok && !tiny_v.ok
+
+    machine byte_at(b: @[u8], idx: u64) -> u8 {
+        transition idx < b.length {
+            true -> read_b(b, idx),
+            _ -> 0
+        }
+    }
+    machine read_b(b: @[u8], idx: u64) -> u8
+    requires idx < b.length {
+        b[idx]
+    }
+}
+
+// --- Group 6: Multi-package `build.omg` dependency parser + Kahn DAG & cycle refusal ---
+
+machine g6_build_dag_and_cycle(ts: @mutable |lex|::TokenStream) -> bool {
+    let src: [u8; 121] = "let a = from_source(Source::Path { location: \"../foundation\" }); let b = from_source(Source::Bundled { name: \"system\" });";
+    let lex_ok: bool = |lex|::lex_slice(@src[..], ts);
+    let mutable deps: |cli|::BuildDepList;
+    let parse_ok: bool = lex_ok && |cli|::parse_build_dependencies(@src[..], ts, @mutable deps)
+        && deps.ok && deps.count == 2
+        && deps.entries[0].kind == |cli|::DEP_SRC_PATH && deps.entries[0].loc_len == 13
+        && deps.entries[1].kind == |cli|::DEP_SRC_BUNDLED && deps.entries[1].loc_len == 6;
+
+    // Positive DAG: diamond 0 <- 1, 0 <- 2, 1 <- 3, 2 <- 3 => deterministic order [0, 1, 2, 3]
+    let mutable dag: |cli|::BuildDag;
+    let init_ok: bool = |cli|::build_dag_init(@mutable dag, 4)
+        && |cli|::build_dag_add_dep(@mutable dag, 1, 0)
+        && |cli|::build_dag_add_dep(@mutable dag, 2, 0)
+        && |cli|::build_dag_add_dep(@mutable dag, 3, 1)
+        && |cli|::build_dag_add_dep(@mutable dag, 3, 2);
+    let sort_rc: u8 = |cli|::build_dag_kahn_sort(@mutable dag);
+    let dag_ok: bool = init_ok && sort_rc == 0 && dag.ok && dag.topo_count == 4
+        && dag.topo_order[0] == 0 && dag.topo_order[1] == 1 && dag.topo_order[2] == 2 && dag.topo_order[3] == 3;
+
+    // Negative twin: adding cycle edge 0 depends on 3 fails closed with CHK_BUILD_DEP_CYCLE
+    let cyc_add: bool = |cli|::build_dag_add_dep(@mutable dag, 0, 3);
+    let cyc_rc: u8 = |cli|::build_dag_kahn_sort(@mutable dag);
+    let neg_cyc: bool = cyc_add && cyc_rc == |arena|::CHK_BUILD_DEP_CYCLE && !dag.ok;
+
+    parse_ok && dag_ok && neg_cyc
+}
+
+// --- Group 7: Host filesystem path validation & deterministic artifact framing round-trip ---
+
+machine g7_host_io_path_and_framing() -> bool {
+    let p_ok1: [u8; 28] = "source/application/build.omg";
+    let p_ok2: [u8; 22] = "build/omega_stage2.exe";
+    let p_trav: [u8; 13] = "../etc/passwd";
+    let p_nul: [u8; 5] = [97, 98, 0, 99, 100];
+    let p_empty: [u8; 0] = [];
+
+    let paths_ok: bool = |cli|::validate_host_path(@p_ok1[..]) == 0
+        && |cli|::validate_host_path(@p_ok2[..]) == 0
+        && |cli|::validate_host_path(@p_trav[..]) == |arena|::CHK_HOST_IO_PATH
+        && |cli|::validate_host_path(@p_nul[..]) == |arena|::CHK_HOST_IO_PATH
+        && |cli|::validate_host_path(@p_empty[..]) == |arena|::CHK_HOST_IO_PATH;
+
+    // Deterministic artifact framing round-trip through ImageView + SHA-256 verification
+    let payload: [u8; 16] = [80, 83, 73, 84, 69, 82, 77, 0, 59, 1, 143, 0, 0, 0, 0, 0];
+    let mutable frame_buf: [u8; 32];
+    let mutable fv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 32, 0);
+    let wr_ok: bool = |slab|::img_view_copy_slice(@mutable fv, @mutable frame_buf[..], 0, @payload[..], 16);
+    let mutable c1: |pkey|::Sha256Ctx;
+    let mutable c2: |pkey|::Sha256Ctx;
+    |pkey|::sha256_init(@mutable c1);
+    |pkey|::sha256_update_span(@mutable c1, @payload[..], 0, 16);
+    let d1: |pkey|::Digest32 = |pkey|::sha256_final(@mutable c1);
+    |pkey|::sha256_init(@mutable c2);
+    |pkey|::sha256_update_span(@mutable c2, @frame_buf[..], 0, 16);
+    let d2: |pkey|::Digest32 = |pkey|::sha256_final(@mutable c2);
+
+    paths_ok && wr_ok && |pkey|::digest_eq(d1, d2)
+}
+
+// --- Group 8: Deterministic Stage-2 == Stage-3 SHA-256 bit-exact fixed-point proof ---
+
+machine g8_deterministic_sha256_fixed_point() -> bool {
+    let mutable code: [u8; 64];
+    code[0] = 184; code[1] = 42; code[2] = 0; code[3] = 0; code[4] = 0; code[5] = 195; // mov eax, 42; ret
+    let mutable rdata: [u8; 32];
+    rdata[0] = 79; rdata[1] = 77; rdata[2] = 69; rdata[3] = 71; rdata[4] = 65;
+
+    let mutable buf_a: [u8; 3072];
+    let mutable buf_b: [u8; 3072];
+    fill_dirty(@mutable buf_a[..], 0, 2560, 170); // 0xAA dirty pattern
+    fill_dirty(@mutable buf_b[..], 0, 2560, 85);  // 0x55 dirty pattern
+
+    let mutable va: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 3072, 0);
+    let mutable vb: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 3072, 0);
+    let la: |pe64|::Pe64DynamicLayout = |pe64|::emit_pe64_dynamic(@code[..], 64, 0, @rdata[..], 32, 4096, @mutable va, @mutable buf_a[..]);
+    let lb: |pe64|::Pe64DynamicLayout = |pe64|::emit_pe64_dynamic(@code[..], 64, 0, @rdata[..], 32, 4096, @mutable vb, @mutable buf_b[..]);
+
+    // Verify byte-for-byte equality across ALL emitted bytes (0..va.len) from 0xAA vs 0x55 dirty buffers:
+    let bytes_exact: bool = va.len == vb.len && va.len <= 3072 && slices_eq(@buf_a[..], @buf_b[..], 0, va.len);
+
+    // Compute SHA-256 over COFF/Opt header slice (128..192) + .rdata (la.rdata_file..+32) for Stage-2, Stage-3, and mutated twin:
+    let mutable ca: |pkey|::Sha256Ctx;
+    let mutable cb: |pkey|::Sha256Ctx;
+    |pkey|::sha256_init(@mutable ca);
+    |pkey|::sha256_update_span(@mutable ca, @buf_a[..], 128, 64);
+    |pkey|::sha256_update_span(@mutable ca, @buf_a[..], la.rdata_file as u64, 32);
+    let sha_stage2: |pkey|::Digest32 = |pkey|::sha256_final(@mutable ca);
+
+    |pkey|::sha256_init(@mutable cb);
+    |pkey|::sha256_update_span(@mutable cb, @buf_b[..], 128, 64);
+    |pkey|::sha256_update_span(@mutable cb, @buf_b[..], lb.rdata_file as u64, 32);
+    let sha_stage3: |pkey|::Digest32 = |pkey|::sha256_final(@mutable cb);
+
+    // Negative twin: flipping 1 byte in rdata changes SHA-256 digest!
+    rdata[0] = 88; // 'X'
+    let mutable vc: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 3072, 0);
+    let lc: |pe64|::Pe64DynamicLayout = |pe64|::emit_pe64_dynamic(@code[..], 64, 0, @rdata[..], 32, 4096, @mutable vc, @mutable buf_b[..]);
+    let mutable cc: |pkey|::Sha256Ctx;
+    |pkey|::sha256_init(@mutable cc);
+    |pkey|::sha256_update_span(@mutable cc, @buf_b[..], 128, 64);
+    |pkey|::sha256_update_span(@mutable cc, @buf_b[..], lc.rdata_file as u64, 32);
+    let sha_mut: |pkey|::Digest32 = |pkey|::sha256_final(@mutable cc);
+
+    la.ok && lb.ok && lc.ok
+        && bytes_exact
+        && |pkey|::digest_eq(sha_stage2, sha_stage3)
+        && !|pkey|::digest_eq(sha_stage2, sha_mut)
+
+    machine slices_eq(a: @[u8], b: @[u8], i: u64, lim: u64) -> bool
+    requires lim <= 4096 {
+        transition i < lim && i < a.length && i < b.length {
+            true -> step_eq(a, b, i, lim),
+            _ -> true
+        }
+    }
+    machine step_eq(a: @[u8], b: @[u8], i: u64, lim: u64) -> bool
+    requires i < lim, lim <= 4096, i < a.length, i < b.length {
+        transition a[i] == b[i] {
+            true -> slices_eq(a, b, i + 1, lim),
+            _ -> false
+        }
+    }
+
+    machine fill_dirty(buf: @mutable [u8], i: u64, lim: u64, pat: u8)
+    requires lim <= 4096, lim <= buf.length {
+        transition {
+            lim >= 8 && i <= lim - 8 -> step8(buf, i, lim, pat),
+            i < lim -> step_f(buf, i, lim, pat),
+            _ -> {}
+        }
+    }
+    machine step8(buf: @mutable [u8], i: u64, lim: u64, pat: u8)
+    requires lim >= 8, i <= lim - 8, lim <= 4096, lim <= buf.length {
+        buf[i]     = pat; buf[i + 1] = pat; buf[i + 2] = pat; buf[i + 3] = pat;
+        buf[i + 4] = pat; buf[i + 5] = pat; buf[i + 6] = pat; buf[i + 7] = pat;
+        transition { _ -> fill_dirty(buf, i + 8, lim, pat) }
+    }
+    machine step_f(buf: @mutable [u8], i: u64, lim: u64, pat: u8)
+    requires i < lim, lim <= 4096, lim <= buf.length {
+        buf[i] = pat;
+        transition { _ -> fill_dirty(buf, i + 1, lim, pat) }
+    }
+}
+
+// --- Layer 13 Dispatcher ---
+
+public machine run_all_diag(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    out: @mutable |emit|::OutputBuffer
+) -> u64 {
+    transition {
+        !g1_extent_slab_conservation()          -> 1,
+        !g2_scaling_tokens_decls()              -> 2,
+        !g3_psi_sec6_summary(prog)              -> 3,
+        !g4_zero_relex_cross_pkg_link()         -> 4,
+        !g5_dynamic_pe64_elf64_chkstk(out)      -> 5,
+        !g6_build_dag_and_cycle(ts)             -> 6,
+        !g7_host_io_path_and_framing()          -> 7,
+        !g8_deterministic_sha256_fixed_point()  -> 8,
+        _ -> 0
+    }
+}

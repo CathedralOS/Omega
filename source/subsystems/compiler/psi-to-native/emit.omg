@@ -54,7 +54,7 @@ public const FIXUP_IAT_EXIT_PROCESS: u8 = 3; // Win64 PE64 IAT ExitProcess call 
 public data Fixup [copy] {
     kind: u8;       // FIXUP_BLOCK or FIXUP_CALL.
     patch_pos: u32; // Byte offset in OutputBuffer.bytes[] of the 4-byte rel32 placeholder.
-    target_id: u16; // BlockId (FIXUP_BLOCK) or DeclId (FIXUP_CALL).
+    target_id: u32; // BlockId (FIXUP_BLOCK) or DeclId (FIXUP_CALL); widened to u32 in M20 (>65,535 decls).
 }
 
 public data OutputBuffer {
@@ -1639,11 +1639,11 @@ machine emit_cmp(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u
 }
 
 machine push_fixup(out: @mutable OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool {
-    transition out.fixup_count < 2048 && patch_pos <= 65536 && target_id <= 65535 {
-        true -> write_f(out, kind, patch_pos as u32, target_id as u16),
+    transition out.fixup_count < 2048 && patch_pos <= 65536 && target_id <= 4294967295 {
+        true -> write_f(out, kind, patch_pos as u32, target_id as u32),
         _ -> false
     }
-    machine write_f(out: @mutable OutputBuffer, kind: u8, patch_pos: u32, target_id: u16) -> bool
+    machine write_f(out: @mutable OutputBuffer, kind: u8, patch_pos: u32, target_id: u32) -> bool
     requires out.fixup_count < 2048 {
         let idx: u64 = out.fixup_count;
         out.fixups[idx] = Fixup { kind: kind, patch_pos: patch_pos, target_id: target_id };
@@ -3514,4 +3514,52 @@ public machine emit_x64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|
         reset_output(out);
         false
     }
+}
+
+// --- M20 Win64 4 KiB Stack-Probe Prologue (`__chkstk` inline loop for frames >= 4096 B) ---
+
+public machine emit_win64_prologue_checked(out: @mutable OutputBuffer, frame_bytes: u32) -> bool {
+    transition frame_bytes >= 4096 {
+        true -> emit_probe_loop(out, frame_bytes),
+        _ -> emit_prologue(out, frame_bytes)
+    }
+    machine emit_probe_loop(out: @mutable OutputBuffer, fb: u32) -> bool {
+        transition out.len <= 65494 {
+            true -> write_probe(out, fb),
+            _ -> fail_pr(out)
+        }
+    }
+    machine write_probe(out: @mutable OutputBuffer, fb: u32) -> bool
+    requires out.len <= 65494 {
+        let pos: u64 = out.len;
+        // 0..4: push rbp (55); mov rbp, rsp (48 89 E5)
+        out.bytes[pos] = 85;
+        out.bytes[pos + 1] = 72; out.bytes[pos + 2] = 137; out.bytes[pos + 3] = 229;
+        // 4..10: mov r11d, imm32 (41 BB <fb>)
+        out.bytes[pos + 4] = 65; out.bytes[pos + 5] = 187;
+        out.bytes[pos + 6] = (fb & 255) as u8;
+        out.bytes[pos + 7] = ((fb >> 8) & 255) as u8;
+        out.bytes[pos + 8] = ((fb >> 16) & 255) as u8;
+        out.bytes[pos + 9] = ((fb >> 24) & 255) as u8;
+        // 10..17: .loop: cmp r11d, 4096 (41 81 FB 00 10 00 00)
+        out.bytes[pos + 10] = 65; out.bytes[pos + 11] = 129; out.bytes[pos + 12] = 251;
+        out.bytes[pos + 13] = 0;  out.bytes[pos + 14] = 16;  out.bytes[pos + 15] = 0; out.bytes[pos + 16] = 0;
+        // 17..19: jbe .done (+20) (76 14)
+        out.bytes[pos + 17] = 118; out.bytes[pos + 18] = 20;
+        // 19..26: sub rsp, 4096 (48 81 EC 00 10 00 00)
+        out.bytes[pos + 19] = 72; out.bytes[pos + 20] = 129; out.bytes[pos + 21] = 236;
+        out.bytes[pos + 22] = 0;  out.bytes[pos + 23] = 16;  out.bytes[pos + 24] = 0; out.bytes[pos + 25] = 0;
+        // 26..30: mov byte ptr [rsp], 0 (C6 04 24 00) — touches guard page
+        out.bytes[pos + 26] = 198; out.bytes[pos + 27] = 4; out.bytes[pos + 28] = 36; out.bytes[pos + 29] = 0;
+        // 30..37: sub r11d, 4096 (41 81 EB 00 10 00 00)
+        out.bytes[pos + 30] = 65; out.bytes[pos + 31] = 129; out.bytes[pos + 32] = 235;
+        out.bytes[pos + 33] = 0;  out.bytes[pos + 34] = 16;  out.bytes[pos + 35] = 0; out.bytes[pos + 36] = 0;
+        // 37..39: jmp .loop (-29 = 0xE3 = 227) (EB E3)
+        out.bytes[pos + 37] = 235; out.bytes[pos + 38] = 227;
+        // 39..42: .done: sub rsp, r11 (4C 29 DC)
+        out.bytes[pos + 39] = 76; out.bytes[pos + 40] = 41; out.bytes[pos + 41] = 220;
+        out.len = pos + 42;
+        true
+    }
+    machine fail_pr(out: @mutable OutputBuffer) -> bool { out.ok = false; false }
 }

@@ -33,6 +33,9 @@ use {compiler_source_to_psi}/check.omg as chk;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as a64;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {omega}/language/core/filesystem_authority.omg as fsauth;
 
 // --- Hosted Targets & Build Error Codes ---
 
@@ -944,4 +947,278 @@ public machine opt_select_enable(sel: OptSelection, pass_bit: u32) -> OptSelecti
 
 public machine opt_disable_all(sel: OptSelection) -> OptSelection {
     OptSelection { enabled_mask: 0, rollback_mask: sel.rollback_mask | sel.enabled_mask, ok: sel.ok }
+}
+
+// --- M20 Recursive `build.omg` Dependency Parser, Kahn Topological DAG & Host Filesystem Helpers ---
+
+public const DEP_SRC_NONE: u8    = 0;
+public const DEP_SRC_PATH: u8    = 1;
+public const DEP_SRC_BUNDLED: u8 = 2;
+
+public data BuildDepEntry [copy] {
+    kind: u8;
+    loc_start: u64;
+    loc_len: u64;
+}
+
+public data BuildDepList {
+    count: u64;
+    entries: [BuildDepEntry; 16];
+    err_code: u8;
+    ok: bool;
+}
+
+public machine reset_build_dep_list(dl: @mutable BuildDepList) {
+    dl.count = 0;
+    dl.err_code = 0;
+    dl.ok = false;
+}
+
+// Parse `Source::Path { location: "..." }` and `Source::Bundled { name: "..." }` entries from a lexed `build.omg`.
+public machine parse_build_dependencies(src: @[u8], ts: @|lex|::TokenStream, out: @mutable BuildDepList) -> bool {
+    reset_build_dep_list(out);
+    transition ts.ok && ts.count <= 4095 {
+        true -> walk(src, ts, 1, out),
+        _ -> false
+    }
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable BuildDepList) -> bool {
+        transition i <= ts.count && i < 4095 {
+            true -> step(src, ts, i, out),
+            _ -> mark_ok(out)
+        }
+    }
+    machine mark_ok(out: @mutable BuildDepList) -> bool {
+        out.ok = true;
+        true
+    }
+    machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable BuildDepList) -> bool
+    requires i < 4095 {
+        let s_source: [u8; 6] = "Source";
+        let tok: |lex|::Token = ts.tokens[i];
+        transition tok.kind == |lex|::TOK_IDENT && span_eq(src, tok.start, tok.len, @s_source[..]) && i + 7 <= ts.count && i < 4088 {
+            true -> check_variant(src, ts, i, out),
+            _ -> walk(src, ts, i + 1, out)
+        }
+    }
+    machine check_variant(src: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable BuildDepList) -> bool
+    requires i < 4088 {
+        let s_path: [u8; 4] = "Path";
+        let s_bund: [u8; 7] = "Bundled";
+        let c2: |lex|::Token = ts.tokens[i + 1];
+        let vtok: |lex|::Token = ts.tokens[i + 2];
+        let lb: |lex|::Token = ts.tokens[i + 3];
+        let col: |lex|::Token = ts.tokens[i + 5];
+        let stok: |lex|::Token = ts.tokens[i + 6];
+        let is_path: bool = c2.kind == |lex|::TOK_COLON2 && vtok.kind == |lex|::TOK_IDENT && span_eq(src, vtok.start, vtok.len, @s_path[..]);
+        let is_bund: bool = c2.kind == |lex|::TOK_COLON2 && vtok.kind == |lex|::TOK_IDENT && span_eq(src, vtok.start, vtok.len, @s_bund[..]);
+        let shape_ok: bool = lb.kind == |lex|::TOK_LBRACE && col.kind == |lex|::TOK_COLON && stok.kind == |lex|::TOK_STRING;
+        transition {
+            is_path && shape_ok && stok.len >= 2 && stok.start < 18446744073709551615 -> push_dep(src, ts, i + 7, DEP_SRC_PATH, stok.start + 1, stok.len - 2, out),
+            is_bund && shape_ok && stok.len >= 2 && stok.start < 18446744073709551615 -> push_dep(src, ts, i + 7, DEP_SRC_BUNDLED, stok.start + 1, stok.len - 2, out),
+            _ -> walk(src, ts, i + 1, out)
+        }
+    }
+    machine push_dep(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, kind: u8, st: u64, ln: u64, out: @mutable BuildDepList) -> bool {
+        transition out.count < 16 {
+            true -> do_push(src, ts, next_i, kind, st, ln, out),
+            _ -> fail_dep(out)
+        }
+    }
+    machine do_push(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, kind: u8, st: u64, ln: u64, out: @mutable BuildDepList) -> bool
+    requires out.count < 16 {
+        let idx: u64 = out.count;
+        out.entries[idx] = BuildDepEntry { kind: kind, loc_start: st, loc_len: ln };
+        out.count = idx + 1;
+        walk(src, ts, next_i, out)
+    }
+    machine fail_dep(out: @mutable BuildDepList) -> bool {
+        out.err_code = |arena|::CHK_SLAB_CAPACITY;
+        out.ok = false;
+        false
+    }
+}
+
+// --- Deterministic Kahn Topological Sort for Multi-Package Workspace DAG ---
+
+public data BuildDag {
+    node_count: u64;        // Packages 0..node_count-1 (<= 16)
+    edge_pkg: [u8; 64];     // Dependent package
+    edge_dep: [u8; 64];     // Prerequisite dependency (must build before edge_pkg)
+    edge_count: u64;        // <= 64
+    topo_order: [u8; 16];   // Deterministic topological build order (prerequisites first)
+    topo_count: u64;
+    err_code: u8;
+    ok: bool;
+}
+
+public machine build_dag_init(dag: @mutable BuildDag, node_count: u64) -> bool {
+    dag.node_count = match node_count <= 16 { true -> node_count, _ -> 0 };
+    dag.edge_count = 0;
+    dag.topo_count = 0;
+    dag.err_code = 0;
+    dag.ok = node_count > 0 && node_count <= 16;
+    dag.ok
+}
+
+// Record that `pkg` depends on `dep` (so `dep` must appear before `pkg` in `topo_order`).
+public machine build_dag_add_dep(dag: @mutable BuildDag, pkg: u8, dep: u8) -> bool {
+    transition dag.ok && dag.edge_count < 64 && (pkg as u64) < dag.node_count && (dep as u64) < dag.node_count {
+        true -> do_edge(dag, pkg, dep),
+        _ -> fail_e(dag)
+    }
+    machine do_edge(dag: @mutable BuildDag, pkg: u8, dep: u8) -> bool
+    requires dag.edge_count < 64 {
+        let idx: u64 = dag.edge_count;
+        dag.edge_pkg[idx] = pkg;
+        dag.edge_dep[idx] = dep;
+        dag.edge_count = idx + 1;
+        true
+    }
+    machine fail_e(dag: @mutable BuildDag) -> bool {
+        dag.ok = false;
+        dag.err_code = |arena|::CHK_SLAB_CAPACITY;
+        false
+    }
+}
+
+// Deterministic Kahn sort (always picks lowest ready package ID). Fails closed with `CHK_BUILD_DEP_CYCLE` on cycles.
+public machine build_dag_kahn_sort(dag: @mutable BuildDag) -> u8 {
+    let mutable indeg: [u8; 16];
+    let mutable emitted: [u8; 16];
+    dag.topo_count = 0;
+    dag.err_code = 0;
+    transition dag.ok && dag.node_count > 0 && dag.node_count <= 16 {
+        true -> count_indeg(dag, @mutable indeg, @mutable emitted, 0),
+        _ -> fail_cyc(dag)
+    }
+    machine count_indeg(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], e: u64) -> u8 {
+        transition e < dag.edge_count && e < 64 {
+            true -> step_in(dag, indeg, emitted, e),
+            _ -> round(dag, indeg, emitted, 0)
+        }
+    }
+    machine step_in(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], e: u64) -> u8
+    requires e < 64 {
+        let p: u64 = dag.edge_pkg[e] as u64;
+        transition p < 16 {
+            true -> inc_in(dag, indeg, emitted, e, p),
+            _ -> fail_cyc(dag)
+        }
+    }
+    machine inc_in(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], e: u64, p: u64) -> u8
+    requires e < 64, p < 16 {
+        let cur: u8 = indeg[p];
+        transition cur < 255 {
+            true -> write_in(dag, indeg, emitted, e, p, cur),
+            _ -> fail_cyc(dag)
+        }
+    }
+    machine write_in(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], e: u64, p: u64, cur: u8) -> u8
+    requires e < 64, p < 16, cur < 255 {
+        indeg[p] = cur + 1;
+        transition { _ -> count_indeg(dag, indeg, emitted, e + 1) }
+    }
+    machine round(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64) -> u8 {
+        transition placed < dag.node_count && placed < 16 {
+            true -> pick_ready(dag, indeg, emitted, placed, 0),
+            _ -> mark_sorted(dag)
+        }
+    }
+    machine pick_ready(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, n: u64) -> u8
+    requires placed < 16 {
+        transition n < dag.node_count && n < 16 {
+            true -> check_ready(dag, indeg, emitted, placed, n),
+            _ -> fail_cyc(dag) // No ready node remaining => dependency cycle!
+        }
+    }
+    machine check_ready(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, n: u64) -> u8
+    requires placed < 16, n < 16 {
+        transition emitted[n] == 0 && indeg[n] == 0 {
+            true -> emit_node(dag, indeg, emitted, placed, n),
+            _ -> pick_ready(dag, indeg, emitted, placed, n + 1)
+        }
+    }
+    machine emit_node(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, n: u64) -> u8
+    requires placed < 16, n < 16 {
+        emitted[n] = 1;
+        dag.topo_order[placed] = n as u8;
+        dag.topo_count = placed + 1;
+        relax_edges(dag, indeg, emitted, placed, n as u8, 0)
+    }
+    machine relax_edges(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, done_dep: u8, e: u64) -> u8
+    requires placed < 16 {
+        transition e < dag.edge_count && e < 64 {
+            true -> check_relax(dag, indeg, emitted, placed, done_dep, e),
+            _ -> round(dag, indeg, emitted, placed + 1)
+        }
+    }
+    machine check_relax(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, done_dep: u8, e: u64) -> u8
+    requires e < 64, placed < 16 {
+        let p: u64 = dag.edge_pkg[e] as u64;
+        transition dag.edge_dep[e] == done_dep && p < 16 {
+            true -> dec_in(dag, indeg, emitted, placed, done_dep, e, p),
+            _ -> relax_edges(dag, indeg, emitted, placed, done_dep, e + 1)
+        }
+    }
+    machine dec_in(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, done_dep: u8, e: u64, p: u64) -> u8
+    requires e < 64, placed < 16, p < 16 {
+        let cur: u8 = indeg[p];
+        transition cur > 0 {
+            true -> write_dec(dag, indeg, emitted, placed, done_dep, e, p, cur),
+            _ -> relax_edges(dag, indeg, emitted, placed, done_dep, e + 1)
+        }
+    }
+    machine write_dec(dag: @mutable BuildDag, indeg: @mutable [u8; 16], emitted: @mutable [u8; 16], placed: u64, done_dep: u8, e: u64, p: u64, cur: u8) -> u8
+    requires e < 64, placed < 16, p < 16, cur > 0 {
+        indeg[p] = cur - 1;
+        transition { _ -> relax_edges(dag, indeg, emitted, placed, done_dep, e + 1) }
+    }
+    machine mark_sorted(dag: @mutable BuildDag) -> u8 {
+        dag.ok = true;
+        0
+    }
+    machine fail_cyc(dag: @mutable BuildDag) -> u8 {
+        dag.ok = false;
+        dag.err_code = |arena|::CHK_BUILD_DEP_CYCLE;
+        |arena|::CHK_BUILD_DEP_CYCLE
+    }
+}
+
+// --- Validated Host Filesystem Path Check & `{system}/filesystem.omg` CLI Read/Write Helpers ---
+
+// Fail-closed host path validation: rejects empty path, NUL bytes (0), or `..` traversal components.
+public machine validate_host_path(path: @[u8]) -> u8 {
+    transition path.length > 0 && path.length <= 4096 {
+        true -> walk(path, 0),
+        _ -> |arena|::CHK_HOST_IO_PATH
+    }
+    machine walk(path: @[u8], i: u64) -> u8
+    requires path.length <= 4096 {
+        transition i < path.length {
+            true -> step(path, i),
+            _ -> 0
+        }
+    }
+    machine step(path: @[u8], i: u64) -> u8
+    requires path.length <= 4096, i < path.length {
+        let b: u8 = path[i];
+        let is_nul: bool = b == 0;
+        let is_dotdot: bool = b == 46 && i + 1 < path.length && path[i + 1] == 46;
+        transition is_nul || is_dotdot {
+            true -> |arena|::CHK_HOST_IO_PATH,
+            _ -> walk(path, i + 1)
+        }
+    }
+}
+
+public machine cli_host_read_file(path: @[u8] in |fshost|::Path, buffer: @mutable [u8], max_bytes: u64) -> |fs|::IoResult
+blocks
+reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation {
+    block |fs|::Filesystem::read_all(path, buffer, max_bytes)
+}
+
+public machine cli_host_write_file(path: @[u8] in |fshost|::Path, bytes: @[u8]) -> |fs|::UnitResult
+blocks
+reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation {
+    block |fs|::Filesystem::write_all(path, bytes)
 }

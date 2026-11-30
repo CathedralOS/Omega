@@ -37,6 +37,7 @@ Tested in `source/mark3/pass4_emit/elf64_test.omg`.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
@@ -323,5 +324,140 @@ public machine validate_elf_pt_interp(interp: @[u8]) -> bool {
             true -> walk(a, b, i + 1),
             _ -> false
         }
+    }
+}
+
+// --- M20 Dynamic Multi-Sector ELF64 Emitter (>64 KiB .text + .rdata PT_LOAD) ---
+
+public data Elf64DynamicLayout [copy] {
+    entry_vaddr: u64;
+    text_seg_size: u64;
+    rdata_file_off: u64;
+    rdata_vaddr: u64;
+    rdata_size: u64;
+    total_file_bytes: u64;
+    ok: bool;
+}
+
+public machine compute_elf64_dynamic_layout(code_len: u64, rdata_len: u64) -> Elf64DynamicLayout {
+    transition code_len > 0 && code_len <= 67108864 && rdata_len <= 67108864 {
+        true -> build_e(code_len, rdata_len),
+        _ -> Elf64DynamicLayout {
+            entry_vaddr: 0, text_seg_size: 0, rdata_file_off: 0, rdata_vaddr: 0, rdata_size: 0, total_file_bytes: 0, ok: false
+        }
+    }
+    machine build_e(code_len: u64, rdata_len: u64) -> Elf64DynamicLayout
+    requires code_len > 0, code_len <= 67108864, rdata_len <= 67108864 {
+        // ELF64 header (64) + 2 Phdrs (112) + _start (14) = 190 bytes before code
+        let text_sz: u64 = 190 + code_len;
+        let rem: u64 = text_sz & 4095;
+        let r_off: u64 = match rem == 0 { true -> text_sz, _ -> text_sz + (4096 - rem) };
+        let r_sz: u64 = match rdata_len > 0 { true -> rdata_len, _ -> 0 };
+        let total_f: u64 = match r_sz > 0 { true -> r_off + r_sz, _ -> text_sz };
+        Elf64DynamicLayout {
+            entry_vaddr: 4194480, // 0x4000B0 (64 + 112 = 176 = 0xB0)
+            text_seg_size: text_sz,
+            rdata_file_off: r_off,
+            rdata_vaddr: 4194304 + r_off,
+            rdata_size: r_sz,
+            total_file_bytes: total_f,
+            ok: true
+        }
+    }
+}
+
+public machine emit_elf64_dynamic(
+    code: @[u8],
+    code_len: u64,
+    main_off: u64,
+    rdata: @[u8],
+    rdata_len: u64,
+    img: @mutable |slab|::ImageView,
+    img_bytes: @mutable [u8]
+) -> Elf64DynamicLayout {
+    let lay: Elf64DynamicLayout = compute_elf64_dynamic_layout(code_len, rdata_len);
+    transition lay.ok && code_len <= 67108864 && code_len <= code.length && rdata_len <= rdata.length && main_off < code_len && lay.total_file_bytes <= img.cap && lay.total_file_bytes <= img_bytes.length {
+        true -> do_emit(lay, code, code_len, main_off, rdata, rdata_len, img, img_bytes),
+        _ -> fail_e(img)
+    }
+    machine fail_e(img: @mutable |slab|::ImageView) -> Elf64DynamicLayout {
+        img.ok = false;
+        img.len = 0;
+        img.err_code = |slab|::SLAB_ERR_CAPACITY;
+        Elf64DynamicLayout {
+            entry_vaddr: 0, text_seg_size: 0, rdata_file_off: 0, rdata_vaddr: 0, rdata_size: 0, total_file_bytes: 0, ok: false
+        }
+    }
+    machine do_emit(
+        lay: Elf64DynamicLayout,
+        code: @[u8], code_len: u64, main_off: u64,
+        rdata: @[u8], rdata_len: u64,
+        img: @mutable |slab|::ImageView, b: @mutable [u8]
+    ) -> Elf64DynamicLayout
+    requires main_off <= 67108864 {
+        let phnum: u16 = match lay.rdata_size > 0 { true -> 2, _ -> 1 };
+        let z_ok: bool = |slab|::img_view_zero_range(img, b, 0, lay.total_file_bytes);
+        let h_ok: bool = z_ok
+            && |slab|::img_view_put_u8(img, b, 0, 127)
+            && |slab|::img_view_put_u8(img, b, 1, 69)
+            && |slab|::img_view_put_u8(img, b, 2, 76)
+            && |slab|::img_view_put_u8(img, b, 3, 70)
+            && |slab|::img_view_put_u8(img, b, 4, 2)
+            && |slab|::img_view_put_u8(img, b, 5, 1)
+            && |slab|::img_view_put_u8(img, b, 6, 1)
+            && |slab|::img_view_put_u16_le(img, b, 16, 2)
+            && |slab|::img_view_put_u16_le(img, b, 18, 62)
+            && |slab|::img_view_put_u32_le(img, b, 20, 1)
+            && |slab|::img_view_put_u64_le(img, b, 24, lay.entry_vaddr)
+            && |slab|::img_view_put_u64_le(img, b, 32, 64)
+            && |slab|::img_view_put_u16_le(img, b, 52, 64)
+            && |slab|::img_view_put_u16_le(img, b, 54, 56)
+            && |slab|::img_view_put_u16_le(img, b, 56, phnum)
+            // Phdr 0 (PT_LOAD, PF_R | PF_X) at offset 64:
+            && |slab|::img_view_put_u32_le(img, b, 64, 1)
+            && |slab|::img_view_put_u32_le(img, b, 68, 5)
+            && |slab|::img_view_put_u64_le(img, b, 72, 0)
+            && |slab|::img_view_put_u64_le(img, b, 80, 4194304)
+            && |slab|::img_view_put_u64_le(img, b, 88, 4194304)
+            && |slab|::img_view_put_u64_le(img, b, 96, lay.text_seg_size)
+            && |slab|::img_view_put_u64_le(img, b, 104, lay.text_seg_size)
+            && |slab|::img_view_put_u64_le(img, b, 112, 4096);
+        // Optional Phdr 1 (PT_LOAD, PF_R) at offset 120 for .rdata:
+        let p1_ok: bool = h_ok && match lay.rdata_size > 0 {
+            true -> |slab|::img_view_put_u32_le(img, b, 120, 1)
+                 && |slab|::img_view_put_u32_le(img, b, 124, 4) // PF_R
+                 && |slab|::img_view_put_u64_le(img, b, 128, lay.rdata_file_off)
+                 && |slab|::img_view_put_u64_le(img, b, 136, lay.rdata_vaddr)
+                 && |slab|::img_view_put_u64_le(img, b, 144, lay.rdata_vaddr)
+                 && |slab|::img_view_put_u64_le(img, b, 152, lay.rdata_size)
+                 && |slab|::img_view_put_u64_le(img, b, 160, lay.rdata_size)
+                 && |slab|::img_view_put_u64_le(img, b, 168, 4096),
+            _ -> true
+        };
+        // 14-byte _start at offset 176 (0xB0):
+        let st_ok: bool = p1_ok
+            && |slab|::img_view_put_u8(img, b, 176, 232)
+            && |slab|::img_view_put_u32_le(img, b, 177, (9 + main_off) as u32)
+            && |slab|::img_view_put_u8(img, b, 181, 137)
+            && |slab|::img_view_put_u8(img, b, 182, 199)
+            && |slab|::img_view_put_u8(img, b, 183, 184)
+            && |slab|::img_view_put_u32_le(img, b, 184, 60)
+            && |slab|::img_view_put_u8(img, b, 188, 15)
+            && |slab|::img_view_put_u8(img, b, 189, 5);
+        let cp_ok: bool = st_ok
+            && |slab|::img_view_copy_slice(img, b, 190, code, code_len)
+            && match lay.rdata_size > 0 {
+                true -> |slab|::img_view_copy_slice(img, b, lay.rdata_file_off, rdata, rdata_len),
+                _ -> true
+            };
+        transition cp_ok {
+            true -> finish_e(lay, img),
+            _ -> fail_e(img)
+        }
+    }
+    machine finish_e(lay: Elf64DynamicLayout, img: @mutable |slab|::ImageView) -> Elf64DynamicLayout {
+        img.len = lay.total_file_bytes;
+        img.ok = true;
+        lay
     }
 }

@@ -453,14 +453,14 @@ public machine emit_word(out: @mutable |emit|::OutputBuffer, w: u32) -> bool {
 }
 
 public machine push_a64_fixup(out: @mutable |emit|::OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool {
-    transition out.fixup_count < 2048 && patch_pos <= 65532 && target_id < 65536 {
+    transition out.fixup_count < 2048 && patch_pos <= 65532 && target_id <= 4294967295 {
         true -> wr(out, kind, patch_pos, target_id),
         _ -> fail_f(out)
     }
     machine wr(out: @mutable |emit|::OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool
-    requires out.fixup_count < 2048, patch_pos <= 65532, target_id < 65536 {
+    requires out.fixup_count < 2048, patch_pos <= 65532, target_id <= 4294967295 {
         let idx: u64 = out.fixup_count;
-        out.fixups[idx] = |emit|::Fixup { kind: kind, patch_pos: patch_pos as u32, target_id: target_id as u16 };
+        out.fixups[idx] = |emit|::Fixup { kind: kind, patch_pos: patch_pos as u32, target_id: target_id as u32 };
         out.fixup_count = idx + 1;
         true
     }

@@ -254,6 +254,15 @@ public const CHK_KERNEL_STRICT_POS: u8        = 170;
 public const CHK_KERNEL_STEP_CEILING: u8      = 171;
 public const CHK_PSI_ADMISSION: u8            = 172;
 public const CHK_STRUCT_PRED_CANON: u8        = 173;
+// M20 100M LOC scaling, modular .psi summaries & self-hosting diagnostic codes (174..=181):
+public const CHK_SLAB_CAPACITY: u8            = 174;
+public const CHK_SLAB_CONSERVATION: u8        = 175;
+public const CHK_PSI_SUMMARY_ABI: u8          = 176;
+public const CHK_PSI_SUMMARY_HASH: u8         = 177;
+public const CHK_PSI_LINK_UNRESOLVED: u8      = 178;
+public const CHK_IMAGE_SECTION_OVERFLOW: u8   = 179;
+public const CHK_BUILD_DEP_CYCLE: u8          = 180;
+public const CHK_HOST_IO_PATH: u8             = 181;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
 
@@ -979,7 +988,7 @@ public data ProgramArena {
     import_count: u64;         // Always <= 127.
     decls: [Decl; 512];        // :ProgramSentinelZero — live entries 1..=decl_count.
     decl_count: u64;           // Always <= 511.
-    decl_buckets: [u16; 1024]; // Open-addressed FNV-1a hash table keyed by (name, parent_decl); 0 = empty.
+    decl_buckets: [u32; 1024]; // Open-addressed FNV-1a hash table keyed by (name, parent_decl); 0 = empty (M20 widened to u32).
     dirty_buckets: [u16; 512]; // Indices written into decl_buckets[] for O(active) reset_program.
     dirty_bucket_count: u64;   // Always <= 512.
     params: [Param; 1024];     // :ProgramSentinelZero — live entries 1..=param_count.
@@ -1241,7 +1250,7 @@ public machine index_decl(src: @[u8], prog: @mutable ProgramArena, did: u64) -> 
     }
     machine write_b(prog: @mutable ProgramArena, did: u64, slot: u64) -> bool
     requires did < 512, slot < 1024 {
-        prog.decl_buckets[slot] = did as u16;
+        prog.decl_buckets[slot] = did as u32;
         let dc: u64 = prog.dirty_bucket_count;
         match dc < 512 {
             true -> { prog.dirty_buckets[dc] = slot as u16; prog.dirty_bucket_count = dc + 1; },

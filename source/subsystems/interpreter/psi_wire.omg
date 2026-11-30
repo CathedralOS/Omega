@@ -45,6 +45,7 @@ Owns ONLY `PsiBuffer`, `PsiModule`, `PsiExecState`, `PsiExecResult`,
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_source_to_psi}/check.omg as chk;
 
 // --- Wire constants & error codes ---
@@ -52,15 +53,19 @@ use {compiler_source_to_psi}/check.omg as chk;
 public const PSI_MAX_BYTES: u64      = 65536;
 public const PSI_FORMAT_MARKER: u16  = 315;
 public const PSI_VOCAB_MARKER: u16   = 143;
+public const PSI_SEC6_MARKER: u8     = 246; // Optional Section 6 Package Interface Summary tag (M20)
 
-public const PSI_ERR_NONE: u8        = 0;
-public const PSI_ERR_MAGIC: u8       = 1;
-public const PSI_ERR_VERSION: u8     = 2;
-public const PSI_ERR_TRUNCATED: u8   = 3;
-public const PSI_ERR_TRAILING: u8    = 4;
-public const PSI_ERR_UNKNOWN_TAG: u8 = 5;
-public const PSI_ERR_ORDER: u8       = 6;
-public const PSI_ERR_LIMIT: u8       = 7;
+public const PSI_ERR_NONE: u8            = 0;
+public const PSI_ERR_MAGIC: u8           = 1;
+public const PSI_ERR_VERSION: u8         = 2;
+public const PSI_ERR_TRUNCATED: u8       = 3;
+public const PSI_ERR_TRAILING: u8        = 4;
+public const PSI_ERR_UNKNOWN_TAG: u8     = 5;
+public const PSI_ERR_ORDER: u8           = 6;
+public const PSI_ERR_LIMIT: u8           = 7;
+public const PSI_ERR_SUMMARY_ABI: u8     = 8;  // M20 Section 6 ABI hash mismatch
+public const PSI_ERR_SUMMARY_HASH: u8    = 9;  // M20 Section 6 content SHA-256 mismatch
+public const PSI_ERR_LINK_UNRESOLVED: u8 = 10; // M20 Cross-package linker unresolved symbol
 
 // --- Canonical `encoding.md` Operation Tags ---
 
@@ -1502,6 +1507,26 @@ machine decode_blk_row(buf: @mutable PsiBuffer, m: @mutable PsiModule, prev_bid:
 }
 
 public machine decode_psi_module(buf: @mutable PsiBuffer, max_input_bytes: u64, out: @mutable PsiModule) -> bool {
+    transition decode_psi_module_core(buf, max_input_bytes, out) {
+        true -> verify_eof(buf, out),
+        _ -> false
+    }
+    machine verify_eof(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool {
+        transition buf.pos == buf.len {
+            true -> true,
+            _ -> fail_tr(buf, out)
+        }
+    }
+    machine fail_tr(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool {
+        buf.err_code = PSI_ERR_TRAILING;
+        buf.ok = false;
+        out.err_code = PSI_ERR_TRAILING;
+        out.ok = false;
+        false
+    }
+}
+
+machine decode_psi_module_core(buf: @mutable PsiBuffer, max_input_bytes: u64, out: @mutable PsiModule) -> bool {
     reset_psi_module(out);
     buf.pos = 0;
     buf.err_code = PSI_ERR_NONE;
@@ -1683,10 +1708,7 @@ public machine decode_psi_module(buf: @mutable PsiBuffer, max_input_bytes: u64, 
         }
     }
     machine check_trailing(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool {
-        transition buf.pos == buf.len {
-            true -> mark_dec_ok(buf, out),
-            _ -> fail_d(buf, out, PSI_ERR_TRAILING)
-        }
+        mark_dec_ok(buf, out)
     }
     machine mark_dec_ok(buf: @mutable PsiBuffer, out: @mutable PsiModule) -> bool {
         buf.ok = true;
@@ -3204,4 +3226,444 @@ public machine psi_validate_struct_pred_canon(
         && canon_order
         && no_dup
         && (!has_ieee || ieee_exact)
+}
+
+// --- M20 Section 6 Package Interface Summary & Cross-Package Topological Linker ---
+
+public const PSI_MAX_SUMMARY_DECLS: u64 = 64;
+
+public data PsiPublicDeclSummary [copy] {
+    decl_id: u32;
+    name_hash: u64;
+    kind: u8;
+    ret_type: u16;
+    param_count: u8;
+    field_count: u8;
+    contract_mask: u64;
+    effect_mask: u64;
+    wcsu_bytes: u32;
+    write_frame_mask: u64;
+}
+
+public data PsiInterfaceSummary {
+    pkg_name_hash: u64;
+    abi_hash: u64;
+    content_sha256: [u8; 32];
+    decl_count: u64;
+    decls: [PsiPublicDeclSummary; 64];
+    err_code: u8;
+    ok: bool;
+}
+
+public machine reset_psi_summary(s: @mutable PsiInterfaceSummary) {
+    s.pkg_name_hash = 0;
+    s.abi_hash = 0;
+    s.decl_count = 0;
+    s.err_code = PSI_ERR_NONE;
+    s.ok = false;
+    zero_hash(s, 0);
+    machine zero_hash(s: @mutable PsiInterfaceSummary, i: u64) {
+        transition i < 32 {
+            true -> step_z(s, i),
+            _ -> {}
+        }
+    }
+    machine step_z(s: @mutable PsiInterfaceSummary, i: u64)
+    requires i < 32 {
+        s.content_sha256[i] = 0;
+        transition { _ -> zero_hash(s, i + 1) }
+    }
+}
+
+public machine psi_summary_add_decl(s: @mutable PsiInterfaceSummary, d: PsiPublicDeclSummary) -> bool {
+    transition s.decl_count < PSI_MAX_SUMMARY_DECLS {
+        true -> do_add(s, d),
+        _ -> fail_add(s)
+    }
+    machine do_add(s: @mutable PsiInterfaceSummary, d: PsiPublicDeclSummary) -> bool
+    requires s.decl_count < 64 {
+        let idx: u64 = s.decl_count;
+        s.decls[idx] = d;
+        s.decl_count = idx + 1;
+        true
+    }
+    machine fail_add(s: @mutable PsiInterfaceSummary) -> bool {
+        s.err_code = PSI_ERR_LIMIT;
+        s.ok = false;
+        false
+    }
+}
+
+// Encode Sections 1..5 via `encode_psi_module` and append optional Section 6 Package Interface Summary.
+public machine encode_psi_with_summary(
+    prog: @|arena|::ProgramArena,
+    m: @PsiModule,
+    summary: @PsiInterfaceSummary,
+    out: @mutable PsiBuffer
+) -> bool {
+    transition encode_psi_module(prog, m, out) && summary.ok && summary.decl_count <= PSI_MAX_SUMMARY_DECLS {
+        true -> append_sec6(summary, out),
+        _ -> fail_s6(out)
+    }
+    machine append_sec6(summary: @PsiInterfaceSummary, out: @mutable PsiBuffer) -> bool {
+        let hdr_ok: bool = w_u8(out, PSI_SEC6_MARKER)
+            && w_u64(out, summary.pkg_name_hash)
+            && w_u64(out, summary.abi_hash)
+            && write_sha(summary, 0, out)
+            && w_u32(out, summary.decl_count as u32);
+        transition hdr_ok {
+            true -> write_decls(summary, 0, out),
+            _ -> fail_s6(out)
+        }
+    }
+    machine write_sha(summary: @PsiInterfaceSummary, i: u64, out: @mutable PsiBuffer) -> bool {
+        transition i < 32 {
+            true -> step_sha(summary, i, out),
+            _ -> true
+        }
+    }
+    machine step_sha(summary: @PsiInterfaceSummary, i: u64, out: @mutable PsiBuffer) -> bool
+    requires i < 32 {
+        transition w_u8(out, summary.content_sha256[i]) {
+            true -> write_sha(summary, i + 1, out),
+            _ -> false
+        }
+    }
+    machine write_decls(summary: @PsiInterfaceSummary, i: u64, out: @mutable PsiBuffer) -> bool {
+        transition i < summary.decl_count && i < 64 {
+            true -> step_d(summary, i, out),
+            _ -> mark_ok(out)
+        }
+    }
+    machine step_d(summary: @PsiInterfaceSummary, i: u64, out: @mutable PsiBuffer) -> bool
+    requires i < 64 {
+        let d: PsiPublicDeclSummary = summary.decls[i];
+        let ok: bool = w_u32(out, d.decl_id)
+            && w_u64(out, d.name_hash)
+            && w_u8(out, d.kind)
+            && w_u16(out, d.ret_type)
+            && w_u8(out, d.param_count)
+            && w_u8(out, d.field_count)
+            && w_u64(out, d.contract_mask)
+            && w_u64(out, d.effect_mask)
+            && w_u32(out, d.wcsu_bytes)
+            && w_u64(out, d.write_frame_mask);
+        transition ok {
+            true -> write_decls(summary, i + 1, out),
+            _ -> fail_s6(out)
+        }
+    }
+    machine mark_ok(out: @mutable PsiBuffer) -> bool {
+        out.ok = true;
+        true
+    }
+    machine fail_s6(out: @mutable PsiBuffer) -> bool {
+        out.ok = false;
+        false
+    }
+}
+
+// Load upstream `.psi` artifact's Section 6 Package Interface Summary with zero re-lexing / re-checking.
+// Fails closed with `PSI_ERR_SUMMARY_ABI` if `expected_abi_hash != 0 && abi_hash != expected_abi_hash`.
+public machine load_psi_interface_summary(
+    buf: @mutable PsiBuffer,
+    max_input_bytes: u64,
+    expected_abi_hash: u64,
+    out_mod: @mutable PsiModule,
+    out_summary: @mutable PsiInterfaceSummary
+) -> bool {
+    reset_psi_summary(out_summary);
+    transition decode_psi_module_core(buf, max_input_bytes, out_mod) {
+        true -> check_marker(buf, expected_abi_hash, out_summary),
+        _ -> sync_fail(buf, out_summary)
+    }
+    machine sync_fail(buf: @mutable PsiBuffer, out_summary: @mutable PsiInterfaceSummary) -> bool {
+        out_summary.err_code = buf.err_code;
+        out_summary.ok = false;
+        false
+    }
+    machine fail_s(buf: @mutable PsiBuffer, out_summary: @mutable PsiInterfaceSummary, code: u8) -> bool {
+        buf.err_code = code;
+        buf.ok = false;
+        out_summary.err_code = code;
+        out_summary.ok = false;
+        false
+    }
+    machine check_marker(buf: @mutable PsiBuffer, expected_abi_hash: u64, out_summary: @mutable PsiInterfaceSummary) -> bool {
+        let tag: ReadU8 = r_u8(buf);
+        transition tag.ok && tag.val == PSI_SEC6_MARKER {
+            true -> read_hdr(buf, expected_abi_hash, out_summary),
+            _ -> fail_s(buf, out_summary, PSI_ERR_UNKNOWN_TAG)
+        }
+    }
+    machine read_hdr(buf: @mutable PsiBuffer, expected_abi_hash: u64, out_summary: @mutable PsiInterfaceSummary) -> bool {
+        let pkg_h: ReadU64 = r_u64(buf);
+        let abi_h: ReadU64 = r_u64(buf);
+        transition pkg_h.ok && abi_h.ok {
+            true -> check_abi(buf, pkg_h.val, abi_h.val, expected_abi_hash, out_summary),
+            _ -> fail_s(buf, out_summary, PSI_ERR_TRUNCATED)
+        }
+    }
+    machine check_abi(buf: @mutable PsiBuffer, pkg_h: u64, abi_h: u64, expected_abi_hash: u64, out_summary: @mutable PsiInterfaceSummary) -> bool {
+        transition expected_abi_hash != 0 && abi_h != expected_abi_hash {
+            true -> fail_s(buf, out_summary, PSI_ERR_SUMMARY_ABI),
+            _ -> load_sha(buf, pkg_h, abi_h, out_summary)
+        }
+    }
+    machine load_sha(buf: @mutable PsiBuffer, pkg_h: u64, abi_h: u64, out_summary: @mutable PsiInterfaceSummary) -> bool {
+        out_summary.pkg_name_hash = pkg_h;
+        out_summary.abi_hash = abi_h;
+        transition read_sha(buf, 0, out_summary) {
+            true -> read_cnt(buf, out_summary),
+            _ -> fail_s(buf, out_summary, PSI_ERR_TRUNCATED)
+        }
+    }
+    machine read_sha(buf: @mutable PsiBuffer, i: u64, out_summary: @mutable PsiInterfaceSummary) -> bool {
+        transition i < 32 {
+            true -> step_rsha(buf, i, out_summary),
+            _ -> true
+        }
+    }
+    machine step_rsha(buf: @mutable PsiBuffer, i: u64, out_summary: @mutable PsiInterfaceSummary) -> bool
+    requires i < 32 {
+        let b: ReadU8 = r_u8(buf);
+        transition b.ok {
+            true -> put_rsha(buf, i, b.val, out_summary),
+            _ -> false
+        }
+    }
+    machine put_rsha(buf: @mutable PsiBuffer, i: u64, v: u8, out_summary: @mutable PsiInterfaceSummary) -> bool
+    requires i < 32 {
+        out_summary.content_sha256[i] = v;
+        transition { _ -> read_sha(buf, i + 1, out_summary) }
+    }
+    machine read_cnt(buf: @mutable PsiBuffer, out_summary: @mutable PsiInterfaceSummary) -> bool {
+        let cnt: ReadU32 = r_u32(buf);
+        transition cnt.ok && (cnt.val as u64) <= PSI_MAX_SUMMARY_DECLS {
+            true -> read_decls(buf, 0, cnt.val as u64, out_summary),
+            _ -> fail_s(buf, out_summary, PSI_ERR_LIMIT)
+        }
+    }
+    machine read_decls(buf: @mutable PsiBuffer, i: u64, cnt: u64, out_summary: @mutable PsiInterfaceSummary) -> bool
+    requires cnt <= 64 {
+        transition i < cnt {
+            true -> step_rd(buf, i, cnt, out_summary),
+            _ -> finish_s(buf, out_summary)
+        }
+    }
+    machine step_rd(buf: @mutable PsiBuffer, i: u64, cnt: u64, out_summary: @mutable PsiInterfaceSummary) -> bool
+    requires i < cnt, cnt <= 64 {
+        let did: ReadU32 = r_u32(buf);
+        let nh: ReadU64 = r_u64(buf);
+        let knd: ReadU8 = r_u8(buf);
+        let rty: ReadU16 = r_u16(buf);
+        let pc: ReadU8 = r_u8(buf);
+        let fc: ReadU8 = r_u8(buf);
+        let cm: ReadU64 = r_u64(buf);
+        let em: ReadU64 = r_u64(buf);
+        let wc: ReadU32 = r_u32(buf);
+        let wm: ReadU64 = r_u64(buf);
+        let all_ok: bool = did.ok && nh.ok && knd.ok && rty.ok && pc.ok && fc.ok && cm.ok && em.ok && wc.ok && wm.ok;
+        transition all_ok {
+            true -> add_rd(buf, i, cnt, PsiPublicDeclSummary {
+                decl_id: did.val, name_hash: nh.val, kind: knd.val, ret_type: rty.val,
+                param_count: pc.val, field_count: fc.val, contract_mask: cm.val,
+                effect_mask: em.val, wcsu_bytes: wc.val, write_frame_mask: wm.val
+            }, out_summary),
+            _ -> fail_s(buf, out_summary, PSI_ERR_TRUNCATED)
+        }
+    }
+    machine add_rd(buf: @mutable PsiBuffer, i: u64, cnt: u64, d: PsiPublicDeclSummary, out_summary: @mutable PsiInterfaceSummary) -> bool
+    requires i < cnt, cnt <= 64 {
+        transition psi_summary_add_decl(out_summary, d) {
+            true -> read_decls(buf, i + 1, cnt, out_summary),
+            _ -> fail_s(buf, out_summary, PSI_ERR_LIMIT)
+        }
+    }
+    machine finish_s(buf: @mutable PsiBuffer, out_summary: @mutable PsiInterfaceSummary) -> bool {
+        transition buf.pos == buf.len {
+            true -> mark_s_ok(buf, out_summary),
+            _ -> fail_s(buf, out_summary, PSI_ERR_TRAILING)
+        }
+    }
+    machine mark_s_ok(buf: @mutable PsiBuffer, out_summary: @mutable PsiInterfaceSummary) -> bool {
+        buf.ok = true;
+        out_summary.ok = true;
+        true
+    }
+}
+
+// Import an upstream package's Section 6 summary directly into a downstream `ProgramView`
+// without re-lexing or re-checking upstream source files ($O(|public decls|)$).
+public machine import_summary_into_program_view(
+    summary: @PsiInterfaceSummary,
+    expected_abi_hash: u64,
+    view: @mutable |slab|::ProgramView,
+    decl_kinds: @mutable [u8],
+    decl_hashes: @mutable [u64],
+    buckets: @mutable [u32]
+) -> u8 {
+    transition {
+        !summary.ok -> |arena|::CHK_PSI_SUMMARY_ABI,
+        expected_abi_hash != 0 && summary.abi_hash != expected_abi_hash -> |arena|::CHK_PSI_SUMMARY_ABI,
+        _ -> walk(summary, 0, view, decl_kinds, decl_hashes, buckets)
+    }
+    machine walk(
+        summary: @PsiInterfaceSummary,
+        i: u64,
+        view: @mutable |slab|::ProgramView,
+        decl_kinds: @mutable [u8],
+        decl_hashes: @mutable [u64],
+        buckets: @mutable [u32]
+    ) -> u8 {
+        transition i < summary.decl_count && i < 64 {
+            true -> step(summary, i, view, decl_kinds, decl_hashes, buckets),
+            _ -> 0
+        }
+    }
+    machine step(
+        summary: @PsiInterfaceSummary,
+        i: u64,
+        view: @mutable |slab|::ProgramView,
+        decl_kinds: @mutable [u8],
+        decl_hashes: @mutable [u64],
+        buckets: @mutable [u32]
+    ) -> u8
+    requires i < 64 {
+        let d: PsiPublicDeclSummary = summary.decls[i];
+        let pushed: u32 = |slab|::prog_view_push_decl(view, decl_kinds, decl_hashes, buckets, d.kind, d.name_hash);
+        transition pushed > 0 {
+            true -> walk(summary, i + 1, view, decl_kinds, decl_hashes, buckets),
+            _ -> |arena|::CHK_SLAB_CAPACITY
+        }
+    }
+}
+
+// Cross-package topological linker: streams code blobs from upstream + downstream packages into
+// one `OutputView` and patches every cross-package `FIXUP_CALL` (`E8 rel32`) by symbol hash.
+// Returns 0 on success or `CHK_PSI_LINK_UNRESOLVED` / `CHK_SLAB_CAPACITY` on failure.
+public machine link_psi_packages_into_output(
+    pkg_a_code: @[u8],
+    pkg_b_code: @[u8],
+    export_hashes: @[u64],
+    export_offsets: @[u64],
+    export_count: u64,
+    fixup_local_pos: @[u64],
+    fixup_target_hashes: @[u64],
+    fixup_count: u64,
+    out_view: @mutable |slab|::OutputView,
+    out_bytes: @mutable [u8]
+) -> u8 {
+    let base_b: u64 = pkg_a_code.length;
+    transition copy_blob(pkg_a_code, 0, out_view, out_bytes) && copy_blob(pkg_b_code, 0, out_view, out_bytes) {
+        true -> patch_loop(base_b, export_hashes, export_offsets, export_count, fixup_local_pos, fixup_target_hashes, fixup_count, 0, out_view, out_bytes),
+        _ -> |arena|::CHK_SLAB_CAPACITY
+    }
+    machine copy_blob(src: @[u8], i: u64, out_view: @mutable |slab|::OutputView, out_bytes: @mutable [u8]) -> bool {
+        transition i < src.length {
+            true -> step_cp(src, i, out_view, out_bytes),
+            _ -> true
+        }
+    }
+    machine step_cp(src: @[u8], i: u64, out_view: @mutable |slab|::OutputView, out_bytes: @mutable [u8]) -> bool
+    requires i < src.length {
+        transition |slab|::out_view_push_u8(out_view, out_bytes, src[i]) {
+            true -> copy_blob(src, i + 1, out_view, out_bytes),
+            _ -> false
+        }
+    }
+    machine find_export(export_hashes: @[u64], export_offsets: @[u64], export_count: u64, target_h: u64, j: u64) -> u64 {
+        transition j < export_count && j < export_hashes.length && j < export_offsets.length {
+            true -> check_exp(export_hashes, export_offsets, export_count, target_h, j),
+            _ -> 18446744073709551615u64
+        }
+    }
+    machine check_exp(export_hashes: @[u64], export_offsets: @[u64], export_count: u64, target_h: u64, j: u64) -> u64
+    requires j < export_hashes.length, j < export_offsets.length {
+        transition export_hashes[j] == target_h {
+            true -> export_offsets[j],
+            _ -> find_export(export_hashes, export_offsets, export_count, target_h, j + 1)
+        }
+    }
+    machine patch_loop(
+        base_b: u64,
+        export_hashes: @[u64],
+        export_offsets: @[u64],
+        export_count: u64,
+        fixup_local_pos: @[u64],
+        fixup_target_hashes: @[u64],
+        fixup_count: u64,
+        k: u64,
+        out_view: @mutable |slab|::OutputView,
+        out_bytes: @mutable [u8]
+    ) -> u8 {
+        transition k < fixup_count && k < fixup_local_pos.length && k < fixup_target_hashes.length {
+            true -> step_patch(base_b, export_hashes, export_offsets, export_count, fixup_local_pos, fixup_target_hashes, fixup_count, k, out_view, out_bytes),
+            _ -> 0
+        }
+    }
+    machine step_patch(
+        base_b: u64,
+        export_hashes: @[u64],
+        export_offsets: @[u64],
+        export_count: u64,
+        fixup_local_pos: @[u64],
+        fixup_target_hashes: @[u64],
+        fixup_count: u64,
+        k: u64,
+        out_view: @mutable |slab|::OutputView,
+        out_bytes: @mutable [u8]
+    ) -> u8
+    requires k < fixup_local_pos.length, k < fixup_target_hashes.length {
+        let tgt_off: u64 = find_export(export_hashes, export_offsets, export_count, fixup_target_hashes[k], 0);
+        let lpos: u64 = fixup_local_pos[k];
+        transition tgt_off != 18446744073709551615u64 && base_b <= 1073741824 && lpos <= 1073741824 && base_b + lpos <= out_view.len {
+            true -> write_rel32(base_b, export_hashes, export_offsets, export_count, fixup_local_pos, fixup_target_hashes, fixup_count, k, base_b + lpos, tgt_off, out_view, out_bytes),
+            _ -> |arena|::CHK_PSI_LINK_UNRESOLVED
+        }
+    }
+    machine write_rel32(
+        base_b: u64,
+        export_hashes: @[u64],
+        export_offsets: @[u64],
+        export_count: u64,
+        fixup_local_pos: @[u64],
+        fixup_target_hashes: @[u64],
+        fixup_count: u64,
+        k: u64,
+        patch_pos: u64,
+        tgt_off: u64,
+        out_view: @mutable |slab|::OutputView,
+        out_bytes: @mutable [u8]
+    ) -> u8
+    requires k < fixup_local_pos.length {
+        transition patch_pos <= 1073741824 && out_view.len >= 4 && out_bytes.length >= 4 && patch_pos <= out_view.len - 4 && patch_pos <= out_bytes.length - 4 {
+            true -> do_rel32(base_b, export_hashes, export_offsets, export_count, fixup_local_pos, fixup_target_hashes, fixup_count, k, patch_pos, tgt_off, out_view, out_bytes),
+            _ -> |arena|::CHK_SLAB_CAPACITY
+        }
+    }
+    machine do_rel32(
+        base_b: u64,
+        export_hashes: @[u64],
+        export_offsets: @[u64],
+        export_count: u64,
+        fixup_local_pos: @[u64],
+        fixup_target_hashes: @[u64],
+        fixup_count: u64,
+        k: u64,
+        patch_pos: u64,
+        tgt_off: u64,
+        out_view: @mutable |slab|::OutputView,
+        out_bytes: @mutable [u8]
+    ) -> u8
+    requires k < fixup_local_pos.length, patch_pos <= 1073741824, out_bytes.length >= 4, patch_pos <= out_bytes.length - 4 {
+        let next_pc: u64 in Wrapping = (patch_pos as +Wrapping) + (4u64 as +Wrapping);
+        let tgt_w: u64 in Wrapping = tgt_off as +Wrapping;
+        let rel: u32 = ((tgt_w - next_pc) as u64 & 4294967295) as u32;
+        out_bytes[patch_pos]     = (rel & 255) as u8;
+        out_bytes[patch_pos + 1] = ((rel >> 8) & 255) as u8;
+        out_bytes[patch_pos + 2] = ((rel >> 16) & 255) as u8;
+        out_bytes[patch_pos + 3] = ((rel >> 24) & 255) as u8;
+        transition { _ -> patch_loop(base_b, export_hashes, export_offsets, export_count, fixup_local_pos, fixup_target_hashes, fixup_count, k + 1, out_view, out_bytes) }
+    }
 }
