@@ -59,32 +59,19 @@ use semantic_vocabulary::{
     ScalarTerm, ScalarType, ValueId,
 };
 
+mod arithmetic;
 mod counterexample;
-mod float_integer;
-mod float_meaning;
-mod ieee_float_order;
-mod linear;
-mod mathematical_bounds;
-mod premise_order;
-pub(crate) use premise_order::{CounterexampleSubject, OrderCounterexample};
-mod arithmetic_images;
-mod bounds;
-mod comparison;
-mod fact_tables;
-mod order;
-mod ranges;
-mod reach;
-mod splitting;
-mod structural;
+mod floats;
+mod ordering;
+mod search;
 #[cfg(test)]
 mod tests;
-mod translation;
-mod transport;
-mod widths;
-pub use fact_tables::ProofSearchActivity;
+
+pub(crate) use ordering::{CounterexampleSubject, OrderCounterexample};
+pub use search::ProofSearchActivity;
 #[cfg(test)]
-use fact_tables::exact_fact_hash_eligible;
-use fact_tables::{
+use search::fact_tables::exact_fact_hash_eligible;
+use search::fact_tables::{
     ActiveCut, Assumptions, BoundFactCursor, BoundFacts, ExactFacts, ImplicationConclusions,
 };
 
@@ -202,8 +189,8 @@ fn covered(
         | Proposition::LessThan(left, right)
         | Proposition::Equal(left, right) => {
             matches!(left.scalar_type(), ScalarType::Integer(_))
-                && reach::within_rules(left)
-                && reach::within_rules(right)
+                && search::reach::within_rules(left)
+                && search::reach::within_rules(right)
         }
         // A comparison of two closed terms is the kernel's to evaluate
         // (`Prover::closed`), whatever its relation.
@@ -228,10 +215,10 @@ fn covered(
                 return true;
             }
             // A range at a parameter width (`widths`).
-            if widths::mentions_parameter_width(left, width)
-                || widths::mentions_parameter_width(right, width)
+            if arithmetic::widths::mentions_parameter_width(left, width)
+                || arithmetic::widths::mentions_parameter_width(right, width)
             {
-                return widths::covered(left, right, width);
+                return arithmetic::widths::covered(left, right, width);
             }
             // `Prover::arithmetic_interval` bounds one operation over values
             // and literals. A mathematical sum keeps each leaf's own carrier;
@@ -491,7 +478,7 @@ pub(crate) struct Prover<'a> {
     exact_facts: ExactFacts,
     /// Actual implication facts, prepared once for goal-directed elimination.
     implications: ImplicationConclusions,
-    float_integer_equalities: float_integer::Equalities,
+    float_integer_equalities: floats::float_integer::Equalities,
     /// Checked definitions for transport: Boolean values, literals, exact
     /// initial-content aliases, and semantic integer expressions retaining
     /// their selected arithmetic meaning, each citing its prepared fact.
@@ -946,8 +933,9 @@ fn ends(proof: &ProofNode) -> Option<(&IntegerMathTerm, &IntegerMathTerm)> {
 
 /// Chain two mathematical order facts, preserving a strict step on either side.
 fn chain_math(first: ProofNode, second: ProofNode) -> Option<ProofNode> {
-    let (left_strict, low, first_middle) = premise_order::math_order(&first.conclusion)?;
-    let (right_strict, second_middle, high) = premise_order::math_order(&second.conclusion)?;
+    let (left_strict, low, first_middle) = ordering::premise_order::math_order(&first.conclusion)?;
+    let (right_strict, second_middle, high) =
+        ordering::premise_order::math_order(&second.conclusion)?;
     if first_middle != second_middle {
         return None;
     }
@@ -1071,7 +1059,7 @@ impl<'a> Prover<'a> {
             Some(&mut branch),
         );
         let implications = ImplicationConclusions::new(&facts);
-        let float_integer_equalities = float_integer::Equalities::new(&facts);
+        let float_integer_equalities = floats::float_integer::Equalities::new(&facts);
         let transport = crate::known::TransportInputs::new(equations.len());
         let exact_facts = ExactFacts::new(&facts);
         #[cfg(test)]

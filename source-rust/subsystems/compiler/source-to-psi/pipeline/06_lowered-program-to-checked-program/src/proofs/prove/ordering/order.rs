@@ -1,0 +1,859 @@
+use super::super::*;
+
+impl<'a> Prover<'a> {
+    /// Lift a same-carrier order without changing either operand.
+    pub(in crate::proofs::prove) fn carrier_order(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let relation = lower_integer_math_relation(goal)?;
+        let Proposition::LessOrEqual(left, _) = &relation else {
+            return None;
+        };
+        // Compound carrier terms take the arithmetic route. A bare value
+        // relation can use the existing branch and contract premises.
+        let unchanged = self.reflexive(Proposition::Equal(left.clone(), left.clone()))?;
+        let proof = self.prove_direct_subgoal(&relation).ok()?;
+        Some(node(
+            goal.clone(),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(proof),
+                equality: Box::new(unchanged),
+                endpoint: 0,
+            },
+        ))
+    }
+
+    /// For an exact sum, a strict bound on either operand leaves room for
+    /// one more. Translate that bound by the other operand, then use the
+    /// ordinary arithmetic prover to bound the larger sum.
+    pub(in crate::proofs::prove) fn strict_sum_bound(
+        &mut self,
+        sum: &IntegerMathTerm,
+        limit: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        let IntegerMathTerm::Add(left, right) = sum else {
+            return None;
+        };
+        for (operand, addend) in [(left, right), (right, left)] {
+            let IntegerMathTerm::MathValue { source_type, value } = operand.as_ref() else {
+                continue;
+            };
+            let scalar = ScalarTerm::value(*value, ScalarType::Integer(*source_type));
+            for index in 0..self.facts.len() {
+                let fact = &self.facts[index];
+                let Proposition::LessThan(low, high) = fact.proposition() else {
+                    continue;
+                };
+                if low != &scalar || !is_bare_scalar(high) {
+                    continue;
+                }
+                let Some(high) = IntegerMathTerm::embed(high.clone()) else {
+                    continue;
+                };
+                let upper_sum = IntegerMathTerm::Add(Box::new(high.clone()), addend.clone());
+                let strict = fact.proof(&self.facts);
+                let Ok(upper) = self.arithmetic(&upper_sum, limit) else {
+                    continue;
+                };
+                let successor = IntegerMathTerm::Add(
+                    operand.clone(),
+                    Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
+                );
+                let middle = IntegerMathTerm::Add(Box::new(successor.clone()), addend.clone());
+                let Some(first) =
+                    self.closed(Proposition::IntegerMathLessThan(sum.clone(), middle))
+                else {
+                    continue;
+                };
+                let discrete = node(
+                    Proposition::IntegerMathLessOrEqual(successor, high),
+                    ProofRule::IntegerOrderDiscreteness {
+                        relation: Box::new(strict),
+                    },
+                );
+                let translated = translate(discrete, addend.as_ref().clone())?;
+                let remaining = chain_math(translated, upper)?;
+                return Some(node(
+                    Proposition::IntegerMathLessThan(sum.clone(), limit.clone()),
+                    ProofRule::IntegerStrictOrderTransitivity {
+                        left_to_middle: Box::new(first),
+                        middle_to_right: Box::new(remaining),
+                    },
+                ));
+            }
+        }
+        None
+    }
+
+    /// Unfold exact sum/difference definitions when proving their order. Other
+    /// operand definitions stay in scope for transport, including a conversion
+    /// that the term names as one checked value.
+    pub(in crate::proofs::prove) fn sum_order(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        let (strict, left, right) = order(goal)?;
+        for depth in [1usize, 2usize] {
+            if let Some(proof) = self.exact_arithmetic_order(goal, strict, left, right, depth) {
+                return Some(proof);
+            }
+        }
+        None
+    }
+
+    pub(in crate::proofs::prove) fn exact_arithmetic_order(
+        &mut self,
+        goal: &Proposition,
+        strict: bool,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+        depth: usize,
+    ) -> Option<ProofNode> {
+        let mut equalities = Vec::new();
+        let mut seen = Vec::new();
+        let left = self.unfold_exact_arithmetic_operand(left, depth, &mut seen, &mut equalities);
+        let right = self.unfold_exact_arithmetic_operand(right, depth, &mut seen, &mut equalities);
+        let unfolded = if strict {
+            Proposition::LessThan(left, right)
+        } else {
+            Proposition::LessOrEqual(left, right)
+        };
+        let lifted = lift_exact_integer_order(&unfolded)?;
+        let (left, right) = match &lifted {
+            Proposition::IntegerMathLessOrEqual(left, right)
+            | Proposition::IntegerMathLessThan(left, right) => (left, right),
+            _ => return None,
+        };
+        let endpoint = match (left, right) {
+            (IntegerMathTerm::Add(..) | IntegerMathTerm::Subtract(..), _) => 0,
+            (_, IntegerMathTerm::Add(..) | IntegerMathTerm::Subtract(..)) => 1,
+            _ => return None,
+        };
+        let term = if endpoint == 0 { left } else { right };
+        let unchanged = primitive(
+            Proposition::IntegerMathEqual(term.clone(), term.clone()),
+            PrimitiveJudgment::ReflexiveEquality,
+        );
+        let relation = self
+            .prove_direct_subgoal(&lifted)
+            .ok()
+            .or_else(|| self.strict_sum_order(&unfolded, &lifted))
+            .or_else(|| self.bounded_addend_order(&lifted))
+            .or_else(|| self.strict_difference_descent(&lifted))?;
+        let proof = node(
+            unfolded,
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(relation),
+                equality: Box::new(unchanged),
+                endpoint,
+            },
+        );
+        if equalities.is_empty() {
+            return Some(proof);
+        }
+        Some(node(
+            goal.clone(),
+            ProofRule::ValueEqualityTransport {
+                premise: Box::new(proof),
+                equalities,
+            },
+        ))
+    }
+
+    pub(in crate::proofs::prove) fn unfold_exact_arithmetic_operand(
+        &self,
+        operand: &ScalarTerm,
+        depth: usize,
+        seen: &mut Vec<usize>,
+        equalities: &mut Vec<ProofNode>,
+    ) -> ScalarTerm {
+        if let ScalarTerm::IntegerExactCast {
+            source_type,
+            target_type,
+            operand: inner,
+        } = operand
+            && matches!(inner.as_ref(), ScalarTerm::Integer { .. })
+            && let Some((cast_value, _, cast_equalities)) =
+                self.rebind_cast_literal(*source_type, *target_type, inner)
+        {
+            equalities.extend(cast_equalities);
+            return cast_value;
+        }
+        if depth == 0 {
+            return operand.clone();
+        }
+        let ScalarTerm::Value { id, .. } = operand else {
+            return operand.clone();
+        };
+        let Some(Some(definition)) = self.definitions.get(*id) else {
+            return operand.clone();
+        };
+        let fact_index = self.equations[*definition];
+        let fact = &self.facts[fact_index];
+        let (is_add, scalar_type, left, right) = match fact.proposition() {
+            Proposition::Equal(value, alias @ ScalarTerm::Value { .. })
+                if value == operand && alias != operand =>
+            {
+                if !seen.contains(&fact_index) {
+                    seen.push(fact_index);
+                    equalities.push(fact.proof(&self.facts));
+                }
+                return self.unfold_exact_arithmetic_operand(alias, depth, seen, equalities);
+            }
+            Proposition::Equal(
+                value,
+                ScalarTerm::ExactIntegerAdd {
+                    scalar_type,
+                    left,
+                    right,
+                },
+            ) if value == operand => (true, *scalar_type, left.as_ref(), right.as_ref()),
+            Proposition::Equal(
+                value,
+                ScalarTerm::ExactIntegerSubtract {
+                    scalar_type,
+                    left,
+                    right,
+                },
+            ) if value == operand => (false, *scalar_type, left.as_ref(), right.as_ref()),
+            _ => return operand.clone(),
+        };
+        if !seen.contains(&fact_index) {
+            seen.push(fact_index);
+            equalities.push(fact.proof(&self.facts));
+        }
+        let left = self.unfold_exact_arithmetic_operand(left, depth - 1, seen, equalities);
+        let right = self.unfold_exact_arithmetic_operand(right, depth - 1, seen, equalities);
+        if is_add {
+            ScalarTerm::ExactIntegerAdd {
+                scalar_type,
+                left: Box::new(left),
+                right: Box::new(right),
+            }
+        } else {
+            ScalarTerm::ExactIntegerSubtract {
+                scalar_type,
+                left: Box::new(left),
+                right: Box::new(right),
+            }
+        }
+    }
+
+    /// Proves `a - d < a` from `1 <= d`, or `a - d <= b` from `a <= b` and
+    /// `0 <= d` (covering parameter-width and address subtractions where `d`
+    /// is a positive/nonnegative offset or cast literal).
+    pub(in crate::proofs::prove) fn strict_difference_descent(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        match goal {
+            Proposition::IntegerMathLessThan(
+                lhs @ IntegerMathTerm::Subtract(minuend, offset),
+                rhs,
+            ) if minuend.as_ref() == rhs => {
+                let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
+                let positive = self
+                    .prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
+                        one.clone(),
+                        offset.as_ref().clone(),
+                    ))
+                    .ok()?;
+                let shift = IntegerMathTerm::Subtract(Box::new(lhs.clone()), Box::new(one));
+                let translated = translate(positive, shift)?;
+                let (trans_low, trans_high) = ends(&translated)?;
+                let into = self.closed(Proposition::IntegerMathLessOrEqual(
+                    lhs.clone(),
+                    trans_low.clone(),
+                ))?;
+                let step_strict = self.closed(Proposition::IntegerMathLessThan(
+                    trans_high.clone(),
+                    rhs.clone(),
+                ))?;
+                let at_most = chain_math(into, translated)?;
+                Some(node(
+                    goal.clone(),
+                    ProofRule::IntegerStrictOrderTransitivity {
+                        left_to_middle: Box::new(at_most),
+                        middle_to_right: Box::new(step_strict),
+                    },
+                ))
+            }
+            Proposition::IntegerMathLessOrEqual(
+                lhs @ IntegerMathTerm::Subtract(minuend, offset),
+                rhs,
+            ) => {
+                let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+                let base_order = self
+                    .prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
+                        minuend.as_ref().clone(),
+                        rhs.clone(),
+                    ))
+                    .ok()?;
+                let nonneg = self
+                    .prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
+                        zero.clone(),
+                        offset.as_ref().clone(),
+                    ))
+                    .ok()?;
+                let moved_base = translate(
+                    base_order,
+                    IntegerMathTerm::Subtract(Box::new(zero), offset.clone()),
+                )?;
+                let moved_off = translate(
+                    nonneg,
+                    IntegerMathTerm::Subtract(Box::new(rhs.clone()), offset.clone()),
+                )?;
+                let (start, mid1) = ends(&moved_base)?;
+                let (mid2, end) = ends(&moved_off)?;
+                let into = self.closed(Proposition::IntegerMathLessOrEqual(
+                    lhs.clone(),
+                    start.clone(),
+                ))?;
+                let join = self.closed(Proposition::IntegerMathLessOrEqual(
+                    mid1.clone(),
+                    mid2.clone(),
+                ))?;
+                let out = self.closed(Proposition::IntegerMathLessOrEqual(
+                    end.clone(),
+                    rhs.clone(),
+                ))?;
+                chain_math(
+                    chain_math(chain_math(chain_math(into, moved_base)?, join)?, moved_off)?,
+                    out,
+                )
+            }
+            _ => None,
+        }
+    }
+
+    /// Preserve a symbolic bound on one addend while bounding the other.
+    /// For instance, used <= count * stride and next <= stride imply
+    /// used + next <= (count + 1) * stride.
+    pub(in crate::proofs::prove) fn bounded_addend_order(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let Proposition::IntegerMathLessOrEqual(sum @ IntegerMathTerm::Add(a, b), limit) = goal
+        else {
+            return None;
+        };
+        for (part, other) in [(a.as_ref(), b.as_ref()), (b.as_ref(), a.as_ref())] {
+            let mut other_bound = None;
+            for index in 0..self.facts.len() {
+                let premise = self.facts[index].proposition();
+                let Proposition::LessOrEqual(left, right) = premise else {
+                    continue;
+                };
+                if !matches!(left, ScalarTerm::Value { .. })
+                    || is_bare_scalar(right)
+                    || IntegerMathTerm::embed(left.clone()).as_ref() != Some(part)
+                {
+                    continue;
+                }
+                let Some(lifted) = proof_admission::lift_fixed_integer_relation(premise) else {
+                    continue;
+                };
+                let Proposition::IntegerMathLessOrEqual(_, high) = &lifted else {
+                    continue;
+                };
+                let Some(bound) = other_bound
+                    .get_or_insert_with(|| self.arithmetic_image(other, Direction::Upper).ok())
+                    .as_ref()
+                else {
+                    break;
+                };
+                let (_, other_limit) = ends(bound)?;
+                let total =
+                    IntegerMathTerm::Add(Box::new(high.clone()), Box::new(other_limit.clone()));
+                let Some(closing) = self.closed(Proposition::IntegerMathLessOrEqual(
+                    total.clone(),
+                    limit.clone(),
+                )) else {
+                    continue;
+                };
+                let middle = IntegerMathTerm::Add(Box::new(high.clone()), Box::new(other.clone()));
+                let first_goal = Proposition::IntegerMathLessOrEqual(sum.clone(), middle.clone());
+                let second_goal = Proposition::IntegerMathLessOrEqual(middle, total);
+                let first = self.prepare_mathematical_order_translation(
+                    &lifted,
+                    other.clone(),
+                    &first_goal,
+                )?;
+                let second =
+                    self.translate_mathematical_order(bound.clone(), high.clone(), &second_goal)?;
+                let first = first.apply(proof_admission::restate_integer_relation(
+                    lifted,
+                    self.facts[index].proof(&self.facts),
+                    self.assumptions.len(),
+                ));
+                return chain_math(chain_math(first, second)?, closing);
+            }
+        }
+        None
+    }
+    /// Preserve a strict remaining-capacity relation that separate literal
+    /// operand ranges lose. Search only existing order edges and equations;
+    /// the requested sum is never a premise of that search.
+    pub(in crate::proofs::prove) fn strict_sum_order(
+        &mut self,
+        finite: &Proposition,
+        mathematical: &Proposition,
+    ) -> Option<ProofNode> {
+        let Proposition::LessThan(
+            ScalarTerm::ExactIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            },
+            limit,
+        ) = finite
+        else {
+            return None;
+        };
+        if scalar_type.carrier() != IntegerCarrier::Fixed || scalar_type.is_address() {
+            return None;
+        }
+        let Proposition::IntegerMathLessThan(sum, upper) = mathematical else {
+            return None;
+        };
+        for (subject, offset) in [(left, right), (right, left)] {
+            if !matches!(subject.as_ref(), ScalarTerm::Value { .. }) {
+                continue;
+            }
+            let Ok(remaining) =
+                ScalarTerm::exact_integer_subtract(*scalar_type, limit.clone(), (**offset).clone())
+            else {
+                continue;
+            };
+            // The strict path must cite existing order facts or equations for
+            // this exact difference. A <= path is not enough.
+            let Some(strict) = self.relation(subject, &remaining, true) else {
+                continue;
+            };
+            let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
+            let discrete = node(
+                Proposition::IntegerMathLessOrEqual(
+                    IntegerMathTerm::Add(
+                        Box::new(IntegerMathTerm::embed((**subject).clone())?),
+                        Box::new(one.clone()),
+                    ),
+                    IntegerMathTerm::embed(remaining)?,
+                ),
+                ProofRule::IntegerOrderDiscreteness {
+                    relation: Box::new(strict),
+                },
+            );
+            let successor = IntegerMathTerm::Add(Box::new(sum.clone()), Box::new(one));
+            let Some(at_most) = self.translate_mathematical_order(
+                discrete,
+                IntegerMathTerm::embed((**offset).clone())?,
+                &Proposition::IntegerMathLessOrEqual(successor.clone(), upper.clone()),
+            ) else {
+                continue;
+            };
+            let below_successor =
+                self.closed(Proposition::IntegerMathLessThan(sum.clone(), successor))?;
+            return Some(node(
+                mathematical.clone(),
+                ProofRule::IntegerStrictOrderTransitivity {
+                    left_to_middle: Box::new(below_successor),
+                    middle_to_right: Box::new(at_most),
+                },
+            ));
+        }
+        None
+    }
+
+    /// An admitted exact conversion preserves the mathematical value in
+    /// either endpoint of an inequality. Prove the original order with the
+    /// other operand unchanged, then cite the defining conversion in the
+    /// kernel's checked cast chain. Lossy conversions have no such witness.
+    pub(in crate::proofs::prove) fn order_through_cast(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let math;
+        let (left, right, strict) = match goal {
+            Proposition::IntegerMathLessOrEqual(left, right) => (left, right, false),
+            Proposition::IntegerMathLessThan(left, right) => (left, right, true),
+            Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right) => {
+                if ![left, right].iter().any(|term| matches!(term, ScalarTerm::Value { id, .. } if self.cast_definition(*id).is_some())) {
+                    return None;
+                }
+                math = proof_admission::lift_fixed_integer_relation(goal)?;
+                match &math {
+                    Proposition::IntegerMathLessOrEqual(left, right) => (left, right, false),
+                    Proposition::IntegerMathLessThan(left, right) => (left, right, true),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        for (endpoint, at_left) in [(left, true), (right, false)] {
+            let IntegerMathTerm::MathValue { value, source_type } = endpoint else {
+                continue;
+            };
+            let Some((index, operand)) = self.cast_definition(*value) else {
+                continue;
+            };
+            let root = operand.clone();
+            let witness = proof_admission::IntegerCastChainWitness {
+                root: root.clone(),
+                target: ScalarTerm::value(*value, ScalarType::Integer(*source_type)),
+                definition_axioms: vec![index],
+            };
+            let Ok(chain) = proof_admission::check_integer_cast_chain_witness(
+                self.context,
+                self.axioms,
+                &witness,
+            ) else {
+                continue;
+            };
+            let Some(origin) = IntegerMathTerm::embed(root) else {
+                continue;
+            };
+            let (low, high) = if at_left {
+                (origin, right.clone())
+            } else {
+                (left.clone(), origin)
+            };
+            let source = if strict {
+                Proposition::IntegerMathLessThan(low, high)
+            } else {
+                Proposition::IntegerMathLessOrEqual(low, high)
+            };
+            let upstream = lower_integer_math_relation(&source)
+                .and_then(|finite| self.prove_direct_subgoal(&finite).ok())
+                .or_else(|| self.prove_direct_subgoal(&source).ok());
+            if let Some(premise) = upstream
+                && proof_admission::check_integer_cast_bound_conversion(
+                    &chain,
+                    &premise.conclusion,
+                    goal,
+                )
+                .is_ok()
+            {
+                return Some(node(
+                    goal.clone(),
+                    ProofRule::IntegerCastBound {
+                        root_bound: Box::new(premise),
+                        witness,
+                    },
+                ));
+            }
+        }
+        None
+    }
+
+    pub(in crate::proofs::prove) fn value_definition(
+        &self,
+        value: ValueId,
+    ) -> Option<(usize, &ScalarTerm)> {
+        let equation = self.equations[(*self.definitions.get(value)?)?];
+        let fact = &self.facts[equation];
+        let Proposition::Equal(ScalarTerm::Value { id, .. }, definition) = fact.proposition()
+        else {
+            return None;
+        };
+        (*id == value).then_some((fact.axiom?, definition))
+    }
+
+    pub(in crate::proofs::prove) fn cast_definition(
+        &self,
+        value: ValueId,
+    ) -> Option<(usize, &ScalarTerm)> {
+        let (axiom, definition) = self.value_definition(value)?;
+        match definition {
+            ScalarTerm::IntegerExactCast { operand, .. }
+            | ScalarTerm::IntegerWiden { operand, .. } => Some((axiom, operand)),
+            _ => None,
+        }
+    }
+
+    /// Compare mathematical values using ordered upper and lower bounds.
+    pub(in crate::proofs::prove) fn mathematical_value_order(
+        &mut self,
+        goal: &Proposition,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        if !matches!(
+            (left, right),
+            (
+                IntegerMathTerm::MathValue { .. },
+                IntegerMathTerm::MathValue { .. }
+            )
+        ) {
+            return None;
+        }
+        let upper = self.arithmetic_image(left, Direction::Upper).ok()?;
+        let lower = self.arithmetic_image(right, Direction::Lower).ok()?;
+        let (
+            Proposition::IntegerMathLessOrEqual(_, left_limit),
+            Proposition::IntegerMathLessOrEqual(right_limit, _),
+        ) = (&upper.conclusion, &lower.conclusion)
+        else {
+            return None;
+        };
+        let bridge = self.closed(Proposition::IntegerMathLessOrEqual(
+            left_limit.clone(),
+            right_limit.clone(),
+        ))?;
+        let step = node(
+            Proposition::IntegerMathLessOrEqual(left.clone(), right_limit.clone()),
+            ProofRule::IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle: Box::new(upper),
+                middle_less_or_equal_right: Box::new(bridge),
+            },
+        );
+        Some(node(
+            goal.clone(),
+            ProofRule::IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle: Box::new(step),
+                middle_less_or_equal_right: Box::new(lower),
+            },
+        ))
+    }
+
+    /// Chain a literal-bounded mathematical order with an existing mathematical
+    /// order premise (for example, `1 <= embed(remaining)` and
+    /// `embed(remaining) <= embed(addr)` prove `embed(one) <= embed(addr)`).
+    pub(in crate::proofs::prove) fn mathematical_transitive_order(
+        &mut self,
+        goal: &Proposition,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        let prove_endpoint_order = |prover: &mut Self,
+                                    low: &IntegerMathTerm,
+                                    high: &IntegerMathTerm|
+         -> Option<ProofNode> {
+            let subgoal = Proposition::IntegerMathLessOrEqual(low.clone(), high.clone());
+            if let Some(proof) = prover.closed(subgoal.clone()) {
+                return Some(proof);
+            }
+            if let Some(proof) = prover.carrier_order(&subgoal) {
+                return Some(proof);
+            }
+            let upper = prover.arithmetic_image(low, Direction::Upper).ok()?;
+            let lower = prover.arithmetic_image(high, Direction::Lower).ok()?;
+            let (
+                Proposition::IntegerMathLessOrEqual(_, low_limit),
+                Proposition::IntegerMathLessOrEqual(high_limit, _),
+            ) = (&upper.conclusion, &lower.conclusion)
+            else {
+                return None;
+            };
+            let bridge = prover.closed(Proposition::IntegerMathLessOrEqual(
+                low_limit.clone(),
+                high_limit.clone(),
+            ))?;
+            chain_math(chain_math(upper, bridge)?, lower)
+        };
+
+        for index in 0..self.facts.len() {
+            let (mid_l, mid_r) = match self.facts[index].proposition() {
+                Proposition::IntegerMathLessOrEqual(l, r) => (l.clone(), r.clone()),
+                _ => continue,
+            };
+            if &mid_r == right
+                && &mid_l != right
+                && &mid_l != left
+                && let Some(first) = prove_endpoint_order(self, left, &mid_l)
+            {
+                let second = self.facts[index].proof(&self.facts);
+                if let Some(chained) = chain_math(first, second)
+                    && chained.conclusion == *goal
+                {
+                    return Some(chained);
+                }
+            } else if &mid_l == left
+                && &mid_r != left
+                && &mid_r != right
+                && let Some(second) = prove_endpoint_order(self, &mid_r, right)
+            {
+                let first = self.facts[index].proof(&self.facts);
+                if let Some(chained) = chain_math(first, second)
+                    && chained.conclusion == *goal
+                {
+                    return Some(chained);
+                }
+            }
+        }
+        None
+    }
+
+    /// Prove `embed(l) <= embed(r)` when both `l` and `r` are defined by
+    /// matching exact additions or subtractions (`a - d1`, `b - d2` or
+    /// `a + d1`, `b + d2`), `embed(a) <= embed(b)` holds, and the offsets are
+    /// ordered accordingly (`embed(d2) <= embed(d1)` for subtract,
+    /// `embed(d1) <= embed(d2)` for add).
+    pub(in crate::proofs::prove) fn translated_exact_math_order(
+        &mut self,
+        goal: &Proposition,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        let (
+            IntegerMathTerm::MathValue {
+                source_type: left_ty,
+                value: left_id,
+            },
+            IntegerMathTerm::MathValue {
+                source_type: right_ty,
+                value: right_id,
+            },
+        ) = (left, right)
+        else {
+            return None;
+        };
+        let unwrap_def = |prover: &Self, id: ValueId, ty: IntegerType| {
+            let mut cur_id = id;
+            let mut equalities = Vec::new();
+            let (is_add, base, offset, rhs) = loop {
+                if equalities.len() >= 4 {
+                    return None;
+                }
+                let def_slot = (*prover.definitions.get(cur_id)?)?;
+                let fact = &prover.facts[prover.equations[def_slot]];
+                let scalar = ScalarTerm::value(cur_id, ScalarType::Integer(ty));
+                let Proposition::Equal(value, rhs) = fact.proposition() else {
+                    return None;
+                };
+                if value != &scalar {
+                    return None;
+                }
+                match rhs {
+                    ScalarTerm::Value { id: alias_id, .. } if *alias_id != cur_id => {
+                        equalities.push(fact.proof(&prover.facts));
+                        cur_id = *alias_id;
+                    }
+                    ScalarTerm::ExactIntegerAdd { left, right, .. } => {
+                        equalities.push(fact.proof(&prover.facts));
+                        break (
+                            true,
+                            left.as_ref().clone(),
+                            right.as_ref().clone(),
+                            rhs.clone(),
+                        );
+                    }
+                    ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
+                        equalities.push(fact.proof(&prover.facts));
+                        break (
+                            false,
+                            left.as_ref().clone(),
+                            right.as_ref().clone(),
+                            rhs.clone(),
+                        );
+                    }
+                    _ => return None,
+                }
+            };
+            let base_math = IntegerMathTerm::embed(base)?;
+            let offset_math = IntegerMathTerm::embed(offset)?;
+            let expanded = if is_add {
+                IntegerMathTerm::Add(Box::new(base_math.clone()), Box::new(offset_math.clone()))
+            } else {
+                IntegerMathTerm::Subtract(
+                    Box::new(base_math.clone()),
+                    Box::new(offset_math.clone()),
+                )
+            };
+            let embedded_rhs = IntegerMathTerm::embed(rhs)?;
+            let closed_eq = prover.closed(sorted_math_equal(embedded_rhs, expanded.clone()))?;
+            let lifted_eq = node(
+                sorted_math_equal(
+                    IntegerMathTerm::MathValue {
+                        source_type: ty,
+                        value: id,
+                    },
+                    expanded.clone(),
+                ),
+                ProofRule::ValueEqualityTransport {
+                    premise: Box::new(closed_eq),
+                    equalities,
+                },
+            );
+            Some((is_add, base_math, offset_math, expanded, lifted_eq))
+        };
+        let (left_add, a, d1, left_expanded, left_eq) = unwrap_def(self, *left_id, *left_ty)?;
+        let (right_add, b, d2, right_expanded, right_eq) = unwrap_def(self, *right_id, *right_ty)?;
+        if left_add != right_add {
+            return None;
+        }
+        let base_goal = Proposition::IntegerMathLessOrEqual(a.clone(), b.clone());
+        let base_order = self
+            .exact_fact(&base_goal)
+            .map(|idx| self.facts[idx].proof(&self.facts))
+            .or_else(|| self.by_transport(&base_goal))?;
+        let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+        let expanded_order = if left_add {
+            let offset_order = self
+                .prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(d1.clone(), d2.clone()))
+                .ok()?;
+            let moved_base = translate(base_order, d1.clone())?;
+            let moved_off = translate(offset_order, b.clone())?;
+            let (_, mid1) = ends(&moved_base)?;
+            let (mid2, end) = ends(&moved_off)?;
+            let join = self.closed(Proposition::IntegerMathLessOrEqual(
+                mid1.clone(),
+                mid2.clone(),
+            ))?;
+            let out = self.closed(Proposition::IntegerMathLessOrEqual(
+                end.clone(),
+                right_expanded.clone(),
+            ))?;
+            chain_math(chain_math(chain_math(moved_base, join)?, moved_off)?, out)?
+        } else {
+            let offset_order = self
+                .prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(d2.clone(), d1.clone()))
+                .ok()?;
+            let moved_base = translate(
+                base_order,
+                IntegerMathTerm::Subtract(Box::new(zero), Box::new(d1.clone())),
+            )?;
+            let moved_off = translate(
+                offset_order,
+                IntegerMathTerm::Subtract(
+                    Box::new(b.clone()),
+                    Box::new(IntegerMathTerm::Add(
+                        Box::new(d1.clone()),
+                        Box::new(d2.clone()),
+                    )),
+                ),
+            )?;
+            let (start, mid1) = ends(&moved_base)?;
+            let (mid2, end) = ends(&moved_off)?;
+            let into = self.closed(Proposition::IntegerMathLessOrEqual(
+                left_expanded.clone(),
+                start.clone(),
+            ))?;
+            let join = self.closed(Proposition::IntegerMathLessOrEqual(
+                mid1.clone(),
+                mid2.clone(),
+            ))?;
+            let out = self.closed(Proposition::IntegerMathLessOrEqual(
+                end.clone(),
+                right_expanded.clone(),
+            ))?;
+            chain_math(
+                chain_math(chain_math(chain_math(into, moved_base)?, join)?, moved_off)?,
+                out,
+            )?
+        };
+        let step = node(
+            Proposition::IntegerMathLessOrEqual(left.clone(), right_expanded),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(expanded_order),
+                equality: Box::new(left_eq),
+                endpoint: 0,
+            },
+        );
+        Some(node(
+            goal.clone(),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(step),
+                equality: Box::new(right_eq),
+                endpoint: 1,
+            },
+        ))
+    }
+}
