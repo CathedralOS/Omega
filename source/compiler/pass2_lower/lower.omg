@@ -2727,9 +2727,16 @@ requires i < 4094 {
                 _ -> 0
             }
         };
-        transition callee_id > 0 && callee_id < 512 && (prog.decls[callee_id].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 {
-            true -> lower_inferred_generic_call(src, prog, mono, prov, ts, i + 2, callee_id, pos, base, expected_ty, ir),
+        transition callee_id > 0 && callee_id < 512 {
+            true -> dispatch_user_call(src, prog, mono, prov, ts, i + 2, callee_id, pos, base, expected_ty, ir),
             _ -> lower_call_by_id(src, prog, mono, prov, ts, i + 2, callee_id, pos, base, expected_ty, ir)
+        }
+    }
+    machine dispatch_user_call(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, callee_id: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires callee_id < 512 {
+        transition (prog.decls[callee_id].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 {
+            true -> lower_inferred_generic_call(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir),
+            _ -> lower_call_by_id(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir)
         }
     }
     machine read_gp_callee(s: @|mono|::TypeSubst, k: u64) -> u64
@@ -3427,7 +3434,15 @@ requires i < 4089 {
 
     machine do_q_call(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, pos: u64, cur_fid: u64, a_s: u64, a_l: u64, n_s: u64, n_l: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
         let callee_id: u64 = lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_MACHINE);
-        transition callee_id > 0 && callee_id < 512 && (prog.decls[callee_id].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 {
+        transition callee_id > 0 && callee_id < 512 {
+            true -> dispatch_q_call(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir),
+            _ -> lower_call_by_id(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir)
+        }
+    }
+
+    machine dispatch_q_call(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, callee_id: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires callee_id < 512 {
+        transition (prog.decls[callee_id].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 {
             true -> lower_inferred_generic_call(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir),
             _ -> lower_call_by_id(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir)
         }
@@ -6482,11 +6497,19 @@ public machine lower_machine_mono_prov(
         }
     }
 
-    machine after_void(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, next_i: u64, prev_i: u64, res_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool {
+    machine after_void(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, next_i: u64, prev_i: u64, res_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool
+    requires next_i < 4096 {
         let nk: u16 = tok_kind(ts, next_i);
         let at_end: bool = (next_i == ts.count && nk == |lex|::TOK_RBRACE) || nk == |lex|::TOK_MACHINE;
         let last_i: u64 = ir.inst_count;
-        transition res_ty == |fir|::TY_NEVER && at_end {
+        transition res_ty == |fir|::TY_NEVER {
+            true -> after_never(src, prog, mono, prov, ts, next_i, prev_i, at_end, last_i, pos, base, ir),
+            _ -> step_stmt(src, prog, mono, prov, ts, next_i, prev_i, base, ir)
+        }
+    }
+
+    machine after_never(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, next_i: u64, prev_i: u64, at_end: bool, last_i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool {
+        transition at_end {
             true -> |fir|::close_block(ir, last_i, pos),
             _ -> step_stmt(src, prog, mono, prov, ts, next_i, prev_i, base, ir)
         }

@@ -5339,8 +5339,18 @@ machine tarjan_advance_one(prog: @mutable |arena|::ProgramArena, sc: @mutable Ta
         let top: u64 = dsp - 1;
         let u: u64 = sc.dfs_node[top] as u64;
         let e: u64 = sc.dfs_edge[top] as u64;
-        transition e > 0 && e < 2048 && u > 0 && u < 512 {
-            true -> visit_edge(prog, sc, top, u, e),
+        transition {
+            e == 0 -> finish_node(prog, sc, top, u),
+            e < 2048 -> check_u_edge(prog, sc, top, u, e),
+            _ -> finish_node(prog, sc, top, u)
+        }
+    }
+
+    machine check_u_edge(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, top: u64, u: u64, e: u64)
+    requires top < 512, e < 2048 {
+        transition {
+            u == 0 -> finish_node(prog, sc, top, u),
+            u < 512 -> visit_edge(prog, sc, top, u, e),
             _ -> finish_node(prog, sc, top, u)
         }
     }
@@ -5391,7 +5401,16 @@ machine tarjan_advance_one(prog: @mutable |arena|::ProgramArena, sc: @mutable Ta
     requires top > 0, top < 512, u < 512 {
         let p: u64 = sc.dfs_node[top - 1] as u64;
         let lu: u16 = sc.low[u];
-        transition p > 0 && p < 512 && lu < sc.low[p] {
+        transition {
+            p == 0 -> {},
+            p < 512 -> check_parent_low(sc, p, lu),
+            _ -> {}
+        }
+    }
+
+    machine check_parent_low(sc: @mutable TarjanScratch, p: u64, lu: u16)
+    requires p < 512 {
+        transition lu < sc.low[p] {
             true -> set_low(sc, p, lu),
             _ -> {}
         }

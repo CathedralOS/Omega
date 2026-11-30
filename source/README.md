@@ -6,6 +6,7 @@ It also ships the language libraries that Omega programs import.
 
 | Directory | Responsibility |
 | --- | --- |
+| [compiler](compiler) | Ground-up Omega compiler (lexer, indexer, monomorphizer, DAG-CFG lowerer, lowered-form checker, and x86-64 Win64/SysV64 PE32+/ELF64 emitters). |
 | [application/ocreq](application/ocreq) | Read a sealed compiler request from stdin and publish its outcome on stdout. |
 | [application/construction](application/construction) | Read a closed set of source files and ask the compiler to emit an Alpha tape. |
 | [subsystems/compiler/request](subsystems/compiler/request) | Decode request bytes and construct outcomes independently of console I/O. |
