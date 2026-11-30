@@ -1,0 +1,618 @@
+use crate::SelectedProgramView;
+use register_model::{
+    PreparedRegisterConstraintCatalog, TargetRegisterEnvironmentConstraintKeys,
+    TargetRegisterEnvironmentIdentity, ValidatedPhysicalRegisterModel,
+    ValidatedRegisterReservationProfile, target_register_environment_identity,
+};
+use selected_instructions::{
+    MachineAlternative, MachineEffectDeclaration, MachineEncodedControlEffect,
+    MachineEncodedMemoryEffect, MachineEncodedStackEffect, MachineEncodedTrapBehavior,
+    MachineSemanticKind, PreparedMachineEffectCatalog, SelectedFunction, SelectedInstruction,
+    SelectedInstructionKind,
+};
+
+use crate::MachineEffectError;
+use selected_instructions::{
+    BlockMachineEffects, FunctionMachineEffects, InstructionMachineEffects,
+    PreAllocationMachineEffectPlan,
+};
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgramView>(
+    selected: &S,
+    register_environment: TargetRegisterEnvironmentIdentity,
+    physical: &ValidatedPhysicalRegisterModel,
+    constraints: &PreparedRegisterConstraintCatalog,
+    reservations: &ValidatedRegisterReservationProfile,
+    selected_keys: &TargetRegisterEnvironmentConstraintKeys,
+    catalog: &PreparedMachineEffectCatalog,
+) -> Result<PreAllocationMachineEffectPlan, MachineEffectError> {
+    let source = selected.selected_plan();
+    if source.work_schedule != selected.work_schedule_identity() {
+        return Err(MachineEffectError::SelectedRootMismatch);
+    }
+    if target_register_environment_identity(
+        source.target,
+        physical,
+        constraints,
+        reservations,
+        selected_keys,
+    ) != register_environment
+    {
+        return Err(MachineEffectError::RegisterEnvironmentMismatch);
+    }
+    validate_catalog_roots(source.target, constraints, selected_keys, catalog)?;
+    let declarations_by_key = {
+        let mut map = std::collections::BTreeMap::<
+            (MachineSemanticKind, register_model::RegisterConstraintKey),
+            Option<&MachineEffectDeclaration>,
+        >::new();
+        for row in &catalog.catalog().declarations {
+            map.entry((row.semantic, row.constraint))
+                .and_modify(|existing| *existing = None)
+                .or_insert(Some(row));
+        }
+        map
+    };
+    let mut functions = Vec::with_capacity(source.functions.len());
+    for function in &source.functions {
+        let mut calls: Vec<_> = function.calls.iter().collect();
+        calls.sort_unstable_by_key(|call| call.instruction);
+        if let Some(duplicate) = calls
+            .windows(2)
+            .find(|pair| pair[0].instruction == pair[1].instruction)
+        {
+            return Err(MachineEffectError::ConstraintEffectMismatch {
+                instruction: duplicate[0].instruction,
+            });
+        }
+        let mut blocks = Vec::with_capacity(function.blocks.len());
+        for block in &function.blocks {
+            let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
+            for instruction in &block.instructions {
+                instructions.push(compute_instruction(
+                    function,
+                    instruction,
+                    &calls,
+                    physical,
+                    constraints,
+                    &declarations_by_key,
+                )?);
+            }
+            let terminator = selected_instructions::terminator_instruction(&block.terminator);
+            instructions.push(compute_instruction(
+                function,
+                terminator,
+                &calls,
+                physical,
+                constraints,
+                &declarations_by_key,
+            )?);
+            blocks.push(BlockMachineEffects {
+                block: block.id,
+                instructions,
+            });
+        }
+        functions.push(FunctionMachineEffects {
+            machine: function.machine,
+            blocks,
+        });
+    }
+    Ok(PreAllocationMachineEffectPlan {
+        selected: selected.shared_selected_plan(),
+        optimization_unit: selected.optimization_unit_identity(),
+        work_schedule: selected.work_schedule_identity(),
+        target: source.target,
+        register_environment,
+        register_constraints: constraints.identity(),
+        machine_effect_catalog: catalog.identity(),
+        functions,
+    })
+}
+
+fn validate_catalog_roots(
+    target: target::NativeTarget,
+    constraints: &PreparedRegisterConstraintCatalog,
+    selected_keys: &TargetRegisterEnvironmentConstraintKeys,
+    catalog: &PreparedMachineEffectCatalog,
+) -> Result<(), MachineEffectError> {
+    if catalog.catalog().target != target {
+        return Err(MachineEffectError::CatalogTargetMismatch);
+    }
+    if catalog.catalog().register_constraints != constraints.identity() {
+        return Err(MachineEffectError::CatalogConstraintMismatch);
+    }
+    let catalog_keys = &catalog.catalog().selected_keys;
+    if catalog_keys.rows != *selected_keys
+        || catalog_keys.invoke_no_normal != catalog_keys.ordinary_call_constraints()
+    {
+        return Err(MachineEffectError::CatalogSelectedKeysMismatch);
+    }
+    Ok(())
+}
+
+fn check_operands(
+    function: &SelectedFunction,
+    operands: &[selected_instructions::SelectedOperand],
+    required: &[register_model::RegisterOperandConstraint],
+) -> Result<(), String> {
+    if operands.len() != required.len() {
+        return Err(format!(
+            "operand count is {}, expected {}",
+            operands.len(),
+            required.len()
+        ));
+    }
+    for (operand, expected) in operands.iter().zip(required) {
+        let number = expected.operand;
+        let register_id = operand.virtual_register;
+        let register = function
+            .virtual_registers
+            .get(register_id.0 as usize)
+            .ok_or_else(|| {
+                format!(
+                    "operand {number} refers to missing virtual register {}",
+                    register_id.0
+                )
+            })?;
+
+        check_operand_field(number, "number", number, operand.operand)?;
+        check_operand_field(number, "access", expected.access, operand.access)?;
+        check_operand_field(number, "register class", expected.class, operand.class)?;
+        check_operand_field(
+            number,
+            "fixed register view",
+            expected.fixed_view,
+            operand.fixed_view,
+        )?;
+        check_operand_field(number, "tied operand", expected.tied_to, operand.tied_to)?;
+        check_operand_field(
+            number,
+            "early clobber",
+            expected.early_clobber,
+            operand.early_clobber,
+        )?;
+        check_operand_field(number, "virtual register ID", register_id.0, register.id.0)?;
+        check_operand_field(
+            number,
+            "declared register class",
+            expected.class,
+            register.class,
+        )?;
+    }
+    Ok(())
+}
+
+fn check_operand_field<T: Eq + std::fmt::Debug>(
+    number: u16,
+    field: &str,
+    expected: T,
+    actual: T,
+) -> Result<(), String> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "operand {number} {field}: expected {expected:?}, found {actual:?}"
+        ))
+    }
+}
+
+fn compute_instruction(
+    function: &SelectedFunction,
+    instruction: &SelectedInstruction,
+    calls: &[&selected_instructions::SelectedCallContract],
+    physical: &ValidatedPhysicalRegisterModel,
+    constraints: &PreparedRegisterConstraintCatalog,
+    declarations_by_key: &std::collections::BTreeMap<
+        (MachineSemanticKind, register_model::RegisterConstraintKey),
+        Option<&MachineEffectDeclaration>,
+    >,
+) -> Result<InstructionMachineEffects, MachineEffectError> {
+    if matches!(instruction.kind, SelectedInstructionKind::Store { byte_size, .. } if !matches!(byte_size, 1 | 2 | 4 | 8))
+    {
+        return Err(MachineEffectError::ConstraintEffectMismatch {
+            instruction: instruction.id,
+        });
+    }
+    if !instruction.provenance.work_settles_only_claimed_sites() {
+        return Err(MachineEffectError::WorkProvenanceMismatch {
+            instruction: instruction.id,
+        });
+    }
+    let record = instruction.kind.call_target().and_then(|_| {
+        calls
+            .binary_search_by_key(&instruction.id, |call| call.instruction)
+            .ok()
+            .map(|i| calls[i])
+    });
+    if record.is_some_and(|r| {
+        Some(selected_instructions::SelectedCallTarget::from_native(
+            r.call.target,
+        )) != instruction.kind.call_target()
+    }) {
+        return Err(MachineEffectError::ConstraintEffectMismatch {
+            instruction: instruction.id,
+        });
+    }
+    let constraint =
+        super::foreign_call::constraint(function, instruction, record, physical, constraints)?;
+    check_operands(function, &instruction.operands, &constraint.operands).map_err(|detail| {
+        MachineEffectError::ConstraintOperandMismatch {
+            machine: function.machine,
+            instruction: instruction.id,
+            semantic: machine_semantic_kind(instruction.kind),
+            constraint: instruction.constraint,
+            detail,
+        }
+    })?;
+    if instruction.implicit_uses != constraint.implicit_uses
+        || instruction.implicit_defs != constraint.implicit_defs
+        || instruction.clobbers != constraint.clobbers
+    {
+        return Err(MachineEffectError::ConstraintEffectMismatch {
+            instruction: instruction.id,
+        });
+    }
+    let declaration = super::foreign_call::declaration(
+        function,
+        instruction,
+        record,
+        physical,
+        &constraint,
+        exact_declaration(function.machine, instruction, declarations_by_key)?,
+    )?;
+    Ok(InstructionMachineEffects {
+        instruction: instruction.id,
+        kind: instruction.kind,
+        constraint: instruction.constraint,
+        unit_uses: instruction.implicit_uses.clone(),
+        unit_defs: instruction.implicit_defs.clone(),
+        unit_clobbers: instruction.clobbers.clone(),
+        memory: declaration.memory,
+        trap: declaration.trap,
+        barrier: declaration.barrier,
+        call: declaration.call,
+        cleanup: declaration.cleanup,
+        provenance: instruction.provenance.clone(),
+        alternatives: declaration.alternatives.clone(),
+    })
+}
+
+fn exact_declaration<'a>(
+    machine: semantic_vocabulary::MachineId,
+    instruction: &SelectedInstruction,
+    declarations_by_key: &std::collections::BTreeMap<
+        (MachineSemanticKind, register_model::RegisterConstraintKey),
+        Option<&'a MachineEffectDeclaration>,
+    >,
+) -> Result<&'a MachineEffectDeclaration, MachineEffectError> {
+    let semantic = machine_semantic_kind(instruction.kind);
+    match declarations_by_key.get(&(semantic, instruction.constraint)) {
+        Some(Some(declaration)) => Ok(*declaration),
+        Some(None) => Err(MachineEffectError::AmbiguousDeclaration {
+            instruction: instruction.id,
+        }),
+        None => Err(MachineEffectError::MissingDeclaration {
+            machine,
+            instruction: instruction.id,
+            semantic,
+            constraint: instruction.constraint,
+        }),
+    }
+}
+
+pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKind {
+    match kind {
+        SelectedInstructionKind::InvokeNoNormal { .. } => MachineSemanticKind::InvokeNoNormal,
+        SelectedInstructionKind::InstalledInterruptCpuCheck { .. } => {
+            MachineSemanticKind::InstalledInterruptCpuCheck
+        }
+        SelectedInstructionKind::InstalledInterruptTaskCommit { .. } => {
+            MachineSemanticKind::InstalledInterruptTaskCommit
+        }
+        SelectedInstructionKind::InstalledInterruptTablePublication { .. } => {
+            MachineSemanticKind::InstalledInterruptTablePublication
+        }
+
+        SelectedInstructionKind::RegisterAccess { operation } => match operation {
+            selected_instructions::RegisterOperation::TaskRegisterActivate => {
+                MachineSemanticKind::TaskRegisterActivate
+            }
+            selected_instructions::RegisterOperation::SegmentReload(
+                terminal_psi::SegmentReload::Code,
+            ) => MachineSemanticKind::CodeSegmentReload,
+            selected_instructions::RegisterOperation::SegmentReload(
+                terminal_psi::SegmentReload::Data,
+            ) => MachineSemanticKind::DataSegmentReload,
+            selected_instructions::RegisterOperation::SegmentRead(_) => {
+                MachineSemanticKind::SegmentSelectorRead
+            }
+            selected_instructions::RegisterOperation::TaskRegisterRead => {
+                MachineSemanticKind::TaskRegisterRead
+            }
+            selected_instructions::RegisterOperation::GlobalDescriptorTable(
+                selected_instructions::GlobalDescriptorTableOperation::Store,
+            ) => MachineSemanticKind::GlobalDescriptorTableStore,
+            selected_instructions::RegisterOperation::GlobalDescriptorTable(
+                selected_instructions::GlobalDescriptorTableOperation::Load,
+            ) => MachineSemanticKind::GlobalDescriptorTableLoad,
+            selected_instructions::RegisterOperation::SystemRead(
+                selected_instructions::SystemRegister::Control(_),
+            ) => MachineSemanticKind::ControlRegisterRead,
+            selected_instructions::RegisterOperation::SystemWrite(
+                selected_instructions::SystemRegister::Control(_),
+            ) => MachineSemanticKind::ControlRegisterWrite,
+            selected_instructions::RegisterOperation::SystemRead(_) => {
+                MachineSemanticKind::SystemRegisterRead
+            }
+            selected_instructions::RegisterOperation::SystemWrite(_) => {
+                MachineSemanticKind::SystemRegisterWrite
+            }
+            selected_instructions::RegisterOperation::PortRead => {
+                MachineSemanticKind::PortRegisterRead
+            }
+            selected_instructions::RegisterOperation::PortWrite => {
+                MachineSemanticKind::PortRegisterWrite
+            }
+            selected_instructions::RegisterOperation::ModelSpecificRead => {
+                MachineSemanticKind::ModelSpecificRead
+            }
+            selected_instructions::RegisterOperation::ModelSpecificWrite => {
+                MachineSemanticKind::ModelSpecificWrite
+            }
+            selected_instructions::RegisterOperation::ProcessorHalt => {
+                MachineSemanticKind::ProcessorHalt
+            }
+            selected_instructions::RegisterOperation::MemoryFence(_) => {
+                MachineSemanticKind::MemoryFence
+            }
+            selected_instructions::RegisterOperation::InterruptControl(_) => {
+                MachineSemanticKind::InterruptControl
+            }
+        },
+        SelectedInstructionKind::AccessorScalarAccess { form, .. } => {
+            MachineSemanticKind::AccessorScalarAccess(form)
+        }
+        SelectedInstructionKind::PortWrite { .. } => MachineSemanticKind::PortWrite,
+        SelectedInstructionKind::AtomicFence => MachineSemanticKind::AtomicFence,
+        SelectedInstructionKind::AtomicAccess { form } => MachineSemanticKind::AtomicAccess(form),
+        SelectedInstructionKind::NearestIeeeFloatArithmetic { form } => {
+            MachineSemanticKind::NearestIeeeFloatArithmetic(form)
+        }
+        SelectedInstructionKind::CompareI64Zero => MachineSemanticKind::CompareI64Zero,
+        SelectedInstructionKind::CallAggregate { .. } => MachineSemanticKind::CallAggregate,
+        SelectedInstructionKind::ReturnAggregate { .. } => MachineSemanticKind::ReturnAggregate,
+        SelectedInstructionKind::CompareByteSequences => MachineSemanticKind::CompareByteSequences,
+        SelectedInstructionKind::CompareI64 => MachineSemanticKind::CompareI64,
+        SelectedInstructionKind::CompareI64Immediate { .. } => {
+            MachineSemanticKind::CompareI64Immediate
+        }
+        SelectedInstructionKind::MaterializeI64 { .. } => MachineSemanticKind::MaterializeI64,
+        SelectedInstructionKind::CopyI64 => MachineSemanticKind::CopyI64,
+        SelectedInstructionKind::Float32ToBits => MachineSemanticKind::Float32ToBits,
+        SelectedInstructionKind::Float64ToBits => MachineSemanticKind::Float64ToBits,
+        SelectedInstructionKind::BitsToFloat32 => MachineSemanticKind::BitsToFloat32,
+        SelectedInstructionKind::BitsToFloat64 => MachineSemanticKind::BitsToFloat64,
+        SelectedInstructionKind::ZeroExtendU8 => MachineSemanticKind::ZeroExtendU8,
+        SelectedInstructionKind::ZeroExtendU32 => MachineSemanticKind::ZeroExtendU32,
+        SelectedInstructionKind::ZeroExtendU16 => MachineSemanticKind::ZeroExtendU16,
+        SelectedInstructionKind::ExtendIntegerWord(_) => MachineSemanticKind::ExtendIntegerWord,
+        SelectedInstructionKind::SignExtendI8 => MachineSemanticKind::SignExtendI8,
+        SelectedInstructionKind::SignExtendI16 => MachineSemanticKind::SignExtendI16,
+        SelectedInstructionKind::SignExtendI32 => MachineSemanticKind::SignExtendI32,
+        SelectedInstructionKind::MaterializeBooleanEqual => {
+            MachineSemanticKind::MaterializeBooleanEqual
+        }
+        SelectedInstructionKind::MaterializeBooleanU64LessThan => {
+            MachineSemanticKind::MaterializeBooleanU64LessThan
+        }
+        SelectedInstructionKind::MaterializeBooleanI64LessThan => {
+            MachineSemanticKind::MaterializeBooleanI64LessThan
+        }
+        SelectedInstructionKind::MaterializeBooleanU64LessOrEqual => {
+            MachineSemanticKind::MaterializeBooleanU64LessOrEqual
+        }
+        SelectedInstructionKind::MaterializeBooleanI64LessOrEqual => {
+            MachineSemanticKind::MaterializeBooleanI64LessOrEqual
+        }
+
+        SelectedInstructionKind::SaveFloatingControl { .. } => {
+            MachineSemanticKind::SaveFloatingControl
+        }
+        SelectedInstructionKind::RestoreFloatingControl { .. } => {
+            MachineSemanticKind::RestoreFloatingControl
+        }
+        SelectedInstructionKind::HostedWriteByteI32 { .. } => {
+            MachineSemanticKind::HostedWriteByteI32
+        }
+        SelectedInstructionKind::HostedReadByte { .. } => MachineSemanticKind::HostedReadByte,
+        SelectedInstructionKind::ByteViewAddress => MachineSemanticKind::ByteViewAddress,
+        SelectedInstructionKind::HostedExitProcessI32 => MachineSemanticKind::HostedExitProcessI32,
+        SelectedInstructionKind::ExactAddI64 { .. } => MachineSemanticKind::ExactAddI64,
+        SelectedInstructionKind::WrappingAddI64 => MachineSemanticKind::WrappingAddI64,
+        SelectedInstructionKind::BitwiseAndI64 => MachineSemanticKind::BitwiseAndI64,
+        SelectedInstructionKind::BitwiseXorI64 => MachineSemanticKind::BitwiseXorI64,
+        SelectedInstructionKind::ExactDivideU64 { .. } => MachineSemanticKind::ExactDivideU64,
+        SelectedInstructionKind::WrappingRemainderI64 { .. } => {
+            MachineSemanticKind::WrappingRemainderI64
+        }
+        SelectedInstructionKind::SaturatingAdd { carrier } => {
+            MachineSemanticKind::SaturatingAdd(carrier)
+        }
+        SelectedInstructionKind::SaturatingSubtract { carrier } => {
+            MachineSemanticKind::SaturatingSubtract(carrier)
+        }
+        SelectedInstructionKind::SaturatingDivide { carrier, .. } => {
+            MachineSemanticKind::SaturatingDivide(carrier)
+        }
+        SelectedInstructionKind::SaturatingRemainder { carrier, .. } => {
+            MachineSemanticKind::SaturatingRemainder(carrier)
+        }
+        SelectedInstructionKind::SaturatingMultiply { carrier } => {
+            MachineSemanticKind::SaturatingMultiply(carrier)
+        }
+        SelectedInstructionKind::TrappingInteger { form } => {
+            MachineSemanticKind::TrappingInteger(form)
+        }
+        SelectedInstructionKind::FloatResultPolicy { form } => {
+            MachineSemanticKind::FloatResultPolicy(form)
+        }
+        SelectedInstructionKind::ExactAddI64Immediate { .. } => {
+            MachineSemanticKind::ExactAddI64Immediate
+        }
+        SelectedInstructionKind::ExactSubtractI64 { .. } => MachineSemanticKind::ExactSubtractI64,
+        SelectedInstructionKind::ExactSubtractI64Immediate { .. } => {
+            MachineSemanticKind::ExactSubtractI64Immediate
+        }
+        SelectedInstructionKind::ExactMultiplyI64 { .. } => MachineSemanticKind::ExactMultiplyI64,
+        SelectedInstructionKind::ExactRemainderU64 { .. } => MachineSemanticKind::ExactRemainderU64,
+        SelectedInstructionKind::WrappingSubtractI64 => MachineSemanticKind::WrappingSubtractI64,
+        SelectedInstructionKind::WrappingMultiplyI64 => MachineSemanticKind::WrappingMultiplyI64,
+        SelectedInstructionKind::WrappingDivideI64 { .. } => MachineSemanticKind::WrappingDivideI64,
+        SelectedInstructionKind::ExactDivideI64 { .. } => MachineSemanticKind::ExactDivideI64,
+        SelectedInstructionKind::ExactRemainderI64 { .. } => MachineSemanticKind::ExactRemainderI64,
+        SelectedInstructionKind::WrappingShiftLeftI64 => MachineSemanticKind::WrappingShiftLeftI64,
+        SelectedInstructionKind::WrappingShiftRightI64 => {
+            MachineSemanticKind::WrappingShiftRightI64
+        }
+        SelectedInstructionKind::WrappingShiftRightU64 => {
+            MachineSemanticKind::WrappingShiftRightU64
+        }
+        SelectedInstructionKind::ExactShiftLeftI64 { .. } => MachineSemanticKind::ExactShiftLeftI64,
+        SelectedInstructionKind::ExactShiftRightI64 { .. } => {
+            MachineSemanticKind::ExactShiftRightI64
+        }
+        SelectedInstructionKind::ExactShiftRightU64 { .. } => {
+            MachineSemanticKind::ExactShiftRightU64
+        }
+        SelectedInstructionKind::BitwiseOrI64 => MachineSemanticKind::BitwiseOrI64,
+        SelectedInstructionKind::BitwiseNotI64 => MachineSemanticKind::BitwiseNotI64,
+        SelectedInstructionKind::ConditionalBranchNonZero => {
+            MachineSemanticKind::ConditionalBranchNonZero
+        }
+        SelectedInstructionKind::ConditionalBranchU64LessThan => {
+            MachineSemanticKind::ConditionalBranchU64LessThan
+        }
+        SelectedInstructionKind::ConditionalBranchI64LessThan => {
+            MachineSemanticKind::ConditionalBranchI64LessThan
+        }
+        SelectedInstructionKind::Jump => MachineSemanticKind::Jump,
+        SelectedInstructionKind::ReturnScalar => MachineSemanticKind::ReturnScalar,
+        SelectedInstructionKind::Crash => MachineSemanticKind::Crash,
+        SelectedInstructionKind::PrivilegedCrash => MachineSemanticKind::PrivilegedCrash,
+        SelectedInstructionKind::ReturnUnit => MachineSemanticKind::ReturnUnit,
+        SelectedInstructionKind::CallScalar { .. } => MachineSemanticKind::CallScalar,
+        SelectedInstructionKind::Load64 { .. } => MachineSemanticKind::Load64,
+        SelectedInstructionKind::LoadPacked { width, .. } => match width {
+            selected_instructions::PackedByteWidth::Three => MachineSemanticKind::LoadPacked3,
+            selected_instructions::PackedByteWidth::Five => MachineSemanticKind::LoadPacked5,
+            selected_instructions::PackedByteWidth::Six => MachineSemanticKind::LoadPacked6,
+            selected_instructions::PackedByteWidth::Seven => MachineSemanticKind::LoadPacked7,
+        },
+        SelectedInstructionKind::StorePacked { .. } => MachineSemanticKind::StorePacked,
+        SelectedInstructionKind::Load8 { .. } => MachineSemanticKind::Load8,
+        SelectedInstructionKind::Load16 { .. } => MachineSemanticKind::Load16,
+        SelectedInstructionKind::Load32 { .. } => MachineSemanticKind::Load32,
+        SelectedInstructionKind::Load8Indexed => MachineSemanticKind::Load8Indexed,
+        SelectedInstructionKind::Load16Indexed => MachineSemanticKind::Load16Indexed,
+        SelectedInstructionKind::Load32Indexed => MachineSemanticKind::Load32Indexed,
+        SelectedInstructionKind::Load64Indexed => MachineSemanticKind::Load64Indexed,
+        SelectedInstructionKind::PackedAddI16x8 => MachineSemanticKind::PackedAddI16x8,
+        SelectedInstructionKind::PackedSubI16x8 => MachineSemanticKind::PackedSubI16x8,
+        SelectedInstructionKind::PackedShuffleI16x8 { .. } => {
+            MachineSemanticKind::PackedShuffleI16x8
+        }
+        SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => {
+            MachineSemanticKind::PackedShuffleGeneralI16x8
+        }
+        SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. } => {
+            MachineSemanticKind::PackedShiftRightArithmeticI16x8
+        }
+        SelectedInstructionKind::PackedWidenU8x8ToI16x8 => {
+            MachineSemanticKind::PackedWidenU8x8ToI16x8
+        }
+        SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating => {
+            MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
+        }
+        SelectedInstructionKind::PackedLoadI16x4ZeroExtend => {
+            MachineSemanticKind::PackedLoadI16x4ZeroExtend
+        }
+        SelectedInstructionKind::PackedWidenU8x4ToI16x8 => {
+            MachineSemanticKind::PackedWidenU8x4ToI16x8
+        }
+        SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating => {
+            MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
+        }
+        SelectedInstructionKind::PackedAddU8x16 => MachineSemanticKind::PackedAddU8x16,
+        SelectedInstructionKind::PackedMinI16x8 => MachineSemanticKind::PackedMinI16x8,
+        SelectedInstructionKind::PackedCmpGtI16x8 => MachineSemanticKind::PackedCmpGtI16x8,
+        SelectedInstructionKind::PackedBitAndI16x8 => MachineSemanticKind::PackedBitAndI16x8,
+        SelectedInstructionKind::PackedBitAndNotI16x8 => MachineSemanticKind::PackedBitAndNotI16x8,
+        SelectedInstructionKind::PackedAbsI16x8 => MachineSemanticKind::PackedAbsI16x8,
+        SelectedInstructionKind::PackedLoad128 { .. } => MachineSemanticKind::PackedLoad128,
+        SelectedInstructionKind::PackedStore128 { .. } => MachineSemanticKind::PackedStore128,
+        SelectedInstructionKind::PackedLoad64ZeroExtend { .. } => {
+            MachineSemanticKind::PackedLoad64ZeroExtend
+        }
+        SelectedInstructionKind::PackedStore64 { .. } => MachineSemanticKind::PackedStore64,
+        SelectedInstructionKind::PackedLoad32ZeroExtend { .. } => {
+            MachineSemanticKind::PackedLoad32ZeroExtend
+        }
+        SelectedInstructionKind::PackedStore32 { .. } => MachineSemanticKind::PackedStore32,
+        SelectedInstructionKind::PackedMaterializeZero => {
+            MachineSemanticKind::PackedMaterializeZero
+        }
+        SelectedInstructionKind::PackedFromGpr64ZeroExtend => {
+            MachineSemanticKind::PackedFromGpr64ZeroExtend
+        }
+        SelectedInstructionKind::PackedFromGpr64Pair => MachineSemanticKind::PackedFromGpr64Pair,
+        SelectedInstructionKind::PackedAddI16x8Reg => MachineSemanticKind::PackedAddI16x8Reg,
+        SelectedInstructionKind::PackedSubI16x8Reg => MachineSemanticKind::PackedSubI16x8Reg,
+        SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. } => {
+            MachineSemanticKind::PackedShiftRightArithmeticI16x8Reg
+        }
+        SelectedInstructionKind::PackedShuffleI16x8Reg { .. } => {
+            MachineSemanticKind::PackedShuffleI16x8Reg
+        }
+        SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => {
+            MachineSemanticKind::PackedWidenU8x8ToI16x8Reg
+        }
+        SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg => {
+            MachineSemanticKind::PackedNarrowI16x8ToU8x8SaturatingReg
+        }
+        SelectedInstructionKind::PackedAddU8x16Reg => MachineSemanticKind::PackedAddU8x16Reg,
+        SelectedInstructionKind::PackedMinI16x8Reg => MachineSemanticKind::PackedMinI16x8Reg,
+        SelectedInstructionKind::PackedCmpGtI16x8Reg => MachineSemanticKind::PackedCmpGtI16x8Reg,
+        SelectedInstructionKind::PackedBitAndI16x8Reg => MachineSemanticKind::PackedBitAndI16x8Reg,
+        SelectedInstructionKind::PackedBitAndNotI16x8Reg => {
+            MachineSemanticKind::PackedBitAndNotI16x8Reg
+        }
+        SelectedInstructionKind::PackedAbsI16x8Reg => MachineSemanticKind::PackedAbsI16x8Reg,
+        SelectedInstructionKind::CopyBytes => MachineSemanticKind::CopyBytes,
+        SelectedInstructionKind::LoadEncodedScalar => MachineSemanticKind::LoadEncodedScalar,
+        SelectedInstructionKind::StoreEncodedScalar => MachineSemanticKind::StoreEncodedScalar,
+        SelectedInstructionKind::ZeroBytes => MachineSemanticKind::ZeroBytes,
+        SelectedInstructionKind::ScanByteSequence { .. } => MachineSemanticKind::ScanByteSequence,
+        SelectedInstructionKind::Store { .. } => MachineSemanticKind::Store,
+        SelectedInstructionKind::AddressOffset { .. } => MachineSemanticKind::AddressOffset,
+        SelectedInstructionKind::Store64 { .. } => MachineSemanticKind::Store64,
+        SelectedInstructionKind::FrameAddress { .. } => MachineSemanticKind::FrameAddress,
+        SelectedInstructionKind::ImageAddress { .. } => MachineSemanticKind::ImageAddress,
+        SelectedInstructionKind::CallUnit { .. } => MachineSemanticKind::CallUnit,
+        SelectedInstructionKind::NormalizedForeignCall { .. } => {
+            MachineSemanticKind::NormalizedForeignCall
+        }
+    }
+}
+
+pub fn machine_alternative_is_transparent(alternative: &MachineAlternative) -> bool {
+    let encoded = &alternative.encoded;
+    encoded.memory == MachineEncodedMemoryEffect::NoneV1
+        && encoded.stack == MachineEncodedStackEffect::UnchangedV1
+        && encoded.trap == MachineEncodedTrapBehavior::NeverV1
+        && encoded.control == MachineEncodedControlEffect::FallThroughV1
+        && encoded.implicit_unit_uses.is_empty()
+        && encoded.implicit_unit_defs.is_empty()
+        && encoded.implicit_unit_clobbers.is_empty()
+}

@@ -1,0 +1,99 @@
+/*
+  Block-local live-range, constraint, copy-affinity, edge-transfer, and
+  interference analysis (`analyze_live_ranges`, `ValidatedLiveRanges`,
+  `StagedOptimizedLiveRanges`).
+
+  Constructs `LiveRangePlan` facts from `SelectedInstructionPlan` and
+  `ValidatedLiveness`. `UnsealedRecoveryFacts` and
+  `reanalyze_rewritten_functions` in `lib.rs` reuse unchanged function rows
+  through `compute::compute_function`.
+*/
+
+use crate::{SelectedProgramView, ValidatedLiveness};
+
+pub mod compute;
+pub(crate) mod validate;
+
+use crate::LivenessError;
+use selected_instructions::LiveRangePlan;
+
+pub fn analyze_live_ranges<S: SelectedProgramView>(
+    selected: &S,
+    liveness: &ValidatedLiveness,
+) -> Result<ValidatedLiveRanges, LiveRangeError> {
+    validate::require_liveness_of(selected, liveness)?;
+    let plan = compute::compute_terminal_live_ranges(selected, liveness)?;
+    Ok(validate::admit(plan, &[], &[]))
+}
+
+mod staging;
+pub use staging::StagedOptimizedLiveRanges;
+pub use staging::{
+    OptimizedLiveRangeCustodyError, StagedOptimizedLiveRangeCustodyReceipt,
+    admit_optimized_live_ranges, stage_optimized_live_ranges,
+};
+
+pub use selected_analysis_facts::LiveRangeValidationReceipt;
+
+shared_plan_carrier!(ValidatedLiveRanges: LiveRangePlan, LiveRangeValidationReceipt {
+    pub(crate) function_counts: std::sync::Arc<[validate::FunctionCounts]>,
+});
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiveRangeError {
+    LivenessRevalidation(LivenessError),
+    RootMismatch,
+    UnsupportedUseDef {
+        function: usize,
+        instruction: u32,
+        operand: u16,
+    },
+    UnsupportedTiedOperand {
+        function: usize,
+        instruction: u32,
+        operand: u16,
+    },
+    UnsupportedEarlyClobber {
+        function: usize,
+        instruction: u32,
+        operand: u16,
+    },
+    PointOverflow {
+        function: usize,
+    },
+    FunctionMismatch {
+        function: usize,
+    },
+    BlockDomainMismatch {
+        function: usize,
+        block: u32,
+    },
+    VirtualRegisterMismatch {
+        function: usize,
+        register: u32,
+    },
+    ArchitecturalUnitMismatch {
+        function: usize,
+        unit: u16,
+    },
+    InterferenceMismatch {
+        function: usize,
+    },
+    TiedPairMismatch {
+        function: usize,
+    },
+    EarlyClobberMismatch {
+        function: usize,
+    },
+    NonCanonicalRows {
+        function: usize,
+    },
+}
+
+failed_display!(LiveRangeError, "Terminal live-range derivation failed");
+
+impl ValidatedLiveRanges {
+    pub fn shared_plan(&self) -> std::sync::Arc<LiveRangePlan> {
+        std::sync::Arc::clone(&self.plan)
+    }
+}

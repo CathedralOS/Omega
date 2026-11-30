@@ -1,0 +1,141 @@
+use crate::{ValidatedAllocatorAvailability, materialize_allocator_availability};
+use register_homes::AllocatorAvailabilityPolicy;
+use target_aarch64::aarch64_preservation_convention_for_target;
+use target_x86_64::x86_64_preservation_convention_for_target;
+
+use crate::StagedOptimizedLiveRanges;
+
+use super::OptimizedAllocationLegalityCustodyError;
+
+pub(super) fn all_environment_allocatable_views(
+    ranges: &StagedOptimizedLiveRanges,
+) -> Result<ValidatedAllocatorAvailability, OptimizedAllocationLegalityCustodyError> {
+    let environment = ranges.register_environment();
+    let needs_owner = ranges.selected().plan().functions.iter().any(|function| {
+        function
+            .normalized_foreign_calls
+            .iter()
+            .any(|row| row.call.binding.fixed_activation().is_some())
+    });
+    let policy = if needs_owner {
+        let model = environment.physical().model();
+        let owner = model
+            .view_named("r12")
+            .ok_or(OptimizedAllocationLegalityCustodyError::MissingFixedActivationOwnerRegister)?;
+        let reserved = environment.reservations().reserved_units();
+        let views = model
+            .views
+            .iter()
+            .filter(|view| {
+                view.allocatable
+                    && view
+                        .units
+                        .iter()
+                        .chain(&view.write_units)
+                        .all(|unit| !reserved.contains(unit) && !owner.units.contains(unit))
+            })
+            .map(|view| view.id)
+            .collect();
+        AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 { views }
+    } else {
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1
+    };
+    materialize_allocator_availability(
+        environment.identity(),
+        environment.target(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &environment.allocation_constraint_keys(),
+        policy,
+    )
+    .map_err(OptimizedAllocationLegalityCustodyError::Availability)
+}
+
+pub(super) fn frameless_leaf_caller_saved_views(
+    ranges: &StagedOptimizedLiveRanges,
+) -> Result<ValidatedAllocatorAvailability, OptimizedAllocationLegalityCustodyError> {
+    let environment = ranges.register_environment();
+    let convention = match environment.target().architecture {
+        target::Architecture::X86_64 => {
+            x86_64_preservation_convention_for_target(environment.physical(), environment.target())
+        }
+        target::Architecture::Aarch64 => {
+            aarch64_preservation_convention_for_target(environment.physical(), environment.target())
+        }
+    }
+    .ok_or(OptimizedAllocationLegalityCustodyError::UnsupportedFramelessLeafConvention)?;
+    let caller_saved = convention
+        .caller_saved
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    let views = environment
+        .physical()
+        .model()
+        .views
+        .iter()
+        .filter(|view| {
+            view.allocatable
+                && view
+                    .units
+                    .iter()
+                    .chain(&view.write_units)
+                    .all(|unit| caller_saved.contains(unit))
+        })
+        .map(|view| view.id)
+        .collect::<Vec<_>>();
+    materialize_allocator_availability(
+        environment.identity(),
+        environment.target(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &environment.allocation_constraint_keys(),
+        AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 { views },
+    )
+    .map_err(OptimizedAllocationLegalityCustodyError::Availability)
+}
+
+pub(super) fn active_resident_immediate_u64_multi_use_rematerialization_v1(
+    ranges: &StagedOptimizedLiveRanges,
+) -> Result<ValidatedAllocatorAvailability, OptimizedAllocationLegalityCustodyError> {
+    let environment = ranges.register_environment();
+    let views = active_resident_immediate_u64_multi_use_rematerialization_v1_views(
+        environment.target().architecture,
+        environment.physical().model(),
+    )?;
+    materialize_allocator_availability(
+        environment.identity(),
+        environment.target(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &environment.allocation_constraint_keys(),
+        AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 { views },
+    )
+    .map_err(OptimizedAllocationLegalityCustodyError::Availability)
+}
+
+fn active_resident_immediate_u64_multi_use_rematerialization_v1_views(
+    architecture: target::Architecture,
+    model: &register_model::PhysicalRegisterModel,
+) -> Result<Vec<register_model::RegisterViewId>, OptimizedAllocationLegalityCustodyError> {
+    let names = match architecture {
+        target::Architecture::X86_64 => ["rax", "rcx"],
+        target::Architecture::Aarch64 => ["x0", "x1"],
+    };
+    names
+        .into_iter()
+        .map(|name| {
+            model
+                .view_named(name)
+                .map(|view| view.id)
+                .ok_or(
+                    OptimizedAllocationLegalityCustodyError::MissingRequiredActiveResidentRematerializationView(
+                        name,
+                    ),
+                )
+        })
+        .collect()
+}
