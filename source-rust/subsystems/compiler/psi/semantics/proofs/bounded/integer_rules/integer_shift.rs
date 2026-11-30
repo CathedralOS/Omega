@@ -1,0 +1,317 @@
+use crate::integer_rules::fixed_integer::fixed_native;
+use semantic_vocabulary::{
+    IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm, ScalarType,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegerShiftDirection {
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegerShiftStepWitness {
+    pub definition_axiom: usize,
+    pub count_axiom: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegerShiftChainWitness {
+    pub root: ScalarTerm,
+    pub target: ScalarTerm,
+    pub steps: Vec<IntegerShiftStepWitness>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedIntegerShiftStep {
+    direction: IntegerShiftDirection,
+    count_type: IntegerType,
+    count: u128,
+    definition_axiom: usize,
+    count_axiom: Option<usize>,
+}
+
+impl CheckedIntegerShiftStep {
+    pub const fn direction(&self) -> IntegerShiftDirection {
+        self.direction
+    }
+
+    pub const fn count_type(&self) -> IntegerType {
+        self.count_type
+    }
+
+    pub const fn count(&self) -> u128 {
+        self.count
+    }
+
+    pub const fn definition_axiom(&self) -> usize {
+        self.definition_axiom
+    }
+
+    pub const fn count_axiom(&self) -> Option<usize> {
+        self.count_axiom
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedIntegerShiftChain {
+    root: ScalarTerm,
+    target: ScalarTerm,
+    value_type: IntegerType,
+    steps: Vec<CheckedIntegerShiftStep>,
+}
+
+impl CheckedIntegerShiftChain {
+    pub const fn root(&self) -> &ScalarTerm {
+        &self.root
+    }
+
+    pub const fn target(&self) -> &ScalarTerm {
+        &self.target
+    }
+
+    pub const fn value_type(&self) -> IntegerType {
+        self.value_type
+    }
+
+    pub fn steps(&self) -> &[CheckedIntegerShiftStep] {
+        &self.steps
+    }
+}
+
+pub fn check_integer_shift_chain_witness(
+    context: &PropositionContext,
+    semantic_axioms: &[Proposition],
+    witness: &IntegerShiftChainWitness,
+) -> Result<CheckedIntegerShiftChain, IntegerShiftChainWitnessError> {
+    if !matches!(witness.root, ScalarTerm::Value { .. }) {
+        return Err(IntegerShiftChainWitnessError::RootNotValue);
+    }
+    let Some(value_type) = witness.root.scalar_type().as_integer() else {
+        return Err(IntegerShiftChainWitnessError::RootNotInteger);
+    };
+    if !fixed_native(value_type) {
+        return Err(IntegerShiftChainWitnessError::UnsupportedValueCarrier(
+            value_type,
+        ));
+    }
+    if witness.steps.is_empty() {
+        return Err(IntegerShiftChainWitnessError::EmptyShiftChain);
+    }
+    if witness
+        .steps
+        .windows(2)
+        .any(|steps| steps[0].definition_axiom >= steps[1].definition_axiom)
+    {
+        return Err(IntegerShiftChainWitnessError::NonCanonicalDefinitionOrder);
+    }
+
+    let mut current = witness.root.clone();
+    let mut values = vec![current.clone()];
+    let mut checked_steps = Vec::with_capacity(witness.steps.len());
+    for step in &witness.steps {
+        let index = step.definition_axiom;
+        let proposition = checked_axiom(context, semantic_axioms, index)?;
+        let Proposition::Equal(next, definition) = proposition else {
+            return Err(IntegerShiftChainWitnessError::DefinitionNotEquality(index));
+        };
+        if !matches!(next, ScalarTerm::Value { .. }) {
+            return Err(IntegerShiftChainWitnessError::DefinitionTargetNotValue(
+                index,
+            ));
+        }
+        let (direction, nested_value_type, count_type, operand, count_term) = match definition {
+            ScalarTerm::ExactIntegerShiftLeft {
+                value_type,
+                count_type,
+                value,
+                count,
+            } => (
+                IntegerShiftDirection::Left,
+                *value_type,
+                *count_type,
+                value,
+                count,
+            ),
+            ScalarTerm::ExactIntegerShiftRight {
+                value_type,
+                count_type,
+                value,
+                count,
+            } => (
+                IntegerShiftDirection::Right,
+                *value_type,
+                *count_type,
+                value,
+                count,
+            ),
+            _ => {
+                return Err(IntegerShiftChainWitnessError::DefinitionNotExactShift(
+                    index,
+                ));
+            }
+        };
+        if nested_value_type != value_type
+            || operand.as_ref() != &current
+            || next.scalar_type() != ScalarType::Integer(value_type)
+        {
+            return Err(IntegerShiftChainWitnessError::ShiftChainMismatch(index));
+        }
+        if !fixed_native(count_type) {
+            return Err(IntegerShiftChainWitnessError::UnsupportedCountCarrier {
+                index,
+                count_type,
+            });
+        }
+        let count = checked_count(
+            context,
+            semantic_axioms,
+            index,
+            step.count_axiom,
+            count_type,
+            count_term,
+        )?;
+        let Some(width) = value_type.bits() else {
+            return Err(IntegerShiftChainWitnessError::UnsupportedValueCarrier(
+                value_type,
+            ));
+        };
+        if count >= u128::from(width) {
+            return Err(IntegerShiftChainWitnessError::CountOutsideValueWidth {
+                index,
+                count,
+                width,
+            });
+        }
+        if values.contains(next) {
+            return Err(IntegerShiftChainWitnessError::CyclicValue(index));
+        }
+        current = next.clone();
+        values.push(current.clone());
+        checked_steps.push(CheckedIntegerShiftStep {
+            direction,
+            count_type,
+            count,
+            definition_axiom: index,
+            count_axiom: step.count_axiom,
+        });
+    }
+    if current != witness.target {
+        return Err(IntegerShiftChainWitnessError::TargetMismatch);
+    }
+
+    Ok(CheckedIntegerShiftChain {
+        root: witness.root.clone(),
+        target: witness.target.clone(),
+        value_type,
+        steps: checked_steps,
+    })
+}
+
+fn checked_count(
+    context: &PropositionContext,
+    semantic_axioms: &[Proposition],
+    definition_axiom: usize,
+    count_axiom: Option<usize>,
+    count_type: IntegerType,
+    count_term: &ScalarTerm,
+) -> Result<u128, IntegerShiftChainWitnessError> {
+    let value = if let Some((actual_type, value)) = count_term.integer_value() {
+        if count_axiom.is_some() {
+            return Err(IntegerShiftChainWitnessError::UnexpectedCountAxiom(
+                definition_axiom,
+            ));
+        }
+        if actual_type != count_type {
+            return Err(IntegerShiftChainWitnessError::CountTypeMismatch(
+                definition_axiom,
+            ));
+        }
+        value
+    } else {
+        let count_axiom = count_axiom.ok_or(IntegerShiftChainWitnessError::MissingCountAxiom(
+            definition_axiom,
+        ))?;
+        if count_axiom >= definition_axiom {
+            return Err(IntegerShiftChainWitnessError::CountAxiomNotPrior {
+                definition_axiom,
+                count_axiom,
+            });
+        }
+        let proposition = checked_axiom(context, semantic_axioms, count_axiom)?;
+        let Proposition::Equal(left, right) = proposition else {
+            return Err(IntegerShiftChainWitnessError::CountAxiomNotEquality(
+                count_axiom,
+            ));
+        };
+        if left != count_term {
+            return Err(IntegerShiftChainWitnessError::CountAxiomMismatch(
+                count_axiom,
+            ));
+        }
+        let Some((actual_type, value)) = right.integer_value() else {
+            return Err(IntegerShiftChainWitnessError::CountAxiomMismatch(
+                count_axiom,
+            ));
+        };
+        if actual_type != count_type {
+            return Err(IntegerShiftChainWitnessError::CountTypeMismatch(
+                definition_axiom,
+            ));
+        }
+        value
+    };
+    match (count_type.sign(), value) {
+        (IntegerSign::Signed, IntegerValue::Signed(value)) => u128::try_from(value)
+            .map_err(|_| IntegerShiftChainWitnessError::NegativeCount(definition_axiom)),
+        (IntegerSign::Unsigned, IntegerValue::Unsigned(value)) => Ok(value),
+        _ => Err(IntegerShiftChainWitnessError::CountTypeMismatch(
+            definition_axiom,
+        )),
+    }
+}
+
+crate::checked_axiom!(IntegerShiftChainWitnessError);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IntegerShiftChainWitnessError {
+    RootNotValue,
+    RootNotInteger,
+    UnsupportedValueCarrier(IntegerType),
+    EmptyShiftChain,
+    NonCanonicalDefinitionOrder,
+    UnknownSemanticAxiom(usize),
+    MalformedProposition(semantic_vocabulary::PropositionError),
+    DefinitionNotEquality(usize),
+    DefinitionTargetNotValue(usize),
+    DefinitionNotExactShift(usize),
+    ShiftChainMismatch(usize),
+    UnsupportedCountCarrier {
+        index: usize,
+        count_type: IntegerType,
+    },
+    MissingCountAxiom(usize),
+    UnexpectedCountAxiom(usize),
+    CountAxiomNotPrior {
+        definition_axiom: usize,
+        count_axiom: usize,
+    },
+    CountAxiomNotEquality(usize),
+    CountAxiomMismatch(usize),
+    CountTypeMismatch(usize),
+    NegativeCount(usize),
+    CountOutsideValueWidth {
+        index: usize,
+        count: u128,
+        width: u16,
+    },
+    CyclicValue(usize),
+    TargetMismatch,
+}
+
+crate::debug_display!(IntegerShiftChainWitnessError);
+
+impl std::error::Error for IntegerShiftChainWitnessError {}
+
+#[cfg(test)]
+mod tests;

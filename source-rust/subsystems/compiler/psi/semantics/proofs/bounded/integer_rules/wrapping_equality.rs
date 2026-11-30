@@ -1,0 +1,119 @@
+use semantic_vocabulary::{IntegerMathTerm, IntegerType, ScalarTerm, ScalarType};
+
+use super::{closed_integer::ClosedIntegerEvaluationError, open_terms};
+
+const MAXIMUM_NODES: usize = 8_192;
+const MAXIMUM_DEPTH: usize = 128;
+
+pub(crate) fn equal(
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+) -> Result<bool, ClosedIntegerEvaluationError> {
+    let Some(carrier) = left.scalar_type().as_integer() else {
+        return Ok(false);
+    };
+    if carrier.is_address() || right.scalar_type() != ScalarType::Integer(carrier) {
+        return Ok(false);
+    }
+    let mut remaining = MAXIMUM_NODES;
+    let Some(left) = project(left, carrier, &mut remaining, 0)? else {
+        return Ok(false);
+    };
+    let Some(right) = project(right, carrier, &mut remaining, 0)? else {
+        return Ok(false);
+    };
+    let Some(bits) = carrier.bits() else {
+        return Ok(false);
+    };
+    open_terms::compare_modulo(&left, &right, bits, false)
+}
+
+/// On the same word carrier, equality is equivalent to a zero modular
+/// difference. A premise also proves a conclusion with the opposite
+/// difference because negating zero preserves zero at every width.
+pub(crate) fn implies(
+    premise: &semantic_vocabulary::Proposition,
+    conclusion: &semantic_vocabulary::Proposition,
+) -> Result<bool, ClosedIntegerEvaluationError> {
+    let (Some((a, b)), Some((c, d))) = (premise.as_equal(), conclusion.as_equal()) else {
+        return Ok(false);
+    };
+    let Some(carrier) = a.scalar_type().as_integer() else {
+        return Ok(false);
+    };
+    let Some(bits) = carrier.bits() else {
+        return Ok(false);
+    };
+    if carrier.is_address() {
+        return Ok(false);
+    }
+    let mut remaining = MAXIMUM_NODES;
+    let mut operand = |term| project(term, carrier, &mut remaining, 0);
+    let (Some(a), Some(b), Some(c), Some(d)) = (operand(a)?, operand(b)?, operand(c)?, operand(d)?)
+    else {
+        return Ok(false);
+    };
+    let difference = IntegerMathTerm::Subtract(Box::new(a), Box::new(b));
+    let goal = IntegerMathTerm::Subtract(Box::new(c), Box::new(d));
+    open_terms::compare_modulo(&difference, &goal, bits, true)
+}
+
+fn project(
+    term: &ScalarTerm,
+    carrier: IntegerType,
+    remaining: &mut usize,
+    depth: usize,
+) -> Result<Option<IntegerMathTerm>, ClosedIntegerEvaluationError> {
+    if depth >= MAXIMUM_DEPTH || *remaining == 0 {
+        return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
+    }
+    *remaining -= 1;
+    if term.scalar_type() != ScalarType::Integer(carrier) {
+        return Ok(None);
+    }
+    let (left, right) = match term {
+        ScalarTerm::Value { id, .. } => {
+            return Ok(Some(IntegerMathTerm::MathValue {
+                source_type: carrier,
+                value: *id,
+            }));
+        }
+        ScalarTerm::Integer { value, .. } if carrier.admits(*value) => {
+            return Ok(Some(IntegerMathTerm::literal(*value)));
+        }
+        ScalarTerm::IntegerBitwiseNot { operand, .. } => {
+            // Complement flips every bit, so x + ~x is the all-ones
+            // residue for both signed and unsigned interpretations.
+            return Ok(
+                project(operand, carrier, remaining, depth + 1)?.map(|operand| {
+                    IntegerMathTerm::Subtract(
+                        Box::new(IntegerMathTerm::literal(
+                            semantic_vocabulary::IntegerValue::Signed(-1),
+                        )),
+                        Box::new(operand),
+                    )
+                }),
+            );
+        }
+        ScalarTerm::WrappingIntegerAdd { left, right, .. }
+        | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
+        | ScalarTerm::WrappingIntegerMultiply { left, right, .. } => (left, right),
+        _ => return Ok(None),
+    };
+    let Some(left) = project(left, carrier, remaining, depth + 1)? else {
+        return Ok(None);
+    };
+    let Some(right) = project(right, carrier, remaining, depth + 1)? else {
+        return Ok(None);
+    };
+    let (left, right) = (Box::new(left), Box::new(right));
+    Ok(Some(match term {
+        ScalarTerm::WrappingIntegerAdd { .. } => IntegerMathTerm::Add(left, right),
+        ScalarTerm::WrappingIntegerSubtract { .. } => IntegerMathTerm::Subtract(left, right),
+        ScalarTerm::WrappingIntegerMultiply { .. } => IntegerMathTerm::Multiply(left, right),
+        _ => unreachable!("projected wrapping ring operation"),
+    }))
+}
+
+#[cfg(test)]
+mod tests;

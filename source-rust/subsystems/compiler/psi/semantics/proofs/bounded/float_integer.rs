@@ -216,5 +216,4 @@ pub fn check_integer_float_exact(
 }
 
 #[cfg(test)]
-#[path = "float_integer/tests.rs"]
 mod tests;

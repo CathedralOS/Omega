@@ -1,0 +1,166 @@
+use std::collections::BTreeSet;
+pub use terminal_psi::ProofSystemMarker;
+pub use terminal_psi::{AdmissionEvidence, AdmissionKind, CertificateEnvelope, EvidenceRoute};
+
+use semantic_vocabulary::{
+    AdmissionSiteId, EvidenceIdentity, ObligationId, Proposition, PropositionContext,
+};
+
+use crate::{
+    CertificateAcceptance, PrimitiveJudgment, accept_certificate_with_machine_parameters,
+    decide_primitive,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthorizedAdmission {
+    pub site: AdmissionSiteId,
+    pub kind: AdmissionKind,
+    pub authority_identity: EvidenceIdentity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObligationClass {
+    Derivable,
+    AdmissionAuthorized(AuthorizedAdmission),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Obligation {
+    pub id: ObligationId,
+    pub proposition: Proposition,
+    pub class: ObligationClass,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AcceptedFactRoute {
+    KernelDerived(PrimitiveJudgment),
+    CertificateDerived {
+        identity: EvidenceIdentity,
+        proof_system_marker: ProofSystemMarker,
+        acceptance: CertificateAcceptance,
+    },
+    Admitted(AdmissionEvidence),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedFact {
+    pub obligation: ObligationId,
+    pub proposition: Proposition,
+    pub route: AcceptedFactRoute,
+}
+
+pub fn verify_obligation(
+    context: &PropositionContext,
+    obligation: &Obligation,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    route: EvidenceRoute<&crate::ProofNode>,
+) -> Result<AcceptedFact, EvidenceError> {
+    verify_obligation_with_machine_parameters(
+        context,
+        obligation,
+        assumptions,
+        semantic_axioms,
+        &BTreeSet::new(),
+        route,
+    )
+}
+
+pub fn verify_obligation_with_machine_parameters(
+    context: &PropositionContext,
+    obligation: &Obligation,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    machine_parameter_values: &BTreeSet<semantic_vocabulary::ValueId>,
+    route: EvidenceRoute<&crate::ProofNode>,
+) -> Result<AcceptedFact, EvidenceError> {
+    context
+        .validate(&obligation.proposition)
+        .map_err(EvidenceError::MalformedProposition)?;
+    let route = match route {
+        EvidenceRoute::KernelDerived(judgment) => {
+            decide_primitive(context, &obligation.proposition, judgment)
+                .map_err(EvidenceError::Kernel)?;
+            AcceptedFactRoute::KernelDerived(judgment)
+        }
+        EvidenceRoute::CertificateDerived(certificate) => {
+            let acceptance = accept_certificate_with_machine_parameters(
+                context,
+                &obligation.proposition,
+                assumptions,
+                semantic_axioms,
+                machine_parameter_values,
+                certificate.proof,
+            )
+            .map_err(EvidenceError::Certificate)?;
+            AcceptedFactRoute::CertificateDerived {
+                identity: certificate.identity,
+                proof_system_marker: certificate.proof_system_marker,
+                acceptance,
+            }
+        }
+        EvidenceRoute::Admitted(evidence) => {
+            if primitive_derivation(context, &obligation.proposition).is_some() {
+                return Err(EvidenceError::AdmissionCannotReplaceDerivation);
+            }
+            let ObligationClass::AdmissionAuthorized(authorized) = obligation.class else {
+                return Err(EvidenceError::AdmissionCannotReplaceDerivation);
+            };
+            if evidence.site != authorized.site
+                || evidence.kind != authorized.kind
+                || evidence.authority_identity != authorized.authority_identity
+            {
+                return Err(EvidenceError::AdmissionSiteMismatch);
+            }
+            return Err(EvidenceError::AdmissionNotAcceptedByProfile);
+        }
+        EvidenceRoute::SourceChecked => {
+            return Err(EvidenceError::SourceCheckedOutsideOperation);
+        }
+    };
+    Ok(AcceptedFact {
+        obligation: obligation.id,
+        proposition: obligation.proposition.clone(),
+        route,
+    })
+}
+
+fn primitive_derivation(
+    context: &PropositionContext,
+    proposition: &Proposition,
+) -> Option<PrimitiveJudgment> {
+    [
+        PrimitiveJudgment::Truth,
+        PrimitiveJudgment::ReflexiveEquality,
+        PrimitiveJudgment::ClosedIntegerRelation,
+        PrimitiveJudgment::ClosedIeeeFloatRelation,
+        PrimitiveJudgment::IntegerCarrierBound,
+    ]
+    .into_iter()
+    .find(|judgment| decide_primitive(context, proposition, *judgment).is_ok())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EvidenceError {
+    MalformedProposition(semantic_vocabulary::PropositionError),
+    Kernel(crate::KernelError),
+    Certificate(crate::ProofError),
+    AdmissionCannotReplaceDerivation,
+    AdmissionSiteMismatch,
+    AdmissionNotAcceptedByProfile,
+    SourceCheckedOutsideOperation,
+}
+
+impl std::fmt::Display for EvidenceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Certificate(error) => write!(f, "certificate: {error}"),
+            _ => write!(f, "{self:?}"),
+        }
+    }
+}
+
+impl std::error::Error for EvidenceError {}
+
+#[cfg(test)]
+mod tests;

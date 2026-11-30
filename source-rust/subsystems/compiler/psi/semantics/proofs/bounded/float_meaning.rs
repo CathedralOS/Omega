@@ -17,7 +17,6 @@ use semantic_vocabulary::{
 };
 
 #[cfg(test)]
-#[path = "float_meaning/tests.rs"]
 mod tests;
 
 const VALUE_LIMIT: usize = 4096;
@@ -343,10 +342,7 @@ impl Normalization {
             };
             values.push(self.intern(value)?);
         }
-        Ok((
-            values[clause.left as usize],
-            values[clause.right as usize],
-        ))
+        Ok((values[clause.left as usize], values[clause.right as usize]))
     }
 
     fn finish(&mut self) -> Result<(), FloatMeaningNormalizationError> {

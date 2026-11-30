@@ -76,10 +76,12 @@
 2 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation.rs
 1 source-rust/subsystems/compiler/psi/artifact/wire/src/term_wire.rs
 2 source-rust/subsystems/compiler/psi/execution-inputs/providers/selections.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded.rs
+1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/admission/evidence.rs
 5 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation.rs
-2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules.rs
-6 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof.rs
+2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/integer_forbidden_root.rs
+4 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof.rs
+1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/integer_bound_rules.rs
+1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/traversal.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/signature.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/control_graph.rs
