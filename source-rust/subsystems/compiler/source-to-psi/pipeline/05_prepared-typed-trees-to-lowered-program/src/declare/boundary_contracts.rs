@@ -64,6 +64,35 @@ pub(crate) fn boundary(
             typed, symbol, header, execution, signature, published, None, identities,
         );
     }
+    if let Some(expected_operation) = match execution {
+        CheckedBoundaryExecution::AccessInitialize => {
+            Some(language_core::sealed_intrinsics::PlacementOperation::Initialize)
+        }
+        CheckedBoundaryExecution::AccessMoveOut => {
+            Some(language_core::sealed_intrinsics::PlacementOperation::MoveOut)
+        }
+        CheckedBoundaryExecution::AccessRelocate => {
+            Some(language_core::sealed_intrinsics::PlacementOperation::Relocate)
+        }
+        CheckedBoundaryExecution::AccessView => {
+            Some(language_core::sealed_intrinsics::PlacementOperation::View)
+        }
+        _ => None,
+    } {
+        if !matches!(
+            typed.sealed_callable(symbol),
+            Some(SealedIntrinsic::PlacementLifecycle { operation, .. })
+                if operation == expected_operation
+        ) || typed.access_borrow_factory(symbol).is_some()
+        {
+            return Err(Diagnostic::error(
+                "access lifecycle publisher lost its exact catalog declaration",
+            ));
+        }
+        return top_level_boundary(
+            typed, symbol, header, execution, signature, published, None, identities,
+        );
+    }
     if matches!(
         execution,
         terminal_psi::CheckedBoundaryExecution::HostedPrimitive { .. }

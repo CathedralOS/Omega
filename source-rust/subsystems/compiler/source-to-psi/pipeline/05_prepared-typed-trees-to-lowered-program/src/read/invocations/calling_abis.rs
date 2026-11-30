@@ -238,6 +238,7 @@ impl Program<'_> {
             .boundaries
             .rows
             .iter()
+            .filter(|(_, source)| source.accessor.is_none())
             .map(
                 |(boundary, source)| terminal_psi::CallingSignatureDeclaration {
                     boundary,

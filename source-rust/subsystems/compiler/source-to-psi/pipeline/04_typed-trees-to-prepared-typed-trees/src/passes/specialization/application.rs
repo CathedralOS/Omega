@@ -17,6 +17,21 @@ use super::requirements::{apply_requirement, bind_callable_parameter, bind_requi
 use super::sites::{Applied, Site, entered_machine};
 use super::{GeneratedMachines, symbol_order};
 
+pub(super) fn specializes_sealed_header(program: &TypedTrees, declaration: SymbolHandle) -> bool {
+    program
+        .sealed_callable(declaration)
+        .is_some_and(|intrinsic| {
+            intrinsic.specializes_bodyless_header()
+                || (matches!(
+                    intrinsic,
+                    language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
+                        content: language_core::sealed_intrinsics::PlacementContent::Resident,
+                        ..
+                    }
+                ) && program.access_borrow_factory(declaration).is_none())
+        })
+}
+
 pub(super) fn serve(
     program: &mut TypedTrees,
     site: Site,
@@ -78,10 +93,7 @@ pub(super) fn serve(
             .is_some()
     {
         installed_interrupts::prepare_registrar(program, site, &applied)?;
-        if !program
-            .sealed_callable(declaration)
-            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
-        {
+        if !specializes_sealed_header(program, declaration) {
             program
                 .prepare_bodyless_callable_application(applied.application, applied.target)
                 .map_err(unserved)?;
@@ -309,9 +321,7 @@ pub(super) fn specialize_application(
         return Ok(None);
     }
     bind(program, application, &operands)?;
-    if !program
-        .sealed_callable(callee)
-        .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+    if !specializes_sealed_header(program, callee)
         && program
             .compiler_primitive_schema(callee)
             .map_err(|_| unserved("compiler primitive has no complete authenticated schema"))?

@@ -123,9 +123,7 @@ fn copied_parts(
             source_declarations::MachineSupplyMode::Boundary
                 | source_declarations::MachineSupplyMode::CompilerProvided
         )
-        && program
-            .sealed_callable(symbol)
-            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header());
+        && super::application::specializes_sealed_header(program, symbol);
     let attached_namespace_only = sealed_header
         && machine.attached_data_symbol.is_valid()
         && program

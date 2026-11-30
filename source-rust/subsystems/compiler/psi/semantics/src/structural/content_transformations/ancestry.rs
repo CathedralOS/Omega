@@ -298,35 +298,79 @@ fn boundary_input_origins(
         ..
     } = &operation.kind
         && let Some(declaration) = module.boundary_machine(*boundary)
-        && let Some(terminal_psi::CheckedBoundaryExecution::RunPartition(partition)) =
-            declaration.declaration.as_ref().map(|row| row.execution)
+        && let Some(execution) = declaration.declaration.as_ref().map(|row| row.execution)
     {
-        let expected_inputs = match partition {
-            language_core::sealed_intrinsics::RunPartitionOperation::Split => {
-                crate::storage::run_custody::run_split_contract(
-                    &module.types.structural_types,
-                    declaration,
-                )?;
-                1
+        match execution {
+            terminal_psi::CheckedBoundaryExecution::RunPartition(partition) => {
+                let expected_inputs = match partition {
+                    language_core::sealed_intrinsics::RunPartitionOperation::Split => {
+                        crate::storage::run_custody::run_split_contract(
+                            &module.types.structural_types,
+                            declaration,
+                        )?;
+                        1
+                    }
+                    language_core::sealed_intrinsics::RunPartitionOperation::Merge => {
+                        crate::storage::run_custody::run_merge_contract(
+                            &module.types.structural_types,
+                            declaration,
+                        )?;
+                        2
+                    }
+                };
+                if completion_receipts.len() != expected_inputs {
+                    return Err("content ancestry run partition lost an owned input claim");
+                }
+                let mut origins: Vec<ClaimId> = completion_receipts
+                    .iter()
+                    .map(|receipt| receipt.claim)
+                    .collect();
+                origins.sort();
+                origins.dedup();
+                return Ok(origins);
             }
-            language_core::sealed_intrinsics::RunPartitionOperation::Merge => {
-                crate::storage::run_custody::run_merge_contract(
-                    &module.types.structural_types,
-                    declaration,
-                )?;
-                2
+            terminal_psi::CheckedBoundaryExecution::AccessInitialize
+            | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
+            | terminal_psi::CheckedBoundaryExecution::AccessRelocate => {
+                let expected_operation = match execution {
+                    terminal_psi::CheckedBoundaryExecution::AccessInitialize => {
+                        terminal_psi::TerminalAccessLifecycleOperation::Initialize
+                    }
+                    terminal_psi::CheckedBoundaryExecution::AccessMoveOut => {
+                        terminal_psi::TerminalAccessLifecycleOperation::MoveOut
+                    }
+                    terminal_psi::CheckedBoundaryExecution::AccessRelocate => {
+                        terminal_psi::TerminalAccessLifecycleOperation::Relocate
+                    }
+                    _ => unreachable!(),
+                };
+                let plan = module
+                    .access
+                    .access_lifecycle_plans
+                    .iter()
+                    .find(|plan| plan.boundary == *boundary && plan.operation == expected_operation)
+                    .ok_or(
+                        "content ancestry access lifecycle boundary has no matching lifecycle plan",
+                    )?;
+                let output_tip = crate::runtime_structural_path_tip(
+                    module.types.structural_types.iter(),
+                    result.structural_type,
+                    &binding.path,
+                )
+                .ok_or("content ancestry access lifecycle output path is not a declared carrier")?;
+                if output_tip.id == plan.storage.carrier {
+                    let receipt = crate::exactly_one::exactly_one(
+                        completion_receipts.iter(),
+                        |receipt| receipt.argument_index == 0 && receipt.path.is_empty(),
+                    )
+                    .ok_or(
+                        "content ancestry access lifecycle call has no unique consumed storage claim",
+                    )?;
+                    return Ok(vec![receipt.claim]);
+                }
             }
-        };
-        if completion_receipts.len() != expected_inputs {
-            return Err("content ancestry run partition lost an owned input claim");
+            _ => {}
         }
-        let mut origins: Vec<ClaimId> = completion_receipts
-            .iter()
-            .map(|receipt| receipt.claim)
-            .collect();
-        origins.sort();
-        origins.dedup();
-        return Ok(origins);
     }
     let mut origin = None;
     for row in super::boundary_calls::compositions(module, machine, operation)? {
@@ -471,12 +515,66 @@ pub(super) fn local_roots(
                 candidates.push(call_input_origins(
                     module, operation, claim, projection, traversal,
                 )?);
-            } else if matches!(operation.kind, OperationKind::BoundaryCall { .. })
-                && operation
-                    .result
-                    .as_structural()
-                    .is_some_and(|result| result.claims.iter().any(|output| output.claim == claim))
+            } else if let OperationKind::BoundaryCall { boundary, .. } = &operation.kind
+                && let Some(result) = operation.result.as_structural()
+                && let Some(binding) = result.claims.iter().find(|output| output.claim == claim)
             {
+                let (result_domains, _) = terminal_psi::StructuralPathQualification::select(
+                    &result.qualifications,
+                    &result.projected_qualifications,
+                    &binding.path,
+                );
+                let establishes_projection =
+                    module
+                        .boundary_machine(*boundary)
+                        .is_some_and(|declaration| {
+                            let contract_result = declaration.structural_contract_result();
+                            module.types.structural_domains.iter().any(|domain| {
+                                let establishes_at_path = result_domains.contains(&domain.id)
+                                    || contract_result.is_some_and(|(declared_result, carrier)| {
+                                        declaration.membership_ensures.iter().any(|row| {
+                                            let terminal_psi::RuntimeDomainMembership::Structural {
+                                                root,
+                                                path,
+                                                version,
+                                                domain: ensured,
+                                            } = row
+                                            else {
+                                                return false;
+                                            };
+                                            *ensured == domain.id
+                                            && *root == declared_result
+                                            && *version
+                                                == semantic_vocabulary::ContentPlaceVersion::Current
+                                            && crate::canonical_structural_storage_path(
+                                                module.types.structural_types.iter(),
+                                                carrier,
+                                                path,
+                                            )
+                                            .is_some_and(|resolved| resolved == binding.path)
+                                        })
+                                    });
+                                establishes_at_path
+                                    && domain
+                                        .content_projection
+                                        .as_ref()
+                                        .is_some_and(|row| row.identity == projection)
+                                    && domain.authorizes_boundary_requirement(
+                                        declaration.identity,
+                                        declaration
+                                            .declaration
+                                            .as_ref()
+                                            .map(|callable| &callable.source.state),
+                                    )
+                            })
+                        });
+                if establishes_projection {
+                    if roots.as_ref().is_some_and(|previous| previous != &[claim]) {
+                        return Err("content ancestry has conflicting producer input rosters");
+                    }
+                    roots = Some(vec![claim]);
+                    continue;
+                }
                 candidates.push(boundary_input_origins(
                     module, machine, operation, claim, projection,
                 )?);

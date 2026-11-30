@@ -111,17 +111,14 @@ impl BoundaryNamespace {
             {
                 return Err(refusal("boundary needs retained erased actual lanes"));
             }
+            let mut has_result_reference_sources = false;
             let result = match header.result {
                 TerminalMachineResult::Unit => BoundaryMachineResult::Unit,
                 TerminalMachineResult::Scalar(result) => {
                     BoundaryMachineResult::Scalar(result.value_type())
                 }
                 TerminalMachineResult::Structural(result) => {
-                    if !result.reference_sources.is_empty() {
-                        return Err(refusal(
-                            "boundary reference results need retained public region declarations",
-                        ));
-                    }
+                    has_result_reference_sources = !result.reference_sources.is_empty();
                     BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
                         structural_type: result.structural_type,
                         multiplicity: result.multiplicity,
@@ -264,8 +261,32 @@ impl BoundaryNamespace {
                         requirement,
                     }
                 }
+                Some(language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
+                    operation,
+                    content: language_core::sealed_intrinsics::PlacementContent::Resident,
+                }) if reader.typed.access_borrow_factory(source.source).is_none() => {
+                    match operation {
+                        language_core::sealed_intrinsics::PlacementOperation::Initialize => {
+                            CheckedBoundaryExecution::AccessInitialize
+                        }
+                        language_core::sealed_intrinsics::PlacementOperation::MoveOut => {
+                            CheckedBoundaryExecution::AccessMoveOut
+                        }
+                        language_core::sealed_intrinsics::PlacementOperation::Relocate => {
+                            CheckedBoundaryExecution::AccessRelocate
+                        }
+                        language_core::sealed_intrinsics::PlacementOperation::View => {
+                            CheckedBoundaryExecution::AccessView
+                        }
+                    }
+                }
                 _ => CheckedBoundaryExecution::Provider,
             };
+            if has_result_reference_sources && execution != CheckedBoundaryExecution::AccessView {
+                return Err(refusal(
+                    "boundary reference results need retained public region declarations",
+                ));
+            }
             let result_lifetimes =
                 if terminal_semantics::calls::owned_activation::transfers_owner(execution) {
                     // The checked case transfer preserves the original backing. A

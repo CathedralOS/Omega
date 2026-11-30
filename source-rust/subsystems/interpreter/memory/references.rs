@@ -4625,6 +4625,61 @@ impl TerminalExecution<'_> {
                         access: *source_access,
                     });
                 }
+                if path.first()
+                    == Some(&terminal_psi::ReferenceOriginProjection::Exact(
+                        StructuralPathSegment::Referent,
+                    ))
+                {
+                    let types = self.structural_types();
+                    let cases = self.array_initialization.cases(&self.structural_cases);
+                    for (place, value) in self.structural_values.iter() {
+                        if machine.producing_operation(*place).is_none() {
+                            continue;
+                        }
+                        for (ref_key, ref_origin) in self.reference_referents.iter() {
+                            if ref_key.opaque_identity != value.opaque_identity
+                                || ref_key.path.is_empty()
+                            {
+                                continue;
+                            }
+                            let Ok(active) = crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
+                                &types,
+                                value,
+                                &cases,
+                                &ref_key.path,
+                            ) else {
+                                continue;
+                            };
+                            if !active {
+                                continue;
+                            }
+                            let Ok(projected_ref) =
+                                project_structural_value(&types, value, &ref_key.path)
+                            else {
+                                continue;
+                            };
+                            if projected_ref.structural_type != *carrier_type {
+                                continue;
+                            }
+                            invocation_backings.push(ReferenceBacking {
+                                package_referent: None,
+                                array_loan: None,
+                                placed: ref_origin.placed.clone(),
+                                value: ref_origin.view.clone(),
+                                aggregate_view: ref_origin.aggregate_view,
+                                primitive_storage: ref_origin
+                                    .primitive_loan
+                                    .as_ref()
+                                    .map(|loan| loan.storage.clone()),
+                                suffix: path[1..].to_vec(),
+                                extent: *extent,
+                                element_view: None,
+                                byte_binding: None,
+                                access: *source_access,
+                            });
+                        }
+                    }
+                }
             }
             let mut matched = false;
             for backing in expected.iter().chain(&invocation_backings) {

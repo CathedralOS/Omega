@@ -343,9 +343,11 @@ impl<'t> Program<'t> {
             let arguments = self.conformer_value_arguments(id, machine, requirement)?;
             // The requirement's clauses name the rows of this member's
             // implementation, as the member's own clauses do.
-            let (routed, routed_names) = self
-                .with_member_conformance(machine.symbol, |program| {
-                    program.requirement_signature(id, requirement, &arguments)
+            let (routed, routed_names) =
+                self.with_member_conformance(machine.symbol, |program| {
+                    program.with_boundary_provider_requirement(requirement.symbol, |program| {
+                        program.requirement_signature(id, requirement, &arguments)
+                    })
                 })?;
             self.same_conformer_shape(id, &signature, &routed, machine.symbol)?;
             self.retain_requirement_policy(id, requirement, machine.symbol)?;

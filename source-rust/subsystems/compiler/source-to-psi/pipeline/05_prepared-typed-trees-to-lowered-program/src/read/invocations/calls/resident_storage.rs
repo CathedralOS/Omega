@@ -14,7 +14,12 @@ impl Program<'_> {
         invocation: &StaticInvocation<'_>,
         source: SourceOrigin,
     ) -> Checked<()> {
-        if invocation.authored_arguments.is_empty() {
+        if invocation.authored_arguments.is_empty()
+            || self
+                .typed
+                .machine_specialization(invocation.target)
+                .is_some()
+        {
             return Ok(());
         }
         let typed = self.typed;

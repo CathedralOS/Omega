@@ -77,6 +77,11 @@ impl<'a> super::super::Storage<'a> {
                     {
                         child.projections_from(std::iter::once(parent))
                     }
+                    (LoanRegion::Storage(child), LoanRegion::Storage(_))
+                        if self.is_resident_access_reborrow(owner, child) =>
+                    {
+                        true
+                    }
                     _ => loan.lineage.respects_parent(&owner.lineage),
                 };
                 if !preserves_backing {
@@ -94,6 +99,22 @@ impl<'a> super::super::Storage<'a> {
             formed[position].selected_parents = parents.into_boxed_slice();
         }
         Ok(())
+    }
+
+    fn is_resident_access_reborrow(&self, owner: &Formed, child: &Backing) -> bool {
+        let Ok(block) = self.block(owner.at.0) else {
+            return false;
+        };
+        let Some(operation) = block.operations.get(owner.at.1 as usize) else {
+            return false;
+        };
+        matches!(
+            operation.kind,
+            terminal_psi::OperationKind::EstablishAccessReference {
+                resident: Some(_),
+                ..
+            }
+        ) && child.is_access_formation_of(self.machine, operation.id)
     }
 
     pub(super) fn loan_parent<'loans>(

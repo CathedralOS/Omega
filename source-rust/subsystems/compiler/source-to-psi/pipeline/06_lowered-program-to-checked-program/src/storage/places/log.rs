@@ -878,10 +878,36 @@ impl<'a> Storage<'a> {
                         }
                     }
                 }
+                let preserves_extent_descriptor =
+                    if let OperationKind::BoundaryCall { boundary, .. } = kind {
+                        self.module
+                            .boundary_machine(*boundary)
+                            .and_then(|decl| decl.declaration.as_ref())
+                            .is_some_and(|decl| {
+                                decl.execution == terminal_psi::CheckedBoundaryExecution::AccessView
+                            })
+                    } else {
+                        false
+                    };
                 for argument in kind.structural_arguments() {
                     match argument.access {
                         StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
-                            rows.push((self.argument(argument, concerns)?, Stored::Established));
+                            let backed = self.argument(argument, concerns)?;
+                            let only_extent_descriptors = preserves_extent_descriptor
+                                && backed.address_count() > 0
+                                && (0..backed.address_count()).all(|index| {
+                                    let root = backed.address(index).root;
+                                    self.lowered
+                                        .structural_place_type(root)
+                                        .and_then(|ty| self.module.structural_type(ty))
+                                        .is_some_and(|decl| {
+                                            self.module.identities.text(decl.declaration_identity)
+                                                == Some("toolchain::Extent")
+                                        })
+                                });
+                            if !only_extent_descriptors {
+                                rows.push((backed, Stored::Established));
+                            }
                         }
                         StructuralAccess::SharedBorrow if upgrade => {
                             rows.push((

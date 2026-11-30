@@ -50,7 +50,7 @@ pub(in crate::read) fn retained_regions(
                 ..
             } => {
                 let pointee = scope.supplied_type_reference(typed, *referee).ok()?;
-                if !pointee.scope.argument_is_closed(typed, pointee.reference) {
+                if !pointee.scope.admits_argument(typed, pointee.reference) {
                     return None;
                 }
                 (std::slice::from_ref(tag), 0usize, vec![*referee])
@@ -61,7 +61,7 @@ pub(in crate::read) fn retained_regions(
                 ..
             } => {
                 let pointee = scope.supplied_type_reference(typed, *referee).ok()?;
-                if !pointee.scope.argument_is_closed(typed, pointee.reference) {
+                if !pointee.scope.admits_argument(typed, pointee.reference) {
                     return None;
                 }
                 (&[][..], 1usize, vec![*referee])

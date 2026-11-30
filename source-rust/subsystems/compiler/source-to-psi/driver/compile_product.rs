@@ -237,24 +237,34 @@ pub(crate) fn prepare_lower_and_check(
     accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     timings: &mut crate::CompileTimings,
 ) -> Result<CompletedProductSource, Vec<Diagnostic>> {
-    let resolve_and_type::CompletedSource {
-        mut typed,
-        accounting: initial_source_charges,
-    } = timings.record_scope(stages::COMPLETE_SOURCE, |timings| {
-        continuation.complete(timings)
-    })?;
     let test = match entry {
         ProductEntry::RegisteredTest { root, .. } => Some(root),
         _ => None,
     };
-    let (activation, mut admitted) = timings.record_scope(stages::ADMIT_POLICY, |_| {
-        inputs.policy.admit(&mut typed, inputs.subject, test)
+    let (
+        resolve_and_type::CompletedSource {
+            mut typed,
+            accounting: initial_source_charges,
+        },
+        (activation, admitted),
+    ) = continuation.admit_and_complete(timings, |typed, timings| {
+        let (activation, mut admitted) = timings.record_scope(stages::ADMIT_POLICY, |_| {
+            inputs.policy.admit(typed, inputs.subject, test)
+        })?;
+        // An interpreter choice has already had its source checked. Only the
+        // interpreted successor prepares its body and acquires its dependencies.
+        admitted.providers.retain(|choice| {
+            choice.target
+                != Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter)
+        });
+        let selected_providers = admitted
+            .providers
+            .iter()
+            .chain(admitted.exports.iter())
+            .map(|choice| choice.provider_type.symbol)
+            .collect();
+        Ok(((activation, admitted), selected_providers))
     })?;
-    // An interpreter choice has already had its source checked. Only the
-    // interpreted successor prepares its body and acquires its dependencies.
-    admitted.providers.retain(|choice| {
-        choice.target != Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter)
-    });
     let native_supplies = timings.record_scope(stages::RESOLVE_NATIVE, |_| {
         inputs
             .native_bindings

@@ -553,10 +553,14 @@ pub(crate) fn provider_loan_access(
             let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result else {
                 return false;
             };
-            provider
-                .lifetime_dependencies
-                .iter()
-                .all(|debt| debt.access == StructuralAccess::SharedBorrow)
+            let is_access_view = boundary.declaration.as_ref().is_some_and(|decl| {
+                decl.execution == terminal_psi::CheckedBoundaryExecution::AccessView
+            });
+            (is_access_view
+                || provider
+                    .lifetime_dependencies
+                    .iter()
+                    .all(|debt| debt.access == StructuralAccess::SharedBorrow))
                 && crate::runtime_structural_path_tip(
                     module.types.structural_types.iter(),
                     result.structural_type,

@@ -593,6 +593,7 @@ impl DeferredResolvedFrontier {
                 .symbol_provenance_source_span(conf.symbol)
                 .is_some_and(|span| subject_sources.contains(&span.source_id));
             let is_selected = is_provider_conformance(conf.symbol);
+            let is_demanded = demanded_types.contains(&conf.symbol);
             let trait_demanded = demand.traits.contains(&conf.trait_symbol);
             let policy_for_demanded_type =
                 matches!(trait_name, "AccessPolicy" | "Content" | "FixedLayout")
@@ -605,6 +606,7 @@ impl DeferredResolvedFrontier {
             let calling_policy = trait_name == "CallingPolicy";
             let include = in_subject
                 || is_selected
+                || is_demanded
                 || calling_policy
                 || policy_for_demanded_type
                 || (trait_demanded

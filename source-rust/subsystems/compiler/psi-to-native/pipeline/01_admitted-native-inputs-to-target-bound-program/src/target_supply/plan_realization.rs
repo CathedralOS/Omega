@@ -672,7 +672,18 @@ pub(crate) fn assess_target_supply(
         if matches!(
             declaration.execution,
             terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
-        ) {
+        ) || (matches!(
+            declaration.execution,
+            terminal_psi::CheckedBoundaryExecution::AccessInitialize
+                | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
+                | terminal_psi::CheckedBoundaryExecution::AccessRelocate
+                | terminal_psi::CheckedBoundaryExecution::AccessView
+        ) && module
+            .access
+            .access_lifecycle_plans
+            .iter()
+            .any(|plan| plan.boundary == *boundary))
+        {
             continue;
         }
         if !super::boundary_leaf_key(&module.identities, row.kind, declaration)

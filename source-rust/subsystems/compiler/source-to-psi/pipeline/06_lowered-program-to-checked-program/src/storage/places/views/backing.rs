@@ -363,6 +363,24 @@ impl Backing {
         self.contains_regions(child, CaptureComparison::CheckedReborrow)
     }
 
+    pub(in crate::storage::places) fn is_access_formation_of(
+        &self,
+        machine: MachineId,
+        operation: OperationId,
+    ) -> bool {
+        !self.regions.is_empty()
+            && self.regions.iter().all(|region| {
+                matches!(
+                    &region.origin,
+                    Some(DescriptorCallOrigin::AccessFormation {
+                        machine: origin_machine,
+                        operation: origin_operation,
+                        ..
+                    }) if *origin_machine == machine && *origin_operation == operation
+                )
+            })
+    }
+
     fn region_contains(
         parent: &CapturedRegion,
         child: &CapturedRegion,
@@ -1007,9 +1025,15 @@ impl<'a> Storage<'a> {
                             .iter()
                             .enumerate()
                             .find_map(|(pos, op)| match &op.kind {
+                                // A local access view (`resident: None`) aliases the guest
+                                // source place's own storage, so writes through it invalidate
+                                // facts on that source. A resident access view (`resident: Some(_)`)
+                                // addresses the remote memory described by an `Extent`, leaving
+                                // the `Extent` descriptor's `base`/`length` fields intact (while
+                                // loan formation still retains the borrow on the `Extent`).
                                 terminal_psi::OperationKind::EstablishAccessReference {
                                     source,
-                                    ..
+                                    resident: None,
                                 } if op.id == *operation => Some((block.id, pos, source)),
                                 _ => None,
                             })
