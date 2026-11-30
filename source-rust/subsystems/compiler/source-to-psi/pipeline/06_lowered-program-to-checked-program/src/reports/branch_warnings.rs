@@ -183,6 +183,41 @@ impl<'machine> Analysis<'machine> {
             .collect();
         self.points.sort_unstable_by_key(|query| query.point);
         self.points.dedup_by_key(|query| query.point);
+        if worker_budget::current_workers() > 1 && branches.len() >= 2 {
+            let mut entry_indices: Vec<usize> = branches
+                .iter()
+                .filter_map(|branch| self.query(branch.block, false))
+                .collect();
+            entry_indices.sort_unstable();
+            entry_indices.dedup();
+            if entry_indices.len() >= 2 {
+                use rayon::prelude::*;
+                let context = self.context;
+                let graph = self.graph;
+                let tables = self.tables;
+                let machine = self.machine;
+                let points = &self.points;
+                let results: Vec<(usize, Option<Vec<KnowledgeId>>)> = entry_indices
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|idx| {
+                        let mut local_activity = ProofSearchActivity::default();
+                        let res = refutation(
+                            context,
+                            graph,
+                            tables,
+                            machine,
+                            points[idx].point,
+                            &mut local_activity,
+                        );
+                        (idx, res)
+                    })
+                    .collect();
+                for (idx, res) in results {
+                    self.points[idx].rows = Some(res);
+                }
+            }
+        }
         let mut impossible = Vec::new();
         let tables = self.tables;
         for branch in branches {
