@@ -1,0 +1,32 @@
+// Returning a nested borrowed view through `@[Entry<'v>]` keeps its original
+// backing borrowed even after the owned sequence is cleaned up; mutating that
+// backing while the returned view is live must reject.
+data Cell [copy] { value: u32; }
+data Entry<'a> { view: @'a Cell; tag: u32; }
+
+machine pick_view<'s, 'v>(entries: @'s [Entry<'v>], index: u64) -> @'v Cell
+requires index < entries.length
+{
+    entries[index].view
+}
+
+machine select_from_owned<'v>(first: @'v Cell, second: @'v Cell, index: u64) -> @'v Cell
+requires index < 2u64
+{
+    let entries: [Entry<'v>] = [
+        Entry { view: first, tag: 3u32 },
+        Entry { view: second, tag: 4u32 }
+    ];
+    pick_view(@entries[..], index)
+}
+
+machine main() crashes Trap {
+    let mutable first: Cell = Cell { value: 10u32 };
+    let mutable second: Cell = Cell { value: 25u32 };
+    let chosen: @Cell = select_from_owned(@first, @second, 1u64);
+    second.value = 88u32;
+    let seen: u32 = chosen.value;
+    transition seen == 25u32 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

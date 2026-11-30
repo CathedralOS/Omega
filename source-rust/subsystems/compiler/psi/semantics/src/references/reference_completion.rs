@@ -451,6 +451,11 @@ impl BorrowedLoanSources {
                 _ => Err("returned reference needs the exact loans selected by its producing call"),
             };
         }
+        if let Self::Incoming(ref family) = self
+            && !family.is_empty()
+        {
+            return Ok(Vec::new());
+        }
         match self.single()? {
             BorrowedLoanSource::Loan(parent) => Ok(vec![parent]),
             BorrowedLoanSource::Incoming | BorrowedLoanSource::Provider => Ok(Vec::new()),
@@ -950,41 +955,75 @@ pub fn borrowed_loan_sources<'a>(
     {
         return Ok(BorrowedLoanSources::Incoming(family));
     }
-    let [origin] = origins.as_slice() else {
-        return Err("reference descriptor has no single immediate incoming occurrence");
-    };
-    let original = origin
-        .captured_entry_slot()
-        .ok_or("reference descriptor has no authenticated formation or incoming loan")?;
-    let parameter = machine
-        .structural_parameters
-        .iter()
-        .find(|parameter| parameter.place == original.root)
-        .ok_or("incoming reference occurrence names no declared input")?;
-    let path = crate::descriptor_lifetimes::descriptor_path(
-        &module.types.structural_types,
-        parameter.structural_type,
-        &original.path,
-    )
-    .ok_or("incoming reference occurrence has no exact declared path")?;
-    if !crate::projection_stays_in_inline_storage(
-        module.types.structural_types.iter(),
-        parameter.structural_type,
-        &path,
-    ) || !crate::runtime_structural_path_tip(
-        module.types.structural_types.iter(),
-        parameter.structural_type,
-        &path,
-    )
-    .is_some_and(|row| {
-        matches!(row.shape, StructuralTypeShape::Reference { .. })
-            || view
-                && crate::descriptor_results::is_descriptor(
-                    module.types.structural_types.iter(),
-                    row.id,
-                )
-    }) {
-        return Err("incoming reference parent is not an original contained reference leaf");
+    if origins.is_empty() {
+        return Err("reference descriptor has no authenticated formation or incoming loan");
+    }
+    for origin in &origins {
+        if let crate::descriptor_results::DescriptorSourceOrigin::IncomingContents {
+            query,
+            projection,
+        } = origin
+            && *projection == crate::borrowed_storage::Projection::new(&[])
+        {
+            let parameter = machine
+                .structural_parameters
+                .iter()
+                .find(|parameter| parameter.place == query.root)
+                .ok_or("incoming reference occurrence names no declared input")?;
+            query
+                .validate(&module.types.structural_types, parameter.structural_type)
+                .ok_or("incoming reference occurrence has no exact declared path")?;
+            let selected = query
+                .selected_type(&module.types.structural_types, parameter.structural_type)
+                .flatten()
+                .and_then(|ty| {
+                    terminal_psi::find_structural_type(&module.types.structural_types, ty)
+                })
+                .ok_or("incoming reference occurrence has no exact declared path")?;
+            if matches!(selected.shape, StructuralTypeShape::Reference { .. })
+                || view
+                    && crate::descriptor_results::is_descriptor(
+                        module.types.structural_types.iter(),
+                        selected.id,
+                    )
+            {
+                continue;
+            }
+            return Err("incoming reference parent is not an original contained reference leaf");
+        }
+        let original = origin
+            .captured_entry_slot()
+            .ok_or("reference descriptor has no authenticated formation or incoming loan")?;
+        let parameter = machine
+            .structural_parameters
+            .iter()
+            .find(|parameter| parameter.place == original.root)
+            .ok_or("incoming reference occurrence names no declared input")?;
+        let path = crate::descriptor_lifetimes::descriptor_path(
+            &module.types.structural_types,
+            parameter.structural_type,
+            &original.path,
+        )
+        .ok_or("incoming reference occurrence has no exact declared path")?;
+        if !crate::projection_stays_in_inline_storage(
+            module.types.structural_types.iter(),
+            parameter.structural_type,
+            &path,
+        ) || !crate::runtime_structural_path_tip(
+            module.types.structural_types.iter(),
+            parameter.structural_type,
+            &path,
+        )
+        .is_some_and(|row| {
+            matches!(row.shape, StructuralTypeShape::Reference { .. })
+                || view
+                    && crate::descriptor_results::is_descriptor(
+                        module.types.structural_types.iter(),
+                        row.id,
+                    )
+        }) {
+            return Err("incoming reference parent is not an original contained reference leaf");
+        }
     }
     // None denotes this verified caller-owned resource, not a failed
     // lookup. No local Loan identity is invented for an incoming leaf.
@@ -1715,7 +1754,40 @@ fn reference_call_lifetimes_with_index(
                     (None, ReferenceCallOrigin::Invocation { .. }) => continue,
                     _ => return Err(refuse("returned reference binding changes its origin")),
                 };
-            if transfers_existing {
+            let transfers_element_reference = bound.extent
+                == semantic_vocabulary::ReferenceOriginExtent::Projected
+                && matches!(
+                    bound.suffix.last(),
+                    Some(terminal_psi::ReferenceOriginProjection::Exact(
+                        StructuralPathSegment::Referent
+                    ))
+                )
+                && caller
+                    .structural_place_type(source.place)
+                    .is_some_and(|root| {
+                        crate::runtime_structural_path_tip(
+                            module.types.structural_types.iter(),
+                            root,
+                            &source.path,
+                        )
+                        .and_then(|tip| {
+                            super::reference_origins::reference_origin_type(
+                                module.types.structural_types.iter(),
+                                tip.id,
+                                &bound.suffix[..bound.suffix.len() - 1],
+                            )
+                        })
+                        .and_then(|carrier| {
+                            crate::structural_declaration(
+                                module.types.structural_types.iter(),
+                                carrier,
+                            )
+                        })
+                        .is_some_and(|row| {
+                            matches!(row.shape, StructuralTypeShape::Reference { .. })
+                        })
+                    });
+            if transfers_existing || (!upgraded_mutability && transfers_element_reference) {
                 // The existing descriptor flow transports that input
                 // occurrence. It does not form a new loan of its backing.
                 continue;

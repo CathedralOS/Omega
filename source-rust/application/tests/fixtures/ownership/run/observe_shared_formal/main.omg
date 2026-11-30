@@ -1,0 +1,45 @@
+// Expected exit: 0. Unused `Observe<T>` declarations are checked under their
+// declared lifetimes and requirements, and closed applications agree on both
+// Psi and native execution.
+data Reading [copy] { value: u32; }
+
+machine UnusedObserve<'a, T>(value: @'a T) -> @'a T
+reaches none
+crashes none
+{
+    value
+}
+
+machine UnusedObserveRead<'a, T, machine Read>(value: @'a T) -> u32
+requires machine Read(value: @T) -> u32 reaches none crashes none;
+reaches none
+crashes none
+{
+    Read(value)
+}
+
+machine Observe<'a, T>(value: @'a T) -> @'a T
+reaches none
+crashes none
+{
+    value
+}
+
+machine ObserveRead<'a, T, machine Read>(value: @'a T) -> u32
+requires machine Read(value: @T) -> u32 reaches none crashes none;
+reaches none
+crashes none
+{
+    Read(value)
+}
+
+machine read_value(value: @Reading) -> u32 reaches none crashes none { value.value }
+
+machine main() crashes Trap {
+    let item: Reading = Reading { value: 42u32 };
+    let seen: @Reading = Observe::<Reading>(@item);
+    let value: u32 = ObserveRead::<Reading, read_value>(seen);
+    transition value == 42u32 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

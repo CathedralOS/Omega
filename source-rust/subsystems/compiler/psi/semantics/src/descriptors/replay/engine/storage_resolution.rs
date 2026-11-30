@@ -106,23 +106,83 @@ impl<'a> Replay<'a> {
             machine
                 .place_definition(*source)
                 .ok_or("captured storage source has no current declaration")?;
-            if projection.has_captured_reference_crossing()? && !self.slot_kind.tracks_references()
+            match projection.validate_captured_storage_address(|at| machine.flow.contains_key(&at))
             {
-                return Err("captured storage crossing needs reference-tracking replay");
-            }
-            let path = projection
-                .validate_captured_storage_address(|at| machine.flow.contains_key(&at))?;
-            if let Some(path) = path {
-                // A byte view's selected element has a stored address
-                // without a separate structural declaration.
-                let tip = crate::runtime_read_projection_tip(&*self.type_index, ty, &path);
-                if tip.is_none()
-                    && crate::runtime_structural_field(&*self.type_index, ty, &path).is_none()
-                {
-                    return Err("captured storage source has no exact declared path");
+                Ok(Some(path)) => {
+                    if projection.has_captured_reference_crossing()?
+                        && !self.slot_kind.tracks_references()
+                    {
+                        return Err("captured storage crossing needs reference-tracking replay");
+                    }
+                    // A byte view's selected element has a stored address
+                    // without a separate structural declaration.
+                    let tip = crate::runtime_read_projection_tip(&*self.type_index, ty, &path);
+                    if tip.is_none()
+                        && crate::runtime_structural_field(&*self.type_index, ty, &path).is_none()
+                    {
+                        return Err("captured storage source has no exact declared path");
+                    }
                 }
-            } else if projection.has_captured_reference_crossing()? {
-                return Err("captured storage window has an unresolved reference crossing");
+                Ok(None) => {
+                    if projection.has_captured_reference_crossing()? {
+                        if !self.slot_kind.tracks_references() {
+                            return Err(
+                                "captured storage crossing needs reference-tracking replay",
+                            );
+                        }
+                        return Err("captured storage window has an unresolved reference crossing");
+                    }
+                }
+                Err(error) => {
+                    let valid_element_reference = self.slot_kind.tracks_references()
+                        && projection
+                            .stripped_reference_origin_path()
+                            .is_some_and(|origin_path| {
+                                let Some(crossing) = origin_path.iter().rposition(|step| {
+                                    *step
+                                        == terminal_psi::ReferenceOriginProjection::Exact(
+                                            StructuralPathSegment::Referent,
+                                        )
+                                }) else {
+                                    return false;
+                                };
+                                let Some(referent) = crate::reference_origin_type(
+                                    self.types.iter(),
+                                    ty,
+                                    &origin_path[..=crossing],
+                                ) else {
+                                    return false;
+                                };
+                                let Some(tail) = origin_path[crossing + 1..]
+                                    .iter()
+                                    .map(|step| match step {
+                                        terminal_psi::ReferenceOriginProjection::Exact(segment) => {
+                                            Some(segment.clone())
+                                        }
+                                        terminal_psi::ReferenceOriginProjection::Element => None,
+                                    })
+                                    .collect::<Option<Vec<_>>>()
+                                else {
+                                    return false;
+                                };
+                                tail.is_empty()
+                                    || crate::runtime_read_projection_tip(
+                                        &*self.type_index,
+                                        referent,
+                                        &tail,
+                                    )
+                                    .is_some()
+                                    || crate::runtime_structural_field(
+                                        &*self.type_index,
+                                        referent,
+                                        &tail,
+                                    )
+                                    .is_some()
+                            });
+                    if !valid_element_reference {
+                        return Err(error);
+                    }
+                }
             }
         }
         Ok(Some(origins))
@@ -910,7 +970,79 @@ impl<'a> Replay<'a> {
                                 continue;
                             }
                             let Some(descriptor) = query.exact_location() else {
-                                unavailable.get_or_insert("incoming reference contents has no exact descriptor coordinate");
+                                let (_, _, root_type) = self.parameter(machine, query.root)?;
+                                query.validate(self.types, root_type)?;
+                                let source =
+                                    query.selected_type(self.types, root_type).flatten()?;
+                                let StructuralTypeShape::Reference {
+                                    referent: source_referent,
+                                    ..
+                                } = self.type_index.find(source)?.shape
+                                else {
+                                    return None;
+                                };
+                                let StructuralTypeShape::Reference {
+                                    referent: expected_referent,
+                                    ..
+                                } = self.type_index.find(reference)?.shape
+                                else {
+                                    return None;
+                                };
+                                if source_referent != expected_referent {
+                                    return None;
+                                }
+                                let mut built = Projection::new(&[]);
+                                let mut current_type = root_type;
+                                let mut chunk = Vec::new();
+                                for step in &query.steps {
+                                    match step {
+                                        DescriptorContentsStep::Address(segment) => {
+                                            chunk.push(*segment);
+                                        }
+                                        DescriptorContentsStep::Element { element, .. } => {
+                                            if !chunk.is_empty() {
+                                                let resolved = descriptor_path(
+                                                    self.types,
+                                                    current_type,
+                                                    &chunk,
+                                                )?;
+                                                built = built.then(&Projection::new(&resolved));
+                                                chunk.clear();
+                                            }
+                                            built = built.then(&Projection::erased_element());
+                                            current_type = *element;
+                                        }
+                                    }
+                                }
+                                if !chunk.is_empty() {
+                                    let resolved =
+                                        descriptor_path(self.types, current_type, &chunk)?;
+                                    built = built.then(&Projection::new(&resolved));
+                                }
+                                built = built
+                                    .then(&Projection::new(&[StructuralPathSegment::Referent]));
+                                let full = machine.location_path_indexed(
+                                    &self.type_index,
+                                    &current,
+                                    None,
+                                )?;
+                                let prefix_path = machine.location_path_indexed(
+                                    &self.type_index,
+                                    &prefix,
+                                    None,
+                                )?;
+                                let suffix = &full[prefix_path.len() + 1..];
+                                projected.push(self.append_storage_capture(
+                                    machine,
+                                    state,
+                                    &StorageResolution::Projected(DescriptorCallOrigin::Argument {
+                                        source: query.root,
+                                        projection: built,
+                                    }),
+                                    suffix,
+                                    depth,
+                                    expansions.clone(),
+                                )?);
                                 continue;
                             };
                             let (_, _, root_type) = self.parameter(machine, descriptor.root)?;

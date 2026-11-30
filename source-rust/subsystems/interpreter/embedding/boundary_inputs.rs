@@ -1962,11 +1962,24 @@ pub(crate) mod case_membership {
             if let Some(owner) = self.activation_storage.owners.get(target) {
                 return Ok(owner.structural_type);
             }
-            for owner in self.live_structural_values().chain(
-                self.borrowed_entry_storage
-                    .iter()
-                    .map(|(_, _, value)| value),
-            ) {
+            for owner in
+                self.live_structural_values()
+                    .chain(
+                        self.borrowed_entry_storage
+                            .iter()
+                            .map(|(_, _, value)| value),
+                    )
+                    .chain(
+                        self.element_view_values.values().flat_map(
+                            crate::storage::element_views::ElementView::immutable_elements,
+                        ),
+                    )
+                    .chain(self.call_stack.values().flat_map(|frame| {
+                        frame.element_view_values.values().flat_map(
+                            crate::storage::element_views::ElementView::immutable_elements,
+                        )
+                    }))
+            {
                 if owner.opaque_identity != target.opaque_identity
                     || !target.path.starts_with(&owner.path)
                 {

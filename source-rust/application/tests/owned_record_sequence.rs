@@ -95,3 +95,34 @@ fn an_insufficient_live_length_guard_still_refuses_the_second_element() {
     assert!(!output.status.success(), "{report}");
     assert!(report.contains(expected.trim()), "{report}");
 }
+
+#[test]
+fn lending_an_owned_sequence_with_borrowed_elements_preserves_nested_views_on_psi() {
+    let project = fixture("run", "owned_sequence_borrowed_element_views");
+    let scratch = TemporaryDirectory::create("owned-sequence-views", false).unwrap();
+    std::fs::copy(project.join("main.omg"), scratch.path().join("main.omg")).unwrap();
+    let output = project::omega(scratch.path(), &["run", "main.omg"]);
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(output.status.success(), "{report}");
+    assert!(report.contains("Psi exit 0"), "{report}");
+}
+
+#[test]
+fn mutating_a_backing_borrowed_through_an_owned_sequence_view_is_refused() {
+    let project = fixture("fail", "owned_sequence_borrowed_element_views");
+    let expected = std::fs::read_to_string(project.join("expected.txt")).unwrap();
+    let scratch = TemporaryDirectory::create("owned-sequence-views-fail", false).unwrap();
+    std::fs::copy(project.join("main.omg"), scratch.path().join("main.omg")).unwrap();
+    let output = project::omega(scratch.path(), &["--check", "main.omg"]);
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains(expected.trim()), "{report}");
+}

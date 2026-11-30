@@ -674,6 +674,11 @@ impl FlowAdapter<'_> {
                 } else {
                     StructuralAccess::MutableBorrow
                 };
+                let is_borrowed_view = crate::descriptor_results::is_borrowed_view_source(
+                    self.machine,
+                    self.module.types.structural_types.iter(),
+                    source,
+                );
                 crate::runtime_structural_path_tip(
                     self.module.types.structural_types.iter(),
                     *self.graph.place_types.get(&source.place)?,
@@ -688,6 +693,7 @@ impl FlowAdapter<'_> {
                 })
                 .is_some_and(|backing| match backing.storage {
                     crate::CollectionStorage::Inline => true,
+                    crate::CollectionStorage::Borrowed if !is_borrowed_view => true,
                     crate::CollectionStorage::Borrowed => {
                         step.view_reborrow = Some(access);
                         false

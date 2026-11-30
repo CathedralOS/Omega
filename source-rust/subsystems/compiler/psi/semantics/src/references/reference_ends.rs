@@ -7,7 +7,7 @@ use crate::descriptor_lifetimes::{
     DeadTailCutoff, DescriptorLocation, DescriptorPosition, FlowPredecessors,
     canonical_descriptor_location, descriptor_continuation_locations_indexed,
     descriptor_entry_lifetime_with_contents_indexed,
-    descriptor_location_lifetime_with_contents_indexed, descriptor_path,
+    descriptor_location_lifetime_with_contents_indexed,
 };
 use crate::descriptor_results::{
     DescriptorAnalysis, DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin,
@@ -1283,15 +1283,29 @@ fn machine_candidates(
                     .ok_or_else(|| {
                         Error::local(machine.id, None, "reference disposition lost its root type")
                     })?;
-                let path =
-                    descriptor_path(&module.types.structural_types, root_type, &location.path)
-                        .ok_or_else(|| {
-                            Error::local(
-                                machine.id,
-                                None,
-                                "reference disposition has no exact owned path",
-                            )
-                        })?;
+                let (path, _) = crate::descriptor_lifetimes::resolved_path(
+                    &module.types.structural_types,
+                    root_type,
+                    &location.path,
+                    |_, view, _| match terminal_psi::find_structural_type(
+                        &module.types.structural_types,
+                        view,
+                    )?
+                    .shape
+                    {
+                        terminal_psi::StructuralTypeShape::ElementView { element, .. } => {
+                            Some(element)
+                        }
+                        _ => None,
+                    },
+                )
+                .ok_or_else(|| {
+                    Error::local(
+                        machine.id,
+                        None,
+                        "reference disposition has no exact owned path",
+                    )
+                })?;
                 let resolved = if !crate::projection_stays_in_inline_storage(
                     module.types.structural_types.iter(),
                     root_type,

@@ -430,6 +430,20 @@ impl Projection {
         }
     }
 
+    pub(crate) fn erased_element() -> Self {
+        Self {
+            upgraded_mutability: false,
+            native_enclosing_storage: false,
+            descriptor: DescriptorPrefix::Unknown,
+            address: Some(vec![AddressStep::ErasedElement { captured: false }]),
+            path: Vec::new(),
+            exact: false,
+            indirect: false,
+            window: None,
+            captured_at: None,
+        }
+    }
+
     /// The selected address within an admitted invocation's region is unknown,
     /// while the typed path named by the public header is retained in full.
     pub(crate) fn declared_reference_region(path: &[StructuralPathSegment]) -> Self {
@@ -1020,9 +1034,7 @@ impl Projection {
     /// a projection with no erased coordinate, an unaddressed (forgotten)
     /// region, or a stripped window not narrowed back to one element,
     /// whose start is unknown.
-    pub(crate) fn stripped_origin_path(
-        &self,
-    ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
+    pub fn stripped_origin_path(&self) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
         if !self.address.as_ref()?.iter().any(|step| {
             matches!(
                 step,
@@ -1032,6 +1044,44 @@ impl Projection {
             return None;
         }
         self.origin_path_with(|_, _| None)
+    }
+
+    /// Coordinate-free origin path for an erased-element projection that
+    /// crosses a reference stored inside a collection element.
+    pub fn stripped_reference_origin_path(
+        &self,
+    ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
+        use terminal_psi::ReferenceOriginProjection::{Element, Exact};
+        let steps = self.address.as_ref()?;
+        if !steps
+            .iter()
+            .any(|step| matches!(step, AddressStep::ErasedElement { .. }))
+        {
+            return None;
+        }
+        let mut result = Vec::new();
+        for step in steps {
+            match step {
+                AddressStep::ErasedElement { .. } => result.push(Element),
+                AddressStep::Path(path, _) => {
+                    for segment in path {
+                        match segment {
+                            StructuralPathSegment::Field(_)
+                            | StructuralPathSegment::Case(_)
+                            | StructuralPathSegment::FixedIndex(_)
+                            | StructuralPathSegment::Referent
+                            | StructuralPathSegment::RepresentationView { .. } => {
+                                result.push(Exact(segment.clone()))
+                            }
+                            StructuralPathSegment::RuntimeIndex { .. } => result.push(Element),
+                            _ => return None,
+                        }
+                    }
+                }
+                AddressStep::Window { .. } | AddressStep::ErasedWindow { .. } => return None,
+            }
+        }
+        Some(result)
     }
 
     /// Resolve every coordinate of one captured address. A window must select

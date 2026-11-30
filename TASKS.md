@@ -199,8 +199,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## P3 - Terminal Psi, proofs, and observation
 
-- **STRUCTURAL-BORROW-IDENTITY.** (covers **WRITE-ONLY-BORROW**, **PLACED-ACCESS-NATIVE-OPS**, **GENERIC-FIXED-ARRAY-VIEWS**, **BORROW-PROOF-CONVERGENCE**, **TERMINAL-SLICE-VIEW-VOCABULARY**) Carry structural loans and slice views through native and Psi, including nested element views. Exercise lending an owned sequence as `@[T]` when its elements themselves retain borrowed views. Preserve each backing and its exact loan through return and cleanup.
-  - Check an unused `Observe<T>` machine taking `@T` under its declared lifetime and requirements. Run closed applications through both engines and reject mutation through a shared formal.
+- **STRUCTURAL-BORROW-IDENTITY.** (covers **WRITE-ONLY-BORROW**, **PLACED-ACCESS-NATIVE-OPS**, **GENERIC-FIXED-ARRAY-VIEWS**, **BORROW-PROOF-CONVERGENCE**, **TERMINAL-SLICE-VIEW-VOCABULARY**) Lower owned-sequence `@[T]` views (`establishment.rs`) and copies of references out of element views (`references/copies.rs`) in `psi-to-native` so `owned_sequence_borrowed_element_views` agrees natively with Psi.
 
 <a id="normalized-abi-lowering"></a>
 

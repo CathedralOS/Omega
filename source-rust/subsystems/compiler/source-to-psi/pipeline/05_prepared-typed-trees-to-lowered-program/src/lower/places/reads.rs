@@ -101,17 +101,50 @@ impl<'a> Lowering<'a> {
     ) -> Checked<Value> {
         self.readable_contents(root, steps, expression.source)?;
         if let Some((view, index, position)) = self.element_view_projection(root, steps)? {
+            let suffix = &steps[position + 1..];
+            if let Some((rel, owner)) = suffix.iter().enumerate().find_map(|(offset, step)| {
+                if let Step::Referent { owner } = *step {
+                    Some((offset, owner))
+                } else {
+                    None
+                }
+            }) && self.record_type(owner)?.is_copyable()
+            {
+                let carrier_steps = &steps[..position + 1 + rel];
+                self.measure_indexed_views(root, carrier_steps, expression.source)?;
+                let operation = self.operation_identity(expression.source);
+                let path = self.storage_path(
+                    carrier_steps,
+                    ExecutionSite::Operation(operation),
+                    expression.source,
+                )?;
+                let value_type = ValueType::Record(
+                    owner,
+                    crate::body::Qualification::NONE,
+                    crate::body::Regions::NONE,
+                );
+                let (copy, exact) = self.produce(
+                    operation,
+                    value_type,
+                    OperationKind::StructuralLeafCopy { source: root, path },
+                )?;
+                self.write(
+                    exact,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                let rest = &steps[position + 1 + rel..];
+                let mut rest_leaf = exact;
+                for step in rest {
+                    rest_leaf = self.step(rest_leaf, *step)?;
+                }
+                return self.read_projected_scalar(copy, rest_leaf, rest, expression);
+            }
             let scalar = expression
                 .result
                 .and_then(ValueType::scalar)
                 .ok_or_else(|| self.internal("a scalar place has no scalar result"))?;
-            return self.read_element_view(
-                &view,
-                index,
-                &steps[position + 1..],
-                scalar,
-                expression.source,
-            );
+            return self.read_element_view(&view, index, suffix, scalar, expression.source);
         }
         self.name_passed_clauses(root, steps)?;
         self.read_primitive_leaf(root, leaf, steps, expression)

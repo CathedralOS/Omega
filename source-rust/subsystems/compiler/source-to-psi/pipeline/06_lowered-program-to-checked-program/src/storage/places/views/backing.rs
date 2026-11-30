@@ -1275,9 +1275,11 @@ impl<'a> Storage<'a> {
                     "reference backing is not an original storage address",
                 ));
             };
-            let retained = projection
-                .validate_captured_storage_address(|_| true)
-                .map_err(|detail| self.unsupported(concerns, detail))?;
+            let retained = match projection.validate_captured_storage_address(|_| true) {
+                Ok(path) => path,
+                Err(_) if projection.stripped_reference_origin_path().is_some() => None,
+                Err(detail) => return Err(self.unsupported(concerns, detail)),
+            };
             let cell = if retained.is_none() || projection.index_captures().next().is_some() {
                 self.fixed_array_cell(*source, projection, concerns)?
             } else {
@@ -1289,14 +1291,17 @@ impl<'a> Storage<'a> {
                 (cell, true)
             } else if let Some(path) = retained {
                 (self.stored_beneath(*source, &path, suffix, concerns)?, true)
-            } else {
-                let owner = projection.enclosing_storage().ok_or_else(|| {
-                    self.unsupported(concerns, "a captured window has no enclosing storage")
-                })?;
+            } else if let Some(owner) = projection.enclosing_storage() {
                 (
                     self.stored_beneath(*source, &owner.path, &[], concerns)?,
                     false,
                 )
+            } else if projection.stripped_reference_origin_path().is_some() {
+                (self.stored_beneath(*source, &[], &[], concerns)?, false)
+            } else {
+                return Err(
+                    self.unsupported(concerns, "a captured window has no enclosing storage")
+                );
             };
             let mut index_can_change_on_reentry = false;
             for (selector, (block, _)) in projection.index_captures() {
