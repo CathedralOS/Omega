@@ -276,7 +276,7 @@ pub(crate) fn emit_realization_object(
     let physical_originals = native_artifact::NativePhysicalOriginals::new(private_originals)
         .map_err(|reason| realization_error("private physical originals", reason))?;
     let object = observation.timings.measure(
-        artifacts::compile_timings::StageMeta::new("Native 14", "BodyObjects", "FragmentObject"),
+        artifacts::compile_timings::StageMeta::new("Native 15", "BodyObjects", "FragmentObject"),
         || {
             publish_fragment_object(
                 objects.root.projection,

@@ -53,6 +53,7 @@ installation-conditions = { path = "verification/installation-admission/conditio
 selected-instruction-analyses = { path = "representations/selected-instructions/analyses" }
 native-encoding = { path = "pipeline/11_bound-framed-machine-to-selected-form-encoding" }
 object-file = { path = "pipeline/14_placed-functions-to-objects" }
+published-object = { path = "representations/object-file/published" }
 placement = { package = "selected-form-encoding-to-resolved-layout", path = "pipeline/12_selected-form-encoding-to-resolved-layout" }
 calling-conventions = { path = "targets/calling-conventions" }
 boundary-applications = { path = "representations/operation-evidence/boundary-applications" }
@@ -81,6 +82,7 @@ isa-x86_64 = { path = "targets/isa-x86_64" }
 encoding-admission = { path = "representations/machine-code/encoding-admission" }
 instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/05_target-operations-to-selected-instructions", features = ["test-support"] }
 native-compiler = { path = ".", features = ["test-support"] }
+native-object = { path = "representations/object-file" }
 optimization-unit = { path = "representations/abstract-operations/optimization-unit" }
 legalized-operations = { path = "representations/target-operations/legalized-operations" }
 target-operations = { path = "representations/target-operations" }

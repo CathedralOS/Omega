@@ -634,11 +634,11 @@ fn check_callback_publication(retain_body_source: bool) {
         let sections = issued.sections();
         let callback = fixture.occurrences[0].callback_thunk_identity();
         let (symbol, declaration) =
-            object_file::object_function_reference(&sections.object, callback)
+            native_object::object_function_reference(&sections.object, callback)
                 .expect("the body object already declares the callback before composition");
-        assert_eq!(declaration.section, object_file::SymbolSection::None);
+        assert_eq!(declaration.section, native_object::SymbolSection::None);
         let source = retained.publication();
-        let inspect = |relocations: &object_file::RelocationPlan| {
+        let inspect = |relocations: &native_object::RelocationPlan| {
             object_file::body_object::imports::readback(
                 &source,
                 &sections.object,

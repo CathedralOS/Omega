@@ -90,26 +90,32 @@ use verified_optimization_input::VerifiedPsiOptimizationInput;
 
 /// Build the unit target lowering reads and pair the unchanged plan with the
 /// facts that admitted it.
-pub fn admit_abstract_body(
+pub(crate) fn admit_abstract_body(
     input: VerifiedPsiOptimizationInput,
     selections: &optimization_core::OptimizationSelections,
     budget_per_pass: optimization_core::OptimizationWorkBudget,
-) -> Result<verified_optimization_input::OptimizedAbstractBody, AbstractInputError> {
+) -> Result<
+    (
+        optimization_unit::OptimizedAbstractProgram,
+        verified_optimization_input::AdmittedLoweringFacts,
+    ),
+    AbstractInputError,
+> {
     input
         .context()
         .authorization()
         .authorized()
         .map_err(|_| AbstractInputError::ProducerTrustRequired)?;
     let unit = build_unit(&input, terminal_work::WorkSchedule::CURRENT.identity())?;
-    input.into_optimized_body(|plan| {
-        optimization_unit::OptimizedAbstractProgram::unoptimized(
-            std::sync::Arc::new(plan),
-            unit,
-            selections.clone(),
-            budget_per_pass,
-        )
-        .map_err(AbstractInputError::Publication)
-    })
+    let (plan, lowering_facts) = input.into_plan_and_lowering_facts();
+    let program = optimization_unit::OptimizedAbstractProgram::unoptimized(
+        std::sync::Arc::new(plan),
+        unit,
+        selections.clone(),
+        budget_per_pass,
+    )
+    .map_err(AbstractInputError::Publication)?;
+    Ok((program, lowering_facts))
 }
 
 fn build_unit(

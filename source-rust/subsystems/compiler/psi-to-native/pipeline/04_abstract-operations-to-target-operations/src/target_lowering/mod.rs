@@ -3,7 +3,7 @@
 /*
   Native stage 04 (`04_abstract-operations-to-target-operations`): target-aware
   lowering of `AbstractOperationPlan` into `TargetOperationPlan`
-  (`lower_native_body`, `NativeBodyPlan`,
+  (`lower_abstract_body`, `NativeBodyPlan`,
   `OptimizedTargetLoweringRequest`).
 
   We lower validated abstract operations into target control-flow graphs with
@@ -30,10 +30,10 @@
 */
 
 /*
-  Consumes the `OptimizedAbstractBody` published by native stage 03
-  (`03_abstract-operations-to-abstract-operations`) alongside admitted boundary
-  settlements, provider installation evidence and the selected target.
-  Produces a prepared instruction-selection plan for native stage 05
+  Consumes the `VerifiedPsiOptimizationInput` admitted internally by
+  `abstract_input` alongside admitted boundary settlements, provider
+  installation evidence and the selected target. Produces a prepared
+  instruction-selection plan for native stage 05
   (`05_target-operations-to-selected-instructions`).
 */
 
@@ -53,7 +53,8 @@ pub use model::{
     AdmittedBoundaryExecution, AdmittedBoundarySettlement, AdmittedNativeCallbackArgument,
     LoweringError,
 };
-pub use optimized::{OptimizedTargetLoweringRequest, lower_native_body, require_lowering_context};
+pub(crate) use optimized::lower_native_body;
+pub use optimized::{OptimizedTargetLoweringRequest, require_lowering_context};
 
 pub(crate) mod boundary_settlements {
     use abstract_operations::{AbstractFunction, CompletionClaimSource};
@@ -339,12 +340,12 @@ pub(crate) mod optimized {
         pub installation: Option<AdmittedProviderInstallation>,
     }
 
-    pub fn lower_native_body(
-        input: verified_optimization_input::OptimizedAbstractBody,
+    pub(crate) fn lower_native_body(
+        optimized: OptimizedAbstractProgram,
+        lowering_facts: AdmittedLoweringFacts,
         request: OptimizedTargetLoweringRequest<'_>,
         retain_original: bool,
     ) -> Result<crate::NativeBodyPlan, LoweringError> {
-        let (optimized, lowering_facts) = input.into_parts();
         let OptimizedTargetLoweringRequest {
             target,
             settlements,

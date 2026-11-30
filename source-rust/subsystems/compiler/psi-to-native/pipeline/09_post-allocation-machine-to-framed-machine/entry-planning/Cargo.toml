@@ -10,6 +10,7 @@ installation-binding-issuer = { path = "../../../representations/bound-framed-ma
 target-vocabulary = { path = "../../../representations/target-operations/target-vocabulary" }
 operation-operands = { path = "../../../representations/operation-operands" }
 physical-program = { path = "../../../representations/post-allocation-machine/body-facts" }
+machine-body = { path = "../../../representations/post-allocation-machine/published" }
 frame-planning = { package = "post-allocation-machine-to-framed-machine", path = ".." }
 program-entry-contracts = { path = "../../../representations/program-entry-contracts" }
 physical-recipes = { path = "../../../representations/selected-instructions/physical-recipes" }

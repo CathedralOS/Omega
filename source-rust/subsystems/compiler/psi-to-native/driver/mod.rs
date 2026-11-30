@@ -58,7 +58,7 @@ pub(crate) fn admit_runtime(
 enum Produced {
     Image(FinishedNativeImage, NativeStageReplay),
     Runtime(
-        runtime::NativeRuntimePlan<object_file::ForeignAdapterObject>,
+        runtime::NativeRuntimePlan<published_object::ForeignAdapterObject>,
         Vec<std::sync::Arc<native_artifact::NativeComponentProduct>>,
     ),
 }

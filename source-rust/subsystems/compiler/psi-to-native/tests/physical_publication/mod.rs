@@ -791,7 +791,7 @@ fn object_publication_rejects_placed_code_from_a_different_program() {
     assert!(!boundary_archive.root().unwrap().belongs_to(layout));
     assert!(matches!(
         object.verify_placement(boundary.fragment_source().source()),
-        Err(object_file::RelocationFreeObjectContainerError::PublicationMismatch)
+        Err(published_object::RelocationFreeObjectContainerError::PublicationMismatch)
     ));
 }
 

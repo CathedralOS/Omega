@@ -355,27 +355,9 @@ impl VerifiedPsiOptimizationInput {
     pub fn selected_program_entry_call(&self) -> Option<&SelectedProgramEntryCall> {
         self.selected_program_entry_call.as_ref()
     }
-    /// Pair the program target lowering receives with the facts that admitted this
-    /// input. `program` receives this input's plan by value, so the body never
-    /// carries a plan other than the one these facts were admitted with.
-    pub fn into_optimized_body<Error>(
-        self,
-        program: impl FnOnce(
-            AbstractOperationPlan,
-        ) -> Result<optimization_unit::OptimizedAbstractProgram, Error>,
-    ) -> Result<OptimizedAbstractBody, Error> {
-        let (plan, lowering_facts) = self.into_plan_and_lowering_facts();
-        Ok(OptimizedAbstractBody {
-            program: program(plan)?,
-            lowering_facts,
-        })
-    }
-
-    pub fn into_lowering_facts(self) -> AdmittedLoweringFacts {
-        self.into_plan_and_lowering_facts().1
-    }
-
-    fn into_plan_and_lowering_facts(self) -> (AbstractOperationPlan, AdmittedLoweringFacts) {
+    /// Split the verified input into its abstract plan and the admitted facts
+    /// that authorize lowering it.
+    pub fn into_plan_and_lowering_facts(self) -> (AbstractOperationPlan, AdmittedLoweringFacts) {
         let facts = AdmittedLoweringFacts {
             borrowed_storage: self.borrowed_storage,
             terminal: self.plan.psi,
@@ -389,6 +371,10 @@ impl VerifiedPsiOptimizationInput {
             installed_interrupts: self.admitted_installed_interrupts,
         };
         (self.plan, facts)
+    }
+
+    pub fn into_lowering_facts(self) -> AdmittedLoweringFacts {
+        self.into_plan_and_lowering_facts().1
     }
 
     pub const fn plan(&self) -> &AbstractOperationPlan {
@@ -450,32 +436,6 @@ pub struct AdmittedLoweringFacts {
     target_context: Option<TerminalTargetContext>,
     native_callbacks: provider_admission::AdmittedNativeCallbackCohort,
     installed_interrupts: provider_admission::AdmittedInstalledInterruptCohort,
-}
-
-/// Target lowering consumes the optimized operations and the admitted facts that authorize them together.
-pub struct OptimizedAbstractBody {
-    program: optimization_unit::OptimizedAbstractProgram,
-    lowering_facts: AdmittedLoweringFacts,
-}
-
-impl OptimizedAbstractBody {
-    pub fn parts(
-        &self,
-    ) -> (
-        &optimization_unit::OptimizedAbstractProgram,
-        &AdmittedLoweringFacts,
-    ) {
-        (&self.program, &self.lowering_facts)
-    }
-
-    pub fn into_parts(
-        self,
-    ) -> (
-        optimization_unit::OptimizedAbstractProgram,
-        AdmittedLoweringFacts,
-    ) {
-        (self.program, self.lowering_facts)
-    }
 }
 
 impl AdmittedLoweringFacts {

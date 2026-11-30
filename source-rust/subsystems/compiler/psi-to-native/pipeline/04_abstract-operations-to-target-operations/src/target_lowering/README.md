@@ -14,7 +14,8 @@ A selected cleanup takes its subject by value. Its call carries each claim the s
 
 ## The stage's output is one execution plan
 
-`lower_native_body` prepares the plan with
+`lower_abstract_body` admits Stage 02's verified abstract program, lowers it to
+target operations, and prepares the plan with
 [`prepare_execution_plan`](../preparation/legalization.rs). That joins
 the target operations to what this stage already holds: the optimized
 program's accepted obligation facts, the admitted
