@@ -53,7 +53,13 @@ pub fn private_wait_failure<'a>(
         .boundary_machines
         .iter()
         .any(|row| boundary(row.id).is_some_and(|call| call.owes_import_progress()));
-    if !imported_obligations && !may_wait_locally(module) {
+    if !imported_obligations
+        && !may_wait_locally(module)
+        && module
+            .interfaces
+            .installed_interrupt_registrations
+            .is_empty()
+    {
         return None;
     }
     let (entry, paused) = match start.into() {

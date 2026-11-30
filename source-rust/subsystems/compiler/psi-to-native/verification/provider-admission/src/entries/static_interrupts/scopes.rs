@@ -233,7 +233,13 @@ pub(super) fn prepare(
         // When Work (or a helper it calls) enables interrupts after publication,
         // require InterruptControl authority on both Work and the installer scope.
         // Work that stays masked requires no InterruptControl reach.
-        require_authorized_post_publication_enablement(module, work, declaration, &work_closure)?;
+        require_authorized_post_publication_enablement(
+            module,
+            work,
+            declaration,
+            registration.service,
+            &work_closure,
+        )?;
         let mut fatal_entries = Vec::new();
         let mut anchor = None;
         let mut gates = Vec::with_capacity(last - first);
@@ -660,10 +666,14 @@ fn is_interrupt_enable(kind: &OperationKind) -> bool {
     matches!(
         kind,
         OperationKind::RegisterAccess { event, .. }
-            if event.operation()
-                == RegisterOperation::InterruptControl(
+            if matches!(
+                event.operation(),
+                RegisterOperation::InterruptControl(
                     language_core::inline_assembly::AsmInterruptControlKind::Enable
+                ) | RegisterOperation::SystemWrite(
+                    language_core::inline_assembly::AsmSystemRegister::Rflags
                 )
+            )
     )
 }
 
@@ -748,14 +758,39 @@ fn require_masked_before_install(
 
 /// Require `InterruptControl` authority on both `Work` and the installer
 /// boundary whenever `Work` (or any helper it calls) enables maskable
-/// interrupts after table publication. Work that stays masked adds no
-/// `InterruptControl` requirement.
+/// interrupts after table publication, and reject wrong-CPU / cross-scope
+/// interrupt operations. Work that stays masked adds no `InterruptControl`
+/// requirement.
 fn require_authorized_post_publication_enablement(
     module: &TerminalModule,
     work: MachineId,
     installer_boundary: &terminal_psi::BoundaryMachineDeclaration,
+    scope_service: semantic_vocabulary::ServiceId,
     work_closure: &terminal_semantics::synchronous_calls::SynchronousCallClosure<'_>,
 ) -> Result<(), String> {
+    // Reject any boundary call inside `Work` (or its helpers) that invokes an
+    // installed-interrupt operation owned by a different CPU / scope service.
+    for body in &work_closure.machines {
+        for op in body.blocks.iter().flat_map(|b| &b.operations) {
+            if let OperationKind::BoundaryCall { boundary, .. } = op.kind
+                && let Some(decl) = module.boundary_machine(boundary)
+                && decl
+                    .declaration
+                    .as_ref()
+                    .and_then(|d| d.execution.static_interrupt_operation())
+                    .is_some()
+                && decl
+                    .published_service_ceiling
+                    .binary_search(&scope_service)
+                    .is_err()
+            {
+                return Err(format!(
+                    "post-publication interrupt operation in machine {:?} operation {:?} uses authority for another CPU/scope service (missing {:?})",
+                    body.id, op.id, scope_service,
+                ));
+            }
+        }
+    }
     let enabling_site = work_closure.machines.iter().find_map(|body| {
         body.blocks
             .iter()
@@ -771,10 +806,13 @@ fn require_authorized_post_publication_enablement(
         .services
         .iter()
         .find(|svc| {
-            module
-                .identities
-                .text(svc.identity)
-                .is_some_and(|name| name.ends_with("::InterruptControl"))
+            module.identities.text(svc.identity).is_some_and(|name| {
+                name == "{omega}/language/core/assembly.omg::InterruptControl"
+                    || name.ends_with("/core/assembly.omg::InterruptControl")
+                    || name == "omega::assembly::InterruptControl"
+                    || name == "core::assembly::InterruptControl"
+                    || name == "InterruptControl"
+            })
         })
         .map(|svc| svc.id)
         .ok_or_else(|| {

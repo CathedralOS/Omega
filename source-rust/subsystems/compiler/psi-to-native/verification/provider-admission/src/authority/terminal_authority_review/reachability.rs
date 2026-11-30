@@ -286,6 +286,16 @@ impl<'a> AuthorityGraph<'a> {
                                     self.target_profile.target_name(),
                                 ));
                             }
+                            if matches!(
+                                register_operation,
+                                terminal_psi::RegisterOperation::InterruptControl(_)
+                            ) && self.target_profile != target::TargetProfile::UefiX64
+                            {
+                                return Err(format!(
+                                    "reachable machine {machine:?} uses interrupt-mask control outside a privileged firmware target (`{}`)",
+                                    self.target_profile.target_name(),
+                                ));
+                            }
                             let intrinsic = native_intrinsics::CompilerIntrinsicExecutionIdentity::checked_register(register_operation)
                                 .ok_or_else(|| format!("register access {operation:?} has no admitted compiler catalog identity"))?;
                             if service.is_some() != register_operation.requires_service_authority()
