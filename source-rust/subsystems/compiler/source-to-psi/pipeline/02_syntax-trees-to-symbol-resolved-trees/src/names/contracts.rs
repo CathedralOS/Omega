@@ -41,8 +41,21 @@ pub(super) fn assign_contract_reference_symbols(
     symbols: &SymbolTable,
     new_runtime_contracts: &[RuntimeCallableContractHandle],
     openings: &super::runtime_callable_types::CallableOpenings,
+    assign_all_declarations: bool,
+    declaration_scopes: Option<&super::scopes::DeclarationScopeIndex>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let conformance_scopes = super::scopes::DeclarationTypeScopes::of(program)?;
+    if !assign_all_declarations && new_runtime_contracts.is_empty() {
+        return Ok(());
+    }
+    let owned_scopes;
+    let scopes = match declaration_scopes {
+        Some(scopes) => scopes,
+        None => {
+            owned_scopes = super::scopes::DeclarationScopeIndex::build(program, symbols)?;
+            &owned_scopes
+        }
+    };
+    let conformance_scopes = &scopes.declaration_type_scopes;
     // A retained contract already has its names bound. Its original owner
     // can be outside the declarations selected for this extension.
     let runtime_scopes = new_runtime_contracts
@@ -50,7 +63,8 @@ pub(super) fn assign_contract_reference_symbols(
         .map(|&handle| {
             super::runtime_callable_types::callable_parameters(
                 program,
-                &conformance_scopes,
+                symbols,
+                conformance_scopes,
                 openings,
                 handle,
             )
@@ -58,9 +72,9 @@ pub(super) fn assign_contract_reference_symbols(
             .map_err(|error| vec![error])
         })
         .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
-    let attached_machines = super::scopes::attached_machines(program);
-    let binder_roles = super::scopes::BinderRoles::of(program, symbols);
-    let trait_scopes = super::scopes::TraitLexicalScopes::of(program);
+    let attached_machines = &scopes.attached_machines;
+    let binder_roles = &scopes.binder_roles;
+    let trait_scopes = &scopes.trait_lexical_scopes;
     let SymbolResolvedTrees { roots, tables, .. } = program;
     let data_definitions = &roots.data_definitions;
     let data_members = &tables.declarations.data_members;
@@ -77,8 +91,8 @@ pub(super) fn assign_contract_reference_symbols(
     let child_type_references = &mut tables.declarations.child_type_references;
     let declared_type_equations = &mut tables.declarations.declared_type_equations;
     let scope_context = super::scopes::ContractScopeContext {
-        attached_machines: &attached_machines,
-        binder_roles: &binder_roles,
+        attached_machines,
+        binder_roles,
         resolution_indexes: &program.resolution_indexes,
         data_definitions,
         type_aliases: &roots.type_aliases,
@@ -91,6 +105,7 @@ pub(super) fn assign_contract_reference_symbols(
         type_constraints: &tables.types.constraints,
     };
 
+    if assign_all_declarations {
     for machine in roots.machines.iter() {
         let data_definition = program
             .resolution_indexes
@@ -284,6 +299,7 @@ pub(super) fn assign_contract_reference_symbols(
             expression_table,
             child_type_references,
         );
+    }
     }
     for (handle, parameters) in &runtime_scopes {
         let declaration = tables.declarations.runtime_callable_contracts.get(*handle);

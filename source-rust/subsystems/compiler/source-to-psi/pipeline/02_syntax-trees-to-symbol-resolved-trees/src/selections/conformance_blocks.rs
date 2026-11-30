@@ -224,7 +224,22 @@ impl DefaultBodyScope {
 pub(in crate::resolution) fn route_named_implementation_calls(
     program: &mut SymbolResolvedTrees,
     work: &SelectedMachines,
+    headers_rewalked: bool,
+    first_signature_contract: usize,
 ) {
+    if program.conformances.is_empty() {
+        return;
+    }
+    let has_new_contracts = program
+        .tables
+        .declarations
+        .signature_contracts
+        .storage_slice()
+        .len()
+        > first_signature_contract;
+    if !headers_rewalked && work.is_empty() && !has_new_contracts {
+        return;
+    }
     let implementation_rows = program
         .conformances
         .iter()
@@ -239,16 +254,23 @@ pub(in crate::resolution) fn route_named_implementation_calls(
             )
         })
         .collect::<Vec<_>>();
-    if implementation_rows.is_empty() {
-        return;
-    }
     let mut select_requirement = |site: &super::body_calls::CallSite<'_>| {
         named_implementation_requirement(&implementation_rows, site)
     };
-    super::body_calls::retarget_signature_contract_calls(program, &mut select_requirement);
+    let contract_start = if headers_rewalked {
+        0
+    } else {
+        first_signature_contract
+    };
+    super::body_calls::retarget_signature_contract_calls(
+        program,
+        contract_start,
+        &mut select_requirement,
+    );
     let machines = program
         .machines
         .iter()
+        .filter(|machine| headers_rewalked || work.contains(machine.symbol))
         .map(|machine| machine.symbol)
         .collect::<Vec<_>>();
     for machine in machines {
@@ -466,11 +488,39 @@ fn named_requirement<'name>(
 pub(in crate::resolution) fn route_conformance_requirement_calls(
     program: &mut SymbolResolvedTrees,
     work: &SelectedMachines,
+    headers_rewalked: bool,
 ) -> Result<(), Vec<Diagnostic>> {
+    if program.conformances.is_empty() {
+        return Ok(());
+    }
+    let relevant_owners = (!headers_rewalked).then(|| {
+        program
+            .machines
+            .iter()
+            .filter(|machine| work.contains(machine.symbol))
+            .map(|machine| machine.lexical_root(&program.machines).symbol)
+            .collect::<std::collections::HashSet<_>>()
+    });
+    if let Some(owners) = &relevant_owners
+        && !program.conformances.iter().any(|conformance| {
+            conformance.rows.iter().any(|row| {
+                row.source.owns_realization() && owners.contains(&row.realization_machine)
+            })
+        })
+    {
+        return Ok(());
+    }
     let trait_catalog = build_trait_catalog(program);
     let plans = program
         .conformances
         .iter()
+        .filter(|conformance| {
+            relevant_owners.as_ref().is_none_or(|owners| {
+                conformance.rows.iter().any(|row| {
+                    row.source.owns_realization() && owners.contains(&row.realization_machine)
+                })
+            })
+        })
         .flat_map(|conformance| {
             conformance_routing_plans(program, conformance, &conformance.rows, &trait_catalog)
         })
@@ -479,6 +529,7 @@ pub(in crate::resolution) fn route_conformance_requirement_calls(
     let bodies = program
         .machines
         .iter()
+        .filter(|machine| headers_rewalked || work.contains(machine.symbol))
         .filter_map(|machine| {
             let owner = machine.lexical_root(&program.machines).symbol;
             Some((machine.symbol, plans.get(&owner)?))

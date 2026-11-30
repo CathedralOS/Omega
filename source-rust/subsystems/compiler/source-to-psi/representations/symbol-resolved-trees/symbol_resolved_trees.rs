@@ -57,7 +57,7 @@ pub use selections::{
 };
 pub use tables::{
     SymbolResolvedBodyStorage, SymbolResolvedDeclarationStorage, SymbolResolvedTypeStorage,
-    lookup_indexes,
+    TableAppendFrontier, lookup_indexes,
 };
 
 #[cfg(any(test, feature = "test-support"))]

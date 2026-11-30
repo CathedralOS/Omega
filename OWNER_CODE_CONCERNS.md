@@ -75,14 +75,6 @@ framework or a list of unimplemented features.
 
 ## Entries
 
-<a id="resuming-a-typing-from-retained-source-costs-more-than-typing-afresh"></a>
-### Completing demanded bodies repeats whole-program name resolution
-- Category: 4. Re-deriving
-- Where: [body demand](source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type.rs), [resolution finalization](source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/resolver.rs), and [source compatibility](source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type/activation.rs)
-- Saw: On Windows at `3f94bb48575f`, each of six checks of `samples/cli/arithmetic/popcount/main.omg` finalized resolution 35 times. Three ordinary checks spent a median 390 ms in those passes (instrumented development compiler, six workers). Three checks that shared source storage and retained the dependency's typed declarations also finalized resolution 35 times. Each declined the retained Product because new files in the same package could change name lookup. None resumed it.
-- Cost: Each demand round can revisit contracts and selections outside the bodies it completed. A contract can refer to a different machine's state, which only becomes visible when that body completes. Any narrower update must still resolve those references. The earlier comparison of resumed and fresh typing used a different source graph and does not establish a current reuse penalty.
-- Reported: 2026-11-25, Claude Code, while profiling source reuse. Remeasured 2026-11-27, Codex, on the package selected by popcount's current Build.
-
 <a id="every-machine-check-replays-the-summaries-of-all-its-callees-again"></a>
 ### Inference replays callee summaries while machine contracts are changing
 - Category: 4. Re-deriving

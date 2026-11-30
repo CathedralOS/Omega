@@ -26,9 +26,35 @@ struct Sibling {
     Runs after every other symbol assignment and selection pass: later passes
     re-derive call targets from names, which cannot see a sibling.
 */
-pub(crate) fn bind_sibling_calls(program: &mut SymbolResolvedTrees, work: &[SymbolHandle]) {
+pub(crate) fn bind_sibling_calls(
+    program: &mut SymbolResolvedTrees,
+    work: &[SymbolHandle],
+    headers_rewalked: bool,
+) {
+    if !headers_rewalked {
+        let work_set = crate::resolution::SelectedMachines::new(work);
+        let has_target_body = !work.is_empty()
+            && program.machines.iter().any(|machine| {
+                if !work_set.contains(machine.symbol) {
+                    return false;
+                }
+                let mut owner = machine;
+                loop {
+                    if owner.authored_target.is_some() || owner.target.is_some() {
+                        return true;
+                    }
+                    if !owner.lexical_parent.is_valid() {
+                        return false;
+                    }
+                    owner = program.machines.get(owner.lexical_parent);
+                }
+            });
+        if !has_target_body {
+            return;
+        }
+    }
     let symbols = std::mem::take(&mut program.symbols);
-    bind_sibling_calls_with(program, &symbols, work);
+    bind_sibling_calls_with(program, &symbols, work, headers_rewalked);
     program.symbols = symbols;
 }
 
@@ -36,7 +62,9 @@ fn bind_sibling_calls_with(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     work: &[SymbolHandle],
+    headers_rewalked: bool,
 ) {
+    let work_set = crate::resolution::SelectedMachines::new(work);
     let machine_families = program
         .machines
         .iter()
@@ -65,6 +93,7 @@ fn bind_sibling_calls_with(
     let bodies = program
         .machines
         .iter()
+        .filter(|machine| headers_rewalked || work_set.contains(machine.symbol))
         .filter_map(|machine| {
             let body = machine.symbol;
             let mut owner = machine;

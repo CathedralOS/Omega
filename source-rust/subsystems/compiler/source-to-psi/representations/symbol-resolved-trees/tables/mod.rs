@@ -44,6 +44,35 @@ struct Transplant<'tree> {
     state_statements: &'tree Arena<Statement>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TableAppendFrontier {
+    pub data_definitions: usize,
+    pub domain_definitions: usize,
+    pub propositions: usize,
+    pub traits: usize,
+    pub machines: usize,
+    pub operators: usize,
+    pub measures: usize,
+    pub assembly_blocks: usize,
+    pub expressions: usize,
+}
+
+impl TableAppendFrontier {
+    pub fn capture(program: &SymbolResolvedTrees) -> Self {
+        Self {
+            data_definitions: program.roots.data_definitions.len(),
+            domain_definitions: program.roots.domain_definitions.len(),
+            propositions: program.roots.propositions.len(),
+            traits: program.roots.traits.len(),
+            machines: program.roots.machines.len(),
+            operators: program.roots.operators.len(),
+            measures: program.roots.measures.len(),
+            assembly_blocks: program.declarations().assembly_blocks.storage_slice().len(),
+            expressions: program.tables.bodies.expressions.expression_slot_count(),
+        }
+    }
+}
+
 impl SymbolResolvedTreeTables {
     pub fn from_symbol_resolved_trees_with_state_spans(
         symbol_resolved_trees: &mut SymbolResolvedTrees,
@@ -51,16 +80,15 @@ impl SymbolResolvedTreeTables {
         let mut tables = Self::default();
         tables.append_declaration_tables(
             symbol_resolved_trees,
-            &crate::source_resolved::SymbolResolvedRoots::default(),
+            TableAppendFrontier::default(),
             &[],
-            0,
         );
         tables
     }
 
     pub fn from_body_completion(
         symbol_resolved_trees: &mut SymbolResolvedTrees,
-        predecessor: &SymbolResolvedTrees,
+        frontier: TableAppendFrontier,
         completed_machines: &[symbols::SymbolHandle],
     ) -> Self {
         let mut tables = Self {
@@ -72,21 +100,15 @@ impl SymbolResolvedTreeTables {
                 references: std::mem::take(&mut symbol_resolved_trees.tables.types.references),
             },
         };
-        tables.append_declaration_tables(
-            symbol_resolved_trees,
-            &predecessor.roots,
-            completed_machines,
-            predecessor.declarations().assembly_blocks.len(),
-        );
+        tables.append_declaration_tables(symbol_resolved_trees, frontier, completed_machines);
         tables
     }
 
     fn append_declaration_tables(
         &mut self,
         symbol_resolved_trees: &mut SymbolResolvedTrees,
-        frontier: &crate::source_resolved::SymbolResolvedRoots,
+        frontier: TableAppendFrontier,
         completed_machines: &[symbols::SymbolHandle],
-        assembly_frontier: usize,
     ) {
         let tables = self;
         let SymbolResolvedTrees {
@@ -124,8 +146,7 @@ impl SymbolResolvedTreeTables {
         };
 
         let blocks: Vec<_> = assembly_blocks
-            .iter()
-            .skip(assembly_frontier)
+            .iter_from(frontier.assembly_blocks)
             .map(|(handle, block)| (handle, block.instructions))
             .collect();
         for (handle, instructions) in blocks {
@@ -142,7 +163,7 @@ impl SymbolResolvedTreeTables {
         let blocks: Vec<_> = tables
             .bodies
             .expressions
-            .iter_expressions()
+            .iter_expressions_from(frontier.expressions)
             .filter_map(|(handle, node)| match node {
                 crate::source_resolved::expression::ExpressionNode::Block(block)
                     if block.statement_nodes.is_empty() && !block.statements.is_empty() =>
@@ -167,7 +188,7 @@ impl SymbolResolvedTreeTables {
         for data_definition in roots
             .data_definitions
             .iter()
-            .skip(frontier.data_definitions.len())
+            .skip(frontier.data_definitions)
         {
             tables.insert_data_definition(
                 &transplant,
@@ -178,7 +199,7 @@ impl SymbolResolvedTreeTables {
         for domain_definition in roots
             .domain_definitions
             .iter()
-            .skip(frontier.domain_definitions.len())
+            .skip(frontier.domain_definitions)
         {
             tables.insert_type_reference(&transplant, &domain_definition.target_type);
             for operator in operator_definitions.span_or_empty(domain_definition.operators) {
@@ -186,7 +207,7 @@ impl SymbolResolvedTreeTables {
             }
         }
 
-        for proposition in roots.propositions.iter().skip(frontier.propositions.len()) {
+        for proposition in roots.propositions.iter().skip(frontier.propositions) {
             for binder in proposition_binders.span_or_empty(proposition.binders) {
                 if let crate::source_resolved::proposition::PropositionBinderKind::Const {
                     type_reference,
@@ -205,7 +226,7 @@ impl SymbolResolvedTreeTables {
             }
         }
 
-        for trait_definition in roots.traits.iter().skip(frontier.traits.len()) {
+        for trait_definition in roots.traits.iter().skip(frontier.traits) {
             tables.insert_platform(
                 &transplant,
                 trait_machine_signatures.span_or_empty(trait_definition.machines),
@@ -222,7 +243,7 @@ impl SymbolResolvedTreeTables {
             .iter()
             .enumerate()
             .filter(|(ordinal, machine)| {
-                *ordinal >= frontier.machines.len()
+                *ordinal >= frontier.machines
                     || completed
                         .binary_search(&(machine.symbol.arena_index(), machine.symbol.generation()))
                         .is_ok()
@@ -238,11 +259,11 @@ impl SymbolResolvedTreeTables {
             );
         }
 
-        for operator in roots.operators.iter().skip(frontier.operators.len()) {
+        for operator in roots.operators.iter().skip(frontier.operators) {
             tables.insert_operator(&transplant, operator);
         }
 
-        for measure in roots.measures.iter().skip(frontier.measures.len()) {
+        for measure in roots.measures.iter().skip(frontier.measures) {
             if let Some(parameter) = &measure.parameter {
                 tables.insert_type_reference(&transplant, &parameter.type_reference);
             }
@@ -418,12 +439,12 @@ impl crate::SymbolResolvedTrees {
 
     pub fn append_completed_body_tables(
         &mut self,
-        predecessor: &Self,
+        frontier: crate::tables::TableAppendFrontier,
         completed_machines: &[symbols::SymbolHandle],
     ) {
         let tables = crate::tables::SymbolResolvedTreeTables::from_body_completion(
             self,
-            predecessor,
+            frontier,
             completed_machines,
         );
         self.tables.bodies.expressions = tables.bodies.expressions;

@@ -116,15 +116,71 @@ pub(super) struct ResolvedStaticOperand {
     Rejoin all declaration-owned static operand graphs after row normalization.
     The receiving telescope continues to check operand categories and contracts.
 */
-pub(super) fn bind(program: &mut SymbolResolvedTrees) -> Result<(), Diagnostic> {
-    let members = Members::collect(program);
+pub(super) fn bind(
+    program: &mut SymbolResolvedTrees,
+    first_storage: crate::resolution::lowering::lowerer::StorageWatermarks,
+    first_roots: crate::resolution::lowering::lowerer::RootWatermarks,
+) -> Result<(), Diagnostic> {
     let expressions = program
         .tables
         .bodies
         .expressions
-        .iter_expressions()
-        .filter_map(|(handle, node)| matches!(node, ExpressionNode::Call(_)).then_some(handle))
+        .iter_expressions_from(first_storage.expressions)
+        .filter_map(|(handle, node)| {
+            matches!(node, ExpressionNode::Call(call) if !call.machine_arguments.is_empty())
+                .then_some(handle)
+        })
         .collect::<Vec<_>>();
+    let statements = program
+        .tables
+        .declarations
+        .state_statements
+        .iter_from(first_storage.state_statements)
+        .filter_map(|(handle, statement)| {
+            matches!(statement, Statement::Call(call) if !call.machine_arguments.is_empty())
+                .then_some(handle)
+        })
+        .collect::<Vec<_>>();
+    let has_new_data_cleanups = program
+        .roots
+        .data_definitions
+        .iter()
+        .skip(first_roots.data_definitions)
+        .any(|data| data.cleanup_selection.is_some());
+    let has_new_domain_selections = program
+        .roots
+        .domain_definitions
+        .iter()
+        .skip(first_roots.domain_definitions)
+        .any(|domain| domain.cleanup_selection.is_some() || domain.access_policy.is_some());
+    let first_child_type = if program.conformances.len() > first_roots.conformances {
+        0
+    } else {
+        first_storage.child_type_references
+    };
+    let references = program
+        .tables
+        .declarations
+        .child_type_references
+        .iter_from(first_child_type)
+        .filter_map(|(handle, reference)| match reference {
+            TypeReference::Named { symbol, name, .. }
+                if !symbol.is_valid() && name.as_str().contains("::") =>
+            {
+                Some((handle, name.clone()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if expressions.is_empty()
+        && statements.is_empty()
+        && !has_new_data_cleanups
+        && !has_new_domain_selections
+        && references.is_empty()
+    {
+        return Ok(());
+    }
+    let members = Members::collect(program);
     for expression in expressions {
         let ExpressionNode::Call(call) =
             program.tables.bodies.expressions.expression_mut(expression)
@@ -163,13 +219,6 @@ pub(super) fn bind(program: &mut SymbolResolvedTrees) -> Result<(), Diagnostic> 
             &resolved,
         )?;
     }
-    let statements = program
-        .tables
-        .declarations
-        .state_statements
-        .iter()
-        .filter_map(|(handle, statement)| matches!(statement, Statement::Call(_)).then_some(handle))
-        .collect::<Vec<_>>();
     for statement in statements {
         let Statement::Call(call) = program
             .tables
@@ -209,59 +258,65 @@ pub(super) fn bind(program: &mut SymbolResolvedTrees) -> Result<(), Diagnostic> 
             &resolved,
         )?;
     }
-    let mut result = Ok(());
-    let symbols = &program.symbols;
-    let table = &mut program.tables.bodies.expressions;
-    program.roots.data_definitions.for_each_mut(|data| {
-        if result.is_ok()
-            && let Some(argument) = &mut data.cleanup_selection
-        {
-            result = bind_argument(
-                argument,
-                None,
-                &members,
-                symbols,
-                table,
-                &mut Vec::new(),
-                &mut Vec::new(),
-            );
-        }
-    });
-    result?;
-    let mut result = Ok(());
-    program.roots.domain_definitions.for_each_mut(|domain| {
-        for argument in domain
-            .cleanup_selection
-            .iter_mut()
-            .chain(domain.access_policy.iter_mut())
-        {
-            if result.is_err() {
-                break;
+    if has_new_data_cleanups {
+        let mut result = Ok(());
+        let symbols = &program.symbols;
+        let table = &mut program.tables.bodies.expressions;
+        let mut index = 0;
+        program.roots.data_definitions.for_each_mut(|data| {
+            let current = index;
+            index += 1;
+            if current < first_roots.data_definitions {
+                return;
             }
-            result = bind_argument(
-                argument,
-                None,
-                &members,
-                symbols,
-                table,
-                &mut Vec::new(),
-                &mut Vec::new(),
-            );
-        }
-    });
-    result?;
-    let references = program
-        .tables
-        .declarations
-        .child_type_references
-        .iter()
-        .filter_map(|(handle, reference)| match reference {
-            TypeReference::Named { symbol, name, .. } if !symbol.is_valid() => {
-                Some((handle, name.clone()))
+            if result.is_ok()
+                && let Some(argument) = &mut data.cleanup_selection
+            {
+                result = bind_argument(
+                    argument,
+                    None,
+                    &members,
+                    symbols,
+                    table,
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                );
             }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+        });
+        result?;
+    }
+    if has_new_domain_selections {
+        let mut result = Ok(());
+        let symbols = &program.symbols;
+        let table = &mut program.tables.bodies.expressions;
+        let mut index = 0;
+        program.roots.domain_definitions.for_each_mut(|domain| {
+            let current = index;
+            index += 1;
+            if current < first_roots.domain_definitions {
+                return;
+            }
+            for argument in domain
+                .cleanup_selection
+                .iter_mut()
+                .chain(domain.access_policy.iter_mut())
+            {
+                if result.is_err() {
+                    break;
+                }
+                result = bind_argument(
+                    argument,
+                    None,
+                    &members,
+                    symbols,
+                    table,
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                );
+            }
+        });
+        result?;
+    }
     for (handle, name) in references {
         let Some((owner, member)) = name.as_str().rsplit_once("::") else {
             continue;

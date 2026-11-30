@@ -37,7 +37,7 @@ mod propositions;
 mod qualified_calls;
 pub(crate) mod recursive_tail_calls;
 pub(crate) mod requirement_namespaces;
-mod scopes;
+pub(crate) mod scopes;
 pub(crate) use scopes::{owned_conformance_namespace, owned_conformance_realization};
 mod paths;
 pub(crate) use paths::qualified_declaration_owners;
@@ -172,20 +172,28 @@ fn assign_program_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     generic_origin_frontier: usize,
+    storage: crate::resolution::lowering::lowerer::StorageWatermarks,
     runtime_callable_scopes: &mut crate::resolution::names::runtime_callable_scopes::RuntimeCallableScopes,
     runtime_callable_contracts: &[crate::source_resolved::callable_values::RuntimeCallableContractHandle],
 ) -> Vec<Diagnostic> {
     let mut diagnostics = assign_top_level_symbols(program, symbols);
     // Parameter symbols exist after declaration assignment. A witness is a child of its
     // exact binding, and becomes visible only to that binding's lexical successors.
-    let symbols_with_openings = if !program
+    let symbols_with_openings = if program
         .tables
         .declarations
         .child_type_references
         .package_openings
-        .is_empty()
+        .storage_slice()
+        .len()
+        > storage.package_openings
     {
-        if let Err(error) = symbol_table::bind_package_openings(program) {
+        if let Err(error) = symbol_table::bind_package_openings(
+            program,
+            storage.state_parameters,
+            storage.state_statements,
+            storage.package_openings,
+        ) {
             diagnostics.push(error);
             return diagnostics;
         }
@@ -198,14 +206,25 @@ fn assign_program_symbols(
         diagnostics.push(error);
         return diagnostics;
     }
-    let mut callable_openings =
-        match runtime_callable_types::CallableOpenings::of(program, runtime_callable_contracts) {
-            Ok(openings) => openings,
-            Err(errors) => {
-                diagnostics.extend(errors);
-                return diagnostics;
-            }
-        };
+    let declaration_scopes = match scopes::DeclarationScopeIndex::build(program, symbols) {
+        Ok(scopes) => scopes,
+        Err(errors) => {
+            diagnostics.extend(errors);
+            return diagnostics;
+        }
+    };
+    let mut callable_openings = match runtime_callable_types::CallableOpenings::of(
+        program,
+        runtime_callable_contracts,
+        None,
+        Some(&declaration_scopes.declaration_type_scopes),
+    ) {
+        Ok(openings) => openings,
+        Err(errors) => {
+            diagnostics.extend(errors);
+            return diagnostics;
+        }
+    };
     assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
     assign_type_reference_symbols(program, symbols, &mut callable_openings);
     if let Err(errors) = runtime_callable_types::assign_signatures(
@@ -213,6 +232,7 @@ fn assign_program_symbols(
         symbols,
         runtime_callable_contracts,
         &callable_openings,
+        Some(&declaration_scopes.declaration_type_scopes),
     ) {
         diagnostics.extend(errors);
         return diagnostics;
@@ -226,11 +246,15 @@ fn assign_program_symbols(
         symbols,
         runtime_callable_contracts,
         &callable_openings,
+        true,
+        Some(&declaration_scopes),
     ) {
         diagnostics.extend(errors);
     }
     assign_domain_fact_symbols(program, symbols);
-    if let Err(errors) = assign_machine_signature_reference_symbols(program, symbols) {
+    if let Err(errors) =
+        assign_machine_signature_reference_symbols(program, symbols, Some(&declaration_scopes))
+    {
         diagnostics.extend(errors);
     }
     diagnostics
@@ -399,13 +423,14 @@ pub(crate) fn assign_symbols(
     requirement_namespaces::install_evidence(program, &mut symbols, evidence);
     scopes::record_declaration_owners(program, &mut symbols)?;
     program.symbols = symbols;
-    let runtime_callable_contracts = symbol_table::append_runtime_callable_symbols(program);
+    let runtime_callable_contracts = symbol_table::append_runtime_callable_symbols(program, 0);
     crate::resolution::lowering::operand_owners::bind_program(program, operand_bindings)?;
     let symbols = program.symbols.clone();
     let diagnostics = assign_program_symbols(
         program,
         &symbols,
         generic_origin_frontier,
+        crate::resolution::lowering::lowerer::StorageWatermarks::default(),
         runtime_callable_scopes,
         &runtime_callable_contracts,
     );
@@ -416,11 +441,13 @@ pub(crate) fn assign_symbols(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn assign_symbols_against_resolved_base(
     program: &mut SymbolResolvedTrees,
     sources: Arc<SourceMap>,
     source_scoped_top_level_bindings: Vec<crate::source_symbols::SourceScopedTopLevelBinding>,
     roots: crate::resolution::lowering::lowerer::RootWatermarks,
+    storage: crate::resolution::lowering::lowerer::StorageWatermarks,
     const_declarations: &[crate::resolution::lowering::lowerer::PendingConstDeclaration],
     namespace_declarations: &NamespaceDeclarations,
     generic_origin_frontier: usize,
@@ -454,13 +481,15 @@ pub(crate) fn assign_symbols_against_resolved_base(
     requirement_namespaces::install_evidence(program, &mut symbols, evidence);
     scopes::record_declaration_owners(program, &mut symbols)?;
     program.symbols = symbols;
-    let runtime_callable_contracts = symbol_table::append_runtime_callable_symbols(program);
+    let runtime_callable_contracts =
+        symbol_table::append_runtime_callable_symbols(program, storage.runtime_callable_contracts);
     crate::resolution::lowering::operand_owners::bind_program(program, operand_bindings)?;
     let symbols = program.symbols.clone();
     let diagnostics = assign_program_symbols(
         program,
         &symbols,
         generic_origin_frontier,
+        storage,
         runtime_callable_scopes,
         &runtime_callable_contracts,
     );
@@ -480,6 +509,10 @@ pub(crate) fn assign_constant_expression_symbols(
     program: &mut SymbolResolvedTrees,
     initializers: impl IntoIterator<Item = crate::source_resolved::expression::ExpressionHandle>,
 ) {
+    let initializers = initializers.into_iter().collect::<Vec<_>>();
+    if initializers.is_empty() {
+        return;
+    }
     let attached_machines = scopes::attached_machines(program);
     let binder_roles = scopes::BinderRoles::of(program, &program.symbols);
     let declarations = &mut program.tables.declarations;
@@ -535,14 +568,29 @@ pub(crate) use lookup::{
     qualified_payload_free_case_type,
 };
 
+/// Temporarily move `program.symbols` out so symbol-reading passes can mutate
+/// declaration and body arenas without cloning the whole `SymbolTable`.
+fn with_borrowed_symbols<T>(
+    program: &mut SymbolResolvedTrees,
+    run: impl FnOnce(&mut SymbolResolvedTrees, &SymbolTable) -> T,
+) -> T {
+    let symbols = std::mem::take(&mut program.symbols);
+    let result = run(program, &symbols);
+    program.symbols = symbols;
+    result
+}
+
 /// Assign declaration identities before resolving a batch of body locals.
 pub(crate) fn assign_declarations(
     lowerer: &mut Lowerer,
     syntax: &syntax_trees::SyntaxTrees,
 ) -> Result<(), Vec<Diagnostic>> {
+    lowerer.declarations_extended = true;
+    lowerer.declaration_scopes = None;
     let integers = spelled_integers(syntax);
     let operand_bindings = crate::resolution::lowering::operand_owners::bindings(lowerer)?;
-    let seeded_roots = lowerer.seed.as_ref().map(|seed| seed.roots);
+    let seeded_roots = lowerer.seed.map(|seed| (seed.roots, seed.storage));
+    let first_machine = seeded_roots.map_or(0, |(roots, _)| roots.machines);
     match seeded_roots {
         None => assign_symbols(
             &mut lowerer.symbol_resolved_trees,
@@ -555,7 +603,7 @@ pub(crate) fn assign_declarations(
             &mut lowerer.runtime_callable_scopes,
             &integers,
         )?,
-        Some(roots) => {
+        Some((roots, storage)) => {
             let sources = lowerer.sources.take().ok_or_else(|| {
                 vec![Diagnostic::error(
                     "seeded symbol resolution requires retained source custody",
@@ -566,6 +614,7 @@ pub(crate) fn assign_declarations(
                 sources,
                 std::mem::take(&mut lowerer.source_scoped_top_level_bindings),
                 roots,
+                storage,
                 &lowerer.pending_const_declarations,
                 &lowerer.namespace_declarations,
                 lowerer.bound_generic_application_origins,
@@ -586,6 +635,36 @@ pub(crate) fn assign_declarations(
         &lowerer.pending_outcome_specific_contracts,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
+    qualified_calls::validate_from(
+        &lowerer.symbol_resolved_trees,
+        lowerer.validated_expressions,
+        lowerer.validated_statements,
+    )?;
+    let new_machines = lowerer
+        .symbol_resolved_trees
+        .machines
+        .iter()
+        .skip(first_machine)
+        .map(|machine| machine.symbol)
+        .collect::<Vec<_>>();
+    let header_overlaps = repeated_locals::check_bindings_for_machines(
+        &lowerer.symbol_resolved_trees,
+        &new_machines,
+        None,
+    )?;
+    lowerer
+        .symbol_resolved_trees
+        .generic_binding_overlaps
+        .extend(header_overlaps);
+    let current = crate::resolution::lowering::lowerer::StorageWatermarks::capture(
+        &lowerer.symbol_resolved_trees,
+    );
+    lowerer.validated_expressions = current.expressions;
+    lowerer.validated_statements = current.state_statements;
+    lowerer.bound_state_parameters = current.state_parameters;
+    lowerer.bound_state_statements = current.state_statements;
+    lowerer.bound_package_openings = current.package_openings;
+    lowerer.bound_runtime_callable_contracts = current.runtime_callable_contracts;
     Ok(())
 }
 
@@ -598,56 +677,113 @@ pub(crate) fn assign_body_symbols(
     lowerer: &mut Lowerer,
     selected_machines: &[symbols::SymbolHandle],
 ) -> Result<(), Vec<Diagnostic>> {
-    symbol_table::append_body_symbols(&mut lowerer.symbol_resolved_trees, selected_machines)?;
-    symbol_table::bind_package_openings(&mut lowerer.symbol_resolved_trees)
-        .map_err(|error| vec![error])?;
-    let runtime_callable_contracts =
-        symbol_table::append_runtime_callable_symbols(&mut lowerer.symbol_resolved_trees);
+    let added_states =
+        symbol_table::append_body_symbols(&mut lowerer.symbol_resolved_trees, selected_machines)?;
+    if added_states {
+        lowerer.added_body_states = true;
+        lowerer.declaration_scopes = None;
+    }
+    symbol_table::bind_package_openings(
+        &mut lowerer.symbol_resolved_trees,
+        lowerer.bound_state_parameters,
+        lowerer.bound_state_statements,
+        lowerer.bound_package_openings,
+    )
+    .map_err(|error| vec![error])?;
+    let runtime_callable_contracts = symbol_table::append_runtime_callable_symbols(
+        &mut lowerer.symbol_resolved_trees,
+        lowerer.bound_runtime_callable_contracts,
+    );
     lowerer
         .runtime_callable_scopes
         .bind_program(&mut lowerer.symbol_resolved_trees)
         .map_err(|error| vec![error])?;
-    let symbols = lowerer.symbol_resolved_trees.symbols.clone();
+    let assign_all_declarations = added_states || !lowerer.is_pure_body_completion();
+    let declaration_scopes = match &lowerer.declaration_scopes {
+        Some(scopes) => Arc::clone(scopes),
+        None => {
+            let built = Arc::new(scopes::DeclarationScopeIndex::build(
+                &lowerer.symbol_resolved_trees,
+                &lowerer.symbol_resolved_trees.symbols,
+            )?);
+            lowerer.declaration_scopes = Some(Arc::clone(&built));
+            built
+        }
+    };
     let callable_openings = runtime_callable_types::CallableOpenings::of(
         &lowerer.symbol_resolved_trees,
         &runtime_callable_contracts,
+        Some(selected_machines),
+        Some(&declaration_scopes.declaration_type_scopes),
     )?;
-    runtime_callable_types::assign_signatures(
-        &mut lowerer.symbol_resolved_trees,
-        &symbols,
-        &runtime_callable_contracts,
-        &callable_openings,
-    )?;
-    assign_generic_application_origin_symbols(
-        &mut lowerer.symbol_resolved_trees,
-        &symbols,
-        lowerer.bound_generic_application_origins,
-    );
+    let bound_generic_application_origins = lowerer.bound_generic_application_origins;
+    with_borrowed_symbols(&mut lowerer.symbol_resolved_trees, |program, symbols| {
+        runtime_callable_types::assign_signatures(
+            program,
+            symbols,
+            &runtime_callable_contracts,
+            &callable_openings,
+            Some(&declaration_scopes.declaration_type_scopes),
+        )?;
+        assign_generic_application_origin_symbols(
+            program,
+            symbols,
+            bound_generic_application_origins,
+        );
+        assign_statement_reference_symbols(
+            program,
+            symbols,
+            selected_machines,
+            Some(&declaration_scopes),
+        )?;
+        assign_contract_reference_symbols(
+            program,
+            symbols,
+            &runtime_callable_contracts,
+            &callable_openings,
+            assign_all_declarations,
+            Some(&declaration_scopes),
+        )
+    })?;
     lowerer.bound_generic_application_origins = lowerer
         .symbol_resolved_trees
         .tables
         .types
         .generic_application_origins
         .len();
-    assign_statement_reference_symbols(
-        &mut lowerer.symbol_resolved_trees,
-        &symbols,
-        selected_machines,
-    )?;
-    assign_contract_reference_symbols(
-        &mut lowerer.symbol_resolved_trees,
-        &symbols,
-        &runtime_callable_contracts,
-        &callable_openings,
-    )?;
     contracts::finalize_outcome_specific_contract_symbols(
         &mut lowerer.symbol_resolved_trees,
         &lowerer.pending_outcome_specific_contracts,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
-    qualified_calls::validate(&lowerer.symbol_resolved_trees)?;
-    lowerer.symbol_resolved_trees.generic_binding_overlaps =
-        repeated_locals::check_bindings(&lowerer.symbol_resolved_trees)?;
+    qualified_calls::validate_from(
+        &lowerer.symbol_resolved_trees,
+        lowerer.validated_expressions,
+        lowerer.validated_statements,
+    )?;
+    let body_overlaps = repeated_locals::check_bindings_for_machines(
+        &lowerer.symbol_resolved_trees,
+        selected_machines,
+        Some(&declaration_scopes.declaration_type_scopes),
+    )?;
+    let selected = crate::resolution::SelectedMachines::new(selected_machines);
+    lowerer
+        .symbol_resolved_trees
+        .generic_binding_overlaps
+        .retain(|overlap| !selected.contains(overlap.machine));
+    lowerer
+        .symbol_resolved_trees
+        .generic_binding_overlaps
+        .extend(body_overlaps);
+    let current = crate::resolution::lowering::lowerer::StorageWatermarks::capture(
+        &lowerer.symbol_resolved_trees,
+    );
+    lowerer.validated_expressions = current.expressions;
+    lowerer.validated_statements = current.state_statements;
+    lowerer.bound_state_parameters = current.state_parameters;
+    lowerer.bound_state_statements = current.state_statements;
+    lowerer.bound_package_openings = current.package_openings;
+    lowerer.bound_runtime_callable_contracts = current.runtime_callable_contracts;
     Ok(())
 }
 

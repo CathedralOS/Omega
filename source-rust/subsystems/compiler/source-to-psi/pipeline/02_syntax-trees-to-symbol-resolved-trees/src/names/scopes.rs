@@ -467,8 +467,60 @@ pub(super) struct TraitLexicalScopes {
     inherited: arena::HandleKeyMap<SymbolHandle, Vec<SymbolHandle>>,
 }
 
+/*
+    Declaration-derived lookup tables shared across statement, contract,
+    callable, and local-binding passes. All four depend only on settled
+    declaration headers, so pure body completion batches read one published set.
+*/
+pub(crate) struct DeclarationScopeIndex {
+    pub(super) declaration_type_scopes: DeclarationTypeScopes,
+    pub(super) trait_lexical_scopes: TraitLexicalScopes,
+    pub(super) attached_machines: AttachedMachines,
+    pub(super) binder_roles: BinderRoles,
+}
+
+impl DeclarationScopeIndex {
+    pub(crate) fn build(
+        program: &SymbolResolvedTrees,
+        symbols: &SymbolTable,
+    ) -> Result<Self, Vec<diagnostics::Diagnostic>> {
+        Ok(Self {
+            declaration_type_scopes: DeclarationTypeScopes::of(program)?,
+            trait_lexical_scopes: TraitLexicalScopes::of(program, symbols),
+            attached_machines: attached_machines(program),
+            binder_roles: BinderRoles::of(program, symbols),
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct RetainedDeclarationScopes(
+    pub(crate) Option<std::sync::Arc<DeclarationScopeIndex>>,
+);
+
+impl std::fmt::Debug for RetainedDeclarationScopes {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("RetainedDeclarationScopes")
+    }
+}
+
+impl record_storage::Record for RetainedDeclarationScopes {
+    fn write(
+        &self,
+        _: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        Ok(())
+    }
+
+    fn read<Context>(
+        _: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        Ok(Self::default())
+    }
+}
+
 impl TraitLexicalScopes {
-    pub(super) fn of(program: &SymbolResolvedTrees) -> Self {
+    pub(super) fn of(program: &SymbolResolvedTrees, symbols: &SymbolTable) -> Self {
         let inherited = program
             .traits
             .iter()
@@ -499,7 +551,7 @@ impl TraitLexicalScopes {
                 Some(declaring)
             } else {
                 trait_by_implementation
-                    .get(&program.symbols.get(root.symbol).declaration_owner)
+                    .get(&symbols.get(root.symbol).declaration_owner)
                     .copied()
             };
             if let Some(owner) = owner.filter(|owner| owner.is_valid()) {

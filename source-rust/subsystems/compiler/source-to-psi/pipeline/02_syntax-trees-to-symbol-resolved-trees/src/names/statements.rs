@@ -749,8 +749,15 @@ pub(super) fn assign_statement_reference_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     selected_machines: &[symbols::SymbolHandle],
+    declaration_scopes: Option<&super::scopes::DeclarationScopeIndex>,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
-    assign_machine_references(program, symbols, Some(selected_machines), &mut [])
+    assign_machine_references(
+        program,
+        symbols,
+        Some(selected_machines),
+        &mut [],
+        declaration_scopes,
+    )
 }
 
 /*
@@ -760,8 +767,9 @@ pub(super) fn assign_statement_reference_symbols(
 pub(super) fn assign_machine_signature_reference_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
+    declaration_scopes: Option<&super::scopes::DeclarationScopeIndex>,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
-    assign_machine_references(program, symbols, None, &mut [])
+    assign_machine_references(program, symbols, None, &mut [], declaration_scopes)
 }
 
 fn assign_machine_references(
@@ -769,11 +777,23 @@ fn assign_machine_references(
     symbols: &SymbolTable,
     selected_bodies: Option<&[symbols::SymbolHandle]>,
     lexical_inputs: &mut [crate::resolution::lowering::state::StateLexicalInputs],
+    declaration_scopes: Option<&super::scopes::DeclarationScopeIndex>,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
-    let attached_machines = super::scopes::attached_machines(program);
-    let binder_roles = super::scopes::BinderRoles::of(program, symbols);
-    let trait_scopes = super::scopes::TraitLexicalScopes::of(program);
-    let conformance_scopes = super::scopes::DeclarationTypeScopes::of(program)?;
+    if selected_bodies.is_some_and(|selected| selected.is_empty()) {
+        return Ok(());
+    }
+    let owned_scopes;
+    let scopes = match declaration_scopes {
+        Some(scopes) => scopes,
+        None => {
+            owned_scopes = super::scopes::DeclarationScopeIndex::build(program, symbols)?;
+            &owned_scopes
+        }
+    };
+    let attached_machines = &scopes.attached_machines;
+    let binder_roles = &scopes.binder_roles;
+    let trait_scopes = &scopes.trait_lexical_scopes;
+    let conformance_scopes = &scopes.declaration_type_scopes;
     let SymbolResolvedTrees {
         roots:
             crate::source_resolved::SymbolResolvedRoots {
@@ -848,8 +868,8 @@ fn assign_machine_references(
             ..
         } = &mut machine.storage;
         let machine_scope = MachineScope {
-            attached_machines: &attached_machines,
-            binder_roles: &binder_roles,
+            attached_machines,
+            binder_roles,
             resolution_indexes: &program.resolution_indexes,
             symbol: machine_symbol,
             lexical_requirements: trait_scopes.machine_requirements(machine.symbol),

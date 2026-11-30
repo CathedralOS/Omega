@@ -22,6 +22,8 @@ impl CallableOpenings {
     pub(super) fn of(
         program: &SymbolResolvedTrees,
         contracts: &[RuntimeCallableContractHandle],
+        selected_machines: Option<&[SymbolHandle]>,
+        declaration_type_scopes: Option<&DeclarationTypeScopes>,
     ) -> Result<Self, Vec<Diagnostic>> {
         let types = &program.tables.declarations.child_type_references;
         let mut captured = Self::default();
@@ -29,27 +31,32 @@ impl CallableOpenings {
             return Ok(captured);
         }
         let declarations = &program.tables.declarations.runtime_callable_contracts;
-        super::repeated_locals::inspect_bindings(program, &mut |reference, visible| {
-            visit_callables(types, reference, &mut |contract| {
-                if visible.is_empty() || !declarations.is_valid(contract) {
-                    return;
-                }
-                let parameters = visible
-                    .iter()
-                    .map(|binding| TypeParameter {
-                        symbol: binding.symbol,
-                        name: binding.name.clone(),
-                        kind: TypeParameterKind::SomeType,
-                        bounds: Default::default(),
-                    })
-                    .collect::<Vec<_>>();
-                let index = contract.arena_index() as usize;
-                if captured.0.len() <= index {
-                    captured.0.resize_with(index + 1, || None);
-                }
-                captured.0[index] = Some((contract, parameters));
-            });
-        })?;
+        super::repeated_locals::inspect_machine_bindings(
+            program,
+            selected_machines,
+            declaration_type_scopes,
+            &mut |reference, visible| {
+                visit_callables(types, reference, &mut |contract| {
+                    if visible.is_empty() || !declarations.is_valid(contract) {
+                        return;
+                    }
+                    let parameters = visible
+                        .iter()
+                        .map(|binding| TypeParameter {
+                            symbol: binding.symbol,
+                            name: binding.name.clone(),
+                            kind: TypeParameterKind::SomeType,
+                            bounds: Default::default(),
+                        })
+                        .collect::<Vec<_>>();
+                    let index = contract.arena_index() as usize;
+                    if captured.0.len() <= index {
+                        captured.0.resize_with(index + 1, || None);
+                    }
+                    captured.0[index] = Some((contract, parameters));
+                });
+            },
+        )?;
         Ok(captured)
     }
 
@@ -124,10 +131,21 @@ pub(super) fn assign_signatures(
     symbols: &SymbolTable,
     contracts: &[RuntimeCallableContractHandle],
     openings: &CallableOpenings,
+    declaration_type_scopes: Option<&DeclarationTypeScopes>,
 ) -> Result<(), Vec<Diagnostic>> {
+    if contracts.is_empty() {
+        return Ok(());
+    }
     let (_, proposition_slots, machine_identity_slots) =
         super::top_level::trait_parameter_tables(program);
-    let captured = DeclarationTypeScopes::of(program)?;
+    let owned_scopes;
+    let captured = match declaration_type_scopes {
+        Some(scopes) => scopes,
+        None => {
+            owned_scopes = DeclarationTypeScopes::of(program)?;
+            &owned_scopes
+        }
+    };
     for &handle in contracts {
         let mut declaration = program
             .tables
@@ -135,7 +153,7 @@ pub(super) fn assign_signatures(
             .runtime_callable_contracts
             .get(handle)
             .clone();
-        let inherited = callable_parameters(program, &captured, openings, handle)
+        let inherited = callable_parameters(program, symbols, captured, openings, handle)
             .map_err(|error| vec![error])?;
         let signature_symbol = declaration.signature.symbol;
         let tables = &mut program.tables;
@@ -199,6 +217,7 @@ pub(super) fn assign_signatures(
 
 pub(super) fn callable_parameters(
     program: &SymbolResolvedTrees,
+    symbols: &SymbolTable,
     captured: &DeclarationTypeScopes,
     openings: &CallableOpenings,
     handle: RuntimeCallableContractHandle,
@@ -210,18 +229,19 @@ pub(super) fn callable_parameters(
         .get(handle)
         .lexical_owner;
     let parameters = openings.parameters(handle).unwrap_or_default().to_vec();
-    owner_parameters(program, captured, openings, owner, parameters)
+    owner_parameters(program, symbols, captured, openings, owner, parameters)
 }
 
 pub(super) fn owner_parameters(
     program: &SymbolResolvedTrees,
+    symbols: &SymbolTable,
     captured: &DeclarationTypeScopes,
     openings: &CallableOpenings,
     mut owner: SymbolHandle,
     mut parameters: Vec<TypeParameter>,
 ) -> Result<Vec<TypeParameter>, Diagnostic> {
     let mut entered = Vec::new();
-    while owner.is_valid() && owner != program.symbols.root() {
+    while owner.is_valid() && owner != symbols.root() {
         if entered.contains(&owner) {
             return Err(Diagnostic::error(
                 "runtime callable lexical scopes contain a cycle",
@@ -345,14 +365,14 @@ pub(super) fn owner_parameters(
                 program.data_type_parameters(signature.type_parameters),
             );
         } else if !matches!(
-            program.symbols.get(owner).kind,
+            symbols.get(owner).kind,
             SymbolKind::State | SymbolKind::Parameter
         ) {
             return Err(Diagnostic::error(
                 "runtime callable lost its supplying type-parameter scope",
             ));
         }
-        owner = program.symbols.get(owner).parent;
+        owner = symbols.get(owner).parent;
     }
     if !owner.is_valid() {
         return Err(Diagnostic::error(

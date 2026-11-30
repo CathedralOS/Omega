@@ -224,9 +224,16 @@ struct AmbiguousUse {
 */
 pub(crate) fn validate_signature_free_requirement_compatibility(
     program: &SymbolResolvedTrees,
+    first_type_parameter: usize,
+    first_domain: usize,
 ) -> Vec<diagnostics::Diagnostic> {
     let mut uses = Vec::new();
-    for (_, parameter) in program.tables.declarations.data_type_parameters.iter() {
+    for (_, parameter) in program
+        .tables
+        .declarations
+        .data_type_parameters
+        .iter_from(first_type_parameter)
+    {
         let Some((requirement, _, rendered)) = super::authored_nominal_requirement(parameter)
         else {
             continue;
@@ -241,7 +248,7 @@ pub(crate) fn validate_signature_free_requirement_compatibility(
             &mut uses,
         );
     }
-    for domain in &program.domain_definitions {
+    for domain in program.domain_definitions.iter().skip(first_domain) {
         for route in &domain.authored_routes {
             if resolve_signature_free_machine(program, route).is_ok()
                 && resolve_signature_free_requirement(program, route).is_err()
@@ -259,6 +266,9 @@ pub(crate) fn validate_signature_free_requirement_compatibility(
                 &mut uses,
             );
         }
+    }
+    if uses.is_empty() {
+        return Vec::new();
     }
     uses.sort_by_key(|use_site| {
         (

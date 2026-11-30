@@ -29,14 +29,19 @@ use syntax_trees::types::TypeReferenceNode;
 */
 pub(super) fn prepare_initializer_destinations(
     program: &mut SymbolResolvedTrees,
+    first_const: usize,
 ) -> Result<(), Diagnostic> {
     use crate::source_resolved::data::DataMember;
     use crate::source_resolved::expression::ExpressionNode;
     use crate::source_resolved::types::TypeReference;
 
+    if program.const_declarations.len() <= first_const {
+        return Ok(());
+    }
     let mut pending = program
         .const_declarations
         .iter()
+        .skip(first_const)
         .filter_map(|declaration| {
             declaration
                 .declared_type

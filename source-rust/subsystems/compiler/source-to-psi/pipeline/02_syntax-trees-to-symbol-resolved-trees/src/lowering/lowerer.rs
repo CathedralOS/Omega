@@ -12,7 +12,6 @@
 use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
 use crate::resolution::declarations::declaration_selection::ConstantSelection;
 use crate::resolution::selections::service_reaches::PendingAuthoredServiceReach;
-use crate::resolution::tables::resolved_declarations;
 use crate::source_inputs::SourceMap;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::expression::ExpressionHandle;
@@ -232,8 +231,22 @@ pub(crate) struct Lowerer {
     pub(crate) expression_match_captures: Vec<MatchArmCapture>,
     /* Present when this lowerer extends a retained base. */
     pub(crate) seed: Option<BaseSeed>,
+    /* True once `assign_declarations` has extended declarations in this lowerer. */
+    pub(crate) declarations_extended: bool,
+    /* True if `append_body_symbols` allocated any new state symbol in this lowerer. */
+    pub(crate) added_body_states: bool,
+    /* Watermarks advanced as incremental body-symbol passes run in this lowerer. */
+    pub(crate) validated_expressions: usize,
+    pub(crate) validated_statements: usize,
+    pub(crate) bound_state_parameters: usize,
+    pub(crate) bound_state_statements: usize,
+    pub(crate) bound_package_openings: usize,
+    pub(crate) bound_runtime_callable_contracts: usize,
+    /* Declaration-derived lookup tables retained across pure body completion batches. */
+    pub(crate) declaration_scopes:
+        Option<Arc<crate::resolution::names::scopes::DeclarationScopeIndex>>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct RootWatermarks {
     pub(crate) const_declarations: usize,
     pub(crate) data_definitions: usize,
@@ -267,10 +280,72 @@ impl RootWatermarks {
         }
     }
 }
+
+/* Physical arena frontiers captured from a retained predecessor base. */
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct StorageWatermarks {
+    pub(crate) expressions: usize,
+    pub(crate) state_statements: usize,
+    pub(crate) state_parameters: usize,
+    pub(crate) child_type_references: usize,
+    pub(crate) package_openings: usize,
+    pub(crate) data_type_parameters: usize,
+    pub(crate) runtime_callable_contracts: usize,
+    pub(crate) signature_contracts: usize,
+    pub(crate) signature_invokes: usize,
+    pub(crate) assembly_blocks: usize,
+    pub(crate) evidence_forwardings: usize,
+    pub(crate) service_reach_definitions: usize,
+}
+
+impl StorageWatermarks {
+    pub(crate) fn capture(program: &SymbolResolvedTrees) -> Self {
+        let declarations = &program.tables.declarations;
+        Self {
+            expressions: program.tables.bodies.expressions.expression_slot_count(),
+            state_statements: declarations.state_statements.storage_slice().len(),
+            state_parameters: declarations.state_parameters.storage_slice().len(),
+            child_type_references: declarations.child_type_references.storage_slice().len(),
+            package_openings: declarations
+                .child_type_references
+                .package_openings
+                .storage_slice()
+                .len(),
+            data_type_parameters: declarations.data_type_parameters.storage_slice().len(),
+            runtime_callable_contracts: declarations
+                .runtime_callable_contracts
+                .storage_slice()
+                .len(),
+            signature_contracts: declarations.signature_contracts.storage_slice().len(),
+            signature_invokes: declarations.signature_invokes.storage_slice().len(),
+            assembly_blocks: declarations.assembly_blocks.storage_slice().len(),
+            evidence_forwardings: program.evidence_forwardings.len(),
+            service_reach_definitions: program.service_reaches.definitions().len(),
+        }
+    }
+}
+
 /* What a seeded lowerer keeps from its base until finishing consumes it. */
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct BaseSeed {
     pub(crate) roots: RootWatermarks,
-    pub(crate) source: Arc<SymbolResolvedTrees>,
+    pub(crate) storage: StorageWatermarks,
+}
+
+impl BaseSeed {
+    pub(crate) fn table_append_frontier(self) -> crate::source_resolved::TableAppendFrontier {
+        crate::source_resolved::TableAppendFrontier {
+            data_definitions: self.roots.data_definitions,
+            domain_definitions: self.roots.domain_definitions,
+            propositions: self.roots.propositions,
+            traits: self.roots.traits,
+            machines: self.roots.machines,
+            operators: self.roots.operators,
+            measures: self.roots.measures,
+            assembly_blocks: self.storage.assembly_blocks,
+            expressions: self.storage.expressions,
+        }
+    }
 }
 
 impl Lowerer {
@@ -323,13 +398,39 @@ impl Lowerer {
             match_subject_temps: std::collections::HashMap::new(),
             expression_match_captures: Vec::new(),
             seed: None,
+            declarations_extended: false,
+            added_body_states: false,
+            validated_expressions: 0,
+            validated_statements: 0,
+            bound_state_parameters: 0,
+            bound_state_statements: 0,
+            bound_package_openings: 0,
+            bound_runtime_callable_contracts: 0,
+            declaration_scopes: None,
         }
+    }
+
+    pub(crate) fn is_pure_body_completion(&self) -> bool {
+        !self.declarations_extended
+            && self.seed.is_some_and(|seed| {
+                seed.roots == RootWatermarks::capture(&self.symbol_resolved_trees)
+            })
+    }
+
+    pub(crate) fn seed_roots(&self) -> RootWatermarks {
+        self.seed
+            .map_or_else(RootWatermarks::default, |seed| seed.roots)
+    }
+
+    pub(crate) fn seed_storage(&self) -> StorageWatermarks {
+        self.seed
+            .map_or_else(StorageWatermarks::default, |seed| seed.storage)
     }
 
     /*
         Extend a retained base: its source frontier must be the exact prefix of
-        this lowerer's sources, and its declarations become the pending
-        sidecars a later stratum resolves against.
+        this lowerer's sources. Retained declarations keep their settled rows;
+        pending sidecars record only items lowered after this frontier.
     */
     pub(crate) fn seed_resolved_base(
         &mut self,
@@ -350,73 +451,18 @@ impl Lowerer {
                 "seeded symbol resolution source map does not retain the exact base frontier",
             )]);
         }
-        self.seed = Some(BaseSeed {
-            roots: RootWatermarks::capture(&base),
-            source: Arc::clone(&base),
-        });
-        let mut authored_by_owner: std::collections::HashMap<
-            symbols::SymbolHandle,
-            &crate::source_resolved::signature::AuthoredServiceReachRow,
-            arena::BuildIndexHasher,
-        > = std::collections::HashMap::with_capacity_and_hasher(
-            base.authored_service_reach_rows.len(),
-            arena::BuildIndexHasher,
-        );
-        for row in &base.authored_service_reach_rows {
-            authored_by_owner.entry(row.owner).or_insert(row);
-        }
-        let retained_reach =
-            |owner: symbols::SymbolHandle, row: semantic_vocabulary::ServiceReachRowId| {
-                PendingAuthoredServiceReach::Resolved {
-                    row,
-                    authored: authored_by_owner.get(&owner).copied().cloned(),
-                }
-            };
-        self.pending_machine_service_reaches = base
-            .machines
-            .iter()
-            .map(|machine| retained_reach(machine.symbol, machine.service_reach_row))
-            .collect();
-        for definition in &base.traits {
-            for offset in 0..definition.machines.len() {
-                let handle = handle_at_offset(definition.machines, offset);
-                let signature = resolved_declarations(&base)
-                    .trait_machine_signatures
-                    .get(handle);
-                let reaches = retained_reach(signature.symbol, signature.service_reach_row);
-                self.pending_signature_service_reaches
-                    .push(PendingSignatureServiceReach {
-                        location: PendingSignatureLocation::Trait(handle),
-                        owner: PendingSignatureOwner::Trait(definition.name.clone()),
-                        reaches,
-                    });
-            }
-        }
-        for (handle, parameter) in base.tables.declarations.data_type_parameters.iter() {
-            let Some(signature) = parameter.kind.contract_signature() else {
-                continue;
-            };
-            let reaches = retained_reach(signature.symbol, signature.service_reach_row);
-            self.pending_signature_service_reaches
-                .push(PendingSignatureServiceReach {
-                    location: PendingSignatureLocation::ParameterContract(handle),
-                    owner: PendingSignatureOwner::Requirement(parameter.name.clone()),
-                    reaches,
-                });
-        }
-        for (handle, contract) in base.tables.declarations.runtime_callable_contracts.iter() {
-            let signature = &contract.signature;
-            let reaches = retained_reach(signature.symbol, signature.service_reach_row);
-            self.pending_signature_service_reaches
-                .push(PendingSignatureServiceReach {
-                    location: PendingSignatureLocation::RuntimeCallable(handle),
-                    owner: PendingSignatureOwner::Requirement(signature.name.clone()),
-                    reaches,
-                });
-        }
+        let roots = RootWatermarks::capture(&base);
+        let storage = StorageWatermarks::capture(&base);
+        self.seed = Some(BaseSeed { roots, storage });
+        self.validated_expressions = storage.expressions;
+        self.validated_statements = storage.state_statements;
+        self.bound_state_parameters = storage.state_parameters;
+        self.bound_state_statements = storage.state_statements;
+        self.bound_package_openings = storage.package_openings;
+        self.bound_runtime_callable_contracts = storage.runtime_callable_contracts;
         self.bound_generic_application_origins =
             base.tables.types.generic_application_origins.len();
-        self.symbol_resolved_trees = base.as_ref().clone();
+        self.symbol_resolved_trees = Arc::unwrap_or_clone(base);
         Ok(())
     }
 
@@ -523,66 +569,6 @@ impl Lowerer {
         trees.pending_token_shape_comparisons = pending_token_shape_comparisons;
         trees
     }
-
-    // Signatures acquire their symbols after their pending reach is recorded.
-    pub(crate) fn pending_signature_reaches(
-        &self,
-    ) -> Result<
-        Vec<crate::resolution::selections::service_reaches::PendingSignatureServiceReach>,
-        Vec<Diagnostic>,
-    > {
-        self.pending_signature_service_reaches
-            .iter()
-            .map(|pending| {
-                let symbol = match pending.location {
-                    PendingSignatureLocation::Trait(handle) => {
-                        resolved_declarations(&self.symbol_resolved_trees)
-                            .trait_machine_signatures
-                            .get(handle)
-                            .symbol
-                    }
-                    PendingSignatureLocation::ParameterContract(handle) => {
-                        let parameter = resolved_declarations(&self.symbol_resolved_trees)
-                            .data_type_parameters
-                            .get(handle);
-                        parameter
-                            .kind
-                            .contract_signature()
-                            .ok_or_else(|| {
-                                vec![Diagnostic::error(
-                                    "pending service reach lost its parameter contract",
-                                )]
-                            })?
-                            .symbol
-                    }
-                    PendingSignatureLocation::RuntimeCallable(handle) => {
-                        resolved_declarations(&self.symbol_resolved_trees)
-                            .runtime_callable_contracts
-                            .get(handle)
-                            .signature
-                            .symbol
-                    }
-                };
-                Ok(
-                    crate::resolution::selections::service_reaches::PendingSignatureServiceReach {
-                        symbol,
-                        owner: pending.owner.clone(),
-                        reaches: pending.reaches.clone(),
-                    },
-                )
-            })
-            .collect()
-    }
-}
-
-fn handle_at_offset<T>(span: arena::HandleSpan<T>, offset: usize) -> arena::Handle<T> {
-    arena::Handle::from_parts(
-        span.start()
-            .arena_index()
-            .checked_add(u32::try_from(offset).expect("handle-span offset fits u32"))
-            .expect("handle-span offset overflow"),
-        span.start().generation(),
-    )
 }
 
 #[derive(Debug, Clone, Copy)]

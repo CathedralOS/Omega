@@ -80,16 +80,25 @@ fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
 }
 
 pub(crate) fn normalize(program: &mut SymbolResolvedTrees, work: &[SymbolHandle]) {
-    let attached = attached_machines(program);
-    let entry_names = EntryNames::of(program, &attached);
+    if work.is_empty() {
+        return;
+    }
     let mut work = work.iter().copied().map(symbol_key).collect::<Vec<_>>();
     work.sort_unstable();
+    let mut entry_names: Option<EntryNames> = None;
     for machine_position in 0..program.machines.len() {
         let machine = &program.machines[machine_position];
-        if work.binary_search(&symbol_key(machine.symbol)).is_err()
-            || !unambiguous_canonical_entry(program, &entry_names, machine)
-        {
+        if work.binary_search(&symbol_key(machine.symbol)).is_err() {
             continue;
+        }
+        if machine.attached_data_symbol.is_valid() {
+            let names = entry_names.get_or_insert_with(|| {
+                let attached = attached_machines(program);
+                EntryNames::of(program, &attached)
+            });
+            if !unambiguous_canonical_entry(program, names, machine) {
+                continue;
+            }
         }
         let states = machine.states;
         let Some(&entry_handle) = program.machine_state_handles(states).first() else {
