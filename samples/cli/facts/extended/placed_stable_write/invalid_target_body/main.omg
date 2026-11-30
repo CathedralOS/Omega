@@ -27,10 +27,48 @@ public ValueAccess satisfies |layout|::AccessPolicy {
     }
 }
 
-macos_arm64 machine update(view: @mutable ValueStorage in Value::Placed, other: @mutable ValueStorage in Value::Placed) { write_pair(view, other); }
-linux_arm64 machine update(view: @mutable ValueStorage in Value::Placed, other: @mutable ValueStorage in Value::Placed) { write_pair(view, other); }
-linux_x86_64 machine update(view: @mutable ValueStorage in Value::Placed, other: @mutable ValueStorage in Value::Placed) { write_pair(view, other); }
-windows_x86_64 machine update(view: @mutable ValueStorage in Value::Placed, other: @mutable ValueStorage in Value::Placed) { write_pair(view, other); }
+boundary trait SelectedBodyCheck {
+    machine require_tag(tag: u64) reaches none crashes Trap;
+}
+
+X86BodyCheck satisfies SelectedBodyCheck {
+    machine require_tag(tag: u64) crashes Trap {
+        transition tag == 17u64 { true -> done(), false -> wrong() }
+        machine done() {}
+        machine wrong() { crash Trap; }
+    }
+}
+
+ArmBodyCheck satisfies SelectedBodyCheck {
+    machine require_tag(tag: u64) crashes Trap {
+        transition tag == 29u64 { true -> done(), false -> wrong() }
+        machine done() {}
+        machine wrong() { crash Trap; }
+    }
+}
+
+boundary trait SelectedUpdateTarget {
+    machine update(view: @mutable ValueStorage in Value::Placed, other: @mutable ValueStorage in Value::Placed)
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+}
+
+X86UpdateTarget satisfies SelectedUpdateTarget {
+    machine update(view: @mutable ValueStorage in Value::Placed, other: @mutable ValueStorage in Value::Placed)
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    {
+        SelectedBodyCheck::require_tag(17u64);
+        write_pair(view, other);
+    }
+}
+
+ArmUpdateTarget satisfies SelectedUpdateTarget {
+    machine update(view: @mutable ValueStorage in Value::Placed, other: @mutable ValueStorage in Value::Placed)
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    {
+        SelectedBodyCheck::require_tag(29u64);
+        write_pair(view, other);
+    }
+}
 
 machine write_pair(view: @mutable ValueStorage in Value::Placed, other: @mutable ValueStorage in Value::Placed) {
     let observed: u64 = |layout|::read::<|layout|::Accessor<u64>, u64>(@other.number);
@@ -42,11 +80,21 @@ machine main() crashes Trap {
     let mutable companion: Value = Value { number: 43 };
     let companion_view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable companion);
     let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
-    update(view, companion_view);
+    SelectedUpdateTarget::update(view, companion_view);
     transition value.number == 29 && companion.number == 43 {
         true -> done(),
         _ -> wrong()
     }
     machine done() {}
     machine wrong() { crash Trap; }
+}
+
+machine x86_entry() crashes Trap {
+    SelectedBodyCheck::require_tag(17u64);
+    main();
+}
+
+machine arm_entry() crashes Trap {
+    SelectedBodyCheck::require_tag(29u64);
+    main();
 }
