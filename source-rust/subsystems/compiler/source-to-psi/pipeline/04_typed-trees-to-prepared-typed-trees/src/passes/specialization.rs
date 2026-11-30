@@ -2811,6 +2811,22 @@ fn substitute_arguments(
                 substitutions,
             )?;
         }
+        if let Site::Expression(handle) = site
+            && let ExpressionNode::Call(call) = program.expression_table.expression(handle)
+            && call.callback_result_relation.is_valid()
+        {
+            if let Some(selected) = selected_callable(call.callback_result_relation) {
+                let declaration = program
+                    .unique_machine_by_entry_state_symbol(selected)
+                    .map_or(selected, |(machine, _)| machine.symbol);
+                if let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle)
+                {
+                    call.callback_result_relation = declaration;
+                    call.target_symbol = declaration;
+                }
+            }
+            return Ok(());
+        }
         let call = site
             .static_fields_mut(program)
             .ok_or(Stop::Defect("a copied call lost its source occurrence"))?;

@@ -1990,6 +1990,8 @@ pub mod expression {
                         }
                         let mut call = call;
                         call.target_symbol = remapped(call.target_symbol, symbols);
+                        call.callback_result_relation =
+                            remapped(call.callback_result_relation, symbols);
                         if let Some(binding) = &mut call.authored_call_binding {
                             binding.selected = remapped(binding.selected, symbols);
                         }
@@ -2399,6 +2401,7 @@ pub mod expression {
                             target: call.target,
                             static_requirement_dispatch: call.static_requirement_dispatch,
                             static_machine_parameter: call.static_machine_parameter,
+                            callback_result_relation: call.callback_result_relation,
                             machine_arguments: call.machine_arguments,
                             quotient_operation: call.quotient_operation,
                             private_layout_operation: call.private_layout_operation,
@@ -4843,6 +4846,7 @@ pub mod expression {
                     x.runtime_call.is_none()
                         && y.runtime_call.is_none()
                         && x.target_symbol == y.target_symbol
+                        && x.callback_result_relation == y.callback_result_relation
                         && x.exact_coercion_target == y.exact_coercion_target
                         && x.target.as_str() == y.target.as_str()
                         && self.expressions_structurally_equal(x.receiver, y.receiver)
@@ -5157,6 +5161,9 @@ pub mod expression {
         pub receiver: ExpressionHandle,
         pub target_symbol: SymbolHandle,
         pub static_machine_parameter: SymbolHandle,
+        /// Static callback binder (or its selected machine after specialization)
+        /// for a proof-only `F::ensures(args, result)` result-relation projection.
+        pub callback_result_relation: SymbolHandle,
         pub target: Identifier,
         pub static_requirement_dispatch: Option<crate::source_state::StaticRequirementDispatch>,
         pub machine_arguments: Box<[StaticMachineArgument]>,

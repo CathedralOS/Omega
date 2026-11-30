@@ -1333,6 +1333,7 @@ fn expression_candidates(
                 == language_core::CallOperationalAcknowledgementOrigin::Source
                 && !unbound_contract_call
                 && !data_layout_query
+                && !call.callback_result_relation.is_valid()
                 && !program
                     .symbols
                     .builtin_function_for_symbol(call.target_symbol)

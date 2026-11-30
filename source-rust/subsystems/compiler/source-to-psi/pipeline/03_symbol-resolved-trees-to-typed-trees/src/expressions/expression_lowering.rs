@@ -1762,6 +1762,20 @@ pub(crate) mod expression {
                             {
                                 self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::Int)?;
                             }
+                            if call.callback_result_relation.is_valid() {
+                                if !self.proof_context {
+                                    return Err(Diagnostic::error(
+                                        "a callback result relation `F::ensures(...)` is proof-only and cannot appear in a runtime value expression",
+                                    ));
+                                }
+                                if !call.machine_arguments.is_empty()
+                                    || !call.evidence_arguments.is_empty()
+                                {
+                                    return Err(Diagnostic::error(
+                                        "a callback result relation `F::ensures(...)` accepts only value arguments and its result subject",
+                                    ));
+                                }
+                            }
                             if let Some(program) = self.program
                                 && is_proposition_call_target(&program.symbols, call.target_symbol)
                                 && !self.proof_context
@@ -1941,7 +1955,9 @@ pub(crate) mod expression {
                             } else {
                                 None
                             };
-                            let receiver = if quotient_operation.is_some() {
+                            let receiver = if quotient_operation.is_some()
+                                || call.callback_result_relation.is_valid()
+                            {
                                 typed::expression::ExpressionHandle::invalid()
                             } else {
                                 self.lower_optional(call.receiver)?
@@ -2036,6 +2052,7 @@ pub(crate) mod expression {
                                         target_symbol,
                                         target: lower_name(&call.target),
                                         static_machine_parameter: symbols::SymbolHandle::invalid(),
+                                        callback_result_relation: call.callback_result_relation,
                                         static_requirement_dispatch: None,
                                         machine_arguments,
                                         quotient_operation,

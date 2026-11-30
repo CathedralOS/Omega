@@ -200,6 +200,23 @@ pub(crate) fn enclosing_authored_terminates(
     }
 }
 
+fn nested_in_generic_machine(typed: &TypedTrees, symbol: symbols::SymbolHandle) -> bool {
+    if typed.symbols.get(symbol).kind != symbols::SymbolKind::Machine {
+        return false;
+    }
+    let mut current = typed.symbols.get(symbol).parent;
+    while current.is_valid() && typed.symbols.get(current).kind == symbols::SymbolKind::Machine {
+        if typed
+            .machine_by_symbol(current)
+            .is_some_and(|machine| !typed.machine_type_parameters(machine).is_empty())
+        {
+            return true;
+        }
+        current = typed.symbols.get(current).parent;
+    }
+    false
+}
+
 impl Program<'_> {
     pub(super) fn signature_envelope(
         &self,
@@ -279,7 +296,8 @@ impl Program<'_> {
                     })
             };
             direct
-                || (has_binder_instance.get(id) == Some(&true)
+                || ((has_binder_instance.get(id) == Some(&true)
+                    || nested_in_generic_machine(self.typed, *symbol))
                     && enclosing_authored_terminates(self.typed, *symbol))
         });
         let mut downgraded = self.symbols.map(|_, _| false);
@@ -350,7 +368,11 @@ impl Program<'_> {
                     .termination = crate::body::Termination::Silent;
             } else if !*is_downgraded
                 && authored_terminates.get(id) == Some(&true)
-                && has_binder_instance.get(id) == Some(&true)
+                && (has_binder_instance.get(id) == Some(&true)
+                    || self
+                        .symbols
+                        .get(id)
+                        .is_some_and(|symbol| nested_in_generic_machine(self.typed, *symbol)))
             {
                 self.signatures
                     .get_mut(id)
@@ -855,7 +877,11 @@ impl Program<'_> {
                     .termination = crate::body::Termination::Silent;
             } else if !*downgraded
                 && authored_terminates.get(id) == Some(&true)
-                && has_binder_instance.get(id) == Some(&true)
+                && (has_binder_instance.get(id) == Some(&true)
+                    || self
+                        .symbols
+                        .get(id)
+                        .is_some_and(|symbol| nested_in_generic_machine(self.typed, *symbol)))
             {
                 published
                     .get_mut(id)

@@ -474,6 +474,7 @@ impl SymbolCopy<'_, '_> {
                 self.expression_payloads(call.receiver);
                 self.expression_span_payloads(call.arguments);
                 call.target_symbol = self.symbol(call.target_symbol);
+                call.callback_result_relation = self.symbol(call.callback_result_relation);
                 call.requirement_application = self.type_reference(call.requirement_application);
                 if let Some(binding) = &mut call.authored_call_binding {
                     binding.selected = self.symbol(binding.selected);
@@ -1150,6 +1151,7 @@ mod tests {
                     authored_call_binding: None,
                     receiver: ExpressionHandle::invalid(),
                     target_symbol: original,
+                    callback_result_relation: SymbolHandle::invalid(),
                     target: DiagnosticName::generated("run"),
                     requirement_application: arena::Handle::invalid(),
                     machine_arguments: vec![StaticMachineArgument {

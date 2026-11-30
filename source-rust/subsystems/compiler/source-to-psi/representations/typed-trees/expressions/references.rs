@@ -5200,6 +5200,7 @@ mod conformance_occurrence_tests {
                     receiver: Default::default(),
                     target_symbol: Default::default(),
                     static_machine_parameter: Default::default(),
+                    callback_result_relation: Default::default(),
                     target: Default::default(),
                     static_requirement_dispatch: None,
                     machine_arguments: Box::new([]),

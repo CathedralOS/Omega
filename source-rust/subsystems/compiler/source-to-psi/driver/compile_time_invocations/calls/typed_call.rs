@@ -322,6 +322,7 @@ pub(super) fn declaration_call(target: SymbolHandle, name: Identifier) -> TableC
         receiver: ExpressionHandle::invalid(),
         target_symbol: target,
         static_machine_parameter: SymbolHandle::invalid(),
+        callback_result_relation: SymbolHandle::invalid(),
         target: name,
         static_requirement_dispatch: None,
         machine_arguments: Box::default(),

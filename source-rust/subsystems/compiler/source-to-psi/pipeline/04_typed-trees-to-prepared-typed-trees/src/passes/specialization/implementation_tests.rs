@@ -84,6 +84,7 @@ fn call(
         receiver: ExpressionHandle::invalid(),
         target_symbol: target,
         static_machine_parameter: SymbolHandle::invalid(),
+        callback_result_relation: SymbolHandle::invalid(),
         target: Identifier::generated(spelled),
         static_requirement_dispatch: None,
         machine_arguments: static_arguments.into_boxed_slice(),

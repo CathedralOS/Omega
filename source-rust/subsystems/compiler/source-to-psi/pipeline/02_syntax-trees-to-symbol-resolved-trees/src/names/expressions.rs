@@ -165,12 +165,21 @@ mod references {
             stamp_receiver_path_symbols_in_table(expression_table, receiver, head_symbol, symbol);
         }
 
-        let normalized = super::super::targets::normalize_expression_module_call(
-            symbols,
-            machine.type_parameters,
+        let callback_relation = super::super::expression_paths::resolve_callback_result_relation(
+            machine,
+            state_symbol,
+            call,
             expression_table,
-            expression,
+            symbols,
         );
+        let normalized = callback_relation.or_else(|| {
+            super::super::targets::normalize_expression_module_call(
+                symbols,
+                machine.type_parameters,
+                expression_table,
+                expression,
+            )
+        });
         let mut target_symbol = normalized.unwrap_or_else(|| {
             resolve_expression_table_call_target_symbol(
                 machine,
@@ -192,6 +201,9 @@ mod references {
         }
         if let ExpressionNode::Call(call) = expression_table.expression_mut(expression) {
             call.target_symbol = target_symbol;
+            if let Some(binder) = callback_relation {
+                call.callback_result_relation = binder;
+            }
             assign_call_machine_argument_symbols(
                 symbols,
                 machine,

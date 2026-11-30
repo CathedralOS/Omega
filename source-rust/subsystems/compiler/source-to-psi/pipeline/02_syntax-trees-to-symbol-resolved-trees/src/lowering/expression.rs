@@ -584,6 +584,7 @@ fn lower_nonbinary_expression_node_into_table(
                     authored_call_binding: None,
                     receiver,
                     target_symbol: SymbolHandle::invalid(),
+                    callback_result_relation: SymbolHandle::invalid(),
                     target: lower_name(syntax_trees, &call.target),
                     requirement_application,
                     machine_arguments,

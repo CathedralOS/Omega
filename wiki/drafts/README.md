@@ -109,8 +109,6 @@ superseded run is not a current correctness or performance claim.
   qualifications; delete after the implementation and source migration.
 - [Validation subjects](designs/validation_subjects.md): full subject checking and
   semantic dependency closure; delete after implementation.
-- [Static binder contract dependencies](designs/static_binder_contract_dependencies.md):
-  one published dependency term per axis; delete after publication and import work.
 - [Owning some packages](designs/owning_some_packages.md): hidden owned state,
   uniform representation and lifecycle; delete when the owning task closes.
 - [Operation-record implementations](designs/operation_record_implementations.md):

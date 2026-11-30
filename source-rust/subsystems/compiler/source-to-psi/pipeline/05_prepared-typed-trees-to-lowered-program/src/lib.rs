@@ -1619,6 +1619,7 @@ fn finish_reading_into<'source>(
     elaboration
         .static_reach_applications
         .sort_unstable_by_key(|row| (row.caller, row.site));
+    publish_forwarded_callback_relations(&program, &mut elaboration);
     // Real typed bodies retain their actual declarations in check forms too.
     // A synthetic frame has no such declaration and is recorded as undeclared.
     program.publish_theorem_parameters(&mut elaboration.module)?;
@@ -1917,6 +1918,112 @@ fn lower_program<'source>(
         declarations,
         worker_budget::current_workers() > 1,
     )
+}
+
+/// For each generic forwarding call (such as `forward2<G>` calling `forward::<G>`),
+/// remap any opaque callback result-relation declarations in the callee's published
+/// `ensures` from the callee's binder identities to the caller's binder identities,
+/// scoped to that exact invocation site.
+fn publish_forwarded_callback_relations(
+    program: &read::Program<'_>,
+    elaboration: &mut Elaboration,
+) {
+    if program.callback_result_relations.is_empty()
+        || elaboration.static_reach_applications.is_empty()
+    {
+        return;
+    }
+    let relation_of = |req: MachineId| {
+        program
+            .callback_result_relations
+            .iter()
+            .find(|(id, _, _)| *id == req)
+            .map(|(_, decl, _)| *decl)
+    };
+    for application in &elaboration.static_reach_applications {
+        let mut remap = Vec::new();
+        for argument in &application.arguments {
+            if let (Some(callee_decl), Some(caller_decl)) = (
+                relation_of(argument.requirement),
+                relation_of(argument.selected),
+            ) {
+                remap.push((callee_decl, caller_decl));
+            }
+        }
+        if remap.is_empty() {
+            continue;
+        }
+        let Some(callee_machine) = elaboration.module.machine(application.callee) else {
+            continue;
+        };
+        let remapped: Vec<_> = callee_machine
+            .contract
+            .ensures
+            .iter()
+            .filter_map(|clause| {
+                let mut cloned = clause.proposition.clone();
+                remap_callback_relation_proposition(&mut cloned, &remap).then_some(cloned)
+            })
+            .collect();
+        if remapped.is_empty() {
+            continue;
+        }
+        if let Some(caller_tables) = elaboration.tables.machines.get_mut(application.caller) {
+            for statement in remapped {
+                caller_tables
+                    .applied_operations
+                    .push(terminal_check_tables::AppliedOperation {
+                        callee: application.callee,
+                        site: Some(application.site),
+                        statement,
+                    });
+            }
+        }
+    }
+}
+
+fn remap_callback_relation_proposition(
+    proposition: &mut semantic_vocabulary::Proposition,
+    remap: &[(
+        semantic_vocabulary::ClauseDeclaration,
+        semantic_vocabulary::ClauseDeclaration,
+    )],
+) -> bool {
+    use semantic_vocabulary::{ClauseOperand, Proposition};
+    match proposition {
+        Proposition::DeclarationIdentity(identity) => {
+            let mut changed = false;
+            for value in &mut identity.values {
+                if let ClauseOperand::Application { declaration, .. } = &mut value.operand
+                    && let Some(&(_, replacement)) =
+                        remap.iter().find(|&&(from, _)| from == *declaration)
+                {
+                    *declaration = replacement;
+                    changed = true;
+                }
+            }
+            changed
+        }
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            parts.iter_mut().fold(false, |acc, part| {
+                acc | remap_callback_relation_proposition(part, remap)
+            })
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            remap_callback_relation_proposition(premise, remap)
+                | remap_callback_relation_proposition(conclusion, remap)
+        }
+        Proposition::IsMere(inner)
+        | Proposition::Squash(inner)
+        | Proposition::Boxed(inner)
+        | Proposition::Universal { body: inner, .. } => {
+            remap_callback_relation_proposition(inner, remap)
+        }
+        _ => false,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2329,10 +2436,28 @@ fn lower_program_with_parallel<'source>(
                         })?;
                         Some(terminal_check_tables::AppliedOperation {
                             callee,
+                            site: None,
                             statement: applied.statement.clone(),
                         })
                     }),
             );
+            // Each abstract static callback requirement establishes its opaque
+            // per-invocation result relation `F::ensures(args, r)` on normal return.
+            lowered
+                .tables
+                .applied_operations
+                .extend(
+                    source
+                        .callback_result_relations
+                        .iter()
+                        .map(
+                            |(callee, _, statement)| terminal_check_tables::AppliedOperation {
+                                callee: *callee,
+                                site: None,
+                                statement: statement.clone(),
+                            },
+                        ),
+                );
         }
         if let (Some(source), Some(typed)) = (declarations, typed_source)
             && let Some(own) = source.symbols.get(lowered_id)

@@ -1104,6 +1104,7 @@ pub mod expression {
                 authored_call_binding: None,
                 receiver,
                 target_symbol: SymbolHandle::from_arena_index(7),
+                callback_result_relation: SymbolHandle::invalid(),
                 target: DiagnosticName::generated("measure"),
                 requirement_application: arena::Handle::invalid(),
                 machine_arguments: Box::default(),
@@ -1264,7 +1265,7 @@ expression #31 = ArrayLiteral(#7+2) at 0:0..0 exposure None partition None occur
 expression #32 = Boolean(true) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #33 = Unary(TableUnaryExpression { operator: LogicalNot, operand: #32 }) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #34 = Cast(TableCastExpression { value: #33, target_type: #5, target_label: #11+1, domain: Exact, semantic_domain: #12+1, semantic_domain_arguments: #0@0+0, semantic_domain_symbol: #6, form: Value }) at 7:40..45 exposure None partition Some(CompilerDerivedSelectionPartition(9)) occurrences #0@0+0
-expression #35 = Call(TableCallExpression { callee: #0@0, target_is_static: true, authored_call_binding: None, receiver: #28, target_symbol: #7, target: "measure", requirement_application: #0@0, machine_arguments: [], arguments: #5+2, evidence_arguments: ["witness"], operational_acknowledgement: CallOperationalAcknowledgement { origin: Source, acknowledges_suspend: false, acknowledges_block: false } }) at 7:30..35 exposure Some(PublicInterface) partition None occurrences #6+2
+expression #35 = Call(TableCallExpression { callee: #0@0, target_is_static: true, authored_call_binding: None, receiver: #28, target_symbol: #7, callback_result_relation: #0@0, target: "measure", requirement_application: #0@0, machine_arguments: [], arguments: #5+2, evidence_arguments: ["witness"], operational_acknowledgement: CallOperationalAcknowledgement { origin: Source, acknowledges_suspend: false, acknowledges_block: false } }) at 7:30..35 exposure Some(PublicInterface) partition None occurrences #6+2
 expression #36 = Integer(IntegerLiteral { text: "0", landing: None }) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #37 = Range(TableRangeExpression { start: #36, end: #0@0, end_inclusive: false }) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #38 = String([72, 97, 108, 108]) at 0:0..0 exposure None partition None occurrences #0@0+0
@@ -2398,6 +2399,8 @@ capture #2 = #2
             Option<source_declarations::declaration_selection::ResolvedAuthoredCallBinding>,
         pub receiver: ExpressionHandle,
         pub target_symbol: SymbolHandle,
+        /// Static callback binder for a proof-only `F::ensures(args, result)` projection.
+        pub callback_result_relation: SymbolHandle,
         pub target: DiagnosticName,
         pub requirement_application: arena::Handle<crate::source_resolved::types::TypeReference>,
         pub machine_arguments: Box<[StaticMachineArgument]>,
