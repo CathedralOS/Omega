@@ -329,6 +329,20 @@ fn direct_service_reach(
     Ok(direct)
 }
 
+fn is_generated_accessor_boundary(
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    module.access.access_view_plans.iter().any(|plan| {
+        plan.fields.iter().any(|field| {
+            field
+                .operations
+                .iter()
+                .any(|operation| operation.boundary == boundary)
+        })
+    })
+}
+
 fn direct_operational(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
@@ -336,23 +350,26 @@ fn direct_operational(
     let own_crashes = direct_machine_crashes(machine);
     let mut flags = [false, false, own_crashes[0], own_crashes[1], false];
     for invocation in machine.boundary_invocations() {
-        let envelope = module
-            .execution
-            .callables
-            .boundary_envelope(invocation.boundary)
-            .ok_or("static reach call has no exact boundary operational contract")?;
         let boundary = module
             .boundary_machine(invocation.boundary)
             .ok_or("static reach call has no exact boundary contract")?;
         let crashes = crash_flags(&boundary.crash_routes);
-        flags[0] |= envelope.suspends;
-        flags[1] |= envelope.blocks;
+        if let Some(envelope) = module
+            .execution
+            .callables
+            .boundary_envelope(invocation.boundary)
+        {
+            flags[0] |= envelope.suspends;
+            flags[1] |= envelope.blocks;
+            flags[4] |= !matches!(
+                envelope.termination,
+                TerminalCallableTermination::Terminates { .. }
+            );
+        } else if !is_generated_accessor_boundary(module, invocation.boundary) {
+            return Err("static reach call has no exact boundary operational contract");
+        }
         flags[2] |= crashes[0];
         flags[3] |= crashes[1];
-        flags[4] |= !matches!(
-            envelope.termination,
-            TerminalCallableTermination::Terminates { .. }
-        );
     }
     for invocation in machine.callable_invocations() {
         let contract = module
@@ -965,4 +982,161 @@ pub fn template_commitment<'identity>(
     }
     terminal_psi::hash_portable_write_frame_dependency(&mut digest, write_frame);
     Ok(digest.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        BlockId, BoundaryMachineId, BoundaryRequirementKind, ContractId, EdgeId, OperationId,
+        StructuralTypeId,
+    };
+    use terminal_psi::{
+        Block, BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+        MachineContract, NominalDeclarationIdentity, Operation, OperationResult,
+        RegisterTargetApplicability, TerminalAccessFieldPlan, TerminalAccessViewPlan,
+        TerminalAccessor, TerminalAccessorKind, TerminalIdentityIndex, TerminalMachine,
+        TerminalMachineResult,
+    };
+
+    fn boundary_call_module(register_accessor_plan: bool) -> (TerminalModule, TerminalMachine) {
+        let machine_id = MachineId::new(1).unwrap();
+        let boundary_id = BoundaryMachineId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(machine_id);
+        module
+            .interfaces
+            .boundary_machines
+            .push(BoundaryMachineDeclaration {
+                id: boundary_id,
+                declaration: None,
+                numeric_intrinsic: None,
+                role: BoundaryDeclarationRole::Callable,
+                kind: BoundaryRequirementKind::Machine,
+                completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                unconditional_termination: false,
+                identity: TerminalIdentityIndex(0),
+                owner: NominalDeclarationIdentity::new(TerminalIdentityIndex(0)),
+                attachment: None,
+                parameter_order: Vec::new(),
+                scalar_parameters: Vec::new(),
+                crash_routes: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: BoundaryMachineResult::Unit,
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+                requires: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                fixed_service_reach: Vec::new(),
+                service_reach_is_installation_bound: false,
+                owning_service: None,
+                published_service_ceiling: Vec::new(),
+                published_synchronous_entries: Vec::new(),
+            });
+        if register_accessor_plan {
+            let carrier = StructuralTypeId::new(1).unwrap();
+            let layout = layout_plans::LayoutPlanReport {
+                schema_report_fingerprint: 1,
+                entries: vec![layout_plans::LayoutFieldEntryReport {
+                    field: "word".into(),
+                    member_identity: None,
+                    placement: layout_plans::LayoutPlacementReport::At { offset: 0 },
+                }],
+                offsets: None,
+                size: Some(8),
+                align: 8,
+            };
+            let access = access_admission::AccessFields::inaccessible(&layout).unwrap();
+            let placement = access_admission::validate_placement(
+                layout,
+                access,
+                access_vocabulary::BoundaryReach::from_services([]),
+            )
+            .unwrap();
+            module
+                .access
+                .access_view_plans
+                .push(TerminalAccessViewPlan {
+                    carrier,
+                    schema: carrier,
+                    view_identity: TerminalIdentityIndex(0),
+                    policy_identity: TerminalIdentityIndex(0),
+                    policy_plan_machine_identity: TerminalIdentityIndex(0),
+                    schema_identity: TerminalIdentityIndex(0),
+                    placement,
+                    fields: vec![TerminalAccessFieldPlan {
+                        access_slot: 0,
+                        view_field: TerminalIdentityIndex(0),
+                        schema_field: TerminalIdentityIndex(0),
+                        accessor: carrier,
+                        operations: vec![TerminalAccessor {
+                            boundary: boundary_id,
+                            kind: TerminalAccessorKind::Read,
+                        }],
+                    }],
+                });
+        }
+        let entry = BlockId::new(1).unwrap();
+        let mut block = Block::plain(
+            entry,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        block.operations.push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: boundary_id,
+                arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                completion_receipts: Vec::new(),
+                requirement_obligations: Vec::new(),
+            },
+        ));
+        let machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: machine_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry,
+            blocks: vec![block],
+            contract: MachineContract {
+                result: TerminalMachineResult::Unit,
+                ..MachineContract::empty(ContractId::new(1).unwrap())
+            },
+        };
+        (module, machine)
+    }
+
+    #[test]
+    fn generated_accessor_boundary_uses_pure_operational_contract_and_ordinary_missing_envelope_rejects()
+     {
+        let (positive_module, positive_machine) = boundary_call_module(true);
+        assert_eq!(
+            direct_operational(&positive_module, &positive_machine),
+            Ok([false, false, false, false, false])
+        );
+
+        let (negative_module, negative_machine) = boundary_call_module(false);
+        assert_eq!(
+            direct_operational(&negative_module, &negative_machine),
+            Err("static reach call has no exact boundary operational contract")
+        );
+    }
 }
