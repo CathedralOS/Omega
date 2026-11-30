@@ -56,7 +56,8 @@ pub use providers::{
 pub use reach_applications::{
     ClosedForwardedCall, ClosedReachApplication, ClosedReachArgument, ClosedReachCall,
     ClosedReachCallApplication, ClosedReachCapture, ClosedReachMachineBinding,
-    ClosedReachParameter, ClosedReachSchema, closed_reach_template_commitment,
+    ClosedReachParameter, ClosedReachSchema, ClosedWriteFrameDependency,
+    closed_reach_template_commitment,
 };
 pub use services::{InstallationReachDependency, ServiceDeclaration, TerminalRootServiceReach};
 

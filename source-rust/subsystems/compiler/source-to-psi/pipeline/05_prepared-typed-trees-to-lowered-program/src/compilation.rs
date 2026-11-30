@@ -213,6 +213,16 @@ fn collect_callee_summaries(
                         .machine(id)
                         .is_some_and(|body| !body.blocks.is_empty()))
                 .then_some(id),
+                fixed_root_write_frame: (root && inferred_inputs.binary_search(&id).is_err())
+                    .then(|| {
+                        let body = module.machine(id).filter(|body| !body.blocks.is_empty())?;
+                        terminal_semantics::borrowed_storage::portable_write_frame(
+                            module,
+                            &body.contract,
+                        )
+                        .ok()
+                    })
+                    .flatten(),
                 envelope: envelope.clone(),
                 crash_routes: outcome.crash_routes.clone(),
                 completes_normally: outcome.completes_normally,

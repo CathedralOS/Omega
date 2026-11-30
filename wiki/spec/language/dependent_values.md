@@ -309,9 +309,8 @@ governs that distinct outcome.
 
 ## Mutation frames
 
-Named decision: `published-write-frames`, settled 2026-11-10;
-[the design draft](../../drafts/designs/published_write_frames.md) records the
-change. A call's frame is the existing storage it may write. A caller's fact
+Named decision: `published-write-frames`, settled 2026-11-10.
+A call's frame is the existing storage it may write. A caller's fact
 about current storage survives the call when its storage dependencies are
 provably disjoint from the frame, aliases included. A checked body's frame is
 inferred, and it is part of the machine's published contract:

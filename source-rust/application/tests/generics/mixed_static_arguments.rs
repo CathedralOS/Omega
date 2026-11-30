@@ -169,6 +169,7 @@ machine main() crashes Trap {
         .iter_mut()
         .find(|machine| machine.id == owners[0].id)
         .unwrap();
+    let owner_contract = owner.contract.clone();
     let application = owner.closed_reach_application.as_mut().unwrap();
     application.suspension_dependency.parameters.clear();
     application.blocking_dependency.parameters.clear();
@@ -179,7 +180,16 @@ machine main() crashes Trap {
         &application.blocking_dependency,
         &application.crash_dependencies,
         &application.termination_dependency,
+        &application.write_frame_dependency,
         |_| None,
+        |formal, fields| {
+            terminal_semantics::borrowed_storage::portable_write_path(
+                module,
+                &owner_contract,
+                formal,
+                fields,
+            )
+        },
     )
     .unwrap();
     assert_eq!(

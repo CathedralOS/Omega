@@ -245,7 +245,7 @@ fn rich_module() -> TerminalModule {
         entry: block1,
         blocks: vec![entry_block, crash_block],
         contract: MachineContract {
-            parameters: vec![status.clone(), flag, source_i64, raw_f32],
+            parameters: vec![status, flag, source_i64, raw_f32],
             parameter_order: vec![BoundaryParameterKind::Scalar; 4],
             ..MachineContract::empty(ContractId::new(1).unwrap())
         },

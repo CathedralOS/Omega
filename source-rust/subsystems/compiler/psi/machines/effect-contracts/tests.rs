@@ -16,37 +16,267 @@ fn capability_flow_kind_names_are_stable() {
 
 #[test]
 fn template_commitments_bind_the_base_and_all_callback_dependencies() {
-    use super::{ContractDependency, template_contract_commitment};
+    use super::{
+        ContractDependency, PortableWriteEntry, PortableWriteFrameMapping,
+        PortableWriteFrameTarget, template_contract_commitment,
+    };
 
     let selected = ContractDependency::parameter(0, true);
     let absent: ContractDependency<bool, Vec<u32>> = false.into();
     let none_crashes = [absent.clone(), absent.clone()];
     let trap_crashes = [selected.clone(), absent.clone()];
-    let commit = |base, count, suspension, blocking, crashes, termination| {
-        template_contract_commitment(base, count, suspension, blocking, crashes, termination)
+    let empty_write_frame = Some(ContractDependency::default());
+    let projected_write_frame = Some(ContractDependency {
+        concrete: Vec::new(),
+        parameters: vec![
+            PortableWriteFrameMapping::Invoked { binder: 0 },
+            PortableWriteFrameMapping::Formal {
+                binder: 0,
+                callee_formal: 0,
+                target: PortableWriteFrameTarget::Exact(PortableWriteEntry::Structural {
+                    authored_parameter: 0,
+                    fields: Vec::new(),
+                }),
+            },
+        ],
+    });
+    let commit = |base, count, suspension, blocking, crashes, termination, write_frame| {
+        template_contract_commitment(
+            base,
+            count,
+            suspension,
+            blocking,
+            crashes,
+            termination,
+            write_frame,
+        )
     };
-    let expected = commit([7; 32], 1, &selected, &absent, &none_crashes, &absent).unwrap();
+    let expected = commit(
+        [7; 32],
+        1,
+        &selected,
+        &absent,
+        &none_crashes,
+        &absent,
+        &empty_write_frame,
+    )
+    .unwrap();
     assert_ne!(
         expected,
-        commit([6; 32], 1, &selected, &absent, &none_crashes, &absent).unwrap()
+        commit(
+            [6; 32],
+            1,
+            &selected,
+            &absent,
+            &none_crashes,
+            &absent,
+            &empty_write_frame
+        )
+        .unwrap()
     );
     assert_ne!(
         expected,
-        commit([7; 32], 2, &selected, &absent, &none_crashes, &absent).unwrap()
+        commit(
+            [7; 32],
+            2,
+            &selected,
+            &absent,
+            &none_crashes,
+            &absent,
+            &empty_write_frame
+        )
+        .unwrap()
     );
     assert_ne!(
         expected,
-        commit([7; 32], 1, &absent, &selected, &none_crashes, &absent).unwrap()
+        commit(
+            [7; 32],
+            1,
+            &absent,
+            &selected,
+            &none_crashes,
+            &absent,
+            &empty_write_frame
+        )
+        .unwrap()
     );
     assert_ne!(
         expected,
-        commit([7; 32], 1, &selected, &absent, &trap_crashes, &absent).unwrap()
+        commit(
+            [7; 32],
+            1,
+            &selected,
+            &absent,
+            &trap_crashes,
+            &absent,
+            &empty_write_frame
+        )
+        .unwrap()
     );
     assert_ne!(
         expected,
-        commit([7; 32], 1, &selected, &absent, &none_crashes, &selected).unwrap()
+        commit(
+            [7; 32],
+            1,
+            &selected,
+            &absent,
+            &none_crashes,
+            &selected,
+            &empty_write_frame
+        )
+        .unwrap()
     );
-    assert!(commit([7; 32], 0, &selected, &absent, &none_crashes, &absent).is_err());
+    assert_ne!(
+        expected,
+        commit(
+            [7; 32],
+            1,
+            &selected,
+            &absent,
+            &none_crashes,
+            &absent,
+            &None
+        )
+        .unwrap()
+    );
+    assert_ne!(
+        expected,
+        commit(
+            [7; 32],
+            1,
+            &selected,
+            &absent,
+            &none_crashes,
+            &absent,
+            &projected_write_frame
+        )
+        .unwrap()
+    );
+    assert!(
+        commit(
+            [7; 32],
+            0,
+            &selected,
+            &absent,
+            &none_crashes,
+            &absent,
+            &empty_write_frame
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn write_frame_dependency_evaluates_composes_and_absorbs_ceiling() {
+    use super::{
+        ContractDependency, PortableWriteEntry, WriteFrameBinderMapping, WriteFrameDependency,
+        WriteFrameTarget, commit_published_write_frame, evaluate_write_frame_dependency,
+        join_write_frame_dependency, normalize_write_frame_dependency,
+        substitute_write_frame_dependency,
+    };
+
+    let apply: WriteFrameDependency<u32> = Some(ContractDependency {
+        concrete: vec![],
+        parameters: vec![
+            WriteFrameBinderMapping::Invoked { binder: 0 },
+            WriteFrameBinderMapping::Formal {
+                binder: 0,
+                callee_formal: 0,
+                target: WriteFrameTarget::Exact {
+                    formal: 0,
+                    fields: vec![],
+                },
+            },
+        ],
+    });
+    let set_time = [(0u32, vec![10u32])];
+    let whole_entry = [(0u32, vec![])];
+    assert_eq!(
+        evaluate_write_frame_dependency(&apply, |_| Ok::<_, ()>(Some(&set_time[..]))).unwrap(),
+        Some(vec![(0, vec![10])])
+    );
+    assert_eq!(
+        evaluate_write_frame_dependency(&apply, |_| Ok::<_, ()>(Some(&whole_entry[..]))).unwrap(),
+        Some(vec![(0, vec![])])
+    );
+    assert_eq!(
+        evaluate_write_frame_dependency(&apply, |_| Ok::<_, ()>(None)).unwrap(),
+        None
+    );
+
+    // Forwarding through a subplace `entry.sub` prefixes `sub` onto callback writes.
+    let forward_targets = [WriteFrameTarget::Exact {
+        formal: 0,
+        fields: vec![1u32],
+    }];
+    let forwarded = substitute_write_frame_dependency(
+        &apply,
+        |_| &forward_targets,
+        |binder| Ok::<_, ()>(Ok(binder)),
+        64,
+    )
+    .unwrap();
+    assert_eq!(
+        evaluate_write_frame_dependency(&forwarded, |_| Ok::<_, ()>(Some(&set_time[..]))).unwrap(),
+        Some(vec![(0, vec![1, 10])])
+    );
+
+    // Whole target (indexed element) suppresses field suffixing.
+    let indexed_targets = [WriteFrameTarget::Whole {
+        formal: 0,
+        fields: vec![2u32],
+    }];
+    let indexed = substitute_write_frame_dependency(
+        &apply,
+        |_| &indexed_targets,
+        |binder| Ok::<_, ()>(Ok(binder)),
+        64,
+    )
+    .unwrap();
+    assert_eq!(
+        evaluate_write_frame_dependency(&indexed, |_| Ok::<_, ()>(Some(&set_time[..]))).unwrap(),
+        Some(vec![(0, vec![2])])
+    );
+
+    // Prefix minimization & ceiling absorption
+    let mut mixed: WriteFrameDependency<u32> = Some(ContractDependency {
+        concrete: vec![(0, vec![1, 2]), (0, vec![1]), (1, vec![3])],
+        parameters: vec![],
+    });
+    normalize_write_frame_dependency(&mut mixed);
+    assert_eq!(
+        mixed.as_ref().unwrap().concrete,
+        vec![(0, vec![1]), (1, vec![3])]
+    );
+    join_write_frame_dependency(&mut mixed, &None);
+    assert_eq!(mixed, None);
+
+    // Published write-frame commitment distinguishes empty, field, widened, and opaque.
+    let empty = commit_published_write_frame([9; 32], Some(&[]));
+    let opaque = commit_published_write_frame([9; 32], None);
+    let one = commit_published_write_frame(
+        [9; 32],
+        Some(&[PortableWriteEntry::Structural {
+            authored_parameter: 0,
+            fields: vec![("Entry".into(), "at".into())],
+        }]),
+    );
+    let two = commit_published_write_frame(
+        [9; 32],
+        Some(&[
+            PortableWriteEntry::Structural {
+                authored_parameter: 0,
+                fields: vec![("Entry".into(), "at".into())],
+            },
+            PortableWriteEntry::Structural {
+                authored_parameter: 0,
+                fields: vec![("Entry".into(), "owner".into())],
+            },
+        ]),
+    );
+    assert_ne!(empty, opaque);
+    assert_ne!(empty, one);
+    assert_ne!(one, two);
 }
 
 #[test]

@@ -91,8 +91,6 @@ superseded run is not a current correctness or performance claim.
   inbound-entry demands separate from provider plumbing; delete after migration.
 - [Required automatic discharge](designs/required_automatic_discharge.md):
   implement the proof floor and `--floor-only`, then delete the plan.
-- [Published write frames](designs/published_write_frames.md): retain inferred
-  write footprints in contracts, then delete the migration plan.
 - [Record or sum data](designs/record_or_sum_data.md): data holds fields or cases;
   migrate users instead of keeping two source dialects, then delete the plan.
 - [Typed static parameters](designs/typed_static_parameters.md): static callable
