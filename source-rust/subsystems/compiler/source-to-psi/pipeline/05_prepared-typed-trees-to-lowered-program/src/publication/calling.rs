@@ -18,7 +18,9 @@ use crate::{Elaboration, read::services};
 /// must have compared every source projection rather than picking one.
 pub(crate) struct PreparedCallingStorage {
     pub(crate) id: CallingSignatureId,
-    pub(crate) storage: CallingAbiStorage,
+    pub(crate) parameters: Vec<terminal_psi::CallingAbiParameter>,
+    pub(crate) result: Option<semantic_vocabulary::StructuralTypeId>,
+    pub(crate) telescope: application_identity::callback_declarations::BoundaryTelescope,
     pub(crate) formals: Vec<semantic_vocabulary::CallingGenericFormal>,
     pub(crate) default_eligible: bool,
     pub(crate) physical_owner: semantic_vocabulary::CallingDeclarationOwner,
@@ -460,7 +462,14 @@ pub(crate) fn publish(
                 formals: prepared.formals.clone(),
                 default_eligible: prepared.default_eligible,
                 physical_owner: Ok(prepared.physical_owner),
-                storage: Ok(prepared.storage.clone()),
+                storage: Ok(CallingAbiStorage {
+                    parameters: prepared.parameters.clone(),
+                    result: prepared.result,
+                    telescope: crate::read::calling_abis::intern_telescope(
+                        prepared.telescope.clone(),
+                        &mut identities,
+                    ),
+                }),
             });
         }
         declarations.sort_by_key(|row| row.id);

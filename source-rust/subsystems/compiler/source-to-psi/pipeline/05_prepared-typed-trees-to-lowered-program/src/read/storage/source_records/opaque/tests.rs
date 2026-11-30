@@ -169,7 +169,7 @@ fn by_value_abi_publishes_carrier_bytes_and_preserves_the_opaque_claim() {
     program
         .publish_source_declarations(machine, &correspondence, &mut module)
         .unwrap();
-    let mut abi = CallingAbiStorage {
+    let mut abi = terminal_psi::CallingAbiStorage {
         parameters: vec![terminal_psi::CallingAbiParameter {
             structural_type: opaque,
             callback_backing: Some(opaque),
@@ -183,7 +183,12 @@ fn by_value_abi_publishes_carrier_bytes_and_preserves_the_opaque_claim() {
         },
     };
     program
-        .publish_opaque_carriers(machine, carriers, std::iter::once(&abi), &mut module)
+        .publish_opaque_carriers(
+            machine,
+            carriers,
+            std::iter::once((abi.parameters.as_slice(), abi.result)),
+            &mut module,
+        )
         .unwrap();
     assert!(module.types.opaque_representations.is_empty());
     assert_eq!(
@@ -193,7 +198,12 @@ fn by_value_abi_publishes_carrier_bytes_and_preserves_the_opaque_claim() {
     abi.parameters[0].access = StructuralAccess::Owned;
     let carriers = program.prepare_opaque_carriers(machine).unwrap();
     program
-        .publish_opaque_carriers(machine, carriers, std::iter::once(&abi), &mut module)
+        .publish_opaque_carriers(
+            machine,
+            carriers,
+            std::iter::once((abi.parameters.as_slice(), abi.result)),
+            &mut module,
+        )
         .unwrap();
     let [relation] = module.types.opaque_representations.as_slice() else {
         panic!("one by-value selection")

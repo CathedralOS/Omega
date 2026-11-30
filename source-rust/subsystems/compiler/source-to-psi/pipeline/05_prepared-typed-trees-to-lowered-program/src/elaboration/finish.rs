@@ -387,9 +387,11 @@ pub(super) fn finish_reading_into<'source>(
     program.publish_opaque_carriers(
         diagnostic,
         opaque_carriers,
-        descriptions
-            .iter()
-            .flat_map(|rows| rows.signatures.iter().map(|row| &row.storage)),
+        descriptions.iter().flat_map(|rows| {
+            rows.signatures
+                .iter()
+                .map(|row| (row.parameters.as_slice(), row.result))
+        }),
         &mut elaboration.module,
     )?;
     // A call can forward a loan. Its published result and storage contracts

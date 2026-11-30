@@ -779,7 +779,13 @@ pub mod calling_applications {
             }]);
         }
 
+        let portable = |scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>| {
+            scope
+                .portable_application_identity(typed)
+                .and_then(|identity| typed.type_identity_text(identity))
+        };
         let mut instances = Vec::new();
+        let mut covered = Vec::new();
         for conformance in typed
             .conformances()
             .iter()
@@ -798,6 +804,19 @@ pub mod calling_applications {
                     parameters.len()
                 ));
             }
+            if let Some(identity) =
+                crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+                    typed,
+                    conformance,
+                )
+                .and_then(|scope| scope.declaring_scope(typed, boundary.symbol))
+                .and_then(|scope| portable(&scope))
+            {
+                if covered.contains(&identity) {
+                    continue;
+                }
+                covered.push(identity);
+            }
             instances.push(BoundaryPolicyInstance {
                 arguments,
                 argument_owner: conformance.symbol,
@@ -813,24 +832,6 @@ pub mod calling_applications {
         // conformance already covers keeps that conformance's instance.
         // These are the applied roots the service catalog also reads, so
         // an application has an instance exactly when it has a surface.
-        let portable = |scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>| {
-            scope
-                .portable_application_identity(typed)
-                .and_then(|identity| typed.type_identity_text(identity))
-        };
-        let mut covered = typed
-            .conformances()
-            .iter()
-            .filter(|conformance| conformance.trait_symbol == boundary.symbol)
-            .filter_map(|conformance| {
-                crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
-                    typed,
-                    conformance,
-                )
-                .and_then(|scope| scope.declaring_scope(typed, boundary.symbol))
-                .and_then(|scope| portable(&scope))
-            })
-            .collect::<Vec<_>>();
         for root in typed.applied_trait_roots() {
             root.visit(typed, &mut |scope| {
                 // Only a use that applies the boundary by itself: its one

@@ -2,7 +2,7 @@
 
 pub(in crate::read) mod callables;
 pub(crate) mod calling;
-pub(in crate::read) mod calling_abis;
+pub(crate) mod calling_abis;
 pub(in crate::read) mod calls;
 #[cfg(test)]
 mod calls_visibility_tests;

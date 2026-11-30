@@ -330,11 +330,6 @@ impl Program<'_> {
                 return Err("calling ABI source copies disagree on their declaration in the selected checked context".into());
             }
             let telescope = original.telescope.as_ref().map_err(Clone::clone)?;
-            if !telescope.binders.is_empty() || !telescope.direct_callbacks.is_empty() {
-                return Err(
-                    "calling ABI callback storage has no retained shared projection".into(),
-                );
-            }
             let projection = original.storage.as_ref().map_err(Clone::clone)?;
             if projection.parameters.len() != telescope.parameters.len() {
                 return Err("calling ABI source parameters differ from its telescope".into());
@@ -594,7 +589,7 @@ impl PreparedCallingAbis {
     }
 }
 
-fn intern_telescope(
+pub(crate) fn intern_telescope(
     source: BoundaryTelescope,
     identities: &mut TerminalIdentityTableBuilder,
 ) -> CallingSignatureTelescope {
@@ -1236,6 +1231,66 @@ mod tests {
                 .err()
                 .unwrap(),
             "calling ABI source copies disagree on declared result storage in the selected checked context"
+        );
+    }
+
+    #[test]
+    fn calling_storage_retains_callback_telescopes_and_rejects_disagreements() {
+        let (typed, mut row, _) = fixture();
+        let requirement_identity = "CallbackTrait::handle".to_owned();
+        let requirement = semantic_vocabulary::callback_requirement_id(&requirement_identity);
+        let binder = semantic_vocabulary::nominal_callback_binder_id("Service::read", 0, "Handler");
+        let direct_id =
+            semantic_vocabulary::nominal_callback_native_parameter_id("Service::read", "handler");
+        let telescope = BoundaryTelescope {
+            parameters: Vec::new(),
+            binders: vec![
+                application_identity::callback_declarations::BoundaryCallbackBinderDeclaration {
+                    binder,
+                    requirement,
+                    static_machine_ordinal: 0,
+                    requirement_identity: requirement_identity.clone(),
+                    invokes_synchronously: false,
+                },
+            ],
+            direct_callbacks: vec![
+                application_identity::callback_declarations::BoundaryDirectCallbackDeclaration {
+                    name: "handler".into(),
+                    identity: direct_id,
+                    native_ordinal: 0,
+                    binder,
+                    requirement,
+                },
+            ],
+        };
+        row.projections[0].telescope = Ok(telescope.clone());
+        let mut program = Program::new(&typed, false);
+        let entry = MachineId::new(1).unwrap();
+        program.begin_declaration_storage(entry, 0).unwrap();
+        let storage = program.calling_abi_projected_storage(entry, &row).unwrap();
+        assert_eq!(storage.telescope, telescope);
+        let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+        let interned = intern_telescope(storage.telescope, &mut identities);
+        let table = identities.build();
+        assert_eq!(interned.binders.len(), 1);
+        assert_eq!(
+            table.text(interned.binders[0].requirement_identity),
+            Some(requirement_identity.as_str())
+        );
+        assert_eq!(interned.direct_callbacks.len(), 1);
+        assert_eq!(interned.direct_callbacks[0].binder, binder);
+
+        // Negative twin: a duplicate source projection with a different callback
+        // telescope in the same context must still be rejected.
+        let source = row.projections[0].source;
+        let result = row.projections[0].storage.as_ref().unwrap().result;
+        row.projections.push(projection(source, result));
+        assert_eq!(
+            program
+                .calling_abi_projected_storage(entry, &row)
+                .err()
+                .unwrap(),
+            "calling ABI source copies disagree on callback parameters in the selected checked context"
         );
     }
 

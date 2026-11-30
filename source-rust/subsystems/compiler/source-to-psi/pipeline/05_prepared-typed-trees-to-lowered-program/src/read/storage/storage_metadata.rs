@@ -5,7 +5,6 @@
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::Checked;
-use terminal_psi::{CallingAbiStorage, CallingRuntimeFormal, CallingSignatureTelescope};
 
 use crate::publication::calling::PreparedCallingStorage;
 use crate::read::Program;
@@ -139,12 +138,6 @@ impl Program<'_> {
                         .telescope
                         .as_ref()
                         .map_err(|reason| crate::read::unavailable(context, reason.clone()))?;
-                    if !telescope.binders.is_empty() || !telescope.direct_callbacks.is_empty() {
-                        return Err(crate::read::unavailable(
-                            context,
-                            "calling metadata needs its exact published callback catalog",
-                        ));
-                    }
                     let projection = original
                         .storage
                         .as_ref()
@@ -215,22 +208,7 @@ impl Program<'_> {
                                 .map_err(|reason| crate::read::unavailable(context, reason))?,
                         )
                     };
-                    let storage = CallingAbiStorage {
-                        parameters,
-                        result,
-                        telescope: CallingSignatureTelescope {
-                            parameters: telescope
-                                .parameters
-                                .iter()
-                                .map(|formal| CallingRuntimeFormal {
-                                    identity: formal.identity,
-                                    native_ordinal: formal.native_ordinal,
-                                })
-                                .collect(),
-                            binders: Vec::new(),
-                            direct_callbacks: Vec::new(),
-                        },
-                    };
+                    let storage = (parameters, result, telescope.clone());
                     if agreed.as_ref().is_some_and(|prior| prior != &storage) {
                         return Err(crate::read::unavailable(
                             context,
@@ -239,7 +217,7 @@ impl Program<'_> {
                     }
                     agreed = Some(storage);
                 }
-                let storage = agreed.ok_or_else(|| {
+                let (parameters, result, telescope) = agreed.ok_or_else(|| {
                     crate::read::unavailable(
                         context,
                         "calling ABI has no exact source storage projection",
@@ -247,7 +225,9 @@ impl Program<'_> {
                 })?;
                 descriptions.push(PreparedCallingStorage {
                     id: signature.id,
-                    storage,
+                    parameters,
+                    result,
+                    telescope,
                     formals: selected.formals.clone(),
                     default_eligible: selected.default_eligible,
                     physical_owner: *physical_owner,
