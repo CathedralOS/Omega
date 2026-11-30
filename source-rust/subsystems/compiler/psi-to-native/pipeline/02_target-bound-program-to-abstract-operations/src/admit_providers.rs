@@ -57,6 +57,7 @@ impl PreparedRetainedNativeProviders<'_> {
             ),
             boundary_application_coverage: Some(self.execution.boundary_application_coverage()),
             behavior_exclusions: proposal.behavior_exclusions(),
+            verified_component_exclusions: &[],
             isolated_execution_grant,
             providers: ProviderAdmissionRequest {
                 engine: provider_admission::ExecutionEngine::Native,
@@ -152,6 +153,8 @@ pub struct NativeAdmissionRequest<'request, 'execution> {
     pub providers: ProviderAdmissionRequest<'request, 'execution>,
     pub boundary_application_coverage: Option<&'request TerminalBoundaryApplicationCoverage>,
     pub behavior_exclusions: &'request native_behavior_exclusions::BehaviorExclusions,
+    pub verified_component_exclusions:
+        &'request [native_behavior_exclusions::VerifiedComponentBoundaryExclusion<'request>],
     pub isolated_execution_grant: Option<&'request provider_admission::IsolatedExecutionGrant>,
 }
 
@@ -159,6 +162,7 @@ pub struct AdmittedNativeRealization<'execution> {
     pub input: VerifiedNativeArtifactInput,
     pub providers: AdmittedNativeProviders<'execution>,
     pub boundary_application_coverage: Option<TerminalBoundaryApplicationCoverage>,
+    pub behavior_exclusion_receipt: native_behavior_exclusions::BehaviorExclusionReceipt,
 }
 
 pub fn admit_prepared_native_realization<'execution>(
@@ -319,14 +323,14 @@ pub fn admit_prepared_native_realization<'execution>(
     };
     let mut providers =
         admit_native_providers(&input.admission_source(), artifact, &scoped_providers)?;
-    input.optimization_input().validate_behavior_exclusions(
+    let behavior_exclusion_receipt = input.optimization_input().verify_behavior_exclusions(
+        artifact,
         request.behavior_exclusions,
         scoped_providers.selected_provider_plans,
+        providers.terminal_authority_closure_review(),
         scoped_providers.profile,
+        request.verified_component_exclusions,
     )?;
-    request
-        .behavior_exclusions
-        .validate_physical_authority_closure(providers.terminal_authority_closure_review())?;
     if let Some(grant) = request.isolated_execution_grant {
         providers.check_isolated_execution_grant(grant)?;
     }
@@ -343,6 +347,7 @@ pub fn admit_prepared_native_realization<'execution>(
         input,
         providers,
         boundary_application_coverage: request.boundary_application_coverage.cloned(),
+        behavior_exclusion_receipt,
     })
 }
 

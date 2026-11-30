@@ -311,6 +311,7 @@ pub(crate) fn prepare_lower_and_check(
         exported_providers: admitted.exports,
         representations: admitted.representations,
         declarations: admitted.declarations,
+        exclusions: admitted.exclusions,
         native_supplies,
         roots,
         default_provider_selections,
@@ -515,6 +516,15 @@ pub(crate) fn prepare_lower_and_check(
         for supply in &pass.native_supplies {
             usage_roots.extend([supply.selection.subject, supply.selection.requirement]);
         }
+        for exclusion in &pass.exclusions {
+            if let build_model::behavior_exclusions::AuthoredBehaviorExclusionKind::Service {
+                service_symbol,
+                ..
+            } = exclusion.kind
+            {
+                usage_roots.push(service_symbol);
+            }
+        }
         pass.timings.record_scope(stages::OBSERVE_USAGE, |_| {
             declaration_usage
                 .observe(
@@ -547,7 +557,7 @@ pub(crate) fn prepare_lower_and_check(
         explicit_providers: pass.explicit_providers,
         grants: admitted.grants,
         declarations: pass.declarations,
-        exclusions: admitted.exclusions,
+        exclusions: pass.exclusions,
         native_supplies: pass.native_supplies,
         declaration_usage,
     })
@@ -607,6 +617,7 @@ struct ProductSourcePass<'a, 'f> {
     representations:
         Vec<crate::source_state::opaque_representations::OpaqueRepresentationSelection>,
     declarations: crate::compile_product::declarations::AdmittedProductDeclarations,
+    exclusions: Vec<build_model::behavior_exclusions::AuthoredBehaviorExclusion>,
     native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     roots: ProductRoots,
     default_provider_selections: Vec<provider_choice_inputs::ProviderSelection>,

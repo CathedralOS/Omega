@@ -943,6 +943,7 @@ fn admit_fixture(
         },
         boundary_application_coverage: Some(&coverage),
         behavior_exclusions: &exclusions,
+        verified_component_exclusions: &[],
         isolated_execution_grant: None,
     };
     let admitted = artifact_lowering::test_support::admit_native_realization(

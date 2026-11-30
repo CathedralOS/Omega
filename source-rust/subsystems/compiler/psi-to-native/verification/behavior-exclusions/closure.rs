@@ -1,16 +1,25 @@
 //! Inspect the pre-optimization operations reachable under this target's selected
 //! provider plans. Keep a prohibited behavior distinct from a gap in retained evidence.
 
-use crate::{BehaviorExclusion, BehaviorExclusions};
+use crate::{BehaviorExclusion, BehaviorExclusionReceipt, BehaviorExclusions};
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{
-    BlockId, BoundaryMachineId, InvocationSite, MachineId, OperationId, ServiceId,
+    BlockId, BoundaryMachineId, InvocationSite, MachineId, OperationId, ScalarType, ServiceId,
 };
 use std::collections::VecDeque;
 use terminal_psi::{
-    ProviderCandidateConformance, TerminalModule, UnoptimizedBehaviorOperation,
+    OperationKind, ProviderCandidateConformance, TerminalModule, UnoptimizedBehaviorOperation,
     UnoptimizedMachineBehavior,
 };
+
+/// Verified exclusion receipt supplied by an independently compiled component
+/// export for one exact boundary slot in the receiving consumer module.
+#[derive(Clone, Copy)]
+pub struct VerifiedComponentBoundaryExclusion<'a> {
+    pub boundary: BoundaryMachineId,
+    pub supplier_module: &'a TerminalModule,
+    pub receipt: &'a BehaviorExclusionReceipt,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProhibitedSite {
@@ -166,7 +175,9 @@ impl BehaviorExclusionReport {
 
 impl BehaviorExclusions {
     pub fn has_semantic_exclusions(&self) -> bool {
-        !self.crash_causes().is_empty() || !self.services().is_empty()
+        !self.crash_causes().is_empty()
+            || !self.services().is_empty()
+            || !self.absent_service_identities().is_empty()
     }
 
     /// Check every admitted machine, including dynamically reached private
@@ -179,11 +190,37 @@ impl BehaviorExclusions {
         providers: &build_providers::selections::SelectedProviderPlanFacts,
         deployment_target: &str,
     ) -> Result<(), Vec<Diagnostic>> {
+        self.validate_semantic_scope_with_components(
+            module,
+            entry,
+            selected_machines,
+            providers,
+            deployment_target,
+            &[],
+        )
+    }
+
+    pub fn validate_semantic_scope_with_components(
+        &self,
+        module: &TerminalModule,
+        entry: MachineId,
+        selected_machines: Option<&[MachineId]>,
+        providers: &build_providers::selections::SelectedProviderPlanFacts,
+        deployment_target: &str,
+        verified_components: &[VerifiedComponentBoundaryExclusion<'_>],
+    ) -> Result<(), Vec<Diagnostic>> {
         if !self.has_semantic_exclusions() {
             return Ok(());
         }
         let check = |entries: &[MachineId]| {
-            establish_behavior_exclusions(module, entries, self, providers, deployment_target)
+            establish_behavior_exclusions_with_components(
+                module,
+                entries,
+                self,
+                providers,
+                deployment_target,
+                verified_components,
+            )
         };
         if let Some(machines) = selected_machines {
             if machines.binary_search(&entry).is_err() {
@@ -223,7 +260,7 @@ impl BehaviorExclusionReport {
                 && let Some(identity) = module
                     .service(id)
                     .and_then(|row| module.identities.text(row.identity))
-                && let Some((_, name)) = identity.rsplit_once("::")
+                && let Some(name) = short_service_name(identity)
             {
                 // The short label is only for display. Always report the complete
                 // declaration identity when two services could share that label.
@@ -247,12 +284,37 @@ impl BehaviorExclusionReport {
     }
 }
 
+fn short_service_name(identity: &str) -> Option<&str> {
+    let (_, tail) = identity.rsplit_once("::")?;
+    let end = tail.find(['\\', ')', ',', '<']).unwrap_or(tail.len());
+    let name = &tail[..end];
+    (!name.is_empty()).then_some(name)
+}
+
 pub fn establish_behavior_exclusions(
     module: &TerminalModule,
     entries: &[MachineId],
     exclusions: &BehaviorExclusions,
     selected_provider_plans: &build_providers::selections::SelectedProviderPlanFacts,
     deployment_target: &str,
+) -> BehaviorExclusionReport {
+    establish_behavior_exclusions_with_components(
+        module,
+        entries,
+        exclusions,
+        selected_provider_plans,
+        deployment_target,
+        &[],
+    )
+}
+
+pub fn establish_behavior_exclusions_with_components(
+    module: &TerminalModule,
+    entries: &[MachineId],
+    exclusions: &BehaviorExclusions,
+    selected_provider_plans: &build_providers::selections::SelectedProviderPlanFacts,
+    deployment_target: &str,
+    verified_components: &[VerifiedComponentBoundaryExclusion<'_>],
 ) -> BehaviorExclusionReport {
     let mut report = BehaviorExclusionReport::default();
     if !exclusions.has_semantic_exclusions() {
@@ -263,7 +325,7 @@ pub fn establish_behavior_exclusions(
         if visited.contains(&entry) {
             continue;
         }
-        if module.machine(entry).is_none() {
+        let Some(entry_body) = module.machine(entry) else {
             report.gaps.push(EvidenceGap {
                 entry,
                 machine: entry,
@@ -272,7 +334,7 @@ pub fn establish_behavior_exclusions(
                 kind: EvidenceGapKind::UnknownEntry,
             });
             continue;
-        }
+        };
         let Some(machine) = module.unoptimized_machine_behavior(entry) else {
             report.gaps.push(EvidenceGap {
                 entry,
@@ -283,6 +345,14 @@ pub fn establish_behavior_exclusions(
             });
             continue;
         };
+        let open_callable_contracts: Vec<_> = entry_body
+            .parameters
+            .iter()
+            .filter_map(|parameter| match parameter.scalar_type {
+                ScalarType::Callable(contract) => Some(contract),
+                _ => None,
+            })
+            .collect();
         let mut pending = VecDeque::from([machine]);
         while let Some(machine) = pending.pop_front() {
             if !visited.insert(machine.machine) {
@@ -295,6 +365,8 @@ pub fn establish_behavior_exclusions(
                 exclusions,
                 selected_provider_plans,
                 deployment_target,
+                verified_components,
+                &open_callable_contracts,
                 &mut report,
                 &mut pending,
             );
@@ -420,6 +492,7 @@ fn boundary_realization_coverage(
     Ok((bodies, needs_contract))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn inspect_machine<'module>(
     module: &'module TerminalModule,
     entry: MachineId,
@@ -427,6 +500,8 @@ fn inspect_machine<'module>(
     exclusions: &BehaviorExclusions,
     selected_provider_plans: &build_providers::selections::SelectedProviderPlanFacts,
     deployment_target: &str,
+    verified_components: &[VerifiedComponentBoundaryExclusion<'_>],
+    open_callable_contracts: &[semantic_vocabulary::CallableContractId],
     report: &mut BehaviorExclusionReport,
     pending: &mut VecDeque<&'module UnoptimizedMachineBehavior>,
 ) {
@@ -463,6 +538,7 @@ fn inspect_machine<'module>(
                     exclusions,
                     selected_provider_plans,
                     deployment_target,
+                    verified_components,
                     report,
                     pending,
                 );
@@ -472,13 +548,15 @@ fn inspect_machine<'module>(
                 operation,
                 service,
             } => {
-                if exclusions.excludes_service(service) {
-                    report.prohibited.push(ProhibitedBehavior {
-                        exclusion: BehaviorExclusion::Service(service),
-                        entry,
-                        machine: machine.machine,
-                        site: ProhibitedSite::CheckedInstruction { block, operation },
-                    });
+                for reached in invoked_services(module, [service]) {
+                    if exclusions.excludes_service(reached) {
+                        report.prohibited.push(ProhibitedBehavior {
+                            exclusion: BehaviorExclusion::Service(reached),
+                            entry,
+                            machine: machine.machine,
+                            site: ProhibitedSite::CheckedInstruction { block, operation },
+                        });
+                    }
                 }
             }
             UnoptimizedBehaviorOperation::Crash { block, cause } => {
@@ -502,6 +580,89 @@ fn inspect_machine<'module>(
                     report,
                     pending,
                 );
+            }
+        }
+    }
+    // Follow selected runtime callbacks (`SelectMachine`) and registered
+    // callback applications reachable from this machine, while leaving
+    // dormant unreferenced bodies outside the checked closure.
+    if let Some(body) = module.machine(machine.machine) {
+        for block in &body.blocks {
+            for operation in &block.operations {
+                match &operation.kind {
+                    OperationKind::SelectMachine { descriptor } => {
+                        if let Some(selected) = module.execution.callables.descriptor(*descriptor) {
+                            enqueue_callee(
+                                module,
+                                entry,
+                                machine.machine,
+                                block.id,
+                                Some(operation.id),
+                                selected.machine,
+                                report,
+                                pending,
+                            );
+                        }
+                    }
+                    OperationKind::CallMachine { contract, .. }
+                        if open_callable_contracts.contains(contract) =>
+                    {
+                        if let Some(callable) = module.execution.callables.contract(*contract) {
+                            for service in invoked_services(
+                                module,
+                                callable.envelope.service_reach.iter().copied(),
+                            ) {
+                                if exclusions.excludes_service(service) {
+                                    report.prohibited.push(ProhibitedBehavior {
+                                        exclusion: BehaviorExclusion::Service(service),
+                                        entry,
+                                        machine: machine.machine,
+                                        site: ProhibitedSite::CheckedInstruction {
+                                            block: block.id,
+                                            operation: operation.id,
+                                        },
+                                    });
+                                }
+                            }
+                            for route in &callable.proof.crash_routes {
+                                if exclusions.excludes_crash_cause(route.cause) {
+                                    report.prohibited.push(ProhibitedBehavior {
+                                        exclusion: BehaviorExclusion::CrashCause(route.cause),
+                                        entry,
+                                        machine: machine.machine,
+                                        site: ProhibitedSite::CheckedInstruction {
+                                            block: block.id,
+                                            operation: operation.id,
+                                        },
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    OperationKind::BoundaryCall { .. } => {
+                        for callback in &module.interfaces.callback_applications {
+                            if callback.registrar_machine == machine.machine
+                                && callback.registrar == operation.id
+                            {
+                                for candidate in &module.machines {
+                                    if candidate.declaration.as_ref() == Some(&callback.body) {
+                                        enqueue_callee(
+                                            module,
+                                            entry,
+                                            machine.machine,
+                                            block.id,
+                                            Some(operation.id),
+                                            candidate.id,
+                                            report,
+                                            pending,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -556,6 +717,7 @@ fn enqueue_callee<'module>(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn inspect_boundary<'module>(
     module: &'module TerminalModule,
     entry: MachineId,
@@ -566,6 +728,7 @@ fn inspect_boundary<'module>(
     exclusions: &BehaviorExclusions,
     selected_provider_plans: &build_providers::selections::SelectedProviderPlanFacts,
     deployment_target: &str,
+    verified_components: &[VerifiedComponentBoundaryExclusion<'_>],
     report: &mut BehaviorExclusionReport,
     pending: &mut VecDeque<&'module UnoptimizedMachineBehavior>,
 ) {
@@ -598,18 +761,13 @@ fn inspect_boundary<'module>(
             kind: EvidenceGapKind::UnknownBoundaryService(boundary),
         });
     }
-    // Catalogue ownership identifies the interface, not what it reaches.
-    // The published requirement ceiling remains binding even when a fixed
-    // contribution is narrower. Include both retained rows and their parent
-    // closure; neither a selected provider nor ownership can erase a promise.
-    for service in invoked_services(
-        module,
-        declaration
-            .published_service_ceiling
-            .iter()
-            .copied()
-            .chain(declaration.fixed_service_reach.iter().copied()),
-    ) {
+    // Fixed service reach declared directly on the boundary always counts,
+    // even when a silent provider is selected (physical silence does not erase
+    // a semantic service invocation). Broad installation-bound ceilings
+    // (`published_service_ceiling` when `fixed_service_reach` is narrower)
+    // defer to the verified selected implementation when complete checked
+    // evidence is available, and remain binding conservatively otherwise.
+    for service in invoked_services(module, declaration.fixed_service_reach.iter().copied()) {
         if exclusions.excludes_service(service) {
             report.prohibited.push(ProhibitedBehavior {
                 exclusion: BehaviorExclusion::Service(service),
@@ -619,37 +777,61 @@ fn inspect_boundary<'module>(
             });
         }
     }
-    let candidates: Vec<&ProviderCandidateConformance> = module
-        .interfaces
-        .provider_candidates
+    let component_verified = verified_components
         .iter()
-        .filter(|candidate| candidate.boundary == boundary)
-        .collect();
-    let coverage = boundary_realization_coverage(
-        module,
-        declaration,
-        &candidates,
-        selected_provider_plans,
-        deployment_target,
-    );
-    let (realizations, needs_contract) = match coverage {
-        Ok(coverage) => coverage,
-        Err(reason) => {
-            report.gaps.push(EvidenceGap {
-                entry,
-                machine,
-                block: Some(block),
-                operation: invocation.operation(),
-                kind: EvidenceGapKind::ProviderRealization {
-                    boundary,
-                    target: deployment_target.to_owned(),
-                    reason,
-                },
-            });
-            return;
+        .find(|row| row.boundary == boundary)
+        .is_some_and(|component| {
+            component_receipt_covers_exclusions(module, exclusions, component)
+        });
+    let (realizations, needs_contract) = if component_verified {
+        (Vec::new(), false)
+    } else {
+        let candidates: Vec<&ProviderCandidateConformance> = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .filter(|candidate| candidate.boundary == boundary)
+            .collect();
+        match boundary_realization_coverage(
+            module,
+            declaration,
+            &candidates,
+            selected_provider_plans,
+            deployment_target,
+        ) {
+            Ok(coverage) => coverage,
+            Err(reason) => {
+                report.gaps.push(EvidenceGap {
+                    entry,
+                    machine,
+                    block: Some(block),
+                    operation: invocation.operation(),
+                    kind: EvidenceGapKind::ProviderRealization {
+                        boundary,
+                        target: deployment_target.to_owned(),
+                        reason,
+                    },
+                });
+                return;
+            }
         }
     };
     if needs_contract {
+        for service in invoked_services(
+            module,
+            declaration.published_service_ceiling.iter().copied(),
+        ) {
+            if exclusions.excludes_service(service)
+                && !declaration.fixed_service_reach.contains(&service)
+            {
+                report.prohibited.push(ProhibitedBehavior {
+                    exclusion: BehaviorExclusion::Service(service),
+                    entry,
+                    machine,
+                    site: site.clone(),
+                });
+            }
+        }
         for bucket in &declaration.crash_routes {
             if exclusions.excludes_crash_cause(bucket.cause) {
                 report.prohibited.push(ProhibitedBehavior {
@@ -673,6 +855,54 @@ fn inspect_boundary<'module>(
             pending,
         );
     }
+}
+
+fn component_receipt_covers_exclusions(
+    consumer_module: &TerminalModule,
+    exclusions: &BehaviorExclusions,
+    component: &VerifiedComponentBoundaryExclusion<'_>,
+) -> bool {
+    if component.receipt.verify_integrity().is_err() {
+        return false;
+    }
+    let Ok(required) =
+        crate::CanonicalBehaviorExclusionSet::from_behavior_exclusions(exclusions, consumer_module)
+    else {
+        return false;
+    };
+    let receipt_exclusions = component.receipt.exclusions();
+    if !required.crash_causes().iter().all(|cause| {
+        receipt_exclusions
+            .crash_causes()
+            .binary_search(cause)
+            .is_ok()
+    }) {
+        return false;
+    }
+    for identity in required.service_identities() {
+        if receipt_exclusions
+            .service_identities()
+            .binary_search(identity)
+            .is_ok()
+        {
+            continue;
+        }
+        // A service absent from the supplier's validated service namespace
+        // cannot be reached by that supplier's module.
+        let declared_in_supplier =
+            component
+                .supplier_module
+                .interfaces
+                .services
+                .iter()
+                .any(|service| {
+                    component.supplier_module.identities.text(service.identity) == Some(identity)
+                });
+        if declared_in_supplier {
+            return false;
+        }
+    }
+    true
 }
 
 fn invoked_services(
@@ -899,6 +1129,7 @@ mod boundary_reach_tests {
             &BehaviorExclusions::from_selections([BehaviorExclusion::Service(excluded)]),
             providers,
             "linux_x86_64",
+            &[],
             &mut report,
             &mut VecDeque::new(),
         );
@@ -1062,6 +1293,143 @@ mod boundary_reach_tests {
                 .iter()
                 .any(|row| row.exclusion == BehaviorExclusion::Service(owner)),
             "{report:?}"
+        );
+    }
+
+    #[test]
+    fn installation_bound_ceiling_defers_to_silent_checked_adapter_while_fixed_reach_still_rejects()
+    {
+        use build_providers::plans::{
+            ProviderBinding, ProviderPlan, ProviderPlanRow, ServiceMethod,
+        };
+        use semantic_vocabulary::{ContractId, EdgeId, PackageKeyIdentity};
+        use terminal_psi::{
+            Block, MachineContract, ProviderRefinement, ProviderSignature, TerminalMachine,
+            Terminator, UnoptimizedMachineBehavior,
+        };
+
+        let mut module = module();
+        let console = ServiceId::new(2).unwrap();
+        let entry = MachineId::new(1).unwrap();
+        let silent = MachineId::new(7).unwrap();
+        let block = BlockId::new(1).unwrap();
+        let edge = EdgeId::new(1).unwrap();
+        let plain = |id| TerminalMachine {
+            call_formations: Vec::new(),
+            assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: block,
+            blocks: vec![Block::plain(
+                block,
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge,
+                    cleanup_actions: Vec::new(),
+                },
+            )],
+            contract: MachineContract::empty(ContractId::new(1).unwrap()),
+        };
+        module.machines = vec![plain(entry), plain(silent)];
+        module.execution.unoptimized_behavior = module
+            .machines
+            .iter()
+            .map(UnoptimizedMachineBehavior::capture)
+            .collect();
+        let boundary = &module.interfaces.boundary_machines[0];
+        let requirement_name = module
+            .identities
+            .text(boundary.identity)
+            .unwrap()
+            .to_owned();
+        let machine_name = "Silent::read()";
+        let selected_package = PackageKeyIdentity::from_digest([9; 32]);
+        let mut plan = ProviderPlan {
+            name: "silent".into(),
+            provider_declaration: Some("Silent".into()),
+            provider_type: "Silent".into(),
+            target: "linux_x86_64".into(),
+            origin_package_identity: selected_package,
+            ..ProviderPlan::default()
+        };
+        plan.provider_application = plan.identities.intern("Silent");
+        let declaration = std::sync::Arc::make_mut(&mut plan.schema.declaration);
+        declaration.trait_name = declaration.identities.intern("Interface");
+        let req = declaration.identities.intern(&requirement_name);
+        declaration.methods.push(ServiceMethod {
+            name: "read".into(),
+            requirement_owner: "Interface".into(),
+            requirement_identity: req,
+            ..ServiceMethod::default()
+        });
+        let req_id = plan.identities.intern(&requirement_name);
+        plan.rows.push(ProviderPlanRow {
+            method: "read".into(),
+            requirement_identity: req_id,
+            declared_requirement_identity: req_id,
+            calling_signature: None,
+            requirement_lifetime_partition: Vec::new(),
+            admitted_same_stack_bytes: 0,
+            binding: ProviderBinding::CheckedAdapter {
+                machine_identity: plan.identities.intern(machine_name),
+                machine_package_identity: selected_package,
+            },
+        });
+        let providers =
+            build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(vec![plan])
+                .unwrap();
+        let mut identities = std::mem::take(&mut module.identities).into_builder();
+        let machine = identities.intern(machine_name);
+        let candidate = ProviderCandidateConformance {
+            boundary: boundary.id,
+            requirement_identity: boundary.identity,
+            source_requirement_identity: boundary.identity,
+            declaration_application: Default::default(),
+            receiving_application: Default::default(),
+            receiving_region_arguments: Vec::new(),
+            provider_identity: identities.intern("Silent"),
+            provider_declaration: NominalDeclarationIdentity::new(identities.intern("Silent")),
+            candidate_identity: machine,
+            source_candidate_identity: machine,
+            source_candidate_package_identity: selected_package,
+            candidate: silent,
+            signature: ProviderSignature::empty(),
+            refinement: ProviderRefinement::empty(),
+        };
+        module.identities = identities.build();
+        module.interfaces.provider_candidates = vec![candidate];
+
+        // Case 1: Installation-bound broad allowance (`reaches <= Console`):
+        // `published_service_ceiling = [console]`, `fixed_service_reach = []`.
+        // Selecting the verified silent checked adapter satisfies `exclude_service::<Console>`.
+        module.interfaces.boundary_machines[0].service_reach_is_installation_bound = true;
+        module.interfaces.boundary_machines[0].published_service_ceiling = vec![console];
+        module.interfaces.boundary_machines[0]
+            .fixed_service_reach
+            .clear();
+        let silent_report = inspect_with_providers(&module, console, &providers);
+        assert_eq!(
+            silent_report.verdict(),
+            BehaviorExclusionVerdict::Satisfied,
+            "{silent_report:?}"
+        );
+
+        // Case 2: Explicit semantic Console boundary invocation (`reaches Console`):
+        // `fixed_service_reach = [console]`. Even with the exact same silent checked
+        // adapter, the semantic service exclusion rejects.
+        module.interfaces.boundary_machines[0].service_reach_is_installation_bound = false;
+        module.interfaces.boundary_machines[0].fixed_service_reach = vec![console];
+        let fixed_report = inspect_with_providers(&module, console, &providers);
+        assert_eq!(
+            fixed_report.verdict(),
+            BehaviorExclusionVerdict::Prohibited,
+            "{fixed_report:?}"
         );
     }
 }

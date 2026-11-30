@@ -80,6 +80,15 @@ pub(super) fn prepare_roster(
             .flat_map(|supply| [supply.selection.subject, supply.selection.requirement])
     };
     selected.extend(claimed_declarations());
+    for exclusion in &pass.exclusions {
+        if let build_model::behavior_exclusions::AuthoredBehaviorExclusionKind::Service {
+            service_symbol,
+            ..
+        } = exclusion.kind
+        {
+            selected.push(service_symbol);
+        }
+    }
     // Opaque representations enter the source frontier when a value requires them.
 
     let source_admission = prepare_typed_source::SourceAdmission {

@@ -1,8 +1,10 @@
-//! Retain the restrictions the Build actually selected. The evaluated case
-//! number names a case of the toolchain's enum at the original Build call.
+//! Retain the restrictions the Build actually selected. Each evaluated enum
+//! case or boundary-service operand is authenticated against its original Build
+//! call and author before entering the canonical exclusion set.
+use super::declaration_lookup::authored_requests::{AuthoredRequests, has_operation, refusal};
 use crate::declaration_selection::{
     BuildOperation, ExclusionVocabulary, ExecutedEnumExclusion, ExecutedProductSelection,
-    ProductDeclarationRequest,
+    ProductDeclarationRequest, ProductOperandRole,
 };
 use build_model::behavior_exclusions::{AuthoredBehaviorExclusion, AuthoredBehaviorExclusionKind};
 use diagnostics::Diagnostic;
@@ -12,7 +14,9 @@ use std::sync::Arc;
 use symbols::SymbolHandle;
 use typed_trees::TypedTrees;
 use typed_trees::expression::BuildSelectionRequest;
-use typed_trees::product_operand::{ProductRequestAuthors, visit_build_selection_occurrences};
+use typed_trees::product_operand::{
+    ProductDeclarationLookup, ProductRequestAuthors, visit_build_selection_occurrences,
+};
 
 pub(super) fn admit(
     typed: &TypedTrees,
@@ -21,21 +25,9 @@ pub(super) fn admit(
     executed: &[ExecutedProductSelection],
     enums: &[ExecutedEnumExclusion],
 ) -> Result<Vec<AuthoredBehaviorExclusion>, Vec<Diagnostic>> {
-    if let Some(request) = declared
-        .iter()
-        .map(Arc::as_ref)
-        .chain(executed.iter().map(|event| event.request.as_ref()))
-        .find(|request| request.operation == BuildOperation::ServiceExclusion)
-    {
-        return Err(vec![
-            Diagnostic::error(
-                "Build service exclusion requires its authenticated source declaration",
-            )
-            .with_source_span(request.source_span),
-        ]);
-    }
+    let mut exclusions = admit_service_exclusions(typed, activation, declared, executed)?;
     let Some(first) = enums.first() else {
-        return Ok(Vec::new());
+        return Ok(exclusions);
     };
     if activation.is_none_or(|machine| {
         typed.machine_by_symbol(machine).is_none()
@@ -65,7 +57,6 @@ pub(super) fn admit(
             ));
         }
     });
-    let mut exclusions = Vec::with_capacity(enums.len());
     for event in enums {
         let span = typed
             .symbols
@@ -93,6 +84,114 @@ pub(super) fn admit(
         }
     }
     Ok(exclusions)
+}
+
+fn admit_service_exclusions(
+    typed: &TypedTrees,
+    activation: Option<SymbolHandle>,
+    declared: &[Arc<ProductDeclarationRequest>],
+    executed: &[ExecutedProductSelection],
+) -> Result<Vec<AuthoredBehaviorExclusion>, Vec<Diagnostic>> {
+    if !has_operation(declared, executed, BuildOperation::ServiceExclusion) {
+        return Ok(Vec::new());
+    }
+    let authored = AuthoredRequests::new(typed, declared, BuildOperation::ServiceExclusion)?;
+    let declarations = ProductDeclarationLookup::new(typed, &[ProductOperandRole::BoundarySubject]);
+    // Every authored `Build::exclude_service` must name one exact visible
+    // boundary trait, even if a branch does not execute it; only executed calls
+    // enter the product's active exclusion set.
+    let resolved = authored
+        .rows()
+        .iter()
+        .map(|row| excluded_service(typed, &declarations, row.request))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut exclusions = Vec::new();
+    for event in executed
+        .iter()
+        .filter(|event| event.request.operation == BuildOperation::ServiceExclusion)
+    {
+        if event.target.is_some() || event.composition.is_some() {
+            return Err(refusal(
+                &event.request,
+                "service exclusion does not accept target or composition arguments",
+            ));
+        }
+        let (index, author, _) = authored.execution(activation, event)?;
+        let (service_symbol, identity, name) = &resolved[index];
+        let selection = AuthoredBehaviorExclusion {
+            kind: AuthoredBehaviorExclusionKind::Service {
+                identity: identity.clone(),
+                name: name.clone(),
+                service_symbol: *service_symbol,
+            },
+            selecting_machine: author,
+            source_span: typed
+                .symbols
+                .rejoin_product_occurrence(event.request.source_span),
+        };
+        if !exclusions.contains(&selection) {
+            exclusions.push(selection);
+        }
+    }
+    Ok(exclusions)
+}
+
+fn excluded_service(
+    typed: &TypedTrees,
+    declarations: &ProductDeclarationLookup<'_>,
+    request: &ProductDeclarationRequest,
+) -> Result<(SymbolHandle, String, String), Vec<Diagnostic>> {
+    request
+        .validate_shape()
+        .map_err(|reason| refusal(request, reason))?;
+    let [operand] = request.operands.as_ref() else {
+        return Err(refusal(
+            request,
+            "service exclusion requires one exact boundary trait operand",
+        ));
+    };
+    let declaration = if operand.application.is_none() {
+        declarations
+            .resolve(
+                &operand.path,
+                operand.source_span,
+                ProductOperandRole::BoundarySubject,
+            )
+            .and_then(|symbol| typed.trait_definition_by_symbol(symbol))
+            .filter(|declaration| {
+                declaration.is_boundary
+                    && declaration.lifetime_parameters.is_empty()
+                    && typed.trait_type_parameters(declaration).is_empty()
+            })
+    } else {
+        None
+    };
+    let Some(declaration) = declaration else {
+        return Err(refusal(
+            request,
+            format!(
+                "service exclusion operand `{}` must name one visible boundary trait declaration",
+                operand.path
+            ),
+        ));
+    };
+    let scope =
+        crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(declaration);
+    let identity = scope
+        .portable_application_identity(typed)
+        .and_then(|identity| typed.type_identity_text(identity))
+        .filter(|identity| !identity.is_empty())
+        .ok_or_else(|| {
+            refusal(
+                request,
+                "excluded service has no complete exact application identity",
+            )
+        })?;
+    Ok((
+        declaration.symbol,
+        identity,
+        declaration.name.as_str().to_owned(),
+    ))
 }
 
 fn evaluated_case(

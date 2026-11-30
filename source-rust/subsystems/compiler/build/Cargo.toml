@@ -52,6 +52,8 @@ rayon = "1.11"
 worker-budget = { path = "../foundation/worker-budget" }
 
 [dev-dependencies]
+build-model = { path = "model" }
+native-behavior-exclusions = { path = "../psi-to-native/verification/behavior-exclusions" }
 terminal-work = { path = "../psi/semantics/work" }
 native-artifact = { path = "../psi-to-native/pipeline/15_objects-to-image/native-artifact" }
 component-description = { path = "../psi-to-native/verification/component-description" }

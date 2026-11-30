@@ -1,6 +1,7 @@
 #[path = "../support/project.rs"]
 mod project;
 
+mod behavior_exclusions;
 mod build_carried_type;
 mod build_configuration_views;
 mod build_const_argument_calls;

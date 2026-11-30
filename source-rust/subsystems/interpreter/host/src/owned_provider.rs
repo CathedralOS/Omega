@@ -3,6 +3,7 @@ use component_description::{
     AcceptedComponentAssumptions, COMPONENT_DESCRIPTION_SCHEMA_V3, ComponentVerificationRequest,
     verify_component,
 };
+use native_behavior_exclusions::CanonicalBehaviorExclusionSet;
 use psi_authorization::AuthorizedTerminalArtifact;
 use semantic_vocabulary::BoundaryMachineId;
 use terminal_interpreter::{
@@ -17,6 +18,7 @@ pub struct OwnedPsiProvider {
     receiver: terminal_psi::TerminalPsiIdentity,
     program: TerminalProgram<'static>,
     members: Vec<InstalledMember>,
+    exclusions: CanonicalBehaviorExclusionSet,
 }
 
 struct InstalledMember {
@@ -55,6 +57,29 @@ impl OwnedPsiProvider {
         image: AuthorizedTerminalArtifact,
         description: &[u8],
         environment: TerminalRuntimeSupplyRequest<'_>,
+    ) -> Result<Self, String> {
+        Self::load_with_exclusions(
+            receiver,
+            declaration,
+            application,
+            image,
+            description,
+            environment,
+            &CanonicalBehaviorExclusionSet::default(),
+        )
+    }
+
+    /// Independently verify `description` and `image` before accepting the
+    /// supplier under `exclusions`. Every exported member must satisfy the
+    /// exclusion envelope; dormant bodies in `image` need not.
+    pub fn load_with_exclusions(
+        receiver: &AuthorizedTerminalArtifact,
+        declaration: TerminalIdentityIndex,
+        application: TerminalIdentityIndex,
+        image: AuthorizedTerminalArtifact,
+        description: &[u8],
+        environment: TerminalRuntimeSupplyRequest<'_>,
+        exclusions: &CanonicalBehaviorExclusionSet,
     ) -> Result<Self, String> {
         if environment.entry.is_some() {
             return Err("the exported operation, not the caller, supplies the entry".into());
@@ -98,6 +123,21 @@ impl OwnedPsiProvider {
         {
             return Err("provider needs import, authority, resource or custody admission".into());
         }
+        let resolved_exclusions = if exclusions.is_empty() {
+            None
+        } else {
+            Some(
+                exclusions
+                    .resolve_in_module(right, true)
+                    .map_err(|diagnostics| {
+                        diagnostics
+                            .into_iter()
+                            .map(|diagnostic| diagnostic.message)
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })?,
+            )
+        };
         let program = TerminalProgram::retain_authorized(&image);
         let mut members = Vec::with_capacity(export.members.len());
         for member in &export.members {
@@ -136,6 +176,24 @@ impl OwnedPsiProvider {
                     candidate: member.machine,
                 },
             )?;
+            if let Some(resolved) = resolved_exclusions.as_ref() {
+                let candidate = admitted.candidate();
+                resolved
+                    .validate_semantic_scope(
+                        right,
+                        candidate,
+                        Some(&[candidate]),
+                        &Default::default(),
+                        "",
+                    )
+                    .map_err(|diagnostics| {
+                        diagnostics
+                            .into_iter()
+                            .map(|diagnostic| diagnostic.message)
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })?;
+            }
             let supplies = Self::install_entry(&program, &admitted, environment)?;
             members.push(InstalledMember {
                 receiving: admitted.receiving_boundary(),
@@ -147,7 +205,37 @@ impl OwnedPsiProvider {
             receiver: receiver.artifact().view().identity(),
             program,
             members,
+            exclusions: exclusions.clone(),
         })
+    }
+
+    /// Load a replacement candidate under this accepted installation's
+    /// exclusion envelope. Refusal leaves `self` intact.
+    pub fn replace_from(
+        &self,
+        receiver: &AuthorizedTerminalArtifact,
+        declaration: TerminalIdentityIndex,
+        application: TerminalIdentityIndex,
+        image: AuthorizedTerminalArtifact,
+        description: &[u8],
+        environment: TerminalRuntimeSupplyRequest<'_>,
+    ) -> Result<Self, String> {
+        if receiver.artifact().view().identity() != self.receiver {
+            return Err("replacement receiver differs from the accepted installation".into());
+        }
+        Self::load_with_exclusions(
+            receiver,
+            declaration,
+            application,
+            image,
+            description,
+            environment,
+            &self.exclusions,
+        )
+    }
+
+    pub const fn exclusions(&self) -> &CanonicalBehaviorExclusionSet {
+        &self.exclusions
     }
 
     fn install_entry(

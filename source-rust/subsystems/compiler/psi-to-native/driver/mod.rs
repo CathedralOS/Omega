@@ -78,7 +78,12 @@ fn produce(
     let artifact = retained.shared_artifact();
     let proposal = retained.native_realization_proposal();
     let optimizations = proposal.post_terminal_optimizations().selections();
-    let exports = image::components::bind(proposal, &execution, request.suppliers)?;
+    let exports = image::components::bind(
+        proposal,
+        artifact.semantic_module(),
+        &execution,
+        request.suppliers,
+    )?;
     // A contained program runs only on the interpreter, which takes no
     // components, and component emission compiles native code.
     let contained = retained.authorization().is_contained();
@@ -101,6 +106,7 @@ fn produce(
         scalar_receipts: request.scalar_receipts,
         retain_stage_inputs: request.retain_native_stage_inputs,
         products: Vec::new(),
+        exclusion_receipts: Vec::new(),
         originals: Vec::new(),
     };
     let calls = image::components::emit(&mut components, proposal, &exports)?;
@@ -132,6 +138,10 @@ fn produce(
             .iter()
             .map(image::components::ComponentCall::settlement),
     );
+    let verified_component_exclusions: Vec<_> = calls
+        .iter()
+        .map(image::components::ComponentCall::verified_exclusion)
+        .collect();
     let mut admission = prepared.admission_request(
         &native_settlements,
         &request.terminal_authority_policy,
@@ -139,6 +149,7 @@ fn produce(
         request.isolated_execution_grant,
         request.installation_assumptions,
     );
+    admission.verified_component_exclusions = &verified_component_exclusions;
     admission.providers.engine = engine;
     let realization = clock.measure(
         StageMeta::new(
