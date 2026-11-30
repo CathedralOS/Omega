@@ -874,12 +874,21 @@ impl<'source> Questions<'source> {
                 for operation in &block.operations {
                     let site = InvocationSite::Operation(operation.id);
                     if let Some(call) = operation.declared_invocation() {
-                        self.retain_invocation(
-                            machine.id,
-                            site,
-                            SelectionCallTarget::Declared(call.callee),
-                            call.required_contract,
-                        )?;
+                        if !matches!(
+                            call.callee,
+                            TargetMachineCallable::Boundary(boundary)
+                                if crate::provider_supply::is_generated_accessor_boundary(
+                                    self.module,
+                                    boundary,
+                                )
+                        ) {
+                            self.retain_invocation(
+                                machine.id,
+                                site,
+                                SelectionCallTarget::Declared(call.callee),
+                                call.required_contract,
+                            )?;
+                        }
                     } else if let Some(call) = operation.kind.callable_invocation() {
                         self.retain_invocation(
                             machine.id,
@@ -1040,6 +1049,9 @@ impl<'source> Questions<'source> {
             }
         }
         for (boundary, symbol) in elaboration.boundaries.iter() {
+            if crate::provider_supply::is_generated_accessor_boundary(self.module, boundary) {
+                continue;
+            }
             let owner = elaboration.boundary_owners.get(boundary).copied();
             let declaring_trait = self
                 .source

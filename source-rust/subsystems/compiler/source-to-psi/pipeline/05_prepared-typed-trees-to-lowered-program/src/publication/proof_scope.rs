@@ -207,6 +207,22 @@ pub(crate) fn declare(
                     .map_err(unavailable)?,
                 )
             }
+            None if elaboration
+                .module
+                .access
+                .access_view_plans
+                .iter()
+                .any(|plan| {
+                    plan.fields.iter().any(|field| {
+                        field
+                            .operations
+                            .iter()
+                            .any(|operation| operation.boundary == boundary.id)
+                    })
+                }) =>
+            {
+                ProofScopeDeclaration::Nominal(boundary.identity)
+            }
             None => {
                 return Err(unavailable(
                     "proof boundary requirement has no exact checked declaration",

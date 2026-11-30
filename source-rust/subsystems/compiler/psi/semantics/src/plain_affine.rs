@@ -3129,6 +3129,15 @@ impl<'a> Analysis<'a> {
             let Some(root) = self.root(source.root)?.filter(|root| root.owned) else {
                 continue;
             };
+            // A captured path that still crosses `Referent` after resolution
+            // points into caller-owned storage (via an incoming machine or
+            // block reference parameter), not an inline region of this frame.
+            if source
+                .path
+                .contains(&crate::descriptor_lifetimes::DescriptorPathSegment::Referent)
+            {
+                continue;
+            }
             let raw = index(source.root.get())?;
             let (birth, at_entry) = births[raw].ok_or(Error::unsupported(
                 "a captured home has no exact establishment",
@@ -5309,6 +5318,7 @@ impl<'a> Analysis<'a> {
                 if matches!(
                     origin,
                     crate::descriptor_results::DescriptorCallOrigin::NativeAddress { .. }
+                        | crate::descriptor_results::DescriptorCallOrigin::AccessFormation { .. }
                 ) {
                     return None;
                 }

@@ -1974,6 +1974,30 @@ impl<'a> Replay<'a> {
                 }
                 continue;
             }
+            if let DescriptorCallOrigin::AccessFormation {
+                machine: owner,
+                place,
+                carrier,
+                projection,
+                ..
+            } = origin
+            {
+                let owner = self
+                    .machine(*owner)
+                    .ok_or("access view formation lost its machine")?;
+                if !owner.place_types.contains_key(place) {
+                    return Err("access view formation lost its typed descriptor");
+                }
+                let path = projection
+                    .validate_captured_storage_address(|at| owner.flow.contains_key(&at))?
+                    .ok_or("access view reference has an unresolved captured window")?;
+                if crate::runtime_read_projection_tip(&*self.type_index, *carrier, &path).is_none()
+                    && crate::runtime_structural_field(&*self.type_index, *carrier, &path).is_none()
+                {
+                    return Err("access view projection does not follow its carrier type");
+                }
+                continue;
+            }
             let DescriptorCallOrigin::Argument { source, projection } = origin else {
                 return Err("captured storage family has no original storage source");
             };
@@ -2200,8 +2224,11 @@ impl<'a> Replay<'a> {
                 BTreeSet::from([Origin::Storage(location)])
             }
             StorageResolution::Projected(origin)
-                if matches!(&origin, DescriptorCallOrigin::NativeAddress { .. })
-                    || matches!(&origin, DescriptorCallOrigin::Argument { projection, .. } if projection.has_captured_reference_crossing() == Ok(false)) =>
+                if matches!(
+                    &origin,
+                    DescriptorCallOrigin::NativeAddress { .. }
+                        | DescriptorCallOrigin::AccessFormation { .. }
+                ) || matches!(&origin, DescriptorCallOrigin::Argument { projection, .. } if projection.has_captured_reference_crossing() == Ok(false)) =>
             {
                 BTreeSet::from([Origin::Backing(origin)])
             }
@@ -2273,12 +2300,19 @@ impl<'a> Replay<'a> {
             }
             _ => return None,
         };
-        if let DescriptorCallOrigin::NativeAddress { .. } = origin {
+        if matches!(
+            origin,
+            DescriptorCallOrigin::NativeAddress { .. }
+                | DescriptorCallOrigin::AccessFormation { .. }
+        ) {
             let mut projected = origin;
-            let DescriptorCallOrigin::NativeAddress { projection, .. } = &mut projected else {
-                unreachable!();
-            };
-            *projection = projection.then(&Projection::new(suffix));
+            match &mut projected {
+                DescriptorCallOrigin::NativeAddress { projection, .. }
+                | DescriptorCallOrigin::AccessFormation { projection, .. } => {
+                    *projection = projection.then(&Projection::new(suffix));
+                }
+                _ => unreachable!(),
+            }
             return Some(match unavailable {
                 Some(reason) => StorageResolution::OpaqueProjection(projected, reason),
                 None => StorageResolution::Projected(projected),
@@ -2611,6 +2645,7 @@ impl<'a> Replay<'a> {
                             | Origin::Backing(
                                 DescriptorCallOrigin::Argument { .. }
                                     | DescriptorCallOrigin::NativeAddress { .. }
+                                    | DescriptorCallOrigin::AccessFormation { .. }
                                     | DescriptorCallOrigin::Empty
                             )
                             | Origin::CapturedStorage(_)
@@ -2627,7 +2662,10 @@ impl<'a> Replay<'a> {
                     let mut next_entry = None;
                     let mut target = match origin {
                         Origin::Backing(DescriptorCallOrigin::Empty) => continue,
-                        Origin::Backing(origin @ DescriptorCallOrigin::NativeAddress { .. }) => {
+                        Origin::Backing(
+                            origin @ (DescriptorCallOrigin::NativeAddress { .. }
+                            | DescriptorCallOrigin::AccessFormation { .. }),
+                        ) => {
                             let full =
                                 machine.location_path_indexed(&self.type_index, &current, None)?;
                             let prefix_path =

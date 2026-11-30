@@ -288,6 +288,7 @@ pub(super) fn finish_reading_into<'source>(
     publication::reach::publish(entry, &services, &mut elaboration)?;
     calling_abis.publish(&mut elaboration.module)?;
     program.publish_record_layouts(diagnostic, &mut elaboration.module)?;
+    program.publish_access_view_storage(diagnostic, &mut elaboration.module)?;
     let declaration_error = |reason| {
         refuse(
             diagnostic,
@@ -344,6 +345,7 @@ pub(super) fn finish_reading_into<'source>(
             .map_err(declaration_error)?;
     }
     qualifications::publish_access_plans(diagnostic, &program, &mut elaboration.module)?;
+    program.publish_access_views(diagnostic, &mut elaboration.module)?;
     elaboration.nominal_types = program.nominal_type_inputs();
     elaboration.nominal_calls = program.publish_nominal_calls(
         &source.calls,

@@ -870,7 +870,9 @@ pub fn boundary_requirements_declared_for(
             .module
             .boundary_machine(boundary)
             .ok_or_else(|| lost("omit a requirement the module was lowered from"))?;
-        if crate::provider_supply::is_direct_compiler_primitive(declaration) {
+        if crate::provider_supply::is_direct_compiler_primitive(declaration)
+            || crate::provider_supply::is_generated_accessor_boundary(&elaboration.module, boundary)
+        {
             terminal_semantics::closed_conformances::validate_boundary_callable(
                 &elaboration.module,
                 declaration,

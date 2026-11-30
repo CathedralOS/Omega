@@ -1954,8 +1954,13 @@ impl<'a> DescriptorAnalysis<'a> {
                 .machine(identity)
                 .ok_or(DescriptorGraphError::MissingOrAmbiguousMachine(identity))?;
             for origin in origins {
-                // An independently admitted native address has no local home to retain.
-                if matches!(origin, DescriptorCallOrigin::NativeAddress { .. }) {
+                // An independently admitted native address or placed access formation
+                // has no local home to retain beyond its establishing operation.
+                if matches!(
+                    origin,
+                    DescriptorCallOrigin::NativeAddress { .. }
+                        | DescriptorCallOrigin::AccessFormation { .. }
+                ) {
                     continue;
                 }
                 let DescriptorCallOrigin::Argument { source, projection } = origin else {

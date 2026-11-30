@@ -1266,6 +1266,11 @@ impl Program<'_> {
                 self.declared_domain(id, domain, result, at)?;
             }
         }
+        if let Some(view) =
+            self.try_placed_access_view(id, carrier, qualification, carrier.regions())?
+        {
+            return Ok(view);
+        }
         Ok(result)
     }
 

@@ -665,7 +665,8 @@ pub(crate) fn invocation_with_inputs<'a>(
             let boundary = module
                 .boundary_machine(boundary)
                 .ok_or_else(|| refuse("boundary invocation names no published declaration"))?;
-            if boundary.declaration.is_none()
+            if (boundary.declaration.is_none()
+                && !crate::is_generated_accessor_boundary(module, boundary.id))
                 || boundary.role != terminal_psi::BoundaryDeclarationRole::Callable
             {
                 return Err(refuse("boundary has no exact callable declaration"));
@@ -700,10 +701,7 @@ pub(crate) fn invocation_with_inputs<'a>(
             // Blocking retains the ordinary stack and loan window. The exact
             // published envelope is still required; suspension needs a separate
             // continuation/carry producer, checked with all call forms below.
-            let envelope = module
-                .execution
-                .callables
-                .boundary_envelope(boundary.id)
+            let envelope = crate::boundary_envelope_or_generated(module, boundary.id)
                 .ok_or_else(|| refuse("boundary has no complete operational envelope"))?;
             if boundary.declaration.as_ref().is_some_and(|declaration| {
                 declaration.source.published_may_suspend != envelope.suspends

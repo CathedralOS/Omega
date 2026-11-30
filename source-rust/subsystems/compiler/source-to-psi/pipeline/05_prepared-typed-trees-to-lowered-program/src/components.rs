@@ -1040,7 +1040,8 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
             }
             expression(base, false, sites);
         }
-        ExpressionKind::Borrow { place, .. } => {
+        ExpressionKind::Borrow { place, .. }
+        | ExpressionKind::EstablishAccessReference { place, .. } => {
             if let BodyWalk::Direct {
                 signature,
                 borrows_from_inputs,

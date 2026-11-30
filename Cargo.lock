@@ -2180,6 +2180,8 @@ version = "0.1.0"
 name = "prepared-typed-trees-to-lowered-program"
 version = "0.1.0"
 dependencies = [
+ "access-admission",
+ "access-vocabulary",
  "application-identity",
  "arena",
  "artifacts",

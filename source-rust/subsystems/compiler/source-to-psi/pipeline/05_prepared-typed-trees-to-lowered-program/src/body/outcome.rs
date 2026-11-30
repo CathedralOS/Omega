@@ -667,7 +667,10 @@ impl<'b> Walk<'b> {
             | ExpressionKind::ByteSequencePredicate { base, .. }
             | ExpressionKind::Payload { base, .. }
             | ExpressionKind::IsCase { subject: base, .. }
-            | ExpressionKind::Borrow { place: base, .. } => self.expression(machine, base),
+            | ExpressionKind::Borrow { place: base, .. }
+            | ExpressionKind::EstablishAccessReference { place: base, .. } => {
+                self.expression(machine, base)
+            }
             ExpressionKind::Block {
                 statements, value, ..
             } => {

@@ -3424,7 +3424,7 @@ pub(super) fn invocation_local(
 
 /// A bodyless requirement keeps the declaration identities and formal types the
 /// reader resolved. Publication only adds the lowered public contract digest.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct BoundaryDeclarationSource {
     pub callable: String,
     machine: String,
@@ -3436,6 +3436,12 @@ pub(crate) struct BoundaryDeclarationSource {
     may_suspend: bool,
     may_block: bool,
     application: Option<BoundaryApplicationSource>,
+}
+
+impl BoundaryDeclarationSource {
+    pub(crate) fn empty() -> Self {
+        Self::default()
+    }
 }
 
 #[derive(Debug, Clone)]

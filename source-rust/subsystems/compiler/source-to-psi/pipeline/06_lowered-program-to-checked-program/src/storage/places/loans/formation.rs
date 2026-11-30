@@ -29,7 +29,7 @@ impl<'a> Storage<'a> {
         }
         let upgrades_shared = matches!(operation.kind, OperationKind::UpgradeMutability { .. });
         let upgraded;
-        let (source, declared, reference_referent) = match &operation.kind {
+        let (source, declared, reference_referent, access_reference) = match &operation.kind {
             OperationKind::EstablishReference { source, storage } => {
                 let StructuralTypeShape::Reference { referent, access } =
                     self.declaration(result.structural_type, concerns)?.shape
@@ -38,7 +38,17 @@ impl<'a> Storage<'a> {
                         self.foreign(concerns, "reference formation produces another constructor")
                     );
                 };
-                (source, access, Some((referent, storage.as_ref())))
+                (source, access, Some((referent, storage.as_ref())), None)
+            }
+            OperationKind::EstablishAccessReference { source, resident } => {
+                let StructuralTypeShape::Reference { referent, access } =
+                    self.declaration(result.structural_type, concerns)?.shape
+                else {
+                    return Err(
+                        self.foreign(concerns, "reference formation produces another constructor")
+                    );
+                };
+                (source, access, Some((referent, None)), Some(*resident))
             }
             OperationKind::UpgradeMutability { source } => {
                 let destination = &self.declaration(result.structural_type, concerns)?.shape;
@@ -68,12 +78,12 @@ impl<'a> Storage<'a> {
                 };
                 actual.access = StructuralAccess::MutableBorrow;
                 upgraded = actual;
-                (&upgraded, StructuralAccess::MutableBorrow, referent)
+                (&upgraded, StructuralAccess::MutableBorrow, referent, None)
             }
             OperationKind::EstablishElementView { source, .. }
             | OperationKind::EstablishMutableElementView { source, .. } => {
                 self.array_view_formation(operation)?;
-                (source, source.access, None)
+                (source, source.access, None, None)
             }
             _ => return Err(self.foreign(concerns, "operation has no borrowed storage operand")),
         };
@@ -97,7 +107,30 @@ impl<'a> Storage<'a> {
         };
         if let Some((referent, storage)) = reference_referent {
             let expected = self.declaration(referent, concerns)?;
-            let compatible = if let Some(storage) = storage {
+            let compatible = if let Some(resident) = access_reference {
+                match self.shape(&raw, concerns)? {
+                    Shape::Typed(actual) => match resident {
+                        Some(resident) => terminal_semantics::resident_reference_plan(
+                            self.module,
+                            actual,
+                            result.structural_type,
+                            source.access,
+                            resident,
+                        )
+                        .map(|_| true)
+                        .map_err(|reason| self.unsupported(concerns, reason))?,
+                        None => terminal_semantics::access_reference_correspondence(
+                            self.module,
+                            actual,
+                            result.structural_type,
+                            source.access,
+                        )
+                        .map(|_| true)
+                        .map_err(|reason| self.unsupported(concerns, &reason))?,
+                    },
+                    _ => false,
+                }
+            } else if let Some(storage) = storage {
                 if access != ReferenceAccess::Shared {
                     return Err(self.unsupported(
                         concerns,

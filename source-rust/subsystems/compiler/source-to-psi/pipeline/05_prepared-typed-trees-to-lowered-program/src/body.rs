@@ -1495,6 +1495,17 @@ impl DescriptorControlOperation {
     }
 }
 
+/// Resident extent metadata retained from `view_resident_mut` until lowering
+/// resolves the two structural domain IDs (`Granted` and `Resident<P, Source>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadResidentReference {
+    pub extent_carrier: StructuralTypeId,
+    pub base: StructuralFieldId,
+    pub length: StructuralFieldId,
+    pub granted: DomainInstance,
+    pub resident: DomainInstance,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExpressionKind {
     /// Operand indices refer to the event's source evaluation order.
@@ -1779,6 +1790,14 @@ pub enum ExpressionKind {
         access: language_core::ReferenceAccess,
         place: Box<Expression>,
         home: Option<String>,
+    },
+    /// Sealed access-view establishment (`view`, `view_mut`, `view_resident_mut`).
+    /// Borrows the ordinary RAM or resident extent place into the placed `AccessView`
+    /// carrier without copying its contents.
+    EstablishAccessReference {
+        access: language_core::ReferenceAccess,
+        place: Box<Expression>,
+        resident: Option<ReadResidentReference>,
     },
     /// Cross the existing reference descriptor into its original backing.
     /// This neither moves the referent nor drops the descriptor's loan.

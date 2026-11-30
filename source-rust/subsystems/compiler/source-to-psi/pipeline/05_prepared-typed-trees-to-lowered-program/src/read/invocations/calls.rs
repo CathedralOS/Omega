@@ -1481,7 +1481,12 @@ impl<'t> Program<'t> {
                 "sealed borrow result is not its declared reference",
             ));
         };
-        if *declared_view != view_type
+        let same_index = |scope: &crate::source_state::SourceTypeScope, reference, bound| {
+            scope
+                .index_identity(typed, reference)
+                .is_some_and(|identity| scope.index_identity(typed, bound) == Some(identity))
+        };
+        if !same_index(&self.source_scope, *declared_view, view_type)
             || *source_access != factory.access
             || *result_access != factory.access
             || parameter.is_const
@@ -1527,14 +1532,7 @@ impl<'t> Program<'t> {
                     "resident borrow lost its closed domain arguments",
                 ));
             };
-            let same_index = |reference, bound| {
-                self.source_scope
-                    .index_identity(typed, reference)
-                    .is_some_and(|identity| {
-                        self.source_scope.index_identity(typed, bound) == Some(identity)
-                    })
-            };
-            let has_grant = domains.members().any(|domain| {
+            let granted_instance = domains.members().find(|domain| {
                 domain.declaration == granted
                     && typed
                         .domain_definition(granted)
@@ -1547,9 +1545,9 @@ impl<'t> Program<'t> {
                 != Some(extent)
                 || qualification.policy.is_some()
                 || domains.members().count() != 2
-                || !has_grant
-                || !same_index(*declared_placement, placement)
-                || !same_index(*declared_schema, source_type)
+                || granted_instance.is_none()
+                || !same_index(&self.source_scope, *declared_placement, placement)
+                || !same_index(&self.source_scope, *declared_schema, source_type)
             {
                 return Err(unavailable(
                     "closed resident backing differs from its declared extent, placement or source schema",
@@ -1573,7 +1571,14 @@ impl<'t> Program<'t> {
             // A layout may change the view's representation. Its qualification
             // must still include the domains of the original placement.
             let placement = self.resident_index(id, source, placement, source_type)?;
-            let view = self.local_type(id, view_type)?.qualification();
+            let view_value = self.local_type(id, view_type)?;
+            let mut view = self.effective_qualification(view_value);
+            if let ValueType::Record(view_carrier, _, _) = view_value
+                && let Some(access_view) = self.access_view_for_carrier(view_carrier)
+                && let Some(domains) = view.domains.with(access_view.domain)
+            {
+                view.domains = domains;
+            }
             if !placement.domains.is_subset_of(&view.domains) {
                 return Err(crate::reject(
                     id,
@@ -1585,9 +1590,50 @@ impl<'t> Program<'t> {
                     ),
                 ));
             }
-            return Err(unavailable(
-                "resident view needs evaluated layout, content, profile and policy custody",
-            ));
+            let ValueType::Record(view_carrier, _, _) = view_value else {
+                return Err(unavailable(
+                    "resident view needs evaluated layout, content, profile and policy custody",
+                ));
+            };
+            let Some(access_view) = self.access_view_for_carrier(view_carrier).cloned() else {
+                return Err(unavailable(
+                    "resident view needs evaluated layout, content, profile and policy custody",
+                ));
+            };
+            let source_value = self.local_type(id, source_type)?;
+            let ValueType::Record(source_record, _, _) = source_value else {
+                return Err(unavailable("resident source schema is not a record"));
+            };
+            if access_view.schema != source_record {
+                return Err(unavailable(
+                    "resident view schema disagrees with the resident content schema",
+                ));
+            }
+            let (base_field, length_field) = self.extent_geometry_fields(id, record)?;
+            let granted_domain = granted_instance.expect("checked above");
+            let resident_domain = instance.expect("checked above");
+            let ExpressionKind::Borrow { place, .. } = actual.kind else {
+                return Err(unavailable("resident loan is not a direct place borrow"));
+            };
+            let result = self.local_type(id, signature.return_type)?;
+            let regions = self.formed_loan_regions(id, slots, &place)?;
+            let result = crate::read::places::with_regions(result, regions);
+            return Ok(Some(Expression {
+                call_context: None,
+                result: Some(result),
+                kind: ExpressionKind::EstablishAccessReference {
+                    access: factory.access,
+                    place,
+                    resident: Some(crate::body::ReadResidentReference {
+                        extent_carrier: record,
+                        base: base_field,
+                        length: length_field,
+                        granted: granted_domain,
+                        resident: resident_domain,
+                    }),
+                },
+                source,
+            }));
         }
         // Ordinary identity views can return a loan only when no remaining
         // contract needs evidence. A resident argument mismatch is an error
@@ -1597,13 +1643,43 @@ impl<'t> Program<'t> {
                 "sealed borrow needs its complete static or operational contract",
             ));
         }
-        if *declared_source != source_type {
+        if !same_index(&self.source_scope, *declared_source, source_type) {
             return Err(unavailable(
                 "sealed borrow closed source differs from its source binder",
             ));
         }
         let source_value = self.local_type(id, source_type)?;
         let view_value = self.local_type(id, view_type)?;
+        if let ValueType::Record(view_carrier, view_qual, _) = view_value
+            && let Some(access_view) = self.access_view_for_carrier(view_carrier).cloned()
+            && let ValueType::Record(source_record, source_qual, _) = source_value
+            && access_view.schema == source_record
+            && view_qual == Qualification::NONE
+            && source_qual == Qualification::NONE
+        {
+            let (expected, false, Some(loan)) = self.formal(id, parameter)? else {
+                return Err(unavailable(
+                    "placed RAM borrow is not a borrowed source parameter",
+                ));
+            };
+            let (actual, _) = self.lent(id, slots, *argument, &loan, expected)?;
+            let ExpressionKind::Borrow { place, .. } = actual.kind else {
+                return Err(unavailable("placed RAM loan is not a direct place borrow"));
+            };
+            let result = self.local_type(id, signature.return_type)?;
+            let regions = self.formed_loan_regions(id, slots, &place)?;
+            let result = crate::read::places::with_regions(result, regions);
+            return Ok(Some(Expression {
+                call_context: None,
+                result: Some(result),
+                kind: ExpressionKind::EstablishAccessReference {
+                    access: factory.access,
+                    place,
+                    resident: None,
+                },
+                source,
+            }));
+        }
         if !self.same_type(Some(source_value), view_value) {
             return Err(unavailable(
                 "a different qualified view needs evaluated policy, layout and backing correspondence",
@@ -2770,6 +2846,32 @@ impl<'t> Program<'t> {
                 target,
                 primitive,
                 &immediates,
+                invocation.arguments,
+                source,
+            )?;
+            return Ok(CallBinding::Generic(expr));
+        }
+        if let Some(primitive) =
+            crate::source_state::AccessorPrimitive::from_declaration(self.typed, packed_target)
+                .map_err(|error| crate::reject(id, source, error.message))?
+        {
+            if invocation.unsupported || invocation.runtime_receiver {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Call("placed accessor primitive requires a direct call"),
+                ));
+            }
+            self.direct_selection(
+                id,
+                invocation.target,
+                invocation.selection,
+                invocation.binding,
+            )?;
+            let expr = self.accessor_primitive_call(
+                id,
+                slots,
+                primitive,
+                packed_target,
                 invocation.arguments,
                 source,
             )?;
@@ -5506,11 +5608,13 @@ impl Touches<'_> {
                 subject: operand, ..
             } => self.expression(operand, changes, captures),
             ExpressionKind::Borrow { place, access, .. }
+            | ExpressionKind::EstablishAccessReference { place, access, .. }
                 if !changes && *access == ReferenceAccess::Shared =>
             {
                 self.place(place, false, true, captures)
             }
-            ExpressionKind::Borrow { place, access, .. } => self.expression(
+            ExpressionKind::Borrow { place, access, .. }
+            | ExpressionKind::EstablishAccessReference { place, access, .. } => self.expression(
                 place,
                 changes || *access != ReferenceAccess::Shared,
                 captures,

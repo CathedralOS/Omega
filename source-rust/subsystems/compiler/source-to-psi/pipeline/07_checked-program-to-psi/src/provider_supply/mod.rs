@@ -26,4 +26,4 @@ pub use supply::{
 };
 pub use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
 pub use validation::explicit_build_requirements;
-pub(crate) use validation::is_direct_compiler_primitive;
+pub(crate) use validation::{is_direct_compiler_primitive, is_generated_accessor_boundary};

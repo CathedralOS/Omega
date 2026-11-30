@@ -464,12 +464,56 @@ fn float_arithmetic_realization(
     float_arithmetic_signature(realization, boundary, module)
 }
 
-fn access_operation(operation: TerminalAccessorKind) -> CompilerAccessorScalarOperation {
+pub(crate) fn access_operation(operation: TerminalAccessorKind) -> CompilerAccessorScalarOperation {
     match operation {
         TerminalAccessorKind::Read => CompilerAccessorScalarOperation::Read,
         TerminalAccessorKind::Take => CompilerAccessorScalarOperation::Take,
         TerminalAccessorKind::Write => CompilerAccessorScalarOperation::Write,
     }
+}
+
+pub(crate) fn validate_accessor_container_completeness(
+    closed: &terminal_codec::ClosedTerminalModule,
+    demand: &AccessorScalarBoundaryDemand,
+) -> Result<(), String> {
+    let module = closed.module();
+    let closed_scalar = closed
+        .closed_types()
+        .scalar(demand.scalar)
+        .map_err(|cause| format!("placed scalar descriptor is not retained: {cause}"))?;
+    let (_, logical_bits) = primitive_access_carrier(closed_scalar)?;
+    let placement = module
+        .access
+        .access_view_plans
+        .iter()
+        .find(|placement| placement.carrier == demand.carrier)
+        .ok_or_else(|| "placed scalar access carrier has no access view plan".to_owned())?;
+    let entry = placement
+        .placement
+        .access()
+        .plan()
+        .entries()
+        .get(demand.access_slot as usize)
+        .ok_or_else(|| "placed scalar access slot is absent from its access plan".to_owned())?;
+    let descriptor = placement.placement.access().field_descriptor(entry.key());
+    let complete = if let Some(descriptor) = descriptor {
+        matches!(descriptor.logical_extent().fragments(), [fragment]
+        if fragment.source_bit_offset() == 0
+            && fragment.layout_bit_offset() == descriptor.container_byte_offset() * 8
+            && fragment.width_bits() == u64::from(descriptor.transfer_width_bits())
+            && fragment.width_bits() == logical_bits)
+    } else {
+        placement
+            .placement
+            .access()
+            .field_region(entry.key())
+            .is_some()
+            && u64::from(demand.transfer_width_bits) == logical_bits
+    };
+    if !complete {
+        return Err("native placed scalar access requires a complete scalar container; fragmented or narrowed codecs require an explicit native realization".to_owned());
+    }
+    Ok(())
 }
 
 fn validate_access_schema(
@@ -504,7 +548,7 @@ fn validate_access_schema(
         StructuralAccess::MutableBorrow => "ref-mut",
         _ => return Err(invalid()),
     };
-    let (scalar, logical_bits) = primitive_access_carrier(closed_scalar)?;
+    let (scalar, _) = primitive_access_carrier(closed_scalar)?;
     let mut parameters = vec![format!("{borrow}({accessor})")];
     let name = match demand.operation {
         TerminalAccessorKind::Read => "read",
@@ -574,38 +618,7 @@ fn validate_access_schema(
     {
         return Err(invalid());
     }
-    let placement = module
-        .access
-        .access_view_plans
-        .iter()
-        .find(|placement| placement.carrier == demand.carrier)
-        .ok_or_else(invalid)?;
-    let entry = placement
-        .placement
-        .access()
-        .plan()
-        .entries()
-        .get(demand.access_slot as usize)
-        .ok_or_else(invalid)?;
-    let descriptor = placement.placement.access().field_descriptor(entry.key());
-    let complete = if let Some(descriptor) = descriptor {
-        matches!(descriptor.logical_extent().fragments(), [fragment]
-        if fragment.source_bit_offset() == 0
-            && fragment.layout_bit_offset() == descriptor.container_byte_offset() * 8
-            && fragment.width_bits() == u64::from(descriptor.transfer_width_bits())
-            && fragment.width_bits() == logical_bits)
-    } else {
-        placement
-            .placement
-            .access()
-            .field_region(entry.key())
-            .is_some()
-            && u64::from(demand.transfer_width_bits) == logical_bits
-    };
-    if !complete {
-        return Err("native placed scalar access requires a complete scalar container; fragmented or narrowed codecs require an explicit native realization".to_owned());
-    }
-    Ok(())
+    validate_accessor_container_completeness(closed, demand)
 }
 
 fn primitive_access_carrier(scalar: ClosedScalarType) -> Result<(String, u64), String> {
@@ -639,7 +652,7 @@ fn primitive_access_carrier(scalar: ClosedScalarType) -> Result<(String, u64), S
 
 /// `access_origin_rows` holds the module's access-origin rows once a
 /// placed access has built them, or `None` when any row failed.
-fn require_access_backing_origins(
+pub(crate) fn require_access_backing_origins(
     input: &AdmissionSource,
     access_origin_rows: &std::cell::OnceCell<
         Option<Vec<terminal_semantics::descriptor_results::DescriptorMachine>>,

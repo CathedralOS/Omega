@@ -207,18 +207,17 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
             Callee::Declared(TargetMachineCallable::Machine(id)) => index(id)
                 .map(|position| summaries[position])
                 .ok_or_else(|| fault(caller, site, "operational callee is unavailable")),
-            Callee::Declared(TargetMachineCallable::Boundary(id)) => module
-                .execution
-                .callables
-                .boundary_envelope(id)
-                .map(|envelope| [envelope.suspends, envelope.blocks])
-                .ok_or_else(|| {
-                    fault(
-                        caller,
-                        site,
-                        "boundary has no complete operational contract",
-                    )
-                }),
+            Callee::Declared(TargetMachineCallable::Boundary(id)) => {
+                crate::boundary_envelope_or_generated(module, id)
+                    .map(|envelope| [envelope.suspends, envelope.blocks])
+                    .ok_or_else(|| {
+                        fault(
+                            caller,
+                            site,
+                            "boundary has no complete operational contract",
+                        )
+                    })
+            }
             Callee::Selected { .. } => call
                 .contract
                 .and_then(|contract| module.execution.callables.contract(contract))

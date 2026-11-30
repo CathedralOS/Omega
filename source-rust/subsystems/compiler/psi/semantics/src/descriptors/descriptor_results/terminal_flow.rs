@@ -1040,7 +1040,8 @@ fn adapt_flow(
                     )?;
                 }
                 OperationKind::EstablishAccessReference { .. }
-                    if slot_kind == DescriptorSlotKind::AccessOrigins =>
+                    if slot_kind == DescriptorSlotKind::AccessOrigins
+                        || slot_kind.tracks_references() =>
                 {
                     let result = result?;
                     let StructuralTypeShape::Reference {

@@ -388,7 +388,8 @@ impl FrameTypeMap {
             | ExpressionKind::Requalify(base)
             | ExpressionKind::Referent(base)
             | ExpressionKind::NativeBorrow { operand: base, .. }
-            | ExpressionKind::Borrow { place: base, .. } => {
+            | ExpressionKind::Borrow { place: base, .. }
+            | ExpressionKind::EstablishAccessReference { place: base, .. } => {
                 self.rebind_expression(base);
             }
             ExpressionKind::PackedInteger { operands, .. } => {

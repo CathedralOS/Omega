@@ -306,6 +306,28 @@ impl Program<'_> {
                 let Some(stored) = place.result else {
                     return Err(typing());
                 };
+                if let Some(accessor) = self.accessor_leaf_info(stored).cloned() {
+                    self.require_mutable_access_view_place(
+                        id,
+                        slots,
+                        &place,
+                        language_core::ReferenceAccess::WriteOnly,
+                        source,
+                    )?;
+                    let value_expected =
+                        ValueType::Scalar(accessor.leaf_scalar, Qualification::NONE);
+                    let value =
+                        self.expression(id, slots, assignment.value, Some(value_expected))?;
+                    if !value.diverges() && !self.agrees(value.result, Some(value_expected)) {
+                        return Err(assigned(self, &value, value_expected));
+                    }
+                    let call =
+                        self.make_accessor_write_call(id, place, value, &accessor, source)?;
+                    return Ok(Statement::Evaluate {
+                        expression: call,
+                        discards_result: false,
+                    });
+                }
                 // A byte assignment writes through the view, not over its
                 // descriptor. Keep the read expression out of the place walk.
                 let storage = if let ExpressionKind::ByteElement { base, .. } = &place.kind {

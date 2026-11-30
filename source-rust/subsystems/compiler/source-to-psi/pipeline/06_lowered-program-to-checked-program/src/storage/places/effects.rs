@@ -34,7 +34,8 @@ impl<'a> Storage<'a> {
                 Ok(vec![self.observed_argument(subject, concerns)?])
             }
             OperationKind::UpgradeMutability { source }
-            | OperationKind::EstablishReference { source, .. } => {
+            | OperationKind::EstablishReference { source, .. }
+            | OperationKind::EstablishAccessReference { source, .. } => {
                 Ok(vec![self.argument(source, concerns)?])
             }
             OperationKind::ReleaseReference { source, path } => {

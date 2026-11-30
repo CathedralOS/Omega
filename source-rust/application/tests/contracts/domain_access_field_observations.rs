@@ -184,3 +184,123 @@ machine main() crashes Trap {
 "#,
     );
 }
+
+const PLACED_VIEW_SOURCE: &str = r#"use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/access/access.omg;
+
+public data Frame {
+    status: u32;
+    transmit: u8;
+    words: [u32; 4];
+    secret: u32;
+}
+
+public data FrameStorage = |layout|::LayoutStorage<Frame, FrameLayout>;
+public domain Frame::Placed
+    access FrameAccess;
+
+public FrameLayout satisfies |layout|::FixedLayout<Frame> {
+    public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none crashes none terminates {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
+        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 8 } };
+        entries[3] = |layout|::FieldEntry { key: schema.fields[3].key, representation: |layout|::FieldPlan::At { offset: 24 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 4, size_fixed: 28, size_is_dynamic: false, align: 4 }
+    }
+}
+
+public FrameAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Frame::status),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Frame::transmit),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::None, write: true, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Frame::words),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: true, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+machine update(view: @mutable FrameStorage in Frame::Placed, idx: u64) -> u64
+requires idx < 4
+{
+    |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable view.transmit, 9u8);
+    view.transmit = 17u8;
+    view.words[2] = 99u32;
+    view.words[idx] = 123u32;
+    let s1: u32 = |layout|::read::<|layout|::Accessor<u32>, u32>(@view.status);
+    let s2: u32 = view.status;
+    let w2: u32 = view.words[2];
+    let wi: u32 = view.words[idx];
+    (s1 as u64) + (s2 as u64) + (w2 as u64) + (wi as u64)
+}
+
+machine main() crashes Trap {
+    let mutable frame: Frame = Frame { status: 41u32, transmit: 3u8, words: [10u32, 20u32, 30u32, 40u32], secret: 777u32 };
+    let view: @mutable FrameStorage in Frame::Placed = |access|::view_mut::<Frame, FrameStorage in Frame::Placed>(@mutable frame);
+    let sum: u64 = update(view, 1);
+    transition sum == 304 && frame.transmit == 17u8 && frame.words[2] == 99u32 && frame.words[1] == 123u32 && frame.secret == 777u32 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+
+#[test]
+fn placed_access_view_reads_and_writes_agree_natively_and_in_psi() {
+    program::assert_silent_return(PLACED_VIEW_SOURCE);
+}
+
+#[test]
+fn placed_access_view_refuses_disallowed_operations() {
+    let cases = [
+        (
+            "read write-only field",
+            "    let s2: u32 = view.status;\n",
+            "    let bad: u8 = view.transmit;\n    let s2: u32 = bad as u32;\n",
+            "not readable under its access policy",
+        ),
+        (
+            "write read-only field",
+            "    view.transmit = 17u8;\n",
+            "    view.status = 1u32;\n",
+            "not writable under its access policy",
+        ),
+        (
+            "read inaccessible field",
+            "    let s2: u32 = view.status;\n",
+            "    let s2: u32 = view.secret;\n",
+            "is inaccessible under its access policy",
+        ),
+        (
+            "copy accessor region by value",
+            "    let w2: u32 = view.words[2];\n",
+            "    let copy: [u32; 4] = view.words;\n    let w2: u32 = copy[2];\n",
+            "cannot copy a placed access view or accessor region by value",
+        ),
+        (
+            "write through shared placed view",
+            "machine update(view: @mutable FrameStorage in Frame::Placed, idx: u64) -> u64",
+            "machine update(view: @FrameStorage in Frame::Placed, idx: u64) -> u64",
+            "requires a mutable",
+        ),
+    ];
+    for (name, original, changed, expected) in cases {
+        let source = PLACED_VIEW_SOURCE.replace(original, changed);
+        assert_ne!(source, PLACED_VIEW_SOURCE, "case `{name}` did not match");
+        let (output, report) = program::invoke(&source, &["run"]);
+        assert!(
+            !output.status.success(),
+            "case `{name}` unexpectedly succeeded:\n{report}"
+        );
+        assert!(
+            report.contains(expected) && !report.contains("defect of the checker"),
+            "case `{name}` missing `{expected}`:\n{report}"
+        );
+    }
+}
