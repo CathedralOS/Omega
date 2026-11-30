@@ -2020,7 +2020,7 @@ impl<'a> Prover<'a> {
         let models = if candidates.is_empty() || !self.assumptions.local.is_empty() {
             [None, None]
         } else {
-            self.validated_endpoint_values(value, &subject, integer, minimum, maximum)
+            self.validated_endpoint_values(value, &subject, integer, minimum, maximum, &candidates)
         };
 
         // `c <= subject` is monotone in `c`: if the weakest (smallest) candidate
