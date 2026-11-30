@@ -1,0 +1,528 @@
+use super::*;
+use crate::descriptors::descriptor_lifetimes::{descriptor_location, descriptor_location_type};
+
+impl<'a> DescriptorAnalysis<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn append_invocation_flow(
+        &self,
+        machine: &DescriptorMachine,
+        position: DescriptorPosition,
+        call: &DescriptorInvocation,
+        before: &super::super::engine::State,
+        step: &mut DescriptorFlowStep,
+        package_homes: &[(DescriptorLocation, DescriptorLocation)],
+        mut residence_rules: Option<
+            &mut crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules,
+        >,
+    ) -> Result<(), DescriptorGraphError> {
+        let incomplete_step = || DescriptorGraphError::IncompleteMachine {
+            machine: machine.id,
+            position: Some(position),
+            successor: None,
+            detail: None,
+        };
+        let canonical = |location: &DescriptorLocation| {
+            let resolution = self.replay.resolve_storage(machine, before, location, None);
+            self.replay
+                .flow_location(
+                    machine,
+                    before,
+                    location,
+                    resolution.or_else(|| Self::local_input_home(location, package_homes)),
+                )
+                .map_err(|detail| DescriptorGraphError::IncompleteMachine {
+                    machine: machine.id,
+                    position: Some(position),
+                    successor: None,
+                    detail: Some(detail),
+                })
+        };
+        let summary = self
+            .replay
+            .cached_invocation_summary(call)
+            .ok_or_else(incomplete_step)?;
+        step.may_escape |= summary.invalidates_contents;
+        let mut outputs = Vec::new();
+        if let EffectObservations::Incomplete {
+            unobserved: writes, ..
+        } = &summary.effects
+        {
+            let unknown = self
+                .replay
+                .unobserved_effect_replacements(
+                    machine,
+                    before,
+                    call,
+                    writes,
+                    &DescriptorReadDepth::at(machine, before, None),
+                    |_| {},
+                )
+                .ok_or_else(incomplete_step)?;
+            if !unknown.is_empty() {
+                step.may_escape = true;
+                for (argument, contents) in call.arguments.iter().zip(&call.argument_contents) {
+                    let input = match argument {
+                        Some(source) => canonical(source)?,
+                        None => contents.as_ref().ok_or_else(incomplete_step)?.observation(),
+                    };
+                    step.inputs.push((Some(input), None));
+                }
+            }
+            for target in unknown.keys() {
+                match target {
+                    // Losing an opaque packet retires an observation. The
+                    // input above keeps its backing live across this call.
+                    DescriptorPayloadTarget::Storage {
+                        location,
+                        completed: None,
+                    } if location.path.last() == Some(&DescriptorPathSegment::UnknownContents) => {}
+                    DescriptorPayloadTarget::Storage {
+                        location,
+                        completed: None,
+                    } => step.definitions.push(canonical(location)?),
+                    DescriptorPayloadTarget::Incoming(query) => {
+                        step.inputs.push((Some(query.observation()), None));
+                        step.may_escape = true;
+                    }
+                    DescriptorPayloadTarget::Storage {
+                        completed: Some(_), ..
+                    } => return Err(incomplete_step()),
+                }
+            }
+        }
+        for effect in summary.effects.known_writes() {
+            // The callee returns with this storage holding what it
+            // held on entry: nothing was written, so no descriptor
+            // is defined, copied or handed anywhere here. Reading it
+            // as a write from unknown contents would keep every loan
+            // the call uses live to the end of the machine.
+            if !effect.origins.is_empty()
+                && effect
+                    .origins
+                    .iter()
+                    .all(|origin| effect.keeps_incoming(origin))
+            {
+                continue;
+            }
+            let query = self
+                .replay
+                .actual_contents(machine, call, effect.parameter, &effect.steps)
+                .ok_or_else(incomplete_step)?;
+            let targets = self
+                .replay
+                .contents_targets(machine, before, &query)
+                .ok_or_else(incomplete_step)?;
+            let strong = targets.len() == 1
+                && matches!(
+                    targets.first(),
+                    Some(DescriptorPayloadTarget::Storage {
+                        completed: None,
+                        ..
+                    })
+                );
+            for target in targets {
+                match target {
+                    DescriptorPayloadTarget::Storage {
+                        location: destination,
+                        completed: None,
+                    } => {
+                        outputs.push((destination, effect.origins.as_slice(), strong));
+                    }
+                    DescriptorPayloadTarget::Storage {
+                        completed: Some(_), ..
+                    } => return Err(incomplete_step()),
+                    DescriptorPayloadTarget::Incoming(query) => {
+                        step.inputs.push((Some(query.observation()), None));
+                        step.may_escape = true;
+                        for origin in &effect.origins {
+                            match origin {
+                                DescriptorStoredOrigin::IncomingSlot { position, path } => {
+                                    step.inputs.push((
+                                        Some(
+                                            self.replay
+                                                .actual_slot(call, *position, path)
+                                                .ok_or_else(incomplete_step)?,
+                                        ),
+                                        None,
+                                    ))
+                                }
+                                DescriptorStoredOrigin::IncomingContents {
+                                    position,
+                                    steps,
+                                    ..
+                                } => step.inputs.push((
+                                    Some(
+                                        self.replay
+                                            .actual_contents(machine, call, *position, steps)
+                                            .ok_or_else(incomplete_step)?
+                                            .observation(),
+                                    ),
+                                    None,
+                                )),
+                                DescriptorStoredOrigin::Parameter { position, .. } => {
+                                    step.inputs.push((
+                                        Some(
+                                            call.arguments
+                                                .get(*position)
+                                                .and_then(Option::as_ref)
+                                                .ok_or_else(incomplete_step)?
+                                                .clone(),
+                                        ),
+                                        None,
+                                    ))
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(result) = &call.result {
+            let result_type = *machine
+                .place_types
+                .get(&result.root)
+                .ok_or_else(incomplete_step)?;
+            let slots: &[DescriptorResultSlot] = if summary.result.is_unobserved() {
+                &[]
+            } else {
+                summary
+                    .result
+                    .slots()
+                    .ok_or_else(incomplete_step)?
+                    .as_slice()
+            };
+            for slot in slots {
+                slot.visit(result_type, &mut Vec::new(), &mut |path, _, slot| {
+                    let mut destination = result.clone();
+                    destination.path.extend_from_slice(path);
+                    outputs.push((destination, slot.origins.as_slice(), true));
+                    Ok::<(), DescriptorGraphError>(())
+                })?;
+            }
+            for packet in summary.result.contents() {
+                let mut destination = result.clone();
+                destination.path.extend_from_slice(&packet.path);
+                let expected = self
+                    .replay
+                    .unknown_contents_type(machine, &destination)
+                    .ok_or_else(incomplete_step)?;
+                step.definitions.push(destination.clone());
+                if packet.origins.is_empty() {
+                    if !summary
+                        .result_cases
+                        .excludes_payload(result_type, &packet.path)
+                    {
+                        return Err(incomplete_step());
+                    }
+                    continue;
+                }
+                for origin in &packet.origins {
+                    if let DescriptorStoredOrigin::ProducedContents(produced) = origin {
+                        if produced.structural_type != expected {
+                            return Err(incomplete_step());
+                        }
+                        outputs.push((destination.clone(), std::slice::from_ref(origin), true));
+                        continue;
+                    }
+                    let source = self
+                        .replay
+                        .returned_packet_input(machine, before, call, origin, expected)
+                        .ok_or(DescriptorGraphError::IncompleteMachine {
+                            machine: machine.id,
+                            position: Some(position),
+                            successor: None,
+                            detail: Some(
+                                "the returned generic value has no matching input contents",
+                            ),
+                        })?;
+                    step.inputs.push((Some(source.clone()), None));
+                    step.derivations.push((source, destination.clone()));
+                }
+            }
+            // A result slot of unknown origin may be any descriptor
+            // the call was given, or reach through one: everything
+            // passed in stays live for as long as that slot is used.
+            // lifetimes.md, "Carried-loan transport": an unresolved
+            // selection "conservatively retains all possible sources".
+            let unknown = if summary.result.is_unobserved() {
+                self.replay
+                    .slot_kind
+                    .owned_slots(self.replay.types, result.root, result_type)
+                    .ok_or_else(incomplete_step)?
+                    .into_iter()
+                    .map(|slot| slot.path)
+                    .collect::<Vec<_>>()
+            } else {
+                summary.result.unknown().to_vec()
+            };
+            for path in &unknown {
+                let mut destination = result.clone();
+                destination.path.extend_from_slice(path);
+                let destination = canonical(&destination)?;
+                if !step.definitions.contains(&destination) {
+                    step.definitions.push(destination.clone());
+                }
+                for (argument, contents) in call.arguments.iter().zip(&call.argument_contents) {
+                    match argument {
+                        Some(source) => step
+                            .derivations
+                            .push((canonical(source)?, destination.clone())),
+                        None => {
+                            step.inputs.push((
+                                Some(contents.as_ref().ok_or_else(incomplete_step)?.observation()),
+                                None,
+                            ));
+                            step.may_escape = true;
+                        }
+                    }
+                }
+            }
+        }
+        let mut strong_outputs = Vec::new();
+        for (destination, origins, strong) in outputs {
+            let destination = canonical(&destination)?;
+            if strong {
+                strong_outputs.push(destination.clone());
+            }
+            // A provider's inputs constrain the result's lifetime,
+            // not its address. Keep those loans alive without making
+            // any input the provider view's spatial source.
+            let mut pending = origins
+                .iter()
+                .map(|origin| (origin, true))
+                .collect::<Vec<_>>();
+            while let Some((origin, spatial)) = pending.pop() {
+                let dependencies = match origin {
+                    DescriptorStoredOrigin::Provider(provider) => {
+                        Some(&provider.lifetime_dependencies)
+                    }
+                    DescriptorStoredOrigin::ProducedContents(contents) => {
+                        Some(&contents.lifetime_dependencies)
+                    }
+                    _ => None,
+                };
+                if let Some(dependencies) = dependencies {
+                    pending.extend(
+                        dependencies
+                            .iter()
+                            .map(|dependency| (&dependency.origin, false)),
+                    );
+                    continue;
+                }
+                let source = match origin {
+                    DescriptorStoredOrigin::OwnerBacking(query) => {
+                        // The hidden owner keeps the loan alive. The actual
+                        // spatial origin comes from its checked preparation.
+                        pending.push((&query.owner, false));
+                        continue;
+                    }
+                    DescriptorStoredOrigin::Invocation { .. }
+                    | DescriptorStoredOrigin::Literal { .. }
+                    | DescriptorStoredOrigin::Empty
+                    | DescriptorStoredOrigin::Carried { .. }
+                    | DescriptorStoredOrigin::Provider(_)
+                    | DescriptorStoredOrigin::ProducedContents(_)
+                    | DescriptorStoredOrigin::AccessFormation { .. }
+                    | DescriptorStoredOrigin::NativeAddress { .. } => {
+                        continue;
+                    }
+                    DescriptorStoredOrigin::IncomingSlot { position, path } => {
+                        let Some(source) = call
+                            .arguments
+                            .get(*position)
+                            .ok_or_else(incomplete_step)?
+                            .as_ref()
+                        else {
+                            let mut query = call
+                                .argument_contents
+                                .get(*position)
+                                .and_then(Option::as_ref)
+                                .ok_or_else(incomplete_step)?
+                                .clone();
+                            query
+                                .steps
+                                .extend(path.iter().cloned().map(DescriptorContentsStep::Address));
+                            step.inputs.push((Some(query.observation()), None));
+                            step.may_escape = true;
+                            continue;
+                        };
+                        let mut source = source.clone();
+                        source.path.extend_from_slice(path);
+                        source
+                    }
+                    DescriptorStoredOrigin::IncomingContents {
+                        position, steps, ..
+                    } => {
+                        let mut query = call
+                            .argument_contents
+                            .get(*position)
+                            .and_then(Option::as_ref)
+                            .ok_or_else(incomplete_step)?
+                            .clone();
+                        query.steps.extend_from_slice(steps);
+                        step.inputs.push((Some(query.observation()), None));
+                        step.may_escape = true;
+                        continue;
+                    }
+                    DescriptorStoredOrigin::Parameter {
+                        position,
+                        projection,
+                    } => {
+                        let Some(source) = call
+                            .arguments
+                            .get(*position)
+                            .ok_or_else(incomplete_step)?
+                            .as_ref()
+                        else {
+                            let query = call
+                                .argument_contents
+                                .get(*position)
+                                .and_then(Option::as_ref)
+                                .ok_or_else(incomplete_step)?;
+                            step.inputs.push((Some(query.observation()), None));
+                            step.may_escape = true;
+                            continue;
+                        };
+                        let mut source = source.clone();
+                        if !projection.path.is_empty() {
+                            let root_type = *machine
+                                .place_types
+                                .get(&source.root)
+                                .ok_or_else(incomplete_step)?;
+                            let mut spelling =
+                                descriptor_path(self.replay.types, root_type, &source.path)
+                                    .ok_or_else(incomplete_step)?;
+                            spelling.extend_from_slice(&projection.path);
+                            let types = self.replay.types;
+                            if let Some(home) =
+                                descriptor_location(types, source.root, root_type, &spelling, None)
+                            {
+                                source = home;
+                            } else {
+                                // An element of a view lives in its backing storage.
+                                // Keep the lending descriptor live without treating
+                                // its header as the returned element's address.
+                                let segments = crate::resolved_structural_path(
+                                    types.iter(),
+                                    root_type,
+                                    &spelling,
+                                )
+                                .map_err(|_| incomplete_step())?;
+                                let element =
+                                    crate::descriptor_lifetimes::view_element_descriptor_prefix(
+                                        types, root_type, &segments,
+                                    )
+                                    .map_err(|_| incomplete_step())?
+                                    .ok_or_else(incomplete_step)?;
+                                let descriptor =
+                                    DescriptorLocation::captured(source.root, &segments[..element])
+                                        .ok_or_else(incomplete_step)?;
+                                step.derivations
+                                    .push((canonical(&descriptor)?, destination.clone()));
+                                continue;
+                            }
+                        }
+                        source
+                    }
+                };
+                let pair = (canonical(&source)?, destination.clone());
+                if spatial
+                    && matches!(origin, DescriptorStoredOrigin::Parameter { .. })
+                    && residence_rules.is_some()
+                    && let Some(referent_at) = pair
+                        .0
+                        .path
+                        .iter()
+                        .position(|segment| matches!(segment, DescriptorPathSegment::Referent))
+                {
+                    // When canonicalization cannot resolve past a `Referent`
+                    // (for example, a reference to a runtime-indexed element),
+                    // the call derives from the lending descriptor's address
+                    // rather than capturing new inline storage from the
+                    // reference place itself.
+                    let descriptor = DescriptorLocation {
+                        root: pair.0.root,
+                        path: pair.0.path[..referent_at].to_vec(),
+                    };
+                    step.derivations.push((descriptor, destination.clone()));
+                    continue;
+                }
+                if spatial
+                    && matches!(origin, DescriptorStoredOrigin::Parameter { .. })
+                    && let Some(rules) = residence_rules.as_deref_mut()
+                {
+                    let source_type = descriptor_location_type(
+                        self.replay.types,
+                        *machine
+                            .place_types
+                            .get(&pair.0.root)
+                            .ok_or_else(incomplete_step)?,
+                        &pair.0.path,
+                    )
+                    .ok_or_else(incomplete_step)?;
+                    if !DescriptorSlotKind::Views.is_slot(self.replay.types, source_type) {
+                        rules
+                            .captures
+                            .insert((position, pair.0.clone(), pair.1.clone()));
+                    }
+                }
+                step.derivations.push(pair.clone());
+                if spatial
+                    && strong
+                    && match origin {
+                        DescriptorStoredOrigin::Parameter { projection, .. } => {
+                            // Descriptor permission follows its exact
+                            // original input even when a representation
+                            // view forgets element addresses. That does
+                            // not recover geometry or authorize a
+                            // different field. A reference to parameter
+                            // storage still needs its retained call loan.
+                            let transfers_authority = match self.replay.slot_kind {
+                                DescriptorSlotKind::References => false,
+                                DescriptorSlotKind::BorrowedStorage => {
+                                    let root = *machine
+                                        .place_types
+                                        .get(&destination.root)
+                                        .ok_or_else(incomplete_step)?;
+                                    let leaf = self
+                                        .replay
+                                        .type_index
+                                        .descriptor_location_type(root, &destination.path);
+                                    !leaf.is_some_and(|ty| {
+                                        DescriptorSlotKind::References
+                                            .is_slot(self.replay.types, ty)
+                                    })
+                                }
+                                DescriptorSlotKind::Views | DescriptorSlotKind::AccessOrigins => {
+                                    true
+                                }
+                            };
+                            transfers_authority
+                                && !projection.upgraded_mutability
+                                && projection.original_descriptor_path().is_some()
+                                && !projection.indirect
+                                && projection.window.is_none()
+                                && projection.captured_at.is_none()
+                        }
+                        DescriptorStoredOrigin::IncomingSlot { .. } => true,
+                        _ => false,
+                    }
+                {
+                    step.authority_derivations.push(pair);
+                }
+            }
+        }
+        if !strong_outputs.is_empty() {
+            let aliases = before.slots.aliases(&strong_outputs, |location| {
+                self.replay
+                    .canonical_storage(machine, before, location, None)
+            });
+            step.definitions.extend(strong_outputs);
+            step.definitions.extend(aliases);
+            step.definitions.sort_unstable();
+            step.definitions.dedup();
+        }
+        Ok(())
+    }
+}
