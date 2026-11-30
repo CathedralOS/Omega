@@ -1,6 +1,7 @@
 // Fact: an issued linear claim can gain a route-free label without losing its issued qualification.
 // Expected exit: 0
 
+use {omega}/language/core/drop.omg;
 data Claim [linear] dropped by drop_claim { value: u64; }
 domain Claim::Issued established by issue;
 domain Claim::Label;
@@ -9,7 +10,7 @@ machine drop_claim(claim: @mutable Claim) { claim.value = 0; }
 machine issue(value: u64) -> Claim in Issued { Claim { value: value } }
 machine consume(claim: Claim in Issued & Label) -> u64 {
     let observed: u64 = claim.value;
-    drop(claim);
+    |drop|::drop(claim);
     observed
 }
 data Holder { claim: Claim in Issued; }

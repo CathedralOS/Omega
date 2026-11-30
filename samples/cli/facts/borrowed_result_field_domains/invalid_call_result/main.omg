@@ -1,6 +1,7 @@
 // Borrowed results retain their checked field domains and selected element, so inspection reads that element.
 // Expected exit: 0
-public domain [u8; 4]::Ascii requires ascii_only(self);
+use {omega}/language/core/byte_observation/byte_observation.omg;
+public domain [u8; 4]::Ascii requires |byte_observation|::ascii_only(@self[..]);
 public data Cell [copy] { storage: [u8; 4] in Ascii; }
 public data Table [copy] { cells: [Cell; 2]; }
 public machine choose(table: @mutable Table, index: u64) -> @mutable Cell

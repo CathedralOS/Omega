@@ -1,6 +1,7 @@
 // Fact: A mutable foreign registration retains exclusive access to the exact original Buffer backing until completion consumes Pending; completion writes 73 while an earlier copied value remains 37.
 // Expected exit: 0. Completion changes the original cell to 73; prior copied value stays 37.
 use {omega}/language/core/content.omg;
+use {omega}/language/core/drop.omg;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: @mutable Buffer) {}
@@ -67,8 +68,8 @@ machine Main::main(main: @mutable Main) reaches Reader, Writer crashes Trap {
     let shared_returned: SharedCapacity in SharedCapacity::Available = Reader::complete(shared_routed, @mutable shared_observed);
     Reader::release(shared_returned);
     let current: u64 = mutable_buffer.value;
-    drop(shared_buffer);
-    drop(mutable_buffer);
+    |drop|::drop(shared_buffer);
+    |drop|::drop(mutable_buffer);
     transition readable == 37 && shared_observed == 37 && mutable_observed == 73 && current == 73 && original == 37 {
         true -> done(), _ -> bad()
     }

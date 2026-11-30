@@ -1,6 +1,7 @@
 // Fact: A mutable foreign registration retains the exact original nested Buffer backing until completion consumes Pending; completion writes its nested cell to 73 while marker 91 and an earlier copy 37 remain unchanged.
 // Expected exit: 0. Completion updates the nested cell; marker and copied scalar retain their original values.
 use {omega}/language/core/content.omg;
+use {omega}/language/core/drop.omg;
 public data ByteUnit {}
 public data Cell { value: u64; }
 public data Buffer [linear] dropped by drop_buffer { marker: Cell; cell: Cell; }
@@ -40,7 +41,7 @@ machine run_main(main: @mutable Main) reaches Writer crashes Trap {
     Writer::release(returned);
     let value: u64 = buffer.cell.value;
     let marker: u64 = buffer.marker.value;
-    drop(buffer);
+    |drop|::drop(buffer);
     transition observed == 73 && value == 73 && original == 37 && marker == 91 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }

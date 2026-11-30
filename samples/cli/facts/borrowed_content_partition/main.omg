@@ -3,6 +3,7 @@
 // Numeric custody only; this does not supply physical backing.
 use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/drop.omg;
 data ByteUnit {}
 data Region [linear] dropped by drop_region { length: u64; }
 domain Region::Owned established by issue;
@@ -43,9 +44,9 @@ machine main() crashes Trap {
     let first: Region in Owned = carve(@mutable strategy, 48, 16);
     let second: Region in Owned = carve(@mutable strategy, 32, 8);
     let correct: bool = first.length == 16 && second.length == 8 && strategy.tail.length == 24 && strategy.remaining == 24;
-    drop(first);
-    drop(second);
-    drop(strategy.tail);
+    |drop|::drop(first);
+    |drop|::drop(second);
+    |drop|::drop(strategy.tail);
     transition correct { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

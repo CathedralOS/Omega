@@ -1,6 +1,7 @@
 // Expected exit: 0. Replacing caller storage transports the exact second loan;
 // completion observes 91 and the first backing is writable after its completion.
 use {omega}/language/core/content.omg;
+use {omega}/language/core/drop.omg;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: @mutable Buffer) {}
@@ -52,8 +53,8 @@ machine main() reaches Reader crashes Trap {
     Reader::release(capacity);
     let first_value: u64 = first_buffer.value;
     let second_value: u64 = second_buffer.value;
-    drop(first_buffer);
-    drop(second_buffer);
+    |drop|::drop(first_buffer);
+    |drop|::drop(second_buffer);
     transition first_value == 99 && second_value == 91 && observed == 91 { true -> good(), _ -> bad() }
     machine good() {}
     machine bad() { crash Trap; }

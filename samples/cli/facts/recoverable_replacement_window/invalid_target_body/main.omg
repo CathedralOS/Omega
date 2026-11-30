@@ -1,5 +1,6 @@
 // Expected exit: 0
 // A consuming recoverable result restores its exact borrowed place and preserves disjoint storage.
+use {omega}/language/core/drop.omg;
 data Token [linear] dropped by drop_token { value: u64; }
 machine drop_token(token: @mutable Token) {}
 data Outcome { case Success(token: Token); case Failure(token: Token); }
@@ -11,7 +12,7 @@ machine attempt(token: Token, succeed: bool, observed: u64) -> Outcome {
     }
     machine success(token: Token) -> Outcome {
         let value: u64 = token.value;
-        drop(token);
+        |drop|::drop(token);
         Outcome::Success { token: Token { value: ((value as +Wrapping) + 1) as u64 } }
     }
 }
@@ -60,7 +61,7 @@ X86Repair satisfies SelectedRepair {
         };
         let detached: Token = $alias;
         let second: Outcome = attempt(detached, succeed, observe(@mutable holder.sibling));
-        drop(recover(second));
+        |drop|::drop(recover(second));
     }
 }
 
@@ -77,7 +78,7 @@ ArmRepair satisfies SelectedRepair {
         };
         let detached: Token = $alias;
         let second: Outcome = attempt(detached, succeed, observe(@mutable holder.sibling));
-        drop(recover(second));
+        |drop|::drop(recover(second));
     }
 }
 
@@ -87,7 +88,7 @@ machine main() crashes Trap {
     SelectedRepair::repair(@mutable holder, false);
     SelectedRepair::repair(@mutable holder, true);
     let correct: bool = holder.token.value == 44 && holder.sibling == 19;
-    drop(holder.token);
+    |drop|::drop(holder.token);
     transition correct { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

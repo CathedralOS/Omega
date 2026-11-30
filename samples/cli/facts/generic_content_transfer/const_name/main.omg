@@ -3,6 +3,7 @@
 // Counted model only; this carrier grants no access to physical storage.
 use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/drop.omg;
 data Units {}
 data Payload {}
 data Region [linear] dropped by cleanup_region { amount: u64; }
@@ -29,7 +30,7 @@ ConservingTransfer satisfies Transfer<Payload> {
 }
 machine observe(region: Region in Owned) -> u64 {
     let observed: u64 = region.amount;
-    drop(region);
+    |drop|::drop(region);
     observed
 }
 const AMOUNT: u64 = 29;

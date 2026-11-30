@@ -1,6 +1,7 @@
 // Expected exit: 0
 // A phantom lifetime alone creates no loan; the unrelated Buffer remains writable.
 use {omega}/language/core/content.omg;
+use {omega}/language/core/drop.omg;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: @mutable Buffer) {}
@@ -36,7 +37,7 @@ machine run_main(main: @mutable Main) crashes Trap {
     buffer.value = 91;
     let marker: u64 = phantom.marker;
     let value: u64 = buffer.value;
-    drop(buffer);
+    |drop|::drop(buffer);
     transition marker == 37 && value == 91 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

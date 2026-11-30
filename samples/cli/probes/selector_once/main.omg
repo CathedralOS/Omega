@@ -12,6 +12,7 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/drop.omg;
 data Token dropped by drop_token { value: u64; }
 data Cursor { index: u64; calls: u64 in Wrapping; }
 
@@ -38,8 +39,8 @@ machine Main::main(main: @mutable Main) {
     let kept: u64 = tokens[0].value;
     let other: u64 = tokens[1].value;
     let outcome: bool = cursor.calls == 1 && cursor.index == 3 && kept == 19 && other == 7;
-    drop(tokens[0]);
-    drop(tokens[1]);
+    |drop|::drop(tokens[0]);
+    |drop|::drop(tokens[1]);
     transition outcome {
         true -> pass(main),
         _ -> fail(main)
