@@ -41,7 +41,7 @@ fn disposable_view_carrier(
         }
         (structural_type, multiplicity)
     } else {
-        if !live.block_views.contains(&place) {
+        if !live.block_views.contains(place) {
             return None;
         }
         let parameter = function.arrival_parameter(place)?;
@@ -152,7 +152,7 @@ pub(crate) fn plain_home_cleanup(
                             live.structural_homes.get(place),
                             function.arrival_parameter(*place),
                             live.views.get(place),
-                            live.block_views.contains(place),
+                            live.block_views.contains(*place),
                             live.retired_reference_roots.contains(place)
                         );
                     }
@@ -168,7 +168,7 @@ pub(crate) fn plain_home_cleanup(
                 });
             }
             TerminalAffineCleanupAction::DiscardRoot(place) => {
-                if live.views.contains_key(place) || live.block_views.contains(place) {
+                if live.views.contains_key(place) || live.block_views.contains(*place) {
                     let carrier = disposable_view_carrier(live, function, structural_types, *place);
                     if carrier != Some(StructuralMultiplicity::Affine) {
                         if std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some() {
@@ -178,7 +178,7 @@ pub(crate) fn plain_home_cleanup(
                                 live.views.get(place),
                                 live.view_result(function, *place),
                                 function.arrival_parameter(*place),
-                                live.block_views.contains(place),
+                                live.block_views.contains(*place),
                                 live.retired_reference_roots.contains(place),
                                 live.structural_homes.get(place).map(|home| (
                                     home.structural_type(),
@@ -539,7 +539,7 @@ pub(crate) fn lower_terminator(
                                     .structural_parameters
                                     .iter()
                                     .any(|entry| entry.place == *source)
-                                    || live.block_views.contains(source))
+                                    || live.block_views.contains(*source))
                                     && matches!(
                                         parameter.access,
                                         StructuralAccess::Owned

@@ -10,7 +10,7 @@ use terminal_semantics::descriptor_results::result_access;
 
 pub(crate) fn validate_parameters(
     function: &AbstractFunction,
-    definitions: &mut BTreeSet<ValueId>,
+    definitions: &mut arena::IdSet<ValueId>,
 ) -> Result<(), LoweringError> {
     for block in function
         .blocks
@@ -161,7 +161,7 @@ pub(crate) fn address_parameter<'a>(
     live: &LiveDefinitions,
     place: semantic_vocabulary::PlaceId,
 ) -> Option<&'a terminal_psi::StructuralParameterDeclaration> {
-    if !live.address_joins.contains(&place) {
+    if !live.address_joins.contains(place) {
         return None;
     }
     function.block_structural_parameter(place)
@@ -205,8 +205,8 @@ fn address_join_argument(
             parameter.access,
         ) && accessible(source.structural_type, source.multiplicity, source.access))
         .then_some(source.structural_type)
-    } else if live.address_joins.contains(&argument.place)
-        || live.block_views.contains(&argument.place)
+    } else if live.address_joins.contains(argument.place)
+        || live.block_views.contains(argument.place)
     {
         function
             .block_structural_parameter(argument.place)
@@ -288,7 +288,7 @@ pub(crate) fn validate_successors(
                                         home.multiplicity(),
                                         home.has_claims(),
                                     )),
-                                live.address_joins.contains(&binding.argument.place),
+                                live.address_joins.contains(binding.argument.place),
                             ),
                         });
                     }
@@ -356,7 +356,7 @@ pub(crate) fn validate_successors(
                             .map(|(_, structural_type)| *structural_type)
                     })
                     .or_else(|| {
-                        (live.block_views.contains(&place) || live.owned_arrivals.contains(&place))
+                        (live.block_views.contains(place) || live.owned_arrivals.contains(place))
                             .then(|| {
                                 function
                                     .block_structural_parameters()

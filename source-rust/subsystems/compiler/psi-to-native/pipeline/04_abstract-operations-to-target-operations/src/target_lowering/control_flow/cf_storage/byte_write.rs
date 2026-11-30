@@ -439,7 +439,7 @@ pub(crate) fn lower(
         .get(length)
         .is_some_and(|observed| observed.place == *destination && observed.path.is_empty())
         || !(prepared.parameter(*destination).is_some()
-            || live.block_views.contains(destination)
+            || live.block_views.contains(*destination)
             || live.views.contains_key(destination)
             || live.structural_homes.contains_key(destination)
             || bounded_owner_storage(function, structural_types, live, *destination))

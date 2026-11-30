@@ -335,7 +335,7 @@ pub(crate) fn lower(
                         .chain(
                             function
                                 .block_structural_parameters()
-                                .filter(|parameter| live.address_joins.contains(&parameter.place)),
+                                .filter(|parameter| live.address_joins.contains(parameter.place)),
                         )
                         .find(|parameter| parameter.place == place)
                         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
@@ -522,8 +522,8 @@ pub(crate) fn lower(
                     .structural_parameters
                     .iter()
                     .chain(function.block_structural_parameters().filter(|parameter| {
-                        live.address_joins.contains(&parameter.place)
-                            || live.block_views.contains(&parameter.place)
+                        live.address_joins.contains(parameter.place)
+                            || live.block_views.contains(parameter.place)
                     }))
                     .find(|parameter| {
                         parameter.place == *source

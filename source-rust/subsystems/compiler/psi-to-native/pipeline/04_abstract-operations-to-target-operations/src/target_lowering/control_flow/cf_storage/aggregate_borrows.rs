@@ -36,7 +36,7 @@ pub(crate) fn argument(
     if !is_reference(declaration, types) || argument.access != declaration.access {
         return Err(invalid());
     }
-    if live.address_joins.contains(&argument.place)
+    if live.address_joins.contains(argument.place)
         || prepared.parameters.iter().any(|parameter| {
             parameter.place == argument.place && parameter.access != StructuralAccess::Owned
         })
