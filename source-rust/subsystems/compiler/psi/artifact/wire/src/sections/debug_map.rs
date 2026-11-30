@@ -1,6 +1,6 @@
 use terminal_psi::{SemanticFingerprint, TerminalModule, TerminalPsiIdentity, VocabularyMarker};
 
-pub use crate::debug_map_records::{
+pub use super::debug_map_records::{
     DebugFileId, DebugSite, DebugSourceDigest, DebugSourceFile, DebugSourceOrigin, DebugSourceSpan,
     DebugSubject, TerminalDebugMap,
 };
