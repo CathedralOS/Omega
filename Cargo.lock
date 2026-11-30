@@ -3022,6 +3022,7 @@ dependencies = [
  "operation-evidence",
  "optimization-core",
  "physical-program",
+ "rayon",
  "register-environment",
  "register-homes",
  "register-model",
@@ -3031,6 +3032,7 @@ dependencies = [
  "semantic-vocabulary",
  "target",
  "terminal-psi",
+ "worker-budget",
 ]
 
 [[package]]
