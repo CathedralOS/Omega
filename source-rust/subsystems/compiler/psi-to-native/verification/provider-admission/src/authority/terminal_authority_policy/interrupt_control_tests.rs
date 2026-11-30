@@ -189,3 +189,97 @@ fn mask_policy_epoch_and_commitment_bind_reviewed_identity() {
         TerminalAuthorityPolicyIdentity::from_parts(TERMINAL_AUTHORITY_POLICY_VERSION, changed);
     assert_ne!(current.identity(), review(wrong_commitment).identity());
 }
+
+#[test]
+fn device_backed_port_write_classifies_off_machine_transmit_alongside_port_io() {
+    use TerminalAuthorityClass::*;
+    use terminal_authority_receipts::{
+        CheckedPhysicalTerminalMechanismIdentity, TerminalAuthorityClosureLeaf,
+        TerminalAuthorityClosureLeafOrigin, TerminalAuthorityClosureReviewBuildError,
+    };
+
+    let target = target::TargetProfile::LinuxX64;
+    let nic_tx_port = CheckedPhysicalTerminalMechanismIdentity::port_write(target, 0x0300);
+    let serial_port = CheckedPhysicalTerminalMechanismIdentity::port_write(target, 0x03f8);
+
+    // Device access still requires PortIo evidence: omitting PortIo rejects.
+    for missing_port_io in [
+        TerminalAuthorityDisposition::from_classes([]),
+        TerminalAuthorityDisposition::from_classes([OffMachineNetworkTransmit]),
+    ] {
+        let error = terminal_authority_policy_with_rows(vec![TerminalAuthorityPolicyRow::new(
+            nic_tx_port.into(),
+            missing_port_io,
+        )])
+        .unwrap_err();
+        assert_eq!(
+            error,
+            TerminalAuthorityPolicyBuildError::CheckedPortWriteRequiresPortIo(nic_tx_port.into())
+        );
+    }
+
+    // A device-backed outbound port exercises PortIo + OffMachineNetworkTransmit
+    // without HostNetworkStack, while a serial port exercises PortIo alone.
+    let policy = terminal_authority_policy_with_rows(vec![
+        TerminalAuthorityPolicyRow::new(
+            nic_tx_port.into(),
+            TerminalAuthorityDisposition::from_classes([PortIo, OffMachineNetworkTransmit]),
+        ),
+        TerminalAuthorityPolicyRow::new(
+            serial_port.into(),
+            TerminalAuthorityDisposition::from_classes([PortIo]),
+        ),
+    ])
+    .unwrap();
+    let nic_exercised = policy.classify(nic_tx_port).unwrap();
+    assert!(nic_exercised.classes().contains(&PortIo));
+    assert!(nic_exercised.classes().contains(&OffMachineNetworkTransmit));
+    assert!(!nic_exercised.classes().contains(&HostNetworkStack));
+    assert_eq!(policy.classify(serial_port).unwrap().classes(), &[PortIo]);
+
+    // Receiver admission requires both PortIo and OffMachineNetworkTransmit for the
+    // NIC port, and does not require HostNetworkStack.
+    let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+    let requirement = identities.intern("PacketLink::send_frame");
+    let origin = TerminalAuthorityClosureLeafOrigin::CheckedPhysical {
+        machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+        operation: semantic_vocabulary::OperationId::new(2).unwrap(),
+    };
+    let make_leaf = |permitted| {
+        TerminalAuthorityClosureLeaf::new(
+            build_providers::plans::ServiceSchemaDigest::from_digest([1; 32]),
+            requirement,
+            requirement,
+            build_providers::plans::ProviderPlanDigest::from_digest([2; 32]),
+            nic_tx_port.into(),
+            origin,
+            Some(nic_exercised.clone()),
+            Some(permitted),
+        )
+    };
+    assert!(
+        make_leaf(TerminalAuthorityDisposition::from_classes([
+            PortIo,
+            OffMachineNetworkTransmit,
+        ]))
+        .is_ok()
+    );
+    assert_eq!(
+        make_leaf(TerminalAuthorityDisposition::from_classes([PortIo])),
+        Err(
+            TerminalAuthorityClosureReviewBuildError::ExercisedAuthorityNotPermitted {
+                class: OffMachineNetworkTransmit,
+            }
+        )
+    );
+    assert_eq!(
+        make_leaf(TerminalAuthorityDisposition::from_classes([
+            OffMachineNetworkTransmit
+        ])),
+        Err(
+            TerminalAuthorityClosureReviewBuildError::ExercisedAuthorityNotPermitted {
+                class: PortIo,
+            }
+        )
+    );
+}

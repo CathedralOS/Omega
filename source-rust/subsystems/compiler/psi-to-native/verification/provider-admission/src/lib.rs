@@ -79,11 +79,15 @@ pub use terminal_authority_permission_policy::{
     terminal_authority_permission_policy_with_rows,
 };
 pub use terminal_authority_policy::{
-    TerminalAuthorityPolicy, current_terminal_authority_policy, filesystem_host_permission_rows,
+    TerminalAuthorityPolicy, TerminalAuthorityPolicyBuildError, TerminalAuthorityPolicyRow,
+    current_terminal_authority_policy, filesystem_host_permission_rows,
     terminal_authority_policy_with_rows, time_host_permission_rows,
 };
 pub(crate) use terminal_authority_policy::{
     conservative_syscall_terminal_mechanism, normalized_foreign_terminal_mechanism,
+};
+pub use terminal_authority_receipts::{
+    CheckedPhysicalTerminalMechanismIdentity, TerminalMechanismIdentity,
 };
 
 pub mod terminal_authority_permissions {

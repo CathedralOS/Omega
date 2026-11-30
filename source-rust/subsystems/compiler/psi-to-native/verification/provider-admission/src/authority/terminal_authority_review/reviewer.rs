@@ -393,12 +393,7 @@ impl<'a> Reviewer<'a> {
             .context
             .physical_policy
             .classify(instruction.mechanism)
-            .map_err(|unclassified| {
-                format!(
-                    "direct checked instruction has no exact physical classification: {:?}",
-                    unclassified.mechanism(),
-                )
-            })?;
+            .ok();
         let declaration = self
             .context
             .input

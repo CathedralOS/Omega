@@ -147,6 +147,7 @@ impl<'a> AuthorityGraph<'a> {
                 let function = self.functions.get(&machine).ok_or_else(|| {
                     format!("reachable internal call names absent machine {machine:?}")
                 })?;
+                let mut scalars = None;
                 for operation in function.operations() {
                     if let AbstractOperation::BoundaryCall {
                         boundary,
@@ -263,6 +264,7 @@ impl<'a> AuthorityGraph<'a> {
                         PhysicalAuthorityUse::CheckedRegister {
                             service,
                             register_operation,
+                            port_value,
                             operation,
                         } => {
                             if !matches!(
@@ -296,8 +298,6 @@ impl<'a> AuthorityGraph<'a> {
                                     self.target_profile.target_name(),
                                 ));
                             }
-                            let intrinsic = native_intrinsics::CompilerIntrinsicExecutionIdentity::checked_register(register_operation)
-                                .ok_or_else(|| format!("register access {operation:?} has no admitted compiler catalog identity"))?;
                             if service.is_some() != register_operation.requires_service_authority()
                             {
                                 return Err(format!(
@@ -307,6 +307,40 @@ impl<'a> AuthorityGraph<'a> {
                             let Some(service) = service else {
                                 continue;
                             };
+                            if let Some(port_value) = port_value
+                                && register_operation == terminal_psi::RegisterOperation::PortWrite
+                                && let Some((_, semantic_vocabulary::IntegerValue::Unsigned(raw))) =
+                                    scalars
+                                        .get_or_insert_with(|| {
+                                            terminal_semantics::MachineScalarIndex::new(
+                                                terminal_machine,
+                                            )
+                                        })
+                                        .constant_value(port_value)
+                                && let Ok(fixed_port) = u16::try_from(raw)
+                            {
+                                let mechanism: TerminalMechanismIdentity =
+                                    CheckedPhysicalTerminalMechanismIdentity::port_write(
+                                        self.target_profile,
+                                        fixed_port,
+                                    )
+                                    .into();
+                                let origin = TerminalAuthorityClosureLeafOrigin::CheckedPhysical {
+                                    machine,
+                                    operation,
+                                };
+                                record_checked_operation(
+                                    &mut checked_operations,
+                                    ReachableCheckedOperation {
+                                        origin,
+                                        service,
+                                        mechanism,
+                                    },
+                                )?;
+                                continue;
+                            }
+                            let intrinsic = native_intrinsics::CompilerIntrinsicExecutionIdentity::checked_register(register_operation)
+                                .ok_or_else(|| format!("register access {operation:?} has no admitted compiler catalog identity"))?;
                             let origin = TerminalAuthorityClosureLeafOrigin::CheckedIntrinsic {
                                 machine,
                                 operation,

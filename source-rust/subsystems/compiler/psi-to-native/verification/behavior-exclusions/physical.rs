@@ -49,3 +49,135 @@ impl BehaviorExclusions {
         Err(diagnostics)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{BehaviorExclusion, BehaviorExclusions};
+    use semantic_vocabulary::{
+        MachineId, OperationId, TerminalAuthorityClass, TerminalAuthorityDisposition,
+    };
+    use terminal_authority_receipts::{
+        CheckedPhysicalTerminalMechanismIdentity, TerminalAuthorityClosureLeaf,
+        TerminalAuthorityClosureLeafOrigin, TerminalAuthorityClosureReviewReceipt,
+        TerminalAuthorityPolicyIdentity,
+    };
+
+    fn port_closure(
+        exercised: Option<TerminalAuthorityDisposition>,
+    ) -> TerminalAuthorityClosureReviewReceipt {
+        let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+        let requirement = identities.intern("PacketLink::send_frame");
+        let identities = identities.build();
+        let profile = target::TargetProfile::LinuxX64;
+        let leaf = TerminalAuthorityClosureLeaf::new(
+            build_providers::plans::ServiceSchemaDigest::from_digest([1; 32]),
+            requirement,
+            requirement,
+            build_providers::plans::ProviderPlanDigest::from_digest([2; 32]),
+            CheckedPhysicalTerminalMechanismIdentity::port_write(profile, 0x0300).into(),
+            TerminalAuthorityClosureLeafOrigin::CheckedPhysical {
+                machine: MachineId::new(1).unwrap(),
+                operation: OperationId::new(2).unwrap(),
+            },
+            exercised,
+            None,
+        )
+        .unwrap();
+        TerminalAuthorityClosureReviewReceipt::from_reviewed_leaves(
+            [3; 32],
+            profile.native_target(),
+            build_providers::selections::SelectedProviderPlanFacts::default().identity_digest(),
+            TerminalAuthorityPolicyIdentity::from_parts(15, [5; 32]),
+            None,
+            vec![leaf],
+            &identities,
+        )
+        .unwrap()
+    }
+
+    fn exclude(class: TerminalAuthorityClass) -> BehaviorExclusions {
+        BehaviorExclusions::from_selections([BehaviorExclusion::PhysicalAuthorityClass(class)])
+    }
+
+    #[test]
+    fn device_backed_transmission_excludes_host_stack_but_refuses_off_machine_and_port_io() {
+        use TerminalAuthorityClass::{HostNetworkStack, OffMachineNetworkTransmit, PortIo};
+
+        let device_tx = port_closure(Some(TerminalAuthorityDisposition::from_classes([
+            PortIo,
+            OffMachineNetworkTransmit,
+        ])));
+        assert!(
+            exclude(HostNetworkStack)
+                .validate_physical_authority_closure(&device_tx)
+                .is_ok()
+        );
+        let err = exclude(OffMachineNetworkTransmit)
+            .validate_physical_authority_closure(&device_tx)
+            .unwrap_err();
+        assert!(
+            err.iter().any(|d| d
+                .message
+                .contains("exercises excluded physical authority class OffMachineNetworkTransmit")),
+            "{err:?}"
+        );
+        let err = exclude(PortIo)
+            .validate_physical_authority_closure(&device_tx)
+            .unwrap_err();
+        assert!(
+            err.iter().any(|d| d
+                .message
+                .contains("exercises excluded physical authority class PortIo")),
+            "{err:?}"
+        );
+
+        // Non-network device port (PortIo alone) satisfies both network exclusions.
+        let serial = port_closure(Some(TerminalAuthorityDisposition::from_classes([PortIo])));
+        assert!(
+            exclude(HostNetworkStack)
+                .validate_physical_authority_closure(&serial)
+                .is_ok()
+        );
+        assert!(
+            exclude(OffMachineNetworkTransmit)
+                .validate_physical_authority_closure(&serial)
+                .is_ok()
+        );
+        assert!(
+            exclude(PortIo)
+                .validate_physical_authority_closure(&serial)
+                .is_err()
+        );
+
+        // Unclassified port write cannot satisfy any physical exclusion.
+        let unclassified = port_closure(None);
+        let err = exclude(HostNetworkStack)
+            .validate_physical_authority_closure(&unclassified)
+            .unwrap_err();
+        assert!(
+            err.iter().any(|d| d
+                .message
+                .contains("has no physical authority classification")),
+            "{err:?}"
+        );
+
+        // In-memory recording (empty mechanism closure) satisfies all three exclusions.
+        let recording = TerminalAuthorityClosureReviewReceipt::from_reviewed_leaves(
+            [3; 32],
+            target::TargetProfile::LinuxX64.native_target(),
+            build_providers::selections::SelectedProviderPlanFacts::default().identity_digest(),
+            TerminalAuthorityPolicyIdentity::from_parts(15, [5; 32]),
+            None,
+            vec![],
+            &terminal_psi::TerminalIdentityTable::default(),
+        )
+        .unwrap();
+        for class in [HostNetworkStack, OffMachineNetworkTransmit, PortIo] {
+            assert!(
+                exclude(class)
+                    .validate_physical_authority_closure(&recording)
+                    .is_ok()
+            );
+        }
+    }
+}
