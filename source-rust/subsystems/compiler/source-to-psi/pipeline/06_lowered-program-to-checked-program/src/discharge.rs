@@ -414,8 +414,8 @@ pub(crate) struct ElaborationView<'a> {
 pub(crate) struct PreparedDischarge<'l> {
     private_call_sites: Option<std::sync::Arc<entry_inputs::CallSites>>,
     structures: Option<MachineStructures>,
-    reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
-    invalidated_analyses: Vec<usize>,
+    pub(crate) reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
+    pub(crate) invalidated_analyses: Vec<usize>,
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     unreached: Unreached,
     law_instances: Vec<MachineId>,
