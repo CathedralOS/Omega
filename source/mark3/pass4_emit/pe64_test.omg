@@ -171,7 +171,7 @@ machine test_pe64_strings_and_wrapping(
         && img.ok && img.len == 66560;
 
     // Positive 2: Wrapping arithmetic (0 - 1 + 2 == 1 mod 2^32) + parenthesized subexpr.
-    let pos2: [u8; 130] = "machine main() -> u8 { let w: u32 in Wrapping = 0 as +Wrapping - 1 as +Wrapping; let z: u32 in Wrapping = w + 2; (z & 255) as u8 }";
+    let pos2: [u8; 145] = "machine main() -> u8 { let w: u32 in Wrapping = 0 as +Wrapping - 1 as +Wrapping; let z: u32 in Wrapping = w + 2; ((z as -Wrapping) & 255) as u8 }";
     let ok2: bool = |pe64|::compile_program_to_pe64_mono(@pos2[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
@@ -648,6 +648,7 @@ public machine run_all(
         && run_m6_generics_and_mono(ts, prog, mono, ir, cs, out, img)
         && run_m7_traits_and_boundaries(ts, prog, mono, ir, cs, out, img)
         && run_m8_effects_and_process_exit(ts, prog, mono, ir, cs, out, img)
+        && run_m9_domains_and_cleanup(ts, prog, mono, ir, cs, out, img)
 }
 
 machine test_pe64_m5_affine_copy_linear(
@@ -836,6 +837,37 @@ machine run_m8_effects_and_process_exit(
     img: @mutable |pe64|::Pe64Image
 ) -> bool {
     test_pe64_m8_effects_crash_and_process_exit(ts, prog, mono, ir, cs, out, img)
+}
+
+machine test_pe64_m9_domains_policies_and_cleanup(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    let pos: [u8; 433] = "domain i32::P requires self>0; domain i32::P::S requires self<100; data G [linear] dropped by rel{id:u64;} machine rel(g:G){let G{id}=g;} public machine f(a:u8 in Trapping,b:u8)->u8 in Trapping crashes Trap{a+b} machine main()->u8 crashes Trap{let g:G=G{id:7};let s:i32 in P::S=7 as +P::S;let p:i32 in P=s as =P -P::S;let w:u8=250u8 +% 10;let sat:u8=250u8 +| 10;let t:u8 in Trapping=f(10u8 as +Trapping,5u8);(w^sat^(t as -Trapping))}";
+    let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
+        && img.ok && img.len == 66560;
+
+    let neg: [u8; 76] = "domain i32::P requires self>0; machine main()->i32{let b:i32 in P=0 as +P;0}";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine run_m9_domains_and_cleanup(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    test_pe64_m9_domains_policies_and_cleanup(ts, prog, mono, ir, cs, out, img)
 }
 
 machine is_call_arg_op_result(ir: @|fir|::FlatIR, ca_slot: u64) -> bool {

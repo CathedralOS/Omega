@@ -77,6 +77,7 @@ public const TOK_INVOKES: u16 = 35;  // `invokes`  (clause)
 public const TOK_SUSPEND: u16 = 36;  // `suspend`  (call-site ack)
 public const TOK_BLOCK: u16 = 37;    // `block`    (call-site ack)
 public const TOK_CRASH: u16 = 38;    // `crash`    (explicit crash op)
+public const TOK_DOMAIN: u16 = 39;   // `domain`   (domain declaration)
 
 public const TOK_LBRACE: u16 = 40;    // {
 public const TOK_RBRACE: u16 = 41;    // }
@@ -116,6 +117,28 @@ public const TOK_DOT2: u16 = 78;      // ..
 public const TOK_DOT2EQ: u16 = 79;    // ..=
 public const TOK_SHL: u16 = 80;       // <<
 public const TOK_SHR: u16 = 81;       // >>
+// Suffixed numeric policy operators (M9):
+public const TOK_PLUS_PCT: u16 = 82;   // +%
+public const TOK_MINUS_PCT: u16 = 83;  // -%
+public const TOK_STAR_PCT: u16 = 84;   // *%
+public const TOK_SLASH_PCT: u16 = 85;  // /%
+public const TOK_PCT_PCT: u16 = 86;    // %%
+public const TOK_SHL_PCT: u16 = 87;    // <<%
+public const TOK_SHR_PCT: u16 = 88;    // >>%
+public const TOK_PLUS_PIPE: u16 = 89;  // +|
+public const TOK_MINUS_PIPE: u16 = 90; // -|
+public const TOK_STAR_PIPE: u16 = 91;  // *|
+public const TOK_SLASH_PIPE: u16 = 92; // /|
+public const TOK_PCT_PIPE: u16 = 93;   // %|
+public const TOK_SHL_PIPE: u16 = 94;   // <<|
+public const TOK_SHR_PIPE: u16 = 95;   // >>|
+public const TOK_PLUS_BANG: u16 = 96;  // +!
+public const TOK_MINUS_BANG: u16 = 97; // -!
+public const TOK_STAR_BANG: u16 = 98;  // *!
+public const TOK_SLASH_BANG: u16 = 99; // /!
+public const TOK_PCT_BANG: u16 = 100;  // %!
+public const TOK_SHL_BANG: u16 = 101;  // <<!
+public const TOK_SHR_BANG: u16 = 102;  // >>!
 
 // --- Primary data structures ---
 
@@ -194,27 +217,6 @@ machine is_ident_cont(b: u8) -> bool {
     is_alpha(b) || is_digit(b)
 }
 
-machine span_eq(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool {
-    transition len == lit.length && start <= src.length && len <= src.length - start {
-        true -> cmp_loop(src, start, lit, 0),
-        _ -> false
-    }
-    machine cmp_loop(src: @[u8], start: u64, lit: @[u8], i: u64) -> bool
-    requires start <= src.length, lit.length <= src.length - start {
-        transition i < lit.length {
-            true -> cmp_byte(src, start, lit, i),
-            _ -> true
-        }
-    }
-    machine cmp_byte(src: @[u8], start: u64, lit: @[u8], i: u64) -> bool
-    requires start <= src.length, lit.length <= src.length - start, i < lit.length {
-        transition src[start + i] == lit[i] {
-            true -> cmp_loop(src, start, lit, i + 1),
-            _ -> false
-        }
-    }
-}
-
 public const INT_SUF_NONE: u8 = 0;
 public const INT_SUF_U8: u8 = 1;
 public const INT_SUF_U16: u8 = 2;
@@ -250,32 +252,59 @@ public machine hex_digit_val(b: u8) -> u64 {
 }
 
 machine parse_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 {
-    let s_u8: [u8; 2] = "u8";
-    let s_u16: [u8; 3] = "u16";
-    let s_u32: [u8; 3] = "u32";
-    let s_u64: [u8; 3] = "u64";
-    let s_i8: [u8; 2] = "i8";
-    let s_i16: [u8; 3] = "i16";
-    let s_i32: [u8; 3] = "i32";
-    let s_i64: [u8; 3] = "i64";
     transition {
-        span_eq(src, start, len, @s_u8[..])  -> INT_SUF_U8,
-        span_eq(src, start, len, @s_u16[..]) -> INT_SUF_U16,
-        span_eq(src, start, len, @s_u32[..]) -> INT_SUF_U32,
-        span_eq(src, start, len, @s_u64[..]) -> INT_SUF_U64,
-        span_eq(src, start, len, @s_i8[..])  -> INT_SUF_I8,
-        span_eq(src, start, len, @s_i16[..]) -> INT_SUF_I16,
-        span_eq(src, start, len, @s_i32[..]) -> INT_SUF_I32,
-        span_eq(src, start, len, @s_i64[..]) -> INT_SUF_I64,
+        start >= 1000000000 -> INT_SUF_NONE,
+        len == 2 && start + 2 <= src.length -> suf2(src, start),
+        len == 3 && start + 3 <= src.length -> suf3(src, start),
         _ -> INT_SUF_NONE
+    }
+    machine suf2(src: @[u8], s: u64) -> u8
+    requires s < 1000000000, s + 2 <= src.length {
+        let b0: u8 = src[s];
+        let b1: u8 = src[s + 1];
+        transition {
+            b0 == 117 && b1 == 56 -> INT_SUF_U8,
+            b0 == 105 && b1 == 56 -> INT_SUF_I8,
+            _ -> INT_SUF_NONE
+        }
+    }
+    machine suf3(src: @[u8], s: u64) -> u8
+    requires s < 1000000000, s + 3 <= src.length {
+        let b0: u8 = src[s];
+        let b1: u8 = src[s + 1];
+        let b2: u8 = src[s + 2];
+        transition {
+            b0 == 117 && b1 == 49 && b2 == 54 -> INT_SUF_U16,
+            b0 == 117 && b1 == 51 && b2 == 50 -> INT_SUF_U32,
+            b0 == 117 && b1 == 54 && b2 == 52 -> INT_SUF_U64,
+            b0 == 105 && b1 == 49 && b2 == 54 -> INT_SUF_I16,
+            b0 == 105 && b1 == 51 && b2 == 50 -> INT_SUF_I32,
+            b0 == 105 && b1 == 54 && b2 == 52 -> INT_SUF_I64,
+            _ -> INT_SUF_NONE
+        }
     }
 }
 
 // Validate decimal, 0x, 0b, 0o integer spellings with `_` separators and optional u8/u16/u32/u64 suffix.
 machine validate_int_token(src: @[u8], start: u64, len: u64) -> bool {
-    transition len > 0 && start <= src.length && len <= src.length - start {
-        true -> check_prefix(src, start, start + len),
+    transition {
+        len == 1 && start < src.length -> val1(src, start),
+        len == 2 && start < 1000000000 && start + 2 <= src.length -> val2(src, start),
+        len > 0 && start <= src.length && len <= src.length - start -> check_prefix(src, start, start + len),
         _ -> false
+    }
+    machine val1(src: @[u8], s: u64) -> bool
+    requires s < src.length {
+        src[s] >= 48 && src[s] <= 57
+    }
+    machine val2(src: @[u8], s: u64) -> bool
+    requires s < 1000000000, s + 2 <= src.length {
+        let b0: u8 = src[s];
+        let b1: u8 = src[s + 1];
+        transition b0 >= 48 && b0 <= 57 && b1 >= 48 && b1 <= 57 {
+            true -> true,
+            _ -> check_prefix(src, s, s + 2)
+        }
     }
     machine check_prefix(src: @[u8], start: u64, end: u64) -> bool
     requires start < end, end <= src.length {
@@ -332,9 +361,28 @@ machine acc_radix_byte(acc: u64, radix: u64, b: u8) -> ParsedInt {
 
 // Parse decimal, 0x, 0b, 0o integer literal with `_` separators, exact u64 overflow check, and optional suffix.
 public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
-    transition len > 0 && start <= src.length && len <= src.length - start {
-        true -> check_prefix(src, start, start + len),
+    transition {
+        len == 1 && start < src.length -> p1(src, start),
+        len == 2 && start < 1000000000 && start + 2 <= src.length -> p2(src, start),
+        len > 0 && start <= src.length && len <= src.length - start -> check_prefix(src, start, start + len),
         _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
+    }
+    machine p1(src: @[u8], s: u64) -> ParsedInt
+    requires s < src.length {
+        let b0: u8 = src[s];
+        transition b0 >= 48 && b0 <= 57 {
+            true -> ParsedInt { val: (b0 - 48) as u64, suf_kind: INT_SUF_NONE, ok: true },
+            _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
+        }
+    }
+    machine p2(src: @[u8], s: u64) -> ParsedInt
+    requires s < 1000000000, s + 2 <= src.length {
+        let b0: u8 = src[s];
+        let b1: u8 = src[s + 1];
+        transition b0 >= 48 && b0 <= 57 && b1 >= 48 && b1 <= 57 {
+            true -> ParsedInt { val: ((b0 - 48) as u64) * 10 + ((b1 - 48) as u64), suf_kind: INT_SUF_NONE, ok: true },
+            _ -> check_prefix(src, s, s + 2)
+        }
     }
     machine check_prefix(src: @[u8], start: u64, end: u64) -> ParsedInt
     requires start < end, end <= src.length {
@@ -396,12 +444,12 @@ machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16 {
             len == 2 -> kw2(b0, b1),
             len == 3 && start + 3 <= src.length -> kw3(src, start, b0, b1),
             len == 4 && start + 4 <= src.length -> kw4(src, start, b0, b1),
-            len == 5 -> kw5(src, start, len, b0),
-            len == 6 && (b0 == 112 || b0 == 98) -> kw6(src, start, len, b0),
-            len == 7 -> kw7(src, start, len, b0, b1),
-            len == 8 && (b0 == 114 || b0 == 98 || b0 == 115) -> kw8(src, start, len, b0),
-            len == 9 && b0 == 115 -> kw9(src, start, len),
-            len == 10 && b0 == 116 -> kw10(src, start, len),
+            len == 5 && start + 5 <= src.length -> kw5(src, start, b0, b1),
+            len == 6 && (b0 == 112 || b0 == 98 || b0 == 100) && start + 6 <= src.length -> kw6(src, start, b0, b1),
+            len == 7 && start + 7 <= src.length -> kw7(src, start, b0, b1),
+            len == 8 && (b0 == 114 || b0 == 98 || b0 == 115) && start + 8 <= src.length -> kw8(src, start, b0, b1),
+            len == 9 && b0 == 115 && start + 9 <= src.length -> kw9(src, start, b1),
+            len == 10 && b0 == 116 && start + 10 <= src.length -> kw10(src, start, b1),
             _ -> TOK_IDENT
         }
     }
@@ -433,71 +481,81 @@ machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16 {
             _ -> TOK_IDENT
         }
     }
-    machine kw5(src: @[u8], start: u64, len: u64, b0: u8) -> u16 {
-        let k_false: [u8; 5] = "false";
-        let k_trait: [u8; 5] = "trait";
-        let k_const: [u8; 5] = "const";
-        let k_match: [u8; 5] = "match";
-        let k_write: [u8; 5] = "write";
-        let k_block: [u8; 5] = "block";
-        let k_crash: [u8; 5] = "crash";
+    machine kw5(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
+    requires start < 1000000000, start + 5 <= src.length {
+        let b2: u8 = src[start + 2];
+        let b3: u8 = src[start + 3];
+        let b4: u8 = src[start + 4];
         transition {
-            b0 == 102 && span_eq(src, start, len, @k_false[..]) -> TOK_FALSE,
-            b0 == 116 && span_eq(src, start, len, @k_trait[..]) -> TOK_TRAIT,
-            b0 == 99  && span_eq(src, start, len, @k_const[..]) -> TOK_CONST,
-            b0 == 99  && span_eq(src, start, len, @k_crash[..]) -> TOK_CRASH,
-            b0 == 109 && span_eq(src, start, len, @k_match[..]) -> TOK_MATCH,
-            b0 == 119 && span_eq(src, start, len, @k_write[..]) -> TOK_WRITE,
-            b0 == 98  && span_eq(src, start, len, @k_block[..]) -> TOK_BLOCK,
+            b0 == 102 && b1 == 97  && b2 == 108 && b3 == 115 && b4 == 101 -> TOK_FALSE,
+            b0 == 116 && b1 == 114 && b2 == 97  && b3 == 105 && b4 == 116 -> TOK_TRAIT,
+            b0 == 99  && b1 == 111 && b2 == 110 && b3 == 115 && b4 == 116 -> TOK_CONST,
+            b0 == 99  && b1 == 114 && b2 == 97  && b3 == 115 && b4 == 104 -> TOK_CRASH,
+            b0 == 109 && b1 == 97  && b2 == 116 && b3 == 99  && b4 == 104 -> TOK_MATCH,
+            b0 == 119 && b1 == 114 && b2 == 105 && b3 == 116 && b4 == 101 -> TOK_WRITE,
+            b0 == 98  && b1 == 108 && b2 == 111 && b3 == 99  && b4 == 107 -> TOK_BLOCK,
             _ -> TOK_IDENT
         }
     }
-    machine kw6(src: @[u8], start: u64, len: u64, b0: u8) -> u16 {
-        let k_public: [u8; 6] = "public";
-        let k_blocks: [u8; 6] = "blocks";
+    machine kw6(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
+    requires start < 1000000000, start + 6 <= src.length {
+        let b2: u8 = src[start + 2];
+        let b3: u8 = src[start + 3];
+        let b4: u8 = src[start + 4];
+        let b5: u8 = src[start + 5];
         transition {
-            b0 == 112 && span_eq(src, start, len, @k_public[..]) -> TOK_PUBLIC,
-            b0 == 98  && span_eq(src, start, len, @k_blocks[..]) -> TOK_BLOCKS,
+            b0 == 112 && b1 == 117 && b2 == 98  && b3 == 108 && b4 == 105 && b5 == 99  -> TOK_PUBLIC,
+            b0 == 98  && b1 == 108 && b2 == 111 && b3 == 99  && b4 == 107 && b5 == 115 -> TOK_BLOCKS,
+            b0 == 100 && b1 == 111 && b2 == 109 && b3 == 97  && b4 == 105 && b5 == 110 -> TOK_DOMAIN,
             _ -> TOK_IDENT
         }
     }
-    machine kw7(src: @[u8], start: u64, len: u64, b0: u8, b1: u8) -> u16 {
-        let k_machine: [u8; 7] = "machine";
-        let k_mutable: [u8; 7] = "mutable";
-        let k_ensures: [u8; 7] = "ensures";
-        let k_reaches: [u8; 7] = "reaches";
-        let k_crashes: [u8; 7] = "crashes";
-        let k_invokes: [u8; 7] = "invokes";
-        let k_suspend: [u8; 7] = "suspend";
+    machine kw7(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
+    requires start < 1000000000, start + 7 <= src.length {
+        let b2: u8 = src[start + 2];
+        let b3: u8 = src[start + 3];
+        let b4: u8 = src[start + 4];
+        let b5: u8 = src[start + 5];
+        let b6: u8 = src[start + 6];
         transition {
-            b0 == 109 && b1 == 97  && span_eq(src, start, len, @k_machine[..]) -> TOK_MACHINE,
-            b0 == 109 && b1 == 117 && span_eq(src, start, len, @k_mutable[..]) -> TOK_MUTABLE,
-            b0 == 101 && span_eq(src, start, len, @k_ensures[..]) -> TOK_ENSURES,
-            b0 == 114 && span_eq(src, start, len, @k_reaches[..]) -> TOK_REACHES,
-            b0 == 99  && span_eq(src, start, len, @k_crashes[..]) -> TOK_CRASHES,
-            b0 == 105 && span_eq(src, start, len, @k_invokes[..]) -> TOK_INVOKES,
-            b0 == 115 && span_eq(src, start, len, @k_suspend[..]) -> TOK_SUSPEND,
+            b0 == 109 && b1 == 97  && b2 == 99  && b3 == 104 && b4 == 105 && b5 == 110 && b6 == 101 -> TOK_MACHINE,
+            b0 == 109 && b1 == 117 && b2 == 116 && b3 == 97  && b4 == 98  && b5 == 108 && b6 == 101 -> TOK_MUTABLE,
+            b0 == 101 && b1 == 110 && b2 == 115 && b3 == 117 && b4 == 114 && b5 == 101 && b6 == 115 -> TOK_ENSURES,
+            b0 == 114 && b1 == 101 && b2 == 97  && b3 == 99  && b4 == 104 && b5 == 101 && b6 == 115 -> TOK_REACHES,
+            b0 == 99  && b1 == 114 && b2 == 97  && b3 == 115 && b4 == 104 && b5 == 101 && b6 == 115 -> TOK_CRASHES,
+            b0 == 105 && b1 == 110 && b2 == 118 && b3 == 111 && b4 == 107 && b5 == 101 && b6 == 115 -> TOK_INVOKES,
+            b0 == 115 && b1 == 117 && b2 == 115 && b3 == 112 && b4 == 101 && b5 == 110 && b6 == 100 -> TOK_SUSPEND,
             _ -> TOK_IDENT
         }
     }
-    machine kw8(src: @[u8], start: u64, len: u64, b0: u8) -> u16 {
-        let k_requires: [u8; 8] = "requires";
-        let k_boundary: [u8; 8] = "boundary";
-        let k_suspends: [u8; 8] = "suspends";
+    machine kw8(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
+    requires start < 1000000000, start + 8 <= src.length {
+        let b2: u8 = src[start + 2];
+        let b3: u8 = src[start + 3];
+        let b4: u8 = src[start + 4];
+        let b5: u8 = src[start + 5];
+        let b6: u8 = src[start + 6];
+        let b7: u8 = src[start + 7];
         transition {
-            b0 == 114 && span_eq(src, start, len, @k_requires[..]) -> TOK_REQUIRES,
-            b0 == 98  && span_eq(src, start, len, @k_boundary[..]) -> TOK_BOUNDARY,
-            b0 == 115 && span_eq(src, start, len, @k_suspends[..]) -> TOK_SUSPENDS,
+            b0 == 114 && b1 == 101 && b2 == 113 && b3 == 117 && b4 == 105 && b5 == 114 && b6 == 101 && b7 == 115 -> TOK_REQUIRES,
+            b0 == 98  && b1 == 111 && b2 == 117 && b3 == 110 && b4 == 100 && b5 == 97  && b6 == 114 && b7 == 121 -> TOK_BOUNDARY,
+            b0 == 115 && b1 == 117 && b2 == 115 && b3 == 112 && b4 == 101 && b5 == 110 && b6 == 100 && b7 == 115 -> TOK_SUSPENDS,
             _ -> TOK_IDENT
         }
     }
-    machine kw9(src: @[u8], start: u64, len: u64) -> u16 {
-        let k_satisfies: [u8; 9] = "satisfies";
-        match span_eq(src, start, len, @k_satisfies[..]) { true -> TOK_SATISFIES, _ -> TOK_IDENT }
+    machine kw9(src: @[u8], start: u64, b1: u8) -> u16
+    requires start < 1000000000, start + 9 <= src.length {
+        match b1 == 97 && src[start + 2] == 116 && src[start + 3] == 105 && src[start + 4] == 115 && src[start + 5] == 102 && src[start + 6] == 105 && src[start + 7] == 101 && src[start + 8] == 115 {
+            true -> TOK_SATISFIES,
+            _ -> TOK_IDENT
+        }
     }
-    machine kw10(src: @[u8], start: u64, len: u64) -> u16 {
-        let k_transition: [u8; 10] = "transition";
-        match span_eq(src, start, len, @k_transition[..]) { true -> TOK_TRANSITION, _ -> TOK_IDENT }
+    machine kw10(src: @[u8], start: u64, b1: u8) -> u16
+    requires start < 1000000000, start + 10 <= src.length {
+        match b1 == 114 && src[start + 2] == 97 && src[start + 3] == 110 && src[start + 4] == 115 && src[start + 5] == 105 && src[start + 6] == 116 && src[start + 7] == 105 && src[start + 8] == 111 && src[start + 9] == 110 {
+            true -> TOK_TRANSITION,
+            _ -> TOK_IDENT
+        }
     }
 }
 
@@ -542,14 +600,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     // --- Identifiers & keywords ---
 
     machine scan_ident(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx <= src.length {
+    requires start < idx, idx <= src.length {
         transition idx < src.length {
             true -> check_ident(src, start, idx, ts),
             _ -> emit_ident(src, start, idx, ts)
         }
     }
     machine check_ident(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx < src.length {
+    requires start < idx, idx < src.length {
         let c: u8 = src[idx];
         transition (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 {
             true -> scan_ident(src, start, idx + 1, ts),
@@ -557,9 +615,13 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine emit_ident(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
-    requires start <= end, end <= src.length {
+    requires start < end, end <= src.length {
         let len: u64 = end - start;
-        let kind: u16 = classify_keyword(src, start, len);
+        let b0: u8 = src[start];
+        let kind: u16 = match len >= 2 && len <= 10 && b0 >= 97 && b0 <= 122 {
+            true -> classify_keyword(src, start, len),
+            _ -> TOK_IDENT
+        };
         transition push_token(ts, kind, start, len) {
             true -> next_tok(src, end, ts),
             _ -> false
@@ -704,8 +766,11 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     requires idx < src.length, idx + 1 < src.length {
         let n: u8 = src[idx + 1];
         transition {
-            n == 47 -> skip_line_comment(src, idx + 2, ts),          // '//'
-            n == 42 -> skip_block_comment(src, idx, idx + 2, 1, ts), // '/*'
+            n == 47  -> skip_line_comment(src, idx + 2, ts),          // '//'
+            n == 42  -> skip_block_comment(src, idx, idx + 2, 1, ts), // '/*'
+            n == 37  -> emit_two(src, idx, TOK_SLASH_PCT, ts),        // '/%'
+            n == 124 -> emit_two(src, idx, TOK_SLASH_PIPE, ts),       // '/|'
+            n == 33  -> emit_two(src, idx, TOK_SLASH_BANG, ts),       // '/!'
             _ -> emit_one(src, idx, TOK_SLASH, ts)
         }
     }
@@ -793,18 +858,18 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
             59  -> emit_one(src, idx, TOK_SEMI, ts),
             44  -> emit_one(src, idx, TOK_COMMA, ts),
             64  -> emit_one(src, idx, TOK_AT, ts),
-            43  -> emit_one(src, idx, TOK_PLUS, ts),
-            42  -> emit_one(src, idx, TOK_STAR, ts),
-            37  -> emit_one(src, idx, TOK_PERCENT, ts),
+            43  -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) { true -> policy_suf_b(src, idx, TOK_PLUS_PCT, TOK_PLUS_PIPE, TOK_PLUS_BANG, TOK_PLUS, ts), _ -> emit_one(src, idx, TOK_PLUS, ts) },
+            42  -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) { true -> policy_suf_b(src, idx, TOK_STAR_PCT, TOK_STAR_PIPE, TOK_STAR_BANG, TOK_STAR, ts), _ -> emit_one(src, idx, TOK_STAR, ts) },
+            37  -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) { true -> policy_suf_b(src, idx, TOK_PCT_PCT, TOK_PCT_PIPE, TOK_PCT_BANG, TOK_PERCENT, ts), _ -> emit_one(src, idx, TOK_PERCENT, ts) },
             126 -> emit_one(src, idx, TOK_TILDE, ts),
             94  -> emit_one(src, idx, TOK_CARET, ts),
             36  -> emit_one(src, idx, TOK_DOLLAR, ts),
-            45  -> check_two(src, idx, 62, TOK_ARROW, TOK_MINUS, ts),  // '-' / '->'
+            45  -> check_minus(src, idx, ts),                          // '-' / '->' / '-%' / '-|' / '-!'
             58  -> check_two(src, idx, 58, TOK_COLON2, TOK_COLON, ts), // ':' / '::'
             61  -> check_two(src, idx, 61, TOK_EQ2, TOK_EQ, ts),       // '=' / '=='
             33  -> check_two(src, idx, 61, TOK_NEQ, TOK_BANG, ts),     // '!' / '!='
-            60  -> check_two_alt(src, idx, 61, TOK_LE, 60, TOK_SHL, TOK_LT, ts), // '<' / '<=' / '<<'
-            62  -> check_two_alt(src, idx, 61, TOK_GE, 62, TOK_SHR, TOK_GT, ts), // '>' / '>=' / '>>'
+            60  -> check_shift_op(src, idx, 60, TOK_LE, TOK_SHL, TOK_SHL_PCT, TOK_SHL_PIPE, TOK_SHL_BANG, TOK_LT, ts), // '<' / '<=' / '<<' / '<<%' / '<<|' / '<<!'
+            62  -> check_shift_op(src, idx, 62, TOK_GE, TOK_SHR, TOK_SHR_PCT, TOK_SHR_PIPE, TOK_SHR_BANG, TOK_GT, ts), // '>' / '>=' / '>>' / '>>%' / '>>|' / '>>!'
             38  -> check_two(src, idx, 38, TOK_AMP2, TOK_AMP, ts),     // '&' / '&&'
             124 -> check_two(src, idx, 124, TOK_PIPE2, TOK_PIPE, ts),  // '|' / '||'
             46  -> check_dot(src, idx, ts),                            // '.' / '..' / '..='
@@ -827,20 +892,67 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
 
-    machine check_two_alt(src: @[u8], idx: u64, s1: u8, k1: u16, s2: u8, k2: u16, k0: u16, ts: @mutable TokenStream) -> bool
-    requires idx < src.length {
-        transition idx + 1 < src.length {
-            true -> check_alt_b(src, idx, s1, k1, s2, k2, k0, ts),
+    machine policy_suf_b(src: @[u8], idx: u64, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length {
+        let nb: u8 = src[idx + 1];
+        transition {
+            nb == 37  -> emit_two(src, idx, k_pct, ts),
+            nb == 124 -> emit_two(src, idx, k_pipe, ts),
+            nb == 33  -> emit_two(src, idx, k_bang, ts),
             _ -> emit_one(src, idx, k0, ts)
         }
     }
-    machine check_alt_b(src: @[u8], idx: u64, s1: u8, k1: u16, s2: u8, k2: u16, k0: u16, ts: @mutable TokenStream) -> bool
+
+    machine check_minus(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
+    requires idx < src.length {
+        transition idx + 1 < src.length {
+            true -> minus_b(src, idx, ts),
+            _ -> emit_one(src, idx, TOK_MINUS, ts)
+        }
+    }
+    machine minus_b(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
     requires idx < src.length, idx + 1 < src.length {
-        let next_b: u8 = src[idx + 1];
+        let nb: u8 = src[idx + 1];
         transition {
-            next_b == s1 -> emit_two(src, idx, k1, ts),
-            next_b == s2 -> emit_two(src, idx, k2, ts),
+            nb == 62  -> emit_two(src, idx, TOK_ARROW, ts),
+            nb == 37  -> emit_two(src, idx, TOK_MINUS_PCT, ts),
+            nb == 124 -> emit_two(src, idx, TOK_MINUS_PIPE, ts),
+            nb == 33  -> emit_two(src, idx, TOK_MINUS_BANG, ts),
+            _ -> emit_one(src, idx, TOK_MINUS, ts)
+        }
+    }
+
+    machine check_shift_op(src: @[u8], idx: u64, s2: u8, k_eq: u16, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length {
+        transition idx + 1 < src.length {
+            true -> shift_b2(src, idx, s2, k_eq, k_sh, k_pct, k_pipe, k_bang, k0, ts),
             _ -> emit_one(src, idx, k0, ts)
+        }
+    }
+    machine shift_b2(src: @[u8], idx: u64, s2: u8, k_eq: u16, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length {
+        let nb: u8 = src[idx + 1];
+        transition {
+            nb == 61 -> emit_two(src, idx, k_eq, ts),
+            nb == s2 -> shift_b3(src, idx, k_sh, k_pct, k_pipe, k_bang, ts),
+            _ -> emit_one(src, idx, k0, ts)
+        }
+    }
+    machine shift_b3(src: @[u8], idx: u64, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length {
+        transition idx + 2 < src.length {
+            true -> shift_b3_byte(src, idx, k_sh, k_pct, k_pipe, k_bang, ts),
+            _ -> emit_two(src, idx, k_sh, ts)
+        }
+    }
+    machine shift_b3_byte(src: @[u8], idx: u64, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length {
+        let nb: u8 = src[idx + 2];
+        transition {
+            nb == 37  -> emit_three(src, idx, k_pct, ts),
+            nb == 124 -> emit_three(src, idx, k_pipe, ts),
+            nb == 33  -> emit_three(src, idx, k_bang, ts),
+            _ -> emit_two(src, idx, k_sh, ts)
         }
     }
 

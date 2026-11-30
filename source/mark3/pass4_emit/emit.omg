@@ -151,9 +151,28 @@ machine push_u32_le(out: @mutable OutputBuffer, v: u32) -> bool {
 }
 
 machine push_u64_le(out: @mutable OutputBuffer, v: u64) -> bool {
-    let lo: u32 = (v & 4294967295) as u32;
-    let hi: u32 = ((v >> 32) & 4294967295) as u32;
-    push_u32_le(out, lo) && push_u32_le(out, hi)
+    transition out.len <= 65528 {
+        true -> write_8(out, v),
+        _ -> fail_8(out)
+    }
+    machine write_8(out: @mutable OutputBuffer, v: u64) -> bool
+    requires out.len <= 65528 {
+        let pos: u64 = out.len;
+        out.bytes[pos]     = (v & 255) as u8;
+        out.bytes[pos + 1] = ((v >> 8) & 255) as u8;
+        out.bytes[pos + 2] = ((v >> 16) & 255) as u8;
+        out.bytes[pos + 3] = ((v >> 24) & 255) as u8;
+        out.bytes[pos + 4] = ((v >> 32) & 255) as u8;
+        out.bytes[pos + 5] = ((v >> 40) & 255) as u8;
+        out.bytes[pos + 6] = ((v >> 48) & 255) as u8;
+        out.bytes[pos + 7] = ((v >> 56) & 255) as u8;
+        out.len = pos + 8;
+        true
+    }
+    machine fail_8(out: @mutable OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
 }
 
 // Encode two's-complement negative disp32 for `[rbp - positive_offset]`.
@@ -168,12 +187,12 @@ requires positive_offset <= 65536 {
 // Emit `<rex> <op> <modrm> <disp32>` at `[rbp - byte_off]`.
 machine emit_rbp_rex_byte(out: @mutable OutputBuffer, rex: u8, op_byte: u8, modrm: u8, byte_off: u64) -> bool {
     transition byte_off > 0 && byte_off <= 32768 && out.len <= 65529 {
-        true -> write_op(out, rex, op_byte, modrm, byte_off as u32),
+        true -> write_op(out, rex, op_byte, modrm, byte_off),
         _ -> fail_op(out)
     }
-    machine write_op(out: @mutable OutputBuffer, rex: u8, op_byte: u8, modrm: u8, byte_off: u32) -> bool
-    requires byte_off <= 32768, out.len <= 65529 {
-        let d: u32 = neg_disp32(byte_off);
+    machine write_op(out: @mutable OutputBuffer, rex: u8, op_byte: u8, modrm: u8, byte_off: u64) -> bool
+    requires byte_off > 0, byte_off <= 32768, out.len <= 65529 {
+        let d: u64 = 4294967296 - byte_off;
         let pos: u64 = out.len;
         out.bytes[pos]     = rex;
         out.bytes[pos + 1] = op_byte;
@@ -338,11 +357,12 @@ machine arg_reg_to_r10_modrm(abi: u8, k: u64) -> u8 {
 }
 
 machine type_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+    let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ty), _ -> ty };
     transition {
-        |fir|::is_data_type(ty) -> lookup_d(prog, |fir|::data_decl_id(ty)),
-        ty == |fir|::TY_SLICE -> 16,
-        ty == |fir|::TY_UNIT || ty == |fir|::TY_NEVER -> 0,
-        _ -> |fir|::scalar_byte_size(ty)
+        |fir|::is_data_type(bty) -> lookup_d(prog, |fir|::data_decl_id(bty)),
+        bty == |fir|::TY_SLICE -> 16,
+        bty == |fir|::TY_UNIT || bty == |fir|::TY_NEVER -> 0,
+        _ -> |fir|::scalar_byte_size(bty)
     }
     machine lookup_d(prog: @|arena|::ProgramArena, did: u64) -> u64 {
         transition did > 0 && did < 512 {
@@ -365,48 +385,98 @@ machine needs_sret(abi: u8, ret_ty: u16, ret_bytes: u64) -> bool {
 
 // Emit `48 <op> 85 <disp32>` targeting rax at byte offset `byte_off`.
 machine emit_rbp_byte(out: @mutable OutputBuffer, op_byte: u8, byte_off: u64) -> bool {
-    emit_rbp_reg_byte(out, op_byte, 133, byte_off)
+    transition byte_off > 0 && byte_off <= 32768 && out.len <= 65529 {
+        true -> write_op(out, op_byte, byte_off),
+        _ -> fail_op(out)
+    }
+    machine write_op(out: @mutable OutputBuffer, op_byte: u8, byte_off: u64) -> bool
+    requires byte_off > 0, byte_off <= 32768, out.len <= 65529 {
+        let d: u64 = 4294967296 - byte_off;
+        let pos: u64 = out.len;
+        out.bytes[pos]     = 72;
+        out.bytes[pos + 1] = op_byte;
+        out.bytes[pos + 2] = 133;
+        out.bytes[pos + 3] = (d & 255) as u8;
+        out.bytes[pos + 4] = ((d >> 8) & 255) as u8;
+        out.bytes[pos + 5] = ((d >> 16) & 255) as u8;
+        out.bytes[pos + 6] = ((d >> 24) & 255) as u8;
+        out.len = pos + 7;
+        true
+    }
+    machine fail_op(out: @mutable OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
 }
 
 // Width- and sign-aware load from `[rbp - byte_off]` into 64-bit `rax`.
 machine emit_rbp_load_typed(out: @mutable OutputBuffer, byte_off: u64, ty: u16) -> bool {
     let sz: u64 = |fir|::scalar_byte_size(ty);
-    let sig: bool = |fir|::is_signed_type(ty);
-    transition byte_off > 0 && byte_off <= 32768 {
-        true -> do_ld(out, byte_off as u32, sz, sig),
+    transition {
+        sz == 8 -> emit_rbp_byte(out, 139, byte_off),
+        byte_off > 0 && byte_off <= 32768 && out.len <= 65528 -> do_ld(out, byte_off, sz, |fir|::is_signed_type(ty)),
         _ -> false
     }
-    machine do_ld(out: @mutable OutputBuffer, off: u32, sz: u64, sig: bool) -> bool
-    requires off <= 32768 {
-        let d: u32 = neg_disp32(off);
+    machine do_ld(out: @mutable OutputBuffer, off: u64, sz: u64, sig: bool) -> bool
+    requires off > 0, off <= 32768, out.len <= 65528 {
+        let d: u64 = 4294967296 - off;
+        let pos: u64 = out.len;
         transition {
-            sz == 1 && !sig -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 133) && push_u32_le(out, d)), // movzx rax, byte
-            sz == 1 && sig  -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 190) && push_u8(out, 133) && push_u32_le(out, d)), // movsx rax, byte
-            sz == 2 && !sig -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 183) && push_u8(out, 133) && push_u32_le(out, d)), // movzx rax, word
-            sz == 2 && sig  -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 191) && push_u8(out, 133) && push_u32_le(out, d)), // movsx rax, word
-            sz == 4 && !sig -> (push_u8(out, 139) && push_u8(out, 133) && push_u32_le(out, d)),                                          // mov eax, dword
-            sz == 4 && sig  -> (push_u8(out, 72) && push_u8(out, 99) && push_u8(out, 133) && push_u32_le(out, d)),                       // movsxd rax, dword
-            _               -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 133) && push_u32_le(out, d))                       // mov rax, qword
+            sz == 1 -> write8(out, pos, match sig { true -> 190, _ -> 182 }, d),
+            sz == 2 -> write8(out, pos, match sig { true -> 191, _ -> 183 }, d),
+            sz == 4 && !sig -> write6(out, pos, 139, d),
+            sz == 4 && sig  -> emit_rbp_byte(out, 99, off),
+            _               -> emit_rbp_byte(out, 139, off)
         }
+    }
+    machine write8(out: @mutable OutputBuffer, pos: u64, op2: u8, d: u64) -> bool
+    requires pos <= 65528 {
+        out.bytes[pos] = 72; out.bytes[pos + 1] = 15; out.bytes[pos + 2] = op2; out.bytes[pos + 3] = 133;
+        out.bytes[pos + 4] = (d & 255) as u8; out.bytes[pos + 5] = ((d >> 8) & 255) as u8; out.bytes[pos + 6] = ((d >> 16) & 255) as u8; out.bytes[pos + 7] = ((d >> 24) & 255) as u8;
+        out.len = pos + 8;
+        true
+    }
+    machine write6(out: @mutable OutputBuffer, pos: u64, op: u8, d: u64) -> bool
+    requires pos <= 65528 {
+        out.bytes[pos] = op; out.bytes[pos + 1] = 133;
+        out.bytes[pos + 2] = (d & 255) as u8; out.bytes[pos + 3] = ((d >> 8) & 255) as u8; out.bytes[pos + 4] = ((d >> 16) & 255) as u8; out.bytes[pos + 5] = ((d >> 24) & 255) as u8;
+        out.len = pos + 6;
+        true
     }
 }
 
 // Width-aware store of `al`/`ax`/`eax`/`rax` to `[rbp - byte_off]`.
 machine emit_rbp_store_typed(out: @mutable OutputBuffer, byte_off: u64, ty: u16) -> bool {
     let sz: u64 = |fir|::scalar_byte_size(ty);
-    transition byte_off > 0 && byte_off <= 32768 {
-        true -> do_st(out, byte_off as u32, sz),
+    transition {
+        sz == 8 -> emit_rbp_byte(out, 137, byte_off),
+        byte_off > 0 && byte_off <= 32768 && out.len <= 65529 -> do_st(out, byte_off, sz),
         _ -> false
     }
-    machine do_st(out: @mutable OutputBuffer, off: u32, sz: u64) -> bool
-    requires off <= 32768 {
-        let d: u32 = neg_disp32(off);
+    machine do_st(out: @mutable OutputBuffer, off: u64, sz: u64) -> bool
+    requires off > 0, off <= 32768, out.len <= 65529 {
+        let d: u64 = 4294967296 - off;
+        let pos: u64 = out.len;
         transition {
-            sz == 1 -> (push_u8(out, 136) && push_u8(out, 133) && push_u32_le(out, d)),                     // mov byte, al
-            sz == 2 -> (push_u8(out, 102) && push_u8(out, 137) && push_u8(out, 133) && push_u32_le(out, d)), // mov word, ax
-            sz == 4 -> (push_u8(out, 137) && push_u8(out, 133) && push_u32_le(out, d)),                     // mov dword, eax
-            _       -> (push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 133) && push_u32_le(out, d))  // mov qword, rax
+            sz == 1 -> write6(out, pos, 136, d),
+            sz == 2 -> write7(out, pos, d),
+            sz == 4 -> write6(out, pos, 137, d),
+            _       -> emit_rbp_byte(out, 137, off)
         }
+    }
+    machine write6(out: @mutable OutputBuffer, pos: u64, op: u8, d: u64) -> bool
+    requires pos <= 65529 {
+        out.bytes[pos] = op; out.bytes[pos + 1] = 133;
+        out.bytes[pos + 2] = (d & 255) as u8; out.bytes[pos + 3] = ((d >> 8) & 255) as u8; out.bytes[pos + 4] = ((d >> 16) & 255) as u8; out.bytes[pos + 5] = ((d >> 24) & 255) as u8;
+        out.len = pos + 6;
+        true
+    }
+    machine write7(out: @mutable OutputBuffer, pos: u64, d: u64) -> bool
+    requires pos <= 65529 {
+        out.bytes[pos] = 102; out.bytes[pos + 1] = 137; out.bytes[pos + 2] = 133;
+        out.bytes[pos + 3] = (d & 255) as u8; out.bytes[pos + 4] = ((d >> 8) & 255) as u8; out.bytes[pos + 5] = ((d >> 16) & 255) as u8; out.bytes[pos + 6] = ((d >> 24) & 255) as u8;
+        out.len = pos + 7;
+        true
     }
 }
 
@@ -518,45 +588,109 @@ requires pid < 128 {
 // --- Per-instruction x86-64 emitters ---
 
 machine emit_prologue(out: @mutable OutputBuffer, frame_bytes: u32) -> bool {
-    // 55             push rbp
-    // 48 89 E5       mov rbp, rsp
-    // 48 81 EC imm32 sub rsp, frame_bytes
-    push_u8(out, 85)
-        && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 229)
-        && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 236)
-        && push_u32_le(out, frame_bytes)
+    transition out.len <= 65525 {
+        true -> write_p(out, frame_bytes),
+        _ -> fail_p(out)
+    }
+    machine write_p(out: @mutable OutputBuffer, fb: u32) -> bool
+    requires out.len <= 65525 {
+        let pos: u64 = out.len;
+        out.bytes[pos] = 85;
+        out.bytes[pos + 1] = 72; out.bytes[pos + 2] = 137; out.bytes[pos + 3] = 229;
+        out.bytes[pos + 4] = 72; out.bytes[pos + 5] = 129; out.bytes[pos + 6] = 236;
+        out.bytes[pos + 7] = (fb & 255) as u8;
+        out.bytes[pos + 8] = ((fb >> 8) & 255) as u8;
+        out.bytes[pos + 9] = ((fb >> 16) & 255) as u8;
+        out.bytes[pos + 10] = ((fb >> 24) & 255) as u8;
+        out.len = pos + 11;
+        true
+    }
+    machine fail_p(out: @mutable OutputBuffer) -> bool { out.ok = false; false }
 }
 
 machine emit_epilogue(out: @mutable OutputBuffer) -> bool {
-    // 48 89 EC  mov rsp, rbp
-    // 5D        pop rbp
-    // C3        ret
-    push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 236)
-        && push_u8(out, 93)
-        && push_u8(out, 195)
+    transition out.len <= 65531 {
+        true -> write_e(out),
+        _ -> fail_e(out)
+    }
+    machine write_e(out: @mutable OutputBuffer) -> bool
+    requires out.len <= 65531 {
+        let pos: u64 = out.len;
+        out.bytes[pos] = 72; out.bytes[pos + 1] = 137; out.bytes[pos + 2] = 236;
+        out.bytes[pos + 3] = 93; out.bytes[pos + 4] = 195;
+        out.len = pos + 5;
+        true
+    }
+    machine fail_e(out: @mutable OutputBuffer) -> bool { out.ok = false; false }
 }
 
 machine emit_const(out: @mutable OutputBuffer, vb: u64, dst_v: u64, neg_flag: u64, imm: u64) -> bool {
-    transition vb <= 8192 && dst_v > 0 && dst_v <= 512 {
+    transition vb <= 8192 && dst_v > 0 && dst_v <= 512 && out.len <= 65519 {
         true -> do_emit(out, val_off(vb, dst_v), neg_flag, imm),
-        _ -> false
+        _ -> fail_c(out)
     }
-    machine do_emit(out: @mutable OutputBuffer, dst_off: u64, neg_flag: u64, imm: u64) -> bool {
+    machine fail_c(out: @mutable OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
+    machine do_emit(out: @mutable OutputBuffer, dst_off: u64, neg_flag: u64, imm: u64) -> bool
+    requires dst_off > 0, dst_off <= 32768, out.len <= 65519 {
         let z: u64 in Wrapping = 0u64 as +Wrapping;
         let m: u64 in Wrapping = imm as +Wrapping;
         let bits: u64 = match neg_flag != 0 { true -> (z - m) as u64, _ -> imm };
-        // 48 B8 <imm64>  movabs rax, bits
-        // 48 89 85 <off> mov [rbp - dst_off], rax
-        push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, bits)
-            && emit_rbp_byte(out, 137, dst_off)
+        let d: u64 = 4294967296 - dst_off;
+        let pos: u64 = out.len;
+        // 48 B8 <imm64>  movabs rax, bits; 48 89 85 <off> mov [rbp - dst_off], rax
+        out.bytes[pos]      = 72;
+        out.bytes[pos + 1]  = 184;
+        out.bytes[pos + 2]  = (bits & 255) as u8;
+        out.bytes[pos + 3]  = ((bits >> 8) & 255) as u8;
+        out.bytes[pos + 4]  = ((bits >> 16) & 255) as u8;
+        out.bytes[pos + 5]  = ((bits >> 24) & 255) as u8;
+        out.bytes[pos + 6]  = ((bits >> 32) & 255) as u8;
+        out.bytes[pos + 7]  = ((bits >> 40) & 255) as u8;
+        out.bytes[pos + 8]  = ((bits >> 48) & 255) as u8;
+        out.bytes[pos + 9]  = ((bits >> 56) & 255) as u8;
+        out.bytes[pos + 10] = 72;
+        out.bytes[pos + 11] = 137;
+        out.bytes[pos + 12] = 133;
+        out.bytes[pos + 13] = (d & 255) as u8;
+        out.bytes[pos + 14] = ((d >> 8) & 255) as u8;
+        out.bytes[pos + 15] = ((d >> 16) & 255) as u8;
+        out.bytes[pos + 16] = ((d >> 24) & 255) as u8;
+        out.len = pos + 17;
+        true
     }
+}
+
+machine emit_qword_mov2(out: @mutable OutputBuffer, src_off: u64, dst_off: u64) -> bool {
+    transition src_off > 0 && src_off <= 32768 && dst_off > 0 && dst_off <= 32768 && out.len <= 65522 {
+        true -> write14(out, src_off, dst_off),
+        _ -> fail14(out)
+    }
+    machine write14(out: @mutable OutputBuffer, s_off: u64, d_off: u64) -> bool
+    requires s_off > 0, s_off <= 32768, d_off > 0, d_off <= 32768, out.len <= 65522 {
+        let ds: u64 = 4294967296 - s_off;
+        let dd: u64 = 4294967296 - d_off;
+        let pos: u64 = out.len;
+        out.bytes[pos]      = 72; out.bytes[pos + 1]  = 139; out.bytes[pos + 2]  = 133;
+        out.bytes[pos + 3]  = (ds & 255) as u8; out.bytes[pos + 4]  = ((ds >> 8) & 255) as u8; out.bytes[pos + 5]  = ((ds >> 16) & 255) as u8; out.bytes[pos + 6]  = ((ds >> 24) & 255) as u8;
+        out.bytes[pos + 7]  = 72; out.bytes[pos + 8]  = 137; out.bytes[pos + 9]  = 133;
+        out.bytes[pos + 10] = (dd & 255) as u8; out.bytes[pos + 11] = ((dd >> 8) & 255) as u8; out.bytes[pos + 12] = ((dd >> 16) & 255) as u8; out.bytes[pos + 13] = ((dd >> 24) & 255) as u8;
+        out.len = pos + 14;
+        true
+    }
+    machine fail14(out: @mutable OutputBuffer) -> bool { out.ok = false; false }
 }
 
 machine emit_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, src_p: u64, ty: u16) -> bool {
     transition vb <= 8192 && dst_v > 0 && dst_v <= 512 && src_p > 0 && src_p <= ir.place_count && src_p < 128 {
-        true -> match |fir|::is_data_type(ty) {
-            true -> (emit_rbp_byte(out, 141, place_off(ir, src_p)) && emit_rbp_byte(out, 137, val_off(vb, dst_v))), // lea rax, [src_p]; mov [dst_v], rax
-            _    -> (emit_rbp_load_typed(out, place_off(ir, src_p), ty) && emit_rbp_byte(out, 137, val_off(vb, dst_v)))
+        true -> match ty == |fir|::TY_U64 || ty == |fir|::TY_I64 || ty == |fir|::TY_BORROW || ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_U64_WRAP {
+            true -> emit_qword_mov2(out, place_off(ir, src_p), val_off(vb, dst_v)),
+            _ -> match |fir|::is_data_type(ty) {
+                true -> (emit_rbp_byte(out, 141, place_off(ir, src_p)) && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+                _    -> (emit_rbp_load_typed(out, place_off(ir, src_p), ty) && emit_rbp_byte(out, 137, val_off(vb, dst_v)))
+            }
         },
         _ -> false
     }
@@ -564,11 +698,14 @@ machine emit_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v
 
 machine emit_store(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_p: u64, src_v: u64, ty: u16) -> bool {
     transition vb <= 8192 && src_v > 0 && src_v <= 512 && dst_p > 0 && dst_p <= ir.place_count && dst_p < 128 {
-        true -> match |fir|::is_data_type(ty) {
-            true -> (emit_rbp_rex_byte(out, 76, 139, 149, val_off(vb, src_v))        // mov r10, [src_v]
-                && emit_rbp_rex_byte(out, 76, 141, 157, place_off(ir, dst_p))        // lea r11, [dst_p]
-                && emit_mem_copy(out, type_byte_size(prog, ty))),
-            _    -> (emit_rbp_byte(out, 139, val_off(vb, src_v)) && emit_rbp_store_typed(out, place_off(ir, dst_p), ty))
+        true -> match ty == |fir|::TY_U64 || ty == |fir|::TY_I64 || ty == |fir|::TY_BORROW || ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_U64_WRAP {
+            true -> emit_qword_mov2(out, val_off(vb, src_v), place_off(ir, dst_p)),
+            _ -> match |fir|::is_data_type(ty) {
+                true -> (emit_rbp_rex_byte(out, 76, 139, 149, val_off(vb, src_v))
+                    && emit_rbp_rex_byte(out, 76, 141, 157, place_off(ir, dst_p))
+                    && emit_mem_copy(out, type_byte_size(prog, ty))),
+                _    -> (emit_rbp_byte(out, 139, val_off(vb, src_v)) && emit_rbp_store_typed(out, place_off(ir, dst_p), ty))
+            }
         },
         _ -> false
     }
@@ -729,7 +866,7 @@ machine emit_divmod(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1
 // Cast (range already proved by Pass 3): mov rax, [a0]; mov [dst], rax
 machine emit_cast(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64) -> bool {
     transition vb <= 8192 && dst_v > 0 && dst_v <= 512 && a0 > 0 && a0 <= 512 {
-        true -> (emit_rbp_byte(out, 139, val_off(vb, a0)) && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+        true -> emit_qword_mov2(out, val_off(vb, a0), val_off(vb, dst_v)),
         _ -> false
     }
 }
@@ -776,7 +913,7 @@ machine is_tail_eligible(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
     machine is_simple_tail_val(ir: @|fir|::FlatIR, vid: u64) -> bool
     requires vid < 512 {
         let ty: u16 = ir.vals[vid].type_id;
-        !|fir|::is_data_type(ty) && ty != |fir|::TY_SLICE
+        !|fir|::is_data_type(ty) && !|fir|::is_qual_type(ty) && ty != |fir|::TY_SLICE
     }
 }
 
@@ -1074,14 +1211,313 @@ machine emit_process_exit(out: @mutable OutputBuffer, vb: u64, code_v: u64, abi:
     }
 }
 
-// Bare ALU binop (0x03 ADD, 0x2B SUB, 0x23 AND, 0x0B OR, 0x33 XOR) — zero overflow/underflow branch!
-machine emit_binop(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, alu_op: u8) -> bool {
-    transition vb <= 8192 && dst_v > 0 && dst_v <= 512 && a0 > 0 && a0 <= 512 && a1 > 0 && a1 <= 512 {
-        true -> (emit_rbp_byte(out, 139, val_off(vb, a0))
-            && emit_rbp_byte(out, alu_op, val_off(vb, a1))
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+// --- M9 Numeric Policy Codegen Helpers (Wrapping, Saturating, Trapping) ---
+
+machine carrier_min_bits(ty: u16) -> u64 {
+    transition {
+        ty == |fir|::TY_I8  -> 18446744073709551488, // -128i64 as u64
+        ty == |fir|::TY_I16 -> 18446744073709518848, // -32768i64 as u64
+        ty == |fir|::TY_I32 -> 18446744071562067968, // -2147483648i64 as u64
+        ty == |fir|::TY_I64 -> 9223372036854775808,  // -2^63 as u64
+        _ -> 0
+    }
+}
+
+machine carrier_max_bits(ty: u16) -> u64 {
+    transition {
+        ty == |fir|::TY_U8  -> 255,
+        ty == |fir|::TY_U16 -> 65535,
+        ty == |fir|::TY_U32 -> 4294967295,
+        ty == |fir|::TY_U64 -> 18446744073709551615,
+        ty == |fir|::TY_I8  -> 127,
+        ty == |fir|::TY_I16 -> 32767,
+        ty == |fir|::TY_I32 -> 2147483647,
+        ty == |fir|::TY_I64 -> 9223372036854775807,
+        _ -> 18446744073709551615
+    }
+}
+
+// Normalize rax to the exact width & signedness of base carrier `ty`.
+machine emit_norm_width(out: @mutable OutputBuffer, ty: u16) -> bool {
+    transition {
+        ty == |fir|::TY_U8  -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192)), // movzx rax, al
+        ty == |fir|::TY_I8  -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 190) && push_u8(out, 192)), // movsx rax, al
+        ty == |fir|::TY_U16 -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 183) && push_u8(out, 192)), // movzx rax, ax
+        ty == |fir|::TY_I16 -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 191) && push_u8(out, 192)), // movsx rax, ax
+        ty == |fir|::TY_U32 -> (push_u8(out, 137) && push_u8(out, 192)),                                          // mov eax, eax
+        ty == |fir|::TY_I32 -> (push_u8(out, 72) && push_u8(out, 99) && push_u8(out, 192)),                       // movsxd rax, eax
+        _ -> emit_mask_width(out, ty)
+    }
+}
+
+// Inline 4-byte forward-not-taken trap: `jcc +2; ud2` (0F 0B).
+machine emit_trap_jcc(out: @mutable OutputBuffer, jcc_op: u8) -> bool {
+    push_u8(out, jcc_op) && push_u8(out, 2) && push_u8(out, 15) && push_u8(out, 11)
+}
+
+// Clamp signed 64-bit `rax` to `[cmin, cmax]` (works for all w < 64 signed/unsigned except u32*u32).
+machine emit_clamp_s64(out: @mutable OutputBuffer, cmin: u64, cmax: u64) -> bool {
+    // mov rdx, cmin; cmp rax, rdx; cmovl rax, rdx; mov rdx, cmax; cmp rax, rdx; cmovg rax, rdx
+    push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, cmin)
+        && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 208)
+        && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 76) && push_u8(out, 194)
+        && push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, cmax)
+        && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 208)
+        && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 79) && push_u8(out, 194)
+}
+
+// Trap if signed 64-bit `rax` is outside `[cmin, cmax]`.
+machine emit_trap_range_s64(out: @mutable OutputBuffer, cmin: u64, cmax: u64) -> bool {
+    // mov rdx, cmin; cmp rax, rdx; jge +2; ud2; mov rdx, cmax; cmp rax, rdx; jle +2; ud2
+    push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, cmin)
+        && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 208)
+        && emit_trap_jcc(out, 125) // 0x7D = jge
+        && push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, cmax)
+        && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 208)
+        && emit_trap_jcc(out, 126) // 0x7E = jle
+}
+
+// Policy-aware ADD / SUB / MUL (kind: 0=ADD, 1=SUB, 2=MUL; mode: ARITH_EXACT..ARITH_TRAP).
+machine emit_policy_arith(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, kind: u8, mode: u64, bty: u16) -> bool {
+    let alu_op: u8 = match kind == 0 { true -> 3, _ -> 43 };
+    transition {
+        mode == |fir|::ARITH_EXACT && kind == 2 -> emit_mul(out, vb, dst_v, a0, a1),
+        mode == |fir|::ARITH_EXACT -> emit_binop(out, vb, dst_v, a0, a1, alu_op),
+        vb <= 8192 && dst_v > 0 && dst_v <= 512 && a0 > 0 && a0 <= 512 && a1 > 0 && a1 <= 512
+            -> do_pol(out, val_off(vb, a0), val_off(vb, a1), val_off(vb, dst_v), kind, mode, bty),
         _ -> false
     }
+    machine do_pol(out: @mutable OutputBuffer, o0: u64, o1: u64, od: u64, kind: u8, mode: u64, bty: u16) -> bool {
+        let w: u64 = |fir|::int_bit_width(bty);
+        let sig: bool = |fir|::is_signed_type(bty);
+        let ok_ld: bool = emit_rbp_byte(out, 139, o0) && emit_rbp_reg_byte(out, 139, 141, o1); // mov rax,[o0]; mov rcx,[o1]
+        let ok_op: bool = match mode == |fir|::ARITH_WRAP {
+            true -> do_wrap(out, kind, bty),
+            _ -> match mode == |fir|::ARITH_SAT {
+                true -> do_sat(out, kind, w, sig, bty),
+                _ -> do_trap(out, kind, w, sig, bty)
+            }
+        };
+        ok_ld && ok_op && emit_rbp_byte(out, 137, od)
+    }
+    machine emit_alu_rcx(out: @mutable OutputBuffer, kind: u8) -> bool {
+        transition {
+            kind == 0 -> (push_u8(out, 72) && push_u8(out, 1) && push_u8(out, 200)),                   // 48 01 C8: add rax, rcx
+            kind == 1 -> (push_u8(out, 72) && push_u8(out, 41) && push_u8(out, 200)),                  // 48 29 C8: sub rax, rcx
+            _         -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 175) && push_u8(out, 193)) // 48 0F AF C1: imul rax, rcx
+        }
+    }
+    machine do_wrap(out: @mutable OutputBuffer, kind: u8, bty: u16) -> bool {
+        emit_alu_rcx(out, kind) && emit_norm_width(out, bty)
+    }
+    machine do_sat(out: @mutable OutputBuffer, kind: u8, w: u64, sig: bool, bty: u16) -> bool {
+        transition {
+            w < 64 && kind == 2 && !sig -> (
+                emit_alu_rcx(out, 2)
+                && push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, carrier_max_bits(bty))
+                && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 208)
+                && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 71) && push_u8(out, 194) // cmova rax, rdx
+            ),
+            w < 64 -> (emit_alu_rcx(out, kind) && emit_clamp_s64(out, carrier_min_bits(bty), carrier_max_bits(bty))),
+            !sig && kind == 0 -> (
+                emit_alu_rcx(out, 0)
+                && push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, 18446744073709551615)
+                && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 66) && push_u8(out, 194) // cmovc rax, rdx
+            ),
+            !sig && kind == 1 -> (
+                emit_alu_rcx(out, 1)
+                && push_u8(out, 49) && push_u8(out, 210)                                         // xor edx, edx
+                && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 66) && push_u8(out, 194) // cmovc rax, rdx
+            ),
+            !sig -> (
+                push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 225)                       // mul rcx
+                && push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, 18446744073709551615)
+                && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 64) && push_u8(out, 194) // cmovo rax, rdx
+            ),
+            kind == 2 -> (
+                // mov r8, rax; xor r8, rcx; imul rax, rcx; mov rdx, MAX; mov r9, MIN; test r8, r8; cmovs rdx, r9; cmovo rax, rdx
+                push_u8(out, 73) && push_u8(out, 137) && push_u8(out, 192)
+                && push_u8(out, 73) && push_u8(out, 49) && push_u8(out, 200)
+                && emit_alu_rcx(out, 2)
+                && push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, 9223372036854775807)
+                && push_u8(out, 73) && push_u8(out, 185) && push_u64_le(out, 9223372036854775808)
+                && push_u8(out, 77) && push_u8(out, 133) && push_u8(out, 192)
+                && push_u8(out, 73) && push_u8(out, 15) && push_u8(out, 72) && push_u8(out, 209)
+                && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 64) && push_u8(out, 194)
+            ),
+            _ -> (
+                // add/sub rax, rcx; mov rdx, MAX; mov r8, MIN; cmovns rdx, r8; cmovo rax, rdx
+                emit_alu_rcx(out, kind)
+                && push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, 9223372036854775807)
+                && push_u8(out, 73) && push_u8(out, 184) && push_u64_le(out, 9223372036854775808)
+                && push_u8(out, 73) && push_u8(out, 15) && push_u8(out, 73) && push_u8(out, 208) // cmovns rdx, r8
+                && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 64) && push_u8(out, 194) // cmovo rax, rdx
+            )
+        }
+    }
+    machine do_trap(out: @mutable OutputBuffer, kind: u8, w: u64, sig: bool, bty: u16) -> bool {
+        transition {
+            w < 64 && kind == 2 && !sig -> (
+                emit_alu_rcx(out, 2)
+                && push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, carrier_max_bits(bty))
+                && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 208)
+                && emit_trap_jcc(out, 118) // 0x76 = jbe
+            ),
+            w < 64 -> (emit_alu_rcx(out, kind) && emit_trap_range_s64(out, carrier_min_bits(bty), carrier_max_bits(bty))),
+            !sig && kind == 2 -> (push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 225) && emit_trap_jcc(out, 113)), // mul rcx; jno +2; ud2
+            !sig -> (emit_alu_rcx(out, kind) && emit_trap_jcc(out, 115)), // jnc +2; ud2
+            _ -> (emit_alu_rcx(out, kind) && emit_trap_jcc(out, 113))     // jno +2; ud2
+        }
+    }
+}
+
+// Policy-aware unary `-` (mode: ARITH_EXACT..ARITH_TRAP).
+machine emit_policy_neg(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, mode: u64, bty: u16) -> bool {
+    transition {
+        mode == |fir|::ARITH_EXACT -> emit_neg(out, vb, dst_v, a0),
+        vb <= 8192 && dst_v > 0 && dst_v <= 512 && a0 > 0 && a0 <= 512
+            -> do_neg(out, val_off(vb, a0), val_off(vb, dst_v), mode, bty),
+        _ -> false
+    }
+    machine do_neg(out: @mutable OutputBuffer, o0: u64, od: u64, mode: u64, bty: u16) -> bool {
+        let w: u64 = |fir|::int_bit_width(bty);
+        let sig: bool = |fir|::is_signed_type(bty);
+        let ok_ld: bool = emit_rbp_byte(out, 139, o0);
+        let ok_op: bool = match mode == |fir|::ARITH_WRAP {
+            true -> (push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 216) && emit_norm_width(out, bty)),
+            _ -> match mode == |fir|::ARITH_SAT {
+                true -> match !sig {
+                    true -> (push_u8(out, 49) && push_u8(out, 192)), // xor eax, eax
+                    _ -> match w < 64 {
+                        true -> (push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 216) && emit_clamp_s64(out, carrier_min_bits(bty), carrier_max_bits(bty))),
+                        _ -> (
+                            push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 216)
+                            && push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, 9223372036854775807)
+                            && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 64) && push_u8(out, 194)
+                        )
+                    }
+                },
+                _ -> match !sig {
+                    true -> (push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 192) && emit_trap_jcc(out, 116)), // test rax, rax; jz +2; ud2
+                    _ -> match w < 64 {
+                        true -> (push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 216) && emit_trap_range_s64(out, carrier_min_bits(bty), carrier_max_bits(bty))),
+                        _ -> (push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 216) && emit_trap_jcc(out, 113))
+                    }
+                }
+            }
+        };
+        ok_ld && ok_op && emit_rbp_byte(out, 137, od)
+    }
+}
+
+// Policy-aware DIV / MOD (handles MIN/-1 for Wrap/Sat, div-by-zero & MIN/-1 ud2 for Trap).
+machine emit_policy_divmod(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, is_mod: bool, mode: u64, bty: u16) -> bool {
+    let sig: bool = |fir|::is_signed_type(bty);
+    transition {
+        mode == |fir|::ARITH_EXACT -> emit_divmod(out, vb, dst_v, a0, a1, is_mod, sig),
+        !sig && (mode == |fir|::ARITH_WRAP || mode == |fir|::ARITH_SAT) -> emit_divmod(out, vb, dst_v, a0, a1, is_mod, false),
+        vb <= 8192 && dst_v > 0 && dst_v <= 512 && a0 > 0 && a0 <= 512 && a1 > 0 && a1 <= 512
+            -> do_dm(out, val_off(vb, a0), val_off(vb, a1), val_off(vb, dst_v), is_mod, mode, sig, bty),
+        _ -> false
+    }
+    machine do_dm(out: @mutable OutputBuffer, o0: u64, o1: u64, od: u64, is_mod: bool, mode: u64, sig: bool, bty: u16) -> bool {
+        let ok_ld: bool = emit_rbp_byte(out, 139, o0) && emit_rbp_reg_byte(out, 139, 141, o1); // mov rax,[o0]; mov rcx,[o1]
+        let ok_z: bool = match mode == |fir|::ARITH_TRAP {
+            true -> (push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 201) && emit_trap_jcc(out, 117)), // test rcx, rcx; jnz +2; ud2
+            _ -> true
+        };
+        let ok_body: bool = match !sig {
+            true -> (
+                push_u8(out, 72) && push_u8(out, 49) && push_u8(out, 210) // xor rdx, rdx
+                && push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 241) // div rcx
+                && match is_mod { true -> (push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 208)), _ -> true }
+            ),
+            _ -> match mode == |fir|::ARITH_TRAP {
+                true -> (
+                    // mov rdx, MIN; cmp rax, rdx; jne +8; cmp rcx, -1; jne +2; ud2; cqo; idiv rcx; [mov rax, rdx]
+                    push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, carrier_min_bits(bty))
+                    && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 208)
+                    && push_u8(out, 117) && push_u8(out, 8)
+                    && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 249) && push_u8(out, 255)
+                    && emit_trap_jcc(out, 117)
+                    && push_u8(out, 72) && push_u8(out, 153)
+                    && push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 249)
+                    && match is_mod { true -> (push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 208)), _ -> true }
+                ),
+                _ -> do_ws_sdiv(out, is_mod, mode, bty)
+            }
+        };
+        ok_ld && ok_z && ok_body && emit_rbp_byte(out, 137, od)
+    }
+    machine do_ws_sdiv(out: @mutable OutputBuffer, is_mod: bool, mode: u64, bty: u16) -> bool {
+        let ov_val: u64 = match is_mod {
+            true -> 0,
+            _ -> match mode == |fir|::ARITH_SAT { true -> carrier_max_bits(bty), _ -> carrier_min_bits(bty) }
+        };
+        let div_len: u8 = match is_mod { true -> 8, _ -> 5 };
+        // mov rdx, MIN; cmp rax, rdx; jne +18; cmp rcx, -1; jne +12; mov rax, ov_val; jmp +div_len; cqo; idiv rcx; [mov rax, rdx]
+        push_u8(out, 72) && push_u8(out, 186) && push_u64_le(out, carrier_min_bits(bty))
+            && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 208)
+            && push_u8(out, 117) && push_u8(out, 18)
+            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 249) && push_u8(out, 255)
+            && push_u8(out, 117) && push_u8(out, 12)
+            && push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, ov_val)
+            && push_u8(out, 235) && push_u8(out, div_len)
+            && push_u8(out, 72) && push_u8(out, 153)
+            && push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 249)
+            && match is_mod { true -> (push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 208)), _ -> true }
+    }
+}
+
+// Policy-aware SHL / SHR (Wrapping: `and ecx, W-1`; Trapping: `cmp rcx, W; jb +2; ud2`).
+machine emit_policy_shift(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, is_shr: bool, mode: u64, bty: u16) -> bool {
+    let sig: bool = |fir|::is_signed_type(bty);
+    let w: u64 = |fir|::int_bit_width(bty);
+    transition {
+        mode == |fir|::ARITH_EXACT -> emit_shift(out, vb, dst_v, a0, a1, is_shr, sig),
+        vb <= 8192 && dst_v > 0 && dst_v <= 512 && a0 > 0 && a0 <= 512 && a1 > 0 && a1 <= 512 && w > 0 && w <= 64
+            -> do_sh(out, val_off(vb, a0), val_off(vb, a1), val_off(vb, dst_v), is_shr, mode, sig, w as u8, bty),
+        _ -> false
+    }
+    machine do_sh(out: @mutable OutputBuffer, o0: u64, o1: u64, od: u64, is_shr: bool, mode: u64, sig: bool, w: u8, bty: u16) -> bool
+    requires w > 0, w <= 64 {
+        let sh_modrm: u8 = match is_shr { true -> match sig { true -> 248, _ -> 232 }, _ -> 224 };
+        let ok_ld: bool = emit_rbp_byte(out, 139, o0) && emit_rbp_reg_byte(out, 139, 141, o1);
+        let ok_cnt: bool = match mode == |fir|::ARITH_WRAP {
+            true -> (push_u8(out, 131) && push_u8(out, 225) && push_u8(out, w - 1)), // 83 E1 (W-1): and ecx, W-1
+            _ -> match mode == |fir|::ARITH_TRAP {
+                true -> (push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 249) && push_u8(out, w) && emit_trap_jcc(out, 114)), // cmp rcx, W; jb +2; ud2
+                _ -> true
+            }
+        };
+        let ok_op: bool = push_u8(out, 72) && push_u8(out, 211) && push_u8(out, sh_modrm);
+        let ok_norm: bool = match !is_shr { true -> emit_norm_width(out, bty), _ -> true };
+        ok_ld && ok_cnt && ok_op && ok_norm && emit_rbp_byte(out, 137, od)
+    }
+}
+
+// Bare ALU binop (0x03 ADD, 0x2B SUB, 0x23 AND, 0x0B OR, 0x33 XOR) — zero overflow/underflow branch!
+machine emit_binop(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, alu_op: u8) -> bool {
+    transition vb <= 8192 && dst_v > 0 && dst_v <= 512 && a0 > 0 && a0 <= 512 && a1 > 0 && a1 <= 512 && out.len <= 65515 {
+        true -> write_b3(out, val_off(vb, a0), val_off(vb, a1), val_off(vb, dst_v), alu_op),
+        _ -> fail_b3(out)
+    }
+    machine write_b3(out: @mutable OutputBuffer, o0: u64, o1: u64, od: u64, alu_op: u8) -> bool
+    requires o0 > 0, o0 <= 32768, o1 > 0, o1 <= 32768, od > 0, od <= 32768, out.len <= 65515 {
+        let d0: u64 = 4294967296 - o0;
+        let d1: u64 = 4294967296 - o1;
+        let dd: u64 = 4294967296 - od;
+        let pos: u64 = out.len;
+        out.bytes[pos]      = 72; out.bytes[pos + 1]  = 139;    out.bytes[pos + 2]  = 133;
+        out.bytes[pos + 3]  = (d0 & 255) as u8; out.bytes[pos + 4]  = ((d0 >> 8) & 255) as u8; out.bytes[pos + 5]  = ((d0 >> 16) & 255) as u8; out.bytes[pos + 6]  = ((d0 >> 24) & 255) as u8;
+        out.bytes[pos + 7]  = 72; out.bytes[pos + 8]  = alu_op; out.bytes[pos + 9]  = 133;
+        out.bytes[pos + 10] = (d1 & 255) as u8; out.bytes[pos + 11] = ((d1 >> 8) & 255) as u8; out.bytes[pos + 12] = ((d1 >> 16) & 255) as u8; out.bytes[pos + 13] = ((d1 >> 24) & 255) as u8;
+        out.bytes[pos + 14] = 72; out.bytes[pos + 15] = 137;    out.bytes[pos + 16] = 133;
+        out.bytes[pos + 17] = (dd & 255) as u8; out.bytes[pos + 18] = ((dd >> 8) & 255) as u8; out.bytes[pos + 19] = ((dd >> 16) & 255) as u8; out.bytes[pos + 20] = ((dd >> 24) & 255) as u8;
+        out.len = pos + 21;
+        true
+    }
+    machine fail_b3(out: @mutable OutputBuffer) -> bool { out.ok = false; false }
 }
 
 // Wrapping ADD/SUB: optional `89 C0` (mov eax, eax) truncates u32 wrap to modulo 2^32.
@@ -1098,7 +1534,7 @@ machine emit_wrap_binop(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64
 }
 
 machine emit_return(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ret_v: u64, abi: u8, sret_save_off: u64) -> bool {
-    let rty: u16 = ir.ret_type;
+    let rty: u16 = match ir.ret_type > |fir|::TY_QUAL_BASE || ir.ret_type == |fir|::TY_U32_WRAP || ir.ret_type == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ir.ret_type), _ -> ir.ret_type };
     let rsz: u64 = type_byte_size(prog, rty);
     transition {
         ret_v == 0 -> emit_epilogue(out),
@@ -1137,11 +1573,33 @@ machine emit_return(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @muta
 machine emit_cmp(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, setcc_op: u8) -> bool {
     transition vb <= 8192 && dst_v > 0 && dst_v <= 512 && a0 > 0 && a0 <= 512 && a1 > 0 && a1 <= 512 {
         true -> (emit_rbp_byte(out, 139, val_off(vb, a0))
-            && emit_rbp_byte(out, 59, val_off(vb, a1))            // 0x3B: cmp rax, [rbp+disp32]
-            && push_u8(out, 15) && push_u8(out, setcc_op) && push_u8(out, 192) // 0F <setcc> C0
-            && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192) // movzx rax, al
+            && emit_rbp_byte(out, 59, val_off(vb, a1))
+            && emit_setcc_zext(out, setcc_op)
             && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
         _ -> false
+    }
+    machine emit_setcc_zext(out: @mutable OutputBuffer, setcc_op: u8) -> bool {
+        transition out.len <= 65529 {
+            true -> write_s(out, setcc_op),
+            _ -> fail_s(out)
+        }
+    }
+    machine write_s(out: @mutable OutputBuffer, setcc_op: u8) -> bool
+    requires out.len <= 65529 {
+        let pos: u64 = out.len;
+        out.bytes[pos]     = 15;
+        out.bytes[pos + 1] = setcc_op;
+        out.bytes[pos + 2] = 192;
+        out.bytes[pos + 3] = 72;
+        out.bytes[pos + 4] = 15;
+        out.bytes[pos + 5] = 182;
+        out.bytes[pos + 6] = 192;
+        out.len = pos + 7;
+        true
+    }
+    machine fail_s(out: @mutable OutputBuffer) -> bool {
+        out.ok = false;
+        false
     }
 }
 
@@ -1199,13 +1657,14 @@ data ArgCursor [copy] {
 machine spill_one_param(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, abi: u8, reg_k: u64, stk_k: u64, out: @mutable OutputBuffer) -> ArgCursor
 requires pid < 128, reg_k <= 64, stk_k <= 64 {
     let p: |fir|::Place = ir.places[pid];
+    let bty: u16 = match p.type_id > |fir|::TY_QUAL_BASE || p.type_id == |fir|::TY_U32_WRAP || p.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, p.type_id), _ -> p.type_id };
     let reg_cnt: u64 = abi_reg_count(abi);
     let shadow: u64 = abi_shadow_bytes(abi);
     let off: u64 = p.byte_offset;
     transition {
-        p.type_id == |fir|::TY_SLICE -> spill_slice(abi, reg_cnt, shadow, off, reg_k, stk_k, out),
-        |fir|::is_data_type(p.type_id) -> spill_agg(prog, p.type_id, abi, reg_cnt, shadow, off, reg_k, stk_k, out),
-        _ -> spill_scalar(p.type_id, abi, reg_cnt, shadow, off, reg_k, stk_k, out)
+        bty == |fir|::TY_SLICE -> spill_slice(abi, reg_cnt, shadow, off, reg_k, stk_k, out),
+        |fir|::is_data_type(bty) -> spill_agg(prog, bty, abi, reg_cnt, shadow, off, reg_k, stk_k, out),
+        _ -> spill_scalar(bty, abi, reg_cnt, shadow, off, reg_k, stk_k, out)
     }
 
     machine spill_scalar(ty: u16, abi: u8, reg_cnt: u64, shadow: u64, off: u64, reg_k: u64, stk_k: u64, out: @mutable OutputBuffer) -> ArgCursor
@@ -1330,16 +1789,16 @@ machine emit_param_spills(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi:
     }
     machine walk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, abi: u8, reg_k: u64, stk_k: u64, out: @mutable OutputBuffer) -> bool {
         transition pid <= ir.place_count && pid < 128 {
-            true -> match reg_k <= 64 && stk_k <= 64 { true -> step(prog, ir, pid, abi, reg_k, stk_k, out), _ -> false },
+            true -> match ir.places[pid].kind == |fir|::PLACE_PARAM {
+                true -> match reg_k <= 64 && stk_k <= 64 { true -> step(prog, ir, pid, abi, reg_k, stk_k, out), _ -> false },
+                _ -> true
+            },
             _ -> true
         }
     }
     machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, abi: u8, reg_k: u64, stk_k: u64, out: @mutable OutputBuffer) -> bool
     requires pid < 128, reg_k <= 64, stk_k <= 64 {
-        let cur: ArgCursor = match ir.places[pid].kind == |fir|::PLACE_PARAM {
-            true -> spill_one_param(prog, ir, pid, abi, reg_k, stk_k, out),
-            _ -> ArgCursor { ok: true, reg_k: reg_k, stk_k: stk_k }
-        };
+        let cur: ArgCursor = spill_one_param(prog, ir, pid, abi, reg_k, stk_k, out);
         transition cur.ok {
             true -> walk(prog, ir, pid + 1, abi, cur.reg_k, cur.stk_k, out),
             _ -> false
@@ -1350,7 +1809,8 @@ machine emit_param_spills(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi:
 // Standalone acyclic helper: emit one outgoing call argument according to Win64 or SysV64 ABI.
 machine emit_one_call_arg(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, vid: u64, abi: u8, reg_k: u64, stk_k: u64, out: @mutable OutputBuffer) -> ArgCursor
 requires vb <= 8192, vid < 512, reg_k <= 64, stk_k <= 64 {
-    let ty: u16 = ir.vals[vid].type_id;
+    let raw_ty: u16 = ir.vals[vid].type_id;
+    let ty: u16 = match raw_ty > |fir|::TY_QUAL_BASE || raw_ty == |fir|::TY_U32_WRAP || raw_ty == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, raw_ty), _ -> raw_ty };
     let reg_cnt: u64 = abi_reg_count(abi);
     let shadow: u64 = abi_shadow_bytes(abi);
     let voff: u64 = val_off(vb, vid);
@@ -1779,7 +2239,8 @@ machine count_call_stack_slots(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     }
     machine do_adv(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, abi: u8, reg_cnt: u64, rk: u64, sk: u64) -> ArgCursor
     requires vid < 512 {
-        let ty: u16 = ir.vals[vid].type_id;
+        let raw_ty: u16 = ir.vals[vid].type_id;
+    let ty: u16 = match raw_ty > |fir|::TY_QUAL_BASE || raw_ty == |fir|::TY_U32_WRAP || raw_ty == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, raw_ty), _ -> raw_ty };
         let sz: u64 = type_byte_size(prog, ty);
         let nw: u64 = match sz <= 4096 { true -> (sz + 7) / 8, _ -> 0 };
         transition sk <= 64 && rk <= 64 {
@@ -1963,62 +2424,67 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         }
     }
 
-    machine val_is_signed(ir: @|fir|::FlatIR, vid: u64) -> bool {
+    machine val_is_signed(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64) -> bool {
         transition vid > 0 && vid < 512 {
-            true -> check_vt(ir, vid),
+            true -> check_vt(prog, ir, vid),
             _ -> false
         }
-        machine check_vt(ir: @|fir|::FlatIR, vid: u64) -> bool
+        machine check_vt(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64) -> bool
         requires vid < 512 {
-            |fir|::is_signed_type(ir.vals[vid].type_id)
+            |fir|::is_signed_type(|fir|::strip_domains(prog, ir.vals[vid].type_id))
         }
     }
 
     machine dispatch(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, abi: u8, sret_save_off: u64, call_sret_off: u64, out: @mutable OutputBuffer) -> bool {
         let vb: u64 = val_base(ir);
-        let cmp_sig: bool = val_is_signed(ir, ins.arg0);
-        let op_sig: bool = |fir|::is_signed_type(ins.type_id);
+        let bty: u16 = match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP {
+            true -> |fir|::strip_domains(prog, ins.type_id),
+            _ -> ins.type_id
+        };
         transition {
             ins.op == |fir|::OP_CONST_INT   -> emit_const(out, vb, ins.dst, ins.arg0, ins.imm),
-            ins.op == |fir|::OP_READ        -> emit_read(ir, out, vb, ins.dst, ins.arg0, ins.type_id),
+            ins.op == |fir|::OP_READ        -> emit_read(ir, out, vb, ins.dst, ins.arg0, bty),
             ins.op == |fir|::OP_MOVE        -> match ins.arg1 == |fir|::FIELD_WHOLE {
-                true -> emit_read(ir, out, vb, ins.dst, ins.arg0, ins.type_id),
-                _ -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id)
+                true -> emit_read(ir, out, vb, ins.dst, ins.arg0, bty),
+                _ -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty)
             },
-            ins.op == |fir|::OP_STORE       -> emit_store(prog, ir, out, vb, ins.dst, ins.arg0, ins.type_id),
-            ins.op == |fir|::OP_ADD_TRAP    -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 3),  // 0x03 = ADD
-            ins.op == |fir|::OP_SUB_TRAP    -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 43), // 0x2B = SUB
-            ins.op == |fir|::OP_NEG_TRAP    -> emit_neg(out, vb, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_STORE       -> emit_store(prog, ir, out, vb, ins.dst, ins.arg0, bty),
+            ins.op == |fir|::OP_ADD_TRAP    -> match ins.imm == 0 { true -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 3), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 0, ins.imm, bty) },
+            ins.op == |fir|::OP_SUB_TRAP    -> match ins.imm == 0 { true -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 43), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 1, ins.imm, bty) },
+            ins.op == |fir|::OP_NEG_TRAP    -> match ins.imm == 0 { true -> emit_neg(out, vb, ins.dst, ins.arg0), _ -> emit_policy_neg(out, vb, ins.dst, ins.arg0, ins.imm, bty) },
             ins.op == |fir|::OP_ADD_WRAP    -> emit_wrap_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 3, ins.type_id == |fir|::TY_U32_WRAP),
             ins.op == |fir|::OP_SUB_WRAP    -> emit_wrap_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 43, ins.type_id == |fir|::TY_U32_WRAP),
-            ins.op == |fir|::OP_CMP_LT      -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, match cmp_sig { true -> 156, _ -> 146 }), // setl / setb
-            ins.op == |fir|::OP_CMP_LE      -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, match cmp_sig { true -> 158, _ -> 150 }), // setle / setbe
+            ins.op == |fir|::OP_CMP_LT      -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 156, _ -> 146 }), // setl / setb
+            ins.op == |fir|::OP_CMP_LE      -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 158, _ -> 150 }), // setle / setbe
             ins.op == |fir|::OP_CMP_EQ      -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, 148),  // 0x94 = sete
             ins.op == |fir|::OP_CMP_NEQ     -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, 149),  // 0x95 = setne
             ins.op == |fir|::OP_BRANCH      -> emit_branch(out, vb, ins.arg0, ins.arg1, ins.imm),
             ins.op == |fir|::OP_JUMP        -> emit_jump(out, ins.arg0),
             ins.op == |fir|::OP_CALL        -> emit_call(prog, ir, vb, ins, abi, call_sret_off, out),
-            ins.op == |fir|::OP_FIELD_READ  -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
-            ins.op == |fir|::OP_FIELD_WRITE -> emit_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
-            ins.op == |fir|::OP_INDEX_READ  -> emit_index_read(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id),
-            ins.op == |fir|::OP_INDEX_WRITE -> emit_index_write(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id),
+            ins.op == |fir|::OP_FIELD_READ  -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty),
+            ins.op == |fir|::OP_FIELD_WRITE -> emit_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, bty),
+            ins.op == |fir|::OP_INDEX_READ  -> emit_index_read(ir, out, vb, ins.dst, ins.arg0, ins.arg1, bty),
+            ins.op == |fir|::OP_INDEX_WRITE -> emit_index_write(ir, out, vb, ins.dst, ins.arg0, ins.arg1, bty),
             ins.op == |fir|::OP_BORROW      -> emit_borrow(ir, out, vb, ins.dst, ins.arg0),
             ins.op == |fir|::OP_BORROW_FIELD -> emit_borrow_field(ir, out, vb, ins.dst, ins.arg0, ins.imm & 4294967295),
             ins.op == |fir|::OP_REBORROW    -> emit_reborrow(ir, out, vb, ins.dst, ins.arg0, ins.imm & 4294967295),
-            ins.op == |fir|::OP_DEREF_READ  -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, 0, ins.type_id),
-            ins.op == |fir|::OP_DEREF_WRITE -> emit_deref_field_write(prog, ir, out, vb, ins.dst, ins.arg0, 0, ins.type_id),
-            ins.op == |fir|::OP_DEREF_MOVE_FIELD -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
-            ins.op == |fir|::OP_MUL_TRAP    -> emit_mul(out, vb, ins.dst, ins.arg0, ins.arg1),
-            ins.op == |fir|::OP_DIV_TRAP    -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, false, op_sig),
-            ins.op == |fir|::OP_MOD_TRAP    -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, true, op_sig),
+            ins.op == |fir|::OP_DEREF_READ  -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, 0, bty),
+            ins.op == |fir|::OP_DEREF_WRITE -> emit_deref_field_write(prog, ir, out, vb, ins.dst, ins.arg0, 0, bty),
+            ins.op == |fir|::OP_DEREF_MOVE_FIELD -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty),
+            ins.op == |fir|::OP_MUL_TRAP    -> match ins.imm == 0 { true -> emit_mul(out, vb, ins.dst, ins.arg0, ins.arg1), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 2, ins.imm, bty) },
+            ins.op == |fir|::OP_DIV_TRAP    -> match ins.imm == 0 { true -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> emit_policy_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) },
+            ins.op == |fir|::OP_MOD_TRAP    -> match ins.imm == 0 { true -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> emit_policy_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) },
             ins.op == |fir|::OP_BIT_AND     -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 35), // 0x23 = AND
             ins.op == |fir|::OP_BIT_OR      -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 11), // 0x0B = OR
             ins.op == |fir|::OP_BIT_XOR     -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 51), // 0x33 = XOR
-            ins.op == |fir|::OP_BIT_NOT     -> emit_bit_not(out, vb, ins.dst, ins.arg0, ins.type_id),
+            ins.op == |fir|::OP_BIT_NOT     -> emit_bit_not(out, vb, ins.dst, ins.arg0, bty),
             ins.op == |fir|::OP_CAST        -> emit_cast(out, vb, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_ADMIT_DOMAIN -> emit_cast(out, vb, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_STRIP_DOMAIN -> emit_cast(out, vb, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_DOMAIN_ASSERT -> true,
             ins.op == |fir|::OP_SELECT      -> emit_select(out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm),
-            ins.op == |fir|::OP_SHL         -> emit_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, op_sig),
-            ins.op == |fir|::OP_SHR         -> emit_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, op_sig),
+            ins.op == |fir|::OP_SHL         -> match ins.imm == 0 { true -> emit_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) },
+            ins.op == |fir|::OP_SHR         -> match ins.imm == 0 { true -> emit_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) },
             ins.op == |fir|::OP_LOG_AND     -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 35),
             ins.op == |fir|::OP_LOG_OR      -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 11),
             ins.op == |fir|::OP_LOG_NOT           -> emit_log_not(out, vb, ins.dst, ins.arg0),

@@ -1058,12 +1058,111 @@ machine test_check_m8_process_exit_and_trait_refine(
     ok_p && ok8n1 && ok8n2 && ok9n1 && ok9n2
 }
 
+// M9 Group 37: Built-in numeric policy domains (Wrapping/Saturating/Trapping), mutual exclusion, & suffixed ops (T1-T4, T8).
+machine test_check_m9_numeric_policies_and_suffixed_ops(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let pos: [u8; 597] = "public machine f(a:u8 in Trapping,b:u8)->u8 in Trapping crashes Trap{a+b} machine main()->u8 crashes Trap{let w1:u8 in Wrapping=(250u8 as +Wrapping)+10;let w2:i8 in Wrapping=(-128i8 as +Wrapping)/-1;let w3:u32 in Wrapping=(1u32 as +Wrapping)<<33;let s1:u8 in Saturating=(250u8 as +Saturating)+20;let s2:u8 in Saturating=(3u8 as +Saturating)-10;let s3:i8 in Saturating=-(-128i8 as +Saturating);let c2:u32 in Saturating=w3 as -Wrapping +Saturating;let p1:u8=250u8 +% 10;let p2:u8=250u8 +| 10;let t:u8 in Trapping=f(10u8 as +Trapping,5u8);(w1 as -Wrapping)^(s1 as -Saturating)^p1^p2^(t as -Trapping)}";
+    let ok_p: bool = compile_and_check_mono(@pos[..], ts, prog, mono, ir, cs);
+
+    // T1 Negative: Wrapping / x with unbounded x -> CHK_DIV_ZERO!
+    let t1_n: [u8; 63] = "machine bad_div(x:u32)->u32 in Wrapping{(10u32 as +Wrapping)/x}";
+    let ok1n: bool = !compile_and_check(@t1_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_DIV_ZERO;
+
+    // T2 Negative: Saturating << s with s <= 32 (may equal 32) -> CHK_SHIFT_RANGE!
+    let t2_n: [u8; 81] = "machine bad_sh(s:u32)->u32 in Saturating requires s<=32{(1u32 as +Saturating)<<s}";
+    let ok2n: bool = !compile_and_check(@t2_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_SHIFT_RANGE;
+
+    // T3 Negative: Trapping op in public machine omitting `crashes Trap` -> CHK_EFFECT_CRASHES!
+    let t3_n: [u8; 64] = "public machine add_t(a:u8 in Trapping,b:u8)->u8 in Trapping{a+b}";
+    let ok3n: bool = !compile_and_check(@t3_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_EFFECT_CRASHES;
+
+    // T4 Negative: Mutually exclusive Wrapping & Saturating -> CHK_DOMAIN_CONFLICT!
+    let t4_n: [u8; 77] = "machine main()->u64{let bad:u32 in Wrapping & Saturating=1u32 as +Wrapping;0}";
+    let ok4n: bool = !compile_and_check(@t4_n[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_CONFLICT;
+
+    // T8 Negative: Qualified operand on suffixed policy op `+%` -> CHK_DOMAIN_MISMATCH!
+    let t8_n: [u8; 64] = "machine main()->u8{let w:u8 in Wrapping=1u8 as +Wrapping;w +% 1}";
+    let ok8n: bool = !compile_and_check(@t8_n[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+
+    ok_p && ok1n && ok2n && ok3n && ok4n && ok8n
+}
+
+// M9 Group 38: User predicate domains, refinement, cast accounting, & carrier-exact membership (T5-T7).
+machine test_check_m9_user_domains_refinement_and_casts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let pos: [u8; 270] = "domain i32::P requires self>0; domain i32::P::S requires self<100; domain u16::S requires self<100; machine main()->u32{let p:i32 in P=5 as +P;let prev:i32=(p as -P)-1;let s:i32 in P::S=7 as +P::S;let p2:i32 in P=s as =P -P::S;let a:u16 in S=7u16 as +S;(a as -S) as u32}";
+    let ok_p: bool = compile_and_check_mono(@pos[..], ts, prog, mono, ir, cs);
+
+    // T5 Negative: `0 as +P` fails `self > 0` -> CHK_DOMAIN_PREDICATE!
+    let t5_n: [u8; 76] = "domain i32::P requires self>0; machine main()->i32{let b:i32 in P=0 as +P;0}";
+    let ok5n: bool = !compile_and_check_mono(@t5_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_DOMAIN_PREDICATE;
+
+    // T6 Negative (a): `s as =P` leaves child `S` unaccounted -> CHK_DOMAIN_MISMATCH!
+    let t6_na: [u8; 107] = "domain i32::P; domain i32::P::S; machine main()->i32{let s:i32 in P::S=7 as +P::S;let p:i32 in P=s as =P;0}";
+    let ok6na: bool = !compile_and_check_mono(@t6_na[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+
+    // T6 Negative (b): `s as -P =P::S` orphans child `S` -> CHK_DOMAIN_CONFLICT!
+    let t6_nb: [u8; 116] = "domain i32::P; domain i32::P::S; machine main()->i32{let s:i32 in P::S=7 as +P::S;let p:i32 in P::S=s as -P =P::S;0}";
+    let ok6nb: bool = !compile_and_check_mono(@t6_nb[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_CONFLICT;
+
+    // T7 Negative (a): carrier mismatch `u8 != u16` -> CHK_DOMAIN_MISMATCH!
+    let t7_na: [u8; 60] = "domain u16::S; machine main()->u8{let b:u8 in S=7u8 as +S;0}";
+    let ok7na: bool = !compile_and_check_mono(@t7_na[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+
+    // T7 Negative (b): carrier cast on qualified value `a as u32` -> CHK_DOMAIN_MISMATCH!
+    let t7_nb: [u8; 70] = "domain u16::S; machine main()->u32{let a:u16 in S=7u16 as +S;a as u32}";
+    let ok7nb: bool = !compile_and_check_mono(@t7_nb[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+
+    ok_p && ok5n && ok6na && ok6nb && ok7na && ok7nb
+}
+
+// M9 Group 39: Automatic `dropped by` cleanup, [linear] discharge, & invalid cleanup / stripping refusals (T9).
+machine test_check_m9_dropped_by_cleanup(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let pos: [u8; 109] = "data G [linear] dropped by rel{id:u64;} machine rel(g:G){let G{id}=g;} machine main()->u64{let g:G=G{id:7};0}";
+    let ok_p: bool = compile_and_check_mono(@pos[..], ts, prog, mono, ir, cs);
+
+    // T9 Negative (a): cleanup machine declares `crashes Trap` -> CHK_DOMAIN_CLEANUP_FAIL!
+    let t9_na: [u8; 83] = "data G [linear] dropped by rel{id:u64;} machine rel(g:G) crashes Trap{let G{id}=g;}";
+    let ok9na: bool = !|index|::scan_file(@t9_na[..], ts, prog) && prog.err_kind == |chk|::CHK_DOMAIN_CLEANUP_FAIL;
+
+    // T9 Negative (b): stripping cleanup-bearing domain `h as -H` -> CHK_DOMAIN_CLEANUP_FAIL!
+    let t9_nb: [u8; 155] = "data G{id:u64;} domain G::H dropped by rel; machine rel(g:G in H){let G{id}=g;} machine main()->u64{let g:G=G{id:7};let h:G in H=g as +H;let r:G=h as -H;0}";
+    let ok9nb: bool = !compile_and_check_mono(@t9_nb[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_CLEANUP_FAIL;
+
+    ok_p && ok9na && ok9nb
+}
+
+machine run_m9_domains(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    transition {
+        !test_check_m9_numeric_policies_and_suffixed_ops(ts, prog, mono, ir, cs) -> 37,
+        !test_check_m9_user_domains_refinement_and_casts(ts, prog, mono, ir, cs) -> 38,
+        !test_check_m9_dropped_by_cleanup(ts, prog, mono, ir, cs) -> 39,
+        _ -> 0
+    }
+}
+
 machine run_m8_effects(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
     transition {
         !test_check_m8_reaches_and_crashes(ts, prog, mono, ir, cs) -> 34,
         !test_check_m8_suspends_blocks_and_invokes(ts, prog, mono, ir, cs) -> 35,
         !test_check_m8_process_exit_and_trait_refine(ts, prog, mono, ir, cs) -> 36,
-        _ -> 0
+        _ -> run_m9_domains(ts, prog, mono, ir, cs)
     }
 }
 

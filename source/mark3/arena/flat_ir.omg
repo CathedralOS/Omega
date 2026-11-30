@@ -69,6 +69,14 @@ public const TY_BORROW_WRITE: u16 = 18; // Write-only borrow `@write T`.
 public const TY_DATA_BASE: u16 = 100;   // User `data` decl_id (1..511) has TypeId = 100 + decl_id.
 public const TY_UINT_BASE: u16 = 1000;  // Width-indexed unsigned `u<N>` / `uN` (N not in {8,16,32,64}): 1000 + N.
 public const TY_SINT_BASE: u16 = 1100;  // Width-indexed signed `i<N>` / `iN` (N not in {8,16,32,64}): 1100 + N.
+public const TY_QUAL_BASE: u16 = 2000;  // Domain-qualified type `T in D1 & D2`: 2000 + qual_slot (1..=127).
+
+public const ARITH_EXACT: u64 = 0; // Default Exact (static proof, zero runtime trap)
+public const ARITH_WRAP: u64 = 1;  // Wrapping (mod 2^W / count mod W)
+public const ARITH_SAT: u64 = 2;   // Saturating (clamp to [MIN, MAX])
+public const ARITH_TRAP: u64 = 3;  // Trapping (runtime `ud2` + CRASH_TRAP site)
+
+public const CLEANUP_CONFLICT: u64 = 18446744073709551615;
 
 public const INST_ERASED: u8 = 1; // Proof-only instruction (checked in Pass 3, skipped in Pass 4).
 public const INST_ACK_SUSPEND: u8 = 2; // Call site written with `suspend`.
@@ -128,6 +136,178 @@ public machine is_signed_type(ty: u16) -> bool {
 
 public machine is_borrow_type(ty: u16) -> bool {
     ty == TY_BORROW || ty == TY_BORROW_MUT || ty == TY_BORROW_WRITE
+}
+
+public machine is_qual_type(ty: u16) -> bool {
+    ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128
+}
+
+public machine strip_domains(prog: @|arena|::ProgramArena, ty: u16) -> u16 {
+    transition {
+        ty == TY_U32_WRAP -> TY_U32,
+        ty == TY_U64_WRAP -> TY_U64,
+        ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_base(prog, (ty - TY_QUAL_BASE) as u64),
+        _ -> ty
+    }
+    machine read_base(prog: @|arena|::ProgramArena, slot: u64) -> u16
+    requires slot < 128 {
+        prog.qual_types[slot].base_ty
+    }
+}
+
+public machine type_domain_mask(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+    transition {
+        ty == TY_U32_WRAP || ty == TY_U64_WRAP -> |arena|::DOM_MASK_WRAPPING,
+        ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_mask(prog, (ty - TY_QUAL_BASE) as u64),
+        _ -> 0
+    }
+    machine read_mask(prog: @|arena|::ProgramArena, slot: u64) -> u64
+    requires slot < 128 {
+        prog.qual_types[slot].domain_mask
+    }
+}
+
+public machine type_cleanup_decl(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+    transition {
+        ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_q_cl(prog, (ty - TY_QUAL_BASE) as u64),
+        is_data_type(ty) -> read_d_cl(prog, data_decl_id(ty)),
+        _ -> 0
+    }
+    machine read_q_cl(prog: @|arena|::ProgramArena, slot: u64) -> u64
+    requires slot < 128 {
+        prog.qual_types[slot].cleanup_decl
+    }
+    machine read_d_cl(prog: @|arena|::ProgramArena, did: u64) -> u64 {
+        transition did > 0 && did < 512 {
+            true -> read_d(prog, did),
+            _ -> 0
+        }
+    }
+    machine read_d(prog: @|arena|::ProgramArena, did: u64) -> u64
+    requires did < 512 {
+        prog.decls[did].const_val
+    }
+}
+
+public machine policy_mode_from_mask(mask: u64) -> u64 {
+    let p: u64 = mask & |arena|::DOM_MASK_NUMERIC_POLICY;
+    transition {
+        p == |arena|::DOM_MASK_WRAPPING   -> ARITH_WRAP,
+        p == |arena|::DOM_MASK_SATURATING -> ARITH_SAT,
+        p == |arena|::DOM_MASK_TRAPPING   -> ARITH_TRAP,
+        _ -> ARITH_EXACT
+    }
+}
+
+// Resolve the unique `dropped by` cleanup DeclId across a carrier's default domain and all bits in `mask`.
+// Returns 0 if none, `decl_id` if unique, or CLEANUP_CONFLICT if two distinct non-zero cleanup decls exist.
+public machine resolve_mask_cleanup(prog: @|arena|::ProgramArena, base_ty: u16, mask: u64) -> u64 {
+    let base_cl: u64 = match is_data_type(base_ty) {
+        true -> type_cleanup_decl(prog, base_ty),
+        _ -> 0
+    };
+    transition (mask & (~7u64)) == 0 {
+        true -> base_cl,
+        _ -> walk(prog, mask, 4, base_cl)
+    }
+    machine walk(prog: @|arena|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64 {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> step(prog, mask, bit, cur),
+            _ -> cur
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64
+    requires bit >= 4, bit < 64 {
+        let bmask: u64 = |arena|::bit_u64(bit as u8);
+        let dcl: u64 = match (mask & bmask) != 0 { true -> prog.domains[bit].cleanup_decl, _ -> 0 };
+        transition {
+            dcl == 0 -> walk(prog, mask, bit + 1, cur),
+            cur == 0 || cur == dcl -> walk(prog, mask, bit + 1, dcl),
+            _ -> CLEANUP_CONFLICT
+        }
+    }
+}
+
+public machine mask_has_cleanup_domain(prog: @|arena|::ProgramArena, mask: u64) -> bool {
+    transition (mask & (~7u64)) == 0 {
+        true -> false,
+        _ -> walk(prog, mask, 4)
+    }
+    machine walk(prog: @|arena|::ProgramArena, mask: u64, bit: u64) -> bool {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> step(prog, mask, bit),
+            _ -> false
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, mask: u64, bit: u64) -> bool
+    requires bit >= 4, bit < 64 {
+        let bmask: u64 = |arena|::bit_u64(bit as u8);
+        transition (mask & bmask) != 0 && prog.domains[bit].cleanup_decl != 0 {
+            true -> true,
+            _ -> walk(prog, mask, bit + 1)
+        }
+    }
+}
+
+// True if any surviving domain bit in `survive_mask` has an ancestor in `rem_mask`.
+public machine has_orphaned_child(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64) -> bool {
+    transition (survive_mask & (~7u64)) == 0 || rem_mask == 0 {
+        true -> false,
+        _ -> walk(prog, survive_mask, rem_mask, 4)
+    }
+    machine walk(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64, bit: u64) -> bool {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> step(prog, survive_mask, rem_mask, bit),
+            _ -> false
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64, bit: u64) -> bool
+    requires bit >= 4, bit < 64 {
+        let bmask: u64 = |arena|::bit_u64(bit as u8);
+        let anc: u64 = prog.domains[bit].ancestor_mask;
+        transition (survive_mask & bmask) != 0 && (anc & rem_mask) != 0 {
+            true -> true,
+            _ -> walk(prog, survive_mask, rem_mask, bit + 1)
+        }
+    }
+}
+
+// Intern a normalized domain-qualified TypeId (base_ty must be unqualified).
+// Preserves TY_U32_WRAP / TY_U64_WRAP for backward compatibility.
+public machine intern_qual_type(prog: @mutable |arena|::ProgramArena, base_ty: u16, domain_mask: u64, cleanup_decl: u64) -> u16 {
+    transition {
+        domain_mask == 0 -> base_ty,
+        base_ty == TY_U32 && domain_mask == |arena|::DOM_MASK_WRAPPING -> TY_U32_WRAP,
+        base_ty == TY_U64 && domain_mask == |arena|::DOM_MASK_WRAPPING -> TY_U64_WRAP,
+        _ -> walk(prog, base_ty, domain_mask, cleanup_decl, 1)
+    }
+    machine walk(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64, i: u64) -> u16 {
+        transition i <= prog.qual_type_count && i < 128 {
+            true -> step(prog, base_ty, mask, cl, i),
+            _ -> append(prog, base_ty, mask, cl)
+        }
+    }
+    machine step(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64, i: u64) -> u16
+    requires i < 128 {
+        let q: |arena|::QualTypeEntry = prog.qual_types[i];
+        transition q.base_ty == base_ty && q.domain_mask == mask {
+            true -> (TY_QUAL_BASE + (i as u16)),
+            _ -> walk(prog, base_ty, mask, cl, i + 1)
+        }
+    }
+    machine append(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16 {
+        transition prog.qual_type_count < 127 {
+            true -> write_q(prog, base_ty, mask, cl),
+            _ -> TY_NONE
+        }
+    }
+    machine write_q(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16
+    requires prog.qual_type_count < 127 {
+        let next: u64 = prog.qual_type_count + 1;
+        prog.qual_types[next] = |arena|::QualTypeEntry { base_ty: base_ty, domain_mask: mask, cleanup_decl: cl };
+        prog.qual_type_count = next;
+        TY_QUAL_BASE + (next as u16)
+    }
 }
 
 public machine scalar_byte_size(ty: u16) -> u64 {
@@ -220,6 +400,9 @@ public const OP_DEREF_WRITE: u8 = 55;     // dst = borrow PlaceId, arg0 = ValId 
 public const OP_DEREF_MOVE_FIELD: u8 = 56; // dst = ValId, arg0 = @mutable borrow PlaceId, imm = field_idx (opens restoration window)
 public const OP_CRASH: u8 = 57;            // arg0 = CRASH_TRAP (1) | CRASH_ABORT (2), arg1 = guard ValId (0 if unconditional)
 public const OP_PROCESS_EXIT: u8 = 58;     // arg0 = exit_code ValId (TY_I32)
+public const OP_ADMIT_DOMAIN: u8 = 59;     // dst = ValId, arg0 = src ValId, imm = added_mask, type_id = target TypeId
+public const OP_STRIP_DOMAIN: u8 = 60;     // dst = ValId, arg0 = src ValId, imm = removed_mask, type_id = target TypeId
+public const OP_DOMAIN_ASSERT: u8 = 61;    // INST_ERASED: arg0 = pred bool ValId, imm = domain_bit (must prove 1..=1)
 
 public const FIELD_WHOLE: u64 = 18446744073709551615;
 public const ACCESS_SHARED: u64 = 1;
@@ -274,6 +457,7 @@ public data Block [copy] {
 public data FlatIR {
     // Lowered representation for ONE machine (reset between machines):
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
+    place_consumed: [u8; 128]; // 1 if place was moved or destructured (skipped by emit_scope_cleanups).
     place_buckets: [u16; 256]; // Open-addressed FNV-1a hash table keyed by Place name; 0 = empty.
     dirty_buckets: [u8; 128];  // Indices written into place_buckets[] for O(active) reset_flat_ir.
     dirty_bucket_count: u64;   // Always <= 128.
@@ -308,9 +492,30 @@ public data FlatIR {
 }
 
 machine spans_equal_ir(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool {
-    transition a_l == b_l && a_s <= src.length && a_l <= src.length - a_s && b_s <= src.length && b_l <= src.length - b_s {
-        true -> walk(src, a_s, b_s, a_l, 0),
+    transition {
+        a_l != b_l -> false,
+        a_l == 1 && a_s < src.length && b_s < src.length -> eq1(src, a_s, b_s),
+        a_l == 2 && a_s < 1000000000 && b_s < 1000000000 && a_s + 2 <= src.length && b_s + 2 <= src.length -> eq2(src, a_s, b_s),
+        a_l == 3 && a_s < 1000000000 && b_s < 1000000000 && a_s + 3 <= src.length && b_s + 3 <= src.length -> eq3(src, a_s, b_s),
+        a_l == 4 && a_s < 1000000000 && b_s < 1000000000 && a_s + 4 <= src.length && b_s + 4 <= src.length -> eq4(src, a_s, b_s),
+        a_s <= src.length && a_l <= src.length - a_s && b_s <= src.length && b_l <= src.length - b_s -> walk(src, a_s, b_s, a_l, 0),
         _ -> false
+    }
+    machine eq1(src: @[u8], a: u64, b: u64) -> bool
+    requires a < src.length, b < src.length {
+        src[a] == src[b]
+    }
+    machine eq2(src: @[u8], a: u64, b: u64) -> bool
+    requires a < 1000000000, b < 1000000000, a + 2 <= src.length, b + 2 <= src.length {
+        src[a] == src[b] && src[a + 1] == src[b + 1]
+    }
+    machine eq3(src: @[u8], a: u64, b: u64) -> bool
+    requires a < 1000000000, b < 1000000000, a + 3 <= src.length, b + 3 <= src.length {
+        src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2]
+    }
+    machine eq4(src: @[u8], a: u64, b: u64) -> bool
+    requires a < 1000000000, b < 1000000000, a + 4 <= src.length, b + 4 <= src.length {
+        src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2] && src[a + 3] == src[b + 3]
     }
     machine walk(src: @[u8], a_s: u64, b_s: u64, len: u64, i: u64) -> bool
     requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s {
@@ -325,6 +530,83 @@ machine spans_equal_ir(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bo
             true -> walk(src, a_s, b_s, len, i + 1),
             _ -> false
         }
+    }
+}
+
+machine span_eq_lit_ir(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool {
+    transition l == lit.length && s <= src.length && l <= src.length - s {
+        true -> walk(src, s, lit, 0),
+        _ -> false
+    }
+    machine walk(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+    requires s <= src.length, lit.length <= src.length - s {
+        transition i < lit.length {
+            true -> step(src, s, lit, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+    requires s <= src.length, lit.length <= src.length - s, i < lit.length {
+        transition src[s + i] == lit[i] {
+            true -> walk(src, s, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Look up a domain name (e.g. `Wrapping`, `Positive`, `Positive::Small`, or `Carrier::Name`)
+// in `prog.domains[1..=domain_count]`. Prefers an exact `carrier_ty` match when `carrier_ty != 0`,
+// falling back to any matching user domain so the caller can diagnose `CHK_DOMAIN_MISMATCH`.
+public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64) -> u8 {
+    let k_wrap: [u8; 8] = "Wrapping";
+    let k_sat: [u8; 10] = "Saturating";
+    let k_trap: [u8; 8] = "Trapping";
+    transition {
+        span_eq_lit_ir(src, ns, nl, @k_wrap[..]) -> |arena|::DOM_BIT_WRAPPING,
+        span_eq_lit_ir(src, ns, nl, @k_sat[..])  -> |arena|::DOM_BIT_SATURATING,
+        span_eq_lit_ir(src, ns, nl, @k_trap[..]) -> |arena|::DOM_BIT_TRAPPING,
+        prog.domain_count >= 4 -> walk(src, prog, carrier_ty, ns, nl, 4, 0),
+        _ -> 0
+    }
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8 {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> step(src, prog, cty, ns, nl, bit, fallback),
+            _ -> fallback
+        }
+    }
+    machine step(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8
+    requires bit >= 4, bit < 64 {
+        let de: |arena|::DomainEntry = prog.domains[bit];
+        let did: u64 = de.decl_id;
+        let matched: bool = did > 0 && did < 512 && dom_entry_matches(src, prog, did, de, ns, nl);
+        let exact: bool = matched && (cty == 0 || de.carrier_ty == 0 || de.carrier_ty == cty);
+        let next_fb: u8 = match matched && fallback == 0 { true -> (bit as u8), _ -> fallback };
+        transition exact {
+            true -> (bit as u8),
+            _ -> walk(src, prog, cty, ns, nl, bit + 1, next_fb)
+        }
+    }
+    machine dom_entry_matches(src: @[u8], prog: @|arena|::ProgramArena, did: u64, de: |arena|::DomainEntry, ns: u64, nl: u64) -> bool
+    requires did < 512 {
+        let d: |arena|::Decl = prog.decls[did];
+        transition spans_equal_ir(src, d.name_start, d.name_len, ns, nl) {
+            true -> true,
+            _ -> check_pref(src, de.carrier_start, de.carrier_len, d.name_start, d.name_len, ns, nl)
+        }
+    }
+    machine check_pref(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64) -> bool {
+        transition cl > 0 && cl < 1000 && ns < 1000000000 && nl < 1000000000 && nl > cl + 2
+            && ns + cl < src.length && ns + cl + 1 < src.length && ns + cl + 2 <= src.length
+        {
+            true -> do_pref(src, cs, cl, ds, dl, ns, nl, ns + cl, ns + cl + 1, ns + cl + 2),
+            _ -> false
+        }
+    }
+    machine do_pref(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64, p0: u64, p1: u64, p2: u64) -> bool
+    requires cl < 1000, nl > cl + 2, p0 < src.length, p1 < src.length, p2 <= src.length {
+        src[p0] == 58 && src[p1] == 58
+            && spans_equal_ir(src, cs, cl, ns, cl)
+            && spans_equal_ir(src, ds, dl, p2, nl - (cl + 2))
     }
 }
 
@@ -484,6 +766,7 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
             check_slot: cslot,
             field_count: fc
         };
+        ir.place_consumed[next] = 0;
         ir.place_count = next;
         ir.frame_bytes = end_off;
         ir.check_slots = ir.check_slots + cslots;

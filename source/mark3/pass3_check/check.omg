@@ -92,6 +92,10 @@ public const CHK_EFFECT_INVOKES: u8 = 45;
 public const CHK_ACK_MISSING: u8 = 46;
 public const CHK_CRASH_LINEAR_LEAK: u8 = 47;
 public const CHK_EFFECT_TRAIT_REFINE: u8 = 48;
+public const CHK_DOMAIN_PREDICATE: u8 = 49;
+public const CHK_DOMAIN_CONFLICT: u8 = 50;
+public const CHK_DOMAIN_MISMATCH: u8 = 51;
+public const CHK_DOMAIN_CLEANUP_FAIL: u8 = 52;
 
 public const PSTATE_UNINIT: u8 = 0;
 public const PSTATE_INIT: u8 = 1;
@@ -213,10 +217,19 @@ public machine reset_check_state(cs: @mutable CheckState) {
     clear_loans(cs, 1, dl);
 
     machine clear_places(cs: @mutable CheckState, i: u64, lim: u64) {
-        transition i <= lim && lim > 0 && i < 128 {
-            true -> do_p(cs, i, lim),
+        transition {
+            lim > 0 && i <= 124 && i + 3 <= lim -> do_p4(cs, i, lim),
+            i <= lim && lim > 0 && i < 128 -> do_p(cs, i, lim),
             _ -> {}
         }
+    }
+    machine do_p4(cs: @mutable CheckState, i: u64, lim: u64)
+    requires i <= 124 {
+        cs.place_live[i] = 0; cs.place_val[i] = 0; cs.place_lo[i] = 0; cs.place_hi[i] = 0; cs.place_lo_neg[i] = 0; cs.place_hi_neg[i] = 0; cs.place_tag_mask[i] = 0; cs.place_state[i] = 0; cs.place_init_mask[i] = 0; cs.place_linear_mask[i] = 0; cs.place_rest_mask[i] = 0; cs.place_loan_id[i] = 0; cs.slice_len_val[i] = 0;
+        cs.place_live[i + 1] = 0; cs.place_val[i + 1] = 0; cs.place_lo[i + 1] = 0; cs.place_hi[i + 1] = 0; cs.place_lo_neg[i + 1] = 0; cs.place_hi_neg[i + 1] = 0; cs.place_tag_mask[i + 1] = 0; cs.place_state[i + 1] = 0; cs.place_init_mask[i + 1] = 0; cs.place_linear_mask[i + 1] = 0; cs.place_rest_mask[i + 1] = 0; cs.place_loan_id[i + 1] = 0; cs.slice_len_val[i + 1] = 0;
+        cs.place_live[i + 2] = 0; cs.place_val[i + 2] = 0; cs.place_lo[i + 2] = 0; cs.place_hi[i + 2] = 0; cs.place_lo_neg[i + 2] = 0; cs.place_hi_neg[i + 2] = 0; cs.place_tag_mask[i + 2] = 0; cs.place_state[i + 2] = 0; cs.place_init_mask[i + 2] = 0; cs.place_linear_mask[i + 2] = 0; cs.place_rest_mask[i + 2] = 0; cs.place_loan_id[i + 2] = 0; cs.slice_len_val[i + 2] = 0;
+        cs.place_live[i + 3] = 0; cs.place_val[i + 3] = 0; cs.place_lo[i + 3] = 0; cs.place_hi[i + 3] = 0; cs.place_lo_neg[i + 3] = 0; cs.place_hi_neg[i + 3] = 0; cs.place_tag_mask[i + 3] = 0; cs.place_state[i + 3] = 0; cs.place_init_mask[i + 3] = 0; cs.place_linear_mask[i + 3] = 0; cs.place_rest_mask[i + 3] = 0; cs.place_loan_id[i + 3] = 0; cs.slice_len_val[i + 3] = 0;
+        transition { _ -> clear_places(cs, i + 4, lim) }
     }
     machine do_p(cs: @mutable CheckState, i: u64, lim: u64)
     requires i < 128 {
@@ -237,10 +250,19 @@ public machine reset_check_state(cs: @mutable CheckState) {
     }
 
     machine clear_vals(cs: @mutable CheckState, i: u64, lim: u64) {
-        transition i <= lim && lim > 0 && i < 512 {
-            true -> do_v(cs, i, lim),
+        transition {
+            lim > 0 && i <= 508 && i + 3 <= lim -> do_v4(cs, i, lim),
+            i <= lim && lim > 0 && i < 512 -> do_v(cs, i, lim),
             _ -> {}
         }
+    }
+    machine do_v4(cs: @mutable CheckState, i: u64, lim: u64)
+    requires i <= 508 {
+        cs.val_lo[i] = 0; cs.val_hi[i] = 0; cs.val_lo_neg[i] = 0; cs.val_hi_neg[i] = 0; cs.val_known[i] = 0; cs.val_tag_place[i] = 0; cs.val_loan_id[i] = 0;
+        cs.val_lo[i + 1] = 0; cs.val_hi[i + 1] = 0; cs.val_lo_neg[i + 1] = 0; cs.val_hi_neg[i + 1] = 0; cs.val_known[i + 1] = 0; cs.val_tag_place[i + 1] = 0; cs.val_loan_id[i + 1] = 0;
+        cs.val_lo[i + 2] = 0; cs.val_hi[i + 2] = 0; cs.val_lo_neg[i + 2] = 0; cs.val_hi_neg[i + 2] = 0; cs.val_known[i + 2] = 0; cs.val_tag_place[i + 2] = 0; cs.val_loan_id[i + 2] = 0;
+        cs.val_lo[i + 3] = 0; cs.val_hi[i + 3] = 0; cs.val_lo_neg[i + 3] = 0; cs.val_hi_neg[i + 3] = 0; cs.val_known[i + 3] = 0; cs.val_tag_place[i + 3] = 0; cs.val_loan_id[i + 3] = 0;
+        transition { _ -> clear_vals(cs, i + 4, lim) }
     }
     machine do_v(cs: @mutable CheckState, i: u64, lim: u64)
     requires i < 512 {
@@ -475,6 +497,53 @@ machine carrier_bits(ty: u16) -> u64 {
     }
 }
 
+machine carrier_min_p(prog: @|arena|::ProgramArena, ty: u16) -> SmInt {
+    let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
+        true -> |fir|::strip_domains(prog, ty),
+        _ -> ty
+    };
+    carrier_min(bty)
+}
+
+machine carrier_max_sm_p(prog: @|arena|::ProgramArena, ty: u16) -> SmInt {
+    let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
+        true -> |fir|::strip_domains(prog, ty),
+        _ -> ty
+    };
+    carrier_max_sm(bty)
+}
+
+machine carrier_bits_p(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+    let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
+        true -> |fir|::strip_domains(prog, ty),
+        _ -> ty
+    };
+    carrier_bits(bty)
+}
+
+machine sm_clamp(v: SmInt, lo: SmInt, hi: SmInt) -> SmInt {
+    transition {
+        sm_lt(v, lo) -> lo,
+        sm_lt(hi, v) -> hi,
+        _ -> v
+    }
+}
+
+// Check M8 CRASH_TRAP ceiling for a reachable `Trapping` arithmetic/shift/negation op.
+machine check_trap_effect(idx: u64, pos: u64, cs: @mutable CheckState) -> bool {
+    let is_cln: bool = (cs.ceil_op_flags & |arena|::EFF_IS_CLEANUP) != 0;
+    let bad_c: bool = (cs.infer_flags & 2) == 0 && (|arena|::CRASH_TRAP & (~cs.ceil_crashes)) != 0;
+    transition {
+        is_cln -> reject(cs, CHK_CRASH_LINEAR_LEAK, idx, pos),
+        bad_c -> reject(cs, CHK_EFFECT_CRASHES, idx, pos),
+        _ -> commit_t(cs)
+    }
+    machine commit_t(cs: @mutable CheckState) -> bool {
+        cs.derived_crashes = cs.derived_crashes | |arena|::CRASH_TRAP;
+        true
+    }
+}
+
 machine set_val_bounds(dst: u64, lo: SmInt, hi: SmInt, cs: @mutable CheckState) -> bool
 requires dst < 512 {
     cs.val_lo_neg[dst] = lo.neg;
@@ -561,12 +630,13 @@ requires pid < 128 {
 }
 
 machine type_is_linear(prog: @|arena|::ProgramArena, ty: u16) -> bool {
-    let did: u64 = |fir|::data_decl_id(ty);
-    transition did > 0 {
-        true -> check_d(prog, did),
-        _ -> false
+    transition ty < 100 {
+        true -> false,
+        _ -> check_ty(prog, ty)
     }
-    machine check_d(prog: @|arena|::ProgramArena, did: u64) -> bool {
+    machine check_ty(prog: @|arena|::ProgramArena, ty: u16) -> bool {
+        let bty: u16 = match ty > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, ty), _ -> ty };
+        let did: u64 = |fir|::data_decl_id(bty);
         transition did > 0 && did < 512 {
             true -> read_d(prog, did),
             _ -> false
@@ -907,11 +977,12 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
         cs.place_init_mask[pid] = all_fields_mask(ir, pid);
         cs.place_linear_mask[pid] = linear_fields_mask(prog, ir, pid);
         cs.place_rest_mask[pid] = 0;
-        set_place_bounds(slot, carrier_min(ty), carrier_max_sm(ty), cs);
+        let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ty), _ -> ty };
+        set_place_bounds(slot, carrier_min(bty), carrier_max_sm(bty), cs);
         let fc: u64 = ir.places[pid].field_count;
-        seed_agg_param_fields(slot, fc, ty, cs);
+        seed_agg_param_fields(slot, fc, bty, cs);
         let ety: u16 = ir.places[pid].elem_type;
-        let agg_ty: u16 = match |fir|::is_borrow_type(ty) { true -> ety, _ -> ty };
+        let agg_ty: u16 = match |fir|::is_borrow_type(bty) { true -> ety, _ -> bty };
         let did: u64 = |fir|::data_decl_id(agg_ty);
         let mask: u64 = match did > 0 { true -> sum_inhabited_mask(prog, did), _ -> 0 };
         cs.place_tag_mask[pid] = mask;
@@ -990,10 +1061,10 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
 
 // --- Per-instruction checkers (standalone, acyclic) ---
 
-machine check_const_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+machine check_const_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     let v: SmInt = sm_make(match ins.arg0 != 0 { true -> 1, _ -> 0 }, ins.imm);
-    let cmin: SmInt = carrier_min(ins.type_id);
-    let cmax: SmInt = carrier_max_sm(ins.type_id);
+    let cmin: SmInt = carrier_min_p(prog, ins.type_id);
+    let cmax: SmInt = carrier_max_sm_p(prog, ins.type_id);
     transition ins.dst > 0 && ins.dst < 512 && sm_le(cmin, v) && sm_le(v, cmax) {
         true -> set_val_bounds(ins.dst, v, v, cs),
         _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok)
@@ -1069,26 +1140,28 @@ machine check_read_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mut
     }
 }
 
-machine check_move_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+machine check_move_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < 128 {
-        true -> do_move(ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        true -> do_move(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine do_move(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, f_idx: u64, cs: @mutable CheckState) -> bool
+    machine do_move(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, f_idx: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, pid < 128 {
         let is_whole: bool = f_idx == |fir|::FIELD_WHOLE;
+        let has_cl: bool = !is_whole && (prog.domain_count > 3 || prog.has_data_cleanup != 0) && |fir|::type_cleanup_decl(prog, ir.places[pid].type_id) != 0;
         let mask: u64 = match is_whole { true -> all_fields_mask(ir, pid), _ -> field_bit(f_idx) };
         let ps: u8 = cs.place_state[pid];
         let miss_err: u8 = match ps == PSTATE_MOVED || ps == PSTATE_PARTIAL { true -> CHK_USE_AFTER_MOVE, _ -> CHK_UNINIT_READ };
         let is_init: bool = mask != 0 && (cs.place_init_mask[pid] & mask) == mask;
         transition {
+            !is_whole && has_cl -> reject(cs, CHK_DOMAIN_CLEANUP_FAIL, idx, ins.src_tok),
             mask == 0 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
             !is_init -> reject(cs, miss_err, idx, ins.src_tok),
             cs.loan_count > 0 && has_loan_conflict(cs, pid, mask, true) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
-            true -> commit_move(ir, ins, dst, pid, f_idx, is_whole, mask, cs)
+            true -> commit_move(prog, ir, ins, dst, pid, f_idx, is_whole, mask, cs)
         }
     }
-    machine commit_move(ir: @|fir|::FlatIR, ins: |fir|::Inst, dst: u64, pid: u64, f_idx: u64, is_whole: bool, mask: u64, cs: @mutable CheckState) -> bool
+    machine commit_move(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, dst: u64, pid: u64, f_idx: u64, is_whole: bool, mask: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, pid < 128 {
         cs.place_init_mask[pid] = cs.place_init_mask[pid] & (~mask);
         cs.place_linear_mask[pid] = cs.place_linear_mask[pid] & (~mask);
@@ -1100,7 +1173,8 @@ machine check_move_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mut
             true -> transfer_loan(dst, pid, plid, cs),
             _ -> {}
         };
-        set_move_val(dst, slot, ins.type_id, cs)
+        let bty: u16 = match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ins.type_id), _ -> ins.type_id };
+        set_move_val(dst, slot, bty, cs)
     }
     machine transfer_loan(dst: u64, pid: u64, lid: u64, cs: @mutable CheckState)
     requires dst < 512, pid < 128 {
@@ -1176,7 +1250,8 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
             _ -> {}
         };
         invalidate_rel_place(ir, pid, cs);
-        transition |fir|::is_data_type(p.type_id) && p.field_count > 1 {
+        let bty: u16 = match p.type_id > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, p.type_id), _ -> p.type_id };
+        transition |fir|::is_data_type(bty) && p.field_count > 1 {
             true -> mark_agg_fields(slot, p.field_count, 1, cs),
             _ -> true
         }
@@ -1337,29 +1412,49 @@ machine check_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     }
 }
 
-machine check_add_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+machine check_add_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition idx < 512 && ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
-        true -> prove(ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        true -> prove(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine prove(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    machine prove(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
     requires idx < 512, dst < 512, a0 < 512, a1 < 512 {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        let cmin: SmInt = carrier_min(ins.type_id);
-        let cmax: SmInt = carrier_max_sm(ins.type_id);
+        let bty: u16 = match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ins.type_id), _ -> ins.type_id };
+        let cmin: SmInt = carrier_min(bty);
+        let cmax: SmInt = carrier_max_sm(bty);
         let lo0: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
         let hi0: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
         let lo1: SmInt = sm_make(cs.val_lo_neg[a1], cs.val_lo[a1]);
         let hi1: SmInt = sm_make(cs.val_hi_neg[a1], cs.val_hi[a1]);
         let rlo: SmOpt = sm_add_checked(lo0, lo1);
         let rhi_raw: SmOpt = sm_add_checked(hi0, hi1);
-        let sb: SmOpt = lookup_sum_hi(ir, cs, a0, a1);
+        let sb: SmOpt = match cs.sum_count > 0 { true -> lookup_sum_hi(ir, cs, a0, a1), _ -> SmOpt { val: sm_make(0, 0), ok: false } };
         let rhi_val: SmInt = match sb.ok { true -> sm_min(rhi_raw.val, sb.val), _ -> rhi_raw.val };
         let rhi_ok: bool = rhi_raw.ok || sb.ok;
-        let in_range: bool = erased || (sm_le(cmin, rlo.val) && sm_le(rhi_val, cmax));
-        transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1 && rlo.ok && rhi_ok && in_range {
-            true -> commit(dst, a0, a1, lo0, lo1, rlo.val, rhi_val, cs),
+        let exact_safe: bool = rlo.ok && rhi_ok && sm_le(cmin, rlo.val) && sm_le(rhi_val, cmax);
+        let in_range: bool = erased || exact_safe;
+        transition {
+            cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
+            ins.imm == |fir|::ARITH_SAT -> do_sat(dst, cmin, cmax, rlo, rhi_ok, rhi_val, cs),
+            ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, rlo, rhi_ok, rhi_val, exact_safe, idx, ins.src_tok, cs),
+            rlo.ok && rhi_ok && in_range -> commit(dst, a0, a1, lo0, lo1, rlo.val, rhi_val, cs),
             _ -> reject(cs, CHK_ADD_OVERFLOW, idx, ins.src_tok)
+        }
+    }
+    machine do_sat(dst: u64, cmin: SmInt, cmax: SmInt, rlo: SmOpt, rhi_ok: bool, rhi_val: SmInt, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let slo: SmInt = match rlo.ok { true -> sm_clamp(rlo.val, cmin, cmax), _ -> cmin };
+        let shi: SmInt = match rhi_ok { true -> sm_clamp(rhi_val, cmin, cmax), _ -> cmax };
+        set_val_bounds(dst, slo, shi, cs)
+    }
+    machine do_trap(dst: u64, cmin: SmInt, cmax: SmInt, rlo: SmOpt, rhi_ok: bool, rhi_val: SmInt, exact_safe: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let ok: bool = exact_safe || check_trap_effect(idx, pos, cs);
+        transition ok {
+            true -> do_sat(dst, cmin, cmax, rlo, rhi_ok, rhi_val, cs),
+            _ -> false
         }
     }
     machine commit(dst: u64, a0: u64, a1: u64, lo0: SmInt, lo1: SmInt, rlo: SmInt, rhi: SmInt, cs: @mutable CheckState) -> bool
@@ -1386,26 +1481,46 @@ machine check_add_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @muta
     }
 }
 
-machine check_sub_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+machine check_sub_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition idx < 512 && ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
-        true -> prove(ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        true -> prove(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine prove(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    machine prove(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
     requires idx < 512, dst < 512, a0 < 512, a1 < 512 {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        let cmin: SmInt = carrier_min(ins.type_id);
-        let cmax: SmInt = carrier_max_sm(ins.type_id);
+        let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+        let cmin: SmInt = carrier_min(bty);
+        let cmax: SmInt = carrier_max_sm(bty);
         let lo0: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
         let hi0: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
         let lo1: SmInt = sm_make(cs.val_lo_neg[a1], cs.val_lo[a1]);
         let hi1: SmInt = sm_make(cs.val_hi_neg[a1], cs.val_hi[a1]);
         let rlo: SmOpt = sm_sub_checked(lo0, hi1);
         let rhi: SmOpt = sm_sub_checked(hi0, lo1);
-        let in_range: bool = erased || (sm_le(cmin, rlo.val) && sm_le(rhi.val, cmax));
-        transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1 && rlo.ok && rhi.ok && in_range {
-            true -> commit(dst, a0, lo1, rlo.val, rhi.val, cs),
+        let exact_safe: bool = rlo.ok && rhi.ok && sm_le(cmin, rlo.val) && sm_le(rhi.val, cmax);
+        let in_range: bool = erased || exact_safe;
+        transition {
+            cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
+            ins.imm == |fir|::ARITH_SAT -> do_sat(dst, cmin, cmax, rlo, rhi, cs),
+            ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, rlo, rhi, exact_safe, idx, ins.src_tok, cs),
+            rlo.ok && rhi.ok && in_range -> commit(dst, a0, lo1, rlo.val, rhi.val, cs),
             _ -> reject(cs, CHK_SUB_UNDERFLOW, idx, ins.src_tok)
+        }
+    }
+    machine do_sat(dst: u64, cmin: SmInt, cmax: SmInt, rlo: SmOpt, rhi: SmOpt, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let slo: SmInt = match rlo.ok { true -> sm_clamp(rlo.val, cmin, cmax), _ -> cmin };
+        let shi: SmInt = match rhi.ok { true -> sm_clamp(rhi.val, cmin, cmax), _ -> cmax };
+        set_val_bounds(dst, slo, shi, cs)
+    }
+    machine do_trap(dst: u64, cmin: SmInt, cmax: SmInt, rlo: SmOpt, rhi: SmOpt, exact_safe: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let ok: bool = exact_safe || check_trap_effect(idx, pos, cs);
+        transition ok {
+            true -> do_sat(dst, cmin, cmax, rlo, rhi, cs),
+            _ -> false
         }
     }
     machine commit(dst: u64, a0: u64, lo1: SmInt, rlo: SmInt, rhi: SmInt, cs: @mutable CheckState) -> bool
@@ -1422,25 +1537,48 @@ machine check_sub_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @muta
     }
 }
 
-machine check_neg_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
-    transition |fir|::is_signed_type(ins.type_id) && ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 {
-        true -> prove(ins, idx, ins.dst, ins.arg0, cs),
+machine check_neg_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+    let is_sig: bool = |fir|::is_signed_type(bty);
+    transition (is_sig || ins.imm != |fir|::ARITH_EXACT) && ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 {
+        true -> prove(bty, ins, idx, ins.dst, ins.arg0, is_sig, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine prove(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    machine prove(bty: u16, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, is_sig: bool, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512 {
-        let cmin: SmInt = carrier_min(ins.type_id);
-        let cmax: SmInt = carrier_max_sm(ins.type_id);
+        let cmin: SmInt = carrier_min(bty);
+        let cmax: SmInt = carrier_max_sm(bty);
         let z: SmInt = SmInt { neg: 0, mag: 0 };
         let lo0: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
         let hi0: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
         let rlo: SmOpt = sm_sub_checked(z, hi0);
         let rhi: SmOpt = sm_sub_checked(z, lo0);
-        transition cs.val_known[a0] == 1 && rlo.ok && rhi.ok
-            && sm_le(cmin, rlo.val) && sm_le(rhi.val, cmax)
-        {
-            true -> set_val_bounds(dst, rlo.val, rhi.val, cs),
+        let exact_safe: bool = match is_sig {
+            true -> (rlo.ok && rhi.ok && sm_le(cmin, rlo.val) && sm_le(rhi.val, cmax)),
+            _ -> (lo0.neg == 0 && lo0.mag == 0 && hi0.neg == 0 && hi0.mag == 0)
+        };
+        transition {
+            cs.val_known[a0] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
+            ins.imm == |fir|::ARITH_SAT && !is_sig -> set_val_bounds(dst, z, z, cs),
+            ins.imm == |fir|::ARITH_SAT -> do_sat(dst, cmin, cmax, rlo, rhi, cs),
+            ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, rlo, rhi, exact_safe, idx, ins.src_tok, cs),
+            exact_safe -> set_val_bounds(dst, rlo.val, rhi.val, cs),
             _ -> reject(cs, CHK_ADD_OVERFLOW, idx, ins.src_tok)
+        }
+    }
+    machine do_sat(dst: u64, cmin: SmInt, cmax: SmInt, rlo: SmOpt, rhi: SmOpt, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let slo: SmInt = match rlo.ok { true -> sm_clamp(rlo.val, cmin, cmax), _ -> cmin };
+        let shi: SmInt = match rhi.ok { true -> sm_clamp(rhi.val, cmin, cmax), _ -> cmax };
+        set_val_bounds(dst, slo, shi, cs)
+    }
+    machine do_trap(dst: u64, cmin: SmInt, cmax: SmInt, rlo: SmOpt, rhi: SmOpt, exact_safe: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let ok: bool = exact_safe || check_trap_effect(idx, pos, cs);
+        transition ok {
+            true -> do_sat(dst, cmin, cmax, rlo, rhi, cs),
+            _ -> false
         }
     }
 }
@@ -1507,14 +1645,15 @@ machine check_return_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins:
     }
     machine check_range(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, vid: u64, cs: @mutable CheckState) -> bool
     requires vid < 512 {
+        let r_base: u16 = match ir.ret_type > |fir|::TY_QUAL_BASE || ir.ret_type == |fir|::TY_U32_WRAP || ir.ret_type == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ir.ret_type), _ -> ir.ret_type };
         let lo: SmInt = sm_make(cs.val_lo_neg[vid], cs.val_lo[vid]);
         let hi: SmInt = sm_make(cs.val_hi_neg[vid], cs.val_hi[vid]);
-        let is_agg: bool = |fir|::is_data_type(ir.ret_type);
-        let is_ref: bool = |fir|::is_borrow_type(ir.ret_type) || ir.ret_type == |fir|::TY_SLICE;
+        let is_agg: bool = |fir|::is_data_type(r_base);
+        let is_ref: bool = |fir|::is_borrow_type(r_base) || r_base == |fir|::TY_SLICE;
         transition {
             is_ref && cs.val_known[vid] == 1 -> check_ret_lifetime(prog, ir, ins, idx, vid, cs),
             is_agg && cs.val_known[vid] == 1 && ir.vals[vid].type_id == ir.ret_type -> true,
-            !is_agg && !is_ref && cs.val_known[vid] == 1 && sm_le(carrier_min(ir.ret_type), lo) && sm_le(hi, carrier_max_sm(ir.ret_type)) -> true,
+            !is_agg && !is_ref && cs.val_known[vid] == 1 && sm_le(carrier_min(r_base), lo) && sm_le(hi, carrier_max_sm(r_base)) -> true,
             _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok)
         }
     }
@@ -2457,7 +2596,7 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
     machine finish_call(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
         let ret_lid: u8 = compute_ret_loan(prog, ir, first_a, argc, ins, cs);
         release_call_loans(ir, first_a, argc, cs);
-        record_ret(ins, ret_lid, idx, cs)
+        record_ret(prog, ins, ret_lid, idx, cs)
     }
 
     machine compute_ret_loan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64, ins: |fir|::Inst, cs: @mutable CheckState) -> u8 {
@@ -2495,11 +2634,11 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         cs.val_loan_id[avid]
     }
 
-    machine record_ret(ins: |fir|::Inst, ret_lid: u8, idx: u64, cs: @mutable CheckState) -> bool {
+    machine record_ret(prog: @|arena|::ProgramArena, ins: |fir|::Inst, ret_lid: u8, idx: u64, cs: @mutable CheckState) -> bool {
         transition {
             ins.type_id == |fir|::TY_NEVER -> mark_never_call(cs),
             ins.dst == 0 -> true,
-            ins.dst < 512 -> write_ret(ins.dst, ins.type_id, ret_lid, cs),
+            ins.dst < 512 -> write_ret(ins.dst, match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ins.type_id), _ -> ins.type_id }, ret_lid, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
@@ -2793,16 +2932,17 @@ machine check_deref_move_field_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u
     }
 }
 
-machine check_mul_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+machine check_mul_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition idx < 512 && ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
-        true -> prove(ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        true -> prove(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine prove(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    machine prove(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
     requires idx < 512, dst < 512, a0 < 512, a1 < 512 {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        let cmin: SmInt = carrier_min(ins.type_id);
-        let cmax: SmInt = carrier_max_sm(ins.type_id);
+        let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+        let cmin: SmInt = carrier_min(bty);
+        let cmax: SmInt = carrier_max_sm(bty);
         let lo0: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
         let hi0: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
         let lo1: SmInt = sm_make(cs.val_lo_neg[a1], cs.val_lo[a1]);
@@ -2811,43 +2951,74 @@ machine check_mul_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @muta
         let p01: SmOpt = sm_mul_checked(lo0, hi1);
         let p10: SmOpt = sm_mul_checked(hi0, lo1);
         let p11: SmOpt = sm_mul_checked(hi0, hi1);
+        let all_ok: bool = p00.ok && p01.ok && p10.ok && p11.ok;
         let rlo: SmInt = sm_min(sm_min(p00.val, p01.val), sm_min(p10.val, p11.val));
         let rhi: SmInt = sm_max(sm_max(p00.val, p01.val), sm_max(p10.val, p11.val));
-        let in_range: bool = erased || (sm_le(cmin, rlo) && sm_le(rhi, cmax));
-        transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1
-            && p00.ok && p01.ok && p10.ok && p11.ok && in_range
-        {
-            true -> set_val_bounds(dst, rlo, rhi, cs),
+        let exact_safe: bool = all_ok && sm_le(cmin, rlo) && sm_le(rhi, cmax);
+        let in_range: bool = erased || exact_safe;
+        transition {
+            cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
+            ins.imm == |fir|::ARITH_SAT -> do_sat(dst, cmin, cmax, all_ok, rlo, rhi, cs),
+            ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, all_ok, rlo, rhi, exact_safe, idx, ins.src_tok, cs),
+            all_ok && in_range -> set_val_bounds(dst, rlo, rhi, cs),
             _ -> reject(cs, CHK_ADD_OVERFLOW, idx, ins.src_tok)
+        }
+    }
+    machine do_sat(dst: u64, cmin: SmInt, cmax: SmInt, all_ok: bool, rlo: SmInt, rhi: SmInt, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let slo: SmInt = match all_ok { true -> sm_clamp(rlo, cmin, cmax), _ -> cmin };
+        let shi: SmInt = match all_ok { true -> sm_clamp(rhi, cmin, cmax), _ -> cmax };
+        set_val_bounds(dst, slo, shi, cs)
+    }
+    machine do_trap(dst: u64, cmin: SmInt, cmax: SmInt, all_ok: bool, rlo: SmInt, rhi: SmInt, exact_safe: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let ok: bool = exact_safe || check_trap_effect(idx, pos, cs);
+        transition ok {
+            true -> do_sat(dst, cmin, cmax, all_ok, rlo, rhi, cs),
+            _ -> false
         }
     }
 }
 
-machine check_divmod_inst(ins: |fir|::Inst, idx: u64, is_mod: bool, cs: @mutable CheckState) -> bool {
+machine check_divmod_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, is_mod: bool, cs: @mutable CheckState) -> bool {
     transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
-        true -> prove(ins, idx, is_mod, ins.dst, ins.arg0, ins.arg1, cs),
+        true -> prove(prog, ins, idx, is_mod, ins.dst, ins.arg0, ins.arg1, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine prove(ins: |fir|::Inst, idx: u64, is_mod: bool, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    machine prove(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, is_mod: bool, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512, a1 < 512 {
+        let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
         let lo0: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
         let hi0: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
         let lo1: SmInt = sm_make(cs.val_lo_neg[a1], cs.val_lo[a1]);
         let hi1: SmInt = sm_make(cs.val_hi_neg[a1], cs.val_hi[a1]);
         let div_nonzero: bool = hi1.neg == 1 || (lo1.neg == 0 && lo1.mag > 0);
-        let is_sig: bool = |fir|::is_signed_type(ins.type_id);
-        let cmin: SmInt = carrier_min(ins.type_id);
-        let cmax: SmInt = carrier_max_sm(ins.type_id);
+        let is_sig: bool = |fir|::is_signed_type(bty);
+        let cmin: SmInt = carrier_min(bty);
+        let cmax: SmInt = carrier_max_sm(bty);
         let neg1: SmInt = SmInt { neg: 1, mag: 1 };
         let min_div_neg1: bool = is_sig && sm_le(lo0, cmin) && sm_le(lo1, neg1) && sm_le(neg1, hi1);
+        let is_ws: bool = ins.imm == |fir|::ARITH_WRAP || ins.imm == |fir|::ARITH_SAT;
         transition {
-            cs.val_known[a0] != 1 || cs.val_known[a1] != 1 || !div_nonzero -> reject(cs, CHK_DIV_ZERO, idx, ins.src_tok),
-            min_div_neg1 -> reject(cs, CHK_ADD_OVERFLOW, idx, ins.src_tok),
+            cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_DIV_ZERO, idx, ins.src_tok),
+            ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, div_nonzero && !min_div_neg1, idx, ins.src_tok, cs),
+            !div_nonzero -> reject(cs, CHK_DIV_ZERO, idx, ins.src_tok),
+            min_div_neg1 && !is_ws -> reject(cs, CHK_ADD_OVERFLOW, idx, ins.src_tok),
+            min_div_neg1 && is_ws -> set_val_bounds(dst, cmin, cmax, cs),
             is_sig && !is_mod && lo1.mag > 0 && hi1.mag > 0 -> record_sig_div(dst, lo0, hi0, lo1, hi1, cs),
             is_sig -> set_val_bounds(dst, cmin, cmax, cs),
             is_mod && hi1.mag > 0 -> set_val_bounds(dst, sm_make(0, 0), sm_make(0, hi1.mag - 1), cs),
             !is_mod && lo1.mag > 0 && hi1.mag > 0 -> set_val_bounds(dst, sm_make(0, lo0.mag / hi1.mag), sm_make(0, hi0.mag / lo1.mag), cs),
             _ -> reject(cs, CHK_DIV_ZERO, idx, ins.src_tok)
+        }
+    }
+    machine do_trap(dst: u64, cmin: SmInt, cmax: SmInt, exact_safe: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let ok: bool = exact_safe || check_trap_effect(idx, pos, cs);
+        transition ok {
+            true -> set_val_bounds(dst, cmin, cmax, cs),
+            _ -> false
         }
     }
     machine record_sig_div(dst: u64, lo0: SmInt, hi0: SmInt, lo1: SmInt, hi1: SmInt, cs: @mutable CheckState) -> bool
@@ -2862,19 +3033,19 @@ machine check_divmod_inst(ins: |fir|::Inst, idx: u64, is_mod: bool, cs: @mutable
     }
 }
 
-machine check_bitwise_inst(ins: |fir|::Inst, idx: u64, is_and: bool, cs: @mutable CheckState) -> bool {
+machine check_bitwise_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, is_and: bool, cs: @mutable CheckState) -> bool {
     transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
-        true -> prove(ins, idx, is_and, ins.dst, ins.arg0, ins.arg1, cs),
+        true -> prove(prog, ins, idx, is_and, ins.dst, ins.arg0, ins.arg1, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine prove(ins: |fir|::Inst, idx: u64, is_and: bool, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    machine prove(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, is_and: bool, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512, a1 < 512 {
         let hi0: u64 = cs.val_hi[a0];
         let hi1: u64 = cs.val_hi[a1];
         let min_hi: u64 = match hi0 < hi1 { true -> hi0, _ -> hi1 };
         let nonneg: bool = cs.val_lo_neg[a0] == 0 && cs.val_lo_neg[a1] == 0 && cs.val_hi_neg[a0] == 0 && cs.val_hi_neg[a1] == 0;
-        let rlo: SmInt = match is_and && nonneg { true -> sm_make(0, 0), _ -> carrier_min(ins.type_id) };
-        let rhi: SmInt = match is_and && nonneg { true -> sm_make(0, min_hi), _ -> carrier_max_sm(ins.type_id) };
+        let rlo: SmInt = match is_and && nonneg { true -> sm_make(0, 0), _ -> carrier_min_p(prog, ins.type_id) };
+        let rhi: SmInt = match is_and && nonneg { true -> sm_make(0, min_hi), _ -> carrier_max_sm_p(prog, ins.type_id) };
         transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1 {
             true -> set_val_bounds(dst, rlo, rhi, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
@@ -2882,31 +3053,34 @@ machine check_bitwise_inst(ins: |fir|::Inst, idx: u64, is_and: bool, cs: @mutabl
     }
 }
 
-machine check_bit_not_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+machine check_bit_not_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 {
-        true -> prove(ins, idx, ins.dst, ins.arg0, cs),
+        true -> prove(prog, ins, idx, ins.dst, ins.arg0, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine prove(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    machine prove(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512 {
         transition cs.val_known[a0] == 1 {
-            true -> set_val_bounds(dst, carrier_min(ins.type_id), carrier_max_sm(ins.type_id), cs),
+            true -> set_val_bounds(dst, carrier_min_p(prog, ins.type_id), carrier_max_sm_p(prog, ins.type_id), cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
 }
 
-machine check_cast_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+machine check_cast_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 {
-        true -> prove(ins, idx, ins.dst, ins.arg0, cs),
+        true -> prove(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine prove(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    machine prove(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512 {
+        let src_mask: u64 = |fir|::type_domain_mask(prog, ir.vals[a0].type_id);
         let lo: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
         let hi: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
-        transition cs.val_known[a0] == 1 && sm_le(carrier_min(ins.type_id), lo) && sm_le(hi, carrier_max_sm(ins.type_id)) {
-            true -> set_val_bounds(dst, lo, hi, cs),
+        transition {
+            src_mask != 0 -> reject(cs, CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
+            cs.val_known[a0] == 1 && sm_le(carrier_min_p(prog, ins.type_id), lo) && sm_le(hi, carrier_max_sm_p(prog, ins.type_id))
+                -> set_val_bounds(dst, lo, hi, cs),
             _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok)
         }
     }
@@ -2930,19 +3104,108 @@ machine check_select_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -
     }
 }
 
-machine check_shift_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+machine check_shift_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 {
-        true -> prove(ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        true -> prove(prog, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine prove(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    machine prove(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512, a1 < 512 {
-        let bits: u64 = carrier_bits(ins.type_id);
-        transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1
-            && cs.val_lo_neg[a1] == 0 && cs.val_hi_neg[a1] == 0 && cs.val_hi[a1] < bits
-        {
-            true -> set_val_bounds(dst, carrier_min(ins.type_id), carrier_max_sm(ins.type_id), cs),
+        let bits: u64 = carrier_bits_p(prog, ins.type_id);
+        let cmin: SmInt = carrier_min_p(prog, ins.type_id);
+        let cmax: SmInt = carrier_max_sm_p(prog, ins.type_id);
+        let cnt_ok: bool = cs.val_lo_neg[a1] == 0 && cs.val_hi_neg[a1] == 0 && cs.val_hi[a1] < bits;
+        let trap_safe: bool = cnt_ok && ins.op == |fir|::OP_SHR;
+        transition {
+            cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> reject(cs, CHK_SHIFT_RANGE, idx, ins.src_tok),
+            ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
+            ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, trap_safe, idx, ins.src_tok, cs),
+            cnt_ok -> set_val_bounds(dst, cmin, cmax, cs),
             _ -> reject(cs, CHK_SHIFT_RANGE, idx, ins.src_tok)
+        }
+    }
+    machine do_trap(dst: u64, cmin: SmInt, cmax: SmInt, exact_safe: bool, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let ok: bool = exact_safe || check_trap_effect(idx, pos, cs);
+        transition ok {
+            true -> set_val_bounds(dst, cmin, cmax, cs),
+            _ -> false
+        }
+    }
+}
+
+// --- M9 Domain admission, stripping, and predicate assertion checkers ---
+
+machine check_strip_domain_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        let src_mask: u64 = |fir|::type_domain_mask(prog, ir.vals[a0].type_id);
+        let rem_m: u64 = ins.imm;
+        let survive: u64 = src_mask & (~rem_m);
+        transition {
+            cs.val_known[a0] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            (src_mask & rem_m) != rem_m -> reject(cs, CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
+            |fir|::has_orphaned_child(prog, survive, rem_m) -> reject(cs, CHK_DOMAIN_CONFLICT, idx, ins.src_tok),
+            |fir|::mask_has_cleanup_domain(prog, rem_m) -> reject(cs, CHK_DOMAIN_CLEANUP_FAIL, idx, ins.src_tok),
+            _ -> copy_facts(dst, a0, cs)
+        }
+    }
+    machine copy_facts(dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        cs.val_lo[dst] = cs.val_lo[a0];
+        cs.val_hi[dst] = cs.val_hi[a0];
+        cs.val_lo_neg[dst] = cs.val_lo_neg[a0];
+        cs.val_hi_neg[dst] = cs.val_hi_neg[a0];
+        cs.val_known[dst] = 1;
+        cs.val_loan_id[dst] = cs.val_loan_id[a0];
+        true
+    }
+}
+
+machine check_admit_domain_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 {
+        true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        let src_mask: u64 = |fir|::type_domain_mask(prog, ir.vals[a0].type_id);
+        let add_m: u64 = ins.imm;
+        transition {
+            cs.val_known[a0] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            (src_mask & add_m) != 0 -> reject(cs, CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
+            |arena|::has_policy_conflict(src_mask | add_m) -> reject(cs, CHK_DOMAIN_CONFLICT, idx, ins.src_tok),
+            _ -> copy_facts(dst, a0, cs)
+        }
+    }
+    machine copy_facts(dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a0 < 512 {
+        cs.val_lo[dst] = cs.val_lo[a0];
+        cs.val_hi[dst] = cs.val_hi[a0];
+        cs.val_lo_neg[dst] = cs.val_lo_neg[a0];
+        cs.val_hi_neg[dst] = cs.val_hi_neg[a0];
+        cs.val_known[dst] = 1;
+        cs.val_loan_id[dst] = cs.val_loan_id[a0];
+        true
+    }
+}
+
+machine check_domain_assert_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.arg0 > 0 && ins.arg0 < 512 {
+        true -> prove(ins.arg0, idx, ins.src_tok, cs),
+        _ -> reject(cs, CHK_DOMAIN_PREDICATE, idx, ins.src_tok)
+    }
+    machine prove(a0: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires a0 < 512 {
+        transition cs.val_known[a0] == 1 && cs.val_lo_neg[a0] == 0 && cs.val_hi_neg[a0] == 0
+            && cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1
+        {
+            true -> true,
+            _ -> reject(cs, CHK_DOMAIN_PREDICATE, idx, pos)
         }
     }
 }
@@ -3414,13 +3677,13 @@ machine check_process_exit_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, 
 // Standalone acyclic single-instruction checker dispatch (keeps check_linear_block 2-state).
 machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition {
-        ins.op == |fir|::OP_CONST_INT -> check_const_inst(ins, idx, cs),
+        ins.op == |fir|::OP_CONST_INT -> check_const_inst(prog, ins, idx, cs),
         ins.op == |fir|::OP_READ      -> check_read_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_MOVE      -> check_move_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_MOVE      -> check_move_inst(prog, ir, ins, idx, cs),
         ins.op == |fir|::OP_STORE     -> check_store_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_ADD_TRAP  -> check_add_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_SUB_TRAP  -> check_sub_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_NEG_TRAP  -> check_neg_inst(ins, idx, cs),
+        ins.op == |fir|::OP_ADD_TRAP  -> check_add_inst(prog, ir, ins, idx, cs),
+        ins.op == |fir|::OP_SUB_TRAP  -> check_sub_inst(prog, ir, ins, idx, cs),
+        ins.op == |fir|::OP_NEG_TRAP  -> check_neg_inst(prog, ins, idx, cs),
         ins.op == |fir|::OP_ADD_WRAP  -> check_wrap_bin_inst(ins, idx, cs),
         ins.op == |fir|::OP_SUB_WRAP  -> check_wrap_bin_inst(ins, idx, cs),
         ins.op == |fir|::OP_CMP_LT    -> check_cmp_inst(ir, ins, idx, cs),
@@ -3438,17 +3701,17 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         ins.op == |fir|::OP_DEREF_READ  -> check_deref_read_inst(ir, ins, idx, cs),
         ins.op == |fir|::OP_DEREF_WRITE -> check_deref_write_inst(prog, ir, ins, idx, cs),
         ins.op == |fir|::OP_DEREF_MOVE_FIELD -> check_deref_move_field_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_MUL_TRAP    -> check_mul_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_DIV_TRAP    -> check_divmod_inst(ins, idx, false, cs),
-        ins.op == |fir|::OP_MOD_TRAP    -> check_divmod_inst(ins, idx, true, cs),
-        ins.op == |fir|::OP_BIT_AND     -> check_bitwise_inst(ins, idx, true, cs),
-        ins.op == |fir|::OP_BIT_OR      -> check_bitwise_inst(ins, idx, false, cs),
-        ins.op == |fir|::OP_BIT_XOR     -> check_bitwise_inst(ins, idx, false, cs),
-        ins.op == |fir|::OP_BIT_NOT     -> check_bit_not_inst(ins, idx, cs),
-        ins.op == |fir|::OP_CAST        -> check_cast_inst(ins, idx, cs),
+        ins.op == |fir|::OP_MUL_TRAP    -> check_mul_inst(prog, ir, ins, idx, cs),
+        ins.op == |fir|::OP_DIV_TRAP    -> check_divmod_inst(prog, ins, idx, false, cs),
+        ins.op == |fir|::OP_MOD_TRAP    -> check_divmod_inst(prog, ins, idx, true, cs),
+        ins.op == |fir|::OP_BIT_AND     -> check_bitwise_inst(prog, ins, idx, true, cs),
+        ins.op == |fir|::OP_BIT_OR      -> check_bitwise_inst(prog, ins, idx, false, cs),
+        ins.op == |fir|::OP_BIT_XOR     -> check_bitwise_inst(prog, ins, idx, false, cs),
+        ins.op == |fir|::OP_BIT_NOT     -> check_bit_not_inst(prog, ins, idx, cs),
+        ins.op == |fir|::OP_CAST        -> check_cast_inst(prog, ir, ins, idx, cs),
         ins.op == |fir|::OP_SELECT      -> check_select_inst(ins, idx, cs),
-        ins.op == |fir|::OP_SHL         -> check_shift_inst(ins, idx, cs),
-        ins.op == |fir|::OP_SHR         -> check_shift_inst(ins, idx, cs),
+        ins.op == |fir|::OP_SHL         -> check_shift_inst(prog, ins, idx, cs),
+        ins.op == |fir|::OP_SHR         -> check_shift_inst(prog, ins, idx, cs),
         ins.op == |fir|::OP_LOG_AND     -> check_cmp_inst(ir, ins, idx, cs),
         ins.op == |fir|::OP_LOG_OR      -> check_cmp_inst(ir, ins, idx, cs),
         ins.op == |fir|::OP_LOG_NOT           -> check_log_not_inst(ins, idx, cs),
@@ -3468,6 +3731,9 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         ins.op == |fir|::OP_ASSERT_ENS         -> check_assert_inst(ins, idx, CHK_POSTCOND, cs),
         ins.op == |fir|::OP_CRASH              -> check_crash_inst(ins, idx, cs),
         ins.op == |fir|::OP_PROCESS_EXIT       -> check_process_exit_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_ADMIT_DOMAIN       -> check_admit_domain_inst(prog, ir, ins, idx, cs),
+        ins.op == |fir|::OP_STRIP_DOMAIN       -> check_strip_domain_inst(prog, ir, ins, idx, cs),
+        ins.op == |fir|::OP_DOMAIN_ASSERT      -> check_domain_assert_inst(ins, idx, cs),
         ins.op == |fir|::OP_RETURN             -> check_return_inst(prog, ir, ins, idx, cs),
         _                                      -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
@@ -3544,13 +3810,6 @@ machine pack_p_flags(live: u8, lo_neg: u8, hi_neg: u8, pstate: u8) -> u8 {
     b0 | b1 | b2 | ps
 }
 
-machine pack_v_flags(known: u8, lo_neg: u8, hi_neg: u8) -> u8 {
-    let b0: u8 = match known != 0 { true -> 1, _ -> 0 };
-    let b1: u8 = match lo_neg != 0 { true -> 2, _ -> 0 };
-    let b2: u8 = match hi_neg != 0 { true -> 4, _ -> 0 };
-    b0 | b1 | b2
-}
-
 machine loan_act_prio(a: u8) -> u8 {
     transition {
         a == LOAN_SUSPENDED -> 3,
@@ -3612,9 +3871,17 @@ requires target < 32 {
     machine do_v(cfg: @mutable CfgStates, bv: u64, src: @CheckState, max_v: u64, i: u64)
     requires bv <= 15872, i < 512 {
         let idx: u64 = bv + i;
-        cfg.val_lo[idx] = src.val_lo[i];
-        cfg.val_hi[idx] = src.val_hi[i];
-        cfg.val_flags[idx] = pack_v_flags(src.val_known[i], src.val_lo_neg[i], src.val_hi_neg[i]);
+        let k: u8 = src.val_known[i];
+        match k == 1 {
+            true -> {
+                cfg.val_lo[idx] = src.val_lo[i];
+                cfg.val_hi[idx] = src.val_hi[i];
+                cfg.val_flags[idx] = 1 | ((src.val_lo_neg[i] & 1) << 1) | ((src.val_hi_neg[i] & 1) << 2);
+            },
+            _ -> {
+                cfg.val_flags[idx] = 0;
+            }
+        };
         transition { _ -> st_v(cfg, bv, src, max_v, i + 1) }
     }
     machine st_l(cfg: @mutable CfgStates, bl: u64, src: @CheckState, lc: u64, i: u64)
@@ -3732,11 +3999,18 @@ requires blk_id < 32 {
     requires bv <= 15872, i < 512 {
         let idx: u64 = bv + i;
         let vf: u8 = cfg.val_flags[idx];
-        dst.val_lo[i] = cfg.val_lo[idx];
-        dst.val_hi[i] = cfg.val_hi[idx];
-        dst.val_known[i] = vf & 1;
-        dst.val_lo_neg[i] = (vf >> 1) & 1;
-        dst.val_hi_neg[i] = (vf >> 2) & 1;
+        match (vf & 1) == 1 {
+            true -> {
+                dst.val_lo[i] = cfg.val_lo[idx];
+                dst.val_hi[i] = cfg.val_hi[idx];
+                dst.val_known[i] = 1;
+                dst.val_lo_neg[i] = (vf >> 1) & 1;
+                dst.val_hi_neg[i] = (vf >> 2) & 1;
+            },
+            _ -> {
+                dst.val_known[i] = 0;
+            }
+        };
         transition { _ -> ld_v(cfg, bv, dst, max_v, i + 1) }
     }
     machine ld_l(cfg: @CfgStates, bl: u64, dst: @mutable CheckState, lc: u64, i: u64)
@@ -3916,20 +4190,23 @@ requires target < 32 {
     requires bv <= 15872, i < 512 {
         let idx: u64 = bv + i;
         let vf: u8 = cfg.val_flags[idx];
-        let both_known: bool = (vf & 1) == 1 && inc.val_known[i] == 1;
+        match (vf & 1) == 1 && inc.val_known[i] == 1 {
+            true -> merge_known_v(cfg, idx, vf, inc, i),
+            _ -> match vf != 0 { true -> { cfg.val_flags[idx] = 0; }, _ -> {} }
+        };
+        transition { _ -> merge_v(cfg, bv, inc, max_v, i + 1) }
+    }
+    machine merge_known_v(cfg: @mutable CfgStates, idx: u64, vf: u8, inc: @CheckState, i: u64)
+    requires idx < 16384, i < 512 {
         let d_lo: SmInt = sm_make((vf >> 1) & 1, cfg.val_lo[idx]);
         let i_lo: SmInt = sm_make(inc.val_lo_neg[i], inc.val_lo[i]);
         let d_hi: SmInt = sm_make((vf >> 2) & 1, cfg.val_hi[idx]);
         let i_hi: SmInt = sm_make(inc.val_hi_neg[i], inc.val_hi[i]);
         let min_lo: SmInt = sm_min(d_lo, i_lo);
         let max_hi: SmInt = sm_max(d_hi, i_hi);
-        let new_k: u8 = match both_known { true -> 1, _ -> 0 };
-        let new_ln: u8 = match both_known { true -> min_lo.neg, _ -> 0 };
-        let new_hn: u8 = match both_known { true -> max_hi.neg, _ -> 0 };
-        cfg.val_flags[idx] = pack_v_flags(new_k, new_ln, new_hn);
-        cfg.val_lo[idx] = match both_known { true -> min_lo.mag, _ -> 0 };
-        cfg.val_hi[idx] = match both_known { true -> max_hi.mag, _ -> 0 };
-        transition { _ -> merge_v(cfg, bv, inc, max_v, i + 1) }
+        cfg.val_flags[idx] = 1 | ((min_lo.neg & 1) << 1) | ((max_hi.neg & 1) << 2);
+        cfg.val_lo[idx] = min_lo.mag;
+        cfg.val_hi[idx] = max_hi.mag;
     }
 
     machine merge_r(ir: @|fir|::FlatIR, cfg: @mutable CfgStates, br: u64, rcnt: u64, inc: @CheckState, k: u64)

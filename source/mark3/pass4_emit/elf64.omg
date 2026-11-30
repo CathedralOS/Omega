@@ -58,22 +58,22 @@ public machine reset_elf64(img: @mutable Elf64Image) {
     img.dirty_end = 0;
     zero(img, 0, lim);
     machine zero(img: @mutable Elf64Image, i: u64, lim: u64) {
-        transition i < lim && i <= 65784 {
-            true -> step8(img, i, lim),
+        transition i < lim && i <= 65760 {
+            true -> step32(img, i, lim),
             _ -> {}
         }
     }
-    machine step8(img: @mutable Elf64Image, i: u64, lim: u64)
-    requires i <= 65784 {
-        img.bytes[i] = 0;
-        img.bytes[i + 1] = 0;
-        img.bytes[i + 2] = 0;
-        img.bytes[i + 3] = 0;
-        img.bytes[i + 4] = 0;
-        img.bytes[i + 5] = 0;
-        img.bytes[i + 6] = 0;
-        img.bytes[i + 7] = 0;
-        transition { _ -> zero(img, i + 8, lim) }
+    machine step32(img: @mutable Elf64Image, i: u64, lim: u64)
+    requires i <= 65760 {
+        img.bytes[i] = 0; img.bytes[i + 1] = 0; img.bytes[i + 2] = 0; img.bytes[i + 3] = 0;
+        img.bytes[i + 4] = 0; img.bytes[i + 5] = 0; img.bytes[i + 6] = 0; img.bytes[i + 7] = 0;
+        img.bytes[i + 8] = 0; img.bytes[i + 9] = 0; img.bytes[i + 10] = 0; img.bytes[i + 11] = 0;
+        img.bytes[i + 12] = 0; img.bytes[i + 13] = 0; img.bytes[i + 14] = 0; img.bytes[i + 15] = 0;
+        img.bytes[i + 16] = 0; img.bytes[i + 17] = 0; img.bytes[i + 18] = 0; img.bytes[i + 19] = 0;
+        img.bytes[i + 20] = 0; img.bytes[i + 21] = 0; img.bytes[i + 22] = 0; img.bytes[i + 23] = 0;
+        img.bytes[i + 24] = 0; img.bytes[i + 25] = 0; img.bytes[i + 26] = 0; img.bytes[i + 27] = 0;
+        img.bytes[i + 28] = 0; img.bytes[i + 29] = 0; img.bytes[i + 30] = 0; img.bytes[i + 31] = 0;
+        transition { _ -> zero(img, i + 32, lim) }
     }
 }
 
@@ -154,10 +154,23 @@ machine write_start_and_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffe
     }
     machine copy_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, i: u64)
     requires out.len <= 65536 {
-        transition i < out.len && i < 65536 {
-            true -> step(img, out, i),
+        transition {
+            i <= 65520 && i + 16 <= out.len -> step16(img, out, i),
+            i < out.len && i < 65536 -> step(img, out, i),
             _ -> {}
         }
+    }
+    machine step16(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 65536, i <= 65520 {
+        img.bytes[134 + i] = out.bytes[i]; img.bytes[134 + i + 1] = out.bytes[i + 1];
+        img.bytes[134 + i + 2] = out.bytes[i + 2]; img.bytes[134 + i + 3] = out.bytes[i + 3];
+        img.bytes[134 + i + 4] = out.bytes[i + 4]; img.bytes[134 + i + 5] = out.bytes[i + 5];
+        img.bytes[134 + i + 6] = out.bytes[i + 6]; img.bytes[134 + i + 7] = out.bytes[i + 7];
+        img.bytes[134 + i + 8] = out.bytes[i + 8]; img.bytes[134 + i + 9] = out.bytes[i + 9];
+        img.bytes[134 + i + 10] = out.bytes[i + 10]; img.bytes[134 + i + 11] = out.bytes[i + 11];
+        img.bytes[134 + i + 12] = out.bytes[i + 12]; img.bytes[134 + i + 13] = out.bytes[i + 13];
+        img.bytes[134 + i + 14] = out.bytes[i + 14]; img.bytes[134 + i + 15] = out.bytes[i + 15];
+        transition { _ -> copy_code(img, out, i + 16) }
     }
     machine step(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, i: u64)
     requires out.len <= 65536, i < 65536 {

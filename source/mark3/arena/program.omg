@@ -40,6 +40,7 @@ public const DECL_ALIAS: u8 = 4;            // `data Name<...> = TypeExpr;`
 public const DECL_TRAIT: u8 = 5;            // `trait Name<...> { ... }`
 public const DECL_BOUNDARY: u8 = 6;         // `boundary trait Name<...> { ... }`
 public const DECL_SATISFIES: u8 = 7;        // `ImplName[<...>] satisfies Trait<...> { ... }`
+public const DECL_DOMAIN: u8 = 8;           // `domain Carrier::Name [requires ...] [dropped by ...];`
 
 public const FLAG_PUBLIC: u8 = 1;
 public const FLAG_COPY: u8 = 2;
@@ -111,6 +112,50 @@ public const CHK_EFFECT_INVOKES: u8 = 45;
 public const CHK_ACK_MISSING: u8 = 46;
 public const CHK_CRASH_LINEAR_LEAK: u8 = 47;
 public const CHK_EFFECT_TRAIT_REFINE: u8 = 48;
+public const CHK_DOMAIN_PREDICATE: u8 = 49;
+public const CHK_DOMAIN_CONFLICT: u8 = 50;
+public const CHK_DOMAIN_MISMATCH: u8 = 51;
+public const CHK_DOMAIN_CLEANUP_FAIL: u8 = 52;
+
+// --- M9 Domain constants & flat POD records ---
+
+public const MAX_DOMAINS: u64 = 64;
+public const MAX_QUAL_TYPES: u64 = 128;
+
+public const DOM_BIT_WRAPPING: u8 = 1;
+public const DOM_BIT_SATURATING: u8 = 2;
+public const DOM_BIT_TRAPPING: u8 = 3;
+public const DOM_FIRST_USER_BIT: u8 = 4;
+
+public const DOM_MASK_WRAPPING: u64 = 1;
+public const DOM_MASK_SATURATING: u64 = 2;
+public const DOM_MASK_TRAPPING: u64 = 4;
+public const DOM_MASK_NUMERIC_POLICY: u64 = 7;
+
+public data DomainEntry [copy] {
+    decl_id: u64;       // DECL_DOMAIN DeclId (0 for pre-seeded Wrapping/Saturating/Trapping)
+    carrier_ty: u16;    // Exact base carrier TypeId (0 = carrier-generic / core numeric policy)
+    parent_bit: u8;     // Immediate parent domain_bit (0 if root domain)
+    is_alias: u8;       // 1 if `domain A = B & C;`
+    ancestor_mask: u64; // Self bit | all ancestor bits (or expanded alias constituent mask)
+    pred_start: u64;    // Raw `requires` expr byte offset in src (0 if predicate-free)
+    pred_len: u64;      // Byte length of `requires` expr
+    cleanup_decl: u64;  // `dropped by` DECL_MACHINE DeclId (0 if none)
+    carrier_start: u64; // Raw carrier type span in src
+    carrier_len: u64;
+    parent_start: u64;  // Raw parent domain path span in src (0 if root)
+    parent_len: u64;
+    cleanup_start: u64; // Raw `dropped by` machine name span in src (0 if none)
+    cleanup_len: u64;
+    alias_start: u64;   // Raw `=` RHS span for alias domains (0 if non-alias)
+    alias_len: u64;
+}
+
+public data QualTypeEntry [copy] {
+    base_ty: u16;      // Unqualified carrier TypeId (never TY_QUAL_BASE+)
+    domain_mask: u64;  // Normalized atomic domain bitmask (non-zero)
+    cleanup_decl: u64; // Resolved unique `dropped by` DECL_MACHINE DeclId (0 if none)
+}
 
 // --- M8 Effect & Crash bitmasks ---
 
@@ -386,6 +431,11 @@ public data ProgramArena {
     trait_parent_count: u64;   // Always <= 127.
     sat_rows: [SatisfiesRow; 256]; // :ProgramSentinelZero — live entries 1..=sat_row_count.
     sat_row_count: u64;        // Always <= 255.
+    domains: [DomainEntry; 64]; // :ProgramSentinelZero — 1..=3 core policies, 4..=domain_count user.
+    domain_count: u64;         // Starts at 3; always <= 63.
+    qual_types: [QualTypeEntry; 128]; // :ProgramSentinelZero — live entries 1..=qual_type_count.
+    qual_type_count: u64;      // Always <= 127.
+    has_data_cleanup: u8;      // 1 if any DECL_DATA declared `dropped by`.
     effects: EffectTable;      // Flat 1D SoA M8 effect table (O(active) reset).
 
     // Status & diagnostics:
@@ -431,9 +481,40 @@ public data TraitAncestorList [copy] {
 // --- FNV-1a 64-bit span hashing & open-addressed lookup helpers (D13) ---
 
 public machine fnv1a_span(src: @[u8], start: u64, len: u64) -> u64 {
-    transition start <= src.length && len <= src.length - start {
-        true -> walk(src, start, len, 0, 14695981039346656037),
+    transition {
+        len == 1 && start < src.length -> h1(src, start),
+        len == 2 && start < 1000000000 && start + 2 <= src.length -> h2(src, start),
+        len == 3 && start < 1000000000 && start + 3 <= src.length -> h3(src, start),
+        len == 4 && start < 1000000000 && start + 4 <= src.length -> h4(src, start),
+        start <= src.length && len <= src.length - start -> walk(src, start, len, 0, 14695981039346656037),
         _ -> 14695981039346656037
+    }
+    machine h1(src: @[u8], s: u64) -> u64
+    requires s < src.length {
+        let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+        let x0: u64 in Wrapping = (14695981039346656037u64 ^ (src[s] as u64)) as +Wrapping;
+        (x0 * p) as u64
+    }
+    machine h2(src: @[u8], s: u64) -> u64
+    requires s < 1000000000, s + 2 <= src.length {
+        let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+        let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as +Wrapping) * p) as u64;
+        (((h0 ^ (src[s + 1] as u64)) as +Wrapping) * p) as u64
+    }
+    machine h3(src: @[u8], s: u64) -> u64
+    requires s < 1000000000, s + 3 <= src.length {
+        let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+        let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as +Wrapping) * p) as u64;
+        let h1: u64 = (((h0 ^ (src[s + 1] as u64)) as +Wrapping) * p) as u64;
+        (((h1 ^ (src[s + 2] as u64)) as +Wrapping) * p) as u64
+    }
+    machine h4(src: @[u8], s: u64) -> u64
+    requires s < 1000000000, s + 4 <= src.length {
+        let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+        let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as +Wrapping) * p) as u64;
+        let h1: u64 = (((h0 ^ (src[s + 1] as u64)) as +Wrapping) * p) as u64;
+        let h2: u64 = (((h1 ^ (src[s + 2] as u64)) as +Wrapping) * p) as u64;
+        (((h2 ^ (src[s + 3] as u64)) as +Wrapping) * p) as u64
     }
     machine walk(src: @[u8], start: u64, len: u64, i: u64, h: u64) -> u64
     requires start <= src.length, len <= src.length - start {
@@ -457,9 +538,30 @@ public machine fnv1a_mix_u64(h: u64, v: u64) -> u64 {
 }
 
 machine spans_equal_arena(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool {
-    transition a_l == b_l && a_s <= src.length && a_l <= src.length - a_s && b_s <= src.length && b_l <= src.length - b_s {
-        true -> walk(src, a_s, b_s, a_l, 0),
+    transition {
+        a_l != b_l -> false,
+        a_l == 1 && a_s < src.length && b_s < src.length -> eq1(src, a_s, b_s),
+        a_l == 2 && a_s < 1000000000 && b_s < 1000000000 && a_s + 2 <= src.length && b_s + 2 <= src.length -> eq2(src, a_s, b_s),
+        a_l == 3 && a_s < 1000000000 && b_s < 1000000000 && a_s + 3 <= src.length && b_s + 3 <= src.length -> eq3(src, a_s, b_s),
+        a_l == 4 && a_s < 1000000000 && b_s < 1000000000 && a_s + 4 <= src.length && b_s + 4 <= src.length -> eq4(src, a_s, b_s),
+        a_s <= src.length && a_l <= src.length - a_s && b_s <= src.length && b_l <= src.length - b_s -> walk(src, a_s, b_s, a_l, 0),
         _ -> false
+    }
+    machine eq1(src: @[u8], a: u64, b: u64) -> bool
+    requires a < src.length, b < src.length {
+        src[a] == src[b]
+    }
+    machine eq2(src: @[u8], a: u64, b: u64) -> bool
+    requires a < 1000000000, b < 1000000000, a + 2 <= src.length, b + 2 <= src.length {
+        src[a] == src[b] && src[a + 1] == src[b + 1]
+    }
+    machine eq3(src: @[u8], a: u64, b: u64) -> bool
+    requires a < 1000000000, b < 1000000000, a + 3 <= src.length, b + 3 <= src.length {
+        src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2]
+    }
+    machine eq4(src: @[u8], a: u64, b: u64) -> bool
+    requires a < 1000000000, b < 1000000000, a + 4 <= src.length, b + 4 <= src.length {
+        src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2] && src[a + 3] == src[b + 3]
     }
     machine walk(src: @[u8], a_s: u64, b_s: u64, len: u64, i: u64) -> bool
     requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s {
@@ -767,6 +869,55 @@ public machine bit_u64(bit_1based: u8) -> u64 {
     }
 }
 
+public machine has_policy_conflict(mask: u64) -> bool {
+    let p: u64 = mask & DOM_MASK_NUMERIC_POLICY;
+    p == 3 || p == 5 || p == 6 || p == 7
+}
+
+public machine seed_builtin_domains(prog: @mutable ProgramArena) {
+    prog.domains[1] = DomainEntry {
+        decl_id: 0, carrier_ty: 0, parent_bit: 0, is_alias: 0, ancestor_mask: DOM_MASK_WRAPPING,
+        pred_start: 0, pred_len: 0, cleanup_decl: 0,
+        carrier_start: 0, carrier_len: 0, parent_start: 0, parent_len: 0,
+        cleanup_start: 0, cleanup_len: 0, alias_start: 0, alias_len: 0
+    };
+    prog.domains[2] = DomainEntry {
+        decl_id: 0, carrier_ty: 0, parent_bit: 0, is_alias: 0, ancestor_mask: DOM_MASK_SATURATING,
+        pred_start: 0, pred_len: 0, cleanup_decl: 0,
+        carrier_start: 0, carrier_len: 0, parent_start: 0, parent_len: 0,
+        cleanup_start: 0, cleanup_len: 0, alias_start: 0, alias_len: 0
+    };
+    prog.domains[3] = DomainEntry {
+        decl_id: 0, carrier_ty: 0, parent_bit: 0, is_alias: 0, ancestor_mask: DOM_MASK_TRAPPING,
+        pred_start: 0, pred_len: 0, cleanup_decl: 0,
+        carrier_start: 0, carrier_len: 0, parent_start: 0, parent_len: 0,
+        cleanup_start: 0, cleanup_len: 0, alias_start: 0, alias_len: 0
+    };
+    prog.domain_count = 3;
+}
+
+public machine push_domain(prog: @mutable ProgramArena, entry: DomainEntry, err_pos: u64) -> u8 {
+    let cur: u64 = match prog.domain_count < 3 { true -> 3, _ -> prog.domain_count };
+    transition cur < 63 {
+        true -> write_dom(prog, entry, cur + 1),
+        _ -> fail_dom(prog, err_pos)
+    }
+    machine write_dom(prog: @mutable ProgramArena, entry: DomainEntry, next: u64) -> u8
+    requires next >= 4, next < 64 {
+        match prog.domain_count < 3 {
+            true -> seed_builtin_domains(prog),
+            _ -> {}
+        };
+        prog.domains[next] = entry;
+        prog.domain_count = next;
+        next as u8
+    }
+    machine fail_dom(prog: @mutable ProgramArena, pos: u64) -> u8 {
+        _ = fail_program(prog, pos);
+        0
+    }
+}
+
 public machine reset_program(prog: @mutable ProgramArena) {
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_decls: u64 = prog.decl_count;
@@ -783,10 +934,16 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.trait_op_count = 0;
     prog.trait_parent_count = 0;
     prog.sat_row_count = 0;
+    prog.qual_type_count = 0;
+    prog.has_data_cleanup = 0;
     prog.dirty_bucket_count = 0;
     match prog.type_count >= 18 {
         true -> { prog.type_count = 18; },
         _ -> seed_builtin_types(prog)
+    };
+    match prog.domain_count >= 3 {
+        true -> { prog.domain_count = 3; },
+        _ -> seed_builtin_domains(prog)
     };
     prog.err_pos = 0;
     prog.err_kind = 0;
