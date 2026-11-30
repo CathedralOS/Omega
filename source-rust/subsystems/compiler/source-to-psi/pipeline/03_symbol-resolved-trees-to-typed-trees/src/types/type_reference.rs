@@ -313,10 +313,13 @@ pub(crate) fn retain_type_reference_selection(
         })
 }
 
-/// A closed trait used as a value has one ordinary field per named requirement.
-/// Retain the requirement's own symbol and callable type so projections cannot
-/// substitute a different route with the same signature. Declarations needing
-/// other evidence have no storage shape until that evidence can be represented.
+/// A closed trait used as a value has one ordinary field per unique originating
+/// named requirement across its direct and inherited traits (`conformances.md`,
+/// "Construction and inherited fields"). Diamond inheritance contributes one
+/// field per originating declaration; distinct origins remain distinct fields
+/// even when their short names coincide. Retain each requirement's own symbol
+/// and callable type so projections cannot substitute a different route with
+/// the same signature.
 fn retain_operation_record(
     source: &resolved::SymbolResolvedTrees,
     typed: &mut typed::TypedTrees,
@@ -331,30 +334,11 @@ fn retain_operation_record(
     let Some(owner) = source.roots.trait_definition(symbol) else {
         return;
     };
-    if !owner.lifetime_parameters.is_empty()
-        || !owner.type_parameters.is_empty()
-        || !owner.conformance_bounds.is_empty()
-        || !owner.requires.is_empty()
-        || owner.refines.is_some()
-        || !owner.refinement_clauses.is_empty()
-        || owner.machines.is_empty()
-        || source
-            .symbols
-            .child_handles(symbol)
-            .into_iter()
-            .flatten()
-            .any(|field| source.symbols.get(field).kind == symbols::SymbolKind::Field)
+    let mut visited = Vec::new();
+    let mut operations = Vec::new();
+    if !collect_closed_operation_record_requirements(source, symbol, &mut visited, &mut operations)
+        || operations.is_empty()
     {
-        return;
-    }
-    let operations = source.trait_machine_signatures(owner.machines);
-    if operations.iter().any(|op| {
-        !op.symbol.is_valid()
-            || source.symbols.get(op.symbol).parent != symbol
-            || !op.lifetime_parameters.is_empty()
-            || !op.type_parameters.is_empty()
-            || !op.conformance_bounds.is_empty()
-    }) {
         return;
     }
     let mut record = typed::data::DataDefinition {
@@ -363,27 +347,109 @@ fn retain_operation_record(
         is_public: owner.is_public,
         ..Default::default()
     };
-    for operation in operations {
+    for (declaring_trait, operation) in &operations {
         let tables = &mut typed.tables;
         let contract = tables.runtime_callable_lowering.requirement(
             &mut tables.runtime_callable_contracts,
             operation.symbol,
-            symbol,
+            *declaring_trait,
         );
         let type_reference = typed
             .type_reference_table
             .insert(typed::types::TypeReferenceNode::Callable { contract });
+        let short_name_collides = operations
+            .iter()
+            .filter(|(_, other)| other.name.as_str() == operation.name.as_str())
+            .count()
+            > 1;
+        let field_name = if short_name_collides {
+            typed::name::Identifier::generated(format!(
+                "{}::{}",
+                source.symbols.display_path(*declaring_trait, "::"),
+                operation.name.as_str()
+            ))
+        } else {
+            crate::lowerer::name::lower_name(&operation.name)
+        };
         typed.push_data_member(
             &mut record,
             typed::data::DataMember::Field(typed::data::DataField {
                 symbol: operation.symbol,
-                name: crate::lowerer::name::lower_name(&operation.name),
+                name: field_name,
                 type_reference,
                 ..Default::default()
             }),
         );
     }
     typed.push_data_definition(record);
+}
+
+fn collect_closed_operation_record_requirements<'source>(
+    source: &'source resolved::SymbolResolvedTrees,
+    trait_symbol: SymbolHandle,
+    visited: &mut Vec<SymbolHandle>,
+    out: &mut Vec<(SymbolHandle, &'source resolved::signature::StateSignature)>,
+) -> bool {
+    if !trait_symbol.is_valid() || !source.symbols.symbols().nodes().is_valid(trait_symbol) {
+        return false;
+    }
+    if visited.contains(&trait_symbol) {
+        return true;
+    }
+    visited.push(trait_symbol);
+    let Some(owner) = source.roots.trait_definition(trait_symbol) else {
+        return false;
+    };
+    if !owner.lifetime_parameters.is_empty()
+        || !owner.type_parameters.is_empty()
+        || !owner.conformance_bounds.is_empty()
+        || owner.refines.is_some()
+        || !owner.refinement_clauses.is_empty()
+        || source
+            .symbols
+            .child_handles(trait_symbol)
+            .into_iter()
+            .flatten()
+            .any(|field| source.symbols.get(field).kind == symbols::SymbolKind::Field)
+    {
+        return false;
+    }
+    for operation in source.trait_machine_signatures(owner.machines) {
+        if !operation.symbol.is_valid()
+            || source.symbols.get(operation.symbol).parent != trait_symbol
+            || !operation.lifetime_parameters.is_empty()
+            || !operation.type_parameters.is_empty()
+            || !operation.conformance_bounds.is_empty()
+        {
+            return false;
+        }
+        if !out
+            .iter()
+            .any(|(_, existing)| existing.symbol == operation.symbol)
+        {
+            out.push((trait_symbol, operation));
+        }
+    }
+    for requirement in source
+        .tables
+        .declarations
+        .trait_requirements
+        .span_or_empty(owner.requires)
+    {
+        if !requirement.symbol.is_valid()
+            || !requirement.lifetime_arguments.is_empty()
+            || !requirement.arguments.is_empty()
+            || !collect_closed_operation_record_requirements(
+                source,
+                requirement.symbol,
+                visited,
+                out,
+            )
+        {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn lower_named_type_reference(

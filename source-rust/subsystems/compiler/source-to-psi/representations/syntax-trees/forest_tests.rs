@@ -43,6 +43,7 @@ fn shared_case_subject_syntax() -> (SyntaxTrees, ExpressionHandle, ExpressionHan
         .insert(ExpressionNode::Member(TableMemberExpression {
             access_source_span: SourceSpan::new(SourceId(7), Span::new(11, 15)),
             receiver: subject,
+            qualifier: None,
             member: Identifier::generated("a"),
             position: None,
             case_variant: Some(Identifier::generated("Both")),
@@ -84,6 +85,7 @@ fn expression_copy_preserves_shared_subject_and_isolates_transactions() {
             .insert(ExpressionNode::Member(TableMemberExpression {
                 access_source_span: SourceSpan::new(SourceId(7), Span::new(11, 15)),
                 receiver: independent,
+                qualifier: None,
                 member: Identifier::generated("a"),
                 position: None,
                 case_variant: Some(Identifier::generated("Both")),
@@ -995,6 +997,7 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
         .insert(ExpressionNode::Member(TableMemberExpression {
             receiver: self_value,
             access_source_span: Default::default(),
+            qualifier: None,
             member: Identifier::generated("take_non_negative"),
             position: None,
             case_variant: None,
@@ -1068,6 +1071,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
         .insert(ExpressionNode::Member(TableMemberExpression {
             access_source_span: SourceSpan::new(SourceId(7), Span::new(11, 15)),
             receiver: player,
+            qualifier: None,
             member: Identifier::generated("level"),
             position: None,
             case_variant: None,
@@ -1079,6 +1083,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
         .insert(ExpressionNode::Member(TableMemberExpression {
             receiver: player,
             access_source_span: Default::default(),
+            qualifier: None,
             member: Identifier::generated("xp_required"),
             position: None,
             case_variant: None,

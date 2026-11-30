@@ -225,6 +225,12 @@ fn declared_member(
     if member.member_symbol.is_valid() {
         return (member.member_symbol, member.case_variant.clone());
     }
+    if member.qualifier.is_some() {
+        return program
+            .and_then(|p| operation_field(p, expressions, member))
+            .map(|symbol| (symbol, None))
+            .unwrap_or_else(|| (member.member_symbol, None));
+    }
     program
         .and_then(|program| declared_receiver_field(program, expressions, member, 0))
         .map(|field| {
@@ -261,17 +267,62 @@ fn operation_field(
     let TypeReference::Named { symbol, .. } = peel(program, receiver) else {
         return None;
     };
-    let owner = program.roots.trait_definition(*symbol)?;
-    let mut matches = program
-        .trait_machine_signatures(owner.machines)
-        .iter()
-        .filter(|op| {
-            op.name.as_str() == member.member.as_str()
-                && op.symbol.is_valid()
-                && program.symbols.get(op.symbol).parent == *symbol
+    if !symbol.is_valid()
+        || !program.symbols.symbols().nodes().is_valid(*symbol)
+        || program.symbols.get(*symbol).kind != SymbolKind::Trait
+    {
+        return None;
+    }
+    let mut visited = Vec::new();
+    let mut closure = Vec::new();
+    collect_trait_operation_closure(program, *symbol, &mut visited, &mut closure);
+    if member.qualifier.is_some() {
+        if !member.qualifier_symbol.is_valid() {
+            return None;
+        }
+        let mut matches = closure.iter().filter(|(declaring_trait, op)| {
+            *declaring_trait == member.qualifier_symbol
+                && op.name.as_str() == member.member.as_str()
         });
-    let field = matches.next()?.symbol;
+        let field = matches.next()?.1.symbol;
+        return matches.next().is_none().then_some(field);
+    }
+    let mut matches = closure
+        .iter()
+        .filter(|(_, op)| op.name.as_str() == member.member.as_str());
+    let field = matches.next()?.1.symbol;
     matches.next().is_none().then_some(field)
+}
+
+fn collect_trait_operation_closure<'program>(
+    program: &'program resolved::SymbolResolvedTrees,
+    trait_symbol: SymbolHandle,
+    visited: &mut Vec<SymbolHandle>,
+    out: &mut Vec<(SymbolHandle, &'program resolved::signature::StateSignature)>,
+) {
+    if !trait_symbol.is_valid() || visited.contains(&trait_symbol) {
+        return;
+    }
+    visited.push(trait_symbol);
+    let Some(owner) = program.roots.trait_definition(trait_symbol) else {
+        return;
+    };
+    for op in program.trait_machine_signatures(owner.machines) {
+        if op.symbol.is_valid()
+            && program.symbols.get(op.symbol).parent == trait_symbol
+            && !out.iter().any(|(_, existing)| existing.symbol == op.symbol)
+        {
+            out.push((trait_symbol, op));
+        }
+    }
+    for req in program
+        .tables
+        .declarations
+        .trait_requirements
+        .span_or_empty(owner.requires)
+    {
+        collect_trait_operation_closure(program, req.symbol, visited, out);
+    }
 }
 
 fn declared_receiver_field<'program>(

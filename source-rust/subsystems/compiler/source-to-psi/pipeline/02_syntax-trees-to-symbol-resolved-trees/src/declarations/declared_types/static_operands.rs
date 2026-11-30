@@ -504,6 +504,7 @@ fn argument_reference(
                     term_span.source_id,
                     source_text::Span::new(term_span.span.end, member_span.span.end),
                 ),
+                qualifier: None,
                 member: projection.member.clone(),
                 position: None,
                 case_variant: None,

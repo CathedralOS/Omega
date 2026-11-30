@@ -257,6 +257,19 @@ impl TypedTrees {
         if !self.is_record_field_declaration(retained) {
             return None;
         }
+        if self.symbols.get(instance.symbol).kind == symbols::SymbolKind::Trait
+            && self.symbols.get(retained).kind == symbols::SymbolKind::State
+        {
+            return self.data_members(instance).iter().find_map(|member| {
+                let DataMember::Field(selected) = member else {
+                    return None;
+                };
+                (selected.symbol == retained
+                    && selected.symbol.is_valid()
+                    && self.contains_type_reference(selected.type_reference))
+                .then_some(selected)
+            });
+        }
         let parent = self.symbols.get(retained).parent;
         let source_owner = if self.symbols.get(parent).kind == symbols::SymbolKind::Variant {
             self.symbols.get(parent).parent
