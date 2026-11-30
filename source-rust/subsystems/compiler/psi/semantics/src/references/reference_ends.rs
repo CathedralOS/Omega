@@ -95,14 +95,20 @@ fn candidates_with(
                 )
             })
     };
+    let needs_analysis: Vec<bool> = module
+        .machines
+        .iter()
+        .map(|machine| !machine.blocks.is_empty() && has_borrowed_storage(machine))
+        .collect();
     let mut graph = rows
         .closure(
             DescriptorSlotKind::BorrowedStorage,
             module
                 .machines
                 .iter()
-                .filter(|machine| has_borrowed_storage(machine) && !machine.blocks.is_empty())
-                .map(|machine| machine.id),
+                .zip(&needs_analysis)
+                .filter(|&(_, &needed)| needed)
+                .map(|(machine, _)| machine.id),
         )
         .map_err(|error| Error::from_graph(module, error))?;
     // The analysis reads rows in identity order. Shared rows come in module
@@ -116,11 +122,6 @@ fn candidates_with(
         .analyses()
         .map_err(|error| Error::from_graph(module, error))?;
     let fresh_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-    let needs_analysis: Vec<bool> = module
-        .machines
-        .iter()
-        .map(|machine| !machine.blocks.is_empty() && has_borrowed_storage(machine))
-        .collect();
     let active_count = needs_analysis.iter().filter(|active| **active).count();
     let compute_machine = |machine: &terminal_psi::TerminalMachine,
                            analysis: &mut DescriptorAnalysis<'_>|
@@ -135,151 +136,251 @@ fn candidates_with(
             .map_err(|error| Error::from_graph(module, error))?;
         machine_candidates(module, machine, prepared, &flow, analysis)
     };
-    let per_machine: Vec<Result<Candidates, Error>> =
-        if worker_budget::current_workers() > 1 && active_count >= 2 {
-            use crate::descriptor_results::DescriptorInvocationTarget;
-            use rayon::prelude::*;
+    let per_machine: Vec<Result<Candidates, Error>> = if worker_budget::current_workers() > 1
+        && active_count >= 2
+    {
+        use crate::descriptor_results::DescriptorInvocationTarget;
 
-            // Partition active machines into callee-first waves so each wave's
-            // workers read already-published callee summaries from the shared
-            // bundle instead of redundantly replaying transitive callees.
-            let n = module.machines.len();
-            let mut slot_by_id = vec![None; n + 1];
-            for (slot, machine) in module.machines.iter().enumerate() {
-                if let Some(entry) = slot_by_id.get_mut(machine.id.get() as usize) {
-                    *entry = Some(slot);
+        // Condense the active call graph into Tarjan SCCs and schedule
+        // them through a lock-free `rayon::scope` DAG so every SCC starts
+        // immediately when its last callee finishes, without wave barriers.
+        let n = module.machines.len();
+        let mut slot_by_id = vec![None; n + 1];
+        for (slot, machine) in module.machines.iter().enumerate() {
+            if let Some(entry) = slot_by_id.get_mut(machine.id.get() as usize) {
+                *entry = Some(slot);
+            }
+        }
+        let mut callees: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (slot, machine) in module.machines.iter().enumerate() {
+            if !needs_analysis[slot] {
+                continue;
+            }
+            let Some(prepared) = graph.machine(machine.id) else {
+                continue;
+            };
+            let row_callees = &mut callees[slot];
+            let mut add_callee = |target: MachineId| {
+                if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize)
+                    && callee_slot != slot
+                    && needs_analysis[callee_slot]
+                {
+                    row_callees.push(callee_slot);
+                }
+            };
+            for (_, call) in prepared.known_invocations() {
+                match &call.target {
+                    DescriptorInvocationTarget::Machine(id) => add_callee(*id),
+                    DescriptorInvocationTarget::Public {
+                        effects_machine,
+                        realizations,
+                        ..
+                    } => {
+                        effects_machine
+                            .iter()
+                            .chain(realizations)
+                            .copied()
+                            .for_each(&mut add_callee);
+                    }
+                    DescriptorInvocationTarget::Provider { .. }
+                    | DescriptorInvocationTarget::PrepareWorker { .. } => {}
                 }
             }
-            let mut callees: Vec<Vec<usize>> = vec![Vec::new(); n];
-            let mut callers: Vec<Vec<usize>> = vec![Vec::new(); n];
-            for (slot, machine) in module.machines.iter().enumerate() {
-                if !needs_analysis[slot] {
-                    continue;
-                }
-                let Some(prepared) = graph.machine(machine.id) else {
-                    continue;
-                };
-                let row_callees = &mut callees[slot];
-                let mut add_callee = |target: MachineId| {
-                    if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize)
-                        && callee_slot != slot
-                        && needs_analysis[callee_slot]
-                    {
-                        row_callees.push(callee_slot);
-                    }
-                };
-                for (_, call) in prepared.known_invocations() {
-                    match &call.target {
-                        DescriptorInvocationTarget::Machine(id) => add_callee(*id),
-                        DescriptorInvocationTarget::Public {
-                            effects_machine,
-                            realizations,
-                            ..
-                        } => {
-                            effects_machine
-                                .iter()
-                                .chain(realizations)
-                                .copied()
-                                .for_each(&mut add_callee);
-                        }
-                        DescriptorInvocationTarget::Provider { .. }
-                        | DescriptorInvocationTarget::PrepareWorker { .. } => {}
-                    }
-                }
-                row_callees.sort_unstable();
-                row_callees.dedup();
-                for &callee_slot in row_callees.iter() {
-                    callers[callee_slot].push(slot);
-                }
-            }
-            let mut remaining_callees: Vec<usize> = callees.iter().map(Vec::len).collect();
-            let mut frontier: Vec<usize> = (0..n)
-                .filter(|&slot| needs_analysis[slot] && remaining_callees[slot] == 0)
-                .collect();
-            let mut scheduled = vec![false; n];
-            let mut waves: Vec<Vec<usize>> = Vec::new();
-            while !frontier.is_empty() {
-                let mut next = Vec::new();
-                for &slot in &frontier {
-                    scheduled[slot] = true;
-                    for &caller_slot in &callers[slot] {
-                        remaining_callees[caller_slot] -= 1;
-                        if remaining_callees[caller_slot] == 0 {
-                            next.push(caller_slot);
-                        }
-                    }
-                }
-                waves.push(frontier);
-                frontier = next;
-            }
-            let cyclic_tail: Vec<usize> = (0..n)
-                .filter(|&slot| needs_analysis[slot] && !scheduled[slot])
-                .collect();
+            row_callees.sort_unstable();
+            row_callees.dedup();
+        }
 
-            let mut results: Vec<Result<Candidates, Error>> =
-                (0..n).map(|_| Ok(Candidates::new())).collect();
-            for wave in waves {
-                let wave_results: Vec<(usize, Result<Candidates, Error>)> = if wave.len() >= 2 {
-                    wave.into_par_iter()
-                        .with_max_len(1)
-                        .map_init(fresh_analysis, |analysis, slot| {
-                            let res = compute_machine(&module.machines[slot], analysis);
-                            analysis.release_storage_snapshots();
-                            (slot, res)
-                        })
-                        .collect()
+        let mut index_of = vec![u32::MAX; n];
+        let mut lowlink = vec![0u32; n];
+        let mut on_stack = vec![false; n];
+        let mut tarjan_stack = Vec::new();
+        let mut call_stack: Vec<(usize, usize)> = Vec::new();
+        let mut scc_of = vec![usize::MAX; n];
+        let mut sccs: Vec<Vec<usize>> = Vec::new();
+        let mut next_index = 0u32;
+        for start in 0..n {
+            if !needs_analysis[start] || index_of[start] != u32::MAX {
+                continue;
+            }
+            index_of[start] = next_index;
+            lowlink[start] = next_index;
+            next_index += 1;
+            tarjan_stack.push(start);
+            on_stack[start] = true;
+            call_stack.push((start, 0));
+            while let Some((v, edge_pos)) = call_stack.last_mut() {
+                let v = *v;
+                if *edge_pos < callees[v].len() {
+                    let w = callees[v][*edge_pos];
+                    *edge_pos += 1;
+                    if index_of[w] == u32::MAX {
+                        index_of[w] = next_index;
+                        lowlink[w] = next_index;
+                        next_index += 1;
+                        tarjan_stack.push(w);
+                        on_stack[w] = true;
+                        call_stack.push((w, 0));
+                    } else if on_stack[w] {
+                        lowlink[v] = lowlink[v].min(index_of[w]);
+                    }
                 } else {
-                    let mut analysis = fresh_analysis();
-                    wave.into_iter()
-                        .map(|slot| {
-                            let res = compute_machine(&module.machines[slot], &mut analysis);
-                            analysis.release_storage_snapshots();
-                            (slot, res)
-                        })
-                        .collect()
-                };
-                for (slot, res) in wave_results {
-                    results[slot] = res;
-                }
-            }
-            if cyclic_tail.len() >= 2 {
-                let tail_results: Vec<(usize, Result<Candidates, Error>)> = cyclic_tail
-                    .into_par_iter()
-                    .with_max_len(1)
-                    .map_init(fresh_analysis, |analysis, slot| {
-                        let res = compute_machine(&module.machines[slot], analysis);
-                        analysis.release_storage_snapshots();
-                        (slot, res)
-                    })
-                    .collect();
-                for (slot, res) in tail_results {
-                    results[slot] = res;
-                }
-            } else if !cyclic_tail.is_empty() {
-                let mut analysis = fresh_analysis();
-                for slot in cyclic_tail {
-                    results[slot] = compute_machine(&module.machines[slot], &mut analysis);
-                    analysis.release_storage_snapshots();
-                }
-            }
-            results
-        } else {
-            let mut analysis = fresh_analysis();
-            module
-                .machines
-                .iter()
-                .zip(needs_analysis.iter())
-                .map(|(machine, &active)| {
-                    if !active {
-                        Ok(Candidates::new())
-                    } else {
-                        let res = compute_machine(machine, &mut analysis);
-                        analysis.release_storage_snapshots();
-                        res
+                    call_stack.pop();
+                    if let Some(&(parent, _)) = call_stack.last() {
+                        lowlink[parent] = lowlink[parent].min(lowlink[v]);
                     }
-                })
-                .collect()
-        };
+                    if lowlink[v] == index_of[v] {
+                        let scc_id = sccs.len();
+                        let mut members = Vec::new();
+                        while let Some(member) = tarjan_stack.pop() {
+                            on_stack[member] = false;
+                            scc_of[member] = scc_id;
+                            members.push(member);
+                            if member == v {
+                                break;
+                            }
+                        }
+                        members.sort_unstable();
+                        sccs.push(members);
+                    }
+                }
+            }
+        }
+
+        let scc_count = sccs.len();
+        let mut scc_callers: Vec<Vec<usize>> = vec![Vec::new(); scc_count];
+        let mut remaining_callees = vec![0usize; scc_count];
+        for (scc_id, members) in sccs.iter().enumerate() {
+            let mut deps = Vec::new();
+            for &slot in members {
+                for &callee_slot in &callees[slot] {
+                    let dep_scc = scc_of[callee_slot];
+                    if dep_scc != scc_id {
+                        deps.push(dep_scc);
+                    }
+                }
+            }
+            deps.sort_unstable();
+            deps.dedup();
+            remaining_callees[scc_id] = deps.len();
+            for dep_scc in deps {
+                scc_callers[dep_scc].push(scc_id);
+            }
+        }
+
+        let initial_ready: Vec<usize> = (0..scc_count)
+            .filter(|&scc_id| remaining_callees[scc_id] == 0)
+            .collect();
+        let remaining: Vec<std::sync::atomic::AtomicUsize> = remaining_callees
+            .into_iter()
+            .map(std::sync::atomic::AtomicUsize::new)
+            .collect();
+        let slot_results: Vec<std::sync::OnceLock<Result<Candidates, Error>>> =
+            (0..n).map(|_| std::sync::OnceLock::new()).collect();
+
+        #[allow(clippy::too_many_arguments)]
+        fn run_candidate_chain<'scope, 'a, F, C>(
+            scope: &rayon::Scope<'scope>,
+            start_scc: usize,
+            module: &'scope TerminalModule,
+            fresh_analysis: &'scope F,
+            compute_machine: &'scope C,
+            sccs: &'scope [Vec<usize>],
+            scc_callers: &'scope [Vec<usize>],
+            remaining: &'scope [std::sync::atomic::AtomicUsize],
+            slot_results: &'scope [std::sync::OnceLock<Result<Candidates, Error>>],
+        ) where
+            'a: 'scope,
+            F: Fn() -> DescriptorAnalysis<'a> + Sync,
+            C: Fn(
+                    &terminal_psi::TerminalMachine,
+                    &mut DescriptorAnalysis<'a>,
+                ) -> Result<Candidates, Error>
+                + Sync,
+        {
+            let mut analysis = fresh_analysis();
+            let mut current = start_scc;
+            loop {
+                for &slot in &sccs[current] {
+                    let res = compute_machine(&module.machines[slot], &mut analysis);
+                    analysis.release_storage_snapshots();
+                    let _ = slot_results[slot].set(res);
+                }
+                let mut next_inline = None;
+                for &caller_scc in &scc_callers[current] {
+                    if remaining[caller_scc].fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1
+                    {
+                        if next_inline.is_none() {
+                            next_inline = Some(caller_scc);
+                        } else {
+                            scope.spawn(move |s| {
+                                run_candidate_chain(
+                                    s,
+                                    caller_scc,
+                                    module,
+                                    fresh_analysis,
+                                    compute_machine,
+                                    sccs,
+                                    scc_callers,
+                                    remaining,
+                                    slot_results,
+                                );
+                            });
+                        }
+                    }
+                }
+                match next_inline {
+                    Some(next) => current = next,
+                    None => break,
+                }
+            }
+        }
+
+        let fresh_ref = &fresh_analysis;
+        let compute_ref = &compute_machine;
+        let sccs_ref: &[_] = &sccs;
+        let scc_callers_ref: &[_] = &scc_callers;
+        let remaining_ref: &[_] = &remaining;
+        let slot_results_ref: &[_] = &slot_results;
+
+        rayon::scope(|scope| {
+            for scc_id in initial_ready {
+                scope.spawn(move |s| {
+                    run_candidate_chain(
+                        s,
+                        scc_id,
+                        module,
+                        fresh_ref,
+                        compute_ref,
+                        sccs_ref,
+                        scc_callers_ref,
+                        remaining_ref,
+                        slot_results_ref,
+                    );
+                });
+            }
+        });
+
+        slot_results
+            .into_iter()
+            .map(|cell| cell.into_inner().unwrap_or_else(|| Ok(Candidates::new())))
+            .collect()
+    } else {
+        let mut analysis = fresh_analysis();
+        module
+            .machines
+            .iter()
+            .zip(needs_analysis.iter())
+            .map(|(machine, &active)| {
+                if !active {
+                    Ok(Candidates::new())
+                } else {
+                    let res = compute_machine(machine, &mut analysis);
+                    analysis.release_storage_snapshots();
+                    res
+                }
+            })
+            .collect()
+    };
     let mut result = IdTable::default();
     for (machine, candidates) in module.machines.iter().zip(per_machine) {
         let owner = result.push(candidates?);

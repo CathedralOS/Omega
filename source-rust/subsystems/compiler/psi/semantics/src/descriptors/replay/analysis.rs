@@ -383,16 +383,24 @@ impl<'a> DescriptorAnalysis<'a> {
         }
     }
 
+    pub(crate) fn index_rows(
+        machines: &'a [DescriptorMachine],
+    ) -> super::engine::SliceRowsById<'a> {
+        super::engine::SliceRowsById::new(machines)
+    }
+
     pub(crate) fn with_borrowed_storage_slots_precomputed(
         types: &'a [StructuralTypeDeclaration],
         type_index: &'a crate::descriptor_lifetimes::locations::StructuralTypeIndex<'a>,
         machines: &'a [DescriptorMachine],
-        precomputed: &'a [Option<Option<std::sync::Arc<super::engine::Summary>>>],
+        slice_rows: &'a super::engine::SliceRowsById<'a>,
+        precomputed: &'a [std::sync::OnceLock<Option<std::sync::Arc<super::engine::Summary>>>],
     ) -> Self {
-        let mut replay = Replay::with_type_index(
+        let mut replay = Replay::with_type_index_and_rows(
             types,
             type_index,
             machines.into(),
+            slice_rows,
             DescriptorSlotKind::BorrowedStorage,
         );
         replay.precomputed = Some(precomputed);

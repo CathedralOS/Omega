@@ -455,7 +455,7 @@ impl<'a> Replay<'a> {
         if let Some(cached) = self
             .precomputed
             .and_then(|table| table.get(identity.get() as usize))
-            .and_then(Option::as_ref)
+            .and_then(std::sync::OnceLock::get)
         {
             self.summaries.insert(identity, cached.clone());
             return cached.clone();
