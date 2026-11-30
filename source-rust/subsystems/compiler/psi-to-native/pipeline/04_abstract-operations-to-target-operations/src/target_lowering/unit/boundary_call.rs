@@ -452,6 +452,7 @@ pub(crate) fn lower_boundary_call(
                 | BoundaryRealization::NearestIeeeFloatArithmetic(_)
                 | BoundaryRealization::AccessorScalarAccess(_)
                 | BoundaryRealization::EmptyRunRelease
+                | BoundaryRealization::RunPartition(_)
                 | BoundaryRealization::StaticInterrupt { .. }
                 | BoundaryRealization::AccessLifecycle { .. } => {
                     return Err(LoweringError::BoundaryRealizationMismatch(*boundary));

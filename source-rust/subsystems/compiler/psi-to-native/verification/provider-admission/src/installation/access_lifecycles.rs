@@ -194,20 +194,61 @@ pub(crate) fn settle_empty_releases<'execution>(
                 "reached boundary has no Terminal declaration",
             )]);
         };
-        if boundary.declaration.as_ref().map(|row| row.execution)
-            != Some(CheckedBoundaryExecution::EmptyRunRelease)
+        let (mechanism, realization) = match boundary.declaration.as_ref().map(|row| row.execution)
         {
-            continue;
-        }
+            Some(CheckedBoundaryExecution::EmptyRunRelease) => {
+                let fail = |reason: &str| {
+                    vec![Diagnostic::error(format!(
+                        "empty-run release {:?}: {reason}",
+                        boundary.id,
+                    ))]
+                };
+                terminal_semantics::empty_run_release_contract(
+                    &module.types.structural_types,
+                    boundary,
+                )
+                .map_err(fail)?;
+                (
+                    CompilerIntrinsicExecutionIdentity::EmptyRunRelease,
+                    target_vocabulary::BoundaryRealization::EmptyRunRelease,
+                )
+            }
+            Some(CheckedBoundaryExecution::RunPartition(operation)) => {
+                let fail = |reason: &str| {
+                    vec![Diagnostic::error(format!(
+                        "run partition {:?}: {reason}",
+                        boundary.id,
+                    ))]
+                };
+                match operation {
+                    language_core::sealed_intrinsics::RunPartitionOperation::Split => {
+                        terminal_semantics::run_split_contract(
+                            &module.types.structural_types,
+                            boundary,
+                        )
+                        .map_err(fail)?;
+                    }
+                    language_core::sealed_intrinsics::RunPartitionOperation::Merge => {
+                        terminal_semantics::run_merge_contract(
+                            &module.types.structural_types,
+                            boundary,
+                        )
+                        .map_err(fail)?;
+                    }
+                }
+                (
+                    CompilerIntrinsicExecutionIdentity::RunPartition(operation),
+                    target_vocabulary::BoundaryRealization::RunPartition(operation),
+                )
+            }
+            _ => continue,
+        };
         let fail = |reason: &str| {
             vec![Diagnostic::error(format!(
-                "empty-run release {:?}: {reason}",
+                "run custody {:?}: {reason}",
                 boundary.id,
             ))]
         };
-        terminal_semantics::empty_run_release_contract(&module.types.structural_types, boundary)
-            .map_err(fail)?;
-        let mechanism = CompilerIntrinsicExecutionIdentity::EmptyRunRelease;
         policy.classify(mechanism).map_err(|error| {
             fail(&format!(
                 "missing execution classification for {:?}",
@@ -219,9 +260,7 @@ pub(crate) fn settle_empty_releases<'execution>(
         settlements.push(AdmittedBoundarySettlement {
             boundary: boundary.id,
             execution: AdmittedBoundaryExecution::CompilerBuiltin(settled),
-            realization: target_vocabulary::BoundarySettlementRealization::Builtin(
-                target_vocabulary::BoundaryRealization::EmptyRunRelease,
-            ),
+            realization: target_vocabulary::BoundarySettlementRealization::Builtin(realization),
         });
         mechanisms.push(AdmittedTerminalMechanism {
             boundary: boundary.id,

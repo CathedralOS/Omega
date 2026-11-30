@@ -233,7 +233,8 @@ fn settle_boundary<'request>(
                     )]);
                 }
                 target_vocabulary::BoundaryRealization::AccessLifecycle { .. }
-                | target_vocabulary::BoundaryRealization::EmptyRunRelease => {
+                | target_vocabulary::BoundaryRealization::EmptyRunRelease
+                | target_vocabulary::BoundaryRealization::RunPartition(_) => {
                     return Err(vec![Diagnostic::error(
                         "provider execution cannot replace a private access lifecycle",
                     )]);

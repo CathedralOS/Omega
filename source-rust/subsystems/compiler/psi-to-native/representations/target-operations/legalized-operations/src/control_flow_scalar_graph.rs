@@ -193,9 +193,11 @@ impl LegalizedScalarInstruction {
             | LegalizedScalarInstructionKind::SplitActivationClaim {
                 committed_at: committed,
                 ..
-            } => visit(*committed),
+            }
+            | LegalizedScalarInstructionKind::SplitRun { cut: committed, .. } => visit(*committed),
             LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
             | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
+            | LegalizedScalarInstructionKind::MergeRun { .. }
             | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. } => {}
             LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
                 left,
@@ -543,6 +545,38 @@ pub enum LegalizedScalarInstructionKind {
         covered_case: semantic_vocabulary::StructuralCaseId,
         rejected_case: semantic_vocabulary::StructuralCaseId,
         layout: calling_conventions::ConventionalSumLayout,
+    },
+    SplitRun {
+        result: terminal_psi::StructuralOperationResult,
+        source: terminal_psi::StructuralArgument,
+        cut: ValueId,
+        source_base_offset: u32,
+        source_length_offset: u32,
+        source_count_offset: u32,
+        left_base_offset: u32,
+        left_length_offset: u32,
+        left_count_offset: u32,
+        right_base_offset: u32,
+        right_length_offset: u32,
+        right_count_offset: u32,
+        result_byte_size: u32,
+        result_alignment: u32,
+    },
+    MergeRun {
+        result: terminal_psi::StructuralOperationResult,
+        left: terminal_psi::StructuralArgument,
+        right: terminal_psi::StructuralArgument,
+        left_base_offset: u32,
+        left_length_offset: u32,
+        left_count_offset: u32,
+        right_base_offset: u32,
+        right_length_offset: u32,
+        right_count_offset: u32,
+        result_base_offset: u32,
+        result_length_offset: u32,
+        result_count_offset: u32,
+        result_byte_size: u32,
+        result_alignment: u32,
     },
     EstablishNativeCodeLayout {
         result: terminal_psi::StructuralOperationResult,
@@ -1072,6 +1106,8 @@ impl LegalizedScalarInstructionKind {
             | Self::EstablishActivationClaim { result, .. }
             | Self::SplitActivationClaim { result, .. }
             | Self::MergeActivationClaim { result, .. }
+            | Self::SplitRun { result, .. }
+            | Self::MergeRun { result, .. }
             | Self::AccessLifecycle { result, .. }
             | Self::EstablishNativeCodeLayout { result, .. }
             | Self::EstablishRecord { result, .. }

@@ -78,7 +78,10 @@ impl SealedIntrinsic {
     pub fn specializes_bodyless_header(self) -> bool {
         matches!(
             self,
-            Self::OwnedActivation(_) | Self::EmptyRunRelease | Self::StaticInterrupt(_)
+            Self::OwnedActivation(_)
+                | Self::EmptyRunRelease
+                | Self::StaticInterrupt(_)
+                | Self::CompilerPrimitive(CompilerPrimitive::RunPartition(_))
         )
     }
 }
@@ -95,6 +98,7 @@ pub enum CompilerPrimitive {
     FloatSemantics,
     NaturalRanking,
     Collection(CollectionPrimitive),
+    RunPartition(RunPartitionOperation),
     NativeBorrow(NativeBorrow),
 }
 
@@ -255,6 +259,13 @@ pub enum CollectionPrimitive {
     Read,
     Range,
     ArrayView,
+}
+
+/// Repartition the cells already owned by a live run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RunPartitionOperation {
+    Split,
+    Merge,
 }
 
 /// The free placed scalar primitives in core `layout.omg`.
@@ -816,6 +827,22 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "retire_empty",
         BundledFile::CoreRun,
         SealedIntrinsic::EmptyRunRelease,
+    ),
+    row(
+        "run.omg",
+        "split",
+        BundledFile::CoreRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
+            RunPartitionOperation::Split,
+        )),
+    ),
+    row(
+        "run.omg",
+        "merge",
+        BundledFile::CoreRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
+            RunPartitionOperation::Merge,
+        )),
     ),
     row(
         "run.omg",

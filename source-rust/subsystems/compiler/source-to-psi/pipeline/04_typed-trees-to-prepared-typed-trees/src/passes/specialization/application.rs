@@ -309,10 +309,13 @@ pub(super) fn specialize_application(
         return Ok(None);
     }
     bind(program, application, &operands)?;
-    if program
-        .compiler_primitive_schema(callee)
-        .map_err(|_| unserved("compiler primitive has no complete authenticated schema"))?
-        .is_some()
+    if !program
+        .sealed_callable(callee)
+        .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+        && program
+            .compiler_primitive_schema(callee)
+            .map_err(|_| unserved("compiler primitive has no complete authenticated schema"))?
+            .is_some()
     {
         return Ok(None);
     }

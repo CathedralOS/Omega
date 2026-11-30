@@ -465,7 +465,12 @@ fn require_reached_providers(
         .filter_map(|boundary| {
             let declaration = plan.boundary_machine(*boundary)?;
             if declaration.declaration.as_ref().is_some_and(|row| {
-                matches!(row.execution, terminal_psi::CheckedBoundaryExecution::EmptyRunRelease | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_))
+                matches!(
+                    row.execution,
+                    terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                        | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+                        | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                )
             }) {
                 return None;
             }

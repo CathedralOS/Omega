@@ -818,6 +818,20 @@ pub(crate) fn lower_operation(
                     super::run_custody::lower(operation, site, declaration, settlement)
                 }
                 BoundarySettlementRealization::Builtin(
+                    BoundaryRealization::RunPartition(partition),
+                ) => {
+                    let declaration = boundary_machines
+                        .get(boundary)
+                        .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+                    super::run_custody::lower_partition(
+                        operation,
+                        site,
+                        declaration,
+                        settlement,
+                        *partition,
+                    )
+                }
+                BoundarySettlementRealization::Builtin(
                     BoundaryRealization::StaticInterrupt {
                         operation:
                             language_core::static_interrupts::StaticInterruptOperation::Install,

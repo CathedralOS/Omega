@@ -1925,6 +1925,9 @@ activation operation byte (0 for park, 2 for prepare, 3 for step_fixed and 4 for
 and reply handles are created by checked source, not by a wire operation. A park is a
 checked specialization of core's `activation.omg` park, not an installable host
 import. Its owned request and result share the same closed reply type.
+Tag 14 names RunPartition and carries a `u8` operation byte (0 for split, 1 for
+merge); other values reject. It partitions or merges existing live run ownership
+in constant time without accessing payloads or selecting a provider.
 Other tags reject. Earlier formats reject at the header, before any table is
 decoded. Marker 275 retained the structural qualification rows and marker 273's
 machine-contract account of public result lifetimes. It refused formats 271,

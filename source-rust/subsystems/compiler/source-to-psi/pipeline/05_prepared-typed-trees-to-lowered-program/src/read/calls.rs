@@ -2685,18 +2685,22 @@ impl<'t> Program<'t> {
         let packed_target = self
             .entered_machine(invocation.target)
             .unwrap_or(invocation.target);
-        if let Some((
-            language_core::sealed_intrinsics::CompilerPrimitive::PackedInteger(primitive),
-            _,
-        )) = self
+        if !self
             .typed
-            .compiler_primitive_schema(packed_target)
-            .map_err(|_| {
-                refuse_at(
-                    id,
-                    Unserved::Call("packed operation has no complete authenticated schema"),
-                )
-            })?
+            .sealed_callable(packed_target)
+            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+            && let Some((
+                language_core::sealed_intrinsics::CompilerPrimitive::PackedInteger(primitive),
+                _,
+            )) = self
+                .typed
+                .compiler_primitive_schema(packed_target)
+                .map_err(|_| {
+                    refuse_at(
+                        id,
+                        Unserved::Call("packed operation has no complete authenticated schema"),
+                    )
+                })?
         {
             if matches!(call, StaticArgumentCall::Statement(_))
                 || invocation.unsupported

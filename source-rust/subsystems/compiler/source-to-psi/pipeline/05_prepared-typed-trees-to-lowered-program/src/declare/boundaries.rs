@@ -151,6 +151,9 @@ impl BoundaryNamespace {
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::EmptyRunRelease) => {
                     CheckedBoundaryExecution::EmptyRunRelease
                 }
+                Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                    language_core::sealed_intrinsics::CompilerPrimitive::RunPartition(operation),
+                )) => CheckedBoundaryExecution::RunPartition(operation),
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::OwnedActivation(
                     operation,
                 )) => CheckedBoundaryExecution::OwnedActivation(operation),
@@ -351,8 +354,22 @@ impl BoundaryNamespace {
                 membership_requires: header.proof.membership_requires,
                 membership_ensures: header.proof.membership_ensures,
                 scalar_requires: header.proof.requires,
-                scalar_ensures: header.proof.ensures.into_iter().map(|clause| clause.proposition)
-                    .filter(|clause| !matches!(clause, semantic_vocabulary::Proposition::ContentConservation(_))).collect(),
+                scalar_ensures: crate::canonical::clauses(
+                    header
+                        .proof
+                        .ensures
+                        .into_iter()
+                        .map(|clause| clause.proposition)
+                        .filter(|clause| {
+                            !matches!(
+                                clause,
+                                semantic_vocabulary::Proposition::ContentConservation(_)
+                            )
+                        })
+                        .collect(),
+                    crate::canonical::Repeated::Merge,
+                    context,
+                )?,
                 reference_outputs,
                 program_local_root_introductions: Vec::new(),
                 content_guarantees,

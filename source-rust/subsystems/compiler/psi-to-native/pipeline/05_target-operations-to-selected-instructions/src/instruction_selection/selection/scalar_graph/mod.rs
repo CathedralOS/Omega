@@ -626,6 +626,8 @@ pub(crate) fn select_function(
                     LegalizedScalarInstructionKind::EstablishActivationClaim { .. }
                     | LegalizedScalarInstructionKind::SplitActivationClaim { .. }
                     | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::SplitRun { .. }
+                    | LegalizedScalarInstructionKind::MergeRun { .. }
                     | LegalizedScalarInstructionKind::StaticInterrupt { .. }
                     | LegalizedScalarInstructionKind::AccessLifecycle { .. }
                     | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }

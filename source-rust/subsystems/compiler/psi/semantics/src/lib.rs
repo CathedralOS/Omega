@@ -88,7 +88,10 @@ pub use owned_sequence_bounds::closed_owned_sequence_bounds;
 pub use storage::activation_storage;
 pub use storage::borrowed_storage;
 pub use storage::calling_storage::{callback_storage_has_slots, calling_abi_extent_dependencies};
-pub use storage::run_custody::{EmptyRunReleaseContract, empty_run_release_contract};
+pub use storage::run_custody::{
+    EmptyRunReleaseContract, RunDescriptorFields, RunMergeContract, RunSplitContract,
+    empty_run_release_contract, run_merge_contract, run_split_contract,
+};
 pub use storage::storage_dependencies::{
     inline_storage_extent_dependencies, storage_operand_dependencies,
 };

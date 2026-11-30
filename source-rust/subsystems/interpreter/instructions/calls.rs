@@ -3579,6 +3579,15 @@ impl<'artifact> TerminalExecution<'artifact> {
             self.release_empty_run(operation, boundary_declaration)?;
             return Ok(OperationFlow::Advance);
         }
+        if let Some(terminal_psi::CheckedBoundaryExecution::RunPartition(partition)) =
+            boundary_declaration
+                .declaration
+                .as_ref()
+                .map(|row| row.execution)
+        {
+            self.partition_run(operation, partition, boundary_declaration)?;
+            return Ok(OperationFlow::Advance);
+        }
         if boundary_declaration
             .declaration
             .as_ref()

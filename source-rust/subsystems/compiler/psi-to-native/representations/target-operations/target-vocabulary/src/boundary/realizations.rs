@@ -871,6 +871,7 @@ macro_rules! boundary_realization_conversion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundaryRealization {
     EmptyRunRelease,
+    RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
     StaticInterrupt {
         boundary: semantic_vocabulary::BoundaryMachineId,
         operation: language_core::static_interrupts::StaticInterruptOperation,

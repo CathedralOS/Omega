@@ -200,7 +200,8 @@ pub(crate) fn settle_compiler_builtins<'request>(
                 )]);
             }
             CompilerBuiltinExecution::AccessLifecycle { .. }
-            | CompilerBuiltinExecution::EmptyRunRelease => {
+            | CompilerBuiltinExecution::EmptyRunRelease
+            | CompilerBuiltinExecution::RunPartition(_) => {
                 return Err(vec![Diagnostic::error(
                     "private access lifecycle cannot be selected through a provider proposal",
                 )]);
@@ -370,6 +371,7 @@ impl<'a> ResolvedBuiltin<'a> {
             Intrinsic::AccessLifecycle(_)
             | Intrinsic::FixedActivation(_)
             | Intrinsic::EmptyRunRelease
+            | Intrinsic::RunPartition(_)
             | Intrinsic::StaticInterrupt(_) => None,
             _ => SettledCompilerBuiltin::from_identity(
                 mechanism,
@@ -442,6 +444,7 @@ fn compiler_builtin_completion(execution: CompilerBuiltinExecution) -> BoundaryC
         | CompilerBuiltinExecution::AccessLifecycle { .. }
         | CompilerBuiltinExecution::FixedActivation(_)
         | CompilerBuiltinExecution::EmptyRunRelease
+        | CompilerBuiltinExecution::RunPartition(_)
         | CompilerBuiltinExecution::NearestIeeeFloatArithmetic { .. }
         | CompilerBuiltinExecution::AccessorScalarAccess { .. } => BoundaryCompletion::NormalReturn,
     }

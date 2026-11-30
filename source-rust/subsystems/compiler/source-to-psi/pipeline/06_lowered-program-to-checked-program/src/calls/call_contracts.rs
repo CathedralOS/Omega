@@ -499,6 +499,28 @@ impl<'a> MachineCalls<'a> {
 
 /// Releasing an empty run returns the stored extent. Memberships on that exact
 /// field travel with it. Any new membership must name this release as an issuer.
+fn run_partition_returns_memberships(
+    module: &TerminalModule,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+) -> bool {
+    let Ok(merge) =
+        terminal_semantics::run_merge_contract(&module.types.structural_types, boundary)
+    else {
+        return false;
+    };
+    let [left, right] = boundary.structural_parameters.as_slice() else {
+        return false;
+    };
+    merge.result.qualifications.iter().all(|id| {
+        let Some(domain) = module.structural_domain(*id) else {
+            return false;
+        };
+        domain.carrier == merge.result.structural_type
+            && left.qualifications.contains(id)
+            && right.qualifications.contains(id)
+    })
+}
+
 fn empty_release_returns_memberships(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
@@ -703,7 +725,9 @@ pub(crate) fn invocation_with_inputs<'a>(
                 .iter()
                 .any(|formal| !formal.additional_input_qualifications.is_empty())
                 || matches!(&boundary.result, terminal_psi::BoundaryMachineResult::Structural(result)
-                if !result.qualifications.is_empty() && !empty_release_returns_memberships(module, boundary))
+                if !result.qualifications.is_empty()
+                    && !empty_release_returns_memberships(module, boundary)
+                    && !run_partition_returns_memberships(module, boundary))
             {
                 return Err(crate::refusal(
                     RefusalReason::Unsupported,

@@ -264,6 +264,7 @@ pub enum CheckedBoundaryExecution {
     AccessRelocate,
     AccessView,
     EmptyRunRelease,
+    RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
     StaticInterruptInstall,
     StaticInterruptContext,
     StaticInterruptBeginCompletion,
@@ -288,6 +289,7 @@ impl CheckedBoundaryExecution {
             | Self::OwnedActivation(_)
             | Self::HostedPrimitive { .. }
             | Self::EmptyRunRelease
+            | Self::RunPartition(_)
             | Self::AccessInitialize
             | Self::AccessMoveOut
             | Self::AccessRelocate
@@ -307,6 +309,7 @@ impl CheckedBoundaryExecution {
             | Self::OwnedActivation(_)
             | Self::HostedPrimitive { .. }
             | Self::EmptyRunRelease
+            | Self::RunPartition(_)
             | Self::StaticInterruptInstall
             | Self::StaticInterruptContext
             | Self::StaticInterruptBeginCompletion

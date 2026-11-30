@@ -2745,6 +2745,11 @@ pub(crate) fn boundary(
 
     let intrinsic = match execution {
         CheckedBoundaryExecution::EmptyRunRelease => Some(SealedIntrinsic::EmptyRunRelease),
+        CheckedBoundaryExecution::RunPartition(operation) => {
+            Some(SealedIntrinsic::CompilerPrimitive(
+                language_core::sealed_intrinsics::CompilerPrimitive::RunPartition(operation),
+            ))
+        }
         CheckedBoundaryExecution::LayoutTargetFacts => Some(SealedIntrinsic::LayoutTargetFacts),
         CheckedBoundaryExecution::OwnedActivation(operation) => {
             Some(SealedIntrinsic::OwnedActivation(operation))

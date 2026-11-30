@@ -1907,7 +1907,7 @@ fn same_under_captures(
             | ExpressionKind::ByteLiteral(_)
         | ExpressionKind::StorageLocation { .. }
             | ExpressionKind::CollectionMeasure { .. }
-                | ExpressionKind::PackedInteger { .. }
+            | ExpressionKind::PackedInteger { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
                 | ExpressionKind::ByteElement { .. }
             | ExpressionKind::CollectionView { .. }

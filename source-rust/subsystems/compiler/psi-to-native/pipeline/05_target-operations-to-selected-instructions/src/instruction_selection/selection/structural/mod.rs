@@ -35,6 +35,7 @@ pub(in crate::instruction_selection) use crate::instruction_selection::selection
 pub(crate) use block_views::block_entry;
 pub(crate) use entry::entry;
 pub(crate) mod atomic_outcome;
+pub(crate) mod run_partition;
 pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_concatenation;
 pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_copy;
 pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_field_read;
@@ -351,6 +352,7 @@ pub(crate) fn operation(
         | Kind::SplitActivationClaim { .. }
         | Kind::MergeActivationClaim { .. }
         | Kind::ReleaseActivationClaim { .. } => activation_storage::emit(source, builder, row)?,
+        Kind::SplitRun { .. } | Kind::MergeRun { .. } => run_partition::emit(builder, row)?,
         Kind::EstablishNativeCodeLayout { .. } => {
             native_code_layout::establish(source, builder, row)?
         }

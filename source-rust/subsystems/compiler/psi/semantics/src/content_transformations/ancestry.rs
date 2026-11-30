@@ -292,6 +292,42 @@ fn boundary_input_origins(
         .iter()
         .find(|binding| binding.claim == output)
         .ok_or("content ancestry output is absent from its call result")?;
+    if let terminal_psi::OperationKind::BoundaryCall {
+        boundary,
+        completion_receipts,
+        ..
+    } = &operation.kind
+        && let Some(declaration) = module.boundary_machine(*boundary)
+        && let Some(terminal_psi::CheckedBoundaryExecution::RunPartition(partition)) =
+            declaration.declaration.as_ref().map(|row| row.execution)
+    {
+        let expected_inputs = match partition {
+            language_core::sealed_intrinsics::RunPartitionOperation::Split => {
+                crate::storage::run_custody::run_split_contract(
+                    &module.types.structural_types,
+                    declaration,
+                )?;
+                1
+            }
+            language_core::sealed_intrinsics::RunPartitionOperation::Merge => {
+                crate::storage::run_custody::run_merge_contract(
+                    &module.types.structural_types,
+                    declaration,
+                )?;
+                2
+            }
+        };
+        if completion_receipts.len() != expected_inputs {
+            return Err("content ancestry run partition lost an owned input claim");
+        }
+        let mut origins: Vec<ClaimId> = completion_receipts
+            .iter()
+            .map(|receipt| receipt.claim)
+            .collect();
+        origins.sort();
+        origins.dedup();
+        return Ok(origins);
+    }
     let mut origin = None;
     for row in super::boundary_calls::compositions(module, machine, operation)? {
         let (
