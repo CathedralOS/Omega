@@ -2,7 +2,8 @@
   {
     "area": "Core Language",
     "name": "State machines & tail transitions",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/machines.md",
     "task": null,
     "summary": "Explicit state machines, tail-recursive state transitions, and crash/return contracts compile to Psi and native code."
@@ -10,31 +11,35 @@
   {
     "area": "Core Language",
     "name": "Records, sum types & exhaustive `match`",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/data_and_literals.md",
     "task": null,
     "summary": "Data records, tagged sum cases, subjectless guard ladders, and compile-time exhaustiveness checking work across both engines."
   },
   {
     "area": "Core Language",
-    "name": "Fixed-width integers & overflow checking",
-    "status": "implemented",
+    "name": "Fixed & single-word arbitrary integers (`u8`–`u64`, `u13`)",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/numeric_values.md",
     "task": null,
-    "summary": "Signed/unsigned fixed widths (`u8`–`u64`, `i8`–`i64`), checked-by-default overflow and division, plus `Wrapping`, `Saturating`, and `Trapping` policies."
+    "summary": "Fixed widths and single-word arbitrary widths (`u13`, `i24`), checked-by-default overflow and division, plus `Wrapping`, `Saturating`, and `Trapping` policies."
   },
   {
     "area": "Core Language",
-    "name": "Generics & static const parameters",
-    "status": "implemented",
+    "name": "Generics, const params & runtime value binders",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/generics.md",
     "task": null,
-    "summary": "Generic records, machines, and compile-time const parameters (e.g. `Index<5>`) specialize through Psi and native code."
+    "summary": "Generic records, machines, static const parameters (`Index<5>`), and runtime value arguments (`Index<limit>`) specialize cleanly."
   },
   {
     "area": "Core Language",
     "name": "File-scoped modules & visibility",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/modules.md",
     "task": null,
     "summary": "Explicit module imports, private/public visibility, and package-qualified declarations."
@@ -42,47 +47,53 @@
   {
     "area": "Core Language",
     "name": "Nested machine unification",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/machines.md",
     "task": "NESTED-MACHINE-UNIFICATION",
     "summary": "Basic nested machines work; unifying recursive scopes, cyclic arrivals, local inference, and SCC rank measures across all call shapes."
   },
   {
     "area": "Core Language",
-    "name": "Callable-local generics & runtime value binders",
-    "status": "in_progress",
+    "name": "Callable-local generics (`machine<T>`)",
+    "rust_status": "in_progress",
+    "omega_status": "planned",
     "spec": "wiki/spec/language/generics.md",
     "task": "GENERIC-CALLABLE-FAMILIES",
-    "summary": "Adding callable-local type binders (`machine<T>`) and applying value binders to runtime arguments (e.g. `Index<limit>`)."
+    "summary": "Checking callable values whose own signature introduces a type parameter (distinct from an enclosing generic binder)."
   },
   {
     "area": "Core Language",
     "name": "Operation-record implementations & `dropped by`",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/conformances.md",
     "task": "STATIC-MACHINE-MIGRATION",
-    "summary": "Migrating traits and implementations to checked operation records, custom cleanup (`dropped by`), and callback reach."
+    "summary": "Migrating remaining attached `machine Data::op` definitions to checked operation records, custom cleanup (`dropped by`), and callback reach."
   },
   {
     "area": "Core Language",
     "name": "Dynamic `some` packages & owning packages",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "planned",
     "spec": "wiki/spec/language/some_packages.md",
     "task": "RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY",
-    "summary": "Dynamic dispatch works for core cases; finishing named witness openings, envelopes, and owning `some` packages."
+    "summary": "Named openings exist in typing; finishing envelopes, indirect lowering, codec migration, and owning `some` packages."
   },
   {
     "area": "Core Language",
-    "name": "Arbitrary-width (`u13`) & unbounded (`i`/`u`) integers",
-    "status": "in_progress",
+    "name": "Multiword (`>64-bit`) & unbounded (`i`/`u`) integers",
+    "rust_status": "in_progress",
+    "omega_status": "planned",
     "spec": "wiki/spec/language/numeric_values.md",
     "task": "WIDTH-INDEXED-INTEGERS",
-    "summary": "Extending integer carriers to width-indexed families (`u<N>`), multiword native arithmetic, and unbounded mathematical `i`/`u`."
+    "summary": "Adding multiword native arithmetic without hidden allocation, unbounded mathematical `i`/`u`, and width-indexed domain families."
   },
   {
     "area": "Proofs & Safety",
     "name": "Bounds & slice indexing proofs",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/proofs/contracts.md",
     "task": null,
     "summary": "Compile-time array and slice bounds proofs prevent out-of-bounds reads and writes without runtime panics."
@@ -90,7 +101,8 @@
   {
     "area": "Proofs & Safety",
     "name": "Crash contracts (`crashes Trap`)",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/state_contracts.md",
     "task": null,
     "summary": "Callers must discharge crash preconditions or propagate crash obligations explicitly; `crashes Trap false` proves crash-freedom."
@@ -98,7 +110,8 @@
   {
     "area": "Proofs & Safety",
     "name": "Shared & mutable borrows and lifetimes",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/ownership.md",
     "task": null,
     "summary": "Ownership, field-level loans, shared (`@T`) and mutable (`@mutable T`) borrows, and use-after-free prevention."
@@ -106,7 +119,8 @@
   {
     "area": "Proofs & Safety",
     "name": "Termination proofs (`terminates by`)",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/termination.md",
     "task": null,
     "summary": "Structural and natural-order descent proofs verify recursive machines terminate."
@@ -114,7 +128,8 @@
   {
     "area": "Proofs & Safety",
     "name": "Queryable service reach (`reaches` / `invokes`)",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/effects.md",
     "task": null,
     "summary": "Call graphs statically track which external services (filesystem, network, unsafe) any machine or dependency can reach."
@@ -122,7 +137,8 @@
   {
     "area": "Proofs & Safety",
     "name": "Scalar range domains & repair facts",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/language/domains.md",
     "task": "CANONICALIZE-SCALAR-RANGE-CONTRACTS",
     "summary": "Basic scalar range domains work; completing field/case bounds across writes, array updates, and carrier-exact record domains."
@@ -130,7 +146,8 @@
   {
     "area": "Proofs & Safety",
     "name": "Nested structural borrow views",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "planned",
     "spec": "wiki/spec/language/ownership.md",
     "task": "STRUCTURAL-BORROW-IDENTITY",
     "summary": "Extending structural loans to nested slice views whose elements retain borrowed views through return and cleanup."
@@ -138,7 +155,8 @@
   {
     "area": "Proofs & Safety",
     "name": "Multi-participant deadlock & atomic memory model",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "planned",
     "spec": "wiki/spec/language/concurrency.md",
     "task": "DEFAULT-SYNCHRONIZATION-CHECKING",
     "summary": "Single-writer private atomic lock deadlock checks work; extending protocol proofs to multi-participant composition and timeouts."
@@ -146,7 +164,8 @@
   {
     "area": "Proofs & Safety",
     "name": "Parameterized boundary services (`Sensor<Id>`)",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "planned",
     "spec": "wiki/spec/language/effects.md",
     "task": "APPLIED-BOUNDARY-SERVICE-REACH",
     "summary": "Carrying parameterized boundary trait applications and callback result relations through package review."
@@ -154,7 +173,8 @@
   {
     "area": "Proofs & Safety",
     "name": "Structured refusal kinds & diagnostic parity",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/proofs/contracts.md",
     "task": "NEGATIVE-TWIN-REASONS",
     "summary": "Converting ad-hoc diagnostic wording checks to structured refusal kinds and closing remaining message mismatches."
@@ -162,7 +182,8 @@
   {
     "area": "Memory & Layouts",
     "name": "Explicit layouts, fixed arrays & recasts",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/layouts/plans.md",
     "task": null,
     "summary": "Explicit record layout plans, fixed-size arrays, byte views, and proof-gated recasts."
@@ -170,7 +191,8 @@
   {
     "area": "Memory & Layouts",
     "name": "Checked straight-line inline assembly",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "planned",
     "spec": "wiki/spec/language/assembly.md",
     "task": null,
     "summary": "Checked `asm machine` blocks with local transfers and scalar register returns without a general `unsafe` escape hatch."
@@ -178,7 +200,8 @@
   {
     "area": "Memory & Layouts",
     "name": "Allocators, typed runs & generic `Vec`",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/resources/allocation.md",
     "task": "EXTENT-LIBRARY-TRANSFORMS",
     "summary": "Core extent/run contracts exist; renaming Arena to Allocator and delivering checked generic `Vec` over live/vacant runs."
@@ -186,7 +209,8 @@
   {
     "area": "Memory & Layouts",
     "name": "Checked assembly control flow & labels",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "planned",
     "spec": "wiki/spec/language/assembly.md",
     "task": "CHECKED-ASM-LABEL-CONTRACTS",
     "summary": "Extending checked inline assembly to explicit conditional branches, backedges, and full Psi interpreter modeling."
@@ -194,7 +218,8 @@
   {
     "area": "Memory & Layouts",
     "name": "Owned activations & suspension",
-    "status": "planned",
+    "rust_status": "planned",
+    "omega_status": "planned",
     "spec": "wiki/spec/resources/suspension.md",
     "task": "OWNED-ACTIVATIONS",
     "summary": "Activation execution custody with typed replies, suspension leases, and pause-protocol progress contracts."
@@ -202,7 +227,8 @@
   {
     "area": "Build & Packages",
     "name": "Build scripts (`build.omg`) & lockfiles",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/build/declarations.md",
     "task": null,
     "summary": "Declarative `build.omg` products, `omega.lock` dependency pinning, and reachability audits."
@@ -210,7 +236,8 @@
   {
     "area": "Build & Packages",
     "name": "Psi portable IR & `omega run` interpreter",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/build/embedding.md",
     "task": null,
     "summary": "Portable target-neutral Psi compilation, standalone `omega run` interpretation, and `--compare-tests` differential checking."
@@ -218,7 +245,8 @@
   {
     "area": "Build & Packages",
     "name": "Staged builds, delegated I/O & bundled packages",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "planned",
     "spec": "wiki/spec/packages/staged_inputs.md",
     "task": "STAGED-PACKAGE-INPUTS",
     "summary": "Finishing successor Build directory handoff, `Source::Bundled` toolchain selection, and restricted build acceptance."
@@ -226,7 +254,8 @@
   {
     "area": "Build & Packages",
     "name": "Host embedding & live provider replacement",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "planned",
     "spec": "wiki/spec/build/embedding.md",
     "task": "EMBEDDING-SOURCE-TO-HOST",
     "summary": "Finishing embedded entries, independent supplier exports, and runtime provider hot-swap."
@@ -234,7 +263,8 @@
   {
     "area": "Targets & Self-Hosting",
     "name": "Native ELF, Mach-O & PE (Linux x86-64/ARM64, macOS ARM64, Windows x86-64)",
-    "status": "implemented",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/build/command_line.md",
     "task": null,
     "summary": "Direct native executable emission across all four established desktop/server targets, verified against Psi."
@@ -242,17 +272,19 @@
   {
     "area": "Targets & Self-Hosting",
     "name": "Windows ARM64 native target",
-    "status": "in_progress",
+    "rust_status": "in_progress",
+    "omega_status": "planned",
     "spec": "wiki/spec/build/calling_plans.md",
     "task": "WINDOWS-ARM64-TARGET",
     "summary": "Added 2026-11-23; generalizing AArch64 + PE emission, with first physical Windows ARM64 host verification remaining."
   },
   {
     "area": "Targets & Self-Hosting",
-    "name": "Omega-written compiler (self-hosting)",
-    "status": "in_progress",
+    "name": "Omega-written compiler self-rebuild",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
     "spec": "wiki/spec/build/compiler_request.md",
     "task": "OMEGA-PRODUCT-COMPILER-SOURCE",
-    "summary": "Product compiler written in Omega under `source/`; finishing frontend callable aliases, package staging, and bootstrap self-rebuild."
+    "summary": "Rust compiler serves as the reference compiler; Omega-written compiler under `source/` is closing frontend parity and self-rebuild."
   }
 ]

@@ -162,7 +162,8 @@ struct RepoInventory {
 struct FeatureRow {
     area: String,
     name: String,
-    status: String,
+    rust_status: String,
+    omega_status: String,
     spec: String,
     #[serde(default)]
     task: Option<String>,
@@ -343,14 +344,16 @@ fn load_and_validate_features(root: &Path) -> Result<Vec<FeatureRow>, String> {
 
 fn validate_features(features: &[FeatureRow], root: &Path, tasks_md: &str) -> Result<(), String> {
     for row in features {
-        if !matches!(
-            row.status.as_str(),
-            "implemented" | "in_progress" | "planned"
-        ) {
-            return Err(format!(
-                "feature `{}` has invalid status `{}` (expected implemented, in_progress, or planned)",
-                row.name, row.status
-            ));
+        for (compiler, status) in [
+            ("rust_status", row.rust_status.as_str()),
+            ("omega_status", row.omega_status.as_str()),
+        ] {
+            if !matches!(status, "implemented" | "in_progress" | "planned") {
+                return Err(format!(
+                    "feature `{}` has invalid {compiler} `{status}` (expected implemented, in_progress, or planned)",
+                    row.name
+                ));
+            }
         }
         if !root.join(&row.spec).is_file() {
             return Err(format!(
