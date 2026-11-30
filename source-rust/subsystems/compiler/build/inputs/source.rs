@@ -19,9 +19,10 @@ Provenance:
 */
 
 pub(crate) mod anonymous_owner;
-pub(crate) mod canonical_fs;
-mod entry;
 pub mod assembly;
+pub(crate) mod canonical_fs;
+pub(crate) mod diagnostic_locations;
+mod entry;
 pub(crate) mod source_consumption;
 pub mod source_imports;
 pub(crate) mod source_snapshot;

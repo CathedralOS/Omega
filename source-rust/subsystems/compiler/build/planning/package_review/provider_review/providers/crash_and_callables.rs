@@ -1,0 +1,374 @@
+//! Match provider crash routes against boundary contracts and assemble
+//! reviewed boundary callables and service method policies.
+
+use crate::planning::package_review::declarations::unavailable;
+use build_providers::plans::{ServiceMethod, ServiceSchema};
+use diagnostics::Diagnostic;
+use review_evidence::record::{
+    PackagePolicyCallable, PackagePolicyCallableRole, PackagePolicyCrash,
+    PackagePolicyInferredCrash, PackagePolicyMutation, PackagePolicyServiceAuthority,
+    PackagePolicyServiceMethod, PackagePolicyServiceReachDependency, PackagePolicyServiceSignature,
+    PackagePolicyTargetContext, PackagePolicyTermination, PackageReviewCallableSupply,
+    PackageReviewCheckedServiceReach, PackageReviewCrashInterface, PackageReviewInstallationReach,
+    PackageReviewNominalIdentity, PackageReviewServiceIdentity, PackageReviewSignatureParameter,
+    PackageReviewSynchronousInvocation, PackageReviewWriteFrameCompleteness,
+};
+use terminal_psi::{BoundaryMachineDeclaration, TerminalMachine};
+
+/// Whether every crash guard the provider publishes is one its requirement
+/// publishes for the same cause. Proving that a different guard implies the
+/// requirement's is left to the checker's refinement goals; the review accepts
+/// only a guard it can match exactly.
+pub(super) fn crash_routes_within(
+    body: &TerminalMachine,
+    boundary: &BoundaryMachineDeclaration,
+) -> bool {
+    let Some(formals) = boundary.scalar_contract_parameters() else {
+        return false;
+    };
+    routes_within(
+        CrashNamespace {
+            parameter_order: &body.parameter_order,
+            scalars: &body.parameters,
+            structural: &body.structural_parameters,
+            routes: body
+                .contract
+                .crash_routes
+                .iter()
+                .chain(body.contract.declared_crash_routes.iter().flatten())
+                .collect(),
+        },
+        CrashNamespace {
+            parameter_order: &boundary.parameter_order,
+            scalars: &formals,
+            structural: &boundary.structural_parameters,
+            routes: boundary.crash_routes.iter().collect(),
+        },
+    )
+}
+
+/// One callable's published crash routes and the formals their guards name.
+struct CrashNamespace<'a> {
+    parameter_order: &'a [terminal_psi::BoundaryParameterKind],
+    scalars: &'a [terminal_psi::ValueDeclaration],
+    structural: &'a [terminal_psi::StructuralParameterDeclaration],
+    routes: Vec<&'a terminal_psi::CrashRouteBucket>,
+}
+
+/// Each supplied guard is restated in the required positional namespace first:
+/// the supplied scalar and structural formals become the required formals at
+/// the same positions. A guard that names anything else is outside the ceiling.
+fn routes_within(supplied: CrashNamespace<'_>, required: CrashNamespace<'_>) -> bool {
+    use semantic_vocabulary::{Proposition, ScalarTerm};
+    use terminal_psi::CrashRouteGuard;
+    let unconditional = |cause| {
+        required.routes.iter().any(|bucket| {
+            bucket.cause == cause && bucket.alternatives.contains(&CrashRouteGuard::Truth)
+        })
+    };
+    let allowed = |cause, guard: &Proposition| {
+        unconditional(cause)
+            || required
+                .routes
+                .iter()
+                .filter(|bucket| bucket.cause == cause)
+                .any(|bucket| {
+                    bucket.alternatives.iter().any(|allowed| {
+                        matches!(allowed, CrashRouteGuard::Predicate(predicate)
+                        if predicate.proposition() == guard)
+                    })
+                })
+    };
+    if supplied.parameter_order != required.parameter_order
+        || supplied.scalars.len() != required.scalars.len()
+        || supplied.structural.len() != required.structural.len()
+    {
+        return false;
+    }
+    let mut values = Vec::with_capacity(supplied.scalars.len());
+    for (source, target) in supplied.scalars.iter().zip(required.scalars) {
+        if source.scalar_type != target.scalar_type {
+            return false;
+        }
+        values.push((
+            source.id,
+            ScalarTerm::Value {
+                id: target.id,
+                scalar_type: target.scalar_type,
+            },
+        ));
+    }
+    values.sort_unstable_by_key(|(id, _)| *id);
+    let mut places = Vec::with_capacity(supplied.structural.len());
+    for (source, target) in supplied.structural.iter().zip(required.structural) {
+        if source.position != target.position || source.structural_type != target.structural_type {
+            return false;
+        }
+        places.push((source.place, (target.place, Vec::new())));
+    }
+    places.sort_unstable_by_key(|(place, _)| *place);
+    if values.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        || places.windows(2).any(|pair| pair[0].0 == pair[1].0)
+    {
+        return false;
+    }
+    let Ok(context) = semantic_vocabulary::PropositionContext::from_value_types_and_places(
+        supplied
+            .scalars
+            .iter()
+            .map(|value| (value.id, value.scalar_type)),
+        supplied.structural.iter().map(|parameter| {
+            (
+                parameter.place,
+                semantic_vocabulary::StructuralPlaceKind::Parameter {
+                    position: parameter.position,
+                },
+            )
+        }),
+    ) else {
+        return false;
+    };
+    let restate = |guard: &Proposition| -> Option<Proposition> {
+        context.validate(guard).ok()?;
+        terminal_semantics::substitution::substitute_proposition_structural_places_with(
+            &terminal_semantics::substitution::substitute_proposition_values_with(guard, &|id| {
+                values
+                    .binary_search_by_key(&id, |(source, _)| *source)
+                    .ok()
+                    .map(|position| &values[position].1)
+            }),
+            &|place| {
+                places
+                    .binary_search_by_key(&place, |(source, _)| *source)
+                    .ok()
+                    .map(|position| &places[position].1)
+            },
+        )
+        .ok()
+    };
+    supplied.routes.iter().all(|route| {
+        route.alternatives.iter().all(|guard| match guard {
+            CrashRouteGuard::Truth => unconditional(route.cause),
+            CrashRouteGuard::Predicate(predicate) => {
+                restate(predicate.proposition()).is_some_and(|guard| allowed(route.cause, &guard))
+            }
+        })
+    })
+}
+
+/// The declared parts of a boundary requirement's callable. A boundary has no
+/// checked body, so everything a body would add stays empty or opaque.
+pub(super) struct BoundaryCallable {
+    pub(super) identity: PackageReviewNominalIdentity,
+    pub(super) spelling: Option<language_core::OperatorSpelling>,
+    pub(super) lifetime_parameter_count: usize,
+    pub(super) type_parameters: Vec<review_evidence::record::PackagePolicyTypeParameter>,
+    pub(super) conformance_bounds: Vec<review_evidence::record::PackageReviewConformanceBound>,
+    pub(super) parameters: Vec<PackageReviewSignatureParameter>,
+    pub(super) return_type: Option<review_evidence::record::PackageReviewTypeIdentity>,
+    pub(super) contracts: Vec<review_evidence::record::PackageReviewCallableContract>,
+    pub(super) reach: Vec<PackageReviewServiceIdentity>,
+    /// An installation-bound reach stays unresolved until a provider is installed.
+    pub(super) installation: bool,
+    pub(super) synchronous_invocations: Vec<PackageReviewSynchronousInvocation>,
+    pub(super) may_suspend: bool,
+    pub(super) may_block: bool,
+    pub(super) termination: PackagePolicyTermination,
+    pub(super) published_crash: Vec<review_evidence::record::PackagePolicyCrashRoute>,
+}
+
+pub(super) fn boundary_callable(boundary: BoundaryCallable) -> PackagePolicyCallable {
+    let BoundaryCallable {
+        identity,
+        reach,
+        installation,
+        termination,
+        ..
+    } = boundary;
+    PackagePolicyCallable {
+        target_context: PackagePolicyTargetContext::TargetIndependent,
+        role: PackagePolicyCallableRole::Boundary,
+        unresolved_installation_reaches: installation
+            .then(|| PackageReviewInstallationReach {
+                requirement: identity.clone(),
+                upper_bound: reach.clone(),
+            })
+            .into_iter()
+            .collect(),
+        identity,
+        supply: PackageReviewCallableSupply::Boundary,
+        spelling: boundary.spelling,
+        lifetime_parameter_count: boundary.lifetime_parameter_count,
+        type_parameters: boundary.type_parameters,
+        conformance_bounds: boundary.conformance_bounds,
+        parameters: boundary.parameters,
+        return_type: boundary.return_type,
+        conformances: Vec::new(),
+        operator_realizations: Vec::new(),
+        requirement_realizations: Vec::new(),
+        contracts: boundary.contracts,
+        declared_service_reach: Some(reach.clone()),
+        service_reach_dependency: PackagePolicyServiceReachDependency {
+            concrete: if installation { Vec::new() } else { reach },
+            parameters: Vec::new(),
+        },
+        checked_service_reach: PackageReviewCheckedServiceReach::NoCheckedBody,
+        declared_synchronous_invocations: Some(boundary.synchronous_invocations),
+        realized_synchronous_invocations: Vec::new(),
+        capability_flows: Vec::new(),
+        reachable_capability_flows: Vec::new(),
+        checked_may_suspend: false,
+        checked_may_block: false,
+        declared_may_suspend: Some(boundary.may_suspend),
+        declared_may_block: Some(boundary.may_block),
+        declared_termination: Some(termination.clone()),
+        checked_termination: termination,
+        checked_crash: PackagePolicyCrash {
+            interface: PackageReviewCrashInterface::PublishedCeiling,
+            published: boundary.published_crash,
+            structural_runtime_requirements: None,
+            inferred: PackagePolicyInferredCrash::Unknown,
+        },
+        mutation: PackagePolicyMutation {
+            completeness: PackageReviewWriteFrameCompleteness::Opaque,
+            paths: Vec::new(),
+        },
+    }
+}
+
+pub(super) fn check_requirement_result_lifetimes(
+    module: &terminal_psi::TerminalModule,
+    boundary: &BoundaryMachineDeclaration,
+    groups: &[terminal_psi::DeclaredResultLifetime],
+    count: usize,
+    parameters: &[String],
+    result: Option<&str>,
+) -> Result<(), Vec<Diagnostic>> {
+    if groups.is_empty() {
+        return Ok(());
+    }
+    let result =
+        result.ok_or_else(|| unavailable("a declared result for the boundary lifetime groups"))?;
+    let declared = terminal_semantics::references::boundary_result_lifetimes_from_signature(
+        module, boundary, count, parameters, result,
+    )
+    .map_err(unavailable)?;
+    if declared != groups {
+        return Err(unavailable(
+            "boundary result lifetime groups matching the declared signature",
+        ));
+    }
+    Ok(())
+}
+
+/// Project the complete schema once the caller has joined its declaration and
+/// authority. Authored providers and target primitives retain the same fields.
+pub(in crate::planning::package_review) fn service_method_policy(
+    method: &ServiceMethod,
+    schema: &ServiceSchema,
+    requirement: PackageReviewNominalIdentity,
+    requirement_owner: PackageReviewNominalIdentity,
+    signature: PackagePolicyServiceSignature,
+    authority: PackagePolicyServiceAuthority,
+) -> PackagePolicyServiceMethod {
+    PackagePolicyServiceMethod {
+        completion: method.completion,
+        name: method.name.clone(),
+        requirement_owner,
+        requirement,
+        signature,
+        authority,
+        parameter_count: method.parameter_count,
+        parameter_type_identities: method
+            .parameter_type_identities
+            .iter()
+            .map(|identity| schema.identity_text(*identity).to_owned())
+            .collect(),
+        entry_claims: method.entry_claims.clone(),
+        has_result: method.has_result,
+        result_type_identity: method
+            .has_result
+            .then(|| schema.identity_text(method.result_type_identity).to_owned()),
+        domain_memberships: method.domain_memberships.clone(),
+        result_claims: method.result_claims.clone(),
+        service_reach: method.service_reach.clone(),
+        synchronous_invocations: method.synchronous_invocations.clone(),
+        may_suspend: method.may_suspend,
+        may_block: method.may_block,
+        admitted_same_stack_bytes: method.admitted_same_stack_bytes,
+        terminates_guarantee: method.terminates_guarantee,
+        termination_premises: method.termination_premises.clone(),
+        identities: schema.declaration.identities.clone(),
+        calling: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod crash_route_tests {
+    use super::{CrashNamespace, routes_within};
+    use semantic_vocabulary::{CrashCause, Proposition, ScalarTerm, ScalarType, ValueId};
+    use terminal_psi::{
+        BoundaryParameterKind, CrashPredicateTerm, CrashRouteBucket, CrashRouteGuard,
+        ValueDeclaration,
+    };
+
+    fn formal(id: u64) -> ValueDeclaration {
+        ValueDeclaration {
+            id: ValueId::new(id).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: Default::default(),
+        }
+    }
+
+    /// Trap when the two named Boolean values are equal.
+    fn equal(left: u64, right: u64) -> CrashRouteBucket {
+        let value = |id| ScalarTerm::Value {
+            id: ValueId::new(id).unwrap(),
+            scalar_type: ScalarType::Boolean,
+        };
+        CrashRouteBucket {
+            cause: CrashCause::Trap,
+            alternatives: vec![CrashRouteGuard::Predicate(CrashPredicateTerm::new(
+                Proposition::Equal(value(left), value(right)),
+            ))],
+        }
+    }
+
+    #[test]
+    fn a_supplied_guard_is_within_only_the_same_guard_at_the_same_positions() {
+        let order = [BoundaryParameterKind::Scalar; 3];
+        let supplied_formals = [formal(5), formal(6), formal(7)];
+        let required_formals = [formal(1), formal(2), formal(3)];
+        let within = |supplied: &CrashRouteBucket, required: &CrashRouteBucket| {
+            routes_within(
+                CrashNamespace {
+                    parameter_order: &order,
+                    scalars: &supplied_formals,
+                    structural: &[],
+                    routes: vec![supplied],
+                },
+                CrashNamespace {
+                    parameter_order: &order,
+                    scalars: &required_formals,
+                    structural: &[],
+                    routes: vec![required],
+                },
+            )
+        };
+        let unconditional = CrashRouteBucket {
+            cause: CrashCause::Trap,
+            alternatives: vec![CrashRouteGuard::Truth],
+        };
+        assert!(within(&equal(5, 6), &equal(1, 2)));
+        assert!(within(&equal(5, 6), &unconditional));
+        assert!(
+            !within(&equal(5, 6), &equal(1, 3)),
+            "a guard over other formals"
+        );
+        assert!(
+            !within(&equal(9, 6), &equal(1, 2)),
+            "a guard over a name that is no formal"
+        );
+        assert!(!within(&unconditional, &equal(1, 2)));
+    }
+}

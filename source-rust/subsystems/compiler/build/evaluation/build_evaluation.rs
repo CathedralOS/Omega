@@ -82,7 +82,6 @@ pub struct PreparedBuildEvaluation {
     declaration_usage: source_compiler::DeclarationUsageAdvisories,
 }
 
-#[path = "catalog_declaration.rs"]
 mod catalog_declaration;
 pub use catalog_declaration::SourceBuildDeclaration;
 
@@ -310,17 +309,22 @@ pub fn prepare_build_evaluation(
             })?,
         None => Arc::default(),
     };
-    let (prepared, mut providers, entry_constants, source_completion_accounting, mut declaration_usage) =
-        crate::admission::checking::prepare_admitted_build(
-            typed,
-            selected_machine,
-            package_inputs,
-            anonymous_source,
-            &libraries,
-            &interpreter_providers,
-            subject_validation == BuildSubjectValidation::Checked,
-            timings,
-        )?;
+    let (
+        prepared,
+        mut providers,
+        entry_constants,
+        source_completion_accounting,
+        mut declaration_usage,
+    ) = crate::admission::checking::prepare_admitted_build(
+        typed,
+        selected_machine,
+        package_inputs,
+        anonymous_source,
+        &libraries,
+        &interpreter_providers,
+        subject_validation == BuildSubjectValidation::Checked,
+        timings,
+    )?;
     providers.admit_prepared_unsafe_atoms(prepared_unsafe_atoms);
     let constants = match check_only {
         Some((subject, capture)) => {
@@ -335,8 +339,7 @@ pub fn prepare_build_evaluation(
                     timings,
                 )
                 .map_err(|failure| {
-                    failure
-                        .with_source_completion_accounting(source_completion_accounting.clone())
+                    failure.with_source_completion_accounting(source_completion_accounting.clone())
                 })?;
             declaration_usage.extend(&checked_usage);
             checked_constants

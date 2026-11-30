@@ -17,7 +17,6 @@ Provenance:
 - Drift-checked canonical file reading and hashing: `source/source_snapshot/file_read.rs`.
 */
 
-#[path = "source_snapshot_file_read.rs"]
 mod file_read;
 
 #[cfg(unix)]
