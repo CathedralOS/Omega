@@ -432,7 +432,68 @@ impl<'a> Prover<'a> {
             Proposition::Universal { .. } => self
                 .closed(goal.clone())
                 .ok_or("a for-every obligation is not established"),
+            Proposition::PortWritten { port, byte } => self
+                .assembly_effect_by_equality(goal, |fact| match fact {
+                    Proposition::PortWritten {
+                        port: f_port,
+                        byte: f_byte,
+                    } => Some((f_port, port, f_byte, byte)),
+                    _ => None,
+                })
+                .ok_or("the required port write is not established on this path"),
+            Proposition::ModelSpecificWritten { index, value } => {
+                self.assembly_effect_by_equality(goal, |fact| match fact {
+                    Proposition::ModelSpecificWritten {
+                        index: f_index,
+                        value: f_value,
+                    } => Some((f_index, index, f_value, value)),
+                    _ => None,
+                })
+                .ok_or("the required model-specific register write is not established on this path")
+            }
         }
+    }
+
+    fn assembly_effect_by_equality<'g>(
+        &mut self,
+        goal: &'g Proposition,
+        extract: impl Fn(
+            &Proposition,
+        ) -> Option<(&ScalarTerm, &'g ScalarTerm, &ScalarTerm, &'g ScalarTerm)>,
+    ) -> Option<ProofNode> {
+        let mut candidates = Vec::new();
+        for (index, fact) in self.facts.iter().enumerate() {
+            if let Some((f1, g1, f2, g2)) = extract(fact.proposition()) {
+                candidates.push((index, f1.clone(), g1.clone(), f2.clone(), g2.clone()));
+            }
+        }
+        for (index, f1, g1, f2, g2) in candidates {
+            let mut equalities = Vec::new();
+            if f1 != g1 {
+                let Ok(eq) = self.prove(&Proposition::Equal(f1, g1)) else {
+                    continue;
+                };
+                equalities.push(std::sync::Arc::new(eq));
+            }
+            if f2 != g2 {
+                let Ok(eq) = self.prove(&Proposition::Equal(f2, g2)) else {
+                    continue;
+                };
+                equalities.push(std::sync::Arc::new(eq));
+            }
+            let premise = self.facts[index].proof(&self.facts);
+            if equalities.is_empty() {
+                return Some(premise);
+            }
+            return Some(node(
+                goal.clone(),
+                ProofRule::ValueEqualityTransport {
+                    premise: std::sync::Arc::new(premise),
+                    equalities,
+                },
+            ));
+        }
+        None
     }
 
     pub(in crate::proofs::prove) fn by_implication(

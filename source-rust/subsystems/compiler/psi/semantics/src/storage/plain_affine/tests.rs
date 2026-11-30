@@ -1691,6 +1691,8 @@ fn owned_analysis(types: &[StructuralTypeDeclaration]) -> Analysis<'_> {
         reference_candidates: None,
         reference_ends: Vec::new(),
         claim_flow: None,
+        assembly_disposed_parameters: IdSet::default(),
+        must_effect_out: Vec::new(),
     }
 }
 

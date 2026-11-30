@@ -614,6 +614,49 @@ pub(super) fn walk(
         .filter(|parameter| parameter.access != StructuralAccess::Owned)
         .map(|parameter| parameter.place)
         .collect();
+    let mut assembly_disposed_parameters = IdSet::new();
+    let mut has_assembly_disposed = false;
+    if let Some(module) = module {
+        for row in &module.proofs.assembly_linear_disposals {
+            if row.machine != machine.id {
+                continue;
+            }
+            if !matches!(machine.result, TerminalMachineResult::Unit) {
+                return Err(Error::malformed(
+                    "assembly linear disposal requires a unit-returning machine",
+                ));
+            }
+            let Some(param) = machine.structural_parameter(row.parameter) else {
+                return Err(Error::malformed(
+                    "assembly linear disposal names no declared machine parameter",
+                ));
+            };
+            let Some(declaration) = types
+                .get(index(param.structural_type.get())?)
+                .filter(|decl| decl.id == param.structural_type)
+            else {
+                return Err(Error::malformed(
+                    "assembly linear disposal parameter has no structural type",
+                ));
+            };
+            if param.access != StructuralAccess::Owned
+                || param.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+                || !matches!(declaration.shape, StructuralTypeShape::Opaque)
+                || !declaration.owns_linear_claim
+            {
+                return Err(Error::malformed(
+                    "assembly linear disposal requires an owned linear opaque parameter",
+                ));
+            }
+            assembly_disposed_parameters.insert(row.parameter);
+            has_assembly_disposed = true;
+        }
+    }
+    let must_effect_out = if !has_assembly_disposed {
+        Vec::new()
+    } else {
+        compute_must_execute_completion_effect(machine, first)?
+    };
     let mut analysis = Analysis {
         module,
         fences: walks.map(MachineAffine::fences),
@@ -634,6 +677,8 @@ pub(super) fn walk(
         reference_ends: Vec::new(),
         claim_flow,
         index_relations: None,
+        assembly_disposed_parameters,
+        must_effect_out,
     };
     if needs_backing {
         analysis.prepare_residences(
@@ -859,4 +904,80 @@ pub(super) fn validate_successor(
         }
     }
     Ok(())
+}
+
+/// Forward must-execute intersection over `machine.blocks`: `out[b]` is true
+/// iff every path from `entry` through block `b` executes at least one checked
+/// hardware completion write (`PortWrite` or `ModelSpecificWrite`).
+fn compute_must_execute_completion_effect(
+    machine: &TerminalMachine,
+    entry: usize,
+) -> Result<Vec<bool>, Error> {
+    let count = machine.blocks.len();
+    let has_effect: Vec<bool> = machine
+        .blocks
+        .iter()
+        .map(|block| {
+            block.operations.iter().any(|op| {
+                matches!(
+                    op.kind,
+                    terminal_psi::OperationKind::PortWrite { .. }
+                        | terminal_psi::OperationKind::RegisterAccess {
+                            event: terminal_psi::RegisterAccessEvent::PortWrite { .. }
+                                | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. },
+                            ..
+                        }
+                )
+            })
+        })
+        .collect();
+    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for (idx, block) in machine.blocks.iter().enumerate() {
+        for target in block.terminator.successor_targets() {
+            let target_idx = index(target.get())?;
+            if target_idx >= count {
+                return Err(Error::malformed("successor block is outside the machine"));
+            }
+            if !succs[idx].contains(&target_idx) {
+                succs[idx].push(target_idx);
+            }
+        }
+    }
+    let mut reachable = vec![false; count];
+    let mut worklist = std::collections::VecDeque::new();
+    reachable[entry] = true;
+    worklist.push_back(entry);
+    while let Some(block) = worklist.pop_front() {
+        for &next in &succs[block] {
+            if !reachable[next] {
+                reachable[next] = true;
+                worklist.push_back(next);
+            }
+        }
+    }
+    let mut must_in = vec![true; count];
+    must_in[entry] = false;
+    let mut must_out: Vec<bool> = (0..count)
+        .map(|b| reachable[b] && (must_in[b] || has_effect[b]))
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for b in 0..count {
+            if !reachable[b] {
+                continue;
+            }
+            for &s in &succs[b] {
+                if !must_out[b] && must_in[s] {
+                    must_in[s] = false;
+                    let next_out = has_effect[s];
+                    if must_out[s] != next_out {
+                        must_out[s] = next_out;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    Ok(must_out)
 }

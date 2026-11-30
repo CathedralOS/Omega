@@ -397,6 +397,8 @@ struct Analysis<'a> {
     reference_ends: Vec<ReferenceEnd>,
     claim_flow: Option<claims::Flow<'a>>,
     index_relations: Option<IndexRelations>,
+    assembly_disposed_parameters: IdSet<PlaceId>,
+    must_effect_out: Vec<bool>,
 }
 
 mod analysis_access;

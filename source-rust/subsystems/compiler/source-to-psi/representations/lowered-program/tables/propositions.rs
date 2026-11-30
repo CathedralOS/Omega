@@ -45,6 +45,8 @@ enum Node {
     Squash(FactId),
     Boxed(FactId),
     Universal(StructuralTypeId, PlaceId, FactId),
+    PortWritten(TermId, TermId),
+    ModelSpecificWritten(TermId, TermId),
 }
 
 type Conversion = (
@@ -179,6 +181,13 @@ impl MachinePropositions {
                     P::Universal {
                         carrier, binder, ..
                     } => Node::Universal(*carrier, *binder, parts[0]),
+                    P::PortWritten { port, byte } => {
+                        Node::PortWritten(self.terms.intern(port), self.terms.intern(byte))
+                    }
+                    P::ModelSpecificWritten { index, value } => Node::ModelSpecificWritten(
+                        self.terms.intern(index),
+                        self.terms.intern(value),
+                    ),
                 };
                 output.truncate(start);
                 FactId(self.rows.intern(node))
@@ -295,6 +304,14 @@ impl MachinePropositions {
                         carrier,
                         binder,
                         body: child(),
+                    },
+                    Node::PortWritten(port, byte) => P::PortWritten {
+                        port: self.terms.term(port),
+                        byte: self.terms.term(byte),
+                    },
+                    Node::ModelSpecificWritten(index, value) => P::ModelSpecificWritten {
+                        index: self.terms.term(index),
+                        value: self.terms.term(value),
                     },
                 }
             },

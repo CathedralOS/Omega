@@ -85,7 +85,6 @@ pub use crate::machines::{
     TerminalRankedScc, Terminator, TrappingIntegerOperation, TrappingIntegerPrimitive,
     structural_parameter_position,
 };
-pub use crate::proofs::ProgramProofs;
 pub use crate::proofs::certificates::{
     AdmissionEvidence, AdmissionKind, CertificateEnvelope, CorrelatedAffineBranchWitness,
     CorrelatedAffineStepWitness, EvidenceRoute, IntegerAffineWitness, IntegerCastChainWitness,
@@ -100,6 +99,7 @@ pub use crate::proofs::proof_application_scope::{
 };
 pub use crate::proofs::theorem_parameters::*;
 pub use crate::proofs::theorems::*;
+pub use crate::proofs::{AssemblyLinearDisposal, ProgramProofs};
 pub use crate::scalars::ScalarDeclarations;
 pub use crate::scalars::folded_constants::*;
 pub use crate::scalars::scalar_applications::{

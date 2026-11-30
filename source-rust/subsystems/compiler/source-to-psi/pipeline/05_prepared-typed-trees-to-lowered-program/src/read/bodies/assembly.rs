@@ -1174,9 +1174,17 @@ impl Program<'_> {
                     unreachable!()
                 };
                 let fact = typed.proof_facts.get(fact.fact);
-                let expression = self.fact(id, fact)?;
-                block_source = SourceOrigin::of(typed.expression_table.source_span(expression));
-                requires.push(self.clause(id, &scope, expression)?);
+                if let crate::source_state::domain::ProofFact::Proposition(application) = fact {
+                    let (clause, text) = self.named_proposition(id, &scope, application)?;
+                    if let Some(span) = text.source {
+                        block_source = SourceOrigin::of(span);
+                    }
+                    requires.push(clause);
+                } else {
+                    let expression = self.fact(id, fact)?;
+                    block_source = SourceOrigin::of(typed.expression_table.source_span(expression));
+                    requires.push(self.clause(id, &scope, expression)?);
+                }
             }
             let tail = &local[requires_count..];
             let body_end = tail
@@ -1275,11 +1283,22 @@ impl Program<'_> {
                     unreachable!()
                 };
                 let fact = typed.proof_facts.get(fact.fact);
-                let expression = self.fact(id, fact)?;
-                if matches!(block_source, SourceOrigin::Unpositioned(_)) {
-                    block_source = SourceOrigin::of(typed.expression_table.source_span(expression));
+                if let crate::source_state::domain::ProofFact::Proposition(application) = fact {
+                    let (clause, text) = self.named_proposition(id, &scope, application)?;
+                    if matches!(block_source, SourceOrigin::Unpositioned(_))
+                        && let Some(span) = text.source
+                    {
+                        block_source = SourceOrigin::of(span);
+                    }
+                    ensures.push(clause);
+                } else {
+                    let expression = self.fact(id, fact)?;
+                    if matches!(block_source, SourceOrigin::Unpositioned(_)) {
+                        block_source =
+                            SourceOrigin::of(typed.expression_table.source_span(expression));
+                    }
+                    ensures.push(self.clause(id, &scope, expression)?);
                 }
-                ensures.push(self.clause(id, &scope, expression)?);
             }
             let exit = match block.exit {
                 AssemblyExit::Fallthrough | AssemblyExit::Adjacent => {

@@ -72,7 +72,7 @@ impl Program<'_> {
             .map(|(proposition, _)| proposition)
     }
 
-    pub(super) fn named_proposition(
+    pub(in crate::read) fn named_proposition(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
@@ -106,12 +106,6 @@ impl Program<'_> {
         let definition = typed
             .proposition_definition_by_symbol(proposition_symbol)
             .ok_or_else(|| unserved("named proposition without its declaration"))?;
-        let PropositionBody::Transparent { proposition } = &definition.body else {
-            return Err(unserved("named proposition declared without a formula"));
-        };
-        if !definition.binders.is_empty() || !application.binder_arguments.is_empty() {
-            return Err(unserved("named proposition with a binder"));
-        }
         let parameters = typed
             .state_parameters
             .span(definition.parameters)
@@ -119,34 +113,126 @@ impl Program<'_> {
         let arguments = typed
             .expression_table
             .expression_handles(application.arguments);
+        if !definition.binders.is_empty() || !application.binder_arguments.is_empty() {
+            return Err(unserved("named proposition with a binder"));
+        }
         if parameters.len() != arguments.len() {
             return Err(unserved(
                 "named proposition applied to the wrong number of arguments",
             ));
         }
-        // A proposition's formula may apply another, never itself.
-        if self
-            .applied_propositions
-            .iter()
-            .any(|applied| applied.declaration == Some(definition.symbol))
-        {
-            return Err(unserved("recursive named proposition"));
-        }
-        self.applied_propositions.push(AppliedProposition {
-            declaration: Some(definition.symbol),
-            arguments: parameters
-                .iter()
-                .zip(arguments)
-                .map(|(parameter, &argument)| (parameter.symbol, argument))
-                .collect(),
-        });
-        let read = match proposition {
-            PropositionFormula::BooleanExpression(formula) => self.clause(id, scope, *formula),
-            PropositionFormula::Application(inner) => self
-                .named_proposition(id, scope, inner)
-                .map(|(clause, _)| clause),
+        let read = match &definition.body {
+            PropositionBody::Transparent { proposition } => {
+                // A proposition's formula may apply another, never itself.
+                if self
+                    .applied_propositions
+                    .iter()
+                    .any(|applied| applied.declaration == Some(definition.symbol))
+                {
+                    return Err(unserved("recursive named proposition"));
+                }
+                self.applied_propositions.push(AppliedProposition {
+                    declaration: Some(definition.symbol),
+                    arguments: parameters
+                        .iter()
+                        .zip(arguments)
+                        .map(|(parameter, &argument)| (parameter.symbol, argument))
+                        .collect(),
+                });
+                let read = match proposition {
+                    PropositionFormula::BooleanExpression(formula) => {
+                        self.clause(id, scope, *formula)
+                    }
+                    PropositionFormula::Application(inner) => self
+                        .named_proposition(id, scope, inner)
+                        .map(|(clause, _)| clause),
+                };
+                self.applied_propositions.pop();
+                read
+            }
+            PropositionBody::Primitive => {
+                use language_core::core_vocabulary::{AssemblyEffect, CoreVocabulary};
+                use semantic_vocabulary::{IntegerSign, IntegerType};
+                match typed.core_vocabulary(definition.symbol) {
+                    Some(CoreVocabulary::AssemblyEffect(AssemblyEffect::PortWritten)) => {
+                        let u16_ty = ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, 16)
+                                .expect("u16 is a valid integer carrier"),
+                        );
+                        let u8_ty = ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, 8)
+                                .expect("u8 is a valid integer carrier"),
+                        );
+                        let (prop, formed) = self.with_clause_arguments(id, |program| {
+                            let (port, port_ty) = program
+                                .clause_term(
+                                    id,
+                                    scope,
+                                    arguments[0],
+                                    ClauseUse::Scalar(Some(u16_ty)),
+                                )?
+                                .scalar(id)?;
+                            let (byte, byte_ty) = program
+                                .clause_term(
+                                    id,
+                                    scope,
+                                    arguments[1],
+                                    ClauseUse::Scalar(Some(u8_ty)),
+                                )?
+                                .scalar(id)?;
+                            if port_ty.scalar() != Some(u16_ty) || byte_ty.scalar() != Some(u8_ty) {
+                                return Err(unserved(
+                                    "port_written requires a u16 port and a u8 byte",
+                                ));
+                            }
+                            Ok(Proposition::PortWritten { port, byte })
+                        })?;
+                        self.form_call_arguments(id, prop, formed)
+                    }
+                    Some(CoreVocabulary::AssemblyEffect(AssemblyEffect::ModelSpecificWritten)) => {
+                        let u32_ty = ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, 32)
+                                .expect("u32 is a valid integer carrier"),
+                        );
+                        let u64_ty = ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, 64)
+                                .expect("u64 is a valid integer carrier"),
+                        );
+                        let (prop, formed) = self.with_clause_arguments(id, |program| {
+                            let (index, index_ty) = program
+                                .clause_term(
+                                    id,
+                                    scope,
+                                    arguments[0],
+                                    ClauseUse::Scalar(Some(u32_ty)),
+                                )?
+                                .scalar(id)?;
+                            let (value, value_ty) = program
+                                .clause_term(
+                                    id,
+                                    scope,
+                                    arguments[1],
+                                    ClauseUse::Scalar(Some(u64_ty)),
+                                )?
+                                .scalar(id)?;
+                            if index_ty.scalar() != Some(u32_ty)
+                                || value_ty.scalar() != Some(u64_ty)
+                            {
+                                return Err(unserved(
+                                    "model_specific_written requires a u32 index and a u64 value",
+                                ));
+                            }
+                            Ok(Proposition::ModelSpecificWritten { index, value })
+                        })?;
+                        self.form_call_arguments(id, prop, formed)
+                    }
+                    _ => return Err(unserved("named proposition declared without a formula")),
+                }
+            }
+            PropositionBody::Witness { .. } => {
+                return Err(unserved("named proposition declared without a formula"));
+            }
         };
-        self.applied_propositions.pop();
         let mut text = ClauseText {
             source: arguments
                 .first()

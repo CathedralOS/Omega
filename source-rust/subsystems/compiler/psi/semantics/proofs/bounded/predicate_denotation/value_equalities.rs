@@ -183,6 +183,14 @@ impl<'input> ValueEqualities<'input> {
             | Proposition::Universal { body: inner, .. } => {
                 changed |= self.proposition_in_place(inner, budget, depth + 1, active)?;
             }
+            Proposition::PortWritten { port, byte } => {
+                changed |= self.scalar_in_place(port, budget, depth + 1, active)?;
+                changed |= self.scalar_in_place(byte, budget, depth + 1, active)?;
+            }
+            Proposition::ModelSpecificWritten { index, value } => {
+                changed |= self.scalar_in_place(index, budget, depth + 1, active)?;
+                changed |= self.scalar_in_place(value, budget, depth + 1, active)?;
+            }
             Proposition::IeeeFloatComparison { .. }
             | Proposition::StructuralCaseMembership { .. }
             | Proposition::ContentConservation(_)

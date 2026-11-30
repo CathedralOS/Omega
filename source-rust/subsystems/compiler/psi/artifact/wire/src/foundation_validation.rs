@@ -360,6 +360,11 @@ pub(crate) fn validate_structural_foundation(
     validate_boundary_application_operations(module)?;
     validate_callback_registrars(module)?;
     installed_interrupts::validate(module)?;
+    for disposal in &module.proofs.assembly_linear_disposals {
+        if module.machine(disposal.machine).is_none() {
+            return malformed("assembly linear disposal references an unknown machine");
+        }
+    }
     for domain in &module.types.structural_domains {
         if module.identities.text(domain.subject_identity).is_none() {
             return malformed("structural domain has an out-of-range subject application identity");

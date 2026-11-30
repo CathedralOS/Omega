@@ -138,6 +138,14 @@ impl PredicateBudget {
             | Proposition::Squash(inner)
             | Proposition::Boxed(inner)
             | Proposition::Universal { body: inner, .. } => self.proposition(inner, depth + 1)?,
+            Proposition::PortWritten { port, byte } => {
+                self.scalar(port, depth + 1)?;
+                self.scalar(byte, depth + 1)?;
+            }
+            Proposition::ModelSpecificWritten { index, value } => {
+                self.scalar(index, depth + 1)?;
+                self.scalar(value, depth + 1)?;
+            }
             Proposition::Truth | Proposition::Falsehood | Proposition::Atom(_) => {}
         }
         Ok(())

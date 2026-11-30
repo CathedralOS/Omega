@@ -157,6 +157,9 @@ impl ClaimsState {
         }
         Ok(moved)
     }
+    pub(super) fn retire_assembly_disposed(&mut self, place: PlaceId) {
+        let _ = self.take_at(place, |claim| claim.path.is_empty());
+    }
     pub(super) fn require_empty_return(&self) -> Result<(), Error> {
         if self.live_count != 0 {
             return Err(Error::unsupported(

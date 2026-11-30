@@ -705,3 +705,262 @@ crashes Trap
         "GdtEntries = 1 must be refused by the lowered-form checker: {bad_verdicts:?}"
     );
 }
+
+#[test]
+fn assembly_port_write_completes_interrupt_acknowledgement_and_rejects_counterexamples() {
+    use crate::RouteVerdict;
+    use crate::tests::build_purpose::{package, roster, symbol};
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("assembly_model.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("interrupt.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+        core!("static_interrupt.omg"),
+    ];
+
+    let positive = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/assembly_model.omg;
+use {omega}/language/core/interrupt.omg;
+use {omega}/language/core/static_interrupt.omg;
+
+public PicTimerAcknowledgement satisfies |interrupt|::InterruptAcknowledgementCompletion {
+    machine complete(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::PortIo
+    ensures |assembly_model|::port_written(0x20, 0x20)
+    crashes none
+    {
+        asm ensures |assembly_model|::port_written(0x20, 0x20) {
+            out 0x20, 0x20
+        }
+    }
+}
+
+machine main(
+    acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+)
+reaches |assembly|::MachineControl + |assembly|::PortIo
+crashes Trap
+{
+    |static_interrupt|::complete_installed_interrupt::<PicTimerAcknowledgement::complete>(acknowledgement);
+}
+"#;
+
+    let run = |text: &str| {
+        let program = frontier_with_core(text, "", DependencyScope::Product, &core);
+        let prepared = crate::preparation::prepare_typed_trees(program, &[], &[]).unwrap();
+        let entry = symbol(prepared.trees(), "main");
+        let lowered = crate::lowering::prepare_compilation(
+            &prepared,
+            roster(&[entry], &[Some(package())], DependencyScope::Product),
+            terminal_codec::TerminalPublication::Portable,
+        );
+        match lowered {
+            Err(error) => Err(format!("lowering refused: {error:?}")),
+            Ok(lowered) => Ok(crate::judge_compilation(lowered.program)),
+        }
+    };
+
+    let mut verdicts = run(positive).expect("positive PIC EOI provider must lower");
+    let accepted = match verdicts.remove(0) {
+        Ok(RouteVerdict::Accepted(accepted)) => accepted,
+        other => panic!("positive PIC EOI provider must accept: {other:?}"),
+    };
+    assert!(
+        verdicts
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "all compilation forms must accept: {verdicts:?}"
+    );
+    let module = &accepted.elaboration.module;
+    assert_eq!(module.proofs.assembly_linear_disposals.len(), 1);
+    let encoded =
+        terminal_codec::encode_module(module).expect("PIC EOI module must encode cleanly");
+    let decoded = terminal_codec::decode_module(&encoded)
+        .expect("PIC EOI module must pass full wire and plain_affine validation");
+    assert_eq!(
+        decoded.proofs.assembly_linear_disposals,
+        module.proofs.assembly_linear_disposals
+    );
+
+    // Wire tampering: pointing an assembly linear disposal at a missing machine
+    // must be rejected during wire validation.
+    let mut tampered = decoded;
+    tampered.proofs.assembly_linear_disposals[0].machine =
+        semantic_vocabulary::MachineId::new(999_999).unwrap();
+    assert!(
+        terminal_codec::encode_module(&tampered)
+            .and_then(|bytes| terminal_codec::decode_module(&bytes))
+            .is_err(),
+        "assembly linear disposal referencing an unknown machine must be rejected"
+    );
+
+    // Negative twin 1: wrong I/O port fails `port_written(0x20, 0x20)`.
+    let wrong_port = positive.replace("out 0x20, 0x20", "out 0x21, 0x20");
+    let wrong_port_result = run(&wrong_port);
+    assert!(
+        matches!(
+            &wrong_port_result,
+            Ok(verdicts)
+                if verdicts
+                    .iter()
+                    .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }) | Err(_)))
+        ),
+        "wrong I/O port must be rejected by the lowered-form checker: {wrong_port_result:?}"
+    );
+
+    // Negative twin 2: wrong byte fails `port_written(0x20, 0x20)`.
+    let wrong_byte = positive.replace("out 0x20, 0x20", "out 0x20, 0x21");
+    let wrong_byte_result = run(&wrong_byte);
+    assert!(
+        matches!(
+            &wrong_byte_result,
+            Ok(verdicts)
+                if verdicts
+                    .iter()
+                    .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }) | Err(_)))
+        ),
+        "wrong EOI byte must be rejected by the lowered-form checker: {wrong_byte_result:?}"
+    );
+
+    // Negative twin 3: `nop` without a port or MSR write leaves linear
+    // `acknowledgement` unconsumed.
+    let nop_only = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/interrupt.omg;
+use {omega}/language/core/static_interrupt.omg;
+
+public NopAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
+    machine complete(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::PortIo
+    crashes none
+    {
+        asm { nop }
+    }
+}
+
+machine main(
+    acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+)
+reaches |assembly|::MachineControl + |assembly|::PortIo
+crashes Trap
+{
+    |static_interrupt|::complete_installed_interrupt::<NopAck::complete>(acknowledgement);
+}
+"#;
+    let nop_result = run(nop_only);
+    assert!(
+        nop_result.is_err()
+            || nop_result.as_ref().is_ok_and(|verdicts| verdicts
+                .iter()
+                .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }) | Err(_)))),
+        "nop-only completion must leave linear acknowledgement unconsumed: {nop_result:?}"
+    );
+
+    // Negative twin 4: conditional bypass branch that skips the port write
+    // leaves linear `acknowledgement` unconsumed along that path.
+    let bypass_branch = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/interrupt.omg;
+use {omega}/language/core/static_interrupt.omg;
+
+public BypassAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
+    machine complete(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::PortIo
+    crashes none
+    {
+        let flag: bool = true;
+        transition flag {
+            true -> do_eoi(acknowledgement),
+            false -> skip_eoi(acknowledgement)
+        }
+        machine do_eoi(
+            acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+        )
+        reaches |assembly|::PortIo
+        crashes none
+        {
+            asm { out 0x20, 0x20 }
+        }
+        machine skip_eoi(
+            acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+        )
+        reaches |assembly|::PortIo
+        crashes none
+        {
+            asm { nop }
+        }
+    }
+}
+
+machine main(
+    acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+)
+reaches |assembly|::MachineControl + |assembly|::PortIo
+crashes Trap
+{
+    |static_interrupt|::complete_installed_interrupt::<BypassAck::complete>(acknowledgement);
+}
+"#;
+    let bypass_result = run(bypass_branch);
+    assert!(
+        bypass_result.is_err()
+            || bypass_result.as_ref().is_ok_and(|verdicts| verdicts
+                .iter()
+                .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }) | Err(_)))),
+        "conditional bypass branch must be rejected: {bypass_result:?}"
+    );
+
+    // Negative twin 5: an ordinary machine (not implementing
+    // `InterruptAcknowledgementCompletion::complete`) cannot dispose linear
+    // `InterruptAcknowledgement` by emitting `out 0x20, 0x20`.
+    let non_provider = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/interrupt.omg;
+
+machine main(
+    acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+)
+reaches |assembly|::PortIo
+crashes none
+{
+    asm { out 0x20, 0x20 }
+}
+"#;
+    let non_provider_result = run(non_provider);
+    assert!(
+        non_provider_result.is_err()
+            || non_provider_result.as_ref().is_ok_and(|verdicts| verdicts
+                .iter()
+                .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }) | Err(_)))),
+        "ordinary machine must not dispose linear acknowledgement via raw port write: {non_provider_result:?}"
+    );
+}

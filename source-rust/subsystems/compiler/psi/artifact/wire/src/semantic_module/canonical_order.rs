@@ -241,6 +241,14 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .map(|c| (c.machine, c.operation)),
         "operation crash contracts by machine and operation"
     );
+    check_order!(
+        module
+            .proofs
+            .assembly_linear_disposals
+            .iter()
+            .map(|d| (d.machine, d.parameter)),
+        "assembly linear disposals by machine and parameter"
+    );
     for contract in &module.proofs.operation_crash_contracts {
         if contract.published_routes.is_empty() {
             return Err(noncanonical!(
