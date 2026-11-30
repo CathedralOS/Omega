@@ -1021,3 +1021,129 @@ machine build_entry() blocks crashes Abort crashes Trap {
     .unwrap();
     assert_sync_rejected("Attack 7: 3-way circular completion promise", &v7);
 }
+
+#[test]
+fn redteam_round2_literature_deadlocks() {
+    let assert_sync_rejected = |name: &str, verdict: &RouteVerdict| match verdict {
+        RouteVerdict::Rejected {
+            violations,
+            unproved,
+            ..
+        } if !violations.is_empty() || !unproved.is_empty() => {}
+        other => panic!("{name} must be rejected as a deadlock or unproved wait: {other:?}"),
+    };
+
+    // Attack 8: RWLock read-to-write upgrade deadlock (reader increments count, then spins for 0 to write).
+    let attack_8 = r#"
+data RwLock { state: AtomicU32; }
+machine read_lock(rw: @RwLock) {
+    let _: u32 = rw.state.fetch_add(1u32, ReceivePublish);
+}
+machine write_lock(rw: @RwLock) {
+    transition rw.state.load(Receive) != 0u32 {
+        true -> write_lock(rw),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine build_entry() {
+    let mutable rw: RwLock;
+    rw.state.store(0, Publish);
+    read_lock(@rw);
+    write_lock(@rw);
+}
+"#;
+    let v8 = judge_build_published(attack_8, &[], terminal_codec::TerminalPublication::Portable)
+        .unwrap();
+    assert_sync_rejected("Attack 8: RWLock read->write upgrade deadlock", &v8);
+
+    // Attack 9: Ticket lock double-acquire self-deadlock.
+    let attack_9 = r#"
+data TicketLock { next: AtomicU32; serving: AtomicU32; }
+machine spin_ticket(lock: @TicketLock, my_ticket: u32) {
+    transition lock.serving.load(Receive) != my_ticket {
+        true -> spin_ticket(lock, my_ticket),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine ticket_lock(lock: @TicketLock) {
+    let my_ticket: u32 = lock.next.fetch_add(1u32, ReceivePublish);
+    spin_ticket(lock, my_ticket);
+}
+machine build_entry() {
+    let mutable lock: TicketLock;
+    lock.next.store(0, Publish);
+    lock.serving.store(0, Publish);
+    ticket_lock(@lock);
+    ticket_lock(@lock);
+}
+"#;
+    let v9 = judge_build_published(attack_9, &[], terminal_codec::TerminalPublication::Portable)
+        .unwrap();
+    assert_sync_rejected("Attack 9: Ticket lock double-acquire deadlock", &v9);
+
+    // Attack 10: Seqlock writer-calls-reader reentrancy deadlock.
+    let attack_10 = r#"
+data SeqLock { seq: AtomicU32; }
+machine seq_read_wait(s: @SeqLock) {
+    transition (s.seq.load(Receive) & 1u32) != 0u32 {
+        true -> seq_read_wait(s),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine build_entry() {
+    let mutable s: SeqLock;
+    s.seq.store(0, Publish);
+    let _: u32 = s.seq.fetch_add(1u32, ReceivePublish);
+    seq_read_wait(@s);
+}
+"#;
+    let v10 = judge_build_published(
+        attack_10,
+        &[],
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected("Attack 10: Seqlock writer->reader reentrancy", &v10);
+
+    // Attack 11: Dynamic array-index lock aliasing without i != j precondition.
+    let attack_11 = r#"
+data Lock { word: AtomicU32; }
+data Table { locks: [Lock; 4]; }
+machine acquire(lock: @Lock) {
+    let prev: u32 = lock.word.swap(1, ReceivePublish);
+    transition prev == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine release(lock: @Lock) { lock.word.store(0, Publish); }
+machine acquire_pair(t: @Table, i: u64, j: u64) requires i < 4u64 requires j < 4u64 {
+    acquire(@t.locks[i]);
+    acquire(@t.locks[j]);
+    release(@t.locks[j]);
+    release(@t.locks[i]);
+}
+machine build_entry(i: u64, j: u64) requires i < 4u64 requires j < 4u64 {
+    let mutable t: Table;
+    t.locks[0u64].word.store(0, Publish);
+    t.locks[1u64].word.store(0, Publish);
+    t.locks[2u64].word.store(0, Publish);
+    t.locks[3u64].word.store(0, Publish);
+    acquire_pair(@t, i, j);
+}
+"#;
+    let v11 = judge_build_published(
+        attack_11,
+        &[],
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected(
+        "Attack 11: Dynamic array-index lock aliasing locks[i]/locks[j]",
+        &v11,
+    );
+}
