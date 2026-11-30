@@ -449,5 +449,8 @@ pub(super) fn describe(
     // contradiction, which would make the disjunct unprovable here), is left
     // out: that weakens the disjunct, never strengthens it.
     parts.retain(|part| *part != Proposition::Falsehood);
-    Ok(connective(parts, true))
+    Ok(super::inference::fit_inferred_predicate(
+        None,
+        connective(parts, true),
+    ))
 }

@@ -279,7 +279,7 @@ fn infer<'a>(
 /// invariant. Nobody authored the inferred conjuncts, so omitting an oversized
 /// disjunction only weakens the inferred invariant; `base` itself is never
 /// altered.
-pub(super) fn fit_inferred_predicate(
+pub(crate) fn fit_inferred_predicate(
     base: Option<&Proposition>,
     inferred: Proposition,
 ) -> Proposition {
@@ -288,9 +288,8 @@ pub(super) fn fit_inferred_predicate(
     }
     let within_budget = |candidate: &Proposition| match base {
         Some(declared) => {
-            // Mirror `connective(vec![previous, fitted], true)` with one extra
-            // wrapping conjunction node and one extra depth level.
-            let combined = Proposition::Conjunction(vec![declared.clone(), candidate.clone()]);
+            // Mirror `connective(vec![previous, fitted], true)` in flattened form.
+            let combined = connective(vec![declared.clone(), candidate.clone()], true);
             proof_admission::check_predicate_evaluation_size(std::iter::once(&combined)).is_ok()
         }
         None => {

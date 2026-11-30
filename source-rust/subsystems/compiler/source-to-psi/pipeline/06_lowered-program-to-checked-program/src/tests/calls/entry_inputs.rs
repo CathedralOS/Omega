@@ -1346,3 +1346,37 @@ fn oversized_inferred_disjunction_is_omitted_while_common_facts_survive() {
         }
     }
 }
+
+#[test]
+fn join_arrivals_budgets_oversized_disjunction_before_canonicalization() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarTerm, ScalarType};
+
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_ty = ScalarType::Integer(integer);
+    let subject = ScalarTerm::value(ValueId::new(1).unwrap(), u64_ty);
+    let tag = ScalarTerm::value(ValueId::new(2).unwrap(), u64_ty);
+    let lit = |n: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+
+    // Shared fact present on every arrival plus 1,500 distinct arms that exceed
+    // the 4,096-node predicate evaluation budget.
+    let shared = Proposition::LessOrEqual(lit(1), subject);
+    let arrivals: Vec<Proposition> = (0..1500u128)
+        .map(|n| {
+            Proposition::Conjunction(vec![
+                shared.clone(),
+                Proposition::Equal(tag.clone(), lit(n)),
+            ])
+        })
+        .collect();
+    let joined = crate::calls::entry_inputs::join_arrivals(arrivals, id(1)).unwrap();
+    assert_eq!(joined, shared);
+    assert!(proof_admission::check_predicate_evaluation_size(std::iter::once(&joined)).is_ok());
+
+    // Without shared facts, an oversized disjunction falls back soundly to Truth
+    // before canonicalization runs.
+    let no_shared: Vec<Proposition> = (0..1500u128)
+        .map(|n| Proposition::Equal(tag.clone(), lit(n)))
+        .collect();
+    let joined_empty = crate::calls::entry_inputs::join_arrivals(no_shared, id(1)).unwrap();
+    assert_eq!(joined_empty, Proposition::Truth);
+}

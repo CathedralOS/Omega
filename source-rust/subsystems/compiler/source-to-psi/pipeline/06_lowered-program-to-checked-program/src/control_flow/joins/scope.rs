@@ -218,29 +218,36 @@ pub(super) fn available_value(
     }
 }
 
-pub(crate) fn connective(mut parts: Vec<Proposition>, conjunction: bool) -> Proposition {
+pub(crate) fn connective(parts: Vec<Proposition>, conjunction: bool) -> Proposition {
     let (unit, zero) = if conjunction {
         (Proposition::Truth, Proposition::Falsehood)
     } else {
         (Proposition::Falsehood, Proposition::Truth)
     };
-    if parts.contains(&zero) {
-        return zero;
+    let mut flat = Vec::with_capacity(parts.len());
+    let mut pending = parts;
+    while let Some(part) = pending.pop() {
+        match part {
+            Proposition::Conjunction(nested) if conjunction => pending.extend(nested),
+            Proposition::Disjunction(nested) if !conjunction => pending.extend(nested),
+            other if other == zero => return zero,
+            other if other == unit => {}
+            other => flat.push(other),
+        }
     }
-    parts.retain(|part| *part != unit);
-    parts.sort_unstable();
-    parts.dedup();
-    match parts.len() {
+    flat.sort_unstable();
+    flat.dedup();
+    match flat.len() {
         0 => unit,
-        1 => parts.pop().unwrap_or(unit),
+        1 => flat.pop().unwrap_or(unit),
         _ => {
             // Arrivals retain this list. Discard storage for projections that
             // became unit facts or duplicates before publishing its operands.
-            parts.shrink_to_fit();
+            flat.shrink_to_fit();
             if conjunction {
-                Proposition::Conjunction(parts)
+                Proposition::Conjunction(flat)
             } else {
-                Proposition::Disjunction(parts)
+                Proposition::Disjunction(flat)
             }
         }
     }
@@ -248,7 +255,7 @@ pub(crate) fn connective(mut parts: Vec<Proposition>, conjunction: bool) -> Prop
 
 /// State what every arrival proves before the alternatives. The prover can
 /// then use a common fact without splitting on how control reached the block.
-pub(super) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
+pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
     let arms = match connective(arrivals, false) {
         Proposition::Disjunction(arms) if arms.len() >= 2 => arms,
         predicate => return predicate,
