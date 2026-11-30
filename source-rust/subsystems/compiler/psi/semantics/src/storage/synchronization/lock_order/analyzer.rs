@@ -388,6 +388,20 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             }
                         }
                     },
+                    OperationKind::RegisterAccess {
+                        event:
+                            RegisterAccessEvent::Write {
+                                register: language_core::inline_assembly::AsmSystemRegister::Rflags,
+                                ..
+                            },
+                        ..
+                    } => {
+                        mask = MaskState::MayUnmasked;
+                        enables_interrupts = true;
+                        for (resource, _) in &held {
+                            insert_unmasked(&mut all_unmasked, resource.clone(), machine.id, op.id);
+                        }
+                    }
                     OperationKind::EstablishZeroedStructural {}
                     | OperationKind::EstablishStructuralLocal {} => {
                         if let Some(res) = op.result.structural() {
