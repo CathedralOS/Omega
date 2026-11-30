@@ -1,0 +1,1514 @@
+use super::*;
+
+// ============================================================================
+// Iterative ProofNode elaboration
+// ============================================================================
+
+pub(super) struct Elaboration<'a> {
+    pub(super) denotation: Denotation,
+    pub(super) context: &'a PropositionContext,
+    pub(super) ambient_assumptions: &'a [Proposition],
+    pub(super) axioms: &'a [Proposition],
+    pub(super) machine_parameter_values: &'a BTreeSet<ValueId>,
+    pub(super) ambient: usize,
+    pub(super) context_bindings: Vec<TermHandle>,
+    pub(super) expected: TermHandle,
+    pub(super) roster: Vec<Proposition>,
+    pub(super) positions: Vec<u32>,
+    pub(super) depth: u32,
+    pub(super) syntax_terms: HashMap<Term, TermHandle>,
+    pub(super) steps: u64,
+    pub(super) rules: BTreeSet<AcceptedProofRule>,
+    pub(super) assumptions: PremiseRoster,
+    pub(super) semantic_axioms: PremiseRoster,
+}
+
+macro_rules! cert_err {
+    ($e:expr) => {
+        BoundedDenotationError::Certificate($e)
+    };
+}
+
+pub(super) struct ChildEvidence<'p> {
+    pub(super) values: std::vec::IntoIter<(&'p ProofNode, TermHandle)>,
+    pub(super) premises: Option<Vec<Proposition>>,
+}
+
+impl ChildEvidence<'_> {
+    fn take(&mut self, expected: &ProofNode) -> TermHandle {
+        let (src, term) = self.values.next().expect("one elaborated child in order");
+        assert!(
+            std::ptr::eq(src, expected),
+            "child evidence matches scheduled premise"
+        );
+        term
+    }
+    fn take_prepared_premises(&mut self) -> Vec<Proposition> {
+        self.premises.take().expect("transport premises prepared")
+    }
+    fn finish(mut self) {
+        assert!(self.values.next().is_none(), "all child evidence consumed");
+        assert!(self.premises.is_none(), "all transport premises consumed");
+    }
+}
+
+pub(super) struct Children<'p> {
+    pub(super) fixed: [Option<&'p ProofNode>; 3],
+    pub(super) remaining: &'p [ProofNode],
+}
+impl<'p> Children<'p> {
+    fn fixed(nodes: [Option<&'p ProofNode>; 3]) -> Self {
+        Self {
+            fixed: nodes,
+            remaining: &[],
+        }
+    }
+    fn slice(nodes: &'p [ProofNode]) -> Self {
+        Self {
+            fixed: [None; 3],
+            remaining: nodes,
+        }
+    }
+    fn len(&self) -> usize {
+        self.fixed.iter().filter(|n| n.is_some()).count() + self.remaining.len()
+    }
+    fn next(&mut self) -> Option<&'p ProofNode> {
+        for slot in &mut self.fixed {
+            if let Some(n) = slot.take() {
+                return Some(n);
+            }
+        }
+        let (h, t) = self.remaining.split_first()?;
+        self.remaining = t;
+        Some(h)
+    }
+}
+
+pub(super) struct PartialNode<'p> {
+    pub(super) proof: &'p ProofNode,
+    pub(super) children: Children<'p>,
+    pub(super) awaiting: Option<&'p ProofNode>,
+    pub(super) evidence: Vec<(&'p ProofNode, TermHandle)>,
+    pub(super) premises: Option<Vec<Proposition>>,
+}
+
+impl<'p> PartialNode<'p> {
+    fn new(proof: &'p ProofNode) -> Result<Self, BoundedDenotationError> {
+        use ProofRule::*;
+        let children = match &proof.rule {
+            IntegerFloatExact
+            | StructuralCaseExhaustion
+            | Primitive(_)
+            | Assumption { .. }
+            | SemanticAxiom { .. }
+            | IntegerCorrelatedForbiddenRoots { .. } => Children::fixed([None; 3]),
+            ConjunctionIntroduction(cs) => {
+                let Proposition::Conjunction(exp) = &proof.conclusion else {
+                    return Err(cert_err!(ProofError::RuleConclusionMismatch(
+                        "conjunction introduction"
+                    )));
+                };
+                if cs.len() != exp.len() {
+                    return Err(cert_err!(ProofError::ConjunctionArityMismatch));
+                }
+                Children::slice(cs)
+            }
+            FloatIntegerConversion { premise, computed } => {
+                Children::fixed([Some(premise), computed.as_deref(), None])
+            }
+            IeeeFloatOrderChain(cs) | FloatMeaningNormalization(cs) => Children::slice(cs),
+            ConjunctionElimination { conjunction: a, .. } => Children::fixed([Some(a), None, None]),
+            EqualitySymmetry { equality: a }
+            | PredicateDenotation { premise: a }
+            | IntegerOrderDiscreteness { relation: a }
+            | IntegerOrderWeakening { relation: a }
+            | IntegerMathOrderTranslation { relation: a, .. }
+            | IntegerPowerOfTwoOrder { order: a }
+            | IntegerAffineBound { root_bound: a, .. }
+            | IntegerCastBound { root_bound: a, .. } => Children::fixed([Some(a), None, None]),
+            DisjunctionIntroduction { disjunct, index } => {
+                let Proposition::Disjunction(ds) = &proof.conclusion else {
+                    return Err(cert_err!(ProofError::RuleConclusionMismatch(
+                        "disjunction introduction"
+                    )));
+                };
+                if *index >= ds.len() {
+                    return Err(cert_err!(ProofError::UnknownDisjunct(*index)));
+                }
+                Children::fixed([Some(disjunct), None, None])
+            }
+            ImplicationElimination {
+                implication: a,
+                premise: b,
+            }
+            | EqualityTransitivity {
+                left_equals_middle: a,
+                middle_equals_right: b,
+            }
+            | IntegerSubtractOrder {
+                difference: a,
+                positive: b,
+            }
+            | IntegerAddOrder {
+                sum: a,
+                positive: b,
+            }
+            | IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle: a,
+                middle_less_or_equal_right: b,
+            }
+            | IntegerStrictOrderTransitivity {
+                left_to_middle: a,
+                middle_to_right: b,
+            }
+            | IntegerOrderAntisymmetry {
+                forward: a,
+                backward: b,
+            }
+            | IntegerOrderSubstitution {
+                relation: a,
+                equality: b,
+                ..
+            }
+            | IntegerExactAddDefinitionBound {
+                left_bound: a,
+                right_bound: b,
+                ..
+            }
+            | IntegerExactSubtractDefinitionBound {
+                left_bound: a,
+                right_bound: b,
+                ..
+            } => Children::fixed([Some(a), Some(b), None]),
+            IntegerSubtractAntitone {
+                smaller,
+                larger,
+                order,
+            } => Children::fixed([Some(smaller), Some(larger), Some(order)]),
+            ValueEqualityTransport {
+                premise,
+                equalities,
+            } => Children {
+                fixed: [Some(premise), None, None],
+                remaining: equalities,
+            },
+            ImplicationIntroduction { .. } | DisjunctionElimination { .. } => unreachable!(),
+        };
+        let count = children.len();
+        let premises =
+            matches!(&proof.rule, ValueEqualityTransport { .. }).then(|| Vec::with_capacity(count));
+        Ok(Self {
+            proof,
+            children,
+            awaiting: None,
+            evidence: Vec::with_capacity(count),
+            premises,
+        })
+    }
+
+    fn next_child(&mut self) -> Option<&'p ProofNode> {
+        let c = self.children.next()?;
+        if let Some(p) = &mut self.premises {
+            p.push(c.conclusion.clone());
+        }
+        self.awaiting = Some(c);
+        Some(c)
+    }
+
+    fn finish(
+        self,
+        e: &mut Elaboration<'_>,
+        subjects: &[u32],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let mut ops = ChildEvidence {
+            values: self.evidence.into_iter(),
+            premises: self.premises,
+        };
+        let term = e.finish_regular(self.proof, &mut ops, subjects, budget)?;
+        ops.finish();
+        Ok(term)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Scope {
+    pub(super) depth: u32,
+    pub(super) roster: usize,
+    pub(super) positions: usize,
+}
+impl Scope {
+    fn current(e: &Elaboration<'_>) -> Self {
+        Self {
+            depth: e.depth,
+            roster: e.roster.len(),
+            positions: e.positions.len(),
+        }
+    }
+    fn restore(self, e: &mut Elaboration<'_>) {
+        e.depth = self.depth;
+        e.positions.truncate(self.positions);
+        e.roster.truncate(self.roster);
+    }
+    fn close_hypothesis(self, e: &mut Elaboration<'_>) {
+        assert_eq!(
+            (e.depth, e.roster.len(), e.positions.len()),
+            (self.depth + 1, self.roster + 1, self.positions + 1)
+        );
+        self.restore(e);
+    }
+    fn close_intermediate(self, e: &mut Elaboration<'_>) {
+        assert_eq!(
+            (e.depth, e.roster.len(), e.positions.len()),
+            (self.depth + 1, self.roster, self.positions)
+        );
+        self.restore(e);
+    }
+    fn assert_current(self, e: &Elaboration<'_>) {
+        assert_eq!(
+            (e.depth, e.roster.len(), e.positions.len()),
+            (self.depth, self.roster, self.positions)
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Case<'p> {
+    pub(super) disjuncts: &'p [Proposition],
+    pub(super) branches: &'p [ProofNode],
+    pub(super) scrutinee: TermHandle,
+    pub(super) conclusion: TermHandle,
+}
+#[derive(Clone, Copy)]
+pub(super) struct CaseParts<'p> {
+    pub(super) case: Case<'p>,
+    pub(super) first: TermHandle,
+    pub(super) rest: TermHandle,
+    pub(super) zero: TermHandle,
+}
+
+impl<'a> Elaboration<'a> {
+    /// `denotation` may already declare what the propositions name, such as
+    /// a theorem's sum inputs.
+    pub(super) fn new(
+        mut denotation: Denotation,
+        context: &'a PropositionContext,
+        goal: &Proposition,
+        assumptions: &'a [Proposition],
+        semantic_axioms: &'a [Proposition],
+        machine_parameter_values: &'a BTreeSet<ValueId>,
+    ) -> Result<Self, BoundedDenotationError> {
+        for prop in std::iter::once(goal)
+            .chain(assumptions)
+            .chain(semantic_axioms)
+        {
+            context
+                .validate(prop)
+                .map_err(|e| cert_err!(ProofError::MalformedProposition(e)))?;
+        }
+        let mut context_bindings = Vec::with_capacity(assumptions.len() + semantic_axioms.len());
+        for prop in assumptions.iter().chain(semantic_axioms) {
+            context_bindings.push(denotation.denote(prop)?);
+        }
+        let expected = denotation.denote(goal)?;
+        let depth = u32::try_from(assumptions.len() + semantic_axioms.len())
+            .map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
+        let positions = (0..assumptions.len())
+            .map(|i| u32::try_from(i).expect("fits"))
+            .collect();
+        Ok(Self {
+            denotation,
+            context,
+            ambient_assumptions: assumptions,
+            axioms: semantic_axioms,
+            machine_parameter_values,
+            ambient: assumptions.len(),
+            context_bindings,
+            expected,
+            roster: assumptions.to_vec(),
+            positions,
+            depth,
+            syntax_terms: HashMap::new(),
+            steps: 0,
+            rules: BTreeSet::new(),
+            assumptions: PremiseRoster::default(),
+            semantic_axioms: PremiseRoster::default(),
+        })
+    }
+
+    pub(super) fn proof_term(&mut self, term: Term) -> TermHandle {
+        let arena = &mut self.denotation.arena;
+        *self
+            .syntax_terms
+            .entry(term)
+            .or_insert_with_key(|t| arena.insert(t.clone()))
+    }
+    pub(super) fn variable(&mut self, pos: u32) -> TermHandle {
+        self.proof_term(Term::Variable(self.depth - 1 - pos))
+    }
+    pub(super) fn push_hypothesis(&mut self, prop: &Proposition) -> Scope {
+        let s = Scope::current(self);
+        self.roster.push(prop.clone());
+        self.positions.push(self.depth);
+        self.depth += 1;
+        s
+    }
+    pub(super) fn enter(&mut self, proof: &ProofNode) -> Result<(), BoundedDenotationError> {
+        self.steps += 1;
+        if self.steps > MAX_ELABORATION_NODES {
+            return Err(BoundedDenotationError::DepthLimitExceeded);
+        }
+        if crate::proof::cites_validated_premise(proof, &self.roster, self.axioms) {
+            return Ok(());
+        }
+        self.context
+            .validate(&proof.conclusion)
+            .map_err(|e| cert_err!(ProofError::MalformedProposition(e)))
+    }
+
+    pub(super) fn node(&mut self, proof: &ProofNode) -> Result<TermHandle, BoundedDenotationError> {
+        self.theorem_node(proof, &[], &mut Budget::default())
+    }
+
+    pub(super) fn theorem_node(
+        &mut self,
+        proof: &ProofNode,
+        subjects: &[u32],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let root = Scope::current(self);
+        let res = self.drive(proof, subjects, budget);
+        if res.is_ok() {
+            root.assert_current(self);
+        } else {
+            root.restore(self);
+        }
+        res
+    }
+
+    pub(super) fn drive(
+        &mut self,
+        proof: &ProofNode,
+        subjects: &[u32],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        enum W<'p> {
+            Node(&'p ProofNode),
+            Case(Case<'p>),
+        }
+        enum P<'p> {
+            Children(PartialNode<'p>),
+            Imp(&'p ProofNode, &'p ProofNode, TermHandle, Scope),
+            Disj(&'p ProofNode, &'p ProofNode, &'p [ProofNode]),
+            DisjDone(&'p ProofNode, &'p [ProofNode]),
+            CaseZero(Case<'p>, TermHandle, Scope),
+            CaseOne(CaseParts<'p>, Scope, bool),
+        }
+        let (mut pending, mut cur) = (Vec::new(), W::Node(proof));
+        'drive: loop {
+            let mut val = match cur {
+                W::Node(p) => {
+                    self.enter(p)?;
+                    match &p.rule {
+                        ProofRule::ImplicationIntroduction { body } => {
+                            let Proposition::Implication { premise, .. } = &p.conclusion else {
+                                return Err(cert_err!(ProofError::RuleConclusionMismatch(
+                                    "implication introduction"
+                                )));
+                            };
+                            let dom = self.denotation.denote(premise)?;
+                            let sc = self.push_hypothesis(premise);
+                            pending.push(P::Imp(p, body, dom, sc));
+                            cur = W::Node(body);
+                            continue 'drive;
+                        }
+                        ProofRule::DisjunctionElimination {
+                            disjunction,
+                            branches,
+                        } => {
+                            pending.push(P::Disj(p, disjunction, branches));
+                            cur = W::Node(disjunction);
+                            continue 'drive;
+                        }
+                        _ => {
+                            let mut node = PartialNode::new(p)?;
+                            if let Some(c) = node.next_child() {
+                                pending.push(P::Children(node));
+                                cur = W::Node(c);
+                                continue 'drive;
+                            }
+                            node.finish(self, subjects, budget)?
+                        }
+                    }
+                }
+                W::Case(case) => {
+                    assert!(
+                        case.disjuncts.len() >= 2 && case.disjuncts.len() == case.branches.len()
+                    );
+                    let first = self.denotation.denote(&case.disjuncts[0])?;
+                    let sc = self.push_hypothesis(&case.disjuncts[0]);
+                    pending.push(P::CaseZero(case, first, sc));
+                    cur = W::Node(&case.branches[0]);
+                    continue 'drive;
+                }
+            };
+            loop {
+                match pending.pop() {
+                    Some(P::Children(mut node)) => {
+                        let src = node.awaiting.take().expect("scheduled child");
+                        node.evidence.push((src, val));
+                        if let Some(c) = node.next_child() {
+                            pending.push(P::Children(node));
+                            cur = W::Node(c);
+                            continue 'drive;
+                        }
+                        val = node.finish(self, subjects, budget)?;
+                    }
+                    Some(P::Imp(p, body, dom, sc)) => {
+                        sc.close_hypothesis(self);
+                        let term = self.denotation.lam(dom, val);
+                        let Proposition::Implication { conclusion, .. } = &p.conclusion else {
+                            unreachable!()
+                        };
+                        if &body.conclusion != conclusion.as_ref() {
+                            return Err(cert_err!(ProofError::ImplicationConclusionMismatch));
+                        }
+                        self.rules
+                            .insert(AcceptedProofRule::ImplicationIntroduction);
+                        val = term;
+                    }
+                    Some(P::Disj(p, disj, branches)) => {
+                        let Proposition::Disjunction(ds) = &disj.conclusion else {
+                            return Err(cert_err!(ProofError::RulePremiseMismatch(
+                                "disjunction elimination"
+                            )));
+                        };
+                        if branches.len() != ds.len() {
+                            return Err(cert_err!(ProofError::DisjunctionArityMismatch));
+                        }
+                        let conclusion = self.denotation.denote(&p.conclusion)?;
+                        pending.push(P::DisjDone(p, branches));
+                        cur = W::Case(Case {
+                            disjuncts: ds,
+                            branches,
+                            scrutinee: val,
+                            conclusion,
+                        });
+                        continue 'drive;
+                    }
+                    Some(P::DisjDone(p, bs)) => {
+                        if bs.iter().any(|b| b.conclusion != p.conclusion) {
+                            return Err(cert_err!(ProofError::DisjunctionBranchConclusionMismatch));
+                        }
+                        self.rules.insert(AcceptedProofRule::DisjunctionElimination);
+                    }
+                    Some(P::CaseZero(case, first, sc)) => {
+                        sc.close_hypothesis(self);
+                        let zero = self.denotation.lam(first, val);
+                        let rest = if case.disjuncts.len() == 2 {
+                            self.denotation.denote(&case.disjuncts[1])?
+                        } else {
+                            self.denotation.disjunction(&case.disjuncts[1..])?
+                        };
+                        let parts = CaseParts {
+                            case,
+                            first,
+                            rest,
+                            zero,
+                        };
+                        if case.disjuncts.len() == 2 {
+                            let sc = self.push_hypothesis(&case.disjuncts[1]);
+                            pending.push(P::CaseOne(parts, sc, false));
+                            cur = W::Node(&case.branches[1]);
+                        } else {
+                            let sc = Scope::current(self);
+                            self.depth += 1;
+                            let bound = self.denotation.var(0);
+                            pending.push(P::CaseOne(parts, sc, true));
+                            cur = W::Case(Case {
+                                disjuncts: &case.disjuncts[1..],
+                                branches: &case.branches[1..],
+                                scrutinee: bound,
+                                conclusion: case.conclusion,
+                            });
+                        }
+                        continue 'drive;
+                    }
+                    Some(P::CaseOne(parts, sc, nested)) => {
+                        if nested {
+                            sc.close_intermediate(self);
+                        } else {
+                            sc.close_hypothesis(self);
+                        }
+                        let one = self.denotation.lam(parts.rest, val);
+                        let (tag, payload) = (
+                            self.proof_term(Term::Fst {
+                                pair: parts.case.scrutinee,
+                            }),
+                            self.proof_term(Term::Snd {
+                                pair: parts.case.scrutinee,
+                            }),
+                        );
+                        val = self.denotation.tagged_sum_elim_with(
+                            parts.first,
+                            parts.rest,
+                            tag,
+                            payload,
+                            parts.zero,
+                            one,
+                            parts.case.conclusion,
+                        );
+                    }
+                    None => return Ok(val),
+                }
+            }
+        }
+    }
+
+    pub(super) fn finish_or_instance(
+        &mut self,
+        rule: AcceptedProofRule,
+        derived: Option<TermHandle>,
+        prems: Vec<Proposition>,
+        evs: Vec<TermHandle>,
+        concl: &Proposition,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        if let Some(t) = derived {
+            self.rules.insert(rule);
+            return Ok(t);
+        }
+        self.rule_instance(rule, prems, evs, concl)
+    }
+
+    pub(super) fn finish_regular(
+        &mut self,
+        proof: &ProofNode,
+        ops: &mut ChildEvidence<'_>,
+        subjects: &[u32],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        match &proof.rule {
+            ProofRule::StructuralCaseExhaustion => {
+                let term = if crate::proof::boolean_case_exhaustion(&proof.conclusion) {
+                    let goal = self.denotation.denote(&proof.conclusion)?;
+                    let truth = self.denotation.denote(&Proposition::Truth)?;
+                    let witness = self
+                        .denotation
+                        .refl(self.denotation.two, self.denotation.two_zero);
+                    self.denotation
+                        .oriented_evidence(truth, goal, witness)?
+                        .ok_or(cert_err!(ProofError::RuleConclusionMismatch(
+                            "Boolean case exhaustion"
+                        )))?
+                } else {
+                    self.denotation.data_case_exhaustion(&proof.conclusion)?
+                };
+                self.rules
+                    .insert(AcceptedProofRule::StructuralCaseExhaustion);
+                Ok(term)
+            }
+            ProofRule::IntegerFloatExact => {
+                crate::check_integer_float_exact(self.context, &proof.conclusion)
+                    .map_err(|e| cert_err!(ProofError::FloatIntegerConversion(Box::new(e))))?;
+                self.rule_instance(
+                    AcceptedProofRule::IntegerFloatExact,
+                    Vec::new(),
+                    Vec::new(),
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::FloatIntegerConversion { premise, computed } => {
+                crate::check_float_integer_conversion(
+                    self.context,
+                    &proof.conclusion,
+                    &premise.conclusion,
+                    computed.as_ref().map(|p| &p.conclusion),
+                )
+                .map_err(|e| cert_err!(ProofError::FloatIntegerConversion(Box::new(e))))?;
+                let (mut ps, mut evs) = (vec![premise.conclusion.clone()], vec![ops.take(premise)]);
+                if let Some(c) = computed {
+                    ps.push(c.conclusion.clone());
+                    evs.push(ops.take(c));
+                }
+                self.rule_instance(
+                    AcceptedProofRule::FloatIntegerConversion,
+                    ps,
+                    evs,
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::FloatMeaningNormalization(ps) => {
+                crate::check_float_meaning_normalization(
+                    &proof.conclusion,
+                    ps.iter().map(|p| &p.conclusion),
+                )
+                .map_err(|e| cert_err!(ProofError::FloatMeaningNormalization(Box::new(e))))?;
+                let (evs, prems) = (
+                    ps.iter().map(|p| ops.take(p)).collect(),
+                    ps.iter().map(|p| p.conclusion.clone()).collect(),
+                );
+                self.rule_instance(
+                    AcceptedProofRule::FloatMeaningNormalization,
+                    prems,
+                    evs,
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::IeeeFloatOrderChain(ps) => {
+                crate::ieee_float_rules::check_chain(
+                    &proof.conclusion,
+                    ps.iter().map(|p| &p.conclusion),
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                let (evs, prems) = (
+                    ps.iter().map(|p| ops.take(p)).collect(),
+                    ps.iter().map(|p| p.conclusion.clone()).collect(),
+                );
+                self.rule_instance(
+                    AcceptedProofRule::IeeeFloatOrderChain,
+                    prems,
+                    evs,
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::Primitive(j) => {
+                decide_primitive(self.context, &proof.conclusion, *j)
+                    .map_err(|e| cert_err!(ProofError::PrimitiveJudgment(e)))?;
+                self.rules.insert(AcceptedProofRule::Primitive);
+                let d = self.denotation.denote(&proof.conclusion)?;
+                if let Some(ev) = self.denotation.closed_inhabitant(d)? {
+                    return Ok(ev);
+                }
+                // An open word decision holds for every admissible input. Bind
+                // the theorem's exact subjects and their carrier evidence in
+                // the decision before applying it at these subjects. A
+                // signature assumption mentioning fixed local inputs cannot
+                // be exported as a proof for arbitrary inputs.
+                let relation = match &proof.conclusion {
+                    Proposition::Implication { conclusion, .. } => conclusion.as_ref(),
+                    relation => relation,
+                };
+                if *j == crate::PrimitiveJudgment::ClosedIntegerRelation
+                    && !subjects.is_empty()
+                    && let semantic_vocabulary::scalar_comparison_operands!(left, right) = relation
+                    && left.scalar_type() == right.scalar_type()
+                    && left
+                        .scalar_type()
+                        .as_integer()
+                        .is_some_and(|integer| integer.bits().is_some() && !integer.is_address())
+                {
+                    let denotation = &mut self.denotation;
+                    let ty = mathematical_kernel::quantify_declaration_parameters(
+                        &mut denotation.arena,
+                        &denotation.declarations,
+                        subjects,
+                        d,
+                        budget,
+                    )
+                    .map_err(|_| {
+                        BoundedDenotationError::Unsupported(
+                            "cannot bind a decided word relation to its theorem subjects",
+                        )
+                    })?;
+                    let mut evidence = denotation.decision(ty)?;
+                    for &subject in subjects {
+                        let actual = denotation.constant(subject);
+                        evidence = denotation.app(evidence, actual);
+                    }
+                    return Ok(evidence);
+                }
+                self.denotation.decision(d)
+            }
+            ProofRule::Assumption { index } => self.cited(*index, &proof.conclusion),
+            ProofRule::SemanticAxiom { index } => {
+                let Some(ax) = self.axioms.get(*index) else {
+                    return Err(cert_err!(ProofError::UnknownSemanticAxiom(*index)));
+                };
+                if !propositions_match(ax, &proof.conclusion) {
+                    return Err(cert_err!(ProofError::SemanticAxiomConclusionMismatch(
+                        *index,
+                        crate::StatementMismatch::between(&proof.conclusion, ax)
+                    )));
+                }
+                Self::same_denotation(&mut self.denotation, ax, &proof.conclusion)?;
+                self.rules.insert(AcceptedProofRule::SemanticAxiom);
+                self.semantic_axioms.record(*index, ax);
+                let pos = u32::try_from(self.ambient + *index)
+                    .map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
+                Ok(self.variable(pos))
+            }
+            ProofRule::ConjunctionIntroduction(cs) => {
+                let Proposition::Conjunction(exp) = &proof.conclusion else {
+                    unreachable!()
+                };
+                let mut terms: Vec<_> = cs.iter().map(|c| ops.take(c)).collect();
+                if cs.iter().zip(exp).any(|(c, e)| &c.conclusion != e) {
+                    return Err(cert_err!(ProofError::ConjunctConclusionMismatch));
+                }
+                self.rules
+                    .insert(AcceptedProofRule::ConjunctionIntroduction);
+                let mut t = terms.pop().expect("arity");
+                while let Some(f) = terms.pop() {
+                    t = self.denotation.pair(f, t);
+                }
+                Ok(t)
+            }
+            ProofRule::ConjunctionElimination {
+                conjunction,
+                conjunct,
+            } => {
+                let pair = ops.take(conjunction);
+                let Proposition::Conjunction(cs) = &conjunction.conclusion else {
+                    return Err(cert_err!(ProofError::RulePremiseMismatch(
+                        "conjunction elimination"
+                    )));
+                };
+                let sel = cs
+                    .get(*conjunct)
+                    .ok_or(cert_err!(ProofError::UnknownConjunct(*conjunct)))?;
+                if *sel != proof.conclusion {
+                    return Err(cert_err!(ProofError::ConjunctConclusionMismatch));
+                }
+                self.rules.insert(AcceptedProofRule::ConjunctionElimination);
+                let (last, mut t) = (cs.len() - 1, pair);
+                for _ in 0..(*conjunct).min(last) {
+                    t = self.proof_term(Term::Snd { pair: t });
+                }
+                if *conjunct < last {
+                    t = self.proof_term(Term::Fst { pair: t });
+                }
+                Ok(t)
+            }
+            ProofRule::DisjunctionIntroduction { disjunct, index } => {
+                let Proposition::Disjunction(ds) = &proof.conclusion else {
+                    unreachable!()
+                };
+                let ev = ops.take(disjunct);
+                if ds[*index] != disjunct.conclusion {
+                    return Err(cert_err!(ProofError::DisjunctConclusionMismatch));
+                }
+                self.rules
+                    .insert(AcceptedProofRule::DisjunctionIntroduction);
+                let pair = self.disjunction_intro(ds.len(), *index, ev);
+                // The kernel infers an unannotated pair's type as a plain product, which
+                // loses the tag-indexed family of a disjunction. Where the introduction is
+                // inferred, as inside an implication proof applied on the spot, that product
+                // differs from the denoted disjunction, so the pair is ascribed its type.
+                let ty = self.denotation.denote(&proof.conclusion)?;
+                Ok(self.denotation.ascribe(ty, pair))
+            }
+            ProofRule::ImplicationElimination {
+                implication,
+                premise,
+            } => {
+                let (f, a) = (ops.take(implication), ops.take(premise));
+                let Proposition::Implication {
+                    premise: req,
+                    conclusion,
+                } = &implication.conclusion
+                else {
+                    return Err(cert_err!(ProofError::RulePremiseMismatch(
+                        "implication elimination"
+                    )));
+                };
+                if premise.conclusion != **req {
+                    return Err(cert_err!(ProofError::ImplicationPremiseMismatch));
+                }
+                if &proof.conclusion != conclusion.as_ref() {
+                    return Err(cert_err!(ProofError::ImplicationConclusionMismatch));
+                }
+                self.rules.insert(AcceptedProofRule::ImplicationElimination);
+                Ok(self.denotation.app(f, a))
+            }
+            ProofRule::EqualitySymmetry { equality } => {
+                let ev = ops.take(equality);
+                let Proposition::Equal(l, r) = &equality.conclusion else {
+                    return Err(cert_err!(ProofError::RulePremiseMismatch(
+                        "equality symmetry"
+                    )));
+                };
+                if proof.conclusion != Proposition::Equal(r.clone(), l.clone()) {
+                    return Err(cert_err!(ProofError::EqualityConclusionMismatch));
+                }
+                let (pt, gt) = (
+                    self.denotation.denote(&equality.conclusion)?,
+                    self.denotation.denote(&proof.conclusion)?,
+                );
+                let d = self.denotation.symmetry_evidence(pt, gt, ev);
+                self.finish_or_instance(
+                    AcceptedProofRule::EqualitySymmetry,
+                    d,
+                    vec![equality.conclusion.clone()],
+                    vec![ev],
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::EqualityTransitivity {
+                left_equals_middle: a,
+                middle_equals_right: b,
+            } => {
+                let (f, s) = (ops.take(a), ops.take(b));
+                equality_rules::equality_transitivity_relation(
+                    &a.conclusion,
+                    &b.conclusion,
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                let (ft, st, gt) = (
+                    self.denotation.denote(&a.conclusion)?,
+                    self.denotation.denote(&b.conclusion)?,
+                    self.denotation.denote(&proof.conclusion)?,
+                );
+                let d = self.denotation.transitivity_evidence(ft, f, st, s, gt);
+                self.finish_or_instance(
+                    AcceptedProofRule::EqualityTransitivity,
+                    d,
+                    vec![a.conclusion.clone(), b.conclusion.clone()],
+                    vec![f, s],
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::PredicateDenotation { premise } => {
+                let ev = ops.take(premise);
+                if let Some(bridge) = equality_rules::predicate_denotation_relation(
+                    self.context,
+                    &premise.conclusion,
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?
+                {
+                    self.rules.insert(AcceptedProofRule::PredicateDenotation);
+                    return self.denotation.integer_comparison_evidence(bridge, ev);
+                }
+                let (pt, gt) = (
+                    self.denotation.denote(&premise.conclusion)?,
+                    self.denotation.denote(&proof.conclusion)?,
+                );
+                let d = match self.denotation.numeric_comparison_evidence(
+                    &premise.conclusion,
+                    &proof.conclusion,
+                    ev,
+                )? {
+                    Some(evidence) => Some(evidence),
+                    None => self.denotation.oriented_evidence(pt, gt, ev)?,
+                };
+                self.finish_or_instance(
+                    AcceptedProofRule::PredicateDenotation,
+                    d,
+                    vec![premise.conclusion.clone()],
+                    vec![ev],
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::ValueEqualityTransport {
+                premise,
+                equalities,
+            } => {
+                let prems = ops.take_prepared_premises();
+                let mut evs = Vec::with_capacity(equalities.len() + 1);
+                evs.push(ops.take(premise));
+                for eq in equalities {
+                    evs.push(ops.take(eq));
+                }
+                equality_rules::value_equality_transport_relation(
+                    self.context,
+                    &premise.conclusion,
+                    equalities.iter().map(|e| &e.conclusion),
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                let d = self.denotation.compositional_transport(
+                    &premise.conclusion,
+                    evs[0],
+                    equalities,
+                    &evs[1..],
+                    &proof.conclusion,
+                )?;
+                self.finish_or_instance(
+                    AcceptedProofRule::ValueEqualityTransport,
+                    d,
+                    prems,
+                    evs,
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::IntegerSubtractOrder {
+                difference,
+                positive,
+            } => {
+                let (de, pe) = (ops.take(difference), ops.take(positive));
+                subtract_order::check(
+                    &difference.conclusion,
+                    &positive.conclusion,
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                self.rules.insert(AcceptedProofRule::IntegerSubtractOrder);
+                self.denotation.subtraction_evidence(
+                    &difference.conclusion,
+                    de,
+                    pe,
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::IntegerAddOrder { sum, positive } => {
+                let (se, pe) = (ops.take(sum), ops.take(positive));
+                add_order::check(&sum.conclusion, &positive.conclusion, &proof.conclusion)
+                    .map_err(BoundedDenotationError::Certificate)?;
+                let d = self
+                    .denotation
+                    .addition_order_evidence(&sum.conclusion, se, pe)?;
+                self.finish_or_instance(
+                    AcceptedProofRule::IntegerAddOrder,
+                    d,
+                    vec![sum.conclusion.clone(), positive.conclusion.clone()],
+                    vec![se, pe],
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::IntegerSubtractAntitone {
+                smaller,
+                larger,
+                order,
+            } => {
+                let (se, le, oe) = (ops.take(smaller), ops.take(larger), ops.take(order));
+                subtract_antitone::check(
+                    &smaller.conclusion,
+                    &larger.conclusion,
+                    &order.conclusion,
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                let d = self.denotation.subtraction_antitone_evidence(
+                    &smaller.conclusion,
+                    se,
+                    &larger.conclusion,
+                    le,
+                    oe,
+                )?;
+                self.finish_or_instance(
+                    AcceptedProofRule::IntegerSubtractAntitone,
+                    d,
+                    vec![
+                        smaller.conclusion.clone(),
+                        larger.conclusion.clone(),
+                        order.conclusion.clone(),
+                    ],
+                    vec![se, le, oe],
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::IntegerOrderDiscreteness { relation } => {
+                let ev = ops.take(relation);
+                order_discreteness::check(&relation.conclusion, &proof.conclusion)
+                    .map_err(BoundedDenotationError::Certificate)?;
+                if !matches!(
+                    (&relation.conclusion, &proof.conclusion),
+                    (Proposition::LessOrEqual(..), Proposition::LessThan(..))
+                ) {
+                    let d = self.denotation.successor_evidence(
+                        &relation.conclusion,
+                        ev,
+                        &proof.conclusion,
+                    )?;
+                    return self.finish_or_instance(
+                        AcceptedProofRule::IntegerOrderDiscreteness,
+                        d,
+                        vec![relation.conclusion.clone()],
+                        vec![ev],
+                        &proof.conclusion,
+                    );
+                }
+                self.rules
+                    .insert(AcceptedProofRule::IntegerOrderDiscreteness);
+                self.denotation
+                    .discreteness_evidence(&relation.conclusion, ev, &proof.conclusion)
+            }
+            ProofRule::IntegerOrderWeakening { relation } => {
+                let ev = ops.take(relation);
+                integer_order_rules::order_weakening(&relation.conclusion, &proof.conclusion)
+                    .map_err(BoundedDenotationError::Certificate)?;
+                let (pt, gt) = (
+                    self.denotation.denote(&relation.conclusion)?,
+                    self.denotation.denote(&proof.conclusion)?,
+                );
+                let d = self.denotation.weakening_evidence(pt, ev, gt)?;
+                self.finish_or_instance(
+                    AcceptedProofRule::IntegerOrderWeakening,
+                    d,
+                    vec![relation.conclusion.clone()],
+                    vec![ev],
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle: a,
+                middle_less_or_equal_right: b,
+            }
+            | ProofRule::IntegerStrictOrderTransitivity {
+                left_to_middle: a,
+                middle_to_right: b,
+            } => {
+                let (f, s) = (ops.take(a), ops.take(b));
+                let rule = if matches!(
+                    &proof.rule,
+                    ProofRule::IntegerLessOrEqualTransitivity { .. }
+                ) {
+                    integer_order_rules::less_or_equal_transitivity(
+                        &a.conclusion,
+                        &b.conclusion,
+                        &proof.conclusion,
+                    )
+                    .map_err(BoundedDenotationError::Certificate)?;
+                    AcceptedProofRule::IntegerLessOrEqualTransitivity
+                } else {
+                    strict_order_transitivity::check(
+                        &a.conclusion,
+                        &b.conclusion,
+                        &proof.conclusion,
+                    )
+                    .map_err(BoundedDenotationError::Certificate)?;
+                    AcceptedProofRule::IntegerStrictOrderTransitivity
+                };
+                let (ft, st, gt) = (
+                    self.denotation.denote(&a.conclusion)?,
+                    self.denotation.denote(&b.conclusion)?,
+                    self.denotation.denote(&proof.conclusion)?,
+                );
+                let d = self
+                    .denotation
+                    .order_transitivity_evidence(ft, f, st, s, gt)?;
+                self.finish_or_instance(
+                    rule,
+                    d,
+                    vec![a.conclusion.clone(), b.conclusion.clone()],
+                    vec![f, s],
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
+                let (fe, be) = (ops.take(forward), ops.take(backward));
+                integer_order_rules::order_antisymmetry(
+                    &forward.conclusion,
+                    &backward.conclusion,
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                self.rules
+                    .insert(AcceptedProofRule::IntegerOrderAntisymmetry);
+                let concl = self.denotation.denote(&proof.conclusion)?;
+                self.denotation
+                    .order_antisymmetry_evidence(&forward.conclusion, fe, be, concl)
+            }
+            ProofRule::IntegerMathOrderTranslation { relation, addend } => {
+                let ev = ops.take(relation);
+                integer_order_rules::math_order_translation(
+                    &relation.conclusion,
+                    addend,
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                self.rules
+                    .insert(AcceptedProofRule::IntegerMathOrderTranslation);
+                self.denotation
+                    .mathematical_order_translation(&relation.conclusion, addend, ev)
+            }
+            ProofRule::IntegerOrderSubstitution {
+                relation,
+                equality,
+                endpoint,
+            } => {
+                let (re, ee) = (ops.take(relation), ops.take(equality));
+                let substitution = integer_order_rules::endpoint_substitution(
+                    &relation.conclusion,
+                    &equality.conclusion,
+                    *endpoint,
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                let (rt, et, gt) = (
+                    self.denotation.denote(&relation.conclusion)?,
+                    self.denotation.denote(&equality.conclusion)?,
+                    self.denotation.denote(&proof.conclusion)?,
+                );
+                let d = self
+                    .denotation
+                    .order_substitution_evidence(rt, re, et, ee, *endpoint, gt)?;
+                if matches!(
+                    substitution,
+                    integer_order_rules::Substitution::ProductFactor
+                ) && d.is_none()
+                {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "integer multiplication congruence",
+                    ));
+                }
+                self.finish_or_instance(
+                    AcceptedProofRule::IntegerOrderSubstitution,
+                    d,
+                    vec![relation.conclusion.clone(), equality.conclusion.clone()],
+                    vec![re, ee],
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::IntegerAffineBound {
+                root_bound,
+                witness,
+            } => {
+                let root = ops.take(root_bound);
+                let (rule, cited) = integer_bound_rules::affine_bound_relation(
+                    self.context,
+                    self.axioms,
+                    &root_bound.conclusion,
+                    witness,
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                if let Some(ev) = self.denotation.unsigned_subtract_bound_evidence(
+                    &root_bound.conclusion,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                )? {
+                    self.rules.insert(AcceptedProofRule::IntegerAffineBound);
+                    return Ok(ev);
+                }
+                let defs = cited
+                    .iter()
+                    .map(|&i| self.cited_axiom(i))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let rb = &root_bound.conclusion;
+                let derived = if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
+                    false,
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                    &defs,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
+                    true,
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                    &defs,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.correlated_multiply_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                    &defs,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.direct_binary_bound_evidence(
+                    &BINARY_BOUND_SPECS[0],
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
+                } else {
+                    self.denotation.direct_binary_bound_evidence(
+                        &BINARY_BOUND_SPECS[1],
+                        rb,
+                        root,
+                        witness,
+                        &proof.conclusion,
+                    )?
+                };
+                if let Some(ev) = derived {
+                    self.rules.insert(AcceptedProofRule::IntegerAffineBound);
+                    return Ok(ev);
+                }
+                let (mut ps, mut evs) = (
+                    Vec::with_capacity(defs.len() + 1),
+                    Vec::with_capacity(defs.len() + 1),
+                );
+                ps.push(rb.clone());
+                evs.push(root);
+                for (p, v) in defs {
+                    ps.push(p);
+                    evs.push(v);
+                }
+                self.rule_instance(rule, ps, evs, &proof.conclusion)
+            }
+            ProofRule::IntegerExactAddDefinitionBound {
+                left_bound,
+                right_bound,
+                definition_axiom,
+            }
+            | ProofRule::IntegerExactSubtractDefinitionBound {
+                left_bound,
+                right_bound,
+                definition_axiom,
+            } => {
+                let is_add = matches!(
+                    &proof.rule,
+                    ProofRule::IntegerExactAddDefinitionBound { .. }
+                );
+                let (op, rule, spec) = if is_add {
+                    (
+                        integer_bound_rules::ExactDefinitionOperation::Add,
+                        AcceptedProofRule::IntegerExactAddDefinitionBound,
+                        &BINARY_BOUND_SPECS[0],
+                    )
+                } else {
+                    (
+                        integer_bound_rules::ExactDefinitionOperation::Subtract,
+                        AcceptedProofRule::IntegerExactSubtractDefinitionBound,
+                        &BINARY_BOUND_SPECS[1],
+                    )
+                };
+                let (l, r) = (ops.take(left_bound), ops.take(right_bound));
+                integer_bound_rules::exact_definition_bound_relation(
+                    self.context,
+                    self.axioms,
+                    &left_bound.conclusion,
+                    &right_bound.conclusion,
+                    *definition_axiom,
+                    &proof.conclusion,
+                    op,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                let (def, var) = self.cited_axiom(*definition_axiom)?;
+                let d = self.denotation.exact_binary_definition_bound_evidence(
+                    spec,
+                    &left_bound.conclusion,
+                    l,
+                    &right_bound.conclusion,
+                    r,
+                    &def,
+                    var,
+                    &proof.conclusion,
+                )?;
+                self.finish_or_instance(
+                    rule,
+                    d,
+                    vec![
+                        left_bound.conclusion.clone(),
+                        right_bound.conclusion.clone(),
+                        def,
+                    ],
+                    vec![l, r, var],
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::IntegerCastBound {
+                root_bound,
+                witness,
+            } => {
+                let root = ops.take(root_bound);
+                let (cits, chain) = integer_bound_rules::cast_bound_relation(
+                    self.context,
+                    self.axioms,
+                    &root_bound.conclusion,
+                    witness,
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                let (mut ps, mut evs) = (vec![root_bound.conclusion.clone()], vec![root]);
+                for &i in &cits {
+                    let (p, v) = self.cited_axiom(i)?;
+                    ps.push(p);
+                    evs.push(v);
+                }
+                let d = self.denotation.cast_bound_evidence(
+                    &root_bound.conclusion,
+                    evs[0],
+                    &chain,
+                    &evs[1..],
+                    self.axioms,
+                    &proof.conclusion,
+                )?;
+                self.finish_or_instance(
+                    AcceptedProofRule::IntegerCastBound,
+                    d,
+                    ps,
+                    evs,
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::IntegerCorrelatedForbiddenRoots { witness } => {
+                let (cits, chk) = integer_bound_rules::correlated_forbidden_roots_relation(
+                    self.context,
+                    self.ambient_assumptions,
+                    self.axioms,
+                    self.machine_parameter_values,
+                    witness,
+                    &proof.conclusion,
+                )
+                .map_err(BoundedDenotationError::Certificate)?;
+                let (mut ps, mut evs, mut ax_ev, mut bd_ev) =
+                    (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                for i in cits.semantic_axioms {
+                    let (p, v) = self.cited_axiom(i)?;
+                    ax_ev.push((p.clone(), v));
+                    ps.push(p);
+                    evs.push(v);
+                }
+                for i in cits.assumptions {
+                    let (p, v) = self.ambient_premise(i)?;
+                    bd_ev.push((p.clone(), v));
+                    ps.push(p);
+                    evs.push(v);
+                }
+                let d = self.denotation.correlated_forbidden_roots_evidence(
+                    witness,
+                    &chk,
+                    &ax_ev,
+                    &bd_ev,
+                    &proof.conclusion,
+                )?;
+                self.finish_or_instance(
+                    AcceptedProofRule::IntegerCorrelatedForbiddenRoots,
+                    d,
+                    ps,
+                    evs,
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::IntegerPowerOfTwoOrder { order } => {
+                let ev = ops.take(order);
+                crate::proof::power_of_two_order::check(&order.conclusion, &proof.conclusion)
+                    .map_err(BoundedDenotationError::Certificate)?;
+                self.rule_instance(
+                    AcceptedProofRule::IntegerPowerOfTwoOrder,
+                    vec![order.conclusion.clone()],
+                    vec![ev],
+                    &proof.conclusion,
+                )
+            }
+            ProofRule::DisjunctionElimination { .. }
+            | ProofRule::ImplicationIntroduction { .. } => unreachable!(),
+        }
+    }
+
+    pub(super) fn cited(
+        &mut self,
+        idx: usize,
+        concl: &Proposition,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let Some(a) = self.roster.get(idx) else {
+            return Err(cert_err!(ProofError::UnknownAssumption(idx)));
+        };
+        if !propositions_match(a, concl) {
+            return Err(cert_err!(ProofError::AssumptionConclusionMismatch(
+                idx,
+                crate::StatementMismatch::between(concl, a)
+            )));
+        }
+        Self::same_denotation(&mut self.denotation, a, concl)?;
+        self.rules.insert(AcceptedProofRule::Assumption);
+        if idx < self.ambient {
+            self.assumptions.record(idx, a);
+        }
+        let pos = self.positions[idx];
+        Ok(self.variable(pos))
+    }
+
+    pub(super) fn same_denotation(
+        d: &mut Denotation,
+        a: &Proposition,
+        b: &Proposition,
+    ) -> Result<(), BoundedDenotationError> {
+        if a == b {
+            return Ok(());
+        }
+        let (ra, rb) = (d.denote(a)?, d.denote(b)?);
+        if d.arena.structurally_equal(ra, rb) {
+            Ok(())
+        } else {
+            Err(BoundedDenotationError::Unsupported(
+                "integer-math-normalized citation across denotation shapes",
+            ))
+        }
+    }
+
+    pub(super) fn ambient_premise(
+        &mut self,
+        idx: usize,
+    ) -> Result<(Proposition, TermHandle), BoundedDenotationError> {
+        if idx >= self.ambient {
+            return Err(cert_err!(ProofError::UnknownAssumption(idx)));
+        }
+        let Some(p) = self.roster.get(idx).cloned() else {
+            return Err(cert_err!(ProofError::UnknownAssumption(idx)));
+        };
+        self.assumptions.record(idx, &p);
+        let pos = self.positions[idx];
+        Ok((p, self.variable(pos)))
+    }
+
+    pub(super) fn cited_axiom(
+        &mut self,
+        idx: usize,
+    ) -> Result<(Proposition, TermHandle), BoundedDenotationError> {
+        let Some(p) = self.axioms.get(idx).cloned() else {
+            return Err(cert_err!(ProofError::UnknownSemanticAxiom(idx)));
+        };
+        self.semantic_axioms.record(idx, &p);
+        let pos = u32::try_from(self.ambient + idx)
+            .map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
+        Ok((p, self.variable(pos)))
+    }
+
+    pub(super) fn rule_instance(
+        &mut self,
+        rule: AcceptedProofRule,
+        prems: Vec<Proposition>,
+        evs: Vec<TermHandle>,
+        concl: &Proposition,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        debug_assert_eq!(prems.len(), evs.len());
+        let ax = self.denotation.rule_axiom(&prems, concl)?;
+        let term = self.denotation.arena.apply_arguments(ax, &evs);
+        self.rules.insert(rule);
+        Ok(term)
+    }
+
+    pub(super) fn disjunction_intro(
+        &mut self,
+        mut rem: usize,
+        mut idx: usize,
+        mut term: TermHandle,
+    ) -> TermHandle {
+        let mut tags = Vec::new();
+        loop {
+            tags.push(self.denotation.arena.insert(if idx == 0 {
+                Term::TwoZero
+            } else {
+                Term::TwoOne
+            }));
+            if idx == 0 || rem == 2 {
+                break;
+            }
+            rem -= 1;
+            idx -= 1;
+        }
+        while let Some(f) = tags.pop() {
+            term = self.denotation.pair(f, term);
+        }
+        term
+    }
+
+    pub(super) fn finish(self, term: TermHandle) -> BoundedDenotation {
+        BoundedDenotation {
+            arena: self.denotation.arena,
+            certificate: MathematicalCertificate {
+                signature: self.denotation.declarations,
+                level_arity: 0,
+                context: self.context_bindings,
+                term,
+                expected: self.expected,
+            },
+            rules: self.rules.into_iter().collect(),
+            assumptions: self.assumptions.premises,
+            semantic_axioms: self.semantic_axioms.premises,
+        }
+    }
+}

@@ -1,0 +1,547 @@
+use super::*;
+
+// ============================================================================
+// Vocabulary enums, table-driven CoreLaw specifications, and scalar helpers
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum BinaryOp {
+    Add,
+    Sub,
+    Mul,
+}
+
+impl BinaryOp {
+    pub(super) const fn slot(self) -> usize {
+        self as usize
+    }
+    pub(super) fn eval_big(self, l: &BigInt, r: &BigInt) -> BigInt {
+        match self {
+            Self::Add => l.add(r),
+            Self::Sub => l.sub(r),
+            Self::Mul => l.mul(r),
+        }
+    }
+    pub(super) fn eval_i128(self, l: i128, r: i128) -> Option<i128> {
+        match self {
+            Self::Add => l.checked_add(r),
+            Self::Sub => l.checked_sub(r),
+            Self::Mul => l.checked_mul(r),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum NumeralCtor {
+    Double,
+    Odd,
+    Negate,
+}
+
+impl NumeralCtor {
+    pub(super) const fn slot(self) -> usize {
+        self as usize
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum UnaryOp {
+    BitwiseNot,
+    Widen(IntegerType),
+    ExactCast(IntegerType),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ArithPolicy {
+    Exact,
+    Wrapping,
+    Saturating,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ArithKind {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum BitwiseOp {
+    And,
+    Or,
+    Xor,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ShiftOp {
+    WrapShl,
+    WrapShr,
+    ExactShl,
+    ExactShr,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum RelOp {
+    Eq,
+    Lt,
+    Le,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum IntegerOperation {
+    TypedValue(IntegerType),
+    TypedEqual(IntegerType),
+    MathematicalValue(IntegerType),
+    Unary(UnaryOp, IntegerType),
+    Bitwise(BitwiseOp, IntegerType),
+    Shift(ShiftOp, IntegerType, IntegerType),
+    Arith(ArithPolicy, ArithKind, IntegerType),
+    Rel(RelOp, IntegerType),
+}
+
+impl IntegerOperation {
+    pub(super) const fn exact_divide(ty: IntegerType) -> Self {
+        Self::Arith(ArithPolicy::Exact, ArithKind::Div, ty)
+    }
+    pub(super) const fn arity(self) -> usize {
+        if matches!(
+            self,
+            Self::Unary(..) | Self::TypedValue(_) | Self::MathematicalValue(_)
+        ) {
+            1
+        } else {
+            2
+        }
+    }
+
+    pub(super) fn from_scalar_term(
+        term: &ScalarTerm,
+    ) -> Option<(Self, &ScalarTerm, Option<&ScalarTerm>)> {
+        use {
+            ArithKind as K, ArithPolicy as P, BitwiseOp as B, ScalarTerm as S, ShiftOp as Sh,
+            UnaryOp as U,
+        };
+        Some(match term {
+            S::IntegerBitwiseNot {
+                scalar_type: t,
+                operand: o,
+            } => (Self::Unary(U::BitwiseNot, *t), o, None),
+            S::IntegerWiden {
+                source_type: s,
+                target_type: t,
+                operand: o,
+            } => (Self::Unary(U::Widen(*t), *s), o, None),
+            S::IntegerExactCast {
+                source_type: s,
+                target_type: t,
+                operand: o,
+            } => (Self::Unary(U::ExactCast(*t), *s), o, None),
+            S::IntegerBitwiseAnd {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Bitwise(B::And, *t), l, Some(r)),
+            S::IntegerBitwiseOr {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Bitwise(B::Or, *t), l, Some(r)),
+            S::IntegerBitwiseXor {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Bitwise(B::Xor, *t), l, Some(r)),
+            S::WrappingIntegerShiftLeft {
+                value_type: v,
+                count_type: c,
+                value: l,
+                count: r,
+            } => (Self::Shift(Sh::WrapShl, *v, *c), l, Some(r)),
+            S::WrappingIntegerShiftRight {
+                value_type: v,
+                count_type: c,
+                value: l,
+                count: r,
+            } => (Self::Shift(Sh::WrapShr, *v, *c), l, Some(r)),
+            S::ExactIntegerShiftLeft {
+                value_type: v,
+                count_type: c,
+                value: l,
+                count: r,
+            } => (Self::Shift(Sh::ExactShl, *v, *c), l, Some(r)),
+            S::ExactIntegerShiftRight {
+                value_type: v,
+                count_type: c,
+                value: l,
+                count: r,
+            } => (Self::Shift(Sh::ExactShr, *v, *c), l, Some(r)),
+            S::ExactIntegerDivide {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Exact, K::Div, *t), l, Some(r)),
+            S::ExactIntegerRemainder {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Exact, K::Rem, *t), l, Some(r)),
+            S::WrappingIntegerAdd {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Wrapping, K::Add, *t), l, Some(r)),
+            S::WrappingIntegerSubtract {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Wrapping, K::Sub, *t), l, Some(r)),
+            S::WrappingIntegerMultiply {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Wrapping, K::Mul, *t), l, Some(r)),
+            S::WrappingIntegerDivide {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Wrapping, K::Div, *t), l, Some(r)),
+            S::WrappingIntegerRemainder {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Wrapping, K::Rem, *t), l, Some(r)),
+            S::SaturatingIntegerAdd {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Saturating, K::Add, *t), l, Some(r)),
+            S::SaturatingIntegerSubtract {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Saturating, K::Sub, *t), l, Some(r)),
+            S::SaturatingIntegerMultiply {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Saturating, K::Mul, *t), l, Some(r)),
+            S::SaturatingIntegerDivide {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Saturating, K::Div, *t), l, Some(r)),
+            S::SaturatingIntegerRemainder {
+                scalar_type: t,
+                left: l,
+                right: r,
+            } => (Self::Arith(P::Saturating, K::Rem, *t), l, Some(r)),
+            _ => return None,
+        })
+    }
+}
+
+/// Unified table of all bounded arithmetic, order, numeral, division, cast, and
+/// case-split laws elaborated into the mathematical core signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum CoreLaw {
+    IntegerValueRoundTrip(IntegerType),
+    IntegerComparison {
+        ty: IntegerType,
+        comparison_first: bool,
+    },
+    EqToLe,
+    LtToLe,
+    LeTrans,
+    LtTrans,
+    LtLeTrans,
+    LeLtTrans,
+    LtSubstLeft,
+    LtSubstRight,
+    LeSubstLeft,
+    LeSubstRight,
+    LtIrrefl,
+    DoubleZero,
+    NegateZero,
+    EvenBeforeOdd,
+    OddBeforeNextEven,
+    NegateOrder,
+    AddMonotone,
+    AddCancelSub,
+    AddMonotoneBoth,
+    AddZeroRight,
+    AddZeroLeft,
+    SubZero,
+    SubAntitone,
+    SubSelfZero,
+    SubLeAntitone,
+    SubCancelAddLeft,
+    SubCancelAddRight,
+    SubMonotoneAntitone,
+    MulDistributeAdd,
+    MulMonotonePos,
+    MulAntitoneNeg,
+    DivBound {
+        ty: IntegerType,
+        lower: bool,
+        positive: bool,
+    },
+    AddRightInv,
+    SubRightInv,
+    QuotBound {
+        ty: IntegerType,
+        upper: bool,
+        positive: bool,
+    },
+    LeAntisym,
+    DivisorCaseSplit,
+    CastId(IntegerOperation),
+}
+
+/// Declarative first-order schema table for `CoreLaw`.
+/// Syntax: variables `0..3`, numeral zero `z`, signed binary literals `#0`, `#1`, `#-1`,
+/// unary numeral constructors `d(e)` / `o(e)` / `n(e)`, parenthesized binary `(a+b)` /
+/// `(a-b)` / `(a*b)` / `(a/b)`, atomic relations `=`, `<`, `<=`, and arrows `->`.
+pub(super) const CORE_LAW_FORMULAS: [(CoreLaw, u8, &str); 33] = [
+    (CoreLaw::EqToLe, 2, "0=1 -> 0<=1"),
+    (CoreLaw::LtToLe, 2, "0<1 -> 0<=1"),
+    (CoreLaw::LeTrans, 3, "0<=1 -> 1<=2 -> 0<=2"),
+    (CoreLaw::LtTrans, 3, "0<1 -> 1<2 -> 0<2"),
+    (CoreLaw::LtLeTrans, 3, "0<1 -> 1<=2 -> 0<2"),
+    (CoreLaw::LeLtTrans, 3, "0<=1 -> 1<2 -> 0<2"),
+    (CoreLaw::LtSubstLeft, 3, "0=1 -> 0<2 -> 1<2"),
+    (CoreLaw::LtSubstRight, 3, "1=2 -> 0<1 -> 0<2"),
+    (CoreLaw::LeSubstLeft, 3, "0=1 -> 0<=2 -> 1<=2"),
+    (CoreLaw::LeSubstRight, 3, "1=2 -> 0<=1 -> 0<=2"),
+    (CoreLaw::DoubleZero, 0, "d(z)=z"),
+    (CoreLaw::NegateZero, 0, "n(z)=z"),
+    (CoreLaw::EvenBeforeOdd, 1, "d(0)<o(0)"),
+    (CoreLaw::OddBeforeNextEven, 2, "0<1 -> o(0)<d(1)"),
+    (CoreLaw::NegateOrder, 2, "0<1 -> n(1)<n(0)"),
+    (CoreLaw::AddMonotone, 3, "0<=1 -> (0+2)<=(1+2)"),
+    (CoreLaw::AddMonotoneBoth, 4, "0<=1 -> 2<=3 -> (0+2)<=(1+3)"),
+    (CoreLaw::AddCancelSub, 2, "((0-1)+1)=0"),
+    (CoreLaw::AddZeroLeft, 1, "(#0+0)=0"),
+    (CoreLaw::AddZeroRight, 1, "(0+#0)=0"),
+    (CoreLaw::SubSelfZero, 1, "(0-0)=#0"),
+    (CoreLaw::SubZero, 1, "(0-#0)=0"),
+    (CoreLaw::SubAntitone, 3, "1<2 -> (0-2)<(0-1)"),
+    (CoreLaw::SubLeAntitone, 3, "1<=2 -> (0-2)<=(0-1)"),
+    (
+        CoreLaw::SubMonotoneAntitone,
+        4,
+        "0<=1 -> 3<=2 -> (0-2)<=(1-3)",
+    ),
+    (CoreLaw::SubCancelAddLeft, 3, "(0+2)<=1 -> 0<=(1-2)"),
+    (CoreLaw::SubCancelAddRight, 3, "1<=(0+2) -> (1-2)<=0"),
+    (CoreLaw::MulDistributeAdd, 3, "(0*(1+2))=((0*1)+(0*2))"),
+    (CoreLaw::MulMonotonePos, 3, "0<=1 -> #1<=2 -> (0*2)<=(1*2)"),
+    (CoreLaw::MulAntitoneNeg, 3, "0<=1 -> 2<=#-1 -> (1*2)<=(0*2)"),
+    (CoreLaw::AddRightInv, 3, "(0+1)=2 -> 0=(2-1)"),
+    (CoreLaw::SubRightInv, 3, "(0-1)=2 -> 0=(2+1)"),
+    (CoreLaw::LeAntisym, 2, "0<=1 -> 1<=0 -> 0=1"),
+];
+
+pub(super) const DIV_BOUND_FORMULAS: [[&str; 2]; 2] = [
+    [
+        "#0<=0 -> 1<=#-1 -> ((0/1)*1)<=0",
+        "#0<=0 -> #1<=1 -> ((0/1)*1)<=0",
+    ],
+    [
+        "0<=#0 -> 1<=#-1 -> 0<=((0/1)*1)",
+        "0<=#0 -> #1<=1 -> 0<=((0/1)*1)",
+    ],
+];
+
+pub(super) const QUOT_BOUND_FORMULAS: [[&str; 2]; 2] = [
+    [
+        "0<=#-1 -> (2*0)<=1 -> (1/0)<=2",
+        "#1<=0 -> 1<=(2*0) -> (1/0)<=2",
+    ],
+    [
+        "0<=#-1 -> 1<=(2*0) -> 2<=(1/0)",
+        "#1<=0 -> (2*0)<=1 -> 2<=(1/0)",
+    ],
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum MathTermKey {
+    Closed(BigInt),
+    Open(IntegerMathTerm),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum IntegerRelation {
+    Equality { left: TermHandle, right: TermHandle },
+    LessThan { left: TermHandle, right: TermHandle },
+    LessOrEqual { left: TermHandle, right: TermHandle },
+}
+
+pub(super) fn round_trip_endpoints(
+    ty: IntegerType,
+) -> Result<[Option<BigInt>; 2], BoundedDenotationError> {
+    if ty.is_address()
+        || matches!(
+            ty.width(),
+            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+        )
+    {
+        return Err(BoundedDenotationError::Unsupported(
+            "unresolved computational integer bounds",
+        ));
+    }
+    Ok([ty.minimum_big(), ty.maximum_big()])
+}
+
+pub(super) fn magnitude_bits(value: &BigInt) -> impl Iterator<Item = bool> + '_ {
+    (0..value.bit_length())
+        .rev()
+        .map(|bit| value.magnitude_words()[bit / 64] & (1u64 << (bit % 64)) != 0)
+}
+
+pub(super) fn fixed_magnitude(value: &BigInt) -> Option<(bool, u128)> {
+    if value.bit_length() > u128::BITS as usize {
+        return None;
+    }
+    let (hi, lo) = value.abs().div_rem(&BigInt::from_u128(1_u128 << 64))?;
+    Some((
+        value.is_negative(),
+        (u128::from(hi.to_u64()?) << 64) | u128::from(lo.to_u64()?),
+    ))
+}
+
+pub(super) fn integer_value_of(value: &BigInt) -> Option<IntegerValue> {
+    let (neg, mag) = fixed_magnitude(value)?;
+    Some(if neg && mag != 0 {
+        IntegerValue::Signed(if mag == 1_u128 << 127 {
+            i128::MIN
+        } else {
+            i128::try_from(mag).ok()?.checked_neg()?
+        })
+    } else {
+        IntegerValue::Unsigned(mag)
+    })
+}
+
+pub(super) fn integer_parts(value: IntegerValue) -> (bool, u128) {
+    match value {
+        IntegerValue::Signed(v) => (v < 0, v.unsigned_abs()),
+        IntegerValue::Unsigned(v) => (false, v),
+    }
+}
+
+pub(super) fn math_literal_value(lit: IntegerMathLiteral) -> Option<IntegerValue> {
+    if lit.negative() {
+        if lit.magnitude() == (i128::MAX as u128) + 1 {
+            Some(IntegerValue::Signed(i128::MIN))
+        } else {
+            i128::try_from(lit.magnitude())
+                .ok()
+                .map(|m| IntegerValue::Signed(-m))
+        }
+    } else {
+        Some(IntegerValue::Unsigned(lit.magnitude()))
+    }
+}
+
+pub(super) fn unbounded_integer(value: IntegerValue) -> BigInt {
+    match value {
+        IntegerValue::Signed(v) => BigInt::from_i128(v),
+        IntegerValue::Unsigned(v) => BigInt::from_u128(v),
+    }
+}
+
+pub(super) fn signed_literal(term: &ScalarTerm, ity: IntegerType) -> Option<i128> {
+    match term.integer_value()? {
+        (a, IntegerValue::Signed(v)) if a == ity => Some(v),
+        _ => None,
+    }
+}
+
+pub(super) fn propositions_match(a: &Proposition, b: &Proposition) -> bool {
+    propositions_match_under_integer_math_normalization(a, b)
+}
+
+pub(super) fn math_less_or_equal_sides(
+    conclusion: &Proposition,
+    is_target: fn(&IntegerMathTerm) -> bool,
+) -> Option<(bool, &IntegerMathTerm, &IntegerMathTerm)> {
+    match conclusion {
+        Proposition::IntegerMathLessOrEqual(b, op) if is_target(op) => Some((true, b, op)),
+        Proposition::IntegerMathLessOrEqual(op, b) if is_target(op) => Some((false, b, op)),
+        _ => None,
+    }
+}
+
+pub(super) fn affine_equality_for<'a>(
+    defs: &'a [(Proposition, TermHandle)],
+    subject: &ScalarTerm,
+) -> Option<(&'a ScalarTerm, TermHandle, &'a Proposition)> {
+    defs.iter().find_map(|(prop, ev)| {
+        let (a, b) = prop.as_equal()?;
+        if a == subject {
+            Some((b, *ev, prop))
+        } else if b == subject {
+            Some((a, *ev, prop))
+        } else {
+            None
+        }
+    })
+}
+
+pub(super) fn affine_witness_root_expression<'a>(
+    w: &'a IntegerAffineWitness,
+    defs: &'a [(Proposition, TermHandle)],
+) -> Option<(&'a ScalarTerm, Option<(TermHandle, &'a Proposition)>)> {
+    if w.definition_axioms.is_empty() && w.literal_axioms.is_empty() {
+        Some((&w.root, None))
+    } else if w.definition_axioms.len() == 1 {
+        let (expr, ev, prop) = affine_equality_for(defs, &w.root)?;
+        Some((expr, Some((ev, prop))))
+    } else {
+        None
+    }
+}
+
+pub(super) fn affine_root_premise(
+    w: &IntegerAffineWitness,
+    lower: bool,
+    left: &ScalarTerm,
+) -> Proposition {
+    if lower {
+        Proposition::LessOrEqual(w.root.clone(), left.clone())
+    } else {
+        Proposition::LessOrEqual(left.clone(), w.root.clone())
+    }
+}
+
+pub(super) fn affine_carrier_endpoint_equality<'a>(
+    ity: IntegerType,
+    lower: bool,
+    endpoint: &'a ScalarTerm,
+    defs: &'a [(Proposition, TermHandle)],
+) -> Option<(Option<(TermHandle, &'a Proposition)>, ScalarTerm)> {
+    let val = if lower {
+        ity.minimum_value()
+    } else {
+        ity.maximum_value()
+    }?;
+    let lit = ScalarTerm::integer(ity, val).expect("carrier endpoint is representable");
+    if endpoint.integer_value() == Some((ity, val)) {
+        return Some((None, lit));
+    }
+    let (other, ev, prop) = affine_equality_for(defs, endpoint)?;
+    (other == &lit).then_some((Some((ev, prop)), lit))
+}
+
+pub(super) fn eval_closed_math(
+    term: &IntegerMathTerm,
+) -> Result<Option<BigInt>, BoundedDenotationError> {
+    ClosedIntegerEvaluator::default()
+        .evaluate_closed(term)
+        .map_err(|e| {
+            BoundedDenotationError::Certificate(ProofError::PrimitiveJudgment(
+                KernelError::ClosedIntegerEvaluation(e),
+            ))
+        })
+}
+
+// ============================================================================
+// Iterative logical syntax table & proposition denotation
+// ============================================================================
