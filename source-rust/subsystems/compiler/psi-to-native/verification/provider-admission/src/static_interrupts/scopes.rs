@@ -667,9 +667,9 @@ fn is_interrupt_enable(kind: &OperationKind) -> bool {
     )
 }
 
-/// Reject early interrupt enablement on operations that execute before
+/// Reject early interrupt enablement on operations that can execute before
 /// `X86StaticInterruptScope::run` publishes the interrupt table, including
-/// through helper calls.
+/// through helper calls and across arbitrary CFG block orderings.
 fn require_masked_before_install(
     module: &TerminalModule,
     installer: MachineId,
@@ -677,13 +677,54 @@ fn require_masked_before_install(
     calls: &terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>,
     configuration: &mut ConfigurationLease,
 ) -> Result<(), String> {
-    let Some(body) = module.machine(installer) else {
-        return Ok(());
+    let body = module.machine(installer).ok_or_else(|| {
+        format!("missing installer machine {installer:?} before table publication")
+    })?;
+    let Some(install_block_idx) = body
+        .blocks
+        .iter()
+        .position(|block| block.operations.iter().any(|op| op.id == install_operation))
+    else {
+        return Err(format!(
+            "missing install operation {install_operation:?} in machine {installer:?}"
+        ));
     };
-    for block in &body.blocks {
+
+    // Backward reachability from `install_block_idx` finds every block that can
+    // execute on a path reaching table publication, regardless of block layout.
+    let mut can_reach_install = vec![false; body.blocks.len()];
+    can_reach_install[install_block_idx] = true;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (idx, block) in body.blocks.iter().enumerate() {
+            if can_reach_install[idx] {
+                continue;
+            }
+            let reaches = block
+                .terminator
+                .successor_targets()
+                .into_iter()
+                .any(|target| {
+                    body.blocks
+                        .iter()
+                        .position(|b| b.id == target)
+                        .is_some_and(|t_idx| can_reach_install[t_idx])
+                });
+            if reaches {
+                can_reach_install[idx] = true;
+                changed = true;
+            }
+        }
+    }
+
+    for (idx, block) in body.blocks.iter().enumerate() {
+        if !can_reach_install[idx] {
+            continue;
+        }
         for operation in &block.operations {
-            if operation.id == install_operation {
-                return Ok(());
+            if idx == install_block_idx && operation.id == install_operation {
+                break;
             }
             if is_interrupt_enable(&operation.kind) {
                 return Err(format!(
@@ -1168,6 +1209,114 @@ mod assumption_owner_tests {
                 &closure_of(auth_id),
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
+        use super::{ConfigurationLease, require_masked_before_install};
+        use language_core::inline_assembly::AsmInterruptControlKind;
+        use semantic_vocabulary::{BlockId, EdgeId};
+        use terminal_psi::{Block, RegisterAccessEvent, Terminator};
+
+        let installer_boundary = BoundaryMachineId::new(1).unwrap();
+        let service = ServiceId::new(1).unwrap();
+        let install_op = OperationId::new(1).unwrap();
+        let early_sti_op = OperationId::new(2).unwrap();
+        let edge = EdgeId::new(1).unwrap();
+
+        // Block 1 (entry) jumps to Block 3 (higher ID, performs `sti`), which jumps to Block 2 (Install).
+        let mut body = machine(1, installer_boundary);
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let b3 = BlockId::new(3).unwrap();
+        body.entry = b1;
+        body.blocks = vec![
+            Block {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                assembly_exit: None,
+                operations: Vec::new(),
+                terminator: Terminator::Jump {
+                    target: b3,
+                    arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    edge,
+                    cleanup_actions: Vec::new(),
+                },
+            },
+            Block {
+                id: b2,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                assembly_exit: None,
+                operations: vec![Operation::unsuspended(
+                    install_op,
+                    OperationResult::Unit,
+                    OperationKind::BoundaryCall {
+                        boundary: installer_boundary,
+                        arguments: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        completion_receipts: Vec::new(),
+                        requirement_obligations: Vec::new(),
+                    },
+                )],
+                terminator: Terminator::ReturnUnit {
+                    edge,
+                    cleanup_actions: Vec::new(),
+                },
+            },
+            Block {
+                id: b3,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                assembly_exit: None,
+                operations: vec![Operation::unsuspended(
+                    early_sti_op,
+                    OperationResult::Unit,
+                    OperationKind::RegisterAccess {
+                        event: RegisterAccessEvent::InterruptControl {
+                            kind: AsmInterruptControlKind::Enable,
+                        },
+                        service: Some(service),
+                    },
+                )],
+                terminator: Terminator::Jump {
+                    target: b2,
+                    arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    edge,
+                    cleanup_actions: Vec::new(),
+                },
+            },
+        ];
+        let body_id = body.id;
+        let mut module = TerminalModule::declarations();
+        module.machines.push(body);
+        let calls = terminal_semantics::synchronous_calls::SynchronousCallGraph::new(&module, None)
+            .unwrap();
+        let mut lease = ConfigurationLease::new(service);
+        assert!(
+            require_masked_before_install(&module, body_id, install_op, &calls, &mut lease)
+                .is_err(),
+            "early sti in a higher-numbered predecessor block before Install must reject"
+        );
+        let missing_id = MachineId::new(99).unwrap();
+        assert!(
+            require_masked_before_install(&module, missing_id, install_op, &calls, &mut lease)
+                .is_err(),
+            "missing installer machine must fail closed"
         );
     }
 }
