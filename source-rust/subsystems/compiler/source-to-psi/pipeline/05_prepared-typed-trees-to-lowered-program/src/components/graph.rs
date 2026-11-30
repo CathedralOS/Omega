@@ -21,6 +21,13 @@ enum InvocationEntry {
     LoopHead,
     /// A forwarding caller enters this machine, which retains the loop.
     Receiver,
+    /// Retains only a proper sub-loop of its strongly connected component;
+    /// calls to other component members lower as ordinary calls into an acyclic
+    /// receiver chain.
+    SubLoop {
+        start: usize,
+        len: usize,
+    },
     Separate,
     Forward,
     /// Use an ordinary entry only when its lowered calls pass the original rank value.
@@ -36,6 +43,7 @@ pub(crate) struct Components {
     caller_offsets: Vec<usize>,
     callers: Vec<(usize, usize)>,
     invocation_entries: Vec<InvocationEntry>,
+    sub_loop_members: Vec<MachineId>,
     pub(crate) forwarded_consts: super::ForwardedConsts,
     pub(crate) frame_types: super::FoldedFrameTypes,
     #[cfg(test)]
@@ -170,6 +178,7 @@ impl Components {
             caller_offsets: reverse_offsets,
             callers: reverse_calls,
             invocation_entries: vec![InvocationEntry::LoopHead; count],
+            sub_loop_members: Vec::new(),
             forwarded_consts: Default::default(),
             frame_types: Default::default(),
             #[cfg(test)]
@@ -239,13 +248,67 @@ impl Components {
         self.invocation_entries[index(machine)] == InvocationEntry::ForwardPreservingRank
     }
 
-    /// The ordinary entry of a forwarder executes in its receiver's component.
-    /// Its copies in other machines still appear in the full member span.
+    pub(super) fn component_count(&self) -> usize {
+        self.components.len()
+    }
+
+    pub(super) fn component_members(&self, component: usize) -> (&[MachineId], bool) {
+        let entry = &self.components[component];
+        (&self.members[entry.members.clone()], entry.cyclic)
+    }
+
+    pub(super) fn retains_full_loop(&self, machine: MachineId) -> bool {
+        matches!(
+            self.invocation_entries[index(machine)],
+            InvocationEntry::LoopHead | InvocationEntry::Receiver
+        )
+    }
+
+    /// Members emitted inside `machine`'s own lowered graph, or `None` when
+    /// `machine` retains the full component (making no intra-component calls).
+    pub(super) fn shrunk_members(&self, machine: MachineId) -> Option<&[MachineId]> {
+        match self.invocation_entries[index(machine)] {
+            InvocationEntry::Forward => Some(&[]),
+            InvocationEntry::SubLoop { start, len } => {
+                Some(&self.sub_loop_members[start..start + len])
+            }
+            InvocationEntry::LoopHead
+            | InvocationEntry::Receiver
+            | InvocationEntry::Separate
+            | InvocationEntry::ForwardPreservingRank => None,
+        }
+    }
+
+    pub(super) fn retain_sub_loop(&mut self, machine: MachineId, members: &[MachineId]) {
+        debug_assert!(!members.is_empty());
+        debug_assert!(members.windows(2).all(|pair| pair[0] < pair[1]));
+        debug_assert!(members.binary_search(&machine).is_ok());
+        let start = self.sub_loop_members.len();
+        self.sub_loop_members.extend_from_slice(members);
+        self.invocation_entries[index(machine)] = InvocationEntry::SubLoop {
+            start,
+            len: members.len(),
+        };
+    }
+
+    pub(super) fn force_forward_entry(&mut self, machine: MachineId) {
+        debug_assert!(self.retains_full_loop(machine));
+        self.invocation_entries[index(machine)] = InvocationEntry::Forward;
+    }
+
+    /// The ordinary entry of a forwarder executes in its receiver's component,
+    /// and a sub-loop entry retains only its own inner loop. Their copies in
+    /// other machines still appear in the full member span.
     pub(crate) fn invocation_members(&self, machine: MachineId) -> Checked<&[MachineId]> {
-        if self.invocation_entries[index(machine)] == InvocationEntry::Forward {
-            Ok(&[])
-        } else {
-            self.members(machine)
+        match self.invocation_entries[index(machine)] {
+            InvocationEntry::Forward => Ok(&[]),
+            InvocationEntry::SubLoop { start, len } => {
+                Ok(&self.sub_loop_members[start..start + len])
+            }
+            InvocationEntry::LoopHead
+            | InvocationEntry::Receiver
+            | InvocationEntry::Separate
+            | InvocationEntry::ForwardPreservingRank => self.members(machine),
         }
     }
 

@@ -765,3 +765,162 @@ fn mutually_recursive_states_with_region_free_records_share_one_loop() {
     );
     borrowed_result.judged(|_| {}).accepted();
 }
+
+/// Inner sub-cycles inside a larger mutually recursive component retain only
+/// their own sub-loop instead of duplicating the full enclosing component.
+/// A self-loop keeps 1 head and calls back to the outer loop owner; a 2-state
+/// inner cycle forwards one state and keeps 2 heads on the other; the external
+/// entry keeps all 4 heads with no intra-component calls. A negative twin
+/// verifies `requires` is still enforced across the sub-loop boundary, and a
+/// region-bearing return type keeps the full component on every state.
+#[test]
+fn inner_sub_cycles_retain_only_their_sub_loop_instead_of_full_component() {
+    let source = |guard: &str| {
+        format!(
+            "data Counter {{ value: u64; }} \
+             data Mode {{ case Skip; case Pair; case Stop; }} \
+             data Outcome {{ case Done(final_value: u64); }} \
+             machine walk(counter: @mutable Counter, mode: Mode) -> Outcome {{ \
+                 transition {{ _ -> outer(counter, mode) }} \
+                 machine outer(counter: @mutable Counter, mode: Mode) -> Outcome {{ \
+                     transition mode {{ \
+                         Mode::Stop -> (Outcome::Done {{ final_value: counter.value }}), \
+                         Mode::Skip -> skip_zeros(counter), \
+                         Mode::Pair -> pair_a(counter) \
+                     }} \
+                 }} \
+                 machine skip_zeros(counter: @mutable Counter) -> Outcome {{ \
+                     transition counter.value > 1 {{ \
+                         true -> {{ counter.value = counter.value - 1; skip_zeros(counter) }}, \
+                         false -> outer(counter, Mode::Stop) \
+                     }} \
+                 }} \
+                 machine pair_a(counter: @mutable Counter) -> Outcome {{ \
+                     transition {guard} {{ \
+                         true -> pair_b(counter), \
+                         false -> outer(counter, Mode::Stop) \
+                     }} \
+                 }} \
+                 machine pair_b(counter: @mutable Counter) -> Outcome \
+                     requires counter.value > 0 \
+                 {{ \
+                     counter.value = counter.value - 1; \
+                     transition counter.value > 0 {{ \
+                         true -> pair_a(counter), \
+                         false -> outer(counter, Mode::Stop) \
+                     }} \
+                 }} \
+             }} \
+             machine caller() -> Outcome {{ \
+                 let mutable counter: Counter = Counter {{ value: 4 }}; \
+                 walk(@mutable counter, Mode::Skip) \
+             }}"
+        )
+    };
+    let positive = Program::of(&source("counter.value > 0"));
+    let lowered = positive.lower();
+    let outer_id = lowered.machine_id("walk\\outer");
+    let skip_id = lowered.machine_id("walk\\skip_zeros");
+    let pair_a_id = lowered.machine_id("walk\\pair_a");
+    let pair_b_id = lowered.machine_id("walk\\pair_b");
+
+    let heads_of = |id| lowered.elaboration.sources.get(id).unwrap().heads.len();
+    let invocations_of = |id| {
+        lowered
+            .elaboration
+            .tables
+            .machines
+            .get(id)
+            .unwrap()
+            .invocations
+            .len()
+    };
+
+    assert_eq!(
+        heads_of(outer_id),
+        4,
+        "external entry `outer` should retain the full 4-member component"
+    );
+    assert_eq!(
+        invocations_of(outer_id),
+        0,
+        "external entry `outer` should make no intra-component calls"
+    );
+    assert_eq!(
+        heads_of(skip_id),
+        1,
+        "self-loop `skip_zeros` should retain only its own 1-member sub-loop"
+    );
+    assert!(
+        invocations_of(skip_id) > 0,
+        "self-loop `skip_zeros` should exit to `outer` via an ordinary call"
+    );
+    let pair_heads = [heads_of(pair_a_id), heads_of(pair_b_id)];
+    assert!(
+        pair_heads == [0, 2] || pair_heads == [2, 0],
+        "2-state inner cycle should forward one state and retain a 2-member sub-loop on the other, got {pair_heads:?}"
+    );
+    assert!(
+        invocations_of(pair_a_id) > 0 && invocations_of(pair_b_id) > 0,
+        "both states of the inner cycle should exit to `outer` via ordinary calls"
+    );
+    positive.judged(|_| {}).accepted();
+
+    // Negative twin: dropping the `counter.value > 0` guard before `pair_b`
+    // must still reject across both the full loop and the sub-loop.
+    let negative = Program::of(&source("counter.value <= 10"));
+    negative.judged(|_| {}).rejected();
+
+    // Negative structural boundary: a component returning a region-bearing
+    // record must keep all members on every inner self-loop instead of exiting
+    // across an ordinary call boundary.
+    let borrowed = Program::of(
+        "data Boxed { value: u64; } \
+         data View<'a> { item: @'a Boxed; } \
+         machine walk<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+             transition { _ -> outer(item, n) } \
+             machine outer<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+                 transition n > 0 { \
+                     true -> inner(item, n - 1), \
+                     false -> (View { item: item }) \
+                 } \
+             } \
+             machine inner<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+                 transition n > 1 { \
+                     true -> inner(item, n - 1), \
+                     false -> outer(item, n) \
+                 } \
+             } \
+         } \
+         machine caller() -> u64 { \
+             let item: Boxed = Boxed { value: 4 }; \
+             let view: View = walk(@item, 3); \
+             view.item.value \
+         }",
+    );
+    let borrowed_lowered = borrowed.lower();
+    let b_inner = borrowed_lowered.machine_id("walk\\inner");
+    assert_eq!(
+        borrowed_lowered
+            .elaboration
+            .sources
+            .get(b_inner)
+            .unwrap()
+            .heads
+            .len(),
+        2,
+        "region-bearing result must keep the full component on inner self-loops"
+    );
+    assert!(
+        borrowed_lowered
+            .elaboration
+            .tables
+            .machines
+            .get(b_inner)
+            .unwrap()
+            .invocations
+            .is_empty(),
+        "region-bearing inner self-loop must not exit via ordinary call"
+    );
+    borrowed.judged(|_| {}).accepted();
+}
