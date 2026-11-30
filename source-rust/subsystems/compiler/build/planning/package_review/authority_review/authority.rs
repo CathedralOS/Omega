@@ -2,7 +2,7 @@
 use super::super::{input::PolicySource, semantic_bindings::checked_service};
 use build_providers::acceptance::AcceptedSemanticBindingRole as Role;
 use diagnostics::Diagnostic;
-use language_core::core_vocabulary::CoreVocabulary;
+use language_core::core_vocabulary::{CoreVocabulary, UnsafeAtom};
 use review_evidence::record::{
     PackageReviewDangerousAuthorityClass as Class, PackageReviewServiceIdentity,
 };
@@ -20,6 +20,10 @@ fn critical_class(vocabulary: CoreVocabulary) -> Option<Class> {
         CoreVocabulary::InterruptControlService => Some(Class::InterruptControl),
         CoreVocabulary::InterruptEntryService => Some(Class::InterruptEntry),
         CoreVocabulary::RootMemoryAccessService => Some(Class::RootMemory),
+        CoreVocabulary::NativeImageLoadService => Some(Class::NativeImageLoad),
+        CoreVocabulary::UnsafeAtom(UnsafeAtom::ForeignCodeExecution) => {
+            Some(Class::ForeignCodeExecution)
+        }
         _ => None,
     }
 }

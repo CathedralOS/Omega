@@ -198,12 +198,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Implement [independent supplier export](wiki/spec/build/provider_selection.md#independent-library-exports-and-owned-providers) and [owned providers](wiki/spec/build/component_publication.md#owned-runtime-providers). Bind a runtime-materializable R to the exact admitted installation and expose its borrowed record through `Provider::get`. Reject mismatched image/description/export custody and a projected member used after replacement or release, including through a helper.
   - Run an editor with a fixed Console and a separate local preview provider. Build both preview suppliers independently, replace only the preview after its last loan, and exercise failed loading with the current provider intact. Use the existing placement and retirement contracts for staged resources and outstanding sessions.
 
-## Parallel language and compiler lanes
-
-
-- **COMPONENT-SUBSTRATE.** (covers **TWO-AXIS-TERMINAL-AUTHORITY-REVIEW**, **RUNTIME-SIZED-ACTIVATION-CONTRACT**, **FILESYSTEM-PLATFORM-SERVICES**, **TR3-TR8**, **CHECKED-REPRESENTATION-REUSE**) Complete [authority review](wiki/spec/build/permissions.md#artifact-production-versus-receiver-admission), [bounded activation](wiki/spec/resources/activation_storage.md), [filesystem services](wiki/spec/build/platform_services.md), [component installation](wiki/spec/build/component_publication.md), [task runtime](wiki/spec/build/task_runtime.md), and [checked reuse](wiki/spec/build/scoped_execution.md#execution-contexts-and-reuse).
-  - Implement and report [native image loading and foreign execution](wiki/spec/language/effects.md#native-images-and-foreign-calls). Audit every existing `NativeCodeExecution` declaration and caller against its actual operations, including load-time initializers. Migrate evidence and affected consumers before retiring the old identity.
-
 ## P5 - Cathedral over general Omega primitives
 
 - **EXTENT-LIBRARY-TRANSFORMS.** (covers **CONSERVATION-CONTRACT**, **TERMINAL-CONTENT-CLAIMS**, **BOUNDARY-ISSUANCE**, **BUMP-ALLOCATOR-CANARY**, **UEFI-PHYSICAL-SEMANTIC-ENTRY**, **AP-BRINGUP**, **ADDRESS-TRANSLATION-CANARY**, **EXCEPTION-ROOTS-AND-TIMER**) Complete [extent/run contracts](wiki/spec/resources/typed_runs.md#split-and-merge-contracts), core primitives, Vec/bump, UEFI handoff and Cathedral AP/MMU/interrupt canaries.

@@ -33,6 +33,8 @@ pub enum PackageReviewDangerousAuthorityClass {
     Process,
     ConsumerAudit,
     Network,
+    NativeImageLoad,
+    ForeignCodeExecution,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

@@ -1,6 +1,6 @@
 # Selected recursive result bounds
 
-Parent: **FILESYSTEM-PLATFORM-SERVICES**, whose Windows recursive directory
+Exercised by the Windows recursive directory
 creation exposed this shared compiler defect. This row is a compiler prerequisite,
 not acceptance of the Windows filesystem provider. The current source migration
 also belongs to **BUILD-OWNED-TARGET-SELECTION**: remove this row's retired

@@ -916,3 +916,93 @@ fn a_saved_domain_retains_evaluated_access_plan_rules_and_rejects_invalid_shapes
         .reverse();
     assert!(unsorted.validate_canonical_structure().is_err());
 }
+
+#[test]
+fn native_image_load_and_foreign_code_execution_classes_round_trip_distinctly() {
+    let mut baseline = policy(Some(vec![]));
+    let image_load = PackageReviewServiceIdentity {
+        declaration: identity("core::NativeImageLoad"),
+        application: None,
+    };
+    let foreign_exec = PackageReviewServiceIdentity {
+        declaration: identity("core::ForeignCodeExecution"),
+        application: None,
+    };
+    let mut services = vec![image_load.clone(), foreign_exec.clone()];
+    services.sort();
+    baseline.callables.callables.push(PackagePolicyCallable {
+        target_context: PackagePolicyTargetContext::TargetIndependent,
+        role: PackagePolicyCallableRole::Public,
+        identity: identity("main.omg::load_and_init"),
+        supply: PackageReviewCallableSupply::CheckedBody,
+        spelling: None,
+        lifetime_parameter_count: 0,
+        type_parameters: vec![],
+        conformance_bounds: vec![],
+        parameters: vec![],
+        return_type: None,
+        conformances: vec![],
+        operator_realizations: vec![],
+        requirement_realizations: vec![],
+        contracts: vec![],
+        declared_service_reach: Some(services.clone()),
+        service_reach_dependency: PackagePolicyServiceReachDependency {
+            concrete: services.clone(),
+            parameters: vec![],
+        },
+        checked_service_reach: PackageReviewCheckedServiceReach::CheckedBody {
+            realized: services.clone(),
+            concrete: services,
+        },
+        unresolved_installation_reaches: vec![],
+        declared_synchronous_invocations: Some(vec![]),
+        realized_synchronous_invocations: vec![],
+        capability_flows: vec![],
+        reachable_capability_flows: vec![],
+        checked_may_suspend: false,
+        checked_may_block: false,
+        declared_may_suspend: Some(false),
+        declared_may_block: Some(false),
+        declared_termination: Some(PackagePolicyTermination::NoGuarantee),
+        checked_termination: PackagePolicyTermination::NoGuarantee,
+        checked_crash: PackagePolicyCrash {
+            interface: PackageReviewCrashInterface::PublishedCeiling,
+            published: vec![],
+            structural_runtime_requirements: None,
+            inferred: PackagePolicyInferredCrash::Complete { causes: vec![] },
+        },
+        mutation: PackagePolicyMutation {
+            completeness: PackageReviewWriteFrameCompleteness::Complete,
+            paths: vec![],
+        },
+    });
+    baseline.apply_service_classes(&[
+        (
+            image_load,
+            PackageReviewDangerousAuthorityClass::NativeImageLoad,
+        ),
+        (
+            foreign_exec,
+            PackageReviewDangerousAuthorityClass::ForeignCodeExecution,
+        ),
+    ]);
+    baseline.validate_canonical_structure().unwrap();
+    let bytes = baseline.canonical_bytes().unwrap();
+    let recovered = PackagePolicyBaseline::recover_canonical(
+        &bytes,
+        crate::encoding::PackagePolicyRecoveryLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        recovered.dangerous_capabilities(),
+        baseline.dangerous_capabilities()
+    );
+    assert_eq!(recovered.dangerous_capabilities().len(), 2);
+    assert_ne!(
+        recovered.dangerous_capabilities()[0].class(),
+        recovered.dangerous_capabilities()[1].class()
+    );
+    let text = baseline.canonical_text().unwrap();
+    assert!(text.contains("native_image_load"), "{text}");
+    assert!(text.contains("foreign_code_execution"), "{text}");
+}

@@ -1,6 +1,6 @@
 # Bounded activation establishment
 
-Owning requirement: **RUNTIME-SIZED-ACTIVATION-CONTRACT** in `TASKS.md`.
+Owning requirement: bounded activation (`wiki/spec/resources/activation_storage.md`).
 Contract: [activation storage](../../../../../wiki/spec/resources/activation_storage.md).
 
 `main.omg` commits three bytes under bound eight, writes and reads byte two

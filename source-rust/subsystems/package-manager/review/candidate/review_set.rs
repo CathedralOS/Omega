@@ -30,6 +30,7 @@ pub(crate) struct CompilerIssuedPackageReview {
     pub(super) selected_build_machine_identity: String,
     pub(super) preparations: Vec<ReviewedPreparation>,
     pub(super) unsafe_authority: project_build::ReviewedUnsafeAuthority,
+    pub(super) native_execution: project_build::ReviewedNativeExecution,
     pub(super) build_evaluation_usage: Option<BuildEvaluationUsage>,
     pub(super) build_observation_summary: Option<BuildObservationSummary>,
     pub(super) restricted_build_requests: Vec<RestrictedBuildRequest>, // Normalized restricted build-host requests asked of the host before execution.
@@ -70,6 +71,10 @@ impl CompilerIssuedPackageReview {
 
     pub fn unsafe_authority(&self) -> &project_build::ReviewedUnsafeAuthority {
         &self.unsafe_authority
+    }
+
+    pub fn native_execution(&self) -> &project_build::ReviewedNativeExecution {
+        &self.native_execution
     }
 
     pub fn preparations(&self) -> &[ReviewedPreparation] {

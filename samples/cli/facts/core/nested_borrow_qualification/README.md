@@ -49,7 +49,7 @@ stored zero; the target bodies perform the same consuming call.
 
 ## Acceptance and parent scope
 
-Parent: FILESYSTEM-PLATFORM-SERVICES. The immediate customer is Windows
+The immediate customer is Windows
 handle-relative removal's nested borrowed native input contract.
 
 On producer `d58b8ab0f8fed8e2cd06c6fe4197fd20013334e2`, all nine

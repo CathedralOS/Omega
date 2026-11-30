@@ -20,7 +20,7 @@ public boundary trait Gui {
     machine window_create(class_name: [u8; 7], title: [u8; 11], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
     requires title[10] == 0
         reaches
-            NativeCodeExecution + WindowManagement + SurfacePresentation +
+            NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation +
             WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
             ClockObservation + ExecutionDelay + FilesystemContentRead +
             FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -29,7 +29,7 @@ public boundary trait Gui {
         invokes |macos_gui|::AppKit invokes |macos_gui|::CoreGraphics invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine window_destroy(window: |macos_gui|::Window, device: u64) -> bool
         reaches
-            GlobalInputObservation + NativeCodeExecution + WindowManagement +
+            GlobalInputObservation + ForeignCodeExecution + WindowManagement +
             SurfacePresentation + WindowEventObservation + WindowEventDispatch +
             ClockObservation + ExecutionDelay + FilesystemContentRead +
             FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -37,21 +37,21 @@ public boundary trait Gui {
             |process_authority|::StandardOutput + |process_exit|::ProcessExit
         invokes |macos_gui|::CoreGraphics invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine get_dc(window_state: @|macos_gui|::Window, window: u64) -> u64 reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
         |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine pump_message(window_state: @mutable |macos_gui|::Window, message: @mutable |windows_gui_host|::WindowsMessage, close_requested: @mutable bool) -> u32 reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
         |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine is_window(window_state: @|macos_gui|::Window, window: u64) -> u32 reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
+        ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -59,7 +59,7 @@ public boundary trait Gui {
         |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine blit(window_state: @|macos_gui|::Window, device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, pixels: [i32; 4096], info: [i32; 11]) -> u32
         reaches
-            GlobalInputObservation + NativeCodeExecution + WindowManagement +
+            GlobalInputObservation + ForeignCodeExecution + WindowManagement +
             SurfacePresentation + WindowEventObservation + WindowEventDispatch +
             ClockObservation + ExecutionDelay + FilesystemContentRead +
             FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -98,7 +98,7 @@ requires
     px: i32;
 }
 machine run_demo(main: @mutable Main) reaches
-    NativeCodeExecution + WindowManagement + SurfacePresentation +
+    NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation +
     WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
@@ -235,7 +235,7 @@ machine run_demo(main: @mutable Main) reaches
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches
-    NativeCodeExecution + WindowManagement + SurfacePresentation +
+    NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation +
     WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +

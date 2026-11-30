@@ -21,7 +21,7 @@ call and `Consume` ceiling. The existing `Consume`/`Actual` selections and all f
 hosted entries are unchanged. The old target-family result and authorization
 repairs described below retain their historical producer identities.
 
-This is the next prerequisite of **FILESYSTEM-PLATFORM-SERVICES**: the Windows
+This is the next prerequisite of filesystem platform services: the Windows
 transfer leaf requires an already issued synchronous-handle classification.
 This row tests compiler transport, not Windows mode bits, native lifetime or
 the truth of a foreign contract.

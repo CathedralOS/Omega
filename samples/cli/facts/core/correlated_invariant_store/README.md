@@ -43,7 +43,7 @@ later storage mutation does not retroactively change captured values.
 
 ## Contract and evidence
 
-This repairs a prerequisite of **FILESYSTEM-PLATFORM-SERVICES**: the unchanged
+This repairs a prerequisite of filesystem platform services: the unchanged
 `runtime_posix_read_runtime_range_view_exit` fixture accumulates short reads
 under the same remaining-capacity relation. The source refused at
 `read_advance` on published base `705856dc542f`; all nine new places also

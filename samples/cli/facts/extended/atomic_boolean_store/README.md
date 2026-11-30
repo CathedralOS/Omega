@@ -68,7 +68,7 @@ ordinary-access controls reject as authored. See the
 for exact run identities and the shared focused scope.
 
 Serial agreement proves no publication/fence synchronization, contention
-behavior, memory-model axiom or target-refinement theorem. **TR3-TR8** still
+behavior, memory-model axiom or target-refinement theorem. The task runtime still
 gates concurrent witnesses. The other atomic operations and non-observing
 exchanges retain their separate open acceptance.
 

@@ -9,6 +9,7 @@ use {omega}/language/core/presentation_authority.omg as presentation;
 use {omega}/language/core/process_authority.omg as process;
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/time_authority.omg as time;
+use {omega}/language/core/unsafe.omg as trust;
 
 // Explicit application-owned macOS window state and stateless operations.
 // Named provider maps select these machines; selection creates no hidden state.
@@ -28,7 +29,7 @@ requires
 public boundary trait AppKit {
     machine load() -> bool
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |native_execution|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -43,7 +44,7 @@ public boundary trait ObjectiveC {
     machine get_class(name: @[u8; 256]) -> u64
     requires name[255] == 0
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -56,7 +57,7 @@ public boundary trait ObjectiveC {
     crashes none;
     machine send(recv: u64, sel: u64) -> u64
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -65,7 +66,7 @@ public boundary trait ObjectiveC {
     crashes none;
     machine send_scalar(recv: u64, sel: u64, arg: u64) -> u64
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -74,7 +75,7 @@ public boundary trait ObjectiveC {
     crashes none;
     machine send_delayed(recv: u64, sel: u64, action: u64, object: u64, delay: f64)
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -83,7 +84,7 @@ public boundary trait ObjectiveC {
     crashes none;
     machine send_rect(recv: u64, sel: u64, x: f64, y: f64, w: f64, h: f64, a: u64, b: u64, c: u64) -> u64
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -92,7 +93,7 @@ public boundary trait ObjectiveC {
     crashes none;
     machine send_image_size(recv: u64, sel: u64, image: u64, w: f64, h: f64) -> u64
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -103,7 +104,7 @@ public boundary trait ObjectiveC {
     requires Count > 0
     requires text[Count - 1] == 0
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -117,7 +118,7 @@ public boundary trait ObjectiveC {
     requires Count > 0
     requires text[Count - 1] == 0
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -126,7 +127,7 @@ public boundary trait ObjectiveC {
     crashes none;
     machine send_scalar4(recv: u64, sel: u64, a: u64, b: u64, c: u64, d: u64) -> u64
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -140,7 +141,7 @@ public boundary trait ObjectiveC {
     machine pool_push() -> u64 reaches none crashes none;
     machine pool_pop(pool: u64) -> u64
     reaches
-        |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+        |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
         |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
         |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -166,7 +167,7 @@ public boundary trait CoreGraphics {
 // looks up nothing and gives 0, which Objective-C uses for "no such name".
 machine macos_objc_class(name: @[u8]) -> u64
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -214,7 +215,7 @@ public machine macos_window_create<const Count: u64>(class_name: [u8; 7], title:
 requires Count > 0
 requires title[Count - 1] == 0
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |native_execution|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -346,7 +347,7 @@ invokes CoreGraphics
 }
 public machine macos_window_destroy(window: Window)
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -371,7 +372,7 @@ public machine macos_window_get_dc(window_state: @Window, window: u64) -> u64
 }
 public machine macos_window_msg_peek(window_state: @mutable Window, message: [u64; 6]) -> u32
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -399,7 +400,7 @@ public machine macos_window_msg_translate(window_state: @Window, message: [u64; 
 }
 public machine macos_window_msg_dispatch(window_state: @Window, message: [u64; 6]) -> u64
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -412,7 +413,7 @@ invokes ObjectiveC
 }
 public machine macos_window_is_window(window_state: @Window, window: u64) -> u32
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -426,7 +427,7 @@ invokes ObjectiveC
 }
 public machine macos_window_blit(window_state: @Window, device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, pixels: [i32; 4096], info: [i32; 11]) -> u32
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -439,7 +440,7 @@ invokes ObjectiveC invokes |image|::MacosImageData invokes |image|::MacosImageOb
 
 public machine macos_window_present(window_state: @Window, source_width: u32, source_height: u32, pixels: @[i32]) -> u32
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
@@ -512,7 +513,7 @@ invokes ObjectiveC invokes |image|::MacosImageData invokes |image|::MacosImageOb
 // Global key polling is meaningful only while this application's window is key.
 public machine macos_window_foreground_window(window_state: @Window) -> u64
 reaches
-    |native_execution|::NativeCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
+    |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
     |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation +
     |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead +
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +

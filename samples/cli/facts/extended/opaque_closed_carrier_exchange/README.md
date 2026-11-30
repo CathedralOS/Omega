@@ -319,7 +319,7 @@ the remaining parent requirements.
 
 ## Native component description publication
 
-COMPONENT-SUBSTRATE additionally uses this unchanged independent row to check
+Component substrate verification additionally uses this unchanged independent row to check
 native-description metadata. The nine independent corpus positives require two
 native component descriptions apiece. The source-free consumer checks the exact
 Terminal subject, emitted realization identity and entry-bridge-inclusive stack

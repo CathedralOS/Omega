@@ -60,7 +60,7 @@ complete semantic applications and source commitments remain unchanged.
 
 The existing portable metadata/set-times control also checks and exits 0
 natively. Its Terminal `_futimens` adapter gap predates this migration and remains
-under FILESYSTEM-PLATFORM-SERVICES in [TASKS.md](../../../../../TASKS.md); the
+under filesystem platform services; the
 private native sponsor does not grant extra filesystem capability.
 
 The final nested-machine, other-machine and selected-target programs at source

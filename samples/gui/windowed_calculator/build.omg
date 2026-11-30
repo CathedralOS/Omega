@@ -9,12 +9,15 @@ use {omega}/language/core/presentation_authority.omg as presentation;
 use {omega}/language/core/process_authority.omg as streams;
 use {omega}/language/core/process_exit.omg as process;
 use {omega}/language/core/time_authority.omg as time;
+use {omega}/language/core/unsafe.omg as trust;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "windowed_calculator" };
     builder.identifier = "com.omega.windowed-calculator";
-    let allowed: [BoundaryServiceReference; 17] = [
-        Build::service::<|native_exec|::NativeCodeExecution>(builder),
+    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
+    let allowed: [BoundaryServiceReference; 18] = [
+        Build::service::<|native_exec|::NativeImageLoad>(builder),
+        Build::service::<|trust|::ForeignCodeExecution>(builder),
         Build::service::<|presentation|::WindowManagement>(builder),
         Build::service::<|presentation|::SurfacePresentation>(builder),
         Build::service::<|presentation|::WindowEventObservation>(builder),
