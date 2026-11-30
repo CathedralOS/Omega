@@ -2,7 +2,10 @@
 //! resolved to slots. Only writes in the reached instruction stream initialize them.
 use super::contracts::{ClauseScope, ResultTerm};
 use super::{Program, Slot, refuse_at};
-use crate::body::{ArmGuard, Expression, ExpressionKind, Statement, Target, ValueType};
+use crate::body::{
+    ArmGuard, AssemblyGraphBlock, AssemblyGraphExit, Expression, ExpressionKind, Statement, Target,
+    ValueType,
+};
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode, TableCallExpression};
 use crate::source_state::statement::{
     AssemblyControlFlow, AssemblyControlPoint, AssemblyExit, AssemblyFactKind, StatementNode,
@@ -11,9 +14,9 @@ use crate::source_state::statement::{
 use crate::{SourceOrigin, Unserved, reject};
 use language_core::core_vocabulary::CoreVocabulary;
 use language_core::inline_assembly::{
-    AsmAuthorityRequirement, AsmCatalogEntry, AsmGlobalDescriptorTableOperation,
-    AsmInstructionContract, AsmRegisterOperation, AsmRegisterView, asm_catalog_entry,
-    asm_intrinsic_mnemonic, scratch_register,
+    ASM_ZERO_FLAG_SLOT, AsmAuthorityRequirement, AsmCatalogEntry,
+    AsmGlobalDescriptorTableOperation, AsmInstructionContract, AsmRegisterOperation,
+    AsmRegisterView, asm_catalog_entry, asm_intrinsic_mnemonic, scratch_register,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use semantic_vocabulary::{MachineId, ServiceId, ServiceReachId, ValueId};
@@ -818,6 +821,13 @@ impl Program<'_> {
         result: Option<ValueType>,
     ) -> Checked<(Vec<Statement>, bool)> {
         let typed = self.typed;
+        let blocks = typed.statement_table.assembly_blocks(graph.blocks);
+        if !blocks
+            .iter()
+            .any(|block| matches!(block.exit, AssemblyExit::Adjacent | AssemblyExit::Return))
+        {
+            return self.assembly_graph(id, owner, slots, graph, statements);
+        }
         let unsupported = |what| refuse_at(id, Unserved::Statement(what));
         let mut registers = Vec::new();
         for (position, operand) in graph
@@ -835,7 +845,6 @@ impl Program<'_> {
             registers.push((self.slot_of(id, slots, path)?, view));
         }
         let mut initialized = Vec::new();
-        let blocks = typed.statement_table.assembly_blocks(graph.blocks);
         let default_site = self
             .typed
             .symbols
@@ -1067,5 +1076,264 @@ impl Program<'_> {
             }
         }
         Err(unsupported("assembly instruction stream has no exit"))
+    }
+
+    fn assembly_graph(
+        &mut self,
+        id: MachineId,
+        owner: SymbolHandle,
+        slots: &[Slot],
+        graph: &AssemblyControlFlow,
+        statements: &[StatementNode],
+    ) -> Checked<(Vec<Statement>, bool)> {
+        let typed = self.typed;
+        let unsupported = |what| refuse_at(id, Unserved::Statement(what));
+        let mut scratch_slots = Vec::new();
+        let mut hardware_registers = Vec::new();
+        let mut zf_slot = None;
+        for (position, operand) in graph
+            .scratch
+            .iter()
+            .enumerate()
+            .filter(|(_, value)| value.is_valid())
+        {
+            let ExpressionNode::Name(path) = self.node(id, *operand)? else {
+                return Err(unsupported("assembly register has no resolved slot"));
+            };
+            let slot = self.slot_of(id, slots, path)?;
+            scratch_slots.push(slot);
+            if position == ASM_ZERO_FLAG_SLOT {
+                zf_slot = Some(slot);
+            }
+            if let Some(view) = AsmRegisterView::from_scratch_slot(position) {
+                hardware_registers.push((slot, view));
+            }
+        }
+        let mut scalar_clause_slots = Vec::new();
+        let mut structural_clause_slots = Vec::new();
+        let mut clause_values = vec![None; slots.len()];
+        for (index, slot) in slots.iter().enumerate() {
+            if slot.borrowed.is_some() || matches!(slot.value_type, ValueType::Record(_, _, _)) {
+                structural_clause_slots.push(index);
+            } else if slot.value_type.scalar().is_some() {
+                scalar_clause_slots.push(index);
+                clause_values[index] = Some(
+                    ValueId::new(scalar_clause_slots.len() as u64)
+                        .ok_or_else(|| unsupported("assembly clause slot identity overflow"))?,
+                );
+            }
+        }
+        let scope = ClauseScope {
+            slots,
+            values: &clause_values,
+            bound: &[],
+            owner,
+            result: ResultTerm::Absent("an assembly block contract cannot name the machine result"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+        let default_site = self
+            .typed
+            .symbols
+            .symbol_provenance_source_span(owner)
+            .map(SourceOrigin::of)
+            .unwrap_or(SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent));
+        let blocks = typed.statement_table.assembly_blocks(graph.blocks);
+        if blocks.is_empty() {
+            return Err(unsupported("assembly instruction stream has no blocks"));
+        }
+        let mut lowered_blocks = Vec::with_capacity(blocks.len());
+        for (index, block) in blocks.iter().enumerate() {
+            let start = block.start as usize;
+            let local = statements
+                .get(start..)
+                .and_then(|tail| tail.get(..block.count as usize))
+                .ok_or_else(|| unsupported("assembly block outside its instruction stream"))?;
+            let Some((StatementNode::Assembly(AssemblyControlPoint::Label(label)), local)) =
+                local.split_first()
+            else {
+                return Err(unsupported("assembly block has no local entry"));
+            };
+            if *label != graph.blocks.handle_at(index as u32) {
+                return Err(unsupported("assembly block names another entry"));
+            }
+            let requires_count = local
+                .iter()
+                .take_while(|row| {
+                    matches!(
+                        row,
+                        StatementNode::AssemblyFact(fact) if fact.kind == AssemblyFactKind::Requires
+                    )
+                })
+                .count();
+            let mut block_source = default_site;
+            let mut requires = Vec::with_capacity(requires_count);
+            for row in &local[..requires_count] {
+                let StatementNode::AssemblyFact(fact) = row else {
+                    unreachable!()
+                };
+                let fact = typed.proof_facts.get(fact.fact);
+                let expression = self.fact(id, fact)?;
+                block_source = SourceOrigin::of(typed.expression_table.source_span(expression));
+                requires.push(self.clause(id, &scope, expression)?);
+            }
+            let tail = &local[requires_count..];
+            let body_end = tail
+                .iter()
+                .position(|row| matches!(row, StatementNode::AssemblyFact(_)))
+                .unwrap_or(tail.len());
+            let mut body = Vec::new();
+            for row in &tail[..body_end] {
+                match row {
+                    StatementNode::Call(call) => {
+                        if let Some((statement, clobbers)) =
+                            self.assembly_call_statement(id, slots, call)?
+                        {
+                            body.push(statement);
+                            for &(reg_slot, view) in &hardware_registers {
+                                let (_, _, parent) =
+                                    scratch_register(view.name()).expect("modeled register view");
+                                if clobbers.contains(&parent) {
+                                    body.push(Statement::AssemblyRegister { slot: reg_slot });
+                                }
+                            }
+                        } else {
+                            return Err(unsupported(
+                                "assembly block contains a call outside the instruction catalog",
+                            ));
+                        }
+                    }
+                    StatementNode::Assignment(assignment) => {
+                        let clobbers = if let ExpressionNode::Call(call) =
+                            self.node(id, assignment.value)?
+                            && let Some(name) =
+                                self.asm_intrinsic_name(call.target_symbol, call.target.as_str())
+                            && let Some(mnemonic) = asm_intrinsic_mnemonic(name)
+                            && let Some(AsmCatalogEntry::Contract(contract)) =
+                                asm_catalog_entry(mnemonic)
+                        {
+                            Some(contract.clobbers)
+                        } else {
+                            None
+                        };
+                        let statement = self.assignment(id, slots, assignment)?;
+                        let bound_slot = match &statement {
+                            Statement::Bind { slot, .. } => Some(*slot),
+                            _ => None,
+                        };
+                        body.push(statement);
+                        if let Some(clobbers) = clobbers {
+                            for &(reg_slot, view) in &hardware_registers {
+                                if bound_slot == Some(reg_slot) {
+                                    continue;
+                                }
+                                let (_, _, parent) =
+                                    scratch_register(view.name()).expect("modeled register view");
+                                if clobbers.contains(&parent) {
+                                    body.push(Statement::AssemblyRegister { slot: reg_slot });
+                                }
+                            }
+                        }
+                    }
+                    StatementNode::Evaluate {
+                        expression,
+                        discards_result,
+                    } => {
+                        body.push(self.evaluated_expression(
+                            id,
+                            slots,
+                            *expression,
+                            *discards_result,
+                        )?);
+                    }
+                    _ => {
+                        return Err(unsupported(
+                            "assembly instruction or block guarantee without checked semantics",
+                        ));
+                    }
+                }
+            }
+            let ensures_tail = &tail[body_end..];
+            let ensures_count = ensures_tail
+                .iter()
+                .take_while(|row| {
+                    matches!(
+                        row,
+                        StatementNode::AssemblyFact(fact) if fact.kind == AssemblyFactKind::Ensures
+                    )
+                })
+                .count();
+            if ensures_count != ensures_tail.len() {
+                return Err(unsupported(
+                    "assembly instruction after block exit guarantee",
+                ));
+            }
+            let mut ensures = Vec::with_capacity(ensures_count);
+            for row in &ensures_tail[..ensures_count] {
+                let StatementNode::AssemblyFact(fact) = row else {
+                    unreachable!()
+                };
+                let fact = typed.proof_facts.get(fact.fact);
+                let expression = self.fact(id, fact)?;
+                if matches!(block_source, SourceOrigin::Unpositioned(_)) {
+                    block_source = SourceOrigin::of(typed.expression_table.source_span(expression));
+                }
+                ensures.push(self.clause(id, &scope, expression)?);
+            }
+            let exit = match block.exit {
+                AssemblyExit::Fallthrough => AssemblyGraphExit::Fallthrough,
+                AssemblyExit::Jump(target) => {
+                    let target_index =
+                        graph
+                            .blocks
+                            .handles()
+                            .position(|handle| handle == target)
+                            .ok_or_else(|| unsupported("assembly jump target outside its graph"))?;
+                    AssemblyGraphExit::Jump(target_index)
+                }
+                AssemblyExit::ZeroFlag(target, when_set) => {
+                    let target_index = graph
+                        .blocks
+                        .handles()
+                        .position(|handle| handle == target)
+                        .ok_or_else(|| {
+                        unsupported("assembly branch target outside its graph")
+                    })?;
+                    let zf_slot = zf_slot.ok_or_else(|| {
+                        unsupported("assembly zero-flag branch has no zero-flag slot")
+                    })?;
+                    AssemblyGraphExit::ZeroFlag {
+                        zf_slot,
+                        target: target_index,
+                        when_set,
+                    }
+                }
+                AssemblyExit::EnclosingTransition => {
+                    return Err(unsupported(
+                        "assembly transition to an enclosing Omega state",
+                    ));
+                }
+                AssemblyExit::Adjacent | AssemblyExit::Return => unreachable!(),
+            };
+            lowered_blocks.push(AssemblyGraphBlock {
+                label: block.label.as_str().to_owned(),
+                requires,
+                statements: body,
+                ensures,
+                exit,
+                source: block_source,
+            });
+        }
+        Ok((
+            vec![Statement::AssemblyGraph {
+                scratch_slots,
+                scalar_clause_slots,
+                structural_clause_slots,
+                blocks: lowered_blocks,
+                source: default_site,
+            }],
+            false,
+        ))
     }
 }

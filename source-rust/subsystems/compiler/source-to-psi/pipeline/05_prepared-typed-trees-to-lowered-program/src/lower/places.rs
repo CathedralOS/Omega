@@ -1096,6 +1096,13 @@ fn statement_homes<'b>(
         }
         // A scalar local declared without an initializer is its own home.
         Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}
+        Statement::AssemblyGraph { blocks, .. } => {
+            for block in blocks {
+                for statement in &block.statements {
+                    statement_homes(statement, slots, homes);
+                }
+            }
+        }
         Statement::Declare { slot, home, .. } => {
             if let Some(value_type @ ValueType::Scalar(..)) = slots.get(*slot).copied() {
                 homes(value_type, home.as_ref(), None);

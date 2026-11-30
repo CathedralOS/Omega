@@ -1736,6 +1736,13 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
         | Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
         | Statement::Declare { .. } => {}
+        Statement::AssemblyGraph { blocks, .. } => {
+            for block in blocks {
+                for statement in &block.statements {
+                    collect_statement(statement, calls);
+                }
+            }
+        }
         Statement::Dispatch {
             subject,
             arms,

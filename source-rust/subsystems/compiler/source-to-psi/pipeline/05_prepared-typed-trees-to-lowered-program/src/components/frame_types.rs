@@ -208,6 +208,19 @@ impl FrameTypeMap {
                     self.rebind_proposition(clause);
                 }
             }
+            Statement::AssemblyGraph { blocks, .. } => {
+                for block in blocks {
+                    for clause in &mut block.requires {
+                        self.rebind_proposition(clause);
+                    }
+                    for statement in &mut block.statements {
+                        self.rebind_statement(statement);
+                    }
+                    for clause in &mut block.ensures {
+                        self.rebind_proposition(clause);
+                    }
+                }
+            }
             Statement::Bind { value, .. }
             | Statement::Observe { value, .. }
             | Statement::Witness { term: value, .. } => {
