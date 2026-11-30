@@ -209,6 +209,75 @@ pub fn claim_catalogue(
     Ok(paths)
 }
 
+/// Reports whether zero-initializing `root` would establish any active linear
+/// or unknown-claim leaf. Zero-initialization activates only each sum's first
+/// case, so a linear claim stored solely in a non-first variant is inactive in
+/// zero-filled storage.
+pub fn zero_establishes_linear_claim(
+    possible: &ClaimTypes<'_>,
+    root: StructuralTypeId,
+) -> Result<bool, &'static str> {
+    let mut visited = Vec::new();
+    let mut pending = vec![root];
+    while let Some(current) = pending.pop() {
+        if visited.contains(&current) {
+            continue;
+        }
+        visited.push(current);
+        if !complete_claims::contains_claim(current, possible)? {
+            continue;
+        }
+        let row = possible
+            .declaration(current)
+            .ok_or("claim catalogue type is absent")?;
+        if row.owns_linear_claim || unknown_owned_claims(row) {
+            return Ok(true);
+        }
+        match &row.shape {
+            StructuralTypeShape::FixedArray { element, length } => {
+                if length.literal() != Some(0) {
+                    pending.push(*element);
+                }
+            }
+            StructuralTypeShape::Record { fields, .. } => {
+                for field in fields {
+                    if !field.relevance.is_erased()
+                        && let Some(child) = field.field_type.as_structural()
+                    {
+                        pending.push(child);
+                    }
+                }
+            }
+            StructuralTypeShape::Sum { cases } => {
+                let Some(first) = cases.first() else {
+                    return Ok(true);
+                };
+                for field in &first.fields {
+                    if !field.relevance.is_erased()
+                        && let Some(child) = field.field_type.as_structural()
+                    {
+                        pending.push(child);
+                    }
+                }
+            }
+            StructuralTypeShape::Mixed { fields, cases } => {
+                let Some(first) = cases.first() else {
+                    return Ok(true);
+                };
+                for field in fields.iter().chain(&first.fields) {
+                    if !field.relevance.is_erased()
+                        && let Some(child) = field.field_type.as_structural()
+                    {
+                        pending.push(child);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 fn child_types(declaration: &StructuralTypeDeclaration) -> Vec<StructuralTypeId> {
     let mut children = Vec::new();
     let mut fields = |fields: &[terminal_psi::StructuralFieldDeclaration]| {
@@ -556,4 +625,120 @@ fn selected_children(
         _ => return None,
     }
     Some(children)
+}
+
+#[cfg(test)]
+mod zero_claim_tests {
+    use super::*;
+    use semantic_vocabulary::StructuralFieldId;
+    use terminal_psi::{
+        ArrayExtent, BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
+        TerminalIdentityIndex,
+    };
+
+    fn decl(
+        id: u64,
+        owns_linear_claim: bool,
+        shape: StructuralTypeShape,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            owns_linear_claim,
+            multiplicity: if owns_linear_claim {
+                StructuralMultiplicity::Linear
+            } else {
+                StructuralMultiplicity::Affine
+            },
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn zero_establishes_linear_claim_ignores_inactive_sum_variants_only() {
+        let linear_id = StructuralTypeId::new(1).unwrap();
+        let sum_id = StructuralTypeId::new(2).unwrap();
+        let array_id = StructuralTypeId::new(3).unwrap();
+        let empty = StructuralCaseDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            id: StructuralCaseId::new(1).unwrap(),
+            identity: TerminalIdentityIndex(10),
+            fields: Vec::new(),
+        };
+        let held = StructuralCaseDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            id: StructuralCaseId::new(2).unwrap(),
+            identity: TerminalIdentityIndex(11),
+            fields: vec![StructuralFieldDeclaration {
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+                inline_carrier: None,
+                id: StructuralFieldId::new(1).unwrap(),
+                identity: TerminalIdentityIndex(12),
+                relevance: BindingRelevance::default(),
+                field_type: StructuralFieldType::Structural(linear_id),
+                storage: None,
+            }],
+        };
+        let linear = decl(
+            1,
+            true,
+            StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        let array = decl(
+            3,
+            false,
+            StructuralTypeShape::FixedArray {
+                element: sum_id,
+                length: ArrayExtent::Literal(4),
+            },
+        );
+
+        // Positive: `Empty` is the zero-initialized first case; `Held`'s linear
+        // leaf is inactive in zero-filled storage.
+        let inactive = vec![
+            linear.clone(),
+            decl(
+                2,
+                false,
+                StructuralTypeShape::Sum {
+                    cases: vec![empty.clone(), held.clone()],
+                },
+            ),
+            array.clone(),
+        ];
+        let inactive_types = ClaimTypes::new(&inactive).unwrap();
+        assert!(!zero_establishes_linear_claim(&inactive_types, array_id).unwrap());
+        assert!(
+            !claim_catalogue(&inactive_types, array_id, usize::MAX)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Negative twin: putting `Held` first makes zero-initialization try to
+        // establish its linear leaf, which must return true (refused).
+        let active = vec![
+            linear,
+            decl(
+                2,
+                false,
+                StructuralTypeShape::Sum {
+                    cases: vec![held, empty],
+                },
+            ),
+            array,
+        ];
+        let active_types = ClaimTypes::new(&active).unwrap();
+        assert!(zero_establishes_linear_claim(&active_types, array_id).unwrap());
+    }
 }

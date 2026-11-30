@@ -1162,7 +1162,11 @@ impl<'types> Flow<'types> {
                 }
                 Op::EstablishZeroedStructural { .. } => {
                     if let Some(result) = operation.result.as_structural()
-                        && !self.catalogues.paths(result.structural_type)?.is_empty()
+                        && crate::owned_structure::zero_establishes_linear_claim(
+                            &self.catalogues.types,
+                            result.structural_type,
+                        )
+                        .map_err(Error::malformed)?
                     {
                         return Err(Error::unsupported(
                             "implicit zero-filled storage establishes no linear claim",
