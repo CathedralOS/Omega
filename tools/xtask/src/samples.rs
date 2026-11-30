@@ -4,7 +4,7 @@ mod application;
 #[cfg(target_os = "macos")]
 mod darwin_exit;
 mod file_outputs;
-mod summary;
+pub(crate) mod summary;
 
 use std::collections::BTreeSet;
 use std::fs;

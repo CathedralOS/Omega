@@ -37,6 +37,7 @@ mod rules;
 mod rust_producer_omission;
 mod samples;
 mod source_closure;
+mod status;
 mod vm;
 mod work_interval;
 mod worktree;
@@ -74,6 +75,7 @@ verification and gates:
   check-boundary            Verify native/runtime production dependency and Psi/Omega boundaries
   check-portable-services   Diff system's POSIX and Windows adapters for each portable call against a baseline
   sample-gate               Run differential native + Psi sample verification
+  status-pack               Pack sample-gate JSON reports into the public /status/ snapshot
   qualify                   Run exact sample selections with retained producer evidence
   measure-public-values     Measure and launch cold and edited Linux x86-64 filesystem builds
   rust-producer-omission    Audit declared bootstrap dependencies (developer-only)
@@ -110,6 +112,7 @@ fn main() -> ExitCode {
         "check-portable-services" => portable_services::run(&args),
         "rust-producer-omission" => rust_producer_omission::run(&args),
         "sample-gate" => samples::run(&args),
+        "status-pack" => status::run(&args),
         "qualify" => qualification::run(&args),
         "measure-public-values" => package_reuse_benchmark::run(&args),
         "doctor" => doctor::run(&args),
@@ -150,6 +153,7 @@ mod tests {
             "check-portable-services",
             "rust-producer-omission",
             "sample-gate",
+            "status-pack",
             "qualify",
             "measure-public-values",
             "doctor",
