@@ -1,7 +1,7 @@
 //! A view a boundary returned, handed on by the machine that called it.
 //! Read from source, as the Build prelude's `RequiredOutput::path` is: a
 //! one-line machine around `BuildFilesystemOperations::required_path`
-//! (`samples/cli/facts/required_output_path`).
+//! (`samples/cli/facts/extended/required_output_path`).
 //!
 //! A boundary requirement has no body and may return provider-owned bytes
 //! outside every input object (foreign_storage.md, "Provider-owned views and

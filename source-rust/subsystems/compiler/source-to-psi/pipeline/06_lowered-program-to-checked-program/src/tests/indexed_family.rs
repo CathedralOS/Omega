@@ -185,7 +185,7 @@ fn the_theorem_is_cited_at_the_index_the_child_has() {
     );
 }
 
-/// The data and theorem of `samples/cli/facts/source_indexed_binary_tree`:
+/// The data and theorem of `samples/cli/facts/core/source_indexed_binary_tree`:
 /// a case with two children, each at its own index, and a step that cites
 /// the theorem at both.
 const TREE: &str = r"

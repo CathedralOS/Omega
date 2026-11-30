@@ -66,7 +66,7 @@ query, not an extrema query or one compiler-recognized name per width.
 
 The integer query surface is supplied by ordinary checked declarations in
 `{omega}/language/core/integer/integer.omg`, including exact carrier refinement and static evaluation.
-[The endpoint fact](../../../samples/cli/facts/core_integer_endpoint/README.md)
+[The endpoint fact](../../../samples/cli/facts/core/core_integer_endpoint/README.md)
 records its transport witnesses. The floating contracts below are ratified
 requirements.
 

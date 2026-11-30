@@ -1115,7 +1115,7 @@ fn selected_members_keep_the_callable_type_they_share() {
     let package = PackageKeyIdentity::from_digest([0x61; 32]).unwrap();
     let (files, root) = captured(
         package,
-        include_str!("../../../../../samples/cli/facts/dynamic_trait_dispatch/local/main.omg"),
+        include_str!("../../../../../samples/cli/facts/core/dynamic_trait_dispatch/local/main.omg"),
     );
     compile(product(files, root, package, &[]).unwrap(), None).unwrap();
 }

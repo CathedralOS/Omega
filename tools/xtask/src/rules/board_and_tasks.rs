@@ -93,9 +93,19 @@ pub(super) fn citing_documents(root: &Path) -> Result<BTreeMap<String, String>, 
     collect_files_with_ext(&root.join("wiki/spec"), root, "md", &mut paths)?;
     let read_error = |error| format!("{FACTS_ROOT}: cannot read fact folders: {error}");
     for entry in fs::read_dir(root.join(FACTS_ROOT)).map_err(read_error)? {
-        let readme = entry.map_err(read_error)?.path().join("README.md");
+        let entry_path = entry.map_err(read_error)?.path();
+        if !entry_path.is_dir() {
+            continue;
+        }
+        let readme = entry_path.join("README.md");
         if readme.is_file() {
             paths.push(readme);
+        }
+        for child in fs::read_dir(&entry_path).map_err(read_error)? {
+            let child_readme = child.map_err(read_error)?.path().join("README.md");
+            if child_readme.is_file() {
+                paths.push(child_readme);
+            }
         }
     }
     let mut docs = BTreeMap::new();

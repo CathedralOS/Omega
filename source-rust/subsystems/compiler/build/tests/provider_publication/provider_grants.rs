@@ -32,8 +32,8 @@ fn package_review_retains_the_build_grant_for_a_private_provider() {
         platform_custody::temporary_directory::TemporaryDirectory::create("private-service", false)
             .unwrap();
     let root = temporary.path();
-    let fixture =
-        fixture_repository::root().join("samples/cli/facts/dynamic_trait_dispatch/target_body");
+    let fixture = fixture_repository::root()
+        .join("samples/cli/facts/core/dynamic_trait_dispatch/target_body");
     for name in ["build.omg", "main.omg"] {
         std::fs::copy(fixture.join(name), root.join(name)).unwrap();
     }
