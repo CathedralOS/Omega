@@ -7,6 +7,9 @@ version.workspace = true
 [lib]
 name = "object_file"
 
+[features]
+test-support = []
+
 [dependencies]
 resolved-layout = { path = "../../representations/machine-code/resolved" }
 runtime-abi = { path = "../../targets/runtime-abi" }

@@ -281,7 +281,7 @@ pub(crate) fn emit<'a>(
         );
         let function = image_emission::prepare_component_function_image(
             object.projection.into_object(),
-            object_file::build_callable_entry_transport(entry),
+            object_file::publish(entry),
             slot,
         )
         .map_err(|why| vec![why])?;

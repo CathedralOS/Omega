@@ -640,7 +640,7 @@ fn check_callback_publication(retain_body_source: bool) {
         assert_eq!(declaration.section, native_object::SymbolSection::None);
         let source = retained.publication();
         let inspect = |relocations: &native_object::RelocationPlan| {
-            object_file::body_object::imports::readback(
+            object_file::test_support::readback_imports(
                 &source,
                 &sections.object,
                 relocations,
@@ -667,7 +667,7 @@ fn check_callback_publication(retain_body_source: bool) {
         redirected.records.get_mut(field).symbol_handle = registrar;
         assert!(matches!(
             inspect(&redirected),
-            Err(object_file::body_object::Error::Mismatch(
+            Err(object_file::test_support::BodyObjectError::Mismatch(
                 "fragment import callback relocation differs"
             ))
         ));
@@ -787,7 +787,7 @@ fn check_callback_publication(retain_body_source: bool) {
         ),
     )
     .expect("encode the closed callback entry plan");
-    let entry = object_file::build_private_entry_object(placement::resolve(entry).unwrap());
+    let entry = object_file::publish(placement::resolve(entry).unwrap());
     let private = image_emission::bind_private_function_entry(entry, Arc::new(body.into_object()))
         .expect("bind the encoded entry to its body");
     let published = native_artifact::publish_fragment_object(

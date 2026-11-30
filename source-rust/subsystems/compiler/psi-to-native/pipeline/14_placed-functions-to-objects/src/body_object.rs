@@ -5,8 +5,7 @@ use crate::{
     entry_symbol_name,
 };
 pub use published_object::sections::{
-    BodyObjectError as Error, FunctionObjectSections, ObjectByteLiteralAddress,
-    ObjectByteLiteralPool, ObjectFunctionLocation,
+    BodyObjectError as Error, FunctionObjectSections, ObjectFunctionLocation,
 };
 use semantic_vocabulary::MachineId;
 pub mod byte_literals;
