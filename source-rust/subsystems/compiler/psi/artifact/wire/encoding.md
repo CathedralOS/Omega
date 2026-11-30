@@ -3583,30 +3583,83 @@ specialization retains a closed-reach application, even with no call markers.
 
 ## Static observation profile
 
-The inspection codec writes the profile as a separate file bound to the saved
-module. Its header contains the literal bytes of
+The wire codec encodes and decodes the static observation profile bound to one
+validated Psi module. Its header contains the literal bytes of
 `omega.terminal.observation-profile.v2`, a little-endian `u16` schema version
-(2), the module's `u16` vocabulary marker, and its 32-byte semantic fingerprint.
-Six consecutive groups each start with a `u32` row count. The tags below are
-one byte at the start of each row. Site coordinates are three `u64` IDs in
-machine, block, and operation or edge order.
+(2), the module's `u16` vocabulary marker, and its nonzero 32-byte semantic
+fingerprint. Six consecutive groups follow in wire order, each starting with a
+`u32` row count (always `1` for entry; explicit `0` when a later group is
+empty). Every row starts with its group's fixed one-byte tag. Site coordinates
+are three nonzero `u64` IDs in machine, block, and operation or edge order.
 
 | Group in wire order | Tag | Payload after the tag |
 | --- | --- | --- |
 | Entry (one row) | 1 | Entry machine, scalar and structural input schemas, result schema |
 | Crash edge | 2 | Edge coordinates, cause (1 Trap, 2 Abort) |
 | Boundary crash | 4 | Operation coordinates, boundary ID and identity text, canonical crash-route bucket |
-| Trapping operation | 5 | Operation coordinates, cause, failure denotation |
-| Ordinary event | 3 | Operation coordinates, event kind (1 boundary call, 2 port write), boundary or service ID and identity text, argument schemas, result schema |
-| External termination | 6 | Edge coordinates, public requirement ID and identity text, completion kind (1 process exit), argument schemas |
+| Trapping operation | 5 | Operation coordinates, Trap cause (1), failure denotation |
+| Ordinary event | 3 | Operation coordinates, event kind, boundary or service ID and identity text, argument schemas, result schema |
+| External termination | 6 | Edge coordinates, public requirement ID and identity text, completion kind, argument schemas |
 
-Public identity text uses the declaration wire's length-prefixed UTF-8 encoding.
-Argument schemas use one counted list in declaration parameter order. Each input
-has a one-byte kind tag (1 scalar, 2 structural) followed by its value schema.
-Each value schema starts with comparison tag 1. A scalar then carries its
-declaration type. A structural value carries its type ID, multiplicity, access,
-counted root qualification IDs and a zero projected-qualification count.
-Result tags are 1 for unit, 2 for a scalar schema and 3 for a structural schema.
-The receiver derives each row from the module and compares the complete
-encoding, including empty group counts and the end of input.
+<!-- observation-row-group-tags -->
+| Tag | Observation row group | Expected in group |
+| --- | --- | --- |
+| 1 | Entry | Entry (count must be 1) |
+| 2 | CrashEdge | Crash edge |
+| 3 | OrdinaryEvent | Ordinary event |
+| 4 | BoundaryCrash | Boundary crash |
+| 5 | TrappingOperation | Trapping operation |
+| 6 | ExternalTermination | External termination |
+
+<!-- observation-comparison-tags -->
+| Tag | Observation comparison rule | Fields after the tag |
+| --- | --- | --- |
+| 1 | Exact | scalar or structural carrier schema |
+
+<!-- observation-input-kind-tags -->
+| Tag | Observation input schema | Fields after the tag |
+| --- | --- | --- |
+| 1 | Scalar | comparison tag + closed fixed scalar type |
+| 2 | Structural | comparison tag + structural type ID + multiplicity + access + counted root domain IDs + zero projected count |
+
+<!-- observation-result-kind-tags -->
+| Tag | Observation result schema | Fields after the tag |
+| --- | --- | --- |
+| 1 | Unit | none |
+| 2 | Scalar | comparison tag + closed fixed scalar type |
+| 3 | Structural | comparison tag + structural type ID + multiplicity + access + counted root domain IDs + zero projected count |
+
+<!-- observation-trap-denotation-tags -->
+| Tag | Observation trap denotation | Fields after the tag |
+| --- | --- | --- |
+| 1 | Add | fixed result integer type + fixed operand integer type |
+| 2 | Subtract | fixed result integer type + fixed operand integer type |
+| 3 | Multiply | fixed result integer type + fixed operand integer type |
+| 4 | Divide | fixed result integer type + fixed operand integer type |
+| 5 | Remainder | fixed result integer type + fixed operand integer type |
+| 6 | ShiftLeft | fixed result integer type + fixed count integer type |
+| 7 | ShiftRight | fixed result integer type + fixed count integer type |
+| 8 | Convert | fixed result integer type + fixed source integer type |
+| 9 | NonFiniteFloat | IEEE float format |
+
+<!-- observation-event-kind-tags -->
+| Tag | Observation ordinary event kind | Fields after the tag |
+| --- | --- | --- |
+| 1 | BoundaryCall | boundary ID + non-empty identity text |
+| 2 | PortWrite | service ID + non-empty identity text |
+
+<!-- observation-external-completion-tags -->
+| Tag | Observation external completion kind | Fields after the tag |
+| --- | --- | --- |
+| 1 | ProcessExit | counted argument schemas (`i32` status) |
+
+Public identity text uses the declaration wire's length-prefixed UTF-8 encoding
+and must be non-empty. Argument schemas use one counted list in declaration
+parameter order. Group 5 rows require `CrashCause::Trap` (tag `1`); `Abort`
+rejects. Each group's rows must appear in strictly increasing coordinate order
+(with cause tie-breaker for boundary crashes) with no duplicates. The receiver
+decodes the supplied bytes into typed rows, independently reconstructs the
+profile from the validated module, and compares every group and the complete
+canonical encoding, rejecting unknown tags, zero commitments, malformed
+schemas, changed associations, and trailing bytes.
 [Failure denotations and comparison rules](../../../../../../wiki/spec/terminal-psi/observations.md)

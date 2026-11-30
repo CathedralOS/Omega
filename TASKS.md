@@ -237,10 +237,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## P3 - Terminal Psi, proofs, and observation
 
-<a id="observation-profile"></a>
-
-- **OBSERVATION-PROFILE.** Derive the [observation profile](wiki/spec/terminal-psi/observations.md) from the validated Psi module, including its identity, ordinary events, crashes and terminal external sites. Encode it in the [wire format](source-rust/subsystems/compiler/psi/artifact/wire). Have an independent consumer compare the decoded rows with the program and reject a changed association.
-
 - **STRUCTURAL-BORROW-IDENTITY.** (covers **WRITE-ONLY-BORROW**, **PLACED-ACCESS-NATIVE-OPS**, **GENERIC-FIXED-ARRAY-VIEWS**, **BORROW-PROOF-CONVERGENCE**, **TERMINAL-SLICE-VIEW-VOCABULARY**) Carry structural loans and slice views through native and Psi, including nested element views. Exercise lending an owned sequence as `@[T]` when its elements themselves retain borrowed views. Preserve each backing and its exact loan through return and cleanup.
   - Check an unused `Observe<T>` machine taking `@T` under its declared lifetime and requirements. Run closed applications through both engines and reject mutation through a shared formal.
 

@@ -1,37 +1,42 @@
 use semantic_vocabulary::{BoundaryMachineId, ServiceId, ValueId};
 use terminal_psi::{OperationKind, TrappingIntegerOperation};
 
-pub(super) enum Observation {
+/// Exhaustive observation classification of every Terminal Psi operation.
+pub(super) enum OperationObservation {
     Internal,
     Unsupported(&'static str),
     Boundary(BoundaryMachineId),
     PortWrite(ServiceId),
-    Integer(TrappingIntegerOperation),
-    NonFinite(ValueId),
+    TrappingInteger(TrappingIntegerOperation),
+    TrappingNonFiniteFloat(ValueId),
 }
 
-// Every new operation needs an explicit decision about its observable effects.
-pub(super) fn operation(kind: &OperationKind) -> Observation {
+// Every new operation variant must be explicitly classified here with no wildcard fallback.
+pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
     use OperationKind::*;
     match kind {
-        BoundaryCall { boundary, .. } => Observation::Boundary(*boundary),
-        PortWrite { service, .. } => Observation::PortWrite(*service),
-        TrappingInteger { operation } => Observation::Integer(*operation),
+        BoundaryCall { boundary, .. } => OperationObservation::Boundary(*boundary),
+        PortWrite { service, .. } => OperationObservation::PortWrite(*service),
+        TrappingInteger { operation } => OperationObservation::TrappingInteger(*operation),
         FloatResultPolicy {
             policy: terminal_psi::FloatResultPolicy::Trapping { raw_result },
-        } => Observation::NonFinite(*raw_result),
+        } => OperationObservation::TrappingNonFiniteFloat(*raw_result),
         FloatResultPolicy {
             policy: terminal_psi::FloatResultPolicy::Saturating { .. },
-        } => Observation::Internal,
-        ActivateTaskRegister { .. } => Observation::Unsupported("ActivateTaskRegister"),
-        AtomicAccess { .. } => Observation::Unsupported("AtomicAccess"),
-        AtomicFence { .. } => Observation::Unsupported("AtomicFence"),
-        EstablishAccessReference { .. } => Observation::Unsupported("EstablishAccessReference"),
-        GlobalDescriptorTable { .. } => Observation::Unsupported("GlobalDescriptorTable"),
-        ReadSegmentSelector { .. } => Observation::Unsupported("ReadSegmentSelector"),
-        ReadTaskRegister { .. } => Observation::Unsupported("ReadTaskRegister"),
-        RegisterAccess { .. } => Observation::Unsupported("RegisterAccess"),
-        ReloadSegmentDescriptors { .. } => Observation::Unsupported("ReloadSegmentDescriptors"),
+        } => OperationObservation::Internal,
+        ActivateTaskRegister { .. } => OperationObservation::Unsupported("ActivateTaskRegister"),
+        AtomicAccess { .. } => OperationObservation::Unsupported("AtomicAccess"),
+        AtomicFence { .. } => OperationObservation::Unsupported("AtomicFence"),
+        EstablishAccessReference { .. } => {
+            OperationObservation::Unsupported("EstablishAccessReference")
+        }
+        GlobalDescriptorTable { .. } => OperationObservation::Unsupported("GlobalDescriptorTable"),
+        ReadSegmentSelector { .. } => OperationObservation::Unsupported("ReadSegmentSelector"),
+        ReadTaskRegister { .. } => OperationObservation::Unsupported("ReadTaskRegister"),
+        RegisterAccess { .. } => OperationObservation::Unsupported("RegisterAccess"),
+        ReloadSegmentDescriptors { .. } => {
+            OperationObservation::Unsupported("ReloadSegmentDescriptors")
+        }
         PackedIntegerUnary { .. }
         | PackedIntegerBinary { .. }
         | ReadScalarApplication { .. }
@@ -134,6 +139,6 @@ pub(super) fn operation(kind: &OperationKind) -> Observation {
         | WrappingIntegerSubtract { .. }
         | SaturatingIntegerSubtract { .. }
         | WrappingIntegerMultiply { .. }
-        | SaturatingIntegerMultiply { .. } => Observation::Internal,
+        | SaturatingIntegerMultiply { .. } => OperationObservation::Internal,
     }
 }
