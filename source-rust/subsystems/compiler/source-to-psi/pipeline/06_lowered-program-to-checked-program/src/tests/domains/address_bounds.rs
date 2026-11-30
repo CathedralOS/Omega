@@ -542,3 +542,35 @@ ensures requested != 0 || result == base {{
         "{wrong:?}"
     );
 }
+
+#[test]
+fn runtime_address_distance_from_zero_proves_u64_fit_and_rejects_unbounded_minuend_or_nonzero_origin()
+ {
+    let positive = "machine address_offset(value: address) -> u64
+requires address::Bound == 18446744073709551616
+{
+    let origin: address = 0;
+    value - origin
+}
+machine build_entry(value: address) { let _: u64 = address_offset(value); }";
+    assert_eq!(verdict(positive), "accepted");
+
+    // Negative twin: subtracting a runtime address without proving `origin <= value` must reject.
+    let unchecked_origin = judge_build(
+        "machine address_distance(value: address, origin: address) -> u64
+requires address::Bound == 18446744073709551616
+{ value - origin }
+machine build_entry(value: address, origin: address) {
+    let _: u64 = address_distance(value, origin);
+}",
+    );
+    let Ok(RouteVerdict::Rejected { unproved, .. }) = unchecked_origin else {
+        panic!("unordered runtime address subtraction must reject: {unchecked_origin:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. })),
+        "{unproved:?}"
+    );
+}

@@ -95,6 +95,50 @@ impl Prover<'_> {
         Ok(self.normalize_image_endpoint(image, direction))
     }
 
+    pub(in crate::proofs::prove) fn mathematical_difference_image(
+        &mut self,
+        first: &IntegerMathTerm,
+        second: &IntegerMathTerm,
+        direction: Direction,
+    ) -> Result<ProofNode, Unproven> {
+        let opposite = match direction {
+            Direction::Upper => Direction::Lower,
+            Direction::Lower => Direction::Upper,
+        };
+        let first = self.arithmetic_image(first, direction)?;
+        let second = self.arithmetic_image(second, opposite)?;
+        let (Proposition::IntegerMathLessOrEqual(a, b), Proposition::IntegerMathLessOrEqual(c, d)) =
+            (&first.conclusion, &second.conclusion)
+        else {
+            return Err("difference operand bounds are not mathematical orders");
+        };
+        let sub = |left: &IntegerMathTerm, right: &IntegerMathTerm| {
+            IntegerMathTerm::Subtract(Box::new(left.clone()), Box::new(right.clone()))
+        };
+        let left = sub(a, d);
+        let middle = sub(b, d);
+        let right = sub(b, c);
+        let first_goal = Proposition::IntegerMathLessOrEqual(left.clone(), middle.clone());
+        let second_goal = Proposition::IntegerMathLessOrEqual(middle, right.clone());
+        let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+        let first_addend = sub(&zero, d);
+        let second_addend = sub(&right, d);
+        let first = self
+            .translate_mathematical_order(first, first_addend, &first_goal)
+            .ok_or("the kernel cannot translate the first difference bound")?;
+        let second = self
+            .translate_mathematical_order(second, second_addend, &second_goal)
+            .ok_or("the kernel cannot translate the second difference bound")?;
+        let image = node(
+            Proposition::IntegerMathLessOrEqual(left, right),
+            ProofRule::IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle: Box::new(first),
+                middle_less_or_equal_right: Box::new(second),
+            },
+        );
+        Ok(self.normalize_image_endpoint(image, direction))
+    }
+
     /// Keep the exact authored mathematical relation. A strict upper bound
     /// supplies its predecessor; no fit premise is invented from the goal.
     pub(in crate::proofs::prove) fn mathematical_relation_image(
