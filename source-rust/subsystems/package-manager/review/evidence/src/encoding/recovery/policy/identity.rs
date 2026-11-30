@@ -44,6 +44,31 @@ pub(in crate::encoding::recovery) fn service(
     .into())
 }
 
+pub(in crate::encoding::recovery) fn provider_receiver(
+    reader: &mut Reader<'_>,
+) -> Result<
+    (
+        PackageReviewNominalIdentity,
+        Option<PackageReviewTypeIdentity>,
+    ),
+    Error,
+> {
+    let tag = reader.byte()?;
+    if tag == 2 {
+        if !reader.applied_providers {
+            return Err(Error::InvalidIdentity);
+        }
+        return Ok((nominal(reader)?, Some(type_identity(reader)?)));
+    }
+    Ok((
+        PackageReviewNominalIdentity {
+            owner: nominal_owner(tag, reader)?,
+            path: reader.string()?,
+        },
+        None,
+    ))
+}
+
 pub(in crate::encoding::recovery) fn owner(
     reader: &mut Reader<'_>,
 ) -> Result<PackageReviewNominalOwner, Error> {

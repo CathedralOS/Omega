@@ -9,8 +9,8 @@ from the placed text and compares the two.
 */
 
 use crate::{
-    RelocationFreeObjectFromTextError, construct_relocation_free_object_from_text,
-    validate_relocation_free_object_from_text,
+    PlacedForm, RelocationFreeObjectFromTextError, construct_relocation_free_object_from_text,
+    sealed::PlacedFormSealed, validate_relocation_free_object_from_text,
 };
 use placed_body::FunctionPlacement;
 use published_object::{
@@ -20,18 +20,16 @@ use published_object::{
 use published_object_issuer::OBJECT_PUBLISHER;
 use std::sync::Arc;
 
-/// Publish one placed body as a relocation-free object.
-///
-/// ```compile_fail,E0308
-/// fn skip_placement(raw: machine_code::RelocationFreeTextSectionPlacement) {
-///     let _ = object_file::publish_function_object(raw);
-/// }
-/// ```
-/// Only stage 13 imports the placement issuer.
-/// ```compile_fail,E0432
-/// use placed_body_issuer::PLACER;
-/// ```
-pub fn publish_function_object(
+impl PlacedFormSealed for FunctionPlacement<BodyPublication> {
+    type Published = Result<PublishedFunctionObject, RelocationFreeObjectContainerError>;
+
+    fn publish_placed(self) -> Self::Published {
+        publish_function_object(self)
+    }
+}
+impl PlacedForm for FunctionPlacement<BodyPublication> {}
+
+fn publish_function_object(
     placement: FunctionPlacement<BodyPublication>,
 ) -> Result<PublishedFunctionObject, RelocationFreeObjectContainerError> {
     let (source, frame_application) = placement.into_parts();

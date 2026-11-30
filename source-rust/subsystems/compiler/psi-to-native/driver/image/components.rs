@@ -265,9 +265,9 @@ pub(crate) fn emit<'a>(
         )
         .map_err(|reason| realization_error("component entry ABI", reason))?;
         let entry = entry_planning::installation_binding::entries::bind_callable_entry(entry);
-        let entry = native_encoding::callable_entry::encode_callable_entry_transport(entry)
+        let entry = native_encoding::encode(entry)
             .map_err(|reason| realization_error("component entry encoding", reason))?;
-        let entry = placement::entry_layout::resolve_callable_entry(entry)
+        let entry = placement::resolve(entry)
             .map_err(|reason| realization_error("component entry layout", reason))?;
         let object = physical
             .bind(&Default::default())?
@@ -281,7 +281,7 @@ pub(crate) fn emit<'a>(
         );
         let function = image_emission::prepare_component_function_image(
             object.projection.into_object(),
-            object_file::build_callable_entry_transport(entry),
+            object_file::publish(entry),
             slot,
         )
         .map_err(|why| vec![why])?;

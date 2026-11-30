@@ -1,0 +1,100 @@
+use super::super::{
+    aarch64_register_aggregate_call_keys, aarch64_register_constraint_catalog,
+    validate_aarch64_register_constraint_catalog,
+};
+use super::{
+    RegisterOperandAccess, aarch64_aapcs64_mixed_unit_call_keys,
+    aarch64_darwin_mixed_unit_call_keys, aarch64_mixed_aggregate_call_keys,
+};
+
+#[test]
+fn mixed_aggregate_rows_preserve_banks_and_define_only_result_fragments() {
+    let model = crate::validated_aarch64_physical_register_model();
+    let catalog = aarch64_register_constraint_catalog(model);
+    for darwin in [false, true] {
+        let unit_keys = if darwin {
+            aarch64_darwin_mixed_unit_call_keys()
+        } else {
+            aarch64_aapcs64_mixed_unit_call_keys()
+        };
+        let old_keys = aarch64_register_aggregate_call_keys(darwin);
+        for (ordinal, key) in aarch64_mixed_aggregate_call_keys(darwin)
+            .into_iter()
+            .enumerate()
+        {
+            assert!(!old_keys.contains(&key));
+            let fragments = ordinal / 72 + 1;
+            let general_count = ordinal % 72 / 8;
+            let float_count = ordinal % 8 + 1;
+            let arity = general_count + float_count;
+            let row = catalog.constraint(key).unwrap();
+            let unit = catalog.constraint(unit_keys[ordinal % 72]).unwrap();
+            assert_eq!(row.operands.len(), arity + fragments);
+            let names = (0..general_count)
+                .map(|position| format!("x{position}"))
+                .chain((0..float_count).map(|position| format!("d{position}")))
+                .chain((0..fragments).map(|position| format!("x{position}")));
+            for (position, (operand, name)) in row.operands.iter().zip(names).enumerate() {
+                let view = model.model().view_named(&name).unwrap();
+                assert_eq!(operand.operand, position as u16);
+                assert_eq!(operand.fixed_view, Some(view.id));
+                assert_eq!(operand.class, view.class);
+                assert_eq!(
+                    operand.access,
+                    if position < arity {
+                        RegisterOperandAccess::Use
+                    } else {
+                        RegisterOperandAccess::Def
+                    }
+                );
+                assert_eq!(operand.tied_to, None);
+                assert!(!operand.early_clobber);
+            }
+            assert_eq!(row.implicit_uses, unit.implicit_uses);
+            assert_eq!(row.implicit_defs, unit.implicit_defs);
+            let mut clobbers = unit.clobbers.clone();
+            for name in ["x0", "x1"].into_iter().take(fragments) {
+                let view = model.model().view_named(name).unwrap();
+                clobbers.retain(|unit| !view.write_units.contains(unit));
+            }
+            assert_eq!(row.clobbers, clobbers);
+        }
+    }
+    validate_aarch64_register_constraint_catalog(catalog, model).unwrap();
+}
+
+#[test]
+fn mixed_aggregate_rows_reject_result_bank_access_and_clobber_mutations() {
+    let model = crate::validated_aarch64_physical_register_model();
+    let catalog = aarch64_register_constraint_catalog(model);
+    for darwin in [false, true] {
+        let key = aarch64_mixed_aggregate_call_keys(darwin)[143];
+        for mutation in 0..4 {
+            let mut changed = catalog.clone();
+            let row = register_model::find_register_constraint_mut(&mut changed.constraints, key)
+                .unwrap();
+            match mutation {
+                0 => row.operands.last_mut().unwrap().access = RegisterOperandAccess::Use,
+                1 => {
+                    let view = model.model().view_named("d1").unwrap();
+                    let operand = row.operands.last_mut().unwrap();
+                    operand.fixed_view = Some(view.id);
+                    operand.class = view.class;
+                }
+                2 => row
+                    .clobbers
+                    .extend(&model.model().view_named("x1").unwrap().write_units),
+                3 => row.clobbers.retain(|unit| {
+                    !model
+                        .model()
+                        .view_named("x2")
+                        .unwrap()
+                        .write_units
+                        .contains(unit)
+                }),
+                _ => unreachable!(),
+            }
+            assert!(validate_aarch64_register_constraint_catalog(changed, model).is_err());
+        }
+    }
+}

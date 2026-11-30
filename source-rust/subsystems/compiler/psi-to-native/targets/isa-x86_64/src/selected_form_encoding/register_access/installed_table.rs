@@ -1,0 +1,173 @@
+use super::super::emit::assemble_labeled_stream;
+use super::Error as FormError;
+use super::descriptor::{Label, Step, activation, cpu_state_steps, emit};
+use calling_conventions::MachineRegister;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct X86InstalledCpuStateRegisters {
+    pub gdt: MachineRegister,
+    pub task: MachineRegister,
+    pub descriptor_scratch: MachineRegister,
+    pub result: MachineRegister,
+    pub scratch: [MachineRegister; 3],
+}
+
+impl X86InstalledCpuStateRegisters {
+    pub const FIXED: Self = Self {
+        gdt: MachineRegister::X86Rdi,
+        task: MachineRegister::X86Rsi,
+        descriptor_scratch: MachineRegister::X86Rcx,
+        result: MachineRegister::X86Rax,
+        scratch: [
+            MachineRegister::X86R9,
+            MachineRegister::X86R10,
+            MachineRegister::X86R11,
+        ],
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct X86InstalledCpuStateGeometry {
+    pub gdt_bytes: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct X86InstalledTaskCommitRegisters {
+    pub cpu: X86InstalledCpuStateRegisters,
+    pub selector_scratch: MachineRegister,
+    pub extent_scratch: MachineRegister,
+}
+
+impl X86InstalledTaskCommitRegisters {
+    pub const FIXED: Self = Self {
+        cpu: X86InstalledCpuStateRegisters::FIXED,
+        selector_scratch: MachineRegister::X86Rdx,
+        extent_scratch: MachineRegister::X86R8,
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct X86InstalledTablePublicationRegisters {
+    pub table: MachineRegister,
+    pub descriptor_scratch: MachineRegister,
+    pub scratch: MachineRegister,
+}
+
+impl X86InstalledTablePublicationRegisters {
+    pub const FIXED: Self = Self {
+        table: MachineRegister::X86Rdi,
+        descriptor_scratch: MachineRegister::X86Rcx,
+        scratch: MachineRegister::X86Rax,
+    };
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum X86InstalledTableEncodingError {
+    UnsupportedRegisters,
+    InvalidGdtExtent,
+    InvalidIdtExtent,
+    Encoding(FormError),
+    ReplayMismatch,
+}
+
+impl std::fmt::Display for X86InstalledTableEncodingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnsupportedRegisters => f.write_str("installed table operand registers differ from the explicit fixed-register contract"),
+            Self::InvalidGdtExtent => f.write_str("GDT extent must contain whole eight-byte entries and fit its 16-bit limit"),
+            Self::InvalidIdtExtent => f.write_str("IDT extent must contain 1 through 256 complete 16-byte gates"),
+            Self::Encoding(e) => write!(f, "installed table instruction encoding failed: {e}"),
+            Self::ReplayMismatch => f.write_str("installed table bytes differ from the retained operand and geometry checks"),
+        }
+    }
+}
+impl std::error::Error for X86InstalledTableEncodingError {}
+type Err = X86InstalledTableEncodingError;
+
+fn check_gdt(g: X86InstalledCpuStateGeometry) -> Result<(), Err> {
+    if !(8..=65_536).contains(&g.gdt_bytes) || !g.gdt_bytes.is_multiple_of(8) {
+        return Err(Err::InvalidGdtExtent);
+    }
+    Ok(())
+}
+
+fn cpu_stream(
+    r: X86InstalledCpuStateRegisters,
+    g: X86InstalledCpuStateGeometry,
+    keep_sel: bool,
+) -> Result<Vec<(Option<Label>, Step)>, Err> {
+    if r != X86InstalledCpuStateRegisters::FIXED {
+        return Err(Err::UnsupportedRegisters);
+    }
+    check_gdt(g)?;
+    Ok(cpu_state_steps(g.gdt_bytes, keep_sel))
+}
+
+fn commit_stream(
+    r: X86InstalledTaskCommitRegisters,
+    g: X86InstalledCpuStateGeometry,
+) -> Result<Vec<(Option<Label>, Step)>, Err> {
+    if r != X86InstalledTaskCommitRegisters::FIXED {
+        return Err(Err::UnsupportedRegisters);
+    }
+    let mut s = cpu_stream(r.cpu, g, true)?;
+    s.truncate(s.len() - 4);
+    s.extend([(None, Step::ClearBusy), (None, Step::Imm(8, g.gdt_bytes))]);
+    let remap = |l| match l {
+        Label::Refused => Label::ActRefused,
+        Label::Done => Label::ActDone,
+        other => other,
+    };
+    for (lbl, step) in activation() {
+        let step = match step {
+            Step::Br(c, l) => Step::Br(c, remap(l)),
+            other => other,
+        };
+        s.push((lbl.map(remap), step));
+    }
+    s.extend([
+        (None, Step::ImmOp(7, 0, 0)),
+        (None, Step::Br(0x85, Label::Done)),
+        (None, Step::Stop),
+        (Some(Label::Refused), Step::Stop),
+        (Some(Label::Done), Step::End),
+    ]);
+    Ok(s)
+}
+
+fn pub_stream(
+    r: X86InstalledTablePublicationRegisters,
+    table_bytes: u32,
+) -> Result<Vec<(Option<Label>, Step)>, Err> {
+    if r != X86InstalledTablePublicationRegisters::FIXED {
+        return Err(Err::UnsupportedRegisters);
+    }
+    if !(16..=4096).contains(&table_bytes) || !table_bytes.is_multiple_of(16) {
+        return Err(Err::InvalidIdtExtent);
+    }
+    Ok(vec![
+        (None, Step::Imm(0, table_bytes - 1)),
+        (None, Step::WriteLimit),
+        (None, Step::WriteBase),
+        (None, Step::Lidt),
+    ])
+}
+
+pub fn encode_x86_64_installed_cpu_state_check(
+    r: X86InstalledCpuStateRegisters,
+    g: X86InstalledCpuStateGeometry,
+) -> Result<Vec<u8>, Err> {
+    assemble_labeled_stream(&cpu_stream(r, g, false)?, emit).map_err(Err::Encoding)
+}
+pub fn encode_x86_64_installed_task_commit(
+    r: X86InstalledTaskCommitRegisters,
+    g: X86InstalledCpuStateGeometry,
+) -> Result<Vec<u8>, Err> {
+    assemble_labeled_stream(&commit_stream(r, g)?, emit).map_err(Err::Encoding)
+}
+pub fn encode_x86_64_installed_table_publication(
+    r: X86InstalledTablePublicationRegisters,
+    table_bytes: u32,
+) -> Result<Vec<u8>, Err> {
+    assemble_labeled_stream(&pub_stream(r, table_bytes)?, emit).map_err(Err::Encoding)
+}

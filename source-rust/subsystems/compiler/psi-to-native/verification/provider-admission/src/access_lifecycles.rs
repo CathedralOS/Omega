@@ -145,8 +145,8 @@ pub(super) fn settle_native_lifecycles<'execution>(
                 settlements.push(AdmittedBoundarySettlement {
                     boundary: plan.boundary,
                     execution: AdmittedBoundaryExecution::CompilerBuiltin(settled),
-                    realization: target_operations::BoundarySettlementRealization::Builtin(
-                        target_operations::BoundaryRealization::AccessLifecycle {
+                    realization: target_vocabulary::BoundarySettlementRealization::Builtin(
+                        target_vocabulary::BoundaryRealization::AccessLifecycle {
                             boundary: plan.boundary,
                         },
                     ),
@@ -208,7 +208,7 @@ pub(super) fn settle_empty_releases<'execution>(
                 .map_err(fail)?;
                 (
                     CompilerIntrinsicExecutionIdentity::EmptyRunRelease,
-                    target_operations::BoundaryRealization::EmptyRunRelease,
+                    target_vocabulary::BoundaryRealization::EmptyRunRelease,
                 )
             }
             Some(CheckedBoundaryExecution::RunPartition(operation)) => {
@@ -236,7 +236,7 @@ pub(super) fn settle_empty_releases<'execution>(
                 }
                 (
                     CompilerIntrinsicExecutionIdentity::RunPartition(operation),
-                    target_operations::BoundaryRealization::RunPartition(operation),
+                    target_vocabulary::BoundaryRealization::RunPartition(operation),
                 )
             }
             _ => continue,
@@ -258,7 +258,7 @@ pub(super) fn settle_empty_releases<'execution>(
         settlements.push(AdmittedBoundarySettlement {
             boundary: boundary.id,
             execution: AdmittedBoundaryExecution::CompilerBuiltin(settled),
-            realization: target_operations::BoundarySettlementRealization::Builtin(realization),
+            realization: target_vocabulary::BoundarySettlementRealization::Builtin(realization),
         });
         mechanisms.push(AdmittedTerminalMechanism {
             boundary: boundary.id,

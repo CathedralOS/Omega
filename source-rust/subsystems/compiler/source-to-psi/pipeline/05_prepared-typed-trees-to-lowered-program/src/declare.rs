@@ -34,6 +34,7 @@ declaration identity.
 
 pub(crate) mod boundaries;
 pub(crate) mod external_providers;
+mod installed_interrupts;
 pub mod provider_selections;
 pub(crate) mod references;
 mod requirement_applications;
@@ -262,6 +263,7 @@ pub(crate) fn declare(
         Option<terminal_check_tables::contracts::StaticCallableEnvelope>,
     >,
     forwarded_calls: &IdTable<MachineId, Vec<terminal_psi::ClosedForwardedCall>>,
+    installed_interrupt_sites: &[(MachineId, semantic_vocabulary::OperationId, usize)],
     elaboration: &mut Elaboration,
     parallel: bool,
     caller_entries: &mut Vec<terminal_psi::TerminalPreparedActivationEntry>,
@@ -532,6 +534,7 @@ pub(crate) fn declare(
                     &blocking,
                     &crashes,
                     &termination,
+                    &None,
                     |id| {
                         services
                             .iter()
@@ -550,6 +553,7 @@ pub(crate) fn declare(
                         blocking,
                         crashes,
                         termination,
+                        write_frame: None,
                         projections,
                     },
                 ))
@@ -563,14 +567,20 @@ pub(crate) fn declare(
     elaboration.root_witness_callees = program
         .root_witness_callees
         .iter()
-        .map(|(requirement, body, signature)| {
+        .map(|(requirement, body, signature, write_frame)| {
             let (requirement, body) = (*requirement, *body);
             let declaration = elaboration
                 .module
                 .machine(requirement)
                 .and_then(|machine| declare_machine(machine, Some(signature), &mut identities).ok())
                 .and_then(|prepared| match prepared {
-                    PreparedDeclaration::Runtime(declaration, None) => Some(declaration),
+                    PreparedDeclaration::Runtime(mut declaration, None) => {
+                        declaration.contract = terminal_psi::commit_published_write_frame(
+                            declaration.contract,
+                            write_frame.as_deref(),
+                        );
+                        Some(declaration)
+                    }
                     _ => None,
                 });
             terminal_check_tables::program::RootWitnessCallee {
@@ -660,6 +670,12 @@ pub(crate) fn declare(
             &mut elaboration.module,
             &mut identities,
             caller_entries,
+        )?;
+        installed_interrupts::publish(
+            program,
+            installed_interrupt_sites,
+            &mut elaboration.module,
+            &mut identities,
         )?;
         for definition in program.predicate_definitions.iter().flatten() {
             let declaration = semantic_identity(typed, definition.symbol, &mut identities)?;
@@ -1691,6 +1707,7 @@ fn close_specialization_wave(
                         callee: Some(machine.id),
                         contract: declaration.contract,
                         reach: machine.published_service_ceiling.clone(),
+                        writes: machine.contract.published_writes.clone(),
                         may_suspend: declaration.published_may_suspend,
                         may_block: declaration.published_may_block,
                         crashes: terminal_semantics::static_reach::crash_flags(
@@ -1742,6 +1759,11 @@ fn close_specialization_wave(
             let mut crashes = terminal_semantics::static_reach::crash_flags(&first.crash_routes);
             let mut terminates =
                 first.contract.termination == semantic_vocabulary::Termination::Terminates;
+            let mut all_writes_empty = first
+                .contract
+                .published_writes
+                .as_ref()
+                .is_some_and(Vec::is_empty);
             for instance in instances {
                 let app = instance
                     .closed_reach_application
@@ -1764,6 +1786,11 @@ fn close_specialization_wave(
                 crashes[1] |= instance_crashes[1];
                 terminates &=
                     instance.contract.termination == semantic_vocabulary::Termination::Terminates;
+                all_writes_empty &= instance
+                    .contract
+                    .published_writes
+                    .as_ref()
+                    .is_some_and(Vec::is_empty);
             }
             reach.sort_unstable();
             reach.dedup();
@@ -1771,6 +1798,7 @@ fn close_specialization_wave(
                 callee: None,
                 contract: template_commitment,
                 reach,
+                writes: all_writes_empty.then(Vec::new),
                 may_suspend,
                 may_block,
                 crashes,
@@ -1785,6 +1813,7 @@ fn close_specialization_wave(
                 callee: None,
                 contract: base,
                 reach: Vec::new(),
+                writes: Some(Vec::new()),
                 may_suspend: false,
                 may_block: false,
                 crashes: [false, false],
@@ -1811,6 +1840,7 @@ fn close_specialization_wave(
         forwarded_calls: Vec<terminal_psi::ClosedForwardedCall>,
         reach: terminal_psi::ContractDependency<Vec<semantic_vocabulary::ServiceId>, Vec<u32>>,
         operational: [terminal_psi::ContractDependency<bool, Vec<u32>>; 5],
+        write_frame: terminal_psi::ClosedWriteFrameDependency,
     }
 
     let mut staged = Vec::with_capacity(applications.len());
@@ -1941,6 +1971,7 @@ fn close_specialization_wave(
                     false.into(),
                     (!authored_terminates).into(),
                 ],
+                write_frame: Some(terminal_psi::ContractDependency::default()),
             }))
         })();
         match result {
@@ -2026,6 +2057,46 @@ fn close_specialization_wave(
             fixed
         };
         fixed_reach_base.push(base);
+    }
+    let direct_write_frames = {
+        let mut callback_lists: Vec<Vec<(semantic_vocabulary::InvocationSite, u32, MachineId)>> =
+            Vec::with_capacity(staged.len());
+        for entry in &staged {
+            let machine = closure.module.machine(entry.owner).ok_or((
+                entry.owner,
+                "a prepared application has no exact emitted owner",
+            ))?;
+            let callbacks = machine
+                .module_invocations()
+                .filter_map(|invocation| {
+                    Some((
+                        invocation.site,
+                        invocation.static_reach_binding?,
+                        invocation.inputs.callee,
+                    ))
+                })
+                .collect();
+            callback_lists.push(callbacks);
+        }
+        let requests: Vec<_> = staged
+            .iter()
+            .zip(&callback_lists)
+            .map(|(entry, callbacks)| {
+                terminal_semantics::borrowed_storage::DirectWriteFrameRequest {
+                    owner: entry.owner,
+                    static_callbacks: callbacks,
+                    forwarded_calls: &entry.forwarded_calls,
+                }
+            })
+            .collect();
+        terminal_semantics::borrowed_storage::direct_write_frame_dependencies(
+            &closure.module,
+            &requests,
+        )
+        .map_err(|error| (error.machine.unwrap_or(staged[0].owner), error.detail))?
+    };
+    for (entry, direct) in staged.iter_mut().zip(&direct_write_frames) {
+        entry.write_frame = direct.term.clone();
     }
     let propagate_closed = |staged: &mut [StagedApplication],
                             apply_conservative: bool|
@@ -2332,6 +2403,50 @@ fn close_specialization_wave(
                     staged[index].operational = next_ops;
                     changed = true;
                 }
+                let mut next_write_frame = direct_write_frames[index].term.clone();
+                if next_write_frame.is_some() {
+                    for site in &direct_write_frames[index].forwarded {
+                        let Ok(callee_idx) = staged_owners.binary_search(&site.callee) else {
+                            next_write_frame = None;
+                            break;
+                        };
+                        let substituted = terminal_psi::substitute_write_frame_dependency(
+                            &staged[callee_idx].write_frame,
+                            |callee_formal| {
+                                site.arg_targets
+                                    .get(callee_formal as usize)
+                                    .map_or(&[][..], Vec::as_slice)
+                            },
+                            |callee_binder| {
+                                if let Ok(pos) = site
+                                    .bindings
+                                    .binary_search_by_key(&callee_binder, |(c, _)| *c)
+                                {
+                                    Ok(Ok(site.bindings[pos].1))
+                                } else {
+                                    let Some(ClosedReachParameter::Machine(binding)) =
+                                        staged[callee_idx].telescope.get(callee_binder as usize)
+                                    else {
+                                        return Err(
+                                            "forwarded write-frame dependency is outside callee telescope",
+                                        );
+                                    };
+                                    Ok(Err(binding.selected_writes.as_deref()))
+                                }
+                            },
+                            64,
+                        )
+                        .map_err(|reason| (owner, reason))?;
+                        terminal_psi::join_write_frame_dependency(
+                            &mut next_write_frame,
+                            &substituted,
+                        );
+                    }
+                }
+                if staged[index].write_frame != next_write_frame {
+                    staged[index].write_frame = next_write_frame;
+                    changed = true;
+                }
             }
             if !changed {
                 break;
@@ -2342,13 +2457,6 @@ fn close_specialization_wave(
     propagate_closed(&mut staged, false)?;
     propagate_closed(&mut staged, true)?;
 
-    let service_identity = |id| {
-        let services = &closure.module.interfaces.services;
-        let position = services
-            .binary_search_by_key(&id, |service| service.id)
-            .ok()?;
-        closure.module.identities.text(services[position].identity)
-    };
     for entry in staged {
         let owner = entry.owner;
         let result = (|| {
@@ -2361,17 +2469,9 @@ fn close_specialization_wave(
             ] = entry.operational;
             let crash_dependencies = [trap_dependency, abort_dependency];
             let reach_dependency = entry.reach;
+            let mut write_frame_dependency = entry.write_frame;
             let mut parameter_kinds = entry.parameter_kinds;
             let mut telescope = entry.telescope;
-            let template_commitment = terminal_psi::closed_reach_template_commitment(
-                entry.template_base_commitment,
-                &telescope,
-                &suspension_dependency,
-                &blocking_dependency,
-                &crash_dependencies,
-                &termination_dependency,
-                service_identity,
-            )?;
             let derived = reach_dependency.evaluate(|position| {
                 let Some(ClosedReachParameter::Machine(binding)) = telescope.get(position as usize)
                 else {
@@ -2379,6 +2479,59 @@ fn close_specialization_wave(
                 };
                 Ok(binding.selected_reach.as_slice())
             })?;
+            let derived_writes = terminal_psi::evaluate_write_frame_dependency(
+                &write_frame_dependency,
+                |position| {
+                    let Some(ClosedReachParameter::Machine(binding)) =
+                        telescope.get(position as usize)
+                    else {
+                        return Err("a static write-frame dependency is not a machine binder");
+                    };
+                    Ok(binding.selected_writes.as_deref())
+                },
+            )?;
+            let template_commitment = {
+                let machine = closure
+                    .module
+                    .machine(owner)
+                    .ok_or("a prepared application has no exact emitted owner")?;
+                if derived_writes != machine.contract.published_writes {
+                    // Polymorphic schema callbacks with differing type instantiations
+                    // or opaque selected frames widen the generic dependency to ceiling.
+                    if derived_writes.is_none() {
+                        write_frame_dependency = None;
+                    } else {
+                        return Err(
+                            "static callback write-frame dependency differs from the checked machine's published write frame",
+                        );
+                    }
+                }
+                let service_identity = |id| {
+                    let services = &closure.module.interfaces.services;
+                    let position = services
+                        .binary_search_by_key(&id, |service| service.id)
+                        .ok()?;
+                    closure.module.identities.text(services[position].identity)
+                };
+                terminal_psi::closed_reach_template_commitment(
+                    entry.template_base_commitment,
+                    &telescope,
+                    &suspension_dependency,
+                    &blocking_dependency,
+                    &crash_dependencies,
+                    &termination_dependency,
+                    &write_frame_dependency,
+                    service_identity,
+                    |formal, fields| {
+                        terminal_semantics::borrowed_storage::portable_write_path(
+                            &closure.module,
+                            &machine.contract,
+                            formal,
+                            fields,
+                        )
+                    },
+                )?
+            };
             let machine = closure
                 .module
                 .machines
@@ -2412,6 +2565,7 @@ fn close_specialization_wave(
                     blocking_dependency: blocking_dependency.clone(),
                     crash_dependencies: crash_dependencies.clone(),
                     termination_dependency: termination_dependency.clone(),
+                    write_frame_dependency: write_frame_dependency.clone(),
                     specialization_commitment: specialization.commitment,
                     parameter_kinds: std::mem::take(&mut parameter_kinds),
                     telescope: std::mem::take(&mut telescope),
@@ -2427,6 +2581,7 @@ fn close_specialization_wave(
                 blocking_dependency,
                 crash_dependencies,
                 termination_dependency,
+                write_frame_dependency,
                 specialization_commitment,
                 parameter_kinds,
                 telescope,
@@ -2446,6 +2601,7 @@ struct ReachSelection {
     callee: Option<MachineId>,
     contract: [u8; 32],
     reach: Vec<semantic_vocabulary::ServiceId>,
+    writes: terminal_psi::PublishedWriteFrame,
     may_suspend: bool,
     may_block: bool,
     crashes: [bool; 2],
@@ -2501,6 +2657,7 @@ impl PreparedParameter {
                 selected_identity: selected,
                 selected_contract_commitment: callee.contract,
                 selected_reach: callee.reach.clone(),
+                selected_writes: callee.writes.clone(),
                 callee: callee.callee,
                 schema: callee.schema.clone(),
             },
@@ -2596,6 +2753,22 @@ pub(crate) fn boundary(
         CheckedBoundaryExecution::LayoutTargetFacts => Some(SealedIntrinsic::LayoutTargetFacts),
         CheckedBoundaryExecution::OwnedActivation(operation) => {
             Some(SealedIntrinsic::OwnedActivation(operation))
+        }
+        CheckedBoundaryExecution::StaticInterruptInstall => Some(SealedIntrinsic::StaticInterrupt(
+            language_core::static_interrupts::StaticInterruptOperation::Install,
+        )),
+        CheckedBoundaryExecution::StaticInterruptContext => Some(SealedIntrinsic::StaticInterrupt(
+            language_core::static_interrupts::StaticInterruptOperation::Context,
+        )),
+        CheckedBoundaryExecution::StaticInterruptBeginCompletion => {
+            Some(SealedIntrinsic::StaticInterrupt(
+                language_core::static_interrupts::StaticInterruptOperation::BeginCompletion,
+            ))
+        }
+        CheckedBoundaryExecution::StaticInterruptFinishCompletion => {
+            Some(SealedIntrinsic::StaticInterrupt(
+                language_core::static_interrupts::StaticInterruptOperation::FinishCompletion,
+            ))
         }
         CheckedBoundaryExecution::NumericPrimitive => {
             Some(SealedIntrinsic::FloatOperationRequirement)
@@ -2796,11 +2969,12 @@ fn top_level_boundary(
     let owner = NominalDeclarationIdentity::new(
         nominal(typed, &sources, symbol, identities).map_err(Diagnostic::error)?,
     );
-    // An activation transports loans between its inputs and result. Publish
-    // their region ordinals and the exact callable selected inside an owner.
+    // An activation or interrupt context view transports loans between its inputs
+    // and result. Publish their region ordinals and the exact callable selected.
     let (parameter_types, result_type) = if matches!(
         execution,
         terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
     ) {
         (header.parameter_types.clone(), header.result_type.clone())
     } else {
@@ -3663,6 +3837,7 @@ mod crash_bound_tests {
                 may_block: false,
                 crashes,
                 terminates: selected_terminates,
+                writes: Some(Vec::new()),
                 schema: None,
             },
         )])

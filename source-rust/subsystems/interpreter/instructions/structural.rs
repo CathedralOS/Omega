@@ -283,10 +283,11 @@ impl TerminalExecution<'_> {
                     else {
                         return Err(malformed());
                     };
-                    let crate::TerminalStorageContents::Scalar { value, .. } = original.contents
+                    let crate::TerminalStorageContents::Scalar { value, .. } = &original.contents
                     else {
                         return Err(malformed());
                     };
+                    let value = value.clone();
                     let checked = CheckedReferenceScalar {
                         access,
                         backing: supplied.backing.clone(),
@@ -471,9 +472,9 @@ impl TerminalExecution<'_> {
             }
             match &binding.value {
                 terminal_psi::RecordFieldValue::Scalar { value: operand, .. } => {
-                    let scalar = self.values.get(operand).copied().ok_or(malformed())?;
+                    let scalar = self.values.get(operand).cloned().ok_or(malformed())?;
                     if declaration.field_type.scalar_type() != Some(scalar.scalar_type())
-                        || !terminal_scalar_belongs_to_type(scalar)
+                        || !terminal_scalar_belongs_to_type(&scalar)
                     {
                         return Err(malformed());
                     }
@@ -1145,16 +1146,16 @@ impl TerminalExecution<'_> {
             .stored_field_type(self.current_machine, operation.id)
             .is_some()
         {
-            matches!((member.field_type.scalar_type(), source),
+            matches!((member.field_type.scalar_type(), &source),
                 (Some(ScalarType::Callable(_)), TerminalScalarValue::Callable { contract, .. })
-                    if source.selected_machine(&module.execution.callables, contract).is_some()
-                        && sites.admits_descriptor(module, self.current_machine, operation.id, contract))
+                    if source.selected_machine(&module.execution.callables, *contract).is_some()
+                        && sites.admits_descriptor(module, self.current_machine, operation.id, *contract))
         } else {
             member.field_type.scalar_type() == Some(source.scalar_type())
         };
         if member.relevance.is_erased()
             || !matches_field
-            || !terminal_scalar_belongs_to_type(source)
+            || !terminal_scalar_belongs_to_type(&source)
         {
             return Err(malformed());
         }

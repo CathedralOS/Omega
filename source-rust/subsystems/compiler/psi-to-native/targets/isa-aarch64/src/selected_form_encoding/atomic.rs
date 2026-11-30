@@ -1,0 +1,122 @@
+use super::{Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint, enc};
+use register_model::RegisterViewId;
+use selected_instructions::{AtomicForm, AtomicOperation as Op, AtomicWidth as W};
+pub(crate) use target_aarch64::form_effects::atomic::effects;
+
+pub(crate) fn footprint(
+    form: AtomicForm,
+    operands: &[RegisterViewId],
+) -> Aarch64SelectedFormFootprint {
+    Aarch64SelectedFormFootprint {
+        register_reads: operands[..usize::from(form.operation.input_count())].to_vec(),
+        register_writes: form
+            .output_operands()
+            .map(|o| operands[usize::from(o)])
+            .collect(),
+        writes_nzcv: matches!(
+            form.operation,
+            Op::CompareExchange | Op::CompareExchangeOnce
+        ),
+        encoded: effects(form),
+    }
+}
+
+pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
+    if regs.len() != usize::from(form.operand_count()) {
+        return Err(Error::OperandCountMismatch);
+    }
+    let expected_fixed: &[u8] = if form.operation == Op::CompareExchange {
+        &[9, 10, 11, 12]
+    } else {
+        &[9, 10, 11]
+    };
+    if (form
+        .operation
+        .retries_until_commit(target::Architecture::Aarch64)
+        && regs != expected_fixed)
+        || regs.iter().any(|r| *r > 30)
+        || form
+            .output_operands()
+            .any(|o| regs[..usize::from(o)].contains(&regs[usize::from(o)]))
+    {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let size = u32::from(form.width.ordinal()) << 30;
+    let narrow_norm = match form.width {
+        W::Bits8 => Some(0x5300_1c00_u32),
+        W::Bits16 => Some(0x5300_3c00_u32),
+        W::Bits32 | W::Bits64 => None,
+    };
+    let cmp_op = if form.width == W::Bits64 {
+        0xeb00_001f_u32
+    } else {
+        0x6b00_001f_u32
+    };
+    let ldxr = |rt, rn| size | enc::rr(0x085f_fc00, rt, rn);
+    let stxr = |rs, rt, rn| size | enc::rrr(0x0800_fc00, rt, rn, rs);
+    let words: Vec<u32> = match form.operation {
+        Op::Load => vec![size | enc::rr(0x08df_fc00, regs[1], regs[0])],
+        Op::Store => vec![size | enc::rr(0x089f_fc00, regs[1], regs[0])],
+        Op::CompareExchange => {
+            let mut w = vec![enc::DMB_ISH, ldxr(12, 9)];
+            let exp: u8 = if let Some(norm) = narrow_norm {
+                w.push(enc::rr(norm, 16, 10));
+                16
+            } else {
+                10
+            };
+            w.extend([
+                cmp_op | (u32::from(exp) << 16) | (12 << 5),
+                enc::b_cond(enc::NE, 4),
+                stxr(17, 11, 9),
+                if exp == 16 { 0x35ff_ff71 } else { 0x35ff_ff91 },
+                enc::b(2),
+                enc::CLREX,
+                enc::DMB_ISH,
+            ]);
+            w
+        }
+        Op::CompareExchangeOnce => {
+            let [addr, exp, repl, obs, out] = [regs[0], regs[1], regs[2], regs[3], regs[4]];
+            let mut w = vec![enc::DMB_ISH, ldxr(obs, addr)];
+            let cmp_exp = if let Some(norm) = narrow_norm {
+                w.push(enc::rr(norm, out, exp));
+                out
+            } else {
+                exp
+            };
+            w.extend([
+                cmp_op | (u32::from(cmp_exp) << 16) | (u32::from(obs) << 5),
+                enc::b_cond(enc::NE, 4),
+                stxr(out, repl, addr),
+                enc::rri12(0x1100_0000, out, out, 1),
+                enc::b(3),
+                enc::CLREX,
+                0x5280_0000 | u32::from(out),
+                enc::DMB_ISH,
+            ]);
+            w
+        }
+        op => {
+            let alu = match op {
+                Op::FetchAdd => 0x0b00_0000_u32,
+                Op::FetchSub => 0x4b00_0000,
+                Op::Swap | Op::FetchOr => 0x2a00_0000,
+                Op::FetchAnd => 0x0a00_0000,
+                Op::FetchXor => 0x4a00_0000,
+                _ => return Err(Error::EncodedFormMismatch),
+            };
+            let wide = u32::from(form.width == W::Bits64) << 31;
+            let left = if op == Op::Swap { 31 } else { 11 };
+            vec![
+                enc::DMB_ISH,
+                ldxr(11, 9),
+                wide | enc::rrr(alu, 16, left, 10),
+                stxr(17, 16, 9),
+                0x35ff_ffb1,
+                enc::DMB_ISH,
+            ]
+        }
+    };
+    Ok(enc::to_bytes(&words))
+}

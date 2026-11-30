@@ -46,6 +46,11 @@ impl PackagePolicyBaseline {
         {
             return Err("this package policy version cannot record provider application grants");
         }
+        if self.schema_version < crate::encoding::BASELINE_WITH_APPLIED_PROVIDERS
+            && self.selected_providers.has_applied_providers()
+        {
+            return Err("this package policy version cannot record applied providers");
+        }
         self.terminal_permissions.validate_canonical_structure()?;
         if self.schema_version < crate::encoding::BASELINE_WITH_NETWORK_AUTHORITY
             && self.terminal_permissions.has_network_authority()
@@ -153,6 +158,16 @@ impl PackagePolicyBaseline {
             }
         }
         for request in &self.restricted_build_requests {
+            if self.schema_version < crate::encoding::BASELINE_WITH_PATH_PROGRAM_LAUNCH
+                && matches!(
+                    request.operation,
+                    build_consent::RestrictedBuildOperation::ProgramLaunch(_)
+                )
+            {
+                return Err(
+                    "this package policy version cannot record path-based program launches",
+                );
+            }
             if self.schema_version < crate::encoding::BASELINE_WITH_DATAGRAM_REPLIES
                 && matches!(
                     request.operation,

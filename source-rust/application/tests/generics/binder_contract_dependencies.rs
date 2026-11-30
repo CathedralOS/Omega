@@ -100,6 +100,7 @@ machine main() reaches none crashes Trap {{
         .iter_mut()
         .find(|machine| machine.id == forwarded_owners[0].id)
         .unwrap();
+    let owner_contract = owner.contract.clone();
     let application = owner.closed_reach_application.as_mut().unwrap();
     application.suspension_dependency.parameters.clear();
     application.template_commitment = terminal_psi::closed_reach_template_commitment(
@@ -109,6 +110,7 @@ machine main() reaches none crashes Trap {{
         &application.blocking_dependency,
         &application.crash_dependencies,
         &application.termination_dependency,
+        &application.write_frame_dependency,
         |service| {
             module
                 .interfaces
@@ -116,6 +118,14 @@ machine main() reaches none crashes Trap {{
                 .iter()
                 .find(|row| row.id == service)
                 .and_then(|row| module.identities.text(row.identity))
+        },
+        |formal, fields| {
+            terminal_semantics::borrowed_storage::portable_write_path(
+                module,
+                &owner_contract,
+                formal,
+                fields,
+            )
         },
     )
     .unwrap();
@@ -552,6 +562,7 @@ machine main() reaches none crashes Trap {{
         .iter_mut()
         .find(|machine| machine.id == forwarded_owners[0].id)
         .unwrap();
+    let owner_contract = owner.contract.clone();
     let application = owner.closed_reach_application.as_mut().unwrap();
     application.crash_dependencies[0].parameters.clear();
     application.template_commitment = terminal_psi::closed_reach_template_commitment(
@@ -561,7 +572,16 @@ machine main() reaches none crashes Trap {{
         &application.blocking_dependency,
         &application.crash_dependencies,
         &application.termination_dependency,
+        &application.write_frame_dependency,
         |_| None,
+        |formal, fields| {
+            terminal_semantics::borrowed_storage::portable_write_path(
+                module,
+                &owner_contract,
+                formal,
+                fields,
+            )
+        },
     )
     .unwrap();
     assert_eq!(
@@ -832,6 +852,7 @@ machine main() reaches none crashes Trap {{
         .iter_mut()
         .find(|machine| machine.id == forwarded_owners[0].id)
         .unwrap();
+    let owner_contract = owner.contract.clone();
     let application = owner.closed_reach_application.as_mut().unwrap();
     application.termination_dependency.parameters.clear();
     application.template_commitment = terminal_psi::closed_reach_template_commitment(
@@ -841,7 +862,16 @@ machine main() reaches none crashes Trap {{
         &application.blocking_dependency,
         &application.crash_dependencies,
         &application.termination_dependency,
+        &application.write_frame_dependency,
         |_| None,
+        |formal, fields| {
+            terminal_semantics::borrowed_storage::portable_write_path(
+                module,
+                &owner_contract,
+                formal,
+                fields,
+            )
+        },
     )
     .unwrap();
     assert_eq!(

@@ -10,9 +10,9 @@ fn publish(
     let typed = super::boundary_calls::typed(source);
     let entry = typed.machines().at(0).symbol;
     let prepared = crate::prepare_fixture(typed);
-    let input = crate::lowering::lower_for_publication(
-        prepared,
-        crate::lowering::Compilation {
+    let input = crate::lowering::lower(crate::lowering::CompilationLowering {
+        owner: prepared,
+        compilation: crate::lowering::Compilation {
             declaration_metadata: &[],
             entries: &[entry],
             subjects: &[],
@@ -23,8 +23,8 @@ fn publish(
             providers: None,
             supplies: &[],
         },
-        terminal_codec::TerminalPublication::Portable,
-    )?;
+        publication: terminal_codec::TerminalPublication::Portable,
+    })?;
     let (judgment, _) = crate::judge_publication(input, selections, Default::default())?;
     let (_, program, _) = judgment.into_source_and_program();
     Ok(program.publish().unwrap())

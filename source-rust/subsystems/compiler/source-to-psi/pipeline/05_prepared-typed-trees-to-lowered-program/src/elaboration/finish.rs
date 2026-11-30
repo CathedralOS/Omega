@@ -1,0 +1,457 @@
+//! Closure completion from read typed bodies through declaration publication,
+//! lowered Terminal Psi generation, and storage-plan finalization.
+
+use super::forms::CalleeSummaries;
+use super::program::{lower_program_with_parallel, publish_forwarded_callback_relations};
+use super::storage::finish_storage;
+use crate::body::{self, Body};
+use crate::publication::PreparedProgram;
+use crate::source_state::TypedTrees;
+use crate::{
+    CallingPolicySelections, Unserved, declare, lower, publication, qualifications, read,
+    references, refuse,
+};
+use arena::IdTable;
+use semantic_vocabulary::MachineId;
+use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
+
+pub(crate) fn capture_source_questions(
+    program: &mut read::Program<'_>,
+    entry: MachineId,
+) -> Checked<publication::selection_questions::RawSelectionQuestions> {
+    program.completed_operators.finish();
+    publication::selection_questions::capture_with_bodies(
+        program.typed,
+        &program.admitted_declarations,
+        &program.admitted_bodies,
+        &program.completed_operators,
+        &program.admitted_signature_views,
+        &program.admitted_signature_view_owners,
+        &program.generic_templates,
+    )
+    .map_err(|error| Refusal {
+        source_span: error.source_span(),
+        site: terminal_check_tables::RefusalSite::Machine(entry, Construct::Machine),
+        reason: RefusalReason::Unsupported,
+        detail: error.to_string(),
+        obligation: None,
+    })
+}
+
+/// Reads every body not yet in `bodies`, callees as they are discovered,
+/// and lowers the closure. `declared` is the typed trees when the closure is a
+/// compilation's program, whose machines are then given their declaration
+/// identities (`declare`). This owner publishes their proof scopes once after
+/// the declarations are formed.
+#[derive(Clone, Copy)]
+pub(super) enum BodyScope<'a> {
+    All,
+    UpTo {
+        last_body: MachineId,
+        summaries: &'a CalleeSummaries,
+    },
+}
+
+pub(crate) fn finish_reading<'source>(
+    program: read::Program<'source>,
+    entry: Option<MachineId>,
+    bodies: IdTable<MachineId, Body>,
+    declared: Option<&'source TypedTrees>,
+    calling: Option<CallingPolicySelections<'_>>,
+    providers: Option<declare::provider_selections::ProviderSelections<'_>>,
+    parallel_machines: bool,
+) -> Checked<PreparedProgram<'source>> {
+    finish_reading_into(
+        program,
+        entry,
+        bodies,
+        declared,
+        calling,
+        providers,
+        &mut Vec::new(),
+        parallel_machines,
+        BodyScope::All,
+    )
+}
+
+/// `finish_reading`, putting each machine refused after the first one, where
+/// each machine is refused on its own, into `further`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_reading_into<'source>(
+    mut program: read::Program<'source>,
+    entry: Option<MachineId>,
+    mut bodies: IdTable<MachineId, Body>,
+    declared: Option<&'source TypedTrees>,
+    calling: Option<CallingPolicySelections<'_>>,
+    providers: Option<declare::provider_selections::ProviderSelections<'_>>,
+    further: &mut Vec<Refusal>,
+    parallel_machines: bool,
+    body_scope: BodyScope<'_>,
+) -> Checked<PreparedProgram<'source>> {
+    // Refusals need a coordinate even for an empty declaration module. This
+    // diagnostic anchor is never installed as an entry or an input boundary.
+    let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
+    let selected_providers = providers
+        .map(|selected| program.prepare_provider_selections(diagnostic, selected))
+        .transpose()?;
+    let mut policies = read::calling::SourceCallingPolicies::default();
+    let mut binder_reach = IdTable::default();
+    let mut components = loop {
+        program.prepare_calling_policies(diagnostic, calling, &mut policies)?;
+        let mut predicates_prepared = false;
+        loop {
+            program.resolve_scalar_applications(diagnostic)?;
+            program.finish_cleanup_selections()?;
+            if binder_reach.len() == program.symbols.len() {
+                program.prepare_calling_policy_roots(diagnostic)?;
+                if binder_reach.len() != program.symbols.len() {
+                    continue;
+                }
+                if predicates_prepared {
+                    break;
+                }
+                program.prepare_domain_predicates(diagnostic)?;
+                predicates_prepared = true;
+                continue;
+            }
+            let next = MachineId::new(binder_reach.len() as u64 + 1).ok_or_else(|| {
+                refuse(
+                    diagnostic,
+                    Construct::Machine,
+                    Unserved::Machine("identity overflow"),
+                )
+            })?;
+            let stubbed = if bodies.get(next).is_none() {
+                let stubbed = match body_scope {
+                    BodyScope::All => false,
+                    BodyScope::UpTo {
+                        last_body,
+                        summaries,
+                    } if next > last_body => program.stub_witness_callee(next, summaries)?,
+                    BodyScope::UpTo { .. } => false,
+                };
+                if stubbed {
+                    let slots = terminal_check_tables::row(
+                        &program.signatures,
+                        next,
+                        next,
+                        Construct::Machine,
+                    )?
+                    .parameters
+                    .clone();
+                    bodies.push(Body {
+                        assembly_target_requirement: Default::default(),
+                        slots,
+                        statements: Vec::new(),
+                    });
+                    true
+                } else {
+                    bodies.push(program.body(next)?);
+                    false
+                }
+            } else {
+                false
+            };
+            binder_reach.push(if stubbed {
+                Vec::new()
+            } else {
+                program.application_binders(next)?
+            });
+        }
+        let components = program.prepare_call_components(&bodies)?;
+        program.finish_operational_envelopes(&bodies, &components)?;
+        program.prepare_service_bindings(diagnostic)?;
+        let more = program.prepare_calling_policies(diagnostic, calling, &mut policies)?;
+        if !more {
+            break components;
+        }
+    };
+    let private_inputs = program.private_input_contracts(entry, diagnostic)?;
+    program.finish_operational_envelopes(&bodies, &components)?;
+    program.finish_declarations(diagnostic)?;
+    program.prepare_external_providers(diagnostic)?;
+    program.requirements.sort_unstable();
+    program.requirements.dedup();
+    for requirement in program.requirements.clone() {
+        program.retain_requirement_schema(requirement)?;
+    }
+    program.begin_declaration_storage(diagnostic, bodies.len())?;
+    let declarations = program.declaration_metadata.clone();
+    let calling_abis = program.prepare_calling_abis(diagnostic, &declarations)?;
+    let descriptions = (!policies.requests.is_empty())
+        .then(|| program.prepare_calling_storage(diagnostic, &policies))
+        .transpose()?;
+    let opaque_carriers = program.prepare_opaque_carriers(diagnostic)?;
+    program.prepare_domain_predicates(diagnostic)?;
+    program.finish_cleanup_selections()?;
+    // Header types and clauses may name services and parent contracts.
+    // Build the service list and check all parents after those reads finish.
+    let services = program.service_map(diagnostic)?;
+    program.require_complete_boundary_parent_contracts(diagnostic, &policies)?;
+    let policies = (!policies.requests.is_empty()).then_some(policies);
+    let source_selection_questions = capture_source_questions(&mut program, diagnostic)?;
+    components.frame_types = program.prepare_folded_frame_types(&components)?;
+    let PreparedProgram {
+        program: mut elaboration,
+        outcomes,
+        mut source,
+        forwarded_calls,
+        installed_interrupt_sites,
+        ..
+    } = lower_program_with_parallel(
+        entry,
+        &bodies,
+        &components,
+        body::Signatures {
+            inferred_inputs: Some(&private_inputs),
+            theorems: &program.theorem_parameters,
+            machines: &program.signatures,
+            boundaries: &program.boundaries,
+            declarations: &program.declarations,
+            declaration_aliases: Some(&program.declaration_aliases),
+            binder_crash_relaxations: Some(&program.binder_crash_relaxations),
+        },
+        &program.records,
+        &program.requirements,
+        &program.callables,
+        &program.boundaries,
+        &services,
+        &program.external_providers,
+        &program.static_contracts,
+        program.publication,
+        Some(program.typed),
+        Some(&program),
+        parallel_machines,
+    )?;
+    elaboration.machines = program.symbols.clone();
+    for schema in &elaboration.static_schemas {
+        for declaration in &schema.requirements {
+            let Some(instance) = &declaration.instance else {
+                continue;
+            };
+            let requirement = instance.machine;
+            let ceiling = elaboration
+                .requirement_ceilings
+                .get_mut(requirement)
+                .ok_or_else(|| {
+                    refuse(
+                        requirement,
+                        Construct::Machine,
+                        Unserved::Contract("abstract requirement has no exact ceiling row"),
+                    )
+                })?;
+            if ceiling
+                .envelope
+                .replace(declaration.envelope.clone())
+                .is_some()
+            {
+                return Err(refuse(
+                    requirement,
+                    Construct::Machine,
+                    Unserved::Contract("abstract requirement envelope was already retained"),
+                ));
+            }
+        }
+    }
+
+    let mut checking_envelopes = IdTable::default();
+    for (id, envelope) in program.checking_envelopes.iter() {
+        checking_envelopes.push(
+            envelope
+                .as_ref()
+                .map(|row| row.publish(id, &services))
+                .transpose()?,
+        );
+    }
+
+    elaboration.boundaries = program.boundaries.rows.map(|_, source| source.source);
+    source.boundary_signatures = program
+        .boundaries
+        .rows
+        .map(|_, row| row.signature.static_signature());
+    source.selection_questions = Some(
+        publication::selection_questions::bind_invocation_declarations(
+            source_selection_questions,
+            program.typed,
+            &mut elaboration,
+            &source.records,
+        )
+        .map_err(|reason| {
+            refuse(
+                diagnostic,
+                Construct::Machine,
+                Unserved::Declaration(reason),
+            )
+        })?,
+    );
+    publication::reach::publish(entry, &services, &mut elaboration)?;
+    calling_abis.publish(&mut elaboration.module)?;
+    program.publish_record_layouts(diagnostic, &mut elaboration.module)?;
+    let declaration_error = |reason| {
+        refuse(
+            diagnostic,
+            Construct::Machine,
+            Unserved::Declaration(reason),
+        )
+    };
+    elaboration.static_reach_parameters =
+        program.static_reach_contexts(&mut elaboration.module, &source.calls)?;
+    elaboration
+        .static_reach_applications
+        .sort_unstable_by_key(|row| (row.caller, row.site));
+    publish_forwarded_callback_relations(&program, &mut elaboration);
+    // Real typed bodies retain their actual declarations in check forms too.
+    // A synthetic frame has no such declaration and is recorded as undeclared.
+    program.publish_theorem_parameters(&mut elaboration.module)?;
+    let mut caller_entries = Vec::new();
+    let prepared_applications = declare::declare(
+        program.typed,
+        &program,
+        &binder_reach,
+        &checking_envelopes,
+        &forwarded_calls,
+        &installed_interrupt_sites,
+        &mut elaboration,
+        parallel_machines,
+        &mut caller_entries,
+    )
+    .map_err(|error| error.into_refusal(diagnostic, &program))?;
+    let mut requirements = elaboration.requirements.clone();
+    requirements.sort_unstable();
+    for slot in &mut elaboration.module.execution.callables.machine_envelopes {
+        // An abstract header retains its static bounds, never an executable
+        // declaration or a synthetic checked body.
+        if slot
+            .as_ref()
+            .is_some_and(|row| requirements.binary_search(&row.machine).is_ok())
+        {
+            *slot = None;
+        }
+    }
+    if let Some(typed) = declared {
+        elaboration.provider_candidate_intents = declare::provider_candidates(
+            typed,
+            &program.symbols,
+            &elaboration.boundaries,
+            &program.supplied,
+            &elaboration.static_conformances,
+            &mut elaboration.module,
+        )
+        .map_err(declaration_error)?;
+    } else {
+        publication::reach::retain_check_form_envelopes(&mut elaboration, &checking_envelopes)
+            .map_err(declaration_error)?;
+    }
+    qualifications::publish_access_plans(diagnostic, &program, &mut elaboration.module)?;
+    elaboration.nominal_types = program.nominal_type_inputs();
+    elaboration.nominal_calls = program.publish_nominal_calls(
+        &source.calls,
+        &source.folded_calls,
+        &components.forwarded_consts,
+        &components.frame_types,
+        &mut elaboration.module,
+    )?;
+    source.readiness = program.publish_readiness(diagnostic, &mut elaboration.module)?;
+    for selected in &mut program.selections {
+        if let Some(required) = selected.required_contract {
+            selected.required_contract =
+                Some(*program.declaration_aliases.get(required).ok_or_else(|| {
+                    refuse(
+                        diagnostic,
+                        Construct::Machine,
+                        Unserved::Declaration("selected witness lost its public header coordinate"),
+                    )
+                })?);
+        }
+    }
+    references::results::publish_requirements(
+        &mut elaboration.module,
+        &program,
+        &program.requirements,
+    )?;
+    references::results::publish(&mut elaboration, &program.selections, parallel_machines)
+        .map_err(|refusal| {
+            let span = refusal.source_span.or_else(|| {
+                program
+                    .machine_context(refusal.site.in_machine()?.0)
+                    .map(|row| &row.names)
+                    .and_then(|names| names.declared)
+            });
+            refusal.with_source_span(span)
+        })?;
+    finish_storage(diagnostic, &mut elaboration, further, parallel_machines)?;
+    elaboration.generic_storage = program.generic_storage_bindings(diagnostic)?;
+    program.publish_opaque_carriers(
+        diagnostic,
+        opaque_carriers,
+        descriptions
+            .iter()
+            .flat_map(|rows| rows.signatures.iter().map(|row| &row.storage)),
+        &mut elaboration.module,
+    )?;
+    // A call can forward a loan. Its published result and storage contracts
+    // must exist before a crossing can name the borrower's live backing.
+    lower::suspension::publish_crossings(&mut elaboration.module).map_err(declaration_error)?;
+    for entry in caller_entries {
+        let demand =
+            terminal_semantics::calls::owned_activation::caller_demand(&elaboration.module, entry)
+                .map_err(declaration_error)?;
+        elaboration
+            .module
+            .execution
+            .task_activation_demands
+            .push(demand);
+    }
+    elaboration
+        .module
+        .execution
+        .task_activation_demands
+        .sort_unstable_by_key(|demand| {
+            (
+                demand.report_fingerprint,
+                demand.machine_callable_identity,
+                demand.entry,
+            )
+        });
+    source.review_requirements = program.review_requirements(diagnostic, &elaboration.module);
+    program.publish_machine_rows(&mut elaboration);
+    elaboration.machines = program.symbols;
+    elaboration.private_inputs = private_inputs;
+    elaboration.selections = program.selections;
+    elaboration.applications = program.applications;
+    elaboration.generic_binders = program.generic_binders;
+    elaboration.generic_templates = program.generic_templates;
+    elaboration.conformance_witnesses = program.conformance_witnesses;
+    let calling = match (policies, descriptions) {
+        (Some(policies), Some(descriptions)) => Some((policies, descriptions)),
+        (None, None) => None,
+        _ => {
+            return Err(read::services::unavailable(
+                diagnostic,
+                "prepared calling policy lost its canonical storage descriptions",
+            ));
+        }
+    };
+    // A proof about target-dependent arithmetic belongs to its source machine,
+    // including when a conformance witness needs no calling or provider rows.
+    let pending_publication = Some(publication::PendingSourcePublication {
+        source: program.typed,
+        context: diagnostic,
+        calling,
+        providers: selected_providers,
+    });
+    elaboration.supplied = program.supplied;
+    Ok(PreparedProgram {
+        program: elaboration,
+        outcomes,
+        source_envelopes: program.callables.envelopes,
+        has_type_alternative: program.alternative.is_some(),
+        source,
+        selected_calls: Vec::new(),
+        prepared_applications,
+        forwarded_calls,
+        callback_witnesses: program.callback_witnesses,
+        installed_interrupt_sites,
+        pending_publication,
+    })
+}

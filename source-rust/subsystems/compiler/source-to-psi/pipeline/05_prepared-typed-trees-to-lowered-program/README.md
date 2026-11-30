@@ -366,9 +366,9 @@ runtime machine reaches them. A field of any other type in such data, a
 premise on such a machine and a result together with a guarantee are refused
 as not supported yet.
 
-Start at [compilation.rs](src/compilation.rs) (`prepare_compilation`): before
+Start at [lib.rs](src/lib.rs) and [compilation.rs](src/compilation.rs) (`lower`): before
 the checker runs, it prepares the root machines, the generic forms they need
-and the conformance witnesses. The semantic data it produces is defined in
+and the conformance witnesses through [elaboration.rs](src/elaboration.rs). The semantic data it produces is defined in
 `terminal-check-tables`; the mapping back to source records and Build
 operands stays in the driver's publication envelope.
 [read.rs](src/read.rs) resolves a

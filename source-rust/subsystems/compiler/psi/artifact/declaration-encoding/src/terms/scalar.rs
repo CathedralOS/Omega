@@ -554,8 +554,10 @@ fn read_scalar_row(
         45 => {
             let scalar_type = decode_integer_type(reader)?;
             let negative = reader.boolean()?;
-            if scalar_type.width().is_some()
-                || (negative && scalar_type.sign() == semantic_vocabulary::IntegerSign::Unsigned)
+            if matches!(
+                scalar_type.width(),
+                Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+            ) || (negative && scalar_type.sign() == semantic_vocabulary::IntegerSign::Unsigned)
             {
                 return Err(CodecError::MalformedProposition(
                     PropositionError::InvalidWideIntegerLiteral,

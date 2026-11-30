@@ -232,14 +232,14 @@ pub fn admit_native_providers<'request>(
     for settlement in &settlements {
         let checked_component = matches!(
             &settlement.realization,
-            target_operations::BoundarySettlementRealization::NormalizedForeignCall(binding)
+            target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(binding)
                 if matches!(&binding.mechanism,
-                    target_operations::NormalizedForeignCallMechanism::Component { .. })
+                    target_vocabulary::NormalizedForeignCallMechanism::Component { .. })
         );
         let module = input.module();
         let opaque_foreign = matches!(
             &settlement.realization,
-            target_operations::BoundarySettlementRealization::NormalizedForeignCall(_)
+            target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(_)
         ) && !checked_component;
         if let Some(boundary) = module.boundary_machine(settlement.boundary)
             && opaque_foreign

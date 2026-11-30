@@ -10,11 +10,10 @@
 #[path = "../../06_lowered-program-to-checked-program/tests/support/source_handoff.rs"]
 mod program;
 
+use lowered_source_publication::source_roster::SourceCompilationRoster;
 use program::{PACKAGE, Program};
 use semantic_vocabulary::PackageKeyIdentity;
-use source_compiler::test_support::lowering::source_roster::{
-    SourceCompilationRoster, lower_roster_closure,
-};
+use source_compiler::test_support::lowering::{RosterClosureLowering, lower};
 use terminal_check_tables::compilation::TerminalCompilation;
 
 /// One conformance of the package: `Twice::double` must refine `Doubling`'s
@@ -41,7 +40,11 @@ fn roster(program: &Program) -> SourceCompilationRoster {
 fn a_roster_closure_is_read_before_its_witnesses_are_prepared() {
     let program = Program::of(CONFORMANCE);
     let roster = roster(&program);
-    let closure = lower_roster_closure(roster.clone(), &program.prepared).unwrap();
+    let closure = lower(RosterClosureLowering {
+        owner: &program.prepared,
+        roster: roster.clone(),
+    })
+    .unwrap();
     let elaboration = closure
         .closure()
         .expect("the closure lowers before any witness is prepared");
@@ -62,7 +65,11 @@ fn a_roster_closure_is_read_before_its_witnesses_are_prepared() {
 #[test]
 fn completing_a_roster_closure_prepares_every_witness_the_roster_owes() {
     let program = Program::of(CONFORMANCE);
-    let closure = lower_roster_closure(roster(&program), &program.prepared).unwrap();
+    let closure = lower(RosterClosureLowering {
+        owner: &program.prepared,
+        roster: roster(&program),
+    })
+    .unwrap();
     let lowered = closure.complete();
     let TerminalCompilation::Prepared(prepared) = lowered.program() else {
         panic!("the roster binds no callable shape that could fail to form")
@@ -91,7 +98,11 @@ machine main() -> u8 {{ 1u8 }}
     };
     for (body, expects_trap) in [("let value: u8 = x + 1u8;", false), ("crash Trap;", true)] {
         let program = Program::of(&build(body));
-        let closure = lower_roster_closure(roster(&program), &program.prepared).unwrap();
+        let closure = lower(RosterClosureLowering {
+            owner: &program.prepared,
+            roster: roster(&program),
+        })
+        .unwrap();
         let closure_ref = closure.closure().expect("closure must lower");
         let helper = program.machine_symbol("helper");
         let transitive = program.machine_symbol("transitive");
@@ -159,7 +170,11 @@ fn mutable_witness_callees_keep_narrow_write_frames() {
              }}
              machine main() {{}}"
         ));
-        let closure = lower_roster_closure(roster(&program), &program.prepared).unwrap();
+        let closure = lower(RosterClosureLowering {
+            owner: &program.prepared,
+            roster: roster(&program),
+        })
+        .unwrap();
         let lowered = closure.complete_with_mutable_stubs();
         let TerminalCompilation::Prepared(prepared) = lowered.program() else {
             panic!("the mutable witness must form")

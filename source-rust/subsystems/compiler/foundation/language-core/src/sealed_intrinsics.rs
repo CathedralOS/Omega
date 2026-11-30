@@ -80,6 +80,7 @@ impl SealedIntrinsic {
             self,
             Self::OwnedActivation(_)
                 | Self::EmptyRunRelease
+                | Self::StaticInterrupt(_)
                 | Self::CompilerPrimitive(CompilerPrimitive::RunPartition(_))
         )
     }

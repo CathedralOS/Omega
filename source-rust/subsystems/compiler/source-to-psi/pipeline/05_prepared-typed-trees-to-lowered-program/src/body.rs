@@ -1102,6 +1102,16 @@ pub enum Statement {
         label: String,
         source: SourceOrigin,
     },
+    /// Inline checked assembly CFG (`asm { ... }`). Block `requires` and
+    /// `ensures` propositions use `scalar_clause_slots` (`ValueId(k + 1)`) and
+    /// `structural_clause_slots` (`PlaceId(k + 1)`).
+    AssemblyGraph {
+        scratch_slots: Vec<usize>,
+        scalar_clause_slots: Vec<usize>,
+        structural_clause_slots: Vec<usize>,
+        blocks: Vec<AssemblyGraphBlock>,
+        source: SourceOrigin,
+    },
     /// Evaluate `value` and bind `slot` to it: a local's initializer, or an
     /// assignment of a whole value, which rebinds the slot. A scalar slot
     /// names the value from then on; a record slot names the fresh root that
@@ -1213,6 +1223,27 @@ impl Statement {
             discards_result: true,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AssemblyGraphBlock {
+    pub label: String,
+    pub requires: Vec<Proposition>,
+    pub statements: Vec<Statement>,
+    pub ensures: Vec<Proposition>,
+    pub exit: AssemblyGraphExit,
+    pub source: SourceOrigin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssemblyGraphExit {
+    Fallthrough,
+    Jump(usize),
+    ZeroFlag {
+        zf_slot: usize,
+        target: usize,
+        when_set: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1518,6 +1549,8 @@ pub enum ExpressionKind {
         predicate: Box<Expression>,
     },
     Integer(IntegerValue),
+    /// Concrete fixed-width integer literal whose value exceeds compact `i128`/`u128`.
+    WideInteger(Box<bignum::BigInt>),
     /// Exact IEEE representation after one rounding at the landing boundary.
     Float(semantic_vocabulary::IeeeFloatValue),
     Boolean(bool),
@@ -1821,6 +1854,7 @@ pub enum CallTarget {
     },
     Boundary {
         boundary: semantic_vocabulary::BoundaryMachineId,
+        installed_interrupt: Option<usize>,
     },
 }
 

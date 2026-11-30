@@ -1,13 +1,31 @@
 //! Object-relative relocation fields for entries already placed within their own function.
 
-use crate::RelocationKind;
 use crate::bridge_object::bridge_from_call_field;
+use crate::{PlacedForm, RelocationKind, sealed::PlacedFormSealed};
 use machine_code::hosted_entry::EntryFixupKind;
-pub use published_object::{HostedProgramObject, PhysicalProgramObject};
+use published_object::{HostedProgramObject, PhysicalProgramObject};
 use published_object_issuer::OBJECT_PUBLISHER;
 use resolved_layout::entries::{ResolvedHostedProgram, ResolvedPhysicalProgram};
 
-pub fn build_hosted_program_object<Context>(
+impl<Context> PlacedFormSealed for ResolvedHostedProgram<Context> {
+    type Published = HostedProgramObject<Context>;
+
+    fn publish_placed(self) -> Self::Published {
+        build_hosted_program_object(self)
+    }
+}
+impl<Context> PlacedForm for ResolvedHostedProgram<Context> {}
+
+impl<Context> PlacedFormSealed for ResolvedPhysicalProgram<Context> {
+    type Published = PhysicalProgramObject<Context>;
+
+    fn publish_placed(self) -> Self::Published {
+        build_physical_program_object(self)
+    }
+}
+impl<Context> PlacedForm for ResolvedPhysicalProgram<Context> {}
+
+fn build_hosted_program_object<Context>(
     placement: ResolvedHostedProgram<Context>,
 ) -> HostedProgramObject<Context> {
     let (context, entry, imports) = placement.into_parts();
@@ -24,7 +42,7 @@ pub fn build_hosted_program_object<Context>(
     HostedProgramObject::issue(OBJECT_PUBLISHER, context, entry, imports, relocations)
 }
 
-pub fn build_physical_program_object<Context>(
+fn build_physical_program_object<Context>(
     placement: ResolvedPhysicalProgram<Context>,
 ) -> PhysicalProgramObject<Context> {
     let (context, bridge, switch) = placement.into_parts();

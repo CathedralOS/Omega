@@ -25,6 +25,12 @@ A path with only projections, including the empty path, retains the existing
 normal-result encoding. Service validation checks the ordinal against the
 method's parameter count and requires a result for each normal-result row.
 
+Whole-package baseline version 72 (and selected-provider component version 36)
+records an applied provider's complete static arguments on
+`provider_type_declaration` using tag 2 followed by the provider declaration and
+its canonical `static-application(...)` identity. Plans with unapplied providers
+keep their nominal encoding and earlier row versions.
+
 Whole-package baseline version 42 records a service application in reach,
 synchronous entry, installation and permission evidence. An applied service
 stores the checked declaration and the complete normalized receiver, including

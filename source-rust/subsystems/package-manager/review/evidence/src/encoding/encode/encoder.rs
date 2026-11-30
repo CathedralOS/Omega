@@ -11,6 +11,8 @@ pub(in crate::encoding) mod text;
 pub(crate) struct Encoder<'text> {
     pub(in crate::encoding) applied_services: bool,
     pub(in crate::encoding) encoded_applied_service: bool,
+    pub(in crate::encoding) applied_providers: bool,
+    pub(in crate::encoding) encoded_applied_provider: bool,
     output: Vec<u8>,
     text: Option<text::Writer<'text>>,
     membership: Option<&'text mut dyn super::membership::Observer>,
@@ -30,6 +32,8 @@ impl<'text> Encoder<'text> {
         Self {
             applied_services: true,
             encoded_applied_service: false,
+            applied_providers: true,
+            encoded_applied_provider: false,
             output: Vec::new(),
             text: None,
             membership: None,

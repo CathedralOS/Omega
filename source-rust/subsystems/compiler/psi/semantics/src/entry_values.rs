@@ -7,12 +7,17 @@ use semantic_vocabulary::{
 };
 use terminal_psi::{StructuralPathSegment, TerminalAccessViewInput};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TerminalScalarValue {
     Boolean(bool),
     Integer {
         scalar_type: IntegerType,
         value: IntegerValue,
+    },
+    /// Concrete integer runtime value whose magnitude exceeds compact `i128`/`u128`.
+    WideInteger {
+        scalar_type: IntegerType,
+        value: Box<bignum::BigInt>,
     },
     IeeeFloat(IeeeFloatValue),
     Callable {
@@ -35,17 +40,44 @@ pub enum TerminalScalarValue {
 }
 
 impl TerminalScalarValue {
+    /// Construct the canonical runtime representation for an exact `BigInt`
+    /// belonging to `scalar_type`: compact `Integer` when representable in
+    /// `i128`/`u128`, otherwise `WideInteger`.
+    pub fn from_integer_big(scalar_type: IntegerType, value: bignum::BigInt) -> Option<Self> {
+        if let Some(compact) = scalar_type.compact_literal(&value) {
+            return Some(Self::Integer {
+                scalar_type,
+                value: compact,
+            });
+        }
+        scalar_type.admits_big(&value).then(|| Self::WideInteger {
+            scalar_type,
+            value: Box::new(value),
+        })
+    }
+
+    /// Extract the exact mathematical value of any `Integer` or `WideInteger`.
+    pub fn integer_big(&self) -> Option<(IntegerType, bignum::BigInt)> {
+        match self {
+            Self::Integer { scalar_type, value } => {
+                Some((*scalar_type, IntegerType::big_from_compact(*value)))
+            }
+            Self::WideInteger { scalar_type, value } => Some((*scalar_type, (**value).clone())),
+            _ => None,
+        }
+    }
+
     /// The held descriptor, its declared contract and the call site must all
     /// agree before an indirect call can select a machine.
     pub fn selected_machine(
-        self,
+        &self,
         catalog: &terminal_psi::TerminalCallableCatalog,
         expected: semantic_vocabulary::CallableContractId,
     ) -> Option<semantic_vocabulary::MachineId> {
         let Self::Callable {
             contract,
             descriptor,
-        } = self
+        } = *self
         else {
             return None;
         };
@@ -69,40 +101,49 @@ impl TerminalScalarValue {
         }
     }
 
-    pub fn satisfies_field(self, field: &terminal_psi::StructuralFieldType) -> bool {
+    pub fn satisfies_field(&self, field: &terminal_psi::StructuralFieldType) -> bool {
         if let Self::Callable { contract, .. } = self {
-            return matches!(field, terminal_psi::StructuralFieldType::Scalar(ScalarType::Callable(expected)) if *expected == contract);
+            return matches!(field, terminal_psi::StructuralFieldType::Scalar(ScalarType::Callable(expected)) if expected == contract);
         }
         if let Self::HostAddress { scalar_type, .. } = self {
-            return matches!(field, terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(expected)) if *expected == scalar_type);
+            return matches!(field, terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(expected)) if expected == scalar_type);
         }
         if let Self::UndeterminedNaN(format) = self {
             return matches!(field, terminal_psi::StructuralFieldType::IeeeFloat(expected)
                 | terminal_psi::StructuralFieldType::Scalar(ScalarType::IeeeFloat(expected))
-                if *expected == format);
+                if expected == format);
         }
         self.literal()
             .is_some_and(|literal| crate::scalar_field_accepts_literal(field, &literal))
     }
 
     /// A literal is available only for scalars with an established representation.
-    pub fn literal(self) -> Option<semantic_vocabulary::ScalarTerm> {
+    pub fn literal(&self) -> Option<semantic_vocabulary::ScalarTerm> {
         Some(match self {
-            Self::Boolean(value) => semantic_vocabulary::ScalarTerm::Boolean(value),
-            Self::Integer { scalar_type, value } => {
-                semantic_vocabulary::ScalarTerm::Integer { scalar_type, value }
+            Self::Boolean(value) => semantic_vocabulary::ScalarTerm::Boolean(*value),
+            Self::Integer { scalar_type, value } => semantic_vocabulary::ScalarTerm::Integer {
+                scalar_type: *scalar_type,
+                value: *value,
+            },
+            Self::WideInteger { scalar_type, value } => {
+                semantic_vocabulary::ScalarTerm::WideInteger {
+                    scalar_type: *scalar_type,
+                    value: value.clone(),
+                }
             }
-            Self::IeeeFloat(value) => semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(value),
+            Self::IeeeFloat(value) => semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(*value),
             Self::Callable { .. } | Self::HostAddress { .. } | Self::UndeterminedNaN(_) => {
                 return None;
             }
         })
     }
 
-    pub const fn scalar_type(self) -> ScalarType {
-        match self {
+    pub const fn scalar_type(&self) -> ScalarType {
+        match *self {
             Self::Boolean(_) => ScalarType::Boolean,
-            Self::Integer { scalar_type, .. } => ScalarType::Integer(scalar_type),
+            Self::Integer { scalar_type, .. } | Self::WideInteger { scalar_type, .. } => {
+                ScalarType::Integer(scalar_type)
+            }
             Self::IeeeFloat(value) => ScalarType::IeeeFloat(value.format()),
             Self::UndeterminedNaN(format) => ScalarType::IeeeFloat(format),
             Self::Callable { contract, .. } => ScalarType::Callable(contract),

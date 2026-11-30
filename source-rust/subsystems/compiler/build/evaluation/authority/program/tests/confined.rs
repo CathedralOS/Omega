@@ -75,7 +75,139 @@ fn main() {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn main() {
+    use bounded_process::PrivateFilesystemFiles;
+    use build_program_launch::{ReviewedProgram, RunStatus};
+    use platform_custody::temporary_directory::TemporaryDirectory;
+    use std::{fs, process::Command, time::Duration};
+
+    let scratch = TemporaryDirectory::create("program-launch-test", false).unwrap();
+    let worker = std::env::current_exe().unwrap();
+    build_program_launch::require_host(&worker).unwrap();
+
+    let guest_src = scratch.path().join("guest.rs");
+    fs::write(
+        &guest_src,
+        r#"use std::{env, fs, process, thread, time::Duration};
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 2 { process::exit(1); }
+    match args[1].as_str() {
+        "143" => process::exit(143),
+        "abort" => {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn RaiseException(code: u32, flags: u32, count: u32, args: *const usize);
+            }
+            unsafe { RaiseException(0xC000_0005, 1, 0, std::ptr::null()) };
+        }
+        "never" => loop { thread::sleep(Duration::from_secs(1)); },
+        "sleep-child" => {
+            thread::sleep(Duration::from_millis(300));
+            if let Some(path) = args.get(2) {
+                let _ = fs::write(path, "survived");
+            }
+            process::exit(0);
+        }
+        "descendant" => {
+            let exe = env::current_exe().unwrap();
+            let marker = args.get(2).cloned().unwrap_or_default();
+            let _child = process::Command::new(exe)
+                .args(["sleep-child", &marker])
+                .spawn()
+                .unwrap();
+            process::exit(19);
+        }
+        "probe" => {
+            if args.len() != 4 || args[2] != "" || args[3] != "two words" {
+                process::exit(2);
+            }
+            if env::vars_os().next().is_some() {
+                process::exit(3);
+            }
+            if fs::read("in").ok().as_deref() != Some(b"A") {
+                process::exit(5);
+            }
+            if fs::write("in", b"Z").is_ok() {
+                process::exit(6);
+            }
+            if fs::write("nested/out", b"B").is_err() {
+                process::exit(7);
+            }
+            process::exit(17);
+        }
+        _ => process::exit(9),
+    }
+}
+"#,
+    )
+    .unwrap();
+    let image = scratch.path().join("reviewed.exe");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let compiled = Command::new(rustc)
+        .args(["-O", "-o"])
+        .arg(&image)
+        .arg(&guest_src)
+        .status()
+        .unwrap();
+    assert!(compiled.success(), "failed to compile Windows test guest");
+
+    let program = ReviewedProgram::capture(&image).unwrap();
+    // Overwriting the original path after grant creation must not alter execution.
+    fs::write(&image, b"not a PE image").unwrap();
+    assert!(
+        ReviewedProgram::capture(&image).is_err(),
+        "non-PE replacement must be rejected"
+    );
+
+    let run = |args: &[&[u8]], files, timeout| {
+        let args = args.iter().map(|arg| arg.to_vec()).collect::<Vec<_>>();
+        program.run(&worker, &args, files, timeout).unwrap()
+    };
+    let files = PrivateFilesystemFiles {
+        initial: [(b"in".to_vec(), b"A".as_slice().into())].into(),
+        outputs: vec![b"nested/out".to_vec(), b"absent".to_vec()],
+    };
+    let timeout = Duration::from_secs(15);
+    let observed = run(&[b"probe", b"", b"two words"], files, timeout);
+    assert_eq!(observed.status, RunStatus::Exited(17));
+    assert_eq!(observed.outputs, [Some(b"B".to_vec()), None]);
+    assert_eq!(
+        run(&[b"143"], Default::default(), timeout).status,
+        RunStatus::Exited(143)
+    );
+    assert_eq!(
+        run(&[b"abort"], Default::default(), timeout).status,
+        RunStatus::AbnormalExit
+    );
+    assert_eq!(
+        run(&[b"never"], Default::default(), Duration::from_millis(150)).status,
+        RunStatus::TimedOut
+    );
+
+    // Detached descendant must be terminated with the Job Object when primary exits.
+    let survivor_marker = scratch.path().join("survivor.txt");
+    let marker_arg = survivor_marker.to_str().unwrap().as_bytes();
+    assert_eq!(
+        run(&[b"descendant", marker_arg], Default::default(), timeout).status,
+        RunStatus::Exited(19)
+    );
+    std::thread::sleep(Duration::from_millis(450));
+    assert!(
+        !survivor_marker.exists(),
+        "a detached child survived program return"
+    );
+
+    for invalid in [b"a\0b".as_slice(), &[0xff]] {
+        assert_eq!(
+            run(&[invalid], Default::default(), timeout).status,
+            RunStatus::StartFailed
+        );
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() {
     use build_program_launch::ReviewedProgram;
     assert!(ReviewedProgram::capture(&std::env::current_exe().unwrap()).is_err());

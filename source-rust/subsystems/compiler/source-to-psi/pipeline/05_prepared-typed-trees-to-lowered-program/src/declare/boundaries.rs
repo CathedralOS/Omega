@@ -157,6 +157,22 @@ impl BoundaryNamespace {
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::OwnedActivation(
                     operation,
                 )) => CheckedBoundaryExecution::OwnedActivation(operation),
+                Some(language_core::sealed_intrinsics::SealedIntrinsic::StaticInterrupt(
+                    operation,
+                )) => match operation {
+                    language_core::static_interrupts::StaticInterruptOperation::Install => {
+                        CheckedBoundaryExecution::StaticInterruptInstall
+                    }
+                    language_core::static_interrupts::StaticInterruptOperation::Context => {
+                        CheckedBoundaryExecution::StaticInterruptContext
+                    }
+                    language_core::static_interrupts::StaticInterruptOperation::BeginCompletion => {
+                        CheckedBoundaryExecution::StaticInterruptBeginCompletion
+                    }
+                    language_core::static_interrupts::StaticInterruptOperation::FinishCompletion => {
+                        CheckedBoundaryExecution::StaticInterruptFinishCompletion
+                    }
+                },
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::LayoutTargetFacts) => {
                     CheckedBoundaryExecution::LayoutTargetFacts
                 }

@@ -27,4 +27,3 @@ semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 [dev-dependencies]
 target-x86_64 = { path = "../../targets/target-x86_64" }
 runtime-abi = { path = "../../targets/runtime-abi" }
-target-operations = { path = "../target-operations" }

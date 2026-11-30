@@ -354,6 +354,49 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                 "generic checking header changes its operational bounds",
             ));
         }
+        let static_callbacks: Vec<_> = machine
+            .module_invocations()
+            .filter_map(|invocation| {
+                let param = elaboration
+                    .static_reach_parameters
+                    .iter()
+                    .find(|row| row.owner == id && row.requirement == invocation.inputs.callee)?;
+                Some((invocation.site, param.parameter, invocation.inputs.callee))
+            })
+            .collect();
+        let request = terminal_semantics::borrowed_storage::DirectWriteFrameRequest {
+            owner: id,
+            static_callbacks: &static_callbacks,
+            forwarded_calls: &[],
+        };
+        let derived_writes = terminal_semantics::borrowed_storage::direct_write_frame_dependencies(
+            &elaboration.module,
+            &[request],
+        )
+        .map_err(|error| fault(error.machine.unwrap_or(id), error.detail))?;
+        let expected_write_frame = derived_writes
+            .into_iter()
+            .next()
+            .map(|row| row.term)
+            .ok_or_else(|| {
+                fault(
+                    id,
+                    "generic declaration lost its derived write-frame dependency",
+                )
+            })?;
+        if declaration.write_frame != expected_write_frame {
+            return Err(fault(
+                id,
+                "generic declaration drops or changes a write-frame callback dependency",
+            ));
+        }
+        let portable_write_frame =
+            terminal_semantics::borrowed_storage::portable_write_frame_dependency(
+                &elaboration.module,
+                &machine.contract,
+                &declaration.write_frame,
+            )
+            .map_err(|reason| fault(id, reason))?;
         let commitment = terminal_semantics::static_reach::template_commitment(
             declaration.base_contract,
             &summary.term.concrete,
@@ -363,6 +406,7 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             &declaration.blocking,
             &declaration.crashes,
             &declaration.termination,
+            &portable_write_frame,
             |service| {
                 elaboration
                     .module

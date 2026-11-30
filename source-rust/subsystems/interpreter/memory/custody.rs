@@ -824,7 +824,7 @@ pub(crate) fn bind_arguments(
                 value: parameter.id,
             });
         }
-        values.insert(parameter.id, *argument)?;
+        values.insert(parameter.id, argument.clone())?;
     }
     Ok(values)
 }
@@ -1240,7 +1240,7 @@ pub(crate) fn bind_structural_primitive_values(
             });
         };
         if argument.value.scalar_type() != *expected
-            || !terminal_scalar_belongs_to_type(argument.value)
+            || !terminal_scalar_belongs_to_type(&argument.value)
         {
             return Err(TerminalInterpretError::StructuralPrimitiveValueType {
                 argument_index: argument.argument_index,
@@ -1254,7 +1254,7 @@ pub(crate) fn bind_structural_primitive_values(
         if entry_places
             .insert(argument.argument_index, place.clone())?
             .is_some()
-            || storage.insert(place, argument.value)?.is_some()
+            || storage.insert(place, argument.value.clone())?.is_some()
         {
             return Err(TerminalInterpretError::StructuralPrimitiveValueInvalid {
                 argument_index: argument.argument_index,

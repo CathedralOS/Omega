@@ -6,6 +6,7 @@ with its arguments.
 */
 
 mod callback_bindings;
+pub(crate) mod installed_interrupts;
 mod resident_index;
 mod resident_storage;
 
@@ -83,6 +84,7 @@ struct CallableParameterArguments {
 /// authenticates where its author was allowed to select it.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StaticMachineTarget {
+    binder: SymbolHandle,
     position: u32,
     target: SymbolHandle,
     occurrence: AuthoredDeclarationSelectionOccurrenceId,
@@ -805,9 +807,21 @@ impl<'t> Program<'t> {
                 source,
             );
         }
-        if call.installed_interrupt_operation.is_some() || call.reflected_field_origin.is_some() {
+        if call.reflected_field_origin.is_some() {
             return unserved("interrupt, requirement dispatch or reflected call");
         }
+        let installed_interrupt = if let Some(request) = &call.installed_interrupt_operation {
+            if !self.is_static_interrupt_install(call.target_symbol) {
+                return unserved("installed interrupt operation");
+            }
+            if self.checking_generic_entry(id) && request.prepared.is_none() {
+                None
+            } else {
+                Some(self.read_installed_interrupt(id, call.target_symbol, request)?)
+            }
+        } else {
+            None
+        };
         let (static_reach_binding, forwarded_binders, named) =
             match self.call_binding(id, slots, StaticArgumentCall::Statement(call), source)? {
                 CallBinding::Generic(call) => return Ok(call),
@@ -836,7 +850,7 @@ impl<'t> Program<'t> {
             .typed
             .statement_table
             .expression_handles(call.arguments);
-        let read = if let Some(selected) = named {
+        let mut read = if let Some(selected) = named {
             self.named_call(
                 id,
                 slots,
@@ -855,6 +869,20 @@ impl<'t> Program<'t> {
                 static_reach_binding,
             )
         }?;
+        if let Some(site) = installed_interrupt {
+            let ExpressionKind::Call {
+                callee:
+                    CallTarget::Boundary {
+                        installed_interrupt,
+                        ..
+                    },
+                ..
+            } = &mut read.kind
+            else {
+                return unserved("installed interrupt operation did not lower to a boundary call");
+            };
+            *installed_interrupt = Some(site);
+        }
         let read = self.retain_static_reach(id, read, static_reach_binding)?;
         self.retain_forwarded_binders(id, read, forwarded_binders)
     }
@@ -949,9 +977,18 @@ impl<'t> Program<'t> {
         if let Some(reference) = self.borrow_factory_call(id, slots, call, source)? {
             return Ok(reference);
         }
-        if call.installed_interrupt_operation.is_some() {
-            return unserved("installed interrupt operation");
-        }
+        let installed_interrupt = if let Some(request) = &call.installed_interrupt_operation {
+            if !self.is_static_interrupt_install(call.target_symbol) {
+                return unserved("installed interrupt operation");
+            }
+            if self.checking_generic_entry(id) && request.prepared.is_none() {
+                None
+            } else {
+                Some(self.read_installed_interrupt(id, call.target_symbol, request)?)
+            }
+        } else {
+            None
+        };
         if let Some(dispatch) = &call.static_requirement_dispatch {
             return self.requirement_call(
                 id,
@@ -1099,6 +1136,20 @@ impl<'t> Program<'t> {
                 static_reach_binding,
             )?
         };
+        if let Some(site) = installed_interrupt {
+            let ExpressionKind::Call {
+                callee:
+                    CallTarget::Boundary {
+                        installed_interrupt,
+                        ..
+                    },
+                ..
+            } = &mut read.kind
+            else {
+                return unserved("installed interrupt operation did not lower to a boundary call");
+            };
+            *installed_interrupt = Some(site);
+        }
         if call.build_selection.is_valid() {
             self.designate(id, call.build_selection, &mut read)?;
         }
@@ -1576,7 +1627,7 @@ impl<'t> Program<'t> {
             return unserved("Build selection without its designated operands");
         };
         let ExpressionKind::Call {
-            callee: CallTarget::Boundary { boundary },
+            callee: CallTarget::Boundary { boundary, .. },
             ..
         } = &read.kind
         else {
@@ -2322,7 +2373,11 @@ impl<'t> Program<'t> {
             }
             (
                 target,
-                call.runtime_receiver || !machine.conformance_bounds.is_empty(),
+                (call.runtime_receiver
+                    && !call
+                        .receiver
+                        .is_some_and(|qualifier| self.names_boundary_carrier(target, qualifier)))
+                    || !machine.conformance_bounds.is_empty(),
             )
         };
         if call.unsupported || has_extra_features {
@@ -2556,6 +2611,7 @@ impl<'t> Program<'t> {
                     ExpressionKind::Slot(slot)
                 }
                 ScalarTerm::Integer { value, .. } => ExpressionKind::Integer(*value),
+                ScalarTerm::WideInteger { value, .. } => ExpressionKind::WideInteger(value.clone()),
                 ScalarTerm::Boolean(value) => ExpressionKind::Boolean(*value),
                 _ => {
                     return Err(refuse_at(
@@ -2878,6 +2934,7 @@ impl<'t> Program<'t> {
                         || !matches!(
                             expression.kind,
                             ExpressionKind::Integer(_)
+                                | ExpressionKind::WideInteger(_)
                                 | ExpressionKind::Boolean(_)
                                 | ExpressionKind::Slot(_)
                         )
@@ -3022,7 +3079,8 @@ impl<'t> Program<'t> {
                     || call.build_selection.is_valid()
                     || call.quotient_operation.is_some()
                     || call.private_layout_operation.is_some()
-                    || call.installed_interrupt_operation.is_some()
+                    || (call.installed_interrupt_operation.is_some()
+                        && !self.is_static_interrupt_install(call.target_symbol))
                     || call.layout_query.is_some()
                     || call.native_code_layout.is_some()
                     || call.static_requirement_dispatch.is_some()
@@ -3042,7 +3100,8 @@ impl<'t> Program<'t> {
                 call.authored_call_selection,
                 None,
                 call.runtime_call.is_some()
-                    || call.installed_interrupt_operation.is_some()
+                    || (call.installed_interrupt_operation.is_some()
+                        && !self.is_static_interrupt_install(call.target_symbol))
                     || call.static_requirement_dispatch.is_some()
                     || call.reflected_field_origin.is_some()
                     || call.static_machine_parameter.is_valid()
@@ -3181,16 +3240,6 @@ impl<'t> Program<'t> {
                         }
                         return Ok(None);
                     };
-                    if let crate::source_state::data::MachineParameterContractView::Nominal {
-                        trait_definition,
-                        ..
-                    } = contract
-                        && trait_definition.is_boundary
-                    {
-                        return Err(unserved(
-                            "a boundary callback needs its selected boundary entry",
-                        ));
-                    }
                     contract.signature()
                 }
                 Err(_) => {
@@ -3697,7 +3746,13 @@ impl<'t> Program<'t> {
             return self.call_with_signature(
                 id,
                 slots,
-                (CallTarget::Boundary { boundary }, None),
+                (
+                    CallTarget::Boundary {
+                        boundary,
+                        installed_interrupt: None,
+                    },
+                    None,
+                ),
                 signature,
                 arguments,
                 source,
@@ -3724,7 +3779,34 @@ impl<'t> Program<'t> {
                 &applied.const_sources,
             )
         } else {
-            let callee = self.machine(target)?;
+            let boundary_provider = selection.and_then(|selected| {
+                let parameter = self.typed.data_type_parameter_by_symbol(selected.binder)?;
+                let crate::source_state::data::TypeParameterKind::Machine {
+                    contract:
+                        crate::source_state::data::MachineParameterContract::Nominal {
+                            trait_definition,
+                            requirement,
+                            ..
+                        },
+                } = &parameter.kind
+                else {
+                    return None;
+                };
+                self.typed
+                    .trait_definition_by_symbol(*trait_definition)
+                    .filter(|owner| owner.is_boundary)?;
+                Some((*trait_definition, *requirement))
+            });
+            let callee = if let Some((declaring_trait, required)) = boundary_provider
+                && let Some(declared) = self.typed.machine_by_symbol(target)
+                && let Some((owner, conformed)) = self.conformer_requirement(id, declared)?
+                && owner == declaring_trait
+                && self.applies_requirement(conformed.symbol, required)
+            {
+                self.provider(target, owner, conformed.symbol)?
+            } else {
+                self.machine(target)?
+            };
             self.call_of(
                 id,
                 slots,
@@ -3995,7 +4077,7 @@ impl<'t> Program<'t> {
             CallTarget::Machine(machine) => {
                 terminal_check_tables::row(&self.signatures, *machine, id, Construct::Machine)
             }
-            CallTarget::Boundary { boundary } => {
+            CallTarget::Boundary { boundary, .. } => {
                 self.boundaries.signature(*boundary).ok_or_else(|| {
                     refuse_at(
                         id,
@@ -4172,7 +4254,7 @@ impl<'t> Program<'t> {
                         .unwrap_or_else(SymbolHandle::invalid);
                     self.declared_call_regions(id, symbol, source)?
                 }
-                CallTarget::Boundary { boundary } => {
+                CallTarget::Boundary { boundary, .. } => {
                     let declaration = self
                         .boundaries
                         .row(*boundary)
@@ -4216,7 +4298,7 @@ impl<'t> Program<'t> {
             // the caller records the name it called.
             let callee = match &callee {
                 CallTarget::Machine(machine) => self.symbols.get(*machine).copied(),
-                CallTarget::Boundary { boundary } => {
+                CallTarget::Boundary { boundary, .. } => {
                     self.boundaries.row(*boundary).map(|row| row.source)
                 }
                 CallTarget::Selected { .. } => None,
@@ -5354,6 +5436,7 @@ impl Touches<'_> {
             | ExpressionKind::ByteElement { .. }
             | ExpressionKind::Referent(_) => self.place(expression, changes, false, captures),
             ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
             | ExpressionKind::Float(_)
             | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }

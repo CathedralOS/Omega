@@ -22,7 +22,7 @@ use super::facts::Facts;
 use cases::CaseValue;
 use language_core::atomic::AtomicCompareExchangeOutcomeCase as Attempt;
 
-use crate::entry_values::TerminalScalarValue as Scalar;
+use crate::synchronization::Scalar;
 use semantic_vocabulary::{BlockId, OperationId, PlaceId, ScalarType, ValueId};
 use terminal_psi::{
     AtomicAccessEvent, Operation, OperationKind, OperationResult, StructuralArgument,
@@ -721,28 +721,28 @@ pub(super) fn may_spin(module: &TerminalModule, machine: &TerminalMachine) -> bo
     }) && machine.operations().any(|op| {
         matches!(op.kind, OperationKind::AtomicAccess { event, .. }
             if !matches!(event, AtomicAccessEvent::Store { .. }))
-            || (op.result.scalar().is_some()
-                && op.declared_invocation().is_some_and(|call| {
-                    !call.structural_arguments.is_empty()
-                        && returned::may_observe(module, call.callee)
-                }))
+            || op.declared_invocation().is_some_and(|call| {
+                !call.structural_arguments.is_empty() && returned::may_observe(module, call.callee)
+            })
     })
 }
 
 /// Returns true when `machine` has a control cycle whose branch decision
-/// depends transitively on an atomic observation (directly or through a scalar
-/// helper) and whose back-edge passes the same structural and scalar arguments
-/// back to the loop header.
+/// depends transitively on an atomic observation (directly or through a helper
+/// returning a scalar or structural value) and whose back-edge passes unchanged
+/// structural arguments and unchanged branch-relevant scalar arguments back to
+/// the loop header.
 ///
 /// Used as a fail-closed guard when symbolic execution bails out of an
 /// unmodeled atomic spin loop: pure loops with incidental atomic loads and
-/// retries that advance an index, cell, or scalar argument return false.
+/// retries that advance an index, cell, or branch-relevant scalar return false,
+/// while unused loop counters (e.g. `ticks +% 1`) cannot mask an infinite spin.
 pub(super) fn has_atomic_dependent_same_arg_cycle(
     module: &TerminalModule,
     machine: &TerminalMachine,
 ) -> bool {
-    // 1. Collect scalar values tainted by an atomic observation (or scalar helper
-    //    that may observe an atomic cell).
+    // 1. Collect scalar values and structural places tainted by an atomic
+    //    observation (directly or through a helper that may observe an atomic cell).
     let mut tainted_values = Facts::<ValueId, ()>::default();
     let mut tainted_places = Facts::<PlaceId, ()>::default();
     let mut changed = true;
@@ -754,13 +754,10 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                     OperationKind::AtomicAccess { event, .. } => {
                         !matches!(event, AtomicAccessEvent::Store { .. })
                     }
-                    _ => {
-                        op.result.scalar().is_some()
-                            && op.declared_invocation().is_some_and(|call| {
-                                !call.structural_arguments.is_empty()
-                                    && returned::may_observe(module, call.callee)
-                            })
-                    }
+                    _ => op.declared_invocation().is_some_and(|call| {
+                        !call.structural_arguments.is_empty()
+                            && returned::may_observe(module, call.callee)
+                    }),
                 };
                 let mut uses_tainted_scalar = false;
                 if let Some(call) = op.declared_invocation()
@@ -784,31 +781,14 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                         v
                     });
                 }
-                let propagates = is_source
-                    || uses_tainted_scalar
-                    || match &op.kind {
-                        OperationKind::StructuralCaseMembership { source, .. }
-                        | OperationKind::StructuralLeafCopy { source, .. } => {
-                            tainted_places.get(source).is_some()
-                        }
-                        OperationKind::MoveStructuralValue { source } => {
-                            tainted_places.get(&source.place).is_some()
-                        }
-                        OperationKind::EstablishScalarCase { fields, .. } => fields
-                            .iter()
-                            .any(|f| tainted_values.get(&f.value).is_some()),
-                        OperationKind::EstablishStructuralCase { fields, .. } => {
-                            fields.iter().any(|f| match &f.value {
-                                terminal_psi::RecordFieldValue::Scalar { value, .. } => {
-                                    tainted_values.get(value).is_some()
-                                }
-                                terminal_psi::RecordFieldValue::Structural(arg) => {
-                                    tainted_places.get(&arg.place).is_some()
-                                }
-                            })
-                        }
-                        _ => false,
-                    };
+                let mut uses_tainted_place = false;
+                op.kind.clone().map_structural_uses(&mut |p| {
+                    if tainted_places.get(&p).is_some() {
+                        uses_tainted_place = true;
+                    }
+                    p
+                });
+                let propagates = is_source || uses_tainted_scalar || uses_tainted_place;
                 if propagates {
                     if let Some(res) = op.result.scalar()
                         && tainted_values.insert(res.id, ()).is_none()
@@ -819,6 +799,22 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                         && tainted_places.insert(res.place, ()).is_none()
                     {
                         changed = true;
+                    }
+                    for (use_kind, access) in op.kind.storage_uses() {
+                        if access == Some(access_vocabulary::AccessOperation::Write) {
+                            let dest = match use_kind {
+                                terminal_psi::StructuralStorageUse::Place(p) => Some(p),
+                                terminal_psi::StructuralStorageUse::Projection(proj) => {
+                                    Some(proj.root)
+                                }
+                                _ => None,
+                            };
+                            if let Some(dest) = dest
+                                && tainted_places.insert(dest, ()).is_none()
+                            {
+                                changed = true;
+                            }
+                        }
                     }
                 }
             }
@@ -877,8 +873,68 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
         return false;
     }
 
+    // 2.5. Backward slice of scalar values that actually influence any branch
+    //      condition or atomic/helper cell address. Unused counters (e.g.
+    //      `ticks +% 1`) are NOT relevant and cannot mask an infinite spin.
+    let mut relevant_scalars = Facts::<ValueId, ()>::default();
+    let mut relevant_places = Facts::<PlaceId, ()>::default();
+    for block in &machine.blocks {
+        match &block.terminator {
+            Terminator::Conditional { condition, .. } => {
+                relevant_scalars.insert(*condition, ());
+            }
+            Terminator::StructuralCase { source, .. } => {
+                relevant_places.insert(*source, ());
+            }
+            _ => {}
+        }
+        for op in &block.operations {
+            let touches_atomic = matches!(op.kind, OperationKind::AtomicAccess { .. })
+                || op.declared_invocation().is_some_and(|call| {
+                    !call.structural_arguments.is_empty()
+                        && returned::may_observe(module, call.callee)
+                });
+            if touches_atomic {
+                op.kind.clone().map_scalar_uses(&mut |v| {
+                    relevant_scalars.insert(v, ());
+                    v
+                });
+            }
+        }
+    }
+    let mut rev_changed = true;
+    while rev_changed {
+        rev_changed = false;
+        for block in &machine.blocks {
+            for op in &block.operations {
+                let result_relevant = op
+                    .result
+                    .scalar()
+                    .is_some_and(|r| relevant_scalars.get(&r.id).is_some())
+                    || op
+                        .result
+                        .as_structural()
+                        .is_some_and(|r| relevant_places.get(&r.place).is_some());
+                if result_relevant {
+                    op.kind.clone().map_scalar_uses(&mut |v| {
+                        if relevant_scalars.insert(v, ()).is_none() {
+                            rev_changed = true;
+                        }
+                        v
+                    });
+                    op.kind.clone().map_structural_uses(&mut |p| {
+                        if relevant_places.insert(p, ()).is_none() {
+                            rev_changed = true;
+                        }
+                        p
+                    });
+                }
+            }
+        }
+    }
+
     // 3. Check whether a back-edge repeats the loop header with identical
-    //    structural and scalar parameters (not advancing cell, index, or scalar).
+    //    structural parameters and identical branch-relevant scalar parameters.
     for block in &machine.blocks {
         let check_edge = |target: BlockId,
                           arguments: &[ValueId],
@@ -890,17 +946,16 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
             let Some(dest) = machine.block(&target) else {
                 return false;
             };
-            let same_scalars = dest
-                .parameters
-                .iter()
-                .zip(arguments)
-                .all(|(formal, arg)| formal.id == *arg);
+            let same_relevant_scalars =
+                dest.parameters.iter().zip(arguments).all(|(formal, arg)| {
+                    relevant_scalars.get(&formal.id).is_none() || formal.id == *arg
+                });
             let same_places = dest
                 .structural_parameters
                 .iter()
                 .zip(structural_arguments)
                 .all(|(formal, arg)| formal.place == arg.place && arg.path.is_empty());
-            same_scalars && same_places
+            same_relevant_scalars && same_places
         };
         match &block.terminator {
             Terminator::Jump {

@@ -85,8 +85,13 @@ fn validate_operational_contract<'identity>(
     blocking: &terminal_psi::ContractDependency<bool, Vec<u32>>,
     crashes: &[terminal_psi::ContractDependency<bool, Vec<u32>>; 2],
     termination: &terminal_psi::ContractDependency<bool, Vec<u32>>,
+    write_frame: &terminal_psi::ClosedWriteFrameDependency,
     service_identity: impl Fn(semantic_vocabulary::ServiceId) -> Option<&'identity str>,
-) -> Result<[bool; 5], &'static str> {
+    write_path: impl Fn(
+        u32,
+        &[semantic_vocabulary::StructuralFieldId],
+    ) -> Result<terminal_psi::PortableWriteEntry, &'static str>,
+) -> Result<([bool; 5], terminal_psi::PublishedWriteFrame), &'static str> {
     if base == [0; 32]
         || terminal_psi::closed_reach_template_commitment(
             base,
@@ -95,7 +100,9 @@ fn validate_operational_contract<'identity>(
             blocking,
             crashes,
             termination,
+            write_frame,
             service_identity,
+            write_path,
         )? != commitment
     {
         return Err("closed callback contract differs from its committed bounds or dependencies");
@@ -118,13 +125,106 @@ fn validate_operational_contract<'identity>(
             })
         })
     };
-    Ok([
-        evaluate(suspension, 0)?,
-        evaluate(blocking, 1)?,
-        evaluate(&crashes[0], 2)?,
-        evaluate(&crashes[1], 3)?,
-        evaluate(termination, 4)?,
-    ])
+    let writes = terminal_psi::evaluate_write_frame_dependency(write_frame, |parameter| {
+        let Some(ClosedReachParameter::Machine(binding)) =
+            parameters.get(parameter as usize).copied()
+        else {
+            return Err("closed write-frame dependency is outside its exact machine telescope");
+        };
+        Ok(binding.selected_writes.as_deref())
+    })?;
+    Ok((
+        [
+            evaluate(suspension, 0)?,
+            evaluate(blocking, 1)?,
+            evaluate(&crashes[0], 2)?,
+            evaluate(&crashes[1], 3)?,
+            evaluate(termination, 4)?,
+        ],
+        writes,
+    ))
+}
+
+fn validate_write_frame_body(
+    module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    application: &terminal_psi::ClosedReachApplication,
+) -> Result<(), &'static str> {
+    let Some(published) = &application.write_frame_dependency else {
+        return Ok(());
+    };
+    let static_callbacks: Vec<_> = machine
+        .module_invocations()
+        .filter_map(|invocation| {
+            Some((
+                invocation.site,
+                invocation.static_reach_binding?,
+                invocation.inputs.callee,
+            ))
+        })
+        .collect();
+    let request = crate::borrowed_storage::DirectWriteFrameRequest {
+        owner: machine.id,
+        static_callbacks: &static_callbacks,
+        forwarded_calls: &application.forwarded_calls,
+    };
+    let mut derived = crate::borrowed_storage::direct_write_frame_dependencies(module, &[request])
+        .map_err(|error| error.detail)?;
+    let Some(mut direct) = derived.pop() else {
+        return Err("closed write-frame body validation lost its machine");
+    };
+    for site in &direct.forwarded {
+        let callee = module
+            .machine(site.callee)
+            .ok_or("closed forwarded call callee is absent")?;
+        let callee_app = callee
+            .closed_reach_application
+            .as_ref()
+            .ok_or("closed forwarded call callee has no retained application")?;
+        let substituted = terminal_psi::substitute_write_frame_dependency(
+            &callee_app.write_frame_dependency,
+            |callee_formal| {
+                site.arg_targets
+                    .get(callee_formal as usize)
+                    .map_or(&[][..], Vec::as_slice)
+            },
+            |callee_binder| {
+                if let Ok(pos) = site
+                    .bindings
+                    .binary_search_by_key(&callee_binder, |(c, _)| *c)
+                {
+                    Ok(Ok(site.bindings[pos].1))
+                } else {
+                    let Some(ClosedReachParameter::Machine(binding)) =
+                        callee_app.parameter(callee_binder)
+                    else {
+                        return Err("forwarded write-frame dependency is outside callee telescope");
+                    };
+                    Ok(Err(binding.selected_writes.as_deref()))
+                }
+            },
+            64,
+        )?;
+        terminal_psi::join_write_frame_dependency(&mut direct.term, &substituted);
+    }
+    let Some(required) = direct.term else {
+        return Err("closed callback dependency omits a write effect of its body");
+    };
+    let covers_path = |path: &(u32, Vec<semantic_vocabulary::StructuralFieldId>)| {
+        published
+            .concrete
+            .iter()
+            .any(|prior| prior.0 == path.0 && path.1.starts_with(&prior.1))
+    };
+    if required.concrete.iter().any(|path| !covers_path(path)) {
+        return Err("closed callback dependency omits a write effect of its body");
+    }
+    for projection in &required.parameters {
+        if published.parameters.binary_search(projection).is_err() {
+            return Err("closed callback dependency omits a write effect of its body");
+        }
+    }
+    Ok(())
 }
 
 pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(), &'static str> {
@@ -262,7 +362,10 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             }
         }
         let parameters = application.parameters().collect::<Vec<_>>();
-        let [may_suspend, may_block, may_trap, may_abort, may_diverge] =
+        let write_path = |formal, fields: &[semantic_vocabulary::StructuralFieldId]| {
+            crate::borrowed_storage::portable_write_path(module, &machine.contract, formal, fields)
+        };
+        let ([may_suspend, may_block, may_trap, may_abort, may_diverge], derived_writes) =
             validate_operational_contract(
                 application.template_base_commitment,
                 application.template_commitment,
@@ -271,7 +374,9 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 &application.blocking_dependency,
                 &application.crash_dependencies,
                 &application.termination_dependency,
+                &application.write_frame_dependency,
                 service_identity,
+                write_path,
             )?;
         let published = machine
             .declaration
@@ -289,12 +394,20 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 "closed callback substitution differs from its published operational contract",
             );
         }
+        if application.write_frame_dependency.is_some()
+            && derived_writes != machine.contract.published_writes
+        {
+            return Err(
+                "closed callback write-frame substitution differs from its published write frame",
+            );
+        }
         if invocations
             .values()
             .any(|call| call.static_reach_binding.is_some())
             || !application.forwarded_calls.is_empty()
         {
             super::operational_dependencies::validate_body(module, machine, application)?;
+            validate_write_frame_body(module, machine, application)?;
         }
         if let Some(capture) = &application.capture {
             validate_operational_contract(
@@ -307,7 +420,9 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 &capture.blocking_dependency,
                 &capture.crash_dependencies,
                 &capture.termination_dependency,
+                &capture.write_frame_dependency,
                 service_identity,
+                write_path,
             )?;
         }
         row(&application.reach_dependency.concrete)?;
@@ -365,6 +480,11 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                         );
                     }
                     row(&binding.selected_reach)?;
+                    if let Some(writes) = &binding.selected_writes
+                        && !terminal_psi::is_normalized_write_frame_paths(writes)
+                    {
+                        return Err("closed reach selected write frame is not normalized");
+                    }
                     if let Some(upper_bound) = &binding.upper_bound {
                         row(upper_bound)?;
                         if binding
@@ -396,6 +516,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                             || (callee.contract.termination
                                 == semantic_vocabulary::Termination::Terminates)
                                 != binding.selected_terminates
+                            || callee.contract.published_writes != binding.selected_writes
                         {
                             return Err(
                                 "closed reach selection differs from its retained callee contract",

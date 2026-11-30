@@ -9,7 +9,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **LOWERED-FORM-CHECKER.** Highest priority by owner ruling. Finish the [lowered-form checker](wiki/drafts/designs/check_on_lowered_form.md) for the accepted language. Every valid program must reach publication with its obligations proved, and an invalid program must be refused at the responsible obligation. [Checker entry](source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/verdict.rs)
 
   - Complete ownership and loan facts for affine locals, mutable sequence backing, views and mixed-origin reference results. Check fixed-array lengths on call results, indexed values and case payloads, and reject out-of-extent indices at the access.
-  - Check [domain predicates](wiki/spec/language/domains.md#byte-containers-and-encoding-domains) that call machines with requirements, type parameters or borrowed byte views. Prove ordinary `core::Identity<FloatMeaning>` clauses from the helper body, including `abs_f64` and `sqrt_f64`.
 
   - Cover full-package checking of generic declarations with lifetimes, bounds, cleanup and computed extents. Preserve the admitted entry's logical contracts and the declaration that owns an unsupported obligation in diagnostics.
 
@@ -106,6 +105,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Extend the shared record/callable compatibility judgment in the lowered-form checker, not conformance search. A requirement-bound selection crosses to a provably equal application of the same requirement declaration and stays bound to it; keep dependency-ordered evidence and mutable source handback through specialization, projection and published Psi; migrate the blanket reindexing refusal.
 
 - **WIDTH-INDEXED-INTEGERS.** Implement the [width-indexed integer family](wiki/spec/language/numeric_values.md#width-indexed-integers) across carrier identity, literals, conversions, proofs, Psi encoding and native multiword arithmetic. Exercise `u13` shifted by a runtime count whose high bits change the reduction, and fixed multiword customers with no hidden allocation.
+  - Remaining after wide-width Psi/proof/interpreter checkpoint (base `39a99bb5f9192`): lower fixed widths `65..=4096` natively in `psi-to-native` as one general N-limb (`ceil(N / 64)` 64-bit limbs) stack representation with zero hidden heap allocation (and generalize native trapping for partial widths `<= 64` as well as multiword widths), then switch [wide_width_integers.rs](source-rust/application/tests/numbers/wide_width_integers.rs) from Psi-only to native/Psi agreement across all five hosted targets. Currently native lowering refuses `> 64`-bit fixed integers (`UnmaterializableScalarApplication` / unsupported integer width in stages 02–05) and `<= 64`-bit partial-width trapping.
 
 - **OPERATION-ARITHMETIC-POLICY.** Implement [policy operators](wiki/spec/language/numeric_values.md#policy-operators) and their [declared policy-domain overloads](wiki/spec/language/numeric_values.md#policy-domains). Preserve exact qualified/plain signatures through selection, lowered-form checking and realization; no implicit conversions or surrounding-policy propagation.
   - Supply the core domains and their published overloads through ordinary declarations and imports. Migrate bare policy uses in consumers and tests, then remove the resolver's spelling fallback. Check that an imported core domain and a same-named local select their respective operators, and a bare name with no declaration is refused.
@@ -113,8 +113,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Verify the SHA-256 and wire customers after static-machine and qualification migration.
 
 - **NAMED-DOMAIN-CASTS.** Implement [casts](wiki/drafts/designs/named_domain_casts.md).
-
-- **PUBLISHED-WRITE-FRAMES.** Publish inferred [write frames](wiki/drafts/designs/published_write_frames.md) in interface identity.
 
 - **RECORD-OR-SUM-DATA.** Complete [record or sum data](wiki/drafts/designs/record_or_sum_data.md), including record decomposition and `let Pattern = expr`. Migrate the sample and test customers.
   - A `let` pattern whose head names a case, `let Shape::Circle { radius } = shape;`, is refused in [typing](source-rust/subsystems/compiler/source-to-psi/pipeline/03_symbol-resolved-trees-to-typed-trees/src/patterns/data_patterns.rs). [patterns.md](wiki/spec/language/patterns.md#irrefutable-data-bindings) gives `let` "the same named or positional data-decomposition patterns as dispatch" and requires that "live facts must prove the pattern irrefutable"; it does not say whether a case pattern is one of them. A one-arm `match` under a fact that excludes the other cases expresses the same program today.
@@ -124,11 +122,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **BOUNDARY-SLOT-VIEWS.** Implement [slot views](wiki/drafts/designs/boundary_slot_implementation_views.md) with the two-slot clock fixture.
 
 - **INVOKES-ENTRY-CEILING.** Implement the [entry ceiling](wiki/drafts/designs/invokes_entry_ceiling.md); then strip plumbing rows.
-
-- **APPLIED-BOUNDARY-SERVICE-REACH.** Implement [boundary services with parameters](wiki/spec/language/effects.md#boundary-services-with-parameters): name a boundary trait with parameters in `reaches` and `invokes` rows by its application, and carry that application end to end.
-  - Carry applications such as `Sensor<17u64>` and `Sensor<Id>` through resolution, specialization, comparison, publication and separate consumption. Diagnose a missing application at its use.
-  - Close boundary parents by substituting the child's arguments into its declared boundary parents, then closing transitively; ordinary trait parents add nothing. `invokes` shares the application resolution but not reach semantics or parent closure.
-  - Use the `build_target_provider` family to check the actual reached service and preserve its provider's exact static arguments through package review.
 
 - **TYPED-STATIC-PARAMETERS.** Implement and migrate to [typed static parameters](wiki/drafts/designs/typed_static_parameters.md).
 
@@ -156,9 +149,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Immediate product closure
 
-- **STALE-SAMPLE-WORKAROUNDS.** Simplify the indexed deposit in [bank ledger](samples/cli/systems/bank_ledger), the transfer tripwires in [account ledger](samples/cli/systems/account_ledger), the caller-side products in [shapes area](samples/cli/proofs/shapes_area) and the stale case-payload notes in [bounded counter](samples/cli/proofs/bounded_counter). Prove each original sample oracle with `mbx xtask sample-gate --filter <sample>`.
-  Acceptance: none of the four files describes a fixed bug or keeps code that works around one.
-
 - **STAGED-BUILD-CAPABILITIES.** Complete [delegated filesystem authority](wiki/spec/build/scoped_execution.md#delegated-files-and-configuration) and retire `BuildInputs`, `BuildSource` and `BuildOutput`.
   - Build entries now return their selection through [BuildPlan.product](wiki/spec/build/declarations.md#project-role). The [returned dependency regression](source-rust/application/tests/staged_build_interpreter_providers.rs) reads its captured package through the installed `Filesystem::read_all`, including when the caller supplies different bytes at the same path. Follow the [public naming direction](wiki/drafts/designs/build_library_and_service_inputs.md#public-build-vocabulary).
   - Implement [initial Build directory mappings](wiki/spec/build/command_line.md#initial-build-directory-mappings) on both build and run. Check the default view, mixed access modes, Build/Product isolation, unchanged local imports and driver publication without a writable Build grant.
@@ -166,9 +156,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Carry the parent's selected filesystem implementation and owned or borrowed backing from the dependency description to the provider installed for the [child's Build](wiki/spec/build/scoped_execution.md#supplying-a-filesystem-to-a-child-build). Check that an override reaches only its intended child, a helper can transfer an owned view, and a borrow survives only when its backing and access remain valid through child use.
   - Install exact `omega::build` host bindings before the single-argument Build entry. Exercise two concurrent children reading the same path from different views. Reject a missing binding before the first observable write.
   - The [network delegation tests](source-rust/application/tests/build_network.rs) exercise a fixed UDP peer through the staged CLI, embedding and version 4 review. A parent can grant one child the same peer and byte limit. A checked recording serves the same operation offline. A separately reviewed receive reads a bounded reply from that activation’s fixed peer.
-
-- **BUILD-PROGRAM-LAUNCH.** Migrate the Build library, driver CLI, embedding API and host adapters from typed program bindings to the [path-based launch contract](wiki/spec/build/program_launch.md#grant-and-delegation). Exercise subset delegation, a remapped child and an ungranted sibling, stable executable identity after replacement, file and time limits, process-tree confinement and completion outcomes. Check reach before entry. Require literal and computed ungranted paths to fail at the executed call before launch, preserve earlier writes, and skip path lookup on an untaken branch.
-  - Use root grants and per-child delegation as [staged project approval](wiki/spec/packages/acceptance.md#restricted-build-acceptance). Remove implicit neighboring-lock discovery on the source Build route. Exercise a benign build beside an unreadable lock, a delegated launch without an approval file, and denial on a missing grandchild delegation. Preserve version 4 install/update review.
 
 - **STAGED-PACKAGE-INPUTS.** Implement [successor Build plans and exact package forwarding](wiki/spec/packages/staged_inputs.md), library-owned Git requests and per-edge reach ceilings. Implement and exercise [interpreted successor provider admission](wiki/spec/build/scoped_execution.md#providers-for-an-interpreted-successor) with the shared Console helper, its native product and pre-entry failures. Exercise standalone/nested builds, an offline pinned rebuild and a forbidden transitive reach. Ship the source-editing package guides and compiler-backed audit. Derive [staged binding identities](wiki/spec/packages/staged_inputs.md#binding-identity-and-admission) from the target profile, selected plan and installed host services. Exercise UEFI with its designated contract and a same-named dependency, reject a missing designated contract, and build without version 4 binding or plugin-approval rows. Reject old assumed-binding registrations without translating receipts into reach grants.
 
@@ -247,7 +234,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **TEST-GROUP-FILESYSTEM-TARGETS.** Provide [delegated filesystem backing for test groups](wiki/spec/build/testing.md#test-runner-filesystem-slot) through their ordinary provider selection and [test planning](source-rust/subsystems/compiler/build/planning/registered_tests/mod.rs).
   - Exercise canonicalization, metadata, directories and file I/O on the hosted targets. Include the Linux libc `realpath` case and report unavailable engines explicitly.
-  - On native and Psi, run two tests that each exclusively create the same path, write and read different bytes, and leave a pre-existing host file there untouched. A child must observe writes through its delegated view. Reject a child's request for an ungranted raw host backing before test effects. Keep the service-free group runnable and check that application roots retain their original provider.
 
 ## Embedding and interpreted components
 
@@ -269,7 +255,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 ## P5 - Cathedral over general Omega primitives
 
 - **EXTENT-LIBRARY-TRANSFORMS.** (covers **CONSERVATION-CONTRACT**, **TERMINAL-CONTENT-CLAIMS**, **BOUNDARY-ISSUANCE**, **BUMP-ALLOCATOR-CANARY**, **UEFI-PHYSICAL-SEMANTIC-ENTRY**, **AP-BRINGUP**, **ADDRESS-TRANSLATION-CANARY**, **EXCEPTION-ROOTS-AND-TIMER**) Complete [extent/run contracts](wiki/spec/resources/typed_runs.md#split-and-merge-contracts), core primitives, Vec/bump, UEFI handoff and Cathedral AP/MMU/interrupt canaries.
-  - Rename the [Arena service](source/library/core/arena.omg) to `Allocator` and publish size, alignment, backing, rights, content, lifetime and reclamation under [qualified geometry](wiki/spec/resources/extents.md#qualified-geometry). Distinct origins alone do not invalidate a claim. Check that implicit reclamation finishes infallibly without blocking or suspending.
   - Grow a container with an authorized selected allocator. Within-capacity operations use the backing already held. Growth and failure must account for the allocator state and rejected or replaced backing. Exercise explicit-instance allocators, lost authority and incompatible reclamation.
   - Deliver a [generic Vec](wiki/spec/resources/allocation.md#dense-collections-over-allocated-backing) over a live run and adjacent vacant storage. Exercise linear elements, zero-sized elements with cleanup, contained loans, failed growth and rejected initialization. Preserve order, exactly-once disposal, rejection recovery and constant-cost split/merge. Reconcile [core's carrier](source/library/core/vec.omg) with [the library implementation](source/library/allocation/vec/vec.omg) and keep its scalar growth/close and bump return/reset oracles.
 

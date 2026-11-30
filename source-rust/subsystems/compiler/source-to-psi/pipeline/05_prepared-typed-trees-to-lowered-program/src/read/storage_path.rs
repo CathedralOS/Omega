@@ -56,6 +56,7 @@ pub(super) fn walk<'a, E>(
             | ExpressionKind::CollectionFixedArray { .. }
             | ExpressionKind::CollectionSubslice { .. }
             | ExpressionKind::Zero
+            | ExpressionKind::WideInteger(_)
             | ExpressionKind::Boolean(_)
             | ExpressionKind::MachineValue { .. }
             | ExpressionKind::Array { .. }

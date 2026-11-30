@@ -1,0 +1,1988 @@
+use crate::declaration_selection::CollectionMeasure;
+use crate::expressions::expression::domain_membership::{
+    lower_case_membership_expression, lower_domain_membership_expression,
+};
+use crate::expressions::expression::name_paths::{
+    lower_name_path_members_into_table, lower_table_name_path_node_into_table,
+};
+use crate::expressions::expression::native_code_layout::lower_request;
+use crate::expressions::expression::operators::lower_binary_operator;
+use crate::expressions::expression::{
+    lower_static_machine_argument, lower_static_machine_argument_with_occurrences,
+};
+use crate::expressions::proposition::is_proposition_call_target;
+use crate::lowerer::name::lower_name;
+use crate::source_resolved as resolved;
+use crate::source_state as typed;
+use crate::types::type_reference::lower_type_reference_into_trees_with_exposure;
+use diagnostics::Diagnostic;
+use resolved::expression::display_name_path;
+use resolved::types::TypeReference;
+
+pub(crate) mod match_dispatch;
+
+#[derive(Clone)]
+struct NullaryErasedInitializer {
+    field_name: resolved::name::DiagnosticName,
+    field_symbol: symbols::SymbolHandle,
+    type_name: resolved::name::DiagnosticName,
+    type_symbol: symbols::SymbolHandle,
+    variant_name: resolved::name::DiagnosticName,
+    variant_symbol: symbols::SymbolHandle,
+}
+
+pub(crate) struct ExpressionTableLowerer<'program, 'target> {
+    pub(crate) program: Option<&'program resolved::SymbolResolvedTrees>,
+    pub(crate) source: &'program resolved::expression::ExpressionTable,
+    pub(crate) target_trees: &'target mut typed::TypedTrees,
+    local_types: Option<&'target crate::expressions::statement::LocalTypes>,
+    symbol_substitution: Option<(symbols::SymbolHandle, typed::expression::ExpressionHandle)>,
+    source_owner: symbols::SymbolHandle,
+    /// Tracks proposition-only placement diagnostics. Calls and value
+    /// children leave this context explicitly; comparison meaning is unchanged.
+    pub(crate) fact_position: bool,
+    /// True anywhere inside a contract/proof fact (including
+    /// arguments to mathematical definitions like `IsMere(R(a, b))`).
+    proof_context: bool,
+    /// Whether a suffixed policy operator may appear here.
+    /// Preparation types one against its operands' carrier, and it
+    /// reads executable statements and the contracts of machines
+    /// and their states. Every other position rejects the suffix
+    /// here instead of letting it be checked as the bare Exact
+    /// operator.
+    admits_policy_operators: bool,
+    lowered_expressions: Vec<(
+        resolved::expression::ExpressionHandle,
+        bool,
+        typed::expression::ExpressionHandle,
+    )>,
+    match_captures: Vec<(
+        arena::Handle<resolved::expression::MatchSubjectCapture>,
+        arena::Handle<typed::expression::CompletedValueCapture>,
+    )>,
+    /// Set when a body statement owns this lowering: a block
+    /// value's statements are typed by that statement's lowering.
+    /// Elsewhere a block is refused.
+    pending_blocks: Option<&'target mut Vec<crate::lowerer::PendingBlock>>,
+}
+
+impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
+    pub(super) fn types_at(
+        &mut self,
+        program: &'program resolved::SymbolResolvedTrees,
+        subject: resolved::expression::ExpressionHandle,
+    ) -> crate::expressions::result_types::ExpressionTypes<'program, '_> {
+        crate::expressions::result_types::ExpressionTypes {
+            source_trees: program,
+            expressions: self.source,
+            typed_trees: self.target_trees,
+            source_owner: self.source_owner,
+            type_reference_exposure: self.source.authored_expression_exposure(subject),
+            locals: self.local_types,
+        }
+    }
+
+    pub(crate) fn new(
+        program: Option<&'program resolved::SymbolResolvedTrees>,
+        source: &'program resolved::expression::ExpressionTable,
+        target_trees: &'target mut typed::TypedTrees,
+        symbol_substitution: Option<(symbols::SymbolHandle, typed::expression::ExpressionHandle)>,
+    ) -> Self {
+        Self {
+            program,
+            source,
+            target_trees,
+            symbol_substitution,
+            local_types: None,
+            source_owner: symbols::SymbolHandle::invalid(),
+            fact_position: false,
+            proof_context: false,
+            admits_policy_operators: false,
+            lowered_expressions: Vec::new(),
+            match_captures: Vec::new(),
+            pending_blocks: None,
+        }
+    }
+
+    pub(crate) fn for_body(lowerer: &'target mut crate::lowerer::Lowerer<'program>) -> Self {
+        let program = lowerer.source_trees;
+        let mut expressions = Self::new(
+            Some(program),
+            &program.tables.bodies.expressions,
+            &mut lowerer.typed_trees,
+            None,
+        )
+        .with_source_owner(lowerer.source_owner)
+        .admitting_policy_operators(true)
+        .collecting_blocks(&mut lowerer.pending_blocks, &lowerer.block_captures);
+        expressions.local_types = Some(&lowerer.local_types);
+        expressions
+    }
+
+    pub(crate) fn with_source_owner(mut self, owner: symbols::SymbolHandle) -> Self {
+        self.source_owner = owner;
+        self
+    }
+
+    /// Lower a body statement's expression: blocks go to
+    /// `pending`, and the statements of an enclosing block see
+    /// its match captures.
+    pub(crate) fn collecting_blocks(
+        mut self,
+        pending: &'target mut Vec<crate::lowerer::PendingBlock>,
+        captures: &[crate::lowerer::BlockCapture],
+    ) -> Self {
+        self.pending_blocks = Some(pending);
+        self.match_captures = captures.to_vec();
+        self
+    }
+
+    /// A block value: its final value now, its statements once the
+    /// statement holding it is typed, in that body's scope.
+    fn lower_block(
+        &mut self,
+        expression: resolved::expression::ExpressionHandle,
+        block: resolved::expression::TableBlockExpression,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        let span = self.source.source_span(expression);
+        if self.fact_position || self.pending_blocks.is_none() {
+            return Err(Diagnostic::error(
+                "a block value is a dispatch arm of an executable body; it cannot appear in this position",
+            )
+            .with_source_span(span));
+        }
+        if block.statement_nodes.len() != block.statements.len() {
+            return Err(
+                Diagnostic::error("a block value lost its published statements")
+                    .with_source_span(span),
+            );
+        }
+        let tail = self.lower_value(block.tail)?;
+        let lowered = self
+            .target()
+            .insert(typed::expression::ExpressionNode::Block(
+                typed::expression::TableBlockExpression {
+                    statements: arena::HandleSpan::empty(),
+                    tail,
+                },
+            ));
+        let captures = self.match_captures.clone();
+        if let Some(pending) = self.pending_blocks.as_mut() {
+            pending.push(crate::lowerer::PendingBlock {
+                block: lowered,
+                statements: block.statement_nodes,
+                captures,
+            });
+        }
+        Ok(lowered)
+    }
+
+    pub(crate) fn target(&mut self) -> &mut typed::expression::ExpressionTable {
+        &mut self.target_trees.expression_table
+    }
+
+    fn retain_builtin_type_reference(
+        &mut self,
+        atom: symbols::BuiltinTypeAtom,
+    ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+        let Some(program) = self.program else {
+            return Ok(typed::types::TypeReferenceHandle::invalid());
+        };
+        let symbol = program.symbols.builtin_atom_symbol(atom).ok_or_else(|| {
+            Diagnostic::error("typed expression lost its compiler-installed builtin type")
+        })?;
+        Ok(self
+            .target_trees
+            .type_reference_table
+            .find_named_type_reference(symbol)
+            .unwrap_or_else(|| {
+                self.target_trees.type_reference_table.insert(
+                    typed::types::TypeReferenceNode::Named {
+                        symbol,
+                        name: typed::name::Identifier::generated(atom.symbol_name().as_ref()),
+                    },
+                )
+            }))
+    }
+
+    pub(crate) fn in_fact_position(mut self) -> Self {
+        self.fact_position = true;
+        self.proof_context = true;
+        self
+    }
+
+    pub(crate) fn admitting_policy_operators(mut self, admitted: bool) -> Self {
+        self.admits_policy_operators = admitted;
+        self
+    }
+
+    fn retain_data_type_reference(&mut self, symbol: symbols::SymbolHandle) {
+        let Some(program) = self.program else {
+            return;
+        };
+        let Some(owner) = program.data_definition_by_symbol(symbol) else {
+            return;
+        };
+        if !owner.type_parameters.is_empty()
+            || self
+                .target_trees
+                .type_reference_table
+                .find_named_type_reference(symbol)
+                .is_some()
+        {
+            return;
+        }
+        self.target_trees
+            .type_reference_table
+            .insert(typed::types::TypeReferenceNode::Named {
+                symbol,
+                name: lower_name(&owner.name),
+            });
+    }
+
+    pub(super) fn finalize_generated_call_selection(
+        &mut self,
+        expression: resolved::expression::ExpressionHandle,
+        selected_target: symbols::SymbolHandle,
+    ) -> Result<(), Diagnostic> {
+        let occurrences = self
+            .source
+            .authored_selection_occurrences(expression)
+            .filter(|occurrence| {
+                self.target_trees
+                    .authored_declaration_selections()
+                    .get(*occurrence)
+                    .is_some_and(|selection| {
+                        selection.kind()
+                            == crate::declaration_selection::AuthoredDeclarationSelectionKind::Call
+                    })
+            })
+            .collect::<Vec<_>>();
+        let [occurrence] = occurrences.as_slice() else {
+            return Err(Diagnostic::error(format!(
+                "rewritten call retains {} call selections; expected one",
+                occurrences.len()
+            )));
+        };
+
+        crate::expressions::call_and_product_selections::bind_generated_call_selection(
+            self.target_trees,
+            *occurrence,
+            selected_target,
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn lower(
+        &mut self,
+        expression: resolved::expression::ExpressionHandle,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        if !expression.is_valid() {
+            return Ok(typed::expression::ExpressionHandle::invalid());
+        }
+        if let Some((_, _, lowered)) =
+            self.lowered_expressions
+                .iter()
+                .find(|(source, fact_position, _)| {
+                    *source == expression && *fact_position == self.fact_position
+                })
+        {
+            return Ok(*lowered);
+        }
+        let source_span = self.source.source_span(expression);
+        let authored_selection_occurrences = self
+            .source
+            .authored_selection_occurrences(expression)
+            .collect::<Vec<_>>();
+        let lowered = self.lower_node(expression)?;
+        // `self` in a domain predicate lowers to the subject the
+        // membership supplied. That handle is the subject's own
+        // occurrence: stamping the `self` site's span, name or
+        // selections onto it would move every later diagnostic
+        // about the subject into the domain's declaration.
+        if self
+            .symbol_substitution
+            .is_some_and(|(_, substitution)| substitution == lowered)
+        {
+            return Ok(lowered);
+        }
+        if let resolved::expression::ExpressionNode::Call(source_call) =
+            self.source.expression(expression)
+        {
+            let mut own = None;
+            for &occurrence in &authored_selection_occurrences {
+                let Some(program) = self.program else {
+                    continue;
+                };
+                let selection = program
+                    .authored_declaration_selections()
+                    .get(occurrence)
+                    .ok_or_else(|| {
+                        Diagnostic::error("typing call lost its source selection occurrence")
+                    })?;
+                if selection.kind()
+                    != crate::declaration_selection::AuthoredDeclarationSelectionKind::Call
+                    || selection.source_span() != source_call.target.source_span()
+                {
+                    continue;
+                }
+                if own.is_some_and(|previous| previous != occurrence) {
+                    return Err(Diagnostic::error(
+                        "typing call has conflicting source-owned Call occurrences",
+                    )
+                    .with_source_span(source_call.target.source_span()));
+                }
+                own = Some(occurrence);
+            }
+            if let Some(occurrence) = own
+                && let typed::expression::ExpressionNode::Call(call) =
+                    self.target().expression(lowered)
+            {
+                let selected = call.target_symbol;
+                // A generated call owns the occurrence only when
+                // the answer the author got is that call's target.
+                let owned = if call.build_selection.is_valid() {
+                    crate::expressions::call_and_product_selections::bind_generated_call_selection(
+                        self.target_trees,
+                        occurrence,
+                        selected,
+                    )?
+                } else {
+                    !crate::expressions::call_and_product_selections::names_replaced_prelude_operation(
+                        self.target_trees,
+                        occurrence,
+                        selected,
+                    )
+                };
+                if !owned {
+                    own = None;
+                }
+            }
+            if let typed::expression::ExpressionNode::Call(call) =
+                self.target().expression_mut(lowered)
+            {
+                call.authored_call_selection = own;
+            }
+        }
+        if matches!(self.target().expression(lowered), typed::expression::ExpressionNode::Call(call) if call.layout_query.is_some())
+        {
+            let result = self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::U64)?;
+            self.target()
+                .set_constructed_value_type_reference(lowered, result);
+        }
+        if matches!(self.target().expression(lowered), typed::expression::ExpressionNode::Call(call) if call.native_code_layout.is_some())
+        {
+            let result = crate::expressions::expression::native_code_layout::result_type(
+                self.program,
+                self.target_trees,
+            )?;
+            self.target()
+                .set_constructed_value_type_reference(lowered, result);
+        }
+        let source_program = self.program;
+        if matches!(self.target().expression(lowered), typed::expression::ExpressionNode::Call(call)
+if source_program.and_then(|program| program.symbols.builtin_function_for_symbol(call.target_symbol))
+    == Some(symbols::BuiltinFunction::AddressOf) && !call.receiver.is_valid()
+    && call.machine_arguments.is_empty() && call.arguments.len() == 1)
+        {
+            let result = self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::Address)?;
+            self.target()
+                .set_constructed_value_type_reference(lowered, result);
+        }
+        // Constant evaluation can replace this use with an array literal.
+        // Bind its contextual carrier while the source still names the declaration.
+        if let Some(program) = self.program
+            && let Some(carrier @ TypeReference::FixedArray(_)) =
+                super::member_binding::constant_use_type(program, self.source, expression)
+        {
+            let exposure = self.source.authored_expression_exposure(expression).unwrap_or(
+                crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
+            );
+            let carrier = lower_type_reference_into_trees_with_exposure(
+                program,
+                self.target_trees,
+                carrier,
+                exposure,
+            )?;
+            self.target()
+                .set_constructed_value_type_reference(lowered, carrier);
+        }
+        self.target().set_source_span(lowered, source_span);
+        let unresolved_name = self.source.unresolved_name(expression);
+        self.target().set_unresolved_name(lowered, unresolved_name);
+        self.target()
+            .attach_authored_selection_occurrences(lowered, authored_selection_occurrences);
+        super::member_binding::finalize_authored_member_selection(self.target_trees, lowered)?;
+        self.lowered_expressions
+            .push((expression, self.fact_position, lowered));
+        let authored = self.source.materialization_source(expression);
+        if authored.is_valid() {
+            let authored = self.lower_value(authored)?;
+            self.target()
+                .retain_materialization_source(lowered, authored);
+        }
+        Ok(lowered)
+    }
+
+    fn lower_value(
+        &mut self,
+        expression: resolved::expression::ExpressionHandle,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        let fact_position = self.fact_position;
+        self.fact_position = false;
+        let lowered = self.lower(expression);
+        self.fact_position = fact_position;
+        lowered
+    }
+
+    fn lower_node(
+        &mut self,
+        expression: resolved::expression::ExpressionHandle,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        let node = self.source.expression(expression);
+        let resolved::expression::ExpressionNode::Binary(binary) = node else {
+            return self.lower_nonbinary_node(expression, node);
+        };
+        if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact
+            && !self.admits_policy_operators
+        {
+            return Err(Diagnostic::error(format!(
+                "the policy operator `{}{}` is supported only in executable machine code, contracts and mathematical definitions; this position cannot use a suffixed operator yet",
+                binary.operator.display_name(),
+                binary.policy.operator_suffix(),
+            ))
+            .with_source_span(self.source.source_span(expression)));
+        }
+        self.lower_binary_node(binary)
+    }
+
+    fn lower_binary_node(
+        &mut self,
+        binary: &resolved::expression::TableBinaryExpression,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        let logical_children = matches!(
+            binary.operator,
+            resolved::expression::BinaryOperator::And
+                | resolved::expression::BinaryOperator::Or
+                | resolved::expression::BinaryOperator::Equal
+                | resolved::expression::BinaryOperator::NotEqual
+        );
+        let left = if logical_children {
+            self.lower(binary.left)?
+        } else {
+            self.lower_value(binary.left)?
+        };
+        let right = if logical_children {
+            self.lower(binary.right)?
+        } else {
+            self.lower_value(binary.right)?
+        };
+        if matches!(
+            self.target_trees.expression_table.expression(left),
+            typed::expression::ExpressionNode::TypeExpression(_)
+        ) && matches!(
+            self.target_trees.expression_table.expression(right),
+            typed::expression::ExpressionNode::TypeExpression(_)
+        ) {
+            self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::Bool)?;
+        }
+        // A suffixed operator keeps its policy on the node: the
+        // operand carrier is not known yet, so preparation types
+        // it once the whole program is lowered.
+        Ok(self
+            .target()
+            .insert(typed::expression::ExpressionNode::Binary(
+                typed::expression::TableBinaryExpression {
+                    left,
+                    operator: lower_binary_operator(binary.operator),
+                    right,
+                    policy: binary.policy,
+                    policy_operands: None,
+                    negation: binary.negation,
+                },
+            )))
+    }
+
+    fn lower_nonbinary_node(
+        &mut self,
+        expression: resolved::expression::ExpressionHandle,
+        node: &resolved::expression::ExpressionNode,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        match node {
+            resolved::expression::ExpressionNode::Block(block) => {
+                self.lower_block(expression, *block)
+            }
+            resolved::expression::ExpressionNode::Match(dispatch) => self.lower_match(*dispatch),
+            resolved::expression::ExpressionNode::SavedSubject(saved) => {
+                self.lower_saved_subject(*saved)
+            }
+            resolved::expression::ExpressionNode::ArrayLiteral(values) => {
+                let values = self.lower_expression_handle_span(*values)?;
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::ArrayLiteral(values)))
+            }
+            resolved::expression::ExpressionNode::Atomic(atomic) => {
+                if !atomic.result_custody.is_valid_for(atomic.ordering)
+                    || (atomic.result_custody.has_structural_result() && atomic.result.is_valid())
+                {
+                    return Err(Diagnostic::error(
+                        "atomic expression result custody does not match its operation axis",
+                    ));
+                }
+                let value = self.lower_value(atomic.value)?;
+                let result = if atomic.result.is_valid() {
+                    self.lower_value(atomic.result)?
+                } else {
+                    typed::expression::ExpressionHandle::invalid()
+                };
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Atomic(
+                        typed::expression::TableAtomicExpression {
+                            value,
+                            exchange_operands: None,
+                            result,
+                            ordering: atomic.ordering,
+                            result_custody: atomic.result_custody,
+                        },
+                    )))
+            }
+            resolved::expression::ExpressionNode::Binary(_) => {
+                unreachable!("binary expressions use the stack-bounded lowering path")
+            }
+            resolved::expression::ExpressionNode::Boolean(value) => Ok(self
+                .target()
+                .insert(typed::expression::ExpressionNode::Boolean(*value))),
+            resolved::expression::ExpressionNode::Cast(cast) => {
+                let value = self.lower_value(cast.value)?;
+                let program = self.program.ok_or_else(|| {
+                    Diagnostic::error(
+                        "cast target type lowering requires the enclosing resolved program",
+                    )
+                })?;
+                let exposure = self.source.authored_expression_exposure(expression).unwrap_or(
+        crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
+    );
+                let target_type = lower_type_reference_into_trees_with_exposure(
+                    program,
+                    self.target_trees,
+                    program.child_type_reference(cast.target_type),
+                    exposure,
+                )?;
+                let target_label = lower_name_path_members_into_table(
+                    self.source,
+                    self.target(),
+                    cast.target_label,
+                );
+                let semantic_domain = lower_name_path_members_into_table(
+                    self.source,
+                    self.target(),
+                    cast.semantic_domain,
+                );
+                let semantic_domain_arguments = program
+                    .child_type_references(cast.semantic_domain_arguments)
+                    .iter()
+                    .map(|argument| {
+                        lower_type_reference_into_trees_with_exposure(
+                            program,
+                            self.target_trees,
+                            argument,
+                            exposure,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let semantic_domain_arguments = self
+                    .target_trees
+                    .type_reference_table
+                    .insert_type_reference_handles(semantic_domain_arguments);
+                // A domain entry has no carrier until its run is accounted for.
+                if semantic_domain.is_empty()
+                    && !cast.form.is_recast()
+                    && cast.form.entry().is_none()
+                {
+                    crate::types::type_reference::retain_arithmetic_result_type(
+                        &program.symbols,
+                        &mut self.target_trees.type_reference_table,
+                        target_type,
+                        Some(cast.domain),
+                    );
+                }
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Cast(
+                        typed::expression::TableCastExpression {
+                            value,
+                            target_type,
+                            operand_type: Default::default(),
+                            recast_storage_type: Default::default(),
+                            result_type: typed::types::TypeReferenceHandle::invalid(),
+                            target_label,
+                            domain: cast.domain,
+                            semantic_domain,
+                            semantic_domain_arguments,
+                            semantic_domain_symbol: cast.semantic_domain_symbol,
+                            semantic_domain_id: semantic_vocabulary::SemanticDomainId::NULL,
+                            form: cast.form,
+                        },
+                    )))
+            }
+            resolved::expression::ExpressionNode::Call(call) => {
+                if let Some(program) = self.program
+                    && let Some(operation) = crate::expressions::atomic_calls::select_expression(
+                        program,
+                        self.source,
+                        call,
+                    )?
+                {
+                    let receiver = self.lower_value(operation.receiver)?;
+                    let operands = operation
+                        .operands
+                        .iter()
+                        .map(|operand| self.lower_value(*operand))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let event = operation.value(
+                        &mut self.target_trees.expression_table,
+                        receiver,
+                        operands,
+                    )?;
+                    operation.publish(
+                        self.target_trees,
+                        event,
+                        self.source.authored_selection_occurrences(expression),
+                    )?;
+                    return Ok(event);
+                }
+                if crate::expressions::runtime_callables::callee_is_value(
+                    self.program,
+                    self.source,
+                    call.callee,
+                ) {
+                    let callee = self.lower_value(call.callee)?;
+                    let arguments = self.lower_expression_handle_span(call.arguments)?;
+                    let machine_arguments = crate::signatures::lexical_context::call_arguments(
+                        self.program,
+                        self.target_trees,
+                        self.source.authored_expression_exposure(expression),
+                        symbols::SymbolHandle::invalid(),
+                        &call.machine_arguments,
+                        &self
+                            .source
+                            .authored_selection_occurrences(expression)
+                            .collect::<Vec<_>>(),
+                    )?;
+                    return Ok(self
+                        .target()
+                        .insert(typed::expression::ExpressionNode::Call(
+                            typed::expression::TableCallExpression {
+                                runtime_call: Some(typed::callable_values::RuntimeCallBinding {
+                                    callee,
+                                    contract: Default::default(),
+                                }),
+                                target: lower_name(&call.target),
+                                machine_arguments,
+                                arguments,
+                                evidence_arguments: call
+                                    .evidence_arguments
+                                    .iter()
+                                    .map(lower_name)
+                                    .collect::<Vec<_>>()
+                                    .into_boxed_slice(),
+                                operational_acknowledgement: call.operational_acknowledgement,
+                                ..Default::default()
+                            },
+                        )));
+                }
+                if !call.receiver.is_valid()
+                    && call.target.as_str() == symbols::BuiltinFunction::IntegerEmbed.name()
+                    && self.program.is_some_and(|program| {
+                        program
+                            .symbols
+                            .builtin_function_for_symbol(call.target_symbol)
+                            == Some(symbols::BuiltinFunction::IntegerEmbed)
+                    })
+                {
+                    self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::Int)?;
+                }
+                if call.callback_result_relation.is_valid() {
+                    if !self.proof_context {
+                        return Err(Diagnostic::error(
+                            "a callback result relation `F::ensures(...)` is proof-only and cannot appear in a runtime value expression",
+                        ));
+                    }
+                    if !call.machine_arguments.is_empty() || !call.evidence_arguments.is_empty() {
+                        return Err(Diagnostic::error(
+                            "a callback result relation `F::ensures(...)` accepts only value arguments and its result subject",
+                        ));
+                    }
+                }
+                if let Some(program) = self.program
+                    && is_proposition_call_target(&program.symbols, call.target_symbol)
+                    && !self.proof_context
+                {
+                    return Err(Diagnostic::error(
+                        "a proposition application is proof-only and cannot appear in a runtime value expression",
+                    ));
+                }
+                if let Some(program) = self.program {
+                    let facet = crate::expressions::product_selections::test_group_facet(
+                        program,
+                        self.source,
+                        call.receiver,
+                        call.target_symbol,
+                        call.target.as_str(),
+                        call.arguments.len(),
+                    );
+                    let namespace = if let Some(build) = facet {
+                        build
+                    } else if call.receiver.is_valid() {
+                        match self.source.expression(call.receiver) {
+                            resolved::expression::ExpressionNode::Name(path) => path.symbol,
+                            _ => symbols::SymbolHandle::invalid(),
+                        }
+                    } else {
+                        symbols::SymbolHandle::invalid()
+                    };
+                    let query_arguments = self.source.expression_handles(call.arguments);
+                    let query_operand = if query_arguments.len() == 1 {
+                        Some(self.source.expression(query_arguments[0]))
+                    } else {
+                        None
+                    };
+                    let query_members = match query_operand {
+                        Some(resolved::expression::ExpressionNode::Name(path)) => {
+                            self.source.name_path_members(path.members)
+                        }
+                        _ => &[],
+                    };
+                    if call.machine_arguments.is_empty()
+                        && call.evidence_arguments.is_empty()
+                        && let Some(request) =
+                            crate::expressions::product_queries::description_request(
+                                program,
+                                call.target_symbol,
+                                call.receiver.is_valid().then_some(namespace),
+                                query_operand,
+                                query_members,
+                                self.source.source_span(expression),
+                            )
+                    {
+                        let query = crate::expressions::build_selections::lower(
+                            program,
+                            self.target_trees,
+                            request,
+                            Vec::new(),
+                            self.source_owner,
+                            Vec::new(),
+                            call.operational_acknowledgement,
+                        )?;
+                        let typed::expression::ExpressionNode::Call(generated) =
+                            self.target_trees.expression_table.expression(query)
+                        else {
+                            unreachable!()
+                        };
+                        let selected = generated.target_symbol;
+                        self.finalize_generated_call_selection(expression, selected)?;
+                        return Ok(query);
+                    }
+                    if let Some(operation) = crate::expressions::product_queries::operation(
+                        program,
+                        call.target_symbol,
+                        call.receiver.is_valid().then_some(namespace),
+                    ) {
+                        if !call.machine_arguments.is_empty() || !call.evidence_arguments.is_empty()
+                        {
+                            return Err(Diagnostic::error(
+                                "Product queries accept only their ordinary value arguments",
+                            ));
+                        }
+                        let arguments = self
+                            .source
+                            .expression_handles(call.arguments)
+                            .to_vec()
+                            .into_iter()
+                            .map(|argument| self.lower_value(argument))
+                            .collect::<Result<Vec<_>, Diagnostic>>()?;
+                        let selected = operation.target;
+                        let query = crate::expressions::product_queries::lower(
+                            program,
+                            self.target_trees,
+                            operation,
+                            arguments,
+                            self.source.source_span(expression),
+                            call.operational_acknowledgement,
+                        )?;
+                        self.finalize_generated_call_selection(expression, selected)?;
+                        return Ok(query);
+                    }
+                    if let Some(request) = crate::expressions::product_selections::request(
+                        program,
+                        self.target_trees,
+                        self.source.authored_expression_exposure(expression),
+                        &self
+                            .source
+                            .authored_selection_occurrences(expression)
+                            .collect::<Vec<_>>(),
+                        namespace,
+                        call.target_symbol,
+                        call.target.as_str(),
+                        &call.machine_arguments,
+                        call.arguments.len() + usize::from(facet.is_some()),
+                        call.evidence_arguments.len(),
+                        self.source.source_span(expression),
+                    )? {
+                        let arguments = match facet {
+                            Some(_) => vec![call.receiver],
+                            None => self.source.expression_handles(call.arguments).to_vec(),
+                        }
+                        .into_iter()
+                        .map(|argument| self.lower_value(argument))
+                        .collect::<Result<Vec<_>, Diagnostic>>()?;
+                        return crate::expressions::build_selections::lower(
+                            program,
+                            self.target_trees,
+                            request.request,
+                            request.inputs,
+                            self.source_owner,
+                            arguments,
+                            call.operational_acknowledgement,
+                        );
+                    }
+                }
+                let quotient_operation = self.lower_quotient_operation_request(call)?;
+                let private_layout_operation = self.lower_private_layout_operation_request(call)?;
+                let installed_interrupt_operation =
+                    crate::expressions::installed_interrupts::lower_request(
+                        self.program,
+                        self.target_trees,
+                        self.source.authored_expression_exposure(expression),
+                        &self
+                            .source
+                            .authored_selection_occurrences(expression)
+                            .collect::<Vec<_>>(),
+                        call.target_symbol,
+                        &call.machine_arguments,
+                    )?;
+                let layout_query = self.lower_data_layout_query(expression, call)?;
+                let native_code_layout = if self.program.and_then(|program| {
+                    program
+                        .symbols
+                        .builtin_function_for_symbol(call.target_symbol)
+                }) == Some(symbols::BuiltinFunction::CodeLayout)
+                    && !call.receiver.is_valid()
+                {
+                    Some(lower_request(
+                        self.program,
+                        self.target_trees,
+                        self.source.authored_expression_exposure(expression),
+                        &call.machine_arguments,
+                        call.arguments.len(),
+                        call.evidence_arguments.len(),
+                    )?)
+                } else {
+                    None
+                };
+                let receiver =
+                    if quotient_operation.is_some() || call.callback_result_relation.is_valid() {
+                        typed::expression::ExpressionHandle::invalid()
+                    } else {
+                        self.lower_optional(call.receiver)?
+                    };
+                let arguments = self.lower_expression_handle_span(call.arguments)?;
+                let target_symbol = if !call.target_symbol.is_valid() {
+                    self.program
+                        .map(|program| {
+                            let declared = super::declared_receiver_method_target(
+                                program,
+                                self.source,
+                                call.receiver,
+                                &call.target,
+                            );
+                            if declared.is_valid() {
+                                return declared;
+                            }
+                            crate::expressions::call_results::computed_receiver_method_target(
+                                program,
+                                &self.target_trees.expression_table,
+                                receiver,
+                                &call.target,
+                            )
+                        })
+                        .unwrap_or_default()
+                } else {
+                    call.target_symbol
+                };
+                if !call.target_symbol.is_valid()
+                    && let Some(program) = self.program
+                    && program.machines.iter().any(|machine| {
+                        machine.has_structural_type_equations
+                            && machine.symbol == program.symbols.get(target_symbol).parent
+                    })
+                {
+                    return Err(Diagnostic::error(
+            "late-selected receiver method retains an undischarged structural type equation; use a closed explicitly selected receiver",
+        ).with_source_span(call.target.source_span()));
+                }
+                let machine_arguments = if private_layout_operation.is_some()
+                    || quotient_operation.is_some()
+                    || layout_query.is_some()
+                    || native_code_layout.is_some()
+                {
+                    Box::default()
+                } else {
+                    crate::signatures::lexical_context::call_arguments(
+                        self.program,
+                        self.target_trees,
+                        self.source.authored_expression_exposure(expression),
+                        target_symbol,
+                        if installed_interrupt_operation.is_some() {
+                            &call.machine_arguments[2..]
+                        } else {
+                            &call.machine_arguments
+                        },
+                        &self
+                            .source
+                            .authored_selection_occurrences(expression)
+                            .collect::<Vec<_>>(),
+                    )?
+                };
+                let requirement_application = if call.requirement_application.is_valid() {
+                    let program = self.program.ok_or_else(|| {
+                        Diagnostic::error(
+                            "an applied requirement call requires its resolved program",
+                        )
+                    })?;
+                    lower_type_reference_into_trees_with_exposure(
+                        program,
+                        self.target_trees,
+                        program.child_type_reference(call.requirement_application),
+                        self.source.authored_expression_exposure(expression),
+                    )?
+                } else {
+                    typed::types::TypeReferenceHandle::invalid()
+                };
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Call(
+                        typed::expression::TableCallExpression {
+                            runtime_call: None,
+                            authored_call_selection: None,
+                            authored_call_binding: call.authored_call_binding,
+                            authored_machine_application: Default::default(),
+                            exact_coercion_target: typed::types::TypeReferenceHandle::invalid(),
+                            requirement_application,
+                            receiver,
+                            target_symbol,
+                            target: lower_name(&call.target),
+                            static_machine_parameter: symbols::SymbolHandle::invalid(),
+                            callback_result_relation: call.callback_result_relation,
+                            static_requirement_dispatch: None,
+                            machine_arguments,
+                            quotient_operation,
+                            private_layout_operation,
+                            installed_interrupt_operation,
+                            layout_query,
+                            native_code_layout,
+                            build_selection: Default::default(),
+                            arguments,
+                            evidence_arguments: call
+                                .evidence_arguments
+                                .iter()
+                                .map(lower_name)
+                                .collect::<Vec<_>>()
+                                .into_boxed_slice(),
+                            operational_acknowledgement: call.operational_acknowledgement,
+                        },
+                    )))
+            }
+            resolved::expression::ExpressionNode::UndeterminedNaN(format) => Ok(self
+                .target()
+                .insert(typed::expression::ExpressionNode::UndeterminedNaN(*format))),
+            resolved::expression::ExpressionNode::Float(value) => {
+                if let Some(format) = value.landing() {
+                    self.retain_builtin_type_reference(
+                        crate::types::typing_queries::float_literal_atom(format),
+                    )?;
+                }
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Float(value.clone())))
+            }
+            resolved::expression::ExpressionNode::Indexed(indexed) => {
+                let collection = self.lower_value(indexed.collection)?;
+                let index = self.lower_value(indexed.index)?;
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Indexed(
+                        typed::expression::TableIndexedExpression { collection, index },
+                    )))
+            }
+            resolved::expression::ExpressionNode::Integer(value) => {
+                if let Some(landing) = value.landing() {
+                    /*
+                        numeric_values.md, "Literal landing and
+                        destinations": "A suffix lands its literal
+                        at that occurrence", and integer landing
+                        requires the "destination range where
+                        bounded". `1i1` and `8192u13` name a value
+                        their own carrier does not hold, whatever
+                        policy the surrounding operation selects.
+                    */
+                    if let numeric_literals::LandedIntegerType::Fixed(carrier) = landing.landed_type
+                        && !value
+                            .value_bignum()
+                            .is_some_and(|exact| carrier.admits(&exact))
+                    {
+                        return Err(Diagnostic::error(format!(
+                            "integer literal `{}` is outside `{carrier}`: a suffix \
+                             lands the literal in that type, which does not hold \
+                             this value",
+                            value.canonical_spelling().as_str(),
+                        ))
+                        .with_source_span(self.source.source_span(expression)));
+                    }
+                    self.retain_builtin_type_reference(typed::types::builtin_type_atom(
+                        landing.landed_type,
+                    ))?;
+                }
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Integer(value.clone())))
+            }
+            resolved::expression::ExpressionNode::Membership(membership) => {
+                self.lower_membership_expression(expression, membership)
+            }
+            resolved::expression::ExpressionNode::Member(member) if member.position.is_some() => {
+                let field = self.positional_member(member, expression)?;
+                let selection = typed::expression::MemberSelection::Field(field.0);
+                let receiver = self.lower_value(member.receiver)?;
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Member(
+                        typed::expression::TableMemberExpression {
+                            receiver,
+                            selection,
+                            member: field.1,
+                            case_variant: None,
+                        },
+                    )))
+            }
+            resolved::expression::ExpressionNode::Member(member) => {
+                let (mut selection, case_variant) =
+                    super::member_binding::selected_member(self.program, self.source, member)?;
+                if selection == typed::expression::MemberSelection::Unresolved
+                    && case_variant.is_none()
+                    && let Some(program) = self.program
+                    && let Some(field) = self
+                        .types_at(program, member.receiver)
+                        .projection_field(member)?
+                {
+                    selection = typed::expression::MemberSelection::Field(field);
+                }
+                if matches!(
+                    selection,
+                    typed::expression::MemberSelection::CollectionMeasure(
+                        CollectionMeasure::Length
+                    )
+                ) {
+                    self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::U64)?;
+                }
+                let receiver = self.lower_value(member.receiver)?;
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Member(
+                        typed::expression::TableMemberExpression {
+                            receiver,
+                            selection,
+                            member: lower_name(&member.member),
+                            case_variant: case_variant.as_ref().map(lower_name),
+                        },
+                    )))
+            }
+            resolved::expression::ExpressionNode::Borrow(expression) => {
+                let target = self.lower_value(expression.target)?;
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Borrow(
+                        typed::expression::TableBorrowExpression {
+                            target,
+                            access: expression.access,
+                        },
+                    )))
+            }
+            resolved::expression::ExpressionNode::Name(path) => {
+                if self.program.is_some_and(|program| {
+                    program.symbols.builtin_type_member(path.symbol)
+                        == Some(symbols::BuiltinTypeMember::AddressBound)
+                }) {
+                    self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::Int)?;
+                }
+                if let Some(program) = self.program
+                    && program.symbols.get(path.symbol).kind == symbols::SymbolKind::Variant
+                {
+                    self.retain_data_type_reference(program.symbols.get(path.symbol).parent);
+                }
+                if let Some((symbol, substitution)) = self.symbol_substitution
+                    && symbol.is_valid()
+                    && path.symbol == symbol
+                    && path.head_symbol == symbol
+                    && path.members.count() == 1
+                    && !path.static_application.is_valid()
+                    && self.source.name_path_member_symbols(path.member_symbols) == [symbol]
+                {
+                    return Ok(substitution);
+                }
+                let static_application = if path.static_application.is_valid() {
+                    let selected = self
+                        .source
+                        .static_member(path.static_application)
+                        .ok_or_else(|| {
+                            Diagnostic::error("declaration path lost its owned static application")
+                        })?;
+                    let selected = lower_static_machine_argument_with_occurrences(
+                        self.program,
+                        self.target_trees,
+                        self.source.authored_expression_exposure(expression),
+                        selected,
+                        &self
+                            .source
+                            .authored_selection_occurrences(expression)
+                            .collect::<Vec<_>>(),
+                    )?;
+                    // An uninvoked data application already has its complete
+                    // type reference. Publish it as a type operand while it
+                    // still has the constructor's source and substitutions.
+                    if selected.type_reference.is_valid()
+                        && !selected.symbol.is_valid()
+                        && selected.application.is_none()
+                        && selected.const_literal.is_none()
+                        && selected.evidence_projection.is_none()
+                    {
+                        return Ok(self.target().insert(
+                            typed::expression::ExpressionNode::TypeExpression(
+                                selected.type_reference,
+                            ),
+                        ));
+                    }
+                    self.target().insert_static_member(selected)
+                } else {
+                    arena::Handle::invalid()
+                };
+                let mut lowered =
+                    lower_table_name_path_node_into_table(self.source, self.target(), path);
+                lowered.static_application = static_application;
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Name(lowered)))
+            }
+            resolved::expression::ExpressionNode::Range(range) => {
+                let start = self.lower_optional(range.start)?;
+                let end = self.lower_optional(range.end)?;
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Range(
+                        typed::expression::TableRangeExpression {
+                            start,
+                            end,
+                            end_inclusive: range.end_inclusive,
+                        },
+                    )))
+            }
+            resolved::expression::ExpressionNode::StructLiteral(struct_literal) => {
+                let application_type =
+                    self.lower_application_type(struct_literal.application_type, expression)?;
+
+                self.retain_data_type_reference(struct_literal.type_symbol);
+                let omitted = self.nullary_erased_initializers(struct_literal);
+                let mut fields = self.lower_struct_literal_field_span(struct_literal.fields)?;
+                for initializer in omitted {
+                    let value = self.synthesize_nullary_initializer(&initializer);
+                    self.target().push_struct_field(
+                        &mut fields,
+                        typed::expression::TableStructLiteralField {
+                            name: lower_name(&initializer.field_name),
+                            field_symbol: initializer.field_symbol,
+                            value,
+                        },
+                    );
+                }
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::StructLiteral(
+                        typed::expression::TableStructLiteral {
+                            package: None,
+                            zero_omitted_fields: struct_literal.zero_omitted_fields,
+                            application_type,
+                            type_name: lower_name(&struct_literal.type_name),
+                            type_symbol: struct_literal.type_symbol,
+                            case_name: struct_literal.case_name.as_ref().map(lower_name),
+                            case_symbol: struct_literal.case_symbol,
+                            fields,
+                        },
+                    )))
+            }
+            resolved::expression::ExpressionNode::String(value) => {
+                let literal = self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::String(value.clone()));
+                let element = self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::U8)?;
+                if element.is_valid() {
+                    let types = &mut self.target_trees.type_reference_table;
+                    let referee = types.insert(typed::types::TypeReferenceNode::Slice {
+                        element_type: element,
+                    });
+                    let view = types.insert(typed::types::TypeReferenceNode::Reference {
+                        referee,
+                        access: language_core::ReferenceAccess::Shared,
+                        lifetime: None,
+                    });
+                    self.target()
+                        .set_constructed_value_type_reference(literal, view);
+                }
+                Ok(literal)
+            }
+            resolved::expression::ExpressionNode::Unary(unary) => {
+                let operand = if unary.operator == resolved::expression::UnaryOperator::LogicalNot {
+                    self.lower(unary.operand)?
+                } else {
+                    self.lower_value(unary.operand)?
+                };
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::Unary(
+                        typed::expression::TableUnaryExpression {
+                            operator: lower_unary_operator(unary.operator),
+                            operand,
+                        },
+                    )))
+            }
+            resolved::expression::ExpressionNode::TypeExpression(type_reference) => {
+                let program = self.program.ok_or_else(|| {
+                    Diagnostic::error("static type operand requires its resolved program")
+                })?;
+                let exposure = self.source.authored_expression_exposure(expression).unwrap_or(
+        crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
+    );
+                let reference = lower_type_reference_into_trees_with_exposure(
+                    program,
+                    self.target_trees,
+                    program.child_type_reference(*type_reference),
+                    exposure,
+                )?;
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::TypeExpression(reference)))
+            }
+            resolved::expression::ExpressionNode::ZeroValue(type_reference) => {
+                let program = self.program.ok_or_else(|| {
+                    Diagnostic::error(
+                        "zero-value type lowering requires the enclosing resolved program",
+                    )
+                })?;
+                if let Some(quotient) = quotient_zero_value_target(
+                    program,
+                    program.child_type_reference(*type_reference),
+                ) {
+                    return Err(Diagnostic::error(format!(
+                        "`zero_value::<{quotient}>()` cannot observe or choose a retained quotient representative: quotient values are opaque and have no compiler-verified canonical representative; use a named lifted operation with its role-correctness contract"
+                    )));
+                }
+                let exposure = self.source.authored_expression_exposure(expression).unwrap_or(
+        crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
+    );
+                let type_reference = lower_type_reference_into_trees_with_exposure(
+                    program,
+                    self.target_trees,
+                    program.child_type_reference(*type_reference),
+                    exposure,
+                )?;
+                Ok(self
+                    .target()
+                    .insert(typed::expression::ExpressionNode::ZeroValue(type_reference)))
+            }
+        }
+    }
+
+    fn lower_quotient_operation_request(
+        &mut self,
+        call: &resolved::expression::TableCallExpression,
+    ) -> Result<Option<typed::expression::QuotientOperationRequest>, Diagnostic> {
+        let Some(program) = self.program else {
+            return Ok(None);
+        };
+        let Some(function) = program
+            .symbols
+            .builtin_function_for_symbol(call.target_symbol)
+        else {
+            return Ok(None);
+        };
+        let kind = match function {
+            symbols::BuiltinFunction::QuotientLift => {
+                typed::expression::QuotientOperationKind::Lift
+            }
+            symbols::BuiltinFunction::QuotientDefine => {
+                typed::expression::QuotientOperationKind::Define
+            }
+            _ => return Ok(None),
+        };
+        if call.receiver.is_valid() {
+            return Err(Diagnostic::error(
+                "a quotient operation selects a static declaration, not a runtime receiver",
+            ));
+        }
+        let operation_name = function.name();
+        let (representative_operation, selected_theorems) = call
+.machine_arguments
+.split_first()
+.ok_or_else(|| Diagnostic::error(format!(
+    "`{operation_name}` requires a representative operation and its canonical theorem evidence",
+)))?;
+        let expected_theorem_count = match kind {
+            typed::expression::QuotientOperationKind::Define => 1,
+            typed::expression::QuotientOperationKind::Lift => {
+                if selected_theorems.len() == 1 || selected_theorems.len() == 2 {
+                    selected_theorems.len()
+                } else {
+                    return Err(Diagnostic::error(
+                        "`Quotient::lift` requires `F, Congruence` or `F, Congruence, Transport` in canonical role order",
+                    ));
+                }
+            }
+        };
+        if selected_theorems.len() != expected_theorem_count {
+            return Err(Diagnostic::error(
+                "`Quotient::define` requires exactly `F, Congruence`; forward transport is not a `define` role",
+            ));
+        }
+        if representative_operation.const_literal.is_some()
+            || representative_operation.evidence_projection.is_some()
+            || !representative_operation.symbol.is_valid()
+            || program.symbols.get(representative_operation.symbol).kind
+                != symbols::SymbolKind::State
+        {
+            return Err(Diagnostic::error(format!(
+                "the first static argument to `{operation_name}` must resolve exactly to a representative machine entry",
+            )));
+        }
+        for (position, selected_theorem) in selected_theorems.iter().enumerate() {
+            if selected_theorem.const_literal.is_some()
+                || selected_theorem.evidence_projection.is_some()
+                || !selected_theorem.symbol.is_valid()
+                || program.symbols.get(selected_theorem.symbol).kind != symbols::SymbolKind::State
+            {
+                return Err(Diagnostic::error(format!(
+                    "static theorem argument {} to `{operation_name}` must resolve exactly to one resultless theorem machine entry; conformance or structural proof discovery is not permitted",
+                    position + 2,
+                )));
+            }
+        }
+
+        let theorem_evidence = selected_theorems
+            .iter()
+            .enumerate()
+            .map(|(position, selected)| {
+                Ok(typed::expression::QuotientTheoremSelection {
+                    role: if position == 0 {
+                        typed::expression::QuotientTheoremRole::Congruence
+                    } else {
+                        typed::expression::QuotientTheoremRole::ForwardPreconditionTransport
+                    },
+                    application: lower_static_machine_argument(
+                        self.program,
+                        self.target_trees,
+                        None,
+                        selected,
+                    )?,
+                })
+            })
+            .collect::<Result<Vec<_>, Diagnostic>>()?
+            .into_boxed_slice();
+
+        Ok(Some(typed::expression::QuotientOperationRequest {
+            kind,
+            representative_operation: lower_static_machine_argument(
+                self.program,
+                self.target_trees,
+                None,
+                representative_operation,
+            )?,
+            theorem_evidence,
+        }))
+    }
+
+    fn lower_private_layout_operation_request(
+        &mut self,
+        call: &resolved::expression::TableCallExpression,
+    ) -> Result<Option<typed::expression::PrivateLayoutOperationRequest>, Diagnostic> {
+        let Some(program) = self.program else {
+            return Ok(None);
+        };
+        if !call.target_symbol.is_valid()
+            || program.symbols.get(call.target_symbol).kind != symbols::SymbolKind::State
+        {
+            return Ok(None);
+        }
+        let owner = program.symbols.get(call.target_symbol).parent;
+        if program.symbols.sealed_intrinsic(owner)
+            != Some(language_core::sealed_intrinsics::SealedIntrinsic::PrivateLayoutPlacement)
+        {
+            return Ok(None);
+        }
+        let [selected_slot] = call.machine_arguments.as_ref() else {
+            return Err(Diagnostic::error(
+                "`layout_plan_place_private` requires exactly one static argument naming one exact conformance",
+            ));
+        };
+        if selected_slot.const_literal.is_some()
+            || selected_slot.evidence_projection.is_some()
+            || !selected_slot.symbol.is_valid()
+            || program.symbols.get(selected_slot.symbol).kind != symbols::SymbolKind::Conformance
+        {
+            return Err(Diagnostic::error(
+                "the static argument to `layout_plan_place_private` must resolve exactly to one named conformance; slot discovery is not permitted",
+            ));
+        }
+        Ok(Some(typed::expression::PrivateLayoutOperationRequest {
+            selected_slot: lower_static_machine_argument(
+                self.program,
+                self.target_trees,
+                None,
+                selected_slot,
+            )?,
+        }))
+    }
+
+    fn lower_data_layout_query(
+        &mut self,
+        expression: resolved::expression::ExpressionHandle,
+        call: &resolved::expression::TableCallExpression,
+    ) -> Result<Option<typed::expression::DataLayoutQueryRequest>, Diagnostic> {
+        let Some(kind) = language_core::data_layout_queries::DataLayoutQueryKind::from_target_name(
+            call.target.as_str(),
+        ) else {
+            return Ok(None);
+        };
+        if call.target_symbol.is_valid() || call.receiver.is_valid() {
+            return Ok(None);
+        }
+        let spelling = kind.target_name();
+        if kind == language_core::data_layout_queries::DataLayoutQueryKind::Alignment
+            && call.arguments.len() == 1
+            && call.machine_arguments.is_empty()
+        {
+            return Ok(Some(
+                typed::expression::DataLayoutQueryRequest::LocationAlignment,
+            ));
+        }
+        if !call.arguments.is_empty() {
+            return Err(Diagnostic::error(format!(
+    "`{spelling}` takes no value arguments; the queried type is its single `<T>` operand"
+))
+.with_source_span(call.target.source_span()));
+        }
+        let [operand] = call.machine_arguments.as_ref() else {
+            return Err(Diagnostic::error(format!(
+                "`{spelling}` requires exactly one static type argument, `{spelling}<T>()`"
+            ))
+            .with_source_span(call.target.source_span()));
+        };
+        if operand.const_literal.is_some() || operand.evidence_projection.is_some() {
+            return Err(Diagnostic::error(format!(
+                "the static argument to `{spelling}` must be a type, not a value or evidence term"
+            ))
+            .with_source_span(call.target.source_span()));
+        }
+        let mut lowered = lower_static_machine_argument(
+            self.program,
+            self.target_trees,
+            self.source.authored_expression_exposure(expression),
+            operand,
+        )?;
+        if !lowered.type_reference.is_valid() {
+            let operand_kind = self
+                .program
+                .filter(|_| operand.symbol.is_valid())
+                .map(|program| program.symbols.get(operand.symbol).kind);
+            if matches!(
+                operand_kind,
+                Some(
+                    symbols::SymbolKind::Data
+                        | symbols::SymbolKind::BuiltinType
+                        | symbols::SymbolKind::TypeParameter
+                )
+            ) {
+                lowered.type_reference = self
+                    .target_trees
+                    .static_operand_type_reference(&lowered)
+                    .map_err(|reason| {
+                        Diagnostic::error(format!(
+                            "`{spelling}` cannot form its type operand: {reason}"
+                        ))
+                        .with_source_span(call.target.source_span())
+                    })?;
+            } else {
+                return Err(Diagnostic::error(match operand_kind {
+            Some(symbols::SymbolKind::Machine | symbols::SymbolKind::State) => {
+                format!(
+                    "`{spelling}` takes a data type; a machine declaration is not a data carrier"
+                )
+            }
+            Some(
+                symbols::SymbolKind::Proposition
+                | symbols::SymbolKind::PropositionParameter
+                | symbols::SymbolKind::MathematicalDefinition
+                | symbols::SymbolKind::Trait
+                | symbols::SymbolKind::Conformance,
+            ) => {
+                format!(
+                    "`{spelling}` takes a data carrier; a proof-only declaration owns no layout"
+                )
+            }
+            _ => format!("`{spelling}` requires a resolved data type operand"),
+        })
+        .with_source_span(call.target.source_span()));
+            }
+        }
+        Ok(Some(typed::expression::DataLayoutQueryRequest::Type {
+            kind,
+            operand: lowered,
+        }))
+    }
+
+    fn lower_optional(
+        &mut self,
+        expression: resolved::expression::ExpressionHandle,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        if !expression.is_valid() {
+            return Ok(typed::expression::ExpressionHandle::invalid());
+        }
+
+        self.lower_value(expression)
+    }
+
+    fn lower_expression_handle_span(
+        &mut self,
+        expressions: arena::HandleSpan<resolved::expression::ExpressionHandle>,
+    ) -> Result<arena::HandleSpan<typed::expression::ExpressionHandle>, Diagnostic> {
+        let lowered = self
+            .source
+            .expression_handles(expressions)
+            .iter()
+            .copied()
+            .map(|expression| self.lower_value(expression))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(self.target().insert_expression_handles(lowered))
+    }
+
+    fn lower_struct_literal_field_span(
+        &mut self,
+        fields: arena::HandleSpan<resolved::expression::TableStructLiteralField>,
+    ) -> Result<arena::HandleSpan<typed::expression::TableStructLiteralField>, Diagnostic> {
+        let lowered = self
+            .source
+            .struct_fields(fields)
+            .iter()
+            .map(|field| {
+                let value = self.lower_value(field.value)?;
+                Ok(typed::expression::TableStructLiteralField {
+                    name: lower_name(&field.name),
+                    field_symbol: field.field_symbol,
+                    value,
+                })
+            })
+            .collect::<Result<Vec<_>, Diagnostic>>()?;
+
+        Ok(self.target().insert_struct_fields(lowered))
+    }
+
+    fn nullary_erased_initializers(
+        &self,
+        literal: &resolved::expression::TableStructLiteral,
+    ) -> Vec<NullaryErasedInitializer> {
+        let Some(program) = self.program else {
+            return Vec::new();
+        };
+        let Some(holder) = program.data_definitions.iter().find(|definition| {
+            definition.symbol == literal.type_symbol
+                && definition.supply_mode == language_core::DataSupplyMode::CheckedShape
+        }) else {
+            return Vec::new();
+        };
+        let authored = self.source.struct_fields(literal.fields);
+        let mut selected_fields = Vec::new();
+        for member in program.data_members(holder.members) {
+            match member {
+                resolved::data::DataMember::Field(field) => selected_fields.push(field),
+                resolved::data::DataMember::Variant(variant)
+                    if literal.case_symbol == Some(variant.symbol) =>
+                {
+                    selected_fields.extend(program.data_payload_fields(variant.payload));
+                }
+                resolved::data::DataMember::Variant(_) => {}
+            }
+        }
+
+        // Holder genericity does not make an independently concrete evidence
+        // field ambiguous. Each erased field must still name the nongeneric,
+        // accessible unique nullary declaration accepted below. Open or
+        // applied evidence types still supply no implicit inhabitance.
+        selected_fields
+            .into_iter()
+            .filter(|field| field.relevance.is_erased())
+            .filter(|field| !authored.iter().any(|authored| authored.name == field.name))
+            .filter_map(|field| {
+                let evidence = resolved_data_definition_for_type(program, &field.type_reference)?;
+                if evidence.supply_mode != language_core::DataSupplyMode::CheckedShape
+                    || !evidence.symbol.is_valid()
+                    || !evidence.type_parameters.is_empty()
+                    || evidence.name.as_str().contains('<')
+                    || program
+                        .data_members(evidence.members)
+                        .iter()
+                        .any(|member| matches!(member, resolved::data::DataMember::Field(_)))
+                {
+                    return None;
+                }
+                let mut nullary = program.data_members(evidence.members).iter().filter_map(
+                    |member| match member {
+                        resolved::data::DataMember::Variant(variant)
+                            if variant.payload.is_empty() && variant.symbol.is_valid() =>
+                        {
+                            Some(variant)
+                        }
+                        _ => None,
+                    },
+                );
+                let variant = nullary.next()?;
+                if nullary.next().is_some() {
+                    return None;
+                }
+                Some(NullaryErasedInitializer {
+                    field_name: field.name.clone(),
+                    field_symbol: field.symbol,
+                    type_name: evidence.name.clone(),
+                    type_symbol: evidence.symbol,
+                    variant_name: variant.name.clone(),
+                    variant_symbol: variant.symbol,
+                })
+            })
+            .collect()
+    }
+
+    fn synthesize_nullary_initializer(
+        &mut self,
+        initializer: &NullaryErasedInitializer,
+    ) -> typed::expression::ExpressionHandle {
+        let mut members = arena::HandleSpan::empty();
+        let mut member_symbols = arena::HandleSpan::empty();
+        self.target()
+            .push_name_path_member(&mut members, lower_name(&initializer.type_name));
+        self.target()
+            .push_name_path_member_symbol(&mut member_symbols, initializer.type_symbol);
+        self.target()
+            .push_name_path_member(&mut members, lower_name(&initializer.variant_name));
+        self.target()
+            .push_name_path_member_symbol(&mut member_symbols, initializer.variant_symbol);
+        self.target()
+            .insert(typed::expression::ExpressionNode::Name(
+                typed::expression::TableNamePath::new(
+                    members,
+                    member_symbols,
+                    initializer.type_symbol,
+                    initializer.variant_symbol,
+                ),
+            ))
+    }
+
+    pub(crate) fn lower_application_type(
+        &mut self,
+        application: arena::Handle<resolved::types::TypeReference>,
+        source_expression: resolved::expression::ExpressionHandle,
+    ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+        if !application.is_valid() {
+            return Ok(Default::default());
+        }
+        let program = self.program.ok_or_else(|| {
+            Diagnostic::error("constructor application has no declaration context")
+        })?;
+        crate::types::type_reference::lower_declared_operand(
+            program,
+            self.target_trees,
+            self.source_owner,
+            Some(
+                self.source
+                    .authored_expression_exposure(source_expression)
+                    .unwrap_or(
+                        crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
+                    ),
+            ),
+            program.child_type_reference(application),
+            None,
+        )
+    }
+
+    fn lower_membership_expression(
+        &mut self,
+        expression: resolved::expression::ExpressionHandle,
+        membership: &resolved::expression::TableMembershipExpression,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        let Some(program) = self.program else {
+            return Err(Diagnostic::error(
+                "cannot lower executable domain membership without a resolved program context",
+            ));
+        };
+        let value = self.lower_value(membership.value)?;
+        if !membership.domain_symbol.is_valid()
+            && let Some(lowered) = lower_case_membership_expression(
+                program,
+                self.source,
+                self.target_trees,
+                value,
+                membership.domain,
+                membership.case_type_symbol,
+                membership.case_symbol,
+            )
+        {
+            if !membership.domain_arguments.is_empty() {
+                return Err(Diagnostic::error(
+                    "a sum case membership test takes no domain index arguments",
+                )
+                .with_source_span(self.source.source_span(expression)));
+            }
+            return Ok(lowered);
+        }
+
+        let arguments = program
+            .child_type_references(membership.domain_arguments)
+            .iter()
+            .map(|argument| {
+                lower_type_reference_into_trees_with_exposure(
+                    program,
+                    self.target_trees,
+                    argument,
+                    self.source.authored_expression_exposure(expression),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let lowered = &self.lowered_expressions;
+        let source = self.source;
+        let carrier = crate::types::domain_cast_accounting::type_for_domain_selection(
+            program,
+            self.target_trees,
+            self.source_owner,
+            value,
+            |typed, subject| {
+                let reference = lowered
+                    .iter()
+                    .rev()
+                    .find(|(_, _, handle)| *handle == subject)
+                    .and_then(|(original, _, _)| {
+                        super::member_binding::declared_type(program, source, *original, 0)
+                    });
+                reference
+                    .map(|ty| {
+                        lower_type_reference_into_trees_with_exposure(program, typed, ty, None)
+                    })
+                    .transpose()
+            },
+        )?;
+        if membership.domain_symbol.is_valid() {
+            return self
+                .domain_test(
+                    program,
+                    value,
+                    membership.domain_symbol,
+                    carrier,
+                    &arguments,
+                )
+                .map_err(|error| error.with_source_span(self.source.source_span(expression)));
+        }
+        let domain_name = display_name_path(self.source.name_path_members(membership.domain), "::");
+        use crate::declaration_selection::{
+            AuthoredDeclarationSelectionKind as Kind,
+            AuthoredDeclarationSelectionLateBinding as Binding,
+        };
+        let (occurrence, at) = self
+            .source
+            .authored_selection_occurrences(expression)
+            .find_map(|id| {
+                let use_site = program.authored_declaration_selections().get(id)?;
+                (use_site.kind() == Kind::DomainMembership).then_some((id, use_site.source_span()))
+            })
+            .ok_or_else(|| {
+                Diagnostic::error(format!(
+                    "unknown domain `{domain_name}` in executable membership expression",
+                ))
+                .with_source_span(self.source.source_span(expression))
+            })?;
+        let written = crate::types::type_reference::carrier_qualifications::DomainUse {
+            name: &domain_name,
+            arguments: &arguments,
+            reference: Some(at),
+            retained: membership.domain_symbol,
+        };
+        let choices = carrier.map_or_else(Vec::new, |carrier| {
+            written.on_operand(program, self.target_trees, carrier)
+        });
+        let symbol = match choices.as_slice() {
+            [domain] => domain.symbol,
+            [first, second, ..] => return Err(Diagnostic::error(format!(
+                "ambiguous domain `{domain_name}` in executable membership: `{}` and `{}` both classify this carrier",
+                program.symbols.display_path(first.symbol, "::"),
+                program.symbols.display_path(second.symbol, "::"),
+            )).with_source_span(at)),
+            [] => return Err(Diagnostic::error(format!(
+                "no visible domain `{domain_name}` qualifies the operand of this executable membership test",
+            )).with_source_span(at)),
+        };
+        self.target_trees
+            .finalize_late_bound_authored_declaration_selection(
+                occurrence,
+                Binding::CheckedDomainMembership,
+                symbol,
+            )
+            .map_err(|error| {
+                Diagnostic::error(format!(
+                    "cannot retain the selected executable domain: {error:?}",
+                ))
+                .with_source_span(at)
+            })?;
+        self.domain_test(program, value, symbol, carrier, &arguments)
+    }
+    fn domain_test(
+        &mut self,
+        program: &resolved::SymbolResolvedTrees,
+        value: typed::expression::ExpressionHandle,
+        domain: symbols::SymbolHandle,
+        carrier: Option<typed::types::TypeReferenceHandle>,
+        arguments: &[typed::types::TypeReferenceHandle],
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        use typed::expression::{
+            ExpressionNode, TableMatchArm, TableMatchExpression, TableSavedSubject,
+        };
+        if self.pending_blocks.is_none()
+            || matches!(
+                self.target().expression(value),
+                ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::String(_)
+            )
+        {
+            return lower_domain_membership_expression(
+                program,
+                self.target_trees,
+                value,
+                domain,
+                carrier,
+                arguments,
+            );
+        }
+        // Expanding a domain predicate can read its subject zero or many times.
+        // A computed executable operand must complete once before those reads.
+        let source_span = self.target().source_span(value);
+        let capture = self.target().insert_match_subject(value);
+        let saved = self
+            .target()
+            .insert(ExpressionNode::SavedSubject(TableSavedSubject {
+                component: Default::default(),
+                capture,
+                pattern_head: Default::default(),
+            }));
+        self.target().set_source_span(saved, source_span);
+        let predicate = lower_domain_membership_expression(
+            program,
+            self.target_trees,
+            saved,
+            domain,
+            carrier,
+            arguments,
+        )?;
+        let subjects = self.target().insert_match_captures([capture]);
+        let arms = self.target().insert_match_arms([TableMatchArm {
+            patterns: Default::default(),
+            guard: Default::default(),
+            value: predicate,
+            source_span,
+        }]);
+        Ok(self
+            .target()
+            .insert(ExpressionNode::Match(TableMatchExpression {
+                subjects,
+                arms,
+            })))
+    }
+}
+
+fn quotient_zero_value_target(
+    program: &resolved::SymbolResolvedTrees,
+    type_reference: &TypeReference,
+) -> Option<String> {
+    resolved_data_definition_for_type(program, type_reference)
+        .filter(|definition| definition.quotient.is_some())
+        .map(|definition| definition.name.as_str().to_owned())
+}
+
+pub(crate) fn resolved_data_definition_for_type<'program>(
+    program: &'program resolved::SymbolResolvedTrees,
+    type_reference: &'program TypeReference,
+) -> Option<&'program resolved::data::DataDefinition> {
+    if let TypeReference::Generic(application) = type_reference {
+        let constructor = program
+            .data_definitions
+            .iter()
+            .find(|definition| definition.symbol == application.base_symbol);
+        if constructor.is_some_and(|constructor| {
+            constructor.name.as_str() == "LayoutStorage"
+                && constructor.supply_mode == language_core::DataSupplyMode::BoundaryOpaque
+                && program.symbols.symbol_source_origin(constructor.symbol)
+                    == Some(source_admission::SourceOrigin::Toolchain)
+                && constructor.conformance_bounds.len() == 1
+                && program.child_type_references(application.arguments).len() == 2
+        }) {
+            return resolved_data_definition_for_type(
+                program,
+                &program.child_type_references(application.arguments)[0],
+            );
+        }
+    }
+    let (symbol, name) = match type_reference {
+        TypeReference::Named { symbol, name, .. } => (*symbol, Some(name)),
+        TypeReference::Generic(reference) => (reference.base_symbol, Some(&reference.base_name)),
+        TypeReference::Constrained(reference) => {
+            return resolved_data_definition_for_type(
+                program,
+                program.child_type_reference(reference.base_type),
+            );
+        }
+        TypeReference::AliasUse { expansion, .. } => {
+            return resolved_data_definition_for_type(program, expansion);
+        }
+        _ => return None,
+    };
+    program.data_definitions.iter().find(|definition| {
+        if symbol.is_valid() {
+            definition.symbol == symbol
+        } else {
+            name.is_some_and(|name| definition.name == *name)
+        }
+    })
+}
+
+fn lower_unary_operator(
+    operator: resolved::expression::UnaryOperator,
+) -> typed::expression::UnaryOperator {
+    match operator {
+        resolved::expression::UnaryOperator::BitwiseNot => {
+            typed::expression::UnaryOperator::BitwiseNot
+        }
+        resolved::expression::UnaryOperator::Dereference => {
+            typed::expression::UnaryOperator::Dereference
+        }
+        resolved::expression::UnaryOperator::LogicalNot => {
+            typed::expression::UnaryOperator::LogicalNot
+        }
+    }
+}

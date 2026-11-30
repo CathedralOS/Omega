@@ -178,9 +178,9 @@ mod tests {
             .find(|machine| machine.name.as_str() == "main")
             .unwrap()
             .symbol;
-        let lowered = crate::lowering::lower_for_publication(
-            crate::prepare_fixture(typed),
-            crate::lowering::Compilation {
+        let lowered = crate::lowering::lower(crate::lowering::CompilationLowering {
+            owner: crate::prepare_fixture(typed),
+            compilation: crate::lowering::Compilation {
                 declaration_metadata: &[],
                 entries: &[entry],
                 subjects: &[Some(package)],
@@ -191,8 +191,8 @@ mod tests {
                 providers: None,
                 supplies: &[],
             },
-            terminal_codec::TerminalPublication::Invocation,
-        )
+            publication: terminal_codec::TerminalPublication::Invocation,
+        })
         .unwrap();
         let (_, advisories) =
             crate::judge_publication(lowered, Default::default(), Default::default()).unwrap();

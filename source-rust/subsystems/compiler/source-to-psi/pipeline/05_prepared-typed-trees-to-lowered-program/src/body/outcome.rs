@@ -526,6 +526,11 @@ impl<'b> Walk<'b> {
                 | Statement::Declare { .. }
                 | Statement::Witness { .. }
                 | Statement::CaptureReference { .. } => {}
+                Statement::AssemblyGraph { blocks, .. } => {
+                    for block in blocks {
+                        self.statements(machine, &block.statements, true)?;
+                    }
+                }
                 // Exactly one arm runs and each completes the machine, so
                 // the dispatch completes normally when some arm does and
                 // nothing follows it.
@@ -633,6 +638,7 @@ impl<'b> Walk<'b> {
             }
             ExpressionKind::SavedSubject(_)
             | ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
             | ExpressionKind::Float(_)
             | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }
@@ -864,7 +870,7 @@ impl<'b> Walk<'b> {
                             &signature.ensures,
                         ));
                     }
-                    CallTarget::Boundary { boundary } => {
+                    CallTarget::Boundary { boundary, .. } => {
                         let signature = self.signatures.invocation(
                             semantic_vocabulary::TargetMachineCallable::Boundary(*boundary),
                             *required_contract,

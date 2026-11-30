@@ -1,0 +1,820 @@
+use super::emit::{
+    append_boolean, append_self_clear, append_self_test, byte_literal_address_bytes, modrm, rex,
+    rex64, rr64,
+};
+use super::{X86_64SelectedFormEncodingError as Error, X86_64SelectedFormFootprint};
+use crate::register_model::units_of;
+use register_model::RegisterViewId;
+use selected_instructions::{
+    MachineAlternativeKey, MachineEncodedControlEffect, MachineEncodedEffects,
+    MachineEncodedMemoryEffect, MachineEncodedStackEffect, MachineEncodedTrapBehavior,
+    SaturatingCarrier, SaturatingOperation, SelectedInstructionKind as Kind, TrappingForm,
+    dedicated_selected_forms, exact_add_or_sub_pair_pattern, exact_shift_i64_pair_pattern,
+    exact_wrapping_divrem_set_pattern, layout_dependent_selected_transfers,
+    saturating_add_or_subtract_pattern,
+};
+use semantic_vocabulary::IntegerValue;
+use target_x86_64::form_effects::saturating_forms::SaturatingForm;
+use target_x86_64::form_effects::trapping_forms::{
+    DividendGuard, RangeCheck, TrappingArithmetic, TrappingShape,
+};
+
+const CMOVG: u8 = 0x4f;
+const CMOVL: u8 = 0x4c;
+const CMOVA: u8 = 0x47;
+const JNO: u8 = 0x71;
+const JB: u8 = 0x72;
+const JAE: u8 = 0x73;
+const JE: u8 = 0x74;
+const JNE: u8 = 0x75;
+
+fn integer_bits(value: IntegerValue) -> Result<u64, Error> {
+    match value {
+        IntegerValue::Signed(v) => i64::try_from(v)
+            .map(|v| v as u64)
+            .map_err(|_| Error::IntegerOutsideI64Bits),
+        IntegerValue::Unsigned(v) => u64::try_from(v).map_err(|_| Error::IntegerOutsideI64Bits),
+    }
+}
+
+fn u12(value: IntegerValue) -> Result<u32, Error> {
+    match value {
+        IntegerValue::Unsigned(v) if v <= 4095 => Ok(v as u32),
+        _ => Err(Error::ImmediateOutsideU12),
+    }
+}
+
+fn sat_op(kind: Kind) -> Option<(SaturatingOperation, SaturatingCarrier)> {
+    Some(match kind {
+        Kind::SaturatingAdd { carrier } => (SaturatingOperation::Add, carrier),
+        Kind::SaturatingSubtract { carrier } => (SaturatingOperation::Subtract, carrier),
+        Kind::SaturatingDivide { carrier, .. } => (SaturatingOperation::Divide, carrier),
+        Kind::SaturatingRemainder { carrier, .. } => (SaturatingOperation::Remainder, carrier),
+        Kind::SaturatingMultiply { carrier } => (SaturatingOperation::Multiply, carrier),
+        _ => return None,
+    })
+}
+
+fn append_clamp(bytes: &mut Vec<u8>, val: u8, scratch: u8, bound: u64, cc: u8) {
+    bytes.extend([0x48 | (scratch >> 3), 0xb8 | (scratch & 7)]);
+    bytes.extend(bound.to_le_bytes());
+    rr64(bytes, 0x39, scratch, val);
+    bytes.extend([rex64(val, 0, scratch), 0x0f, cc, modrm(3, val, scratch)]);
+}
+
+fn append_imul(bytes: &mut Vec<u8>, src: u8, dst: u8) {
+    bytes.extend([rex64(dst, 0, src), 0x0f, 0xaf, modrm(3, dst, src)]);
+}
+
+fn append_cmovo(bytes: &mut Vec<u8>, src: u8, dst: u8) {
+    bytes.extend([rex64(dst, 0, src), 0x0f, 0x40, modrm(3, dst, src)]);
+}
+
+fn append_idiv(bytes: &mut Vec<u8>, divisor: u8) {
+    bytes.extend([0x48, 0x99, rex64(0, 0, divisor), 0xf7, modrm(3, 7, divisor)]);
+}
+
+fn append_trap_unless(bytes: &mut Vec<u8>, cc: u8) {
+    bytes.extend([cc, 2, 0x0f, 0x0b]);
+}
+
+fn append_lea_reg(bytes: &mut Vec<u8>, left: u8, right: u8, dst: u8) {
+    let (base, index) = if left & 7 == 5 && right & 7 != 5 {
+        (right, left)
+    } else {
+        (left, right)
+    };
+    let disp0 = base & 7 == 5;
+    bytes.extend([
+        rex64(dst, index, base),
+        0x8d,
+        modrm(u8::from(disp0), dst, 4),
+        ((index & 7) << 3) | (base & 7),
+    ]);
+    if disp0 {
+        bytes.push(0);
+    }
+}
+
+fn append_lea_imm(bytes: &mut Vec<u8>, base: u8, dst: u8, disp: i32) {
+    let d8 = i8::try_from(disp).is_ok();
+    let sib = base & 7 == 4;
+    bytes.extend([
+        rex64(dst, 0, base),
+        0x8d,
+        modrm(if d8 { 1 } else { 2 }, dst, if sib { 4 } else { base }),
+    ]);
+    if sib {
+        bytes.push(0x20 | (base & 7));
+    }
+    if d8 {
+        bytes.push(disp as i8 as u8);
+    } else {
+        bytes.extend(disp.to_le_bytes());
+    }
+}
+
+fn append_range_check(bytes: &mut Vec<u8>, check: RangeCheck, val: u8, scratch: u8) {
+    match check {
+        RangeCheck::SignExtension { bits } => {
+            bytes.push(rex64(scratch, 0, val));
+            match bits {
+                8 => bytes.extend([0x0f, 0xbe]),
+                16 => bytes.extend([0x0f, 0xbf]),
+                _ => bytes.push(0x63),
+            }
+            bytes.push(modrm(3, scratch, val));
+            rr64(bytes, 0x39, val, scratch);
+        }
+        RangeCheck::HighBits { shift } => {
+            rr64(bytes, 0x89, val, scratch);
+            bytes.extend([rex64(0, 0, scratch), 0xc1, modrm(3, 5, scratch), shift]);
+        }
+    }
+    append_trap_unless(bytes, JE);
+}
+
+fn append_saturating(
+    bytes: &mut Vec<u8>,
+    op: SaturatingOperation,
+    carrier: SaturatingCarrier,
+    regs: &[u8],
+) -> Result<(), Error> {
+    let form = SaturatingForm::of(op, carrier);
+    if !form.accepts_registers(regs) {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let (l, r, res) = (regs[0], regs[1], regs[2]);
+    let alu = if op == SaturatingOperation::Add {
+        0x01
+    } else {
+        0x29
+    };
+    match form {
+        SaturatingForm::SubtractUnsigned => {
+            rr64(bytes, 0x39, r, l);
+            rr64(bytes, 0x89, l, res);
+            bytes.extend([rex64(res, 0, r), 0x0f, 0x42, modrm(3, res, r)]);
+            rr64(bytes, 0x29, r, res);
+        }
+        SaturatingForm::AddU64 => {
+            rr64(bytes, 0x89, l, res);
+            bytes.extend([rex64(0, 0, res), 0xf7, modrm(3, 2, res)]);
+            rr64(bytes, 0x39, r, res);
+            bytes.extend([rex64(res, 0, r), 0x0f, 0x42, modrm(3, res, r)]);
+            rr64(bytes, 0x29, r, res);
+            bytes.extend([rex64(0, 0, res), 0xf7, modrm(3, 2, res)]);
+        }
+        SaturatingForm::ClampSignedNarrow | SaturatingForm::ClampUnsignedNarrow => {
+            let s = regs[3];
+            rr64(bytes, 0x89, l, res);
+            rr64(bytes, alu, r, res);
+            append_clamp(bytes, res, s, carrier.maximum_bits(), CMOVG);
+            if form == SaturatingForm::ClampSignedNarrow {
+                append_clamp(bytes, res, s, carrier.minimum_bits(), CMOVL);
+            }
+        }
+        SaturatingForm::OverflowSelectI64 => {
+            let s = regs[3];
+            rr64(bytes, 0x89, l, s);
+            bytes.extend([
+                rex64(0, 0, s),
+                0xf7,
+                modrm(3, 2, s),
+                rex64(0, 0, s),
+                0xc1,
+                modrm(3, 7, s),
+                63,
+                rex64(0, 0, s),
+                0x0f,
+                0xba,
+                modrm(3, 7, s),
+                63,
+            ]);
+            rr64(bytes, 0x89, l, res);
+            rr64(bytes, alu, r, res);
+            append_cmovo(bytes, s, res);
+        }
+        SaturatingForm::DivideUnsigned => {
+            bytes.extend([rex64(0, 0, r), 0xf7, modrm(3, 6, r)]);
+        }
+        SaturatingForm::DivideSignedNarrow => {
+            append_idiv(bytes, r);
+            append_clamp(bytes, 0, 2, carrier.maximum_bits(), CMOVG);
+        }
+        SaturatingForm::DivideI64 => {
+            bytes.extend([rex64(0, 0, r), 0x83, modrm(3, 7, r), 0xff]);
+            rr64(bytes, 0x19, 2, 2);
+            rr64(bytes, 0x09, 0, 2);
+            bytes.extend([rex64(0, 0, 2), 0xf7, modrm(3, 3, 2)]);
+            append_lea_imm(bytes, 0, 2, 1);
+            append_cmovo(bytes, 2, 0);
+            append_idiv(bytes, r);
+        }
+        SaturatingForm::RemainderUnsigned => {
+            rr64(bytes, 0x31, regs[3], regs[3]);
+            bytes.extend([rex64(0, 0, r), 0xf7, modrm(3, 6, r)]);
+            rr64(bytes, 0x89, regs[3], res);
+        }
+        SaturatingForm::RemainderSigned => {
+            rr64(bytes, 0x31, regs[3], regs[3]);
+            bytes.extend([
+                rex64(0, 0, r),
+                0x83,
+                modrm(3, 7, r),
+                0xff,
+                0x74,
+                5,
+                0x48,
+                0x99,
+                rex64(0, 0, r),
+                0xf7,
+                modrm(3, 7, r),
+            ]);
+            rr64(bytes, 0x89, regs[3], res);
+        }
+        SaturatingForm::MultiplySignedNarrow | SaturatingForm::MultiplyUnsignedNarrow => {
+            let s = regs[3];
+            rr64(bytes, 0x89, l, res);
+            append_imul(bytes, r, res);
+            if form == SaturatingForm::MultiplySignedNarrow {
+                append_clamp(bytes, res, s, carrier.maximum_bits(), CMOVG);
+                append_clamp(bytes, res, s, carrier.minimum_bits(), CMOVL);
+            } else {
+                append_clamp(bytes, res, s, carrier.maximum_bits(), CMOVA);
+            }
+        }
+        SaturatingForm::MultiplyI64 => {
+            let s = regs[3];
+            rr64(bytes, 0x89, l, s);
+            rr64(bytes, 0x31, r, s);
+            bytes.extend([
+                rex64(0, 0, s),
+                0xf7,
+                modrm(3, 2, s),
+                rex64(0, 0, s),
+                0xc1,
+                modrm(3, 7, s),
+                63,
+                rex64(0, 0, s),
+                0x0f,
+                0xba,
+                modrm(3, 7, s),
+                63,
+            ]);
+            rr64(bytes, 0x89, l, res);
+            append_imul(bytes, r, res);
+            append_cmovo(bytes, s, res);
+        }
+        SaturatingForm::MultiplyU64 => {
+            bytes.extend([rex64(0, 0, r), 0xf7, modrm(3, 4, r)]);
+            rr64(bytes, 0x19, 2, 2);
+            rr64(bytes, 0x09, 2, 0);
+        }
+    }
+    Ok(())
+}
+
+fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Result<(), Error> {
+    let shape = TrappingShape::of(form);
+    if !shape.accepts_registers(regs) {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let arith = |bytes: &mut Vec<u8>, a: TrappingArithmetic| {
+        rr64(bytes, 0x89, regs[0], regs[2]);
+        match a {
+            TrappingArithmetic::Add => rr64(bytes, 0x01, regs[1], regs[2]),
+            TrappingArithmetic::Subtract => rr64(bytes, 0x29, regs[1], regs[2]),
+            TrappingArithmetic::Multiply => append_imul(bytes, regs[1], regs[2]),
+        }
+    };
+    let sh_check = |bytes: &mut Vec<u8>, width: u8| {
+        bytes.extend([rex64(0, 0, regs[1]), 0x83, modrm(3, 7, regs[1]), width]);
+        append_trap_unless(bytes, JB);
+        rr64(bytes, 0x89, regs[0], regs[2]);
+    };
+    let sh_cl = |bytes: &mut Vec<u8>, digit: u8, dst: u8| {
+        bytes.extend([rex64(0, 0, dst), 0xd3, modrm(3, digit, dst)]);
+    };
+    match shape {
+        TrappingShape::OverflowFlag(a) => {
+            arith(bytes, a);
+            append_trap_unless(bytes, JNO);
+        }
+        TrappingShape::CarryFlag(a) => {
+            arith(bytes, a);
+            append_trap_unless(bytes, JAE);
+        }
+        TrappingShape::NarrowRange(a, check) => {
+            arith(bytes, a);
+            append_range_check(bytes, check, regs[2], regs[3]);
+        }
+        TrappingShape::MultiplyHighHalf => {
+            bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 4, regs[1])]);
+            append_trap_unless(bytes, JNO);
+        }
+        TrappingShape::Division { guard, remainder } => {
+            let div = regs[1];
+            append_self_test(bytes, div);
+            append_trap_unless(bytes, JNE);
+            if let Some(guard) = guard {
+                bytes.extend([
+                    rex64(0, 0, div),
+                    0x83,
+                    modrm(3, 7, div),
+                    0xff,
+                    JNE,
+                    guard.byte_count() as u8,
+                ]);
+                match guard {
+                    DividendGuard::Minimum8(m) => {
+                        bytes.extend([0x48, 0x83, 0xf8, m as u8]);
+                        append_trap_unless(bytes, JNE);
+                    }
+                    DividendGuard::Minimum32(m) => {
+                        bytes.extend([0x48, 0x3d]);
+                        bytes.extend(m.to_le_bytes());
+                        append_trap_unless(bytes, JNE);
+                    }
+                    DividendGuard::DecrementOverflows => {
+                        bytes.extend([0x48, 0x83, 0xf8, 1]);
+                        append_trap_unless(bytes, JNO);
+                    }
+                }
+                append_idiv(bytes, div);
+            } else {
+                rr64(bytes, 0x31, 2, 2);
+                bytes.extend([rex64(0, 0, div), 0xf7, modrm(3, 6, div)]);
+            }
+            if remainder {
+                rr64(bytes, 0x89, 2, 0);
+            }
+        }
+        TrappingShape::ShiftLeftRoundTrip { signed } => {
+            sh_check(bytes, 64);
+            sh_cl(bytes, 4, regs[2]);
+            rr64(bytes, 0x89, regs[2], regs[3]);
+            sh_cl(bytes, if signed { 7 } else { 5 }, regs[3]);
+            rr64(bytes, 0x39, regs[0], regs[3]);
+            append_trap_unless(bytes, JE);
+        }
+        TrappingShape::ShiftLeftRange { width, check } => {
+            sh_check(bytes, width);
+            sh_cl(bytes, 4, regs[2]);
+            append_range_check(bytes, check, regs[2], regs[3]);
+        }
+        TrappingShape::ShiftRight { width, signed } => {
+            sh_check(bytes, width);
+            sh_cl(bytes, if signed { 7 } else { 5 }, regs[2]);
+        }
+        TrappingShape::Convert(check) => {
+            if let Some(check) = check {
+                append_range_check(bytes, check, regs[0], regs[2]);
+            }
+            rr64(bytes, 0x89, regs[0], regs[1]);
+        }
+    }
+    Ok(())
+}
+
+fn require_div_layout(regs: &[u8]) -> Result<(), Error> {
+    if regs[0] != 0 || regs[2] != 0 || regs[3] != 2 || regs[1] == 2 {
+        return Err(Error::EncodedFormMismatch);
+    }
+    Ok(())
+}
+
+pub(crate) fn encode_unchecked(
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    regs: &[u8],
+) -> Result<Vec<u8>, Error> {
+    if let Some((op, carrier)) = sat_op(kind) {
+        let mut bytes = Vec::new();
+        append_saturating(&mut bytes, op, carrier, regs)?;
+        return Ok(bytes);
+    }
+    let mut bytes = Vec::new();
+    match kind {
+        Kind::InstalledInterruptCpuCheck { .. }
+        | Kind::InstalledInterruptTaskCommit { .. }
+        | Kind::InstalledInterruptTablePublication { .. }
+        | Kind::AccessorScalarAccess { .. }
+        | Kind::NearestIeeeFloatArithmetic { .. }
+        | Kind::FloatResultPolicy { .. } => return Err(Error::EncodedFormMismatch),
+        Kind::RegisterAccess { operation } => {
+            return super::register_access::encode(operation, regs);
+        }
+        Kind::AtomicAccess { form } => return super::atomic::encode(form, regs),
+        Kind::PortWrite { port, value, .. } => {
+            bytes.extend_from_slice(&x86_64_encoding::encode_immediate_port_write(port, value));
+        }
+        Kind::AtomicFence => bytes.extend([0x0f, 0xae, 0xf0]),
+        Kind::Crash => bytes.extend([0x0f, 0x0b]),
+        Kind::PrivilegedCrash => bytes.extend(crate::PRIVILEGED_STOP_BYTES),
+        Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
+            bytes.extend(crate::ORDINARY_RETURN_BYTES);
+        }
+        Kind::MaterializeI64 { value } if alternative.variant == 1 => {
+            if integer_bits(value)? != 0 {
+                return Err(Error::AlternativeMismatch);
+            }
+            append_self_clear(&mut bytes, regs[0]);
+        }
+        Kind::MaterializeI64 { value } => {
+            bytes.extend([0x48 | (regs[0] >> 3), 0xb8 | (regs[0] & 7)]);
+            bytes.extend(integer_bits(value)?.to_le_bytes());
+        }
+        Kind::ImageAddress { .. } => bytes.extend(byte_literal_address_bytes(regs[0])),
+        Kind::MaterializeBooleanEqual
+        | Kind::MaterializeBooleanU64LessThan
+        | Kind::MaterializeBooleanI64LessThan
+        | Kind::MaterializeBooleanU64LessOrEqual
+        | Kind::MaterializeBooleanI64LessOrEqual => {
+            let cc = match kind {
+                Kind::MaterializeBooleanEqual => 4,
+                Kind::MaterializeBooleanU64LessThan => 2,
+                Kind::MaterializeBooleanI64LessThan => 12,
+                Kind::MaterializeBooleanU64LessOrEqual => 6,
+                _ => 14,
+            };
+            append_boolean(&mut bytes, regs[0], cc);
+        }
+        Kind::ZeroExtendU8
+        | Kind::ZeroExtendU16
+        | Kind::SignExtendI8
+        | Kind::SignExtendI16
+        | Kind::SignExtendI32
+        | Kind::ZeroExtendU32 => {
+            let (wide, op1, op2, swap): (bool, Option<u8>, u8, bool) = match kind {
+                Kind::ZeroExtendU8 => (false, Some(0x0f), 0xb6, false),
+                Kind::ZeroExtendU16 => (false, Some(0x0f), 0xb7, false),
+                Kind::SignExtendI8 => (true, Some(0x0f), 0xbe, false),
+                Kind::SignExtendI16 => (true, Some(0x0f), 0xbf, false),
+                Kind::SignExtendI32 => (true, None, 0x63, false),
+                _ => (false, None, 0x89, true),
+            };
+            let (reg, rm) = if swap {
+                (regs[0], regs[1])
+            } else {
+                (regs[1], regs[0])
+            };
+            bytes.push(rex(wide, reg, 0, rm));
+            if let Some(p) = op1 {
+                bytes.push(p);
+            }
+            bytes.extend([op2, modrm(3, reg, rm)]);
+        }
+        Kind::ExtendIntegerWord(extension) => {
+            let result = regs[1];
+            let count = 64 - extension.bits();
+            rr64(&mut bytes, 0x89, regs[0], result);
+            // Shift out the padding, then restore the low bits with the declared sign.
+            for operation in [4, if extension.is_signed() { 7 } else { 5 }] {
+                bytes.extend([
+                    rex64(0, 0, result),
+                    0xc1,
+                    modrm(3, operation, result),
+                    count,
+                ]);
+            }
+        }
+        // A copy whose source and destination got the same register is
+        // already complete; `mov r, r` would only spend a slot.
+        Kind::CopyI64 if regs[0] == regs[1] => {}
+        Kind::CopyI64 => rr64(&mut bytes, 0x89, regs[0], regs[1]),
+        Kind::CompareI64Zero => append_self_test(&mut bytes, regs[0]),
+        Kind::CompareI64 => rr64(&mut bytes, 0x39, regs[1], regs[0]),
+        Kind::CompareI64Immediate { immediate } => {
+            bytes.extend([rex64(0, 0, regs[0]), 0x81, modrm(3, 7, regs[0])]);
+            bytes.extend(u12(immediate)?.to_le_bytes());
+        }
+        Kind::ByteViewAddress | Kind::WrappingAddI64 | Kind::ExactAddI64 { .. } => {
+            append_lea_reg(&mut bytes, regs[0], regs[1], regs[2]);
+        }
+        Kind::ExactDivideU64 { .. } => {
+            require_div_layout(regs)?;
+            bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 6, regs[1])]);
+        }
+        Kind::ExactRemainderU64 { .. } => {
+            require_div_layout(regs)?;
+            rr64(&mut bytes, 0x31, regs[3], regs[3]);
+            bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 6, regs[1])]);
+            rr64(&mut bytes, 0x89, regs[3], regs[2]);
+        }
+        Kind::WrappingDivideI64 { .. } => {
+            require_div_layout(regs)?;
+            bytes.extend([
+                rex64(0, 0, regs[1]),
+                0x83,
+                modrm(3, 7, regs[1]),
+                0xff,
+                0x75,
+                5,
+                rex64(0, 0, regs[2]),
+                0xf7,
+                modrm(3, 3, regs[2]),
+                0xeb,
+                5,
+            ]);
+            append_idiv(&mut bytes, regs[1]);
+        }
+        Kind::ExactDivideI64 { .. } => {
+            require_div_layout(regs)?;
+            append_idiv(&mut bytes, regs[1]);
+        }
+        Kind::ExactRemainderI64 { .. } => {
+            require_div_layout(regs)?;
+            append_idiv(&mut bytes, regs[1]);
+            rr64(&mut bytes, 0x89, regs[3], regs[2]);
+        }
+        Kind::WrappingRemainderI64 { .. } => {
+            require_div_layout(regs)?;
+            rr64(&mut bytes, 0x31, regs[3], regs[3]);
+            bytes.extend([
+                rex64(0, 0, regs[1]),
+                0x83,
+                modrm(3, 7, regs[1]),
+                0xff,
+                0x74,
+                5,
+                0x48,
+                0x99,
+                rex64(0, 0, regs[1]),
+                0xf7,
+                modrm(3, 7, regs[1]),
+            ]);
+            rr64(&mut bytes, 0x89, regs[3], regs[2]);
+        }
+        Kind::TrappingInteger { form } => append_trapping(&mut bytes, form, regs)?,
+        Kind::BitwiseAndI64 | Kind::BitwiseOrI64 | Kind::BitwiseXorI64 => {
+            let op = match kind {
+                Kind::BitwiseXorI64 => 0x31,
+                Kind::BitwiseOrI64 => 0x09,
+                _ => 0x21,
+            };
+            if regs[2] == regs[0] {
+                rr64(&mut bytes, op, regs[1], regs[2]);
+            } else if regs[2] == regs[1] {
+                rr64(&mut bytes, op, regs[0], regs[2]);
+            } else {
+                rr64(&mut bytes, 0x89, regs[0], regs[2]);
+                rr64(&mut bytes, op, regs[1], regs[2]);
+            }
+        }
+        Kind::BitwiseNotI64 => {
+            if regs[1] != regs[0] {
+                rr64(&mut bytes, 0x89, regs[0], regs[1]);
+            }
+            bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 2, regs[1])]);
+        }
+        Kind::ExactAddI64Immediate { immediate, .. } => {
+            append_lea_imm(&mut bytes, regs[0], regs[1], u12(immediate)? as i32);
+        }
+        Kind::ExactSubtractI64Immediate { immediate, .. } => {
+            append_lea_imm(&mut bytes, regs[0], regs[1], -(u12(immediate)? as i32));
+        }
+        Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 => match alternative.variant {
+            0 => append_self_clear(&mut bytes, regs[2]),
+            1 => rr64(&mut bytes, 0x29, regs[1], regs[2]),
+            2 => {
+                bytes.extend([rex64(0, 0, regs[2]), 0xf7, modrm(3, 3, regs[2])]);
+                rr64(&mut bytes, 0x01, regs[0], regs[2]);
+            }
+            3 => {
+                rr64(&mut bytes, 0x89, regs[0], regs[2]);
+                rr64(&mut bytes, 0x29, regs[1], regs[2]);
+            }
+            _ => return Err(Error::AlternativeMismatch),
+        },
+        Kind::ExactMultiplyI64 { .. } | Kind::WrappingMultiplyI64 => match alternative.variant {
+            0 => append_imul(&mut bytes, regs[2], regs[2]),
+            1 => append_imul(&mut bytes, regs[1], regs[2]),
+            2 => append_imul(&mut bytes, regs[0], regs[2]),
+            3 => {
+                rr64(&mut bytes, 0x89, regs[0], regs[2]);
+                append_imul(&mut bytes, regs[1], regs[2]);
+            }
+            _ => return Err(Error::AlternativeMismatch),
+        },
+        Kind::WrappingShiftLeftI64
+        | Kind::WrappingShiftRightI64
+        | Kind::WrappingShiftRightU64
+        | exact_shift_i64_pair_pattern!()
+        | Kind::ExactShiftRightU64 { .. } => {
+            if regs[1] != 1 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let digit = match kind {
+                Kind::WrappingShiftLeftI64 | Kind::ExactShiftLeftI64 { .. } => 4,
+                Kind::WrappingShiftRightU64 | Kind::ExactShiftRightU64 { .. } => 5,
+                _ => 7,
+            };
+            rr64(&mut bytes, 0x89, regs[0], regs[2]);
+            bytes.extend([rex64(0, 0, regs[2]), 0xd3, modrm(3, digit, regs[2])]);
+        }
+        layout_dependent_selected_transfers!() | dedicated_selected_forms!() => {
+            return Err(Error::LayoutDependentForm);
+        }
+        saturating_add_or_subtract_pattern!()
+        | Kind::SaturatingDivide { .. }
+        | Kind::SaturatingRemainder { .. }
+        | Kind::SaturatingMultiply { .. } => unreachable!(),
+    }
+    Ok(bytes)
+}
+
+fn views(positions: &[u16], operands: &[RegisterViewId]) -> Vec<RegisterViewId> {
+    positions
+        .iter()
+        .map(|&p| operands[usize::from(p)])
+        .collect()
+}
+
+pub(crate) fn footprint(
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> X86_64SelectedFormFootprint {
+    let physical = crate::x86_64_physical_register_model_ref();
+    let units = |name: &str| physical.view_named(name).unwrap().units.clone();
+
+    if let Some((op, carrier)) = sat_op(kind) {
+        let form = SaturatingForm::of(op, carrier);
+        let (reads, writes) = form.operand_reads_and_writes();
+        let mut encoded = MachineEncodedEffects::fallthrough_v1(reads.clone(), writes.clone());
+        encoded.implicit_unit_clobbers = units("condition_flags");
+        if form.is_division() {
+            if !matches!(
+                form,
+                SaturatingForm::RemainderUnsigned | SaturatingForm::RemainderSigned
+            ) {
+                encoded.implicit_unit_clobbers.extend(units("rdx"));
+                encoded.implicit_unit_clobbers.sort_unstable();
+                encoded.implicit_unit_clobbers.dedup();
+            }
+            encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+        }
+        return X86_64SelectedFormFootprint {
+            register_reads: views(&reads, operands),
+            register_writes: views(&writes, operands),
+            writes_rflags: true,
+            encoded,
+        };
+    }
+    if let Kind::TrappingInteger { form } = kind {
+        let shape = TrappingShape::of(form);
+        let (reads, writes) = shape.operand_reads_and_writes();
+        return X86_64SelectedFormFootprint {
+            register_reads: views(&reads, operands),
+            register_writes: views(&writes, operands),
+            writes_rflags: true,
+            encoded: shape.encoded_effects(),
+        };
+    }
+    if let Kind::NearestIeeeFloatArithmetic { form } = kind {
+        return super::ieee_float_arithmetic::footprint(form, operands);
+    }
+    if let Kind::AtomicAccess { form } = kind {
+        return super::atomic::footprint(form, operands);
+    }
+    if let Kind::RegisterAccess { operation } = kind {
+        return super::register_access::footprint(operation, operands);
+    }
+    if let Kind::FloatResultPolicy { form } = kind {
+        return super::float_result_policy::footprint(form, operands);
+    }
+    if let Some(form) = super::installed_interrupt::Form::from_kind(kind) {
+        return super::installed_interrupt::footprint(form, operands);
+    }
+
+    let (reads, writes, writes_rflags): (Vec<u16>, Vec<u16>, bool) = match kind {
+        Kind::AccessorScalarAccess { form, .. } => {
+            if form.write {
+                (vec![0, 1], vec![], false)
+            } else {
+                (vec![0], vec![1], false)
+            }
+        }
+        Kind::PortWrite { .. } | Kind::AtomicFence | Kind::Crash => (vec![], vec![], false),
+        Kind::PrivilegedCrash => (vec![], vec![], true),
+        Kind::MaterializeBooleanEqual
+        | Kind::MaterializeBooleanU64LessThan
+        | Kind::MaterializeBooleanI64LessThan
+        | Kind::MaterializeBooleanU64LessOrEqual
+        | Kind::MaterializeBooleanI64LessOrEqual
+        | Kind::ImageAddress { .. } => (vec![], vec![0], false),
+        Kind::MaterializeI64 { .. } => (vec![], vec![0], alternative.variant == 1),
+        Kind::CopyI64
+        | Kind::ZeroExtendU8
+        | Kind::ZeroExtendU16
+        | Kind::SignExtendI8
+        | Kind::SignExtendI16
+        | Kind::SignExtendI32
+        | Kind::ZeroExtendU32
+        | Kind::BitwiseNotI64
+        | exact_add_or_sub_pair_pattern!(..) => (vec![0], vec![1], false),
+        Kind::ExtendIntegerWord(_) => (vec![0], vec![1], true),
+        Kind::CompareI64Zero | Kind::CompareI64Immediate { .. } => (vec![0], vec![], true),
+        Kind::CompareI64 => (vec![0, 1], vec![], true),
+        Kind::ExactDivideU64 { .. } => (vec![0, 1, 3], vec![2], true),
+        exact_wrapping_divrem_set_pattern!(..) => (vec![0, 1], vec![2, 3], true),
+        Kind::ByteViewAddress | Kind::WrappingAddI64 | Kind::ExactAddI64 { .. } => {
+            (vec![0, 1], vec![2], false)
+        }
+        Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 if alternative.variant == 0 => {
+            (vec![], vec![2], true)
+        }
+        Kind::ExactSubtractI64 { .. }
+        | Kind::WrappingSubtractI64
+        | Kind::ExactMultiplyI64 { .. }
+        | Kind::WrappingMultiplyI64
+        | Kind::WrappingShiftLeftI64
+        | Kind::WrappingShiftRightI64
+        | Kind::WrappingShiftRightU64
+        | exact_shift_i64_pair_pattern!()
+        | Kind::ExactShiftRightU64 { .. }
+        | Kind::BitwiseAndI64
+        | Kind::BitwiseOrI64
+        | Kind::BitwiseXorI64 => (vec![0, 1], vec![2], true),
+        _ => (vec![], vec![], false),
+    };
+    let register_reads = views(&reads, operands);
+    let register_writes = views(&writes, operands);
+    let encoded = match kind {
+        Kind::PortWrite { .. } => super::port_write::effects(),
+        Kind::AtomicFence => MachineEncodedEffects::atomic_fence_v1(),
+        Kind::PrivilegedCrash => {
+            MachineEncodedEffects::privileged_stop_v1(&units("rip"), &units("control_flags"))
+        }
+        Kind::Crash => MachineEncodedEffects::crash_v1(&units("rip")),
+        Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
+            let rsp = physical.view_named("rsp").unwrap().id;
+            MachineEncodedEffects {
+                external_operand_reads: vec![],
+                external_operand_writes: vec![],
+                implicit_unit_uses: units("rsp"),
+                implicit_unit_defs: units_of(&["rsp", "rip"]),
+                implicit_unit_clobbers: vec![],
+                memory: MachineEncodedMemoryEffect::ReadActivationStackV1 {
+                    stack_pointer: rsp,
+                    byte_count: 8,
+                },
+                stack: MachineEncodedStackEffect::PopBytesV1 {
+                    stack_pointer: rsp,
+                    byte_count: 8,
+                },
+                trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+                control: MachineEncodedControlEffect::ReturnFromActivationStackV1,
+            }
+        }
+        Kind::ConditionalBranchNonZero
+        | Kind::ConditionalBranchU64LessThan
+        | Kind::ConditionalBranchI64LessThan => MachineEncodedEffects {
+            external_operand_reads: vec![],
+            external_operand_writes: vec![],
+            implicit_unit_uses: units_of(&["condition_flags", "rip"]),
+            implicit_unit_defs: units("rip"),
+            implicit_unit_clobbers: vec![],
+            memory: MachineEncodedMemoryEffect::NoneV1,
+            stack: MachineEncodedStackEffect::UnchangedV1,
+            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+            control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
+        },
+        _ => {
+            let mut e = MachineEncodedEffects::fallthrough_v1(reads, writes);
+            if matches!(
+                kind,
+                Kind::CompareI64Zero | Kind::CompareI64 | Kind::CompareI64Immediate { .. }
+            ) {
+                e.implicit_unit_defs = units("condition_flags");
+            } else if writes_rflags {
+                e.implicit_unit_clobbers = units("condition_flags");
+            }
+            if matches!(
+                kind,
+                Kind::MaterializeBooleanEqual
+                    | Kind::MaterializeBooleanU64LessThan
+                    | Kind::MaterializeBooleanI64LessThan
+                    | Kind::MaterializeBooleanU64LessOrEqual
+                    | Kind::MaterializeBooleanI64LessOrEqual
+            ) {
+                e.implicit_unit_uses = units("condition_flags");
+            }
+            if matches!(kind, Kind::ExactDivideU64 { .. }) {
+                e.implicit_unit_clobbers = units_of(&["rdx", "condition_flags"]);
+                e.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            }
+            if matches!(kind, exact_wrapping_divrem_set_pattern!(..)) {
+                e.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            }
+            e
+        }
+    };
+    X86_64SelectedFormFootprint {
+        register_reads,
+        register_writes,
+        writes_rflags,
+        encoded,
+    }
+}

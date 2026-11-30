@@ -1,0 +1,1041 @@
+//! Lowering already-read machine bodies into a Terminal Psi module, its check
+//! tables, and source-origin correspondence.
+
+use super::storage::finish_storage;
+use crate::body::{self, Body, RecordType, Signature, Termination, ValueType};
+use crate::publication::reach::ServiceReach;
+use crate::publication::{PreparedProgram, SourceFormCorrespondence, SourceOrigin};
+use crate::source_state::TypedTrees;
+use crate::{
+    Elaboration, Unpositioned, Unserved, callables, components, declare, lower, publication,
+    qualifications, read, references, refuse,
+};
+use arena::IdTable;
+use semantic_vocabulary::{MachineId, StructuralTypeId};
+use terminal_check_tables::contracts::RequirementCeilings;
+use terminal_check_tables::{CheckTables, Checked, Construct};
+use terminal_psi::TerminalModule;
+
+/// Lowers closed bodies that were already read; `entry` is machine 1.
+/// `elaborate` reads typed trees and then calls this; a checker's tests call
+/// it directly to state programs. `records` holds every record type the
+/// bodies and signatures name, a nested record before its owner; a scalar
+/// program passes an empty table. A call cycle is lowered as a loop when
+/// `components` serves it and refused by name otherwise. `machines` is left empty: these bodies have no typed-tree
+/// machine.
+#[cfg(any(test, feature = "test-support"))]
+pub fn lower_bodies(
+    entry: MachineId,
+    bodies: &IdTable<MachineId, Body>,
+    signatures: &IdTable<MachineId, Signature>,
+    records: &IdTable<StructuralTypeId, RecordType>,
+) -> Checked<Elaboration> {
+    lower_generic(entry, bodies, signatures, records, &[])
+}
+
+/// `lower_bodies` for the generic check form: a generic body lowered once
+/// with each of its machine parameters left rigid. A machine listed in
+/// `requirements` is such a parameter. It has a signature, which is the
+/// requirement's contract, and no body: its row in `bodies` holds its
+/// formals as slots and no statement, and it lowers to a machine with no
+/// block. A call of it is an ordinary direct call, so the caller's
+/// obligations and knowledge are stated against the requirement's contract
+/// by the same route as any callee's.
+///
+/// A requirement that leaves `crashes` to its selected member (generics.md,
+/// "Requirements and conformance evidence": "omitted `crashes` defers to its
+/// published routes") publishes no route here, and the dependency has no
+/// row: the generic form then decides nothing about crashes through that
+/// call. Each specialization is a concrete module, where the selected
+/// member's own routes are read and a `crashes none` they break is refused.
+pub fn lower_generic(
+    entry: MachineId,
+    bodies: &IdTable<MachineId, Body>,
+    signatures: &IdTable<MachineId, Signature>,
+    records: &IdTable<StructuralTypeId, RecordType>,
+    requirements: &[MachineId],
+) -> Checked<Elaboration> {
+    // This model-level entrance borrows its caller's headers. Source preparation
+    // above already owns and completes the same signature table in place.
+    lower_generic_for(
+        Some(entry),
+        bodies,
+        body::Signatures {
+            inferred_inputs: None,
+            theorems: &[],
+            declarations: &IdTable::default(),
+            declaration_aliases: None,
+            binder_crash_relaxations: None,
+            machines: signatures,
+            boundaries: &declare::boundaries::BoundaryNamespace::default(),
+        },
+        records,
+        requirements,
+        terminal_codec::TerminalPublication::Portable,
+        None,
+    )
+    .and_then(PreparedProgram::into_check_form)
+}
+
+fn lower_generic_for<'source>(
+    entry: Option<MachineId>,
+    bodies: &IdTable<MachineId, Body>,
+    signatures: body::Signatures<'_>,
+    records: &IdTable<StructuralTypeId, RecordType>,
+    requirements: &[MachineId],
+    publication: terminal_codec::TerminalPublication,
+    source: Option<&'source read::Program<'source>>,
+) -> Checked<PreparedProgram<'source>> {
+    let mut machine_signatures = signatures.machines.clone();
+    let components = prepare_call_components(
+        bodies,
+        &mut machine_signatures,
+        signatures.theorems,
+        std::iter::empty(),
+    )?;
+    let signatures = body::Signatures {
+        machines: &machine_signatures,
+        ..signatures
+    };
+    lower_program(
+        entry,
+        bodies,
+        &components,
+        signatures,
+        records,
+        requirements,
+        &callables::CallableNamespace::default(),
+        &declare::boundaries::BoundaryNamespace::default(),
+        &publication::reach::ServiceMap::default(),
+        &declare::external_providers::ExternalProviderNamespace::default(),
+        &callables::static_contracts::StaticContracts::default(),
+        publication,
+        source.map(|source| source.typed),
+        source,
+    )
+}
+
+/// Validate call positions and prepare the graph once for this body closure.
+/// Progress inference and lowering borrow the same component/ranking data.
+pub(crate) fn prepare_call_components<'a>(
+    bodies: &IdTable<MachineId, Body>,
+    signatures: &mut IdTable<MachineId, Signature>,
+    theorems: &[terminal_psi::TheoremParameter],
+    const_scopes: impl Iterator<Item = (MachineId, &'a [read::ConstBinding])>,
+) -> Checked<components::Components> {
+    for (machine, body) in bodies.iter() {
+        lower::operational::positions(machine, body)?;
+    }
+    components::components(bodies, signatures, theorems, const_scopes)
+}
+
+pub(crate) fn lower_program<'source>(
+    entry: Option<MachineId>,
+    bodies: &IdTable<MachineId, Body>,
+    components: &components::Components,
+    signatures: body::Signatures<'_>,
+    records: &IdTable<StructuralTypeId, RecordType>,
+    requirements: &[MachineId],
+    callables: &callables::CallableNamespace,
+    boundaries: &declare::boundaries::BoundaryNamespace,
+    services: &publication::reach::ServiceMap,
+    external_providers: &declare::external_providers::ExternalProviderNamespace,
+    static_contracts: &callables::static_contracts::StaticContracts,
+    publication: terminal_codec::TerminalPublication,
+    typed_source: Option<&'source TypedTrees>,
+    declarations: Option<&read::Program<'source>>,
+) -> Checked<PreparedProgram<'source>> {
+    lower_program_with_parallel(
+        entry,
+        bodies,
+        components,
+        signatures,
+        records,
+        requirements,
+        callables,
+        boundaries,
+        services,
+        external_providers,
+        static_contracts,
+        publication,
+        typed_source,
+        declarations,
+        worker_budget::current_workers() > 1,
+    )
+}
+
+/// For each generic forwarding call (such as `forward2<G>` calling `forward::<G>`),
+/// remap any opaque callback result-relation declarations in the callee's published
+/// `ensures` from the callee's binder identities to the caller's binder identities,
+/// scoped to that exact invocation site.
+pub(super) fn publish_forwarded_callback_relations(
+    program: &read::Program<'_>,
+    elaboration: &mut Elaboration,
+) {
+    if program.callback_result_relations.is_empty()
+        || elaboration.static_reach_applications.is_empty()
+    {
+        return;
+    }
+    let relation_of = |req: MachineId| {
+        program
+            .callback_result_relations
+            .iter()
+            .find(|(id, _, _)| *id == req)
+            .map(|(_, decl, _)| *decl)
+    };
+    for application in &elaboration.static_reach_applications {
+        let mut remap = Vec::new();
+        for argument in &application.arguments {
+            if let (Some(callee_decl), Some(caller_decl)) = (
+                relation_of(argument.requirement),
+                relation_of(argument.selected),
+            ) {
+                remap.push((callee_decl, caller_decl));
+            }
+        }
+        if remap.is_empty() {
+            continue;
+        }
+        let Some(callee_machine) = elaboration.module.machine(application.callee) else {
+            continue;
+        };
+        let remapped: Vec<_> = callee_machine
+            .contract
+            .ensures
+            .iter()
+            .filter_map(|clause| {
+                let mut cloned = clause.proposition.clone();
+                remap_callback_relation_proposition(&mut cloned, &remap).then_some(cloned)
+            })
+            .collect();
+        if remapped.is_empty() {
+            continue;
+        }
+        if let Some(caller_tables) = elaboration.tables.machines.get_mut(application.caller) {
+            for statement in remapped {
+                caller_tables
+                    .applied_operations
+                    .push(terminal_check_tables::AppliedOperation {
+                        callee: application.callee,
+                        site: Some(application.site),
+                        statement,
+                    });
+            }
+        }
+    }
+}
+
+fn remap_callback_relation_proposition(
+    proposition: &mut semantic_vocabulary::Proposition,
+    remap: &[(
+        semantic_vocabulary::ClauseDeclaration,
+        semantic_vocabulary::ClauseDeclaration,
+    )],
+) -> bool {
+    use semantic_vocabulary::{ClauseOperand, Proposition};
+    match proposition {
+        Proposition::DeclarationIdentity(identity) => {
+            let mut changed = false;
+            for value in &mut identity.values {
+                if let ClauseOperand::Application { declaration, .. } = &mut value.operand
+                    && let Some(&(_, replacement)) =
+                        remap.iter().find(|&&(from, _)| from == *declaration)
+                {
+                    *declaration = replacement;
+                    changed = true;
+                }
+            }
+            changed
+        }
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            parts.iter_mut().fold(false, |acc, part| {
+                acc | remap_callback_relation_proposition(part, remap)
+            })
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            remap_callback_relation_proposition(premise, remap)
+                | remap_callback_relation_proposition(conclusion, remap)
+        }
+        Proposition::IsMere(inner)
+        | Proposition::Squash(inner)
+        | Proposition::Boxed(inner)
+        | Proposition::Universal { body: inner, .. } => {
+            remap_callback_relation_proposition(inner, remap)
+        }
+        _ => false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lower_program_with_parallel<'source>(
+    entry: Option<MachineId>,
+    bodies: &IdTable<MachineId, Body>,
+    components: &components::Components,
+    signatures: body::Signatures<'_>,
+    records: &IdTable<StructuralTypeId, RecordType>,
+    requirements: &[MachineId],
+    callables: &callables::CallableNamespace,
+    boundaries: &declare::boundaries::BoundaryNamespace,
+    services: &publication::reach::ServiceMap,
+    external_providers: &declare::external_providers::ExternalProviderNamespace,
+    static_contracts: &callables::static_contracts::StaticContracts,
+    publication: terminal_codec::TerminalPublication,
+    typed_source: Option<&'source TypedTrees>,
+    declarations: Option<&read::Program<'source>>,
+    parallel: bool,
+) -> Checked<PreparedProgram<'source>> {
+    let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
+    let mut required_ids = requirements.to_vec();
+    required_ids.sort_unstable();
+    if required_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(refuse(
+            diagnostic,
+            Construct::Machine,
+            Unserved::Machine("abstract requirements repeat a declaration identity"),
+        ));
+    }
+    for requirement in requirements {
+        signatures.get((*requirement).into(), diagnostic)?;
+        let body =
+            terminal_check_tables::row(bodies, *requirement, diagnostic, Construct::Machine)?;
+        if !body.statements.is_empty() {
+            return Err(refuse(
+                *requirement,
+                Construct::Machine,
+                Unserved::Machine("requirement with a body"),
+            ));
+        }
+    }
+    let requirement_ceilings = if requirements.is_empty() {
+        IdTable::default()
+    } else {
+        if !signatures.machines.keys().eq(bodies.keys()) {
+            return Err(refuse(
+                diagnostic,
+                Construct::Machine,
+                Unserved::Machine(
+                    "abstract signature clauses do not cover the exact body namespace",
+                ),
+            ));
+        }
+        signatures.machines.map(|_, signature| RequirementCeilings {
+            reaches: signature.reaches.clone(),
+            invokes: signature.invokes.clone(),
+            envelope: None,
+            suspension: signature.operational.suspension,
+            blocking: signature.operational.blocking,
+            // The signature reader refuses unsupported progress premises before
+            // lowering. A missing promise remains NoGuarantee, never a body proof.
+            termination: match signature.termination {
+                Termination::Silent => terminal_psi::TerminalCallableTermination::NotGuaranteed,
+                Termination::Promised => terminal_psi::TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                },
+            },
+        })
+    };
+    // One source owner fixes the local inference boundary. Result clauses
+    // retain their private publication restriction; local non-return does not
+    // become a public clause and can use every eligible body in that unit.
+    let local_summaries = declarations
+        .map(|source| source.local_summary_bodies(entry))
+        .transpose()?;
+    let mut module = match entry {
+        Some(entry) => TerminalModule::for_entry(entry),
+        None => TerminalModule::declarations(),
+    };
+    // Terminal Psi declares each record type once for the module, with the
+    // interned identity its declaration form requires. A module with no
+    // record declares none and keeps the empty identity table.
+    let identities = match publication {
+        terminal_codec::TerminalPublication::Portable => {
+            terminal_psi::TerminalIdentityTableBuilder::default()
+        }
+        terminal_codec::TerminalPublication::Invocation
+        | terminal_codec::TerminalPublication::LayoutPolicyInvocation => {
+            terminal_psi::TerminalIdentityTableBuilder::for_invocation()
+        }
+    };
+    let mut declared = lower::places::declare(
+        diagnostic,
+        records,
+        bodies,
+        signatures
+            .machines
+            .values()
+            .chain(
+                signatures
+                    .declarations
+                    .values()
+                    .map(|contract| &contract.signature),
+            )
+            .chain(
+                callables
+                    .contracts
+                    .values()
+                    .map(|contract| &contract.signature),
+            )
+            .chain(boundaries.rows.values().map(|boundary| &boundary.signature))
+            .chain(
+                external_providers
+                    .rows
+                    .iter()
+                    .map(|provider| &provider.signature),
+            )
+            .chain(
+                static_contracts
+                    .conformances
+                    .iter()
+                    .map(|question| &question.signature),
+            ),
+        declarations.map_or(&[][..], |source| source.byte_domains.as_slice()),
+        typed_source,
+        identities,
+    )?;
+    if let Some(program) = declarations {
+        declared.records.field_openings = program.field_openings.clone();
+    }
+    let outcomes = body::outcome::outcomes(
+        bodies,
+        signatures,
+        requirements,
+        declarations.map_or(&[][..], |source| {
+            source.non_returning_requirements.as_slice()
+        }),
+        callables,
+        local_summaries
+            .as_ref()
+            .map(|local| local.outcomes.as_slice()),
+        &declared.records.inhabitation,
+        components,
+    )?;
+    // Declaration checking publishes no executable arrival or root reach.
+    if let Some(entry) = entry {
+        module.interfaces.root_service_reach.concrete =
+            terminal_check_tables::row(&outcomes, entry, entry, Construct::Machine)?
+                .service_reach
+                .clone();
+    }
+    module.identities = declared.identities;
+    module.types.structural_types = declared.structural_types;
+    module.layouts.native_layouts = declared.native_layouts;
+    let mut source_records = Vec::new();
+    if let Some(program) = declarations {
+        source_records = program.source_record_correspondence(diagnostic)?;
+        program.publish_source_declarations(diagnostic, &source_records, &mut module)?;
+    }
+    let mut tables = CheckTables::default();
+    let mut qualifications = qualifications::Qualifications::declare(
+        diagnostic,
+        declarations,
+        std::mem::take(&mut module.identities),
+        declared.structural_domains,
+    )?;
+    for (_, record) in records.iter() {
+        for field in record
+            .fields()
+            .iter()
+            .chain(record.cases().iter().flat_map(|case| &case.fields))
+        {
+            if let ValueType::Scalar(scalar_type, qualifier) = field.value_type {
+                let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
+                if !set.is_empty() {
+                    qualifications
+                        .catalog
+                        .fields
+                        .push(terminal_psi::ScalarFieldQualification {
+                            field: field.id,
+                            value_type: semantic_vocabulary::QualifiedScalarType {
+                                scalar_type,
+                                qualifications: set,
+                            },
+                        });
+                }
+            }
+        }
+    }
+    qualifications
+        .catalog
+        .fields
+        .sort_unstable_by_key(|field| field.field);
+    for (value_type, structural_type) in declared.records.primitive_types() {
+        if let ValueType::Scalar(scalar_type, qualifier) = value_type {
+            let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
+            if !set.is_empty() {
+                qualifications.catalog.primitives.push(
+                    terminal_psi::ScalarPrimitiveQualification {
+                        structural_type,
+                        value_type: semantic_vocabulary::QualifiedScalarType {
+                            scalar_type,
+                            qualifications: set,
+                        },
+                    },
+                );
+            }
+        }
+    }
+    qualifications
+        .catalog
+        .primitives
+        .sort_unstable_by_key(|row| row.structural_type);
+    let mut sources = IdTable::default();
+    let mut declaration_envelopes = Vec::new();
+    if let Some(source) = declarations {
+        for (id, original) in source.declaration_representatives.iter() {
+            let contract = terminal_check_tables::row(
+                &source.declarations,
+                *original,
+                diagnostic,
+                Construct::Machine,
+            )?;
+            declaration_envelopes.push(terminal_psi::TerminalDeclarationEnvelope {
+                contract: id,
+                envelope: services.envelope(diagnostic, &contract.envelope)?,
+            });
+            module
+                .execution
+                .declaration_contracts
+                .push(lower::declaration_contract(
+                    diagnostic,
+                    id,
+                    &contract.signature,
+                    contract.selection.as_ref().map(|selection| selection.body),
+                    signatures,
+                    &outcomes,
+                    &declared.records,
+                    callables,
+                    &mut qualifications,
+                )?);
+        }
+    }
+    let mut source = SourceFormCorrespondence {
+        records: source_records,
+        ..SourceFormCorrespondence::default()
+    };
+    let mut clause_applications = Vec::new();
+    if let Some(program) = declarations {
+        for (id, signature, calls) in &program.clause_applications {
+            clause_applications.push(lower::clause_applications(
+                *id,
+                signature,
+                calls,
+                signatures,
+                &outcomes,
+                &declared.records,
+                callables,
+                boundaries,
+                &qualifications,
+            )?);
+        }
+    }
+    let loop_rows = std::sync::Mutex::new(terminal_check_tables::LoopCheckingRows::default());
+    let mut static_reach_applications = Vec::new();
+    let mut forwarded_calls = IdTable::default();
+    let mut installed_interrupt_sites = Vec::new();
+    let decl_contracts_len = module.execution.declaration_contracts.len();
+    let lower_one = |position: usize| -> Checked<lower::Lowered> {
+        let id = MachineId::new(position as u64).ok_or_else(|| {
+            refuse(
+                diagnostic,
+                Construct::Machine,
+                Unserved::Machine("identity overflow"),
+            )
+        })?;
+        let component = components.invocation_members(id)?;
+        let contract = u64::try_from(decl_contracts_len)
+            .ok()
+            .and_then(|count| count.checked_add(id.get()))
+            .and_then(semantic_vocabulary::ContractId::new)
+            .ok_or_else(|| {
+                refuse(
+                    id,
+                    Construct::Machine,
+                    Unserved::Machine("contract identity overflow"),
+                )
+            })?;
+        let lower_members = |component: &[MachineId]| {
+            lower::machine_with_read_only_qualifications(
+                id,
+                contract,
+                bodies,
+                component,
+                components.has_separate_entry(id),
+                &components.forwarded_consts,
+                &components.frame_types,
+                signatures,
+                &outcomes,
+                &declared.records,
+                &module.types.structural_types,
+                callables,
+                boundaries,
+                requirements.contains(&id),
+                &qualifications,
+            )
+        };
+        let mut lowered = if components.needs_rank_identity(id)
+            && let Ok(entry) = lower_members(&[])
+            && components::preserves_entry_rank(&entry, component, signatures.machines)
+        {
+            entry
+        } else {
+            lower_members(component)?
+        };
+        if let Some(typed) = typed_source {
+            lower::operational::retain_callee_spans(typed, &mut lowered);
+        }
+        if let Some(bounds) =
+            declarations.and_then(|source| source.declared_operational_ceilings(id))
+        {
+            lowered.machine.declared_suspension = bounds.suspension;
+            lowered.machine.declared_blocking = bounds.blocking;
+        }
+        // A family member keeps its own entry, edges, roots and proof obligations.
+        // Share equal machine-local rows before retaining the completed body.
+        if component.len() > 1 {
+            loop_rows
+                .lock()
+                .expect("loop row storage poisoned")
+                .retain(&mut lowered.tables);
+        }
+        Ok(lowered)
+    };
+    let lowered_machines: Vec<Checked<lower::Lowered>> = if parallel && bodies.len() >= 32 {
+        use rayon::prelude::*;
+        (0..bodies.len())
+            .into_par_iter()
+            .with_max_len(1)
+            .map(|index| lower_one(index + 1))
+            .collect()
+    } else {
+        (1..=bodies.len()).map(lower_one).collect()
+    };
+    drop(loop_rows);
+    if let Some(source) = declarations {
+        module
+            .execution
+            .packages
+            .schemas
+            .clone_from(&source.package_schemas);
+        module
+            .execution
+            .packages
+            .schemas
+            .sort_unstable_by_key(|schema| schema.record);
+    }
+    for lowered in lowered_machines {
+        let mut lowered = lowered?;
+        let catalog = &mut module.execution.packages;
+        let base = u32::try_from(catalog.openings.len())
+            .map_err(|_| read::unavailable(lowered.machine.id, "too many package openings"))?;
+        catalog.openings.append(&mut lowered.packages.openings);
+        for mut site in lowered.packages.sites.drain(..) {
+            use terminal_psi::TerminalPackageEvent;
+            match &mut site.event {
+                TerminalPackageEvent::Project { opening, .. }
+                | TerminalPackageEvent::Store { opening, .. }
+                | TerminalPackageEvent::Invoke { opening } => {
+                    *opening = opening.checked_add(base).ok_or_else(|| {
+                        read::unavailable(
+                            lowered.machine.id,
+                            "package opening index exceeds its table",
+                        )
+                    })?;
+                }
+                TerminalPackageEvent::Construct { .. } => {}
+            }
+            catalog.sites.push(site);
+        }
+        lower::apply_machine_qualifications(&mut lowered, &mut qualifications)?;
+        let lowered_id = lowered.machine.id;
+        module.machines.push(lowered.machine);
+        // Machines are lowered in identity order and each machine's heads in
+        // block order, which is the order the module's roster requires.
+        module
+            .proofs
+            .scalar_block_invariants
+            .extend(lowered.invariants);
+        module
+            .proofs
+            .theorem_applications
+            .extend(lowered.theorem_applications);
+        if let Some(source) = declarations {
+            lowered.tables.quotient_soundness.extend(
+                source
+                    .quotient_soundness
+                    .iter()
+                    .filter(|(machine, _)| *machine == lowered_id)
+                    .map(|(_, row)| row.clone()),
+            );
+            // A callee that was never lowered is never called here.
+            lowered.tables.applied_operations.extend(
+                source
+                    .applied_operations
+                    .iter()
+                    .filter(|applied| applied.owner == lowered_id)
+                    .filter_map(|applied| {
+                        let callee = source.symbols.iter().find_map(|(id, symbol)| {
+                            (*symbol == applied.realization).then_some(id)
+                        })?;
+                        Some(terminal_check_tables::AppliedOperation {
+                            callee,
+                            site: None,
+                            statement: applied.statement.clone(),
+                        })
+                    }),
+            );
+            // Each abstract static callback requirement establishes its opaque
+            // per-invocation result relation `F::ensures(args, r)` on normal return.
+            lowered
+                .tables
+                .applied_operations
+                .extend(
+                    source
+                        .callback_result_relations
+                        .iter()
+                        .map(
+                            |(callee, _, statement)| terminal_check_tables::AppliedOperation {
+                                callee: *callee,
+                                site: None,
+                                statement: statement.clone(),
+                            },
+                        ),
+                );
+        }
+        if let (Some(source), Some(typed)) = (declarations, typed_source)
+            && let Some(own) = source.symbols.get(lowered_id)
+            && let Some((implementation, _)) = typed.owned_conformance_realization(*own)
+        {
+            for (member, ensures) in &source.realized_ensures {
+                if member == own
+                    || typed
+                        .owned_conformance_realization(*member)
+                        .is_none_or(|(other, _)| other.symbol != implementation.symbol)
+                {
+                    continue;
+                }
+                // Every reading of the member: a call names one of them.
+                for (callee, _) in source
+                    .symbols
+                    .iter()
+                    .filter(|(_, symbol)| *symbol == member)
+                {
+                    for (clause, statement) in ensures.iter().enumerate() {
+                        lowered.tables.realized_guarantees.push(
+                            terminal_check_tables::RealizedGuarantee {
+                                callee,
+                                clause: u32::try_from(clause).map_err(|_| {
+                                    crate::read::unavailable(lowered_id, "clause position")
+                                })?,
+                                statement: statement.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        tables.machines.push(lowered.tables);
+        sources.push(lowered.sources);
+        source.designated.push(lowered.designated);
+        module
+            .proofs
+            .theorem_citations
+            .extend(lowered.theorem_citations);
+        source.calls.extend(lowered.source_calls);
+        static_reach_applications.extend(lowered.static_reach_applications);
+        forwarded_calls.push(lowered.forwarded_calls);
+        for (operation, site) in lowered.installed_interrupts {
+            installed_interrupt_sites.push((lowered_id, operation, site));
+        }
+        source.constructions.extend(lowered.source_constructions);
+        source.folded_calls.extend(lowered.source_folded_calls);
+    }
+    module
+        .execution
+        .packages
+        .sites
+        .sort_unstable_by_key(|site| (site.machine, site.operation));
+    if let Some(source) = declarations {
+        let proof_scope = std::mem::take(&mut module.scalars.scalar_applications.proof_scope);
+        let conditions = std::mem::take(&mut module.scalars.scalar_applications.conditions);
+        module.scalars.scalar_applications =
+            source.scalar_applications.published().map_err(|reason| {
+                refuse(
+                    MachineId::new(1).expect("nonzero identity"),
+                    Construct::Machine,
+                    Unserved::Declaration(reason),
+                )
+            })?;
+        module.scalars.scalar_applications.proof_scope = proof_scope;
+        module.scalars.scalar_applications.conditions = conditions;
+    }
+    module.identities = std::mem::take(&mut qualifications.identities).build();
+    module.types.scalar_qualifications = qualifications.catalog.clone();
+    boundaries.publish(
+        diagnostic,
+        signatures.machines,
+        &outcomes,
+        &declared.records,
+        callables,
+        services,
+        &mut qualifications,
+        &mut module,
+        declarations,
+    )?;
+    callables.publish(
+        diagnostic,
+        signatures.machines,
+        &outcomes,
+        &declared.records,
+        boundaries,
+        &tables,
+        services,
+        &mut qualifications,
+        &mut module,
+        declarations,
+    )?;
+    module.execution.callables.declaration_envelopes = declaration_envelopes;
+    let external_provider_candidates = external_providers.publish(
+        diagnostic,
+        signatures.machines,
+        &outcomes,
+        &declared.records,
+        callables,
+        boundaries,
+        services,
+        &mut qualifications,
+        &mut module,
+        typed_source,
+    )?;
+    let (static_schemas, static_conformances) = static_contracts.publish(
+        diagnostic,
+        signatures.machines,
+        &outcomes,
+        &declared.records,
+        callables,
+        boundaries,
+        services,
+        &mut qualifications,
+        &mut module,
+        declarations,
+        &external_provider_candidates,
+    )?;
+    module.types.scalar_qualifications = qualifications.catalog;
+    module.types.structural_domains = qualifications.structural;
+    qualifications
+        .structural_changes
+        .sort_unstable_by_key(|change| (change.machine, change.edge, change.argument_ordinal));
+    module.types.structural_qualification_changes = qualifications.structural_changes;
+    // Formation questions come from the completed module, including unread
+    // structural headers. This emits questions only; the actual static-binder
+    // roster arrives with source preparation and the checker admits it before
+    // deciding these ordinary entry goals.
+    let widths = terminal_check_tables::obligations::integer_width_parameters(&module)
+        .map_err(|(machine, detail)| refuse(machine, Construct::Machine, Unserved::Type(detail)))?;
+    for (machine, (owner, parameters)) in module.machines.iter().zip(widths) {
+        if parameters.is_empty() {
+            continue;
+        }
+        if owner != machine.id || !machine.blocks.iter().any(|block| block.id == machine.entry) {
+            return Err(refuse(
+                owner,
+                Construct::Machine,
+                Unserved::Type("integer width formation without an owning entry"),
+            ));
+        }
+        let minted = tables.machines.get_mut(owner).ok_or_else(|| {
+            refuse(
+                owner,
+                Construct::Machine,
+                Unserved::Type("integer width formation without machine tables"),
+            )
+        })?;
+        let source = sources.get_mut(owner).ok_or_else(|| {
+            refuse(
+                owner,
+                Construct::Machine,
+                Unserved::Type("integer width formation without source coordinates"),
+            )
+        })?;
+        for parameter in parameters {
+            let obligation =
+                minted
+                    .obligations
+                    .push(terminal_check_tables::obligations::ObligationRow {
+                    kind:
+                        terminal_check_tables::obligations::ObligationKind::IntegerWidthPositive {
+                            parameter,
+                        },
+                    created_at: terminal_check_tables::ProgramPoint::BlockEntry(machine.entry),
+                });
+            if source
+                .obligations
+                .push(SourceOrigin::Unpositioned(Unpositioned::MachineEntry).into())
+                != obligation
+            {
+                return Err(refuse(
+                    owner,
+                    Construct::Machine,
+                    Unserved::Type("integer width question/source identity mismatch"),
+                ));
+            }
+        }
+    }
+    // Private result facts reach a portable program only at a surviving
+    // direct call. Invocation products also publish private result evidence.
+    let mut local_summaries = local_summaries;
+    if publication == terminal_codec::TerminalPublication::Portable
+        && let Some(local) = &mut local_summaries
+    {
+        let mut called = arena::IdSet::new();
+        for machine in tables.machines.values() {
+            for invocation in machine.invocations.values() {
+                if let terminal_check_tables::edges::Callee::Declared(
+                    semantic_vocabulary::TargetMachineCallable::Machine(callee),
+                ) = invocation.callee
+                {
+                    called.insert(callee);
+                }
+            }
+        }
+        local.result_contracts.retain(|&id| called.contains(id));
+    }
+    let mut prepared = PreparedProgram {
+        outcomes,
+        source_envelopes: IdTable::default(),
+        has_type_alternative: false,
+        source,
+        selected_calls: Vec::new(),
+        prepared_applications: Vec::new(),
+        forwarded_calls,
+        callback_witnesses: Vec::new(),
+        installed_interrupt_sites,
+        pending_publication: None,
+        program: Elaboration {
+            installation_bound_refinement: None,
+            module,
+            tables,
+            sources,
+            boundaries: IdTable::default(),
+            names: IdTable::default(),
+            domain_sources: qualifications.domain_sources,
+            machines: IdTable::default(),
+            private_inputs: Vec::new(),
+            local_results: local_summaries.map_or_else(Vec::new, |local| local.result_contracts),
+            requirements: requirements.to_vec(),
+            root_witness_callees: Vec::new(),
+            requirement_ceilings,
+            selections: Vec::new(),
+            applications: Vec::new(),
+            value_parameters: IdTable::default(),
+            generic_binders: Vec::new(),
+            generic_storage: Vec::new(),
+            nominal_calls: Vec::new(),
+            nominal_types: Vec::new(),
+            value_arguments: IdTable::default(),
+            generic_templates: Vec::new(),
+            conformance_witnesses: Vec::new(),
+            supplied: Vec::new(),
+            provider_candidate_intents: Vec::new(),
+            undeclared: Vec::new(),
+            check_form_envelopes: Vec::new(),
+            static_reach_parameters: Vec::new(),
+            static_reach_applications,
+            static_reach_summaries: Vec::new(),
+            generic_callable_declarations: Vec::new(),
+            reach: ServiceReach::default(),
+            external_provider_candidates,
+            static_schemas,
+            static_conformances,
+            predicate_sources: Vec::new(),
+            clause_applications,
+        },
+    };
+    if declarations.is_none() {
+        references::results::publish(&mut prepared.program, &[], parallel)?;
+        finish_storage(diagnostic, &mut prepared.program, &mut Vec::new(), parallel)?;
+    }
+    Ok(prepared)
+}
+
+#[cfg(test)]
+mod publication_scope_tests {
+    use super::*;
+    use crate::CrashCeiling;
+
+    #[test]
+    fn invocation_scope_is_minted_before_lowering_even_without_records() {
+        let entry = MachineId::new(1).unwrap();
+        let mut bodies = IdTable::default();
+        bodies.push(Body {
+            assembly_target_requirement: Default::default(),
+            slots: Vec::new(),
+            statements: Vec::new(),
+        });
+        let mut signatures = IdTable::default();
+        signatures.push(Signature {
+            operational: Default::default(),
+            parameters: Vec::new(),
+            erased: Vec::new(),
+            borrowed: Vec::new(),
+            result: None,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            content_ensures: Vec::new(),
+            reaches: crate::Ceiling::Inferred,
+            invokes: crate::Ceiling::Inferred,
+            crashes: CrashCeiling::Authored(Vec::new()),
+            termination: Termination::Silent,
+            ranking: None,
+        });
+        let lower = |publication| {
+            let mut signatures = signatures.clone();
+            let components =
+                prepare_call_components(&bodies, &mut signatures, &[], std::iter::empty()).unwrap();
+            lower_program(
+                Some(entry),
+                &bodies,
+                &components,
+                body::Signatures {
+                    inferred_inputs: None,
+                    theorems: &[],
+                    declarations: &IdTable::default(),
+                    declaration_aliases: None,
+                    binder_crash_relaxations: None,
+                    machines: &signatures,
+                    boundaries: &declare::boundaries::BoundaryNamespace::default(),
+                },
+                &IdTable::default(),
+                &[],
+                &callables::CallableNamespace::default(),
+                &declare::boundaries::BoundaryNamespace::default(),
+                &publication::reach::ServiceMap::default(),
+                &declare::external_providers::ExternalProviderNamespace::default(),
+                &callables::static_contracts::StaticContracts::default(),
+                publication,
+                None,
+                None,
+            )
+            .unwrap()
+            .program
+        };
+        let first = lower(terminal_codec::TerminalPublication::Invocation);
+        let second = lower(terminal_codec::TerminalPublication::Invocation);
+        let portable = lower(terminal_codec::TerminalPublication::Portable);
+        assert!(portable.module.identities.invocation_scope().is_none());
+        let first_scope = first.module.identities.invocation_scope().unwrap();
+        let second_scope = second.module.identities.invocation_scope().unwrap();
+        assert_ne!(first_scope, second_scope);
+        let first_code = terminal_codec::InvocationTerminalCode::new(first.module).unwrap();
+        let second_code = terminal_codec::InvocationTerminalCode::new(second.module).unwrap();
+        assert_ne!(
+            first_code.view().custody_identity(),
+            second_code.view().custody_identity()
+        );
+    }
+}

@@ -158,6 +158,11 @@ pub(crate) trait IntegerComputation {
         carrier: IntegerType,
         value: semantic_vocabulary::IntegerValue,
     ) -> Result<Self::Value, Self::Error>;
+    fn constant_big(
+        &mut self,
+        carrier: IntegerType,
+        value: &bignum::BigInt,
+    ) -> Result<Self::Value, Self::Error>;
     fn binary(
         &mut self,
         operation: Strict,
@@ -221,7 +226,7 @@ pub(crate) fn saturating_shift_left<C: IntegerComputation>(
             sign,
         )?
     };
-    let maximum = computation.constant(carrier, closed.maximum_value())?;
+    let maximum = computation.constant_big(carrier, &closed.maximum_big())?;
     let endpoint = if closed.sign() == IntegerSign::Signed {
         let sign = computation.binary(Strict::ShiftRight, None, carrier, value, highest)?;
         computation.binary(Strict::BitwiseXor, None, carrier, maximum, sign)?
@@ -246,6 +251,14 @@ impl IntegerComputation for Terms {
         value: semantic_vocabulary::IntegerValue,
     ) -> Result<ScalarTerm, ()> {
         ScalarTerm::integer(carrier, value).map_err(|_| ())
+    }
+
+    fn constant_big(
+        &mut self,
+        carrier: IntegerType,
+        value: &bignum::BigInt,
+    ) -> Result<ScalarTerm, ()> {
+        ScalarTerm::integer_literal(carrier, value.clone()).map_err(|_| ())
     }
 
     fn binary(

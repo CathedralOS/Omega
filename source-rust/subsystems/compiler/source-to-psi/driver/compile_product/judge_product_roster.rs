@@ -7,9 +7,8 @@ use crate::driver::prepare_typed_source;
 use crate::source_state::service_declarations::{
     PreparedServiceCatalog, provider_declarations::ProviderPlanningContext,
 };
-use checked_program_to_psi::provider_choice_inputs;
 use diagnostics::Diagnostic;
-use prepared_typed_trees_to_lowered_program::source_roster;
+use lowered_source_publication::source_roster;
 use std::sync::Arc;
 
 pub(super) fn program_roots(bindings: &[crate::RootBinding]) -> Vec<symbols::SymbolHandle> {

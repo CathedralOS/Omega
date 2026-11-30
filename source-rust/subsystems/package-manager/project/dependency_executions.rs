@@ -6,16 +6,21 @@ use std::sync::Arc;
 /// final source join. A live grant identifies exactly one issued registration.
 pub(super) struct SettledRegistration {
     pub(super) network: Option<Arc<package_compilation::BuildNetworkInvocation>>,
-    pub(super) required_programs: Vec<package_compilation::DelegatedProgram>,
+    pub(super) granted_programs: package_compilation::ProgramLaunchTable,
+    pub(super) directories: package_compilation::BuildDirectoryMappings,
+    pub(super) required_programs: package_compilation::ProgramLaunchTable,
 }
 
 impl SettledRegistration {
     pub(super) fn matches(&self, backing: &build_execution::DependencyBacking) -> bool {
-        match (&self.network, &backing.network) {
+        let same_network = match (&self.network, &backing.network) {
             (Some(prior), Some(current)) => Arc::ptr_eq(prior, current),
             (None, None) => true,
             _ => false,
-        }
+        };
+        same_network
+            && self.granted_programs.same_grants(&backing.programs)
+            && self.directories == backing.directories
     }
 }
 
@@ -28,13 +33,12 @@ pub(super) struct SettledSource {
 }
 
 pub(super) fn require_programs(
-    used: &[package_compilation::DelegatedProgram],
-    granted: &[package_compilation::DelegatedProgram],
+    used: &package_compilation::ProgramLaunchTable,
+    granted: &package_compilation::ProgramLaunchTable,
 ) -> Result<(), String> {
-    if let Some(missing) = used.iter().find(|used| !used.is_supplied_by(granted)) {
+    if let Some(missing) = granted.missing_from(used) {
         return Err(format!(
-            "this dependency registration lacks the reviewed ProgramLaunch binding for `{}`",
-            missing.meaning.declaration
+            "this dependency registration lacks the ProgramLaunch grant for `{missing}`"
         ));
     }
     Ok(())
@@ -83,7 +87,9 @@ mod tests {
         };
         let first = SettledRegistration {
             network: Some(Arc::clone(&network)),
-            required_programs: Vec::new(),
+            granted_programs: Default::default(),
+            directories: Default::default(),
+            required_programs: Default::default(),
         };
         let second = build_execution::DependencyBacking {
             network: Some(Arc::new(*network)),

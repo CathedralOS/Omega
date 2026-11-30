@@ -26,6 +26,7 @@ optimization-core = { path = "../../representations/optimization-records" }
 optimization-unit = { path = "../../representations/abstract-operations/optimization-unit" }
 optimization-unit-semantics = { path = "../../representations/abstract-operations/optimization-unit-semantics" }
 provider-admission = { path = "../../verification/provider-admission" }
+psi-target-layouts = { path = "../../../psi/execution-inputs/target-layouts" }
 runtime-abi = { path = "../../targets/runtime-abi" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 target = { path = "../../targets/target" }

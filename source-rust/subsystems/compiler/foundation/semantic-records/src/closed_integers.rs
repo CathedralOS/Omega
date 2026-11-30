@@ -4,7 +4,7 @@
 
 use crate::{
     CallableContractId, IeeeFloatFormat, IntegerCarrier, IntegerSign, IntegerType, IntegerValue,
-    IntegerWidth, PropositionError, ScalarType, WidthParameter,
+    IntegerWidth, MAXIMUM_FIXED_INTEGER_WIDTH, PropositionError, ScalarType, WidthParameter,
 };
 use numerics::integer_carrier::FixedInteger;
 
@@ -61,7 +61,12 @@ impl TryFrom<IntegerType> for ClosedIntegerType {
                 return Err(IntegerWidthClosureError::Parameter(parameter));
             }
         };
-        if !(1..=128).contains(&bits) {
+        let limit = if integer.is_address() {
+            128
+        } else {
+            MAXIMUM_FIXED_INTEGER_WIDTH
+        };
+        if !(1..=limit).contains(&bits) {
             return Err(IntegerWidthClosureError::InvalidWidth(bits));
         }
         if integer.is_address() && integer.sign() != IntegerSign::Unsigned {
@@ -125,16 +130,24 @@ impl ClosedIntegerType {
         }
     }
 
-    pub fn minimum_value(self) -> IntegerValue {
-        self.as_checking()
-            .minimum_value()
-            .expect("closed host width has an endpoint")
+    pub fn minimum_value(self) -> Option<IntegerValue> {
+        self.as_checking().minimum_value()
     }
 
-    pub fn maximum_value(self) -> IntegerValue {
+    pub fn maximum_value(self) -> Option<IntegerValue> {
+        self.as_checking().maximum_value()
+    }
+
+    pub fn minimum_big(self) -> bignum::BigInt {
         self.as_checking()
-            .maximum_value()
-            .expect("closed host width has an endpoint")
+            .minimum_big()
+            .expect("closed width has an exact minimum")
+    }
+
+    pub fn maximum_big(self) -> bignum::BigInt {
+        self.as_checking()
+            .maximum_big()
+            .expect("closed width has an exact maximum")
     }
 }
 
@@ -338,8 +351,8 @@ mod tests {
             assert_ne!(address, count);
         }
         let signed = ClosedIntegerType::new(IntegerSign::Signed, 1).unwrap();
-        assert_eq!(signed.minimum_value(), IntegerValue::Signed(-1));
-        assert_eq!(signed.maximum_value(), IntegerValue::Signed(0));
+        assert_eq!(signed.minimum_value(), Some(IntegerValue::Signed(-1)));
+        assert_eq!(signed.maximum_value(), Some(IntegerValue::Signed(0)));
         assert!(!signed.as_checking().admits(IntegerValue::Signed(1)));
         assert_eq!(
             signed
@@ -349,6 +362,11 @@ mod tests {
         );
         let wider = FixedInteger::unsigned(257);
         assert_eq!(wider.width(), 257);
-        assert_eq!(ClosedIntegerType::from_fixed(wider), None);
+        let closed_wide = ClosedIntegerType::from_fixed(wider).unwrap();
+        assert_eq!(closed_wide.bits(), 257);
+        assert_eq!(closed_wide.minimum_value(), Some(IntegerValue::Unsigned(0)));
+        assert_eq!(closed_wide.maximum_value(), None);
+        let oversized = FixedInteger::unsigned(u64::from(MAXIMUM_FIXED_INTEGER_WIDTH) + 1);
+        assert_eq!(ClosedIntegerType::from_fixed(oversized), None);
     }
 }

@@ -479,3 +479,29 @@ fn root_operand_file_roles_follow_the_declared_build_record() {
         assert_eq!(import, Some(product_only), "{text}");
     }
 }
+
+#[test]
+fn product_operand_nested_type_arguments_keep_product_file_qualifier_role() {
+    use syntax_trees::item::{FileQualifierRole, Item, UseItem};
+    let text = r#"
+        use main/provider.omg;
+        machine configure<const Tag: u64>(builder: @mutable BuildPlan) {
+            Build::select_provider::<|provider|::Reading<Tag>, |provider|::FirstReading<[|provider|::Holder<u64>; 2], Tag>>(builder, windows_x86_64);
+        }
+    "#;
+    let parsed = crate::tests::parse_source(text);
+    let qualifiers = parsed
+        .root_items()
+        .find_map(|item| match item {
+            Item::Use(UseItem { qualifiers, .. }) => Some(qualifiers),
+            _ => None,
+        })
+        .expect("provider use item");
+    assert_eq!(qualifiers.len(), 3);
+    assert!(
+        qualifiers
+            .iter()
+            .all(|usage| usage.role == FileQualifierRole::Product),
+        "{qualifiers:?}"
+    );
+}

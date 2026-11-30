@@ -16,6 +16,7 @@ impl PackagePolicyProviderPlan {
                 self.provider_type_declaration
                     .cmp(&other.provider_type_declaration)
             })
+            .then_with(|| self.provider_application.cmp(&other.provider_application))
             .then_with(|| self.schema_declaration.cmp(&other.schema_declaration))
             .then_with(|| self.schema_application.cmp(&other.schema_application))
             .then_with(|| self.target.cmp(&other.target))
@@ -48,6 +49,13 @@ impl PackagePolicySelectedProviders {
             }
             if let Some(provider) = &plan.provider_type_declaration {
                 provider.validate_resolved()?;
+                if let Some(application) = &plan.provider_application
+                    && !provider.matches_applied_provider_declaration(&application.canonical)
+                {
+                    return Err("provider plan has another provider's static application");
+                }
+            } else if plan.provider_application.is_some() {
+                return Err("applied provider plan omits its provider declaration");
             }
             ordered(&plan.grants)?;
             for grant in &plan.grants {

@@ -12,27 +12,23 @@
 #[macro_use]
 mod macros;
 
-mod allocation_recovery_catalog;
-mod handoff;
-mod optimization_input;
-mod recovery_reanalysis;
-mod selected_input;
+mod admission;
+mod dataflow;
+mod inputs;
+mod precolored;
+mod recovery;
 
-pub mod allocation_legality;
-pub mod allocator_availability;
-pub mod fixed_precolored_intervals;
-mod fixed_precolored_segment_homes;
-pub mod fixed_precolored_split_requirements;
-mod legality;
-pub mod live_ranges;
-pub mod liveness;
-pub mod machine_effects;
-pub mod recovery_classification;
-pub mod register_writes;
-pub mod rewriting;
-pub mod spill_choice;
-mod tied_registers;
-pub mod work_accounting;
+pub use admission::{allocation_legality, allocator_availability};
+pub use dataflow::{live_ranges, liveness, machine_effects, register_writes};
+pub use inputs::work_accounting;
+pub use precolored::{fixed_precolored_intervals, fixed_precolored_split_requirements};
+pub use recovery::{recovery_classification, rewriting, spill_choice};
+
+pub(crate) use admission::legality;
+pub(crate) use dataflow::tied_registers;
+pub(crate) use inputs::{handoff, optimization_input, selected_input};
+pub(crate) use precolored::fixed_precolored_segment_homes;
+pub(crate) use recovery::{allocation_recovery_catalog, recovery_reanalysis};
 
 pub mod codec_bytes {
     pub use ::wire::codec_bytes::push_encoded;

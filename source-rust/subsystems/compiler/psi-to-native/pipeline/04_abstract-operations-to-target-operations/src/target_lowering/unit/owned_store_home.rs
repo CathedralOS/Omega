@@ -1,0 +1,17 @@
+use semantic_vocabulary::{BlockId, PlaceId};
+use std::collections::BTreeMap;
+use target_operations::{TargetStructuralHomeOrigin, TargetStructuralHomeRequirement};
+use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
+
+pub(crate) fn block_home<'homes>(
+    homes: &'homes BTreeMap<PlaceId, TargetStructuralHomeRequirement>,
+    block: BlockId,
+    parameter: &StructuralParameterDeclaration,
+) -> Option<&'homes TargetStructuralHomeRequirement> {
+    let home = homes.get(&parameter.place)?;
+    (parameter.access == StructuralAccess::Owned
+        && matches!(&home.origin,
+        TargetStructuralHomeOrigin::BlockParameter { block: owner, declaration }
+            if *owner == block && declaration == parameter))
+    .then_some(home)
+}

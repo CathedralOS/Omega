@@ -82,7 +82,7 @@ modified. Neither calculation alone fixes SP/FP offsets, actual
 loads and stores, unwind, probing, faults or execution authority.
 
 [Frame planning](../09_post-allocation-machine-to-framed-machine/src/frame_protocol.rs)
-selects the protocol. [Frame encoding](../11_bound-framed-machine-to-selected-form-encoding/src/frame_protocol.rs)
+selects the protocol. [Frame encoding](../11_bound-framed-machine-to-selected-form-encoding/src/body/frame_protocol.rs)
 uses target encoders and produces protocol bytes over one packed byte buffer with a span per function. It leaves out
 the selected return instruction.
 

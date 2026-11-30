@@ -10,7 +10,7 @@ use calling_conventions::{
 use entry_planning::native_foreign_bridge::{
     NativeForeignBridgeError, NativeForeignBridgeRequest, plan_native_foreign_bridge,
 };
-use native_encoding::native_foreign_bridge::{NativeForeignBridge, encode_native_foreign_bridge};
+use native_encoding::test_support::{NativeForeignBridge, encode_native_foreign_bridge};
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType};
 use target::{Architecture, NativeTarget, ObjectFormat};
 
@@ -191,7 +191,7 @@ fn actual_c_retention_stack_float_and_record_calls() {
         assert!(!homes.fits(4096, 23));
         assert!(!homes.fits(4097, 24));
         let (bytes, call) =
-            native_encoding::adapters::encode_instructions(bridge.instructions()).unwrap();
+            native_encoding::test_support::encode_instructions(bridge.instructions()).unwrap();
         assembly.push_str(".text\n");
         append_encoded_call(&mut assembly, target, "return_owned_job", &bytes, call);
     }

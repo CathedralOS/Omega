@@ -1,4 +1,5 @@
-use super::{CallableScope, SymbolRows};
+use super::SymbolRows;
+use super::declarations::CallableScope;
 use crate::source_state::TypedTrees;
 use crate::source_state::expression::ExpressionNode;
 use crate::source_state::references::type_reference_inputs;

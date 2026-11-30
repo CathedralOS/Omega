@@ -36,13 +36,19 @@ use crate::{SourceOrigin, Unserved, refuse};
 
 /// A call need not replace every field it borrows. Once every body has its
 /// canonical operations, publish each machine's inferred write frame on its
-/// contract. The checker derives each call's writes from these frames and
-/// the call's own operands; it never reads lowering's write log.
+/// contract and commit it into interface identity. The checker derives each
+/// call's writes from these frames and the call's own operands; it never reads
+/// lowering's write log.
 pub(crate) fn publish_write_frames(
     module: &mut terminal_psi::TerminalModule,
     tables: &terminal_check_tables::CheckTables,
+    static_reach_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    generic_callable_declarations: &mut [terminal_check_tables::contracts::GenericCallableDeclaration],
 ) -> Checked<()> {
-    use terminal_semantics::borrowed_storage::inferred_published_write_frames;
+    use terminal_semantics::borrowed_storage::{
+        DirectWriteFrameRequest, direct_write_frame_dependencies, inferred_published_write_frames,
+        portable_write_frame, portable_write_frame_dependency,
+    };
     let selected = tables.machines.iter().flat_map(|(_, machine)| {
         machine
             .applied_operations
@@ -69,6 +75,233 @@ pub(crate) fn publish_write_frames(
                 obligation: None,
             })?
             .clone();
+    }
+    // Commit each checked body's published write frame into its public contract
+    // commitment so widening the write frame changes interface identity even
+    // when the authored header is unchanged.
+    let mut updated_contracts: Vec<(
+        MachineId,
+        terminal_psi::TerminalIdentityIndex,
+        [u8; 32],
+        [u8; 32],
+    )> = Vec::new();
+    for machine in &module.machines {
+        if machine.blocks.is_empty() {
+            continue;
+        }
+        let Some(declaration) = &machine.declaration else {
+            continue;
+        };
+        let portable = portable_write_frame(module, &machine.contract).map_err(|detail| {
+            Refusal::at(
+                RefusalReason::ForeignIdentity,
+                terminal_check_tables::RefusalSite::Machine(machine.id, Construct::Machine),
+                detail,
+            )
+        })?;
+        let committed =
+            terminal_psi::commit_published_write_frame(declaration.contract, portable.as_deref());
+        updated_contracts.push((
+            machine.id,
+            declaration.semantic_declaration,
+            declaration.contract,
+            committed,
+        ));
+    }
+    for (id, semantic_declaration, old_contract, committed) in updated_contracts {
+        if let Some(machine) = module.machines.iter_mut().find(|m| m.id == id)
+            && let Some(declaration) = &mut machine.declaration
+        {
+            declaration.contract = committed;
+        }
+        // Keep closed-reach machine arguments (such as OwnedActivation::Prepare's
+        // selected worker, static-callback arguments, and closed conformances)
+        // aligned with the machine's updated contract commitment.
+        let update_args = |args: &mut [terminal_psi::ClosedReachArgument]| -> bool {
+            let mut changed = false;
+            for arg in args {
+                if let terminal_psi::ClosedReachArgument::Machine {
+                    identity,
+                    contract_commitment,
+                } = arg
+                    && *identity == semantic_declaration
+                    && *contract_commitment == old_contract
+                {
+                    *contract_commitment = committed;
+                    changed = true;
+                }
+            }
+            changed
+        };
+        for boundary in &mut module.interfaces.boundary_machines {
+            if let Some(declaration) = &mut boundary.declaration {
+                update_args(&mut declaration.method_arguments);
+            }
+        }
+        for machine in &mut module.machines {
+            if let Some(app) = &mut machine.contract.closed_reach_application {
+                for param in app
+                    .capture
+                    .iter_mut()
+                    .flat_map(|capture| &mut capture.telescope)
+                    .chain(&mut app.telescope)
+                {
+                    if let terminal_psi::ClosedReachParameter::Machine(binding) = param
+                        && binding.selected_identity == semantic_declaration
+                        && binding.selected_contract_commitment == old_contract
+                    {
+                        binding.selected_contract_commitment = committed;
+                    }
+                }
+                for call in &mut app.calls {
+                    if let Some(call_app) = &mut call.application {
+                        update_args(&mut call_app.arguments);
+                    }
+                }
+            }
+        }
+        for conformance in &mut module.proofs.closed_conformance_applications {
+            let mut changed = false;
+            for applied in &mut conformance.static_applications {
+                if update_args(&mut applied.method_arguments) {
+                    changed = true;
+                }
+            }
+            if changed {
+                conformance.commitment = terminal_psi::closed_conformance_application_commitment(
+                    &module.identities,
+                    conformance,
+                );
+            }
+        }
+    }
+    if !generic_callable_declarations.is_empty() {
+        let mut callback_lists: Vec<Vec<(InvocationSite, u32, MachineId)>> =
+            Vec::with_capacity(generic_callable_declarations.len());
+        for generic_decl in generic_callable_declarations.iter() {
+            let machine = module.machine(generic_decl.machine).ok_or_else(|| {
+                Refusal::at(
+                    RefusalReason::ForeignIdentity,
+                    terminal_check_tables::RefusalSite::Machine(
+                        generic_decl.machine,
+                        Construct::Machine,
+                    ),
+                    "generic declaration has no exact body for write-frame dependency",
+                )
+            })?;
+            let callbacks = machine
+                .module_invocations()
+                .filter_map(|invocation| {
+                    let param = static_reach_parameters.iter().find(|row| {
+                        row.owner == generic_decl.machine
+                            && row.requirement == invocation.inputs.callee
+                    })?;
+                    Some((invocation.site, param.parameter, invocation.inputs.callee))
+                })
+                .collect();
+            callback_lists.push(callbacks);
+        }
+        let requests: Vec<_> = generic_callable_declarations
+            .iter()
+            .zip(&callback_lists)
+            .map(|(generic_decl, callbacks)| DirectWriteFrameRequest {
+                owner: generic_decl.machine,
+                static_callbacks: callbacks,
+                forwarded_calls: &[],
+            })
+            .collect();
+        let derived = direct_write_frame_dependencies(module, &requests).map_err(|error| {
+            Refusal::at(
+                RefusalReason::ForeignIdentity,
+                error
+                    .machine
+                    .map_or(terminal_check_tables::RefusalSite::Program, Into::into),
+                error.detail,
+            )
+        })?;
+        for (generic_decl, direct) in generic_callable_declarations.iter_mut().zip(derived) {
+            let machine = module.machine(generic_decl.machine).ok_or_else(|| {
+                Refusal::at(
+                    RefusalReason::ForeignIdentity,
+                    terminal_check_tables::RefusalSite::Machine(
+                        generic_decl.machine,
+                        Construct::Machine,
+                    ),
+                    "generic declaration body disappeared",
+                )
+            })?;
+            generic_decl.write_frame = direct.term;
+            let portable = portable_write_frame_dependency(
+                module,
+                &machine.contract,
+                &generic_decl.write_frame,
+            )
+            .map_err(|detail| {
+                Refusal::at(
+                    RefusalReason::ForeignIdentity,
+                    terminal_check_tables::RefusalSite::Machine(
+                        generic_decl.machine,
+                        Construct::Machine,
+                    ),
+                    detail,
+                )
+            })?;
+            let projections = generic_decl
+                .projections
+                .iter()
+                .map(|projection| {
+                    module
+                        .identities
+                        .text(projection.member)
+                        .filter(|identity| !identity.is_empty())
+                        .map(|identity| (projection.parameter, identity))
+                        .ok_or_else(|| {
+                            Refusal::at(
+                                RefusalReason::ForeignIdentity,
+                                terminal_check_tables::RefusalSite::Machine(
+                                    generic_decl.machine,
+                                    Construct::Machine,
+                                ),
+                                "generic reach member has no portable identity",
+                            )
+                        })
+                })
+                .collect::<Checked<Vec<_>>>()?;
+            generic_decl.declaration.contract =
+                terminal_semantics::static_reach::template_commitment(
+                    generic_decl.base_contract,
+                    &generic_decl.reach.concrete,
+                    projections,
+                    &generic_decl.envelope.invocations,
+                    &generic_decl.suspension,
+                    &generic_decl.blocking,
+                    &generic_decl.crashes,
+                    &generic_decl.termination,
+                    &portable,
+                    |service| {
+                        module
+                            .interfaces
+                            .services
+                            .binary_search_by_key(&service, |row| row.id)
+                            .ok()
+                            .and_then(|pos| {
+                                module
+                                    .identities
+                                    .text(module.interfaces.services[pos].identity)
+                            })
+                    },
+                )
+                .map_err(|detail| {
+                    Refusal::at(
+                        RefusalReason::ForeignIdentity,
+                        terminal_check_tables::RefusalSite::Machine(
+                            generic_decl.machine,
+                            Construct::Machine,
+                        ),
+                        detail,
+                    )
+                })?;
+        }
     }
     Ok(())
 }
@@ -125,7 +358,7 @@ impl Lowering<'_> {
         if let Some(required) = required_contract {
             let target = match target {
                 CallTarget::Machine(machine) => (*machine).into(),
-                CallTarget::Boundary { boundary } => {
+                CallTarget::Boundary { boundary, .. } => {
                     semantic_vocabulary::TargetMachineCallable::Boundary(*boundary)
                 }
                 CallTarget::Selected { .. } => {
@@ -162,7 +395,7 @@ impl Lowering<'_> {
             CallTarget::Machine(machine) => {
                 Ok(Reached::Value(EvaluatedCallTarget::Machine(*machine)))
             }
-            CallTarget::Boundary { boundary } => {
+            CallTarget::Boundary { boundary, .. } => {
                 Ok(Reached::Value(EvaluatedCallTarget::Boundary {
                     boundary: *boundary,
                 }))
@@ -527,7 +760,7 @@ impl Lowering<'_> {
         Ok(match callable {
             CallTarget::Selected { .. } => true,
             CallTarget::Machine(callee) => self.outcome(*callee)?.completes_normally,
-            CallTarget::Boundary { boundary } => {
+            CallTarget::Boundary { boundary, .. } => {
                 self.signatures.completion(*boundary, self.id)?
                     == semantic_vocabulary::BoundaryCompletion::NormalReturn
             }
@@ -956,6 +1189,13 @@ impl Lowering<'_> {
 
         if let Some(designated) = designated {
             self.designated.push((operation, designated));
+        }
+        if let CallTarget::Boundary {
+            installed_interrupt: Some(site),
+            ..
+        } = callee
+        {
+            self.installed_interrupts.push((operation, *site));
         }
         let requirements = self.invocation(
             InvocationSite::Operation(operation),

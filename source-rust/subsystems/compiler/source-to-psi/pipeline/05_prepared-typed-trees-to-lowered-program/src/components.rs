@@ -860,6 +860,11 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
             | Statement::Declare { .. }
             | Statement::Witness { .. }
             | Statement::CaptureReference { .. } => {}
+            Statement::AssemblyGraph { blocks, .. } => {
+                for block in blocks {
+                    self::statements(&block.statements, sites);
+                }
+            }
             Statement::Dispatch {
                 subject,
                 arms,
@@ -994,6 +999,7 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
         }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
+        | ExpressionKind::WideInteger(_)
         | ExpressionKind::Float(_)
         | ExpressionKind::ErasedApplication(_)
         | ExpressionKind::ScalarApplication { .. }

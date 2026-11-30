@@ -4,7 +4,7 @@
 use super::activation::{Frame, ScalarArguments};
 use super::aggregate;
 use super::storage::Storage;
-use crate::entry_values::TerminalScalarValue as Scalar;
+use crate::synchronization::Scalar;
 use crate::synchronization::progress::ScalarFact;
 use std::borrow::Cow;
 use terminal_psi::{TerminalAffineCleanupAction, TerminalModule, Terminator};

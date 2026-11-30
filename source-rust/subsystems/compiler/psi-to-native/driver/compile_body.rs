@@ -56,7 +56,7 @@ pub(crate) enum OptimizedVerifiedPhysicalPipelineError {
     Selection(OptimizedSelectionPipelineError),
     RegisterAllocation(allocation::RegisterAllocationError),
     PostAllocationMachine(OptimizedPostAllocationMachinePipelineError),
-    Encoding(native_encoding::OptimizedSelectedFormEncodingError),
+    Encoding(encoding_admission::OptimizedSelectedFormEncodingError),
     Layout(placement::LayoutError),
     FunctionRelativeRealization(FunctionRelativeOptimizationRealizationError),
 }
@@ -249,7 +249,7 @@ pub(crate) fn prepare_physical_body(
 }
 
 pub(crate) struct EncodedBody {
-    program: native_encoding::EncodedFunctionBody<
+    program: encoded_body::EncodedFunctionBody<
         machine_code::layout::EncodedBodyPublication<installation_binding::BoundBodyPublication>,
     >,
     originals: Option<PhysicalPlanningOriginals>,
@@ -266,7 +266,7 @@ impl EncodedBody {
 
 pub(crate) struct LaidOutBody {
     originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
-    placed: function_layout::FunctionPlacement<
+    placed: placed_body::FunctionPlacement<
         machine_code::layout::EncodedBodyPublication<installation_binding::BoundBodyPublication>,
     >,
 }
@@ -281,7 +281,7 @@ pub(crate) fn encode_physical_body(
         .timings
         .measure(
             StageMeta::new("Native 11", "BoundBody", "EncodedBody"),
-            || native_encoding::encode_bound_function_body(stage),
+            || native_encoding::encode(stage),
         )
         .map_err(|error| match error {
             native_encoding::FunctionBodyEncodingError::Encoding(error) => {
@@ -317,7 +317,7 @@ pub(crate) fn layout_encoded_body(
         .timings
         .measure(
             StageMeta::new("Native 12", "EncodedBody", "ResolvedLayout"),
-            || placement::resolve_program(program),
+            || placement::resolve(program),
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::Layout)?;
     let retained = match (originals, baseline_for_audit) {
@@ -381,8 +381,7 @@ pub(crate) struct BodyObject {
 }
 
 pub(crate) fn construct_body_object(body: LaidOutBody) -> Result<BodyObject, BodyEmissionError> {
-    let issued =
-        object_file::publish_function_object(body.placed).map_err(object_publication_error)?;
+    let issued = object_file::publish(body.placed).map_err(object_publication_error)?;
     let projection =
         native_artifact::emit_fragment_object(issued).map_err(BodyEmissionError::Object)?;
     Ok(BodyObject {

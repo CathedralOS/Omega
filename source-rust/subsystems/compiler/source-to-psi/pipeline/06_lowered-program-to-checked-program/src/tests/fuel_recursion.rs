@@ -489,11 +489,11 @@ fn the_published_real_and_its_total_carrier_keep_their_universe() {
     let subjects = [Some(super::build_purpose::package())];
     let compilation =
         super::build_purpose::roster(&[], &subjects, source_provenance::DependencyScope::Product);
-    let lower = crate::lowering::lower_for_publication(
-        prepared,
+    let lower = crate::lowering::lower(crate::lowering::CompilationLowering {
+        owner: prepared,
         compilation,
-        terminal_codec::TerminalPublication::Portable,
-    )
+        publication: terminal_codec::TerminalPublication::Portable,
+    })
     .unwrap();
     let (published, _) =
         crate::judge_publication(lower, Default::default(), Default::default()).unwrap();

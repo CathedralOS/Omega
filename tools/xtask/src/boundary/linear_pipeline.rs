@@ -166,27 +166,138 @@ fn links_another_source_stage(start: &str, dependency: &str) -> bool {
             .is_some_and(|(owner, linked)| owner != linked)
 }
 
+const SOURCE_FILES: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/source-files";
+const SYMBOL_RESOLVED_TREES: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees";
+const SOURCE_DECLARATIONS: &str = "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations";
+const SOURCE_SYMBOL_TABLE: &str = "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table";
+const TYPED_TREES: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/typed-trees";
+const PREPARED_SOURCE: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/prepared-source";
+const LOWERED_PROGRAM: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/lowered-program";
+const LOWERED_SOURCE_PUBLICATION: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication";
+const CHECKED_PROGRAM: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/checked-program";
+const PUBLISHED_SOURCE_INVOCATION: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/published-source-invocation";
+const PUBLISHED_TARGET_PROVIDERS: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers";
+const PROVIDER_CHOICE_INPUTS: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/provider-choice-inputs";
+const EVALUATION_RECEIPTS: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts";
+const RETAINED_PRODUCT_SELECTIONS: &str =
+    "source-rust/subsystems/compiler/source-to-psi/representations/retained-product-selections";
+
+/// Representations retired before source-free checking and lowered/checked storage.
+const SOURCE_LEVEL_REPRESENTATIONS: [&str; 11] = [
+    FRONTEND[2],
+    FRONTEND[3],
+    SYMBOL_RESOLVED_TREES,
+    TYPED_TREES,
+    PREPARED_SOURCE,
+    LOWERED_SOURCE_PUBLICATION,
+    PUBLISHED_SOURCE_INVOCATION,
+    PUBLISHED_TARGET_PROVIDERS,
+    PROVIDER_CHOICE_INPUTS,
+    EVALUATION_RECEIPTS,
+    RETAINED_PRODUCT_SELECTIONS,
+];
+
+fn source_stage_number(path: &str) -> Option<usize> {
+    PSI_STAGES.iter().position(|root| under(path, &[*root]))
+}
+
+/// The stage index that owns a source representation crate (or `8` for driver-only
+/// handoffs that sit above all numbered source stages).
+fn source_representation_stage(path: &str) -> Option<usize> {
+    if path == FRONTEND[2] {
+        Some(0)
+    } else if under(path, &[FRONTEND[3]]) {
+        Some(1)
+    } else if under(path, &[SYMBOL_RESOLVED_TREES]) {
+        Some(2)
+    } else if under(path, &[TYPED_TREES]) {
+        Some(3)
+    } else if under(path, &[PREPARED_SOURCE]) {
+        Some(4)
+    } else if under(path, &[LOWERED_PROGRAM, LOWERED_SOURCE_PUBLICATION]) {
+        Some(5)
+    } else if under(path, &[CHECKED_PROGRAM]) {
+        Some(6)
+    } else if under(
+        path,
+        &[
+            PUBLISHED_SOURCE_INVOCATION,
+            PUBLISHED_TARGET_PROVIDERS,
+            PROVIDER_CHOICE_INPUTS,
+        ],
+    ) {
+        Some(7)
+    } else if under(path, &[EVALUATION_RECEIPTS, RETAINED_PRODUCT_SELECTIONS]) {
+        Some(8)
+    } else {
+        None
+    }
+}
+
 fn forbidden_frontend(start: &str, dependency: &str) -> bool {
     let [lexer, parser, tokens, syntax] = FRONTEND;
     if links_another_source_stage(start, dependency) {
         return true;
     }
-    match start {
-        TEXT_READER => stage(dependency).is_some() && ![lexer, parser].contains(&dependency),
-        path if path == PSI_STAGES[6] => under(
-            dependency,
-            &[
-                tokens,
-                syntax,
-                "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations",
-                "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees",
-                "source-rust/subsystems/compiler/source-to-psi/representations/typed-trees",
-            ],
-        ),
-        path if path == lexer => dependency == syntax,
-        path if path == tokens || path == syntax => FRONTEND.contains(&dependency),
-        _ => false,
+    if start == TEXT_READER {
+        return stage(dependency).is_some() && ![lexer, parser].contains(&dependency);
     }
+    if under(start, &[SOURCE_FILES]) {
+        return source_representation_stage(dependency).is_some();
+    }
+    // Source-free checking, lowered/checked representations, and native-handoff
+    // target-provider records never link source-level representations.
+    if under(
+        start,
+        &[
+            PSI_STAGES[6],
+            LOWERED_PROGRAM,
+            CHECKED_PROGRAM,
+            PUBLISHED_TARGET_PROVIDERS,
+        ],
+    ) && !under(dependency, &[start])
+        && under(dependency, &SOURCE_LEVEL_REPRESENTATIONS)
+    {
+        return true;
+    }
+    let owner_stage = source_stage_number(start);
+    let owner_repr = source_representation_stage(start);
+    let Some(dep_repr) = source_representation_stage(dependency) else {
+        return false;
+    };
+    // No numbered source stage or source representation may reach a representation
+    // owned by a later stage (including driver-only handoffs at stage 8).
+    if owner_stage
+        .or(owner_repr)
+        .is_some_and(|owner| dep_repr > owner)
+    {
+        return true;
+    }
+    // Token streams end at parsing (stage 01).
+    if dependency == tokens
+        && (owner_stage.is_some_and(|owner| owner >= 2)
+            || owner_repr.is_some_and(|owner| owner >= 1))
+    {
+        return true;
+    }
+    // Syntax trees and full symbol-resolved trees stop after typing (stage 03);
+    // shared declaration and symbol-table subcrates never reach back into them either.
+    let retired_tree = under(dependency, &[syntax]) || dependency == SYMBOL_RESOLVED_TREES;
+    retired_tree
+        && (owner_stage.is_some_and(|owner| owner >= 4)
+            || owner_repr.is_some_and(|owner| owner >= 3)
+            || under(start, &[SOURCE_DECLARATIONS, SOURCE_SYMBOL_TABLE]))
 }
 
 /// A module included from the driver need not be a Cargo package. Check the
@@ -877,5 +988,169 @@ mod tests {
                 .iter()
                 .any(|v| v.contains("source-syntax -> shared -> 00_source-files-to-tokens"))
         );
+    }
+
+    #[test]
+    fn source_stages_and_representations_follow_pipeline_representation_order() {
+        const SHARED: &str = "shared";
+        let allowed_cases = [
+            (PSI_STAGES[0], FRONTEND[2]),
+            (PSI_STAGES[1], FRONTEND[2]),
+            (PSI_STAGES[1], FRONTEND[3]),
+            (PSI_STAGES[2], FRONTEND[3]),
+            (PSI_STAGES[2], SYMBOL_RESOLVED_TREES),
+            (PSI_STAGES[3], SYMBOL_RESOLVED_TREES),
+            (PSI_STAGES[3], TYPED_TREES),
+            (PSI_STAGES[4], TYPED_TREES),
+            (PSI_STAGES[4], PREPARED_SOURCE),
+            (PSI_STAGES[5], PREPARED_SOURCE),
+            (PSI_STAGES[5], LOWERED_PROGRAM),
+            (PSI_STAGES[5], LOWERED_SOURCE_PUBLICATION),
+            (PSI_STAGES[6], LOWERED_PROGRAM),
+            (PSI_STAGES[6], CHECKED_PROGRAM),
+            (PSI_STAGES[7], CHECKED_PROGRAM),
+            (PSI_STAGES[7], PUBLISHED_SOURCE_INVOCATION),
+            (PSI_STAGES[7], PUBLISHED_TARGET_PROVIDERS),
+            (PREPARED_SOURCE, TYPED_TREES),
+            (CHECKED_PROGRAM, LOWERED_PROGRAM),
+        ];
+        for (owner, dependency) in allowed_cases {
+            assert!(
+                !forbidden_frontend(owner, dependency),
+                "expected allowed edge {owner} -> {dependency}"
+            );
+        }
+        let forbidden_cases = [
+            (PSI_STAGES[0], FRONTEND[3]),
+            (PSI_STAGES[1], SYMBOL_RESOLVED_TREES),
+            (PSI_STAGES[2], TYPED_TREES),
+            (PSI_STAGES[3], PREPARED_SOURCE),
+            (PSI_STAGES[4], LOWERED_PROGRAM),
+            (PSI_STAGES[4], LOWERED_SOURCE_PUBLICATION),
+            (PSI_STAGES[5], CHECKED_PROGRAM),
+            (PSI_STAGES[5], EVALUATION_RECEIPTS),
+            (PSI_STAGES[6], PUBLISHED_SOURCE_INVOCATION),
+            (PSI_STAGES[7], EVALUATION_RECEIPTS),
+            (PSI_STAGES[7], RETAINED_PRODUCT_SELECTIONS),
+            (FRONTEND[2], FRONTEND[3]),
+            (FRONTEND[3], SYMBOL_RESOLVED_TREES),
+            (SYMBOL_RESOLVED_TREES, TYPED_TREES),
+            (TYPED_TREES, PREPARED_SOURCE),
+            (PREPARED_SOURCE, LOWERED_PROGRAM),
+            (LOWERED_PROGRAM, CHECKED_PROGRAM),
+            (SOURCE_FILES, FRONTEND[2]),
+            (
+                "source-rust/subsystems/compiler/source-to-psi/representations/source-files/custody",
+                TYPED_TREES,
+            ),
+        ];
+        for (owner, dependency) in forbidden_cases {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![
+                    pkg("owner", owner, &[("shared", SHARED, None)]),
+                    pkg("shared", SHARED, &[("dep", dependency, None)]),
+                    pkg("dep", dependency, &[]),
+                ],
+            };
+            let errors = violations(&metadata).unwrap();
+            assert!(
+                errors
+                    .iter()
+                    .any(|v| v.contains("forbidden production dependency: owner -> shared -> dep")),
+                "expected forbidden indirect edge {owner} -> shared -> {dependency}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn retired_tree_representations_stop_at_their_owning_boundary() {
+        for (owner, dependency) in [
+            (PSI_STAGES[4], SOURCE_DECLARATIONS),
+            (PSI_STAGES[5], SOURCE_DECLARATIONS),
+            (PSI_STAGES[5], SOURCE_SYMBOL_TABLE),
+            (TYPED_TREES, SOURCE_DECLARATIONS),
+            (TYPED_TREES, SOURCE_SYMBOL_TABLE),
+            (PREPARED_SOURCE, SOURCE_SYMBOL_TABLE),
+            (SYMBOL_RESOLVED_TREES, FRONTEND[3]),
+        ] {
+            assert!(
+                !forbidden_frontend(owner, dependency),
+                "expected allowed shared edge {owner} -> {dependency}"
+            );
+        }
+        for (owner, dependency) in [
+            (PSI_STAGES[2], FRONTEND[2]),
+            (PSI_STAGES[3], FRONTEND[2]),
+            (PSI_STAGES[4], FRONTEND[2]),
+            (PSI_STAGES[4], FRONTEND[3]),
+            (PSI_STAGES[4], SYMBOL_RESOLVED_TREES),
+            (PSI_STAGES[5], FRONTEND[3]),
+            (PSI_STAGES[5], SYMBOL_RESOLVED_TREES),
+            (PSI_STAGES[7], FRONTEND[2]),
+            (PSI_STAGES[7], FRONTEND[3]),
+            (PSI_STAGES[7], SYMBOL_RESOLVED_TREES),
+            (FRONTEND[3], FRONTEND[2]),
+            (SYMBOL_RESOLVED_TREES, FRONTEND[2]),
+            (SOURCE_DECLARATIONS, FRONTEND[3]),
+            (SOURCE_DECLARATIONS, SYMBOL_RESOLVED_TREES),
+            (SOURCE_SYMBOL_TABLE, FRONTEND[3]),
+            (SOURCE_SYMBOL_TABLE, SYMBOL_RESOLVED_TREES),
+            (TYPED_TREES, FRONTEND[2]),
+            (TYPED_TREES, FRONTEND[3]),
+            (TYPED_TREES, SYMBOL_RESOLVED_TREES),
+            (PREPARED_SOURCE, FRONTEND[3]),
+            (PREPARED_SOURCE, SYMBOL_RESOLVED_TREES),
+        ] {
+            assert!(
+                forbidden_frontend(owner, dependency),
+                "expected retired tree edge to be refused: {owner} -> {dependency}"
+            );
+        }
+    }
+
+    #[test]
+    fn lowered_checked_and_target_provider_representations_stay_source_free() {
+        let custody =
+            "source-rust/subsystems/compiler/source-to-psi/representations/source-files/custody";
+        let provider_issuer = "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers/issuer";
+        for (owner, dependency) in [
+            (LOWERED_PROGRAM, custody),
+            (CHECKED_PROGRAM, LOWERED_PROGRAM),
+            (PSI_STAGES[6], LOWERED_PROGRAM),
+            (PSI_STAGES[6], CHECKED_PROGRAM),
+            (PUBLISHED_TARGET_PROVIDERS, provider_issuer),
+        ] {
+            assert!(
+                !forbidden_frontend(owner, dependency),
+                "expected allowed source-free edge {owner} -> {dependency}"
+            );
+        }
+        for owner in [
+            PSI_STAGES[6],
+            LOWERED_PROGRAM,
+            CHECKED_PROGRAM,
+            PUBLISHED_TARGET_PROVIDERS,
+        ] {
+            for dependency in [
+                FRONTEND[2],
+                FRONTEND[3],
+                SYMBOL_RESOLVED_TREES,
+                SOURCE_DECLARATIONS,
+                SOURCE_SYMBOL_TABLE,
+                TYPED_TREES,
+                PREPARED_SOURCE,
+                LOWERED_SOURCE_PUBLICATION,
+                PUBLISHED_SOURCE_INVOCATION,
+                PROVIDER_CHOICE_INPUTS,
+                EVALUATION_RECEIPTS,
+                RETAINED_PRODUCT_SELECTIONS,
+            ] {
+                assert!(
+                    forbidden_frontend(owner, dependency),
+                    "expected source-free owner {owner} to refuse {dependency}"
+                );
+            }
+        }
     }
 }

@@ -472,13 +472,15 @@ pub fn fixture_types() -> &'static crate::preparation::native_geometry::ModuleTy
     &TYPES
 }
 
+pub use crate::preparation::NativeCallableBindings;
+
 /// Prepare the execution plan stage 05 selects from for a hand-built target
 /// plan, with the callable invocations and evidence the unit records.
 pub fn prepare_fixture_execution_plan(
     target: &TargetOperationPlan,
     unit: &optimization_unit::PsiOptimizationUnit,
     origins: BoundaryOriginFacts<'_>,
-    callable_bindings: &verified_optimization_input::NativeCallableBindings,
+    callable_bindings: &NativeCallableBindings,
     installed_interrupts: &provider_admission::AdmittedInstalledInterruptCohort,
     types: &crate::preparation::native_geometry::ModuleTypes,
 ) -> Result<

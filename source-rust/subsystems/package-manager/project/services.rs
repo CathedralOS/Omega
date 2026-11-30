@@ -284,6 +284,8 @@ impl SourceHost<'_, '_> {
             source: child.clone(),
             registrations: vec![SettledRegistration {
                 network: backing.network.clone(),
+                granted_programs: backing.programs.clone(),
+                directories: backing.directories.clone(),
                 required_programs,
             }],
             declaration: declared,

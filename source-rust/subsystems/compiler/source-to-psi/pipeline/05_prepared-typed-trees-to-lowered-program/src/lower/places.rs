@@ -1096,6 +1096,13 @@ fn statement_homes<'b>(
         }
         // A scalar local declared without an initializer is its own home.
         Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}
+        Statement::AssemblyGraph { blocks, .. } => {
+            for block in blocks {
+                for statement in &block.statements {
+                    statement_homes(statement, slots, homes);
+                }
+            }
+        }
         Statement::Declare { slot, home, .. } => {
             if let Some(value_type @ ValueType::Scalar(..)) = slots.get(*slot).copied() {
                 homes(value_type, home.as_ref(), None);
@@ -1162,6 +1169,7 @@ fn expression_homes<'b>(
         }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
+        | ExpressionKind::WideInteger(_)
         | ExpressionKind::Float(_)
         | ExpressionKind::ErasedApplication(_)
         | ExpressionKind::ScalarApplication { .. }
@@ -3524,6 +3532,7 @@ impl<'a> Lowering<'a> {
                 }))
             }
             ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
             | ExpressionKind::Float(_)
             | ExpressionKind::Boolean(_)
             | ExpressionKind::MachineValue { .. }

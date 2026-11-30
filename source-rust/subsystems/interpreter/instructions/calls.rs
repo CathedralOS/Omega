@@ -1987,7 +1987,7 @@ pub(crate) mod component_calls {
                     BoundaryMachineResult::Scalar(right),
                     TerminalExecutionResult::Scalar(value),
                 ) if left == right && value.scalar_type() == left.scalar_type => {
-                    TerminalEffectResult::Scalar(*value)
+                    TerminalEffectResult::Scalar(value.clone())
                 }
                 (
                     BoundaryMachineResult::Structural(left),
@@ -3415,7 +3415,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         let Some(crate::boundary::values::TerminalScalarValue::Integer {
             value: semantic_vocabulary::IntegerValue::Unsigned(table),
             ..
-        }) = self.values.get(&selector).copied()
+        }) = self.values.get(&selector).cloned()
         else {
             return Err(TerminalInterpretError::VerifiedValueMissing(selector));
         };
@@ -4278,7 +4278,7 @@ impl TerminalExecution<'_> {
         actual: semantic_vocabulary::ValueId,
     ) -> Result<terminal_psi::FiniteScalarValue, TerminalInterpretError> {
         use terminal_psi::FiniteScalarValue;
-        match self.values.get(&actual).copied() {
+        match self.values.get(&actual).cloned() {
             Some(crate::boundary::values::TerminalScalarValue::Integer {
                 value: semantic_vocabulary::IntegerValue::Signed(value),
                 ..

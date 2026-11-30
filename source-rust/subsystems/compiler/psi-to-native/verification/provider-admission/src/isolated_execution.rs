@@ -130,10 +130,168 @@ fn scoped_foreign_authority(
     if descriptor_mode_import_by_digest(target, locator) {
         return Some(TerminalAuthorityDisposition::from_classes([]));
     }
-    if private_filesystem && target.imports_through_pe() {
-        return private_windows_filesystem_authority(target, locator);
+    if private_filesystem {
+        if target.imports_through_pe() {
+            return private_windows_filesystem_authority(target, locator);
+        }
+        if matches!(target, TargetProfile::LinuxX64 | TargetProfile::LinuxArm64) {
+            return private_linux_libc_authority(target, locator);
+        }
+        if matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
+            return private_darwin_filesystem_authority(target, locator);
+        }
     }
     None
+}
+
+fn private_linux_libc_authority(
+    target: TargetProfile,
+    locator: ForeignLocatorIdentityDigest,
+) -> Option<TerminalAuthorityDisposition> {
+    struct Entry {
+        target: TargetProfile,
+        locator: ForeignLocatorIdentityDigest,
+        disposition: TerminalAuthorityDisposition,
+    }
+    static IMPORTS: OnceLock<Vec<Entry>> = OnceLock::new();
+    let imports = IMPORTS.get_or_init(|| {
+        let rows: &[(TargetProfile, &[u8], &[u8], &[Class])] = &[
+            (
+                TargetProfile::LinuxX64,
+                b"realpath",
+                b"GLIBC_2.3",
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                TargetProfile::LinuxArm64,
+                b"realpath",
+                b"GLIBC_2.17",
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                TargetProfile::LinuxX64,
+                b"__errno_location",
+                b"GLIBC_2.2.5",
+                &[],
+            ),
+            (
+                TargetProfile::LinuxArm64,
+                b"__errno_location",
+                b"GLIBC_2.17",
+                &[],
+            ),
+        ];
+        rows.iter()
+            .map(|&(profile, symbol, version, classes)| {
+                let normalized = target::normalize_foreign_locator(
+                    ForeignLocatorCandidate::ElfVersioned {
+                        object: b"libc.so.6".to_vec(),
+                        symbol: symbol.to_vec(),
+                        version: version.to_vec(),
+                    },
+                    profile,
+                )
+                .expect("confined Linux libc filesystem locator");
+                Entry {
+                    target: profile,
+                    locator: normalized.identity_digest(),
+                    disposition: TerminalAuthorityDisposition::from_classes(
+                        classes.iter().copied(),
+                    ),
+                }
+            })
+            .collect()
+    });
+    imports
+        .iter()
+        .find(|entry| entry.target == target && entry.locator == locator)
+        .map(|entry| entry.disposition.clone())
+}
+
+fn private_darwin_filesystem_authority(
+    target: TargetProfile,
+    locator: ForeignLocatorIdentityDigest,
+) -> Option<TerminalAuthorityDisposition> {
+    struct Entry {
+        target: TargetProfile,
+        locator: ForeignLocatorIdentityDigest,
+        disposition: TerminalAuthorityDisposition,
+    }
+    static IMPORTS: OnceLock<Vec<Entry>> = OnceLock::new();
+    let imports = IMPORTS.get_or_init(|| {
+        let all_fs = PortableFilesystemAuthorityFacet::ALL.map(Class::from);
+        let rows: &[(&[u8], &[Class])] = &[
+            (b"_open", &all_fs),
+            (b"___open", &all_fs),
+            (b"_creat", &all_fs),
+            (b"_openat", &all_fs),
+            (b"_pread", &[Class::FilesystemContentRead]),
+            (b"_pwrite", &[Class::FilesystemContentWrite]),
+            (b"_close", &[]),
+            (b"_dup", &[]),
+            (b"_lseek", &[]),
+            (b"_fsync", &[]),
+            (b"_fdatasync", &[]),
+            (b"_flock", &[]),
+            (b"___error", &[]),
+            (b"_fstat", &[Class::FilesystemMetadataQuery]),
+            (b"_fstatat", &[Class::FilesystemMetadataQuery]),
+            (b"_readlink", &[Class::FilesystemMetadataQuery]),
+            (b"_realpath", &[Class::FilesystemMetadataQuery]),
+            (b"___getdirentries64", &[Class::DirectoryEnumeration]),
+            (
+                b"_mkdir",
+                &[
+                    Class::FilesystemNamespaceMutation,
+                    Class::FilesystemMetadataMutation,
+                ],
+            ),
+            (b"_rmdir", &[Class::FilesystemNamespaceMutation]),
+            (b"_unlink", &[Class::FilesystemNamespaceMutation]),
+            (b"_unlinkat", &[Class::FilesystemNamespaceMutation]),
+            (b"_rename", &[Class::FilesystemNamespaceMutation]),
+            (b"_link", &[Class::FilesystemNamespaceMutation]),
+            (b"_symlink", &[Class::FilesystemNamespaceMutation]),
+            (b"_chmod", &[Class::FilesystemMetadataMutation]),
+            (b"_fchmod", &[Class::FilesystemMetadataMutation]),
+            (b"_chown", &[Class::FilesystemMetadataMutation]),
+            (b"_lchown", &[Class::FilesystemMetadataMutation]),
+            (b"_fchown", &[Class::FilesystemMetadataMutation]),
+            (b"_futimens", &[Class::FilesystemMetadataMutation]),
+            (
+                b"_ftruncate",
+                &[
+                    Class::FilesystemContentWrite,
+                    Class::FilesystemMetadataMutation,
+                ],
+            ),
+        ];
+        [TargetProfile::MacosArm64, TargetProfile::MacosX64]
+            .into_iter()
+            .flat_map(|profile| rows.iter().map(move |row| (profile, row)))
+            .map(|(profile, &(symbol, classes))| {
+                let normalized = target::normalize_foreign_locator(
+                    ForeignLocatorCandidate::MachODylibSymbol {
+                        install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                        symbol: symbol.to_vec(),
+                    },
+                    profile,
+                )
+                .expect("confined Darwin libSystem filesystem locator");
+                Entry {
+                    target: profile,
+                    locator: normalized.identity_digest(),
+                    disposition: TerminalAuthorityDisposition::from_classes(
+                        classes.iter().copied(),
+                    ),
+                }
+            })
+            .collect()
+    });
+    imports
+        .iter()
+        .find(|entry| entry.target == target && entry.locator == locator)
+        .map(|entry| entry.disposition.clone())
 }
 
 fn private_windows_filesystem_authority(
@@ -435,6 +593,109 @@ mod tests {
                 with_private_fs.check(&rejected, "Win::unconfined").is_err(),
                 "{} should stay rejected",
                 String::from_utf8_lossy(export)
+            );
+        }
+    }
+
+    #[test]
+    fn linux_realpath_and_darwin_private_filesystem_require_matching_grants() {
+        let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+        let requirement = identities.intern("Posix::op");
+        let leaf = |target, candidate, exercised: Option<&[Class]>| {
+            let locator = target::normalize_foreign_locator(candidate, target).unwrap();
+            let mechanism = NormalizedForeignTerminalMechanismIdentity::from_normalized_locator(
+                &locator,
+                BoundaryCallingPlanCommitment::from_digest([5; 32]),
+            );
+            TerminalAuthorityClosureLeaf::new(
+                build_providers::plans::ServiceSchemaDigest::from_digest([1; 32]),
+                requirement,
+                requirement,
+                build_providers::plans::ProviderPlanDigest::from_digest([2; 32]),
+                mechanism.into(),
+                TerminalAuthorityClosureLeafOrigin::SelectedBoundary,
+                exercised.map(|classes| {
+                    TerminalAuthorityDisposition::from_classes(classes.iter().copied())
+                }),
+                None,
+            )
+            .unwrap()
+        };
+
+        let linux_plain =
+            IsolatedExecutionGrant::captured_process(TargetProfile::LinuxX64, true, false);
+        let linux_private =
+            IsolatedExecutionGrant::captured_process(TargetProfile::LinuxX64, true, true);
+        let realpath = leaf(
+            TargetProfile::LinuxX64,
+            ForeignLocatorCandidate::ElfVersioned {
+                object: b"libc.so.6".to_vec(),
+                symbol: b"realpath".to_vec(),
+                version: b"GLIBC_2.3".to_vec(),
+            },
+            Some(&[Class::FilesystemMetadataQuery]),
+        );
+        let errno = leaf(
+            TargetProfile::LinuxX64,
+            ForeignLocatorCandidate::ElfVersioned {
+                object: b"libc.so.6".to_vec(),
+                symbol: b"__errno_location".to_vec(),
+                version: b"GLIBC_2.2.5".to_vec(),
+            },
+            Some(&[]),
+        );
+        assert!(
+            linux_plain
+                .check(&realpath, "PosixCanonicalLibc::resolve")
+                .is_err()
+        );
+        assert!(linux_plain.check(&errno, "PosixErrno::slot").is_err());
+        linux_private
+            .check(&realpath, "PosixCanonicalLibc::resolve")
+            .unwrap();
+        linux_private.check(&errno, "PosixErrno::slot").unwrap();
+
+        let darwin_plain =
+            IsolatedExecutionGrant::captured_process(TargetProfile::MacosArm64, true, false);
+        let darwin_private =
+            IsolatedExecutionGrant::captured_process(TargetProfile::MacosArm64, true, true);
+        let darwin_open = leaf(
+            TargetProfile::MacosArm64,
+            ForeignLocatorCandidate::MachODylibSymbol {
+                install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                symbol: b"_open".to_vec(),
+            },
+            Some(&PortableFilesystemAuthorityFacet::ALL.map(Class::from)),
+        );
+        let darwin_realpath = leaf(
+            TargetProfile::MacosArm64,
+            ForeignLocatorCandidate::MachODylibSymbol {
+                install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                symbol: b"_realpath".to_vec(),
+            },
+            Some(&[Class::FilesystemMetadataQuery]),
+        );
+        assert!(darwin_plain.check(&darwin_open, "Darwin::open").is_err());
+        darwin_private.check(&darwin_open, "Darwin::open").unwrap();
+        darwin_private
+            .check(&darwin_realpath, "Darwin::realpath")
+            .unwrap();
+
+        for symbol in [b"_getpid".as_slice(), b"_socket", b"_poll"] {
+            let rejected = leaf(
+                TargetProfile::MacosArm64,
+                ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                    symbol: symbol.to_vec(),
+                },
+                None,
+            );
+            assert!(
+                darwin_private
+                    .check(&rejected, "Darwin::unconfined")
+                    .is_err(),
+                "{} should stay rejected",
+                String::from_utf8_lossy(symbol)
             );
         }
     }

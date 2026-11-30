@@ -66,9 +66,12 @@ impl ProgramOutputSink for TerminalBuildFilesystemHost {
         self.with_program_files(|runtime| {
             for (path, file) in paths.iter().zip(files) {
                 if let Some(bytes) = file {
-                    runtime.write_staged_file(path, &bytes)?.map_err(|error| format!(
-                        "program cannot create logical output `{}`: {error:?}", String::from_utf8_lossy(path)
-                    ))?;
+                    runtime.write_staged_file(path, &bytes)?.map_err(|error| {
+                        format!(
+                            "program cannot create logical output `{}`: {error:?}",
+                            String::from_utf8_lossy(path)
+                        )
+                    })?;
                 }
             }
             Ok(())

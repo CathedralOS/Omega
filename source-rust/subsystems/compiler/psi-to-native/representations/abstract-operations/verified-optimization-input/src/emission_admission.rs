@@ -43,23 +43,19 @@ impl super::AdmittedLoweringFacts {
             self.installed_interrupts.clone(),
         )
     }
-}
-
-/// An explicit audit retains the exact lowering that issued these records.
-/// Equal reached IDs from independent provider selections have distinct owners.
-pub(super) fn admission_belongs_to(
-    admission: &EmissionAdmission,
-    lowering: &super::AdmittedLoweringFacts,
-) -> bool {
-    let same_scope = match (
-        &admission.entry_facts().native_execution_scope,
-        &lowering.native_execution_scope,
-    ) {
-        (Some(carried), Some(issued)) => {
-            std::sync::Arc::ptr_eq(carried, issued.reach().emitted_reach())
-        }
-        (None, None) => true,
-        _ => false,
-    };
-    same_scope && admission == &lowering.emission_admission()
+    /// An explicit audit retains the exact lowering that issued these records.
+    /// Equal reached IDs from independent provider selections have distinct owners.
+    pub fn owns_emission_admission(&self, admission: &EmissionAdmission) -> bool {
+        let same_scope = match (
+            &admission.entry_facts().native_execution_scope,
+            &self.native_execution_scope,
+        ) {
+            (Some(carried), Some(issued)) => {
+                std::sync::Arc::ptr_eq(carried, issued.reach().emitted_reach())
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        same_scope && admission == &self.emission_admission()
+    }
 }

@@ -16,13 +16,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const NATIVE_ROOT: &str = native_stages::DRIVER;
-pub const PROVIDER_SELECTION_ROOT: &str = "source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence";
+pub const PROVIDER_SELECTION_ROOT: &str =
+    "source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence";
 pub const RUNTIME_ROOT: &str = "source-rust/subsystems/interpreter/host";
 pub const RETAINED_IMAGE_RUNTIME: &str = "source-rust/subsystems/interpreter/host/retained-image";
-pub const NATIVE_PROVIDER_RUNTIME_ROOT: &str = "source-rust/subsystems/interpreter/host/native-worker";
+pub const NATIVE_PROVIDER_RUNTIME_ROOT: &str =
+    "source-rust/subsystems/interpreter/host/native-worker";
 
-const BOUND_FRAMED_MACHINE: &str = "source-rust/subsystems/compiler/psi-to-native/representations/bound-framed-machine";
-const BINDING_ISSUER: &str = "source-rust/subsystems/compiler/psi-to-native/representations/bound-framed-machine/issuer";
+const BOUND_FRAMED_MACHINE: &str =
+    "source-rust/subsystems/compiler/psi-to-native/representations/bound-framed-machine";
+const BINDING_ISSUER: &str =
+    "source-rust/subsystems/compiler/psi-to-native/representations/bound-framed-machine/issuer";
 const PROVIDER_ADMISSION: &str =
     "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission";
 const PROVIDER_COHORTS: &str =
@@ -51,7 +55,12 @@ const NUMERICS: &str = "source-rust/subsystems/compiler/foundation/numerics";
 const INTERPRETER: &str = "source-rust/subsystems/interpreter";
 // Each of these owners is available to both pipelines. None may call either compiler.
 const SHARED_PSI: &[&str] = &[PSI_RECORDS, NUMERICS];
-const PSI_CONSUMERS: &[&str] = &[PSI_ARTIFACT, PSI_EXECUTION_INPUTS, PSI_SEMANTICS, INTERPRETER];
+const PSI_CONSUMERS: &[&str] = &[
+    PSI_ARTIFACT,
+    PSI_EXECUTION_INPUTS,
+    PSI_SEMANTICS,
+    INTERPRETER,
+];
 
 // The native driver's own package is admitted separately. Runtime consumers
 // may read the declared native contracts without gaining the driver entrance.
@@ -175,13 +184,19 @@ pub fn forbidden_rules() -> Vec<Rule> {
     let mut rules = vec![
         Rule {
             forbidden_packages: vec![PACKAGE_MANAGER, PRODUCT_COORDINATOR],
-            ..rule(vec![REVIEW_EVIDENCE], vec![],
-                "review evidence is captured independently of package policy and compilation")
+            ..rule(
+                vec![REVIEW_EVIDENCE],
+                vec![],
+                "review evidence is captured independently of package policy and compilation",
+            )
         },
         Rule {
             forbidden_packages: vec![NATIVE_ROOT],
-            ..rule(vec![PROVIDER_SELECTION_ROOT], vec![SOURCE_COMPILER],
-                "provider correspondence compares admitted declarations")
+            ..rule(
+                vec![PROVIDER_SELECTION_ROOT],
+                vec![SOURCE_COMPILER],
+                "provider correspondence compares admitted declarations",
+            )
         },
     ];
     rules.push(Rule {
@@ -272,7 +287,11 @@ pub fn forbidden_rules() -> Vec<Rule> {
                 dependency: BINDING_ISSUER,
             },
         ],
-        ..rule(vec![""], vec![], "only installation binding may issue a bound framed machine")
+        ..rule(
+            vec![""],
+            vec![],
+            "only installation binding may issue a bound framed machine",
+        )
     });
     rules.push(Rule {
         forbidden_packages: vec![SOURCE_PROVIDER_PUBLICATION],
@@ -306,7 +325,12 @@ pub fn forbidden_rules() -> Vec<Rule> {
         )
     });
     rules.push(Rule {
-        forbidden_packages: vec![PRODUCT_COORDINATOR, SOURCE_DRIVER, native_stages::DRIVER, native_stages::PRODUCT_PUBLICATION],
+        forbidden_packages: vec![
+            PRODUCT_COORDINATOR,
+            SOURCE_DRIVER,
+            native_stages::DRIVER,
+            native_stages::PRODUCT_PUBLICATION,
+        ],
         ..rule(
             vec![PACKAGE_MANAGER],
             vec![],
@@ -479,8 +503,7 @@ const AFTER_PREPARATION: &[&str] = &[
 /// (`ClosedTerminalModule`) and the canonical artifact. Native forms use the
 /// Psi record encoders for their identities. Reaching `terminal-codec` would let
 /// those forms name the sealed module.
-const SEALED_TERMINAL_MODULE: &str =
-    "source-rust/subsystems/compiler/psi/artifact/codec";
+const SEALED_TERMINAL_MODULE: &str = "source-rust/subsystems/compiler/psi/artifact/codec";
 
 /// Selection and later forms carry shared contracts, not the prepared plan's
 /// instruction graph. Follow indirect production edges as well as direct ones.
@@ -521,8 +544,7 @@ const ENTRY_AND_IMAGE_CONSUMERS: &[&str] = &[
     native_stages::IMAGE_EMISSION,
 ];
 
-const PREPARED_EXECUTION_PLAN: &str =
-    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations";
+const PREPARED_EXECUTION_PLAN: &str = "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations";
 
 /// Instruction selection, the forms from the prepared plan onward, the stages
 /// that turn one into the next, the target setup and installation record they
@@ -730,7 +752,9 @@ pub fn pipeline_dependency_violations(metadata: &Metadata) -> Result<Vec<String>
             let Some(path) = &dep.path else { continue };
             let dependency = normalize_relative(root, Path::new(path))?;
             if dep.kind.as_deref() == Some("dev") {
-                if (under(&owner, &[SOURCE]) || under(&owner, SHARED_PSI)) && under(&dependency, &[NATIVE]) {
+                if (under(&owner, &[SOURCE]) || under(&owner, SHARED_PSI))
+                    && under(&dependency, &[NATIVE])
+                {
                     violations.push(format!(
                         "{} -> {}: a source or Psi test imports native compilation ({dependency})",
                         package.name, dep.name
@@ -738,7 +762,10 @@ pub fn pipeline_dependency_violations(metadata: &Metadata) -> Result<Vec<String>
                 } else if under(&owner, SHARED_PSI)
                     && (under(&dependency, &[SOURCE, BUILD]) || dependency == PRODUCT_COORDINATOR)
                 {
-                    violations.push(format!("{} -> {}: a Psi test imports compilation or Build ({dependency})", package.name, dep.name));
+                    violations.push(format!(
+                        "{} -> {}: a Psi test imports compilation or Build ({dependency})",
+                        package.name, dep.name
+                    ));
                 } else if under(&owner, &[PSI_RECORDS])
                     && !under(&owner, PSI_CONSUMERS)
                     && under(&dependency, PSI_CONSUMERS)
@@ -754,7 +781,12 @@ pub fn pipeline_dependency_violations(metadata: &Metadata) -> Result<Vec<String>
     // while the program records, including their nested crates, must remain independent.
     for (owners, excluded_owners, forbidden, forbidden_packages) in [
         (&[SOURCE][..], &[][..], &[NATIVE][..], &[][..]),
-        (SHARED_PSI, &[][..], &[SOURCE, NATIVE, BUILD][..], &[PRODUCT_COORDINATOR][..]),
+        (
+            SHARED_PSI,
+            &[][..],
+            &[SOURCE, NATIVE, BUILD][..],
+            &[PRODUCT_COORDINATOR][..],
+        ),
         (&[PSI_RECORDS][..], PSI_CONSUMERS, PSI_CONSUMERS, &[][..]),
         (&[NATIVE][..], &[][..], &[SOURCE][..], &[][..]),
     ] {
@@ -767,7 +799,10 @@ pub fn pipeline_dependency_violations(metadata: &Metadata) -> Result<Vec<String>
             }
         }
         if pending.is_empty() {
-            return Err(format!("compiler boundary has no package under {}", owners.join(", ")));
+            return Err(format!(
+                "compiler boundary has no package under {}",
+                owners.join(", ")
+            ));
         }
         while let Some((path, chain)) = pending.pop_front() {
             for next in edges.get(path).into_iter().flatten() {
@@ -826,7 +861,11 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>, violations: &mut Vec<Str
     }
 }
 
-fn read_audited_source(path: &Path, relative: &str, violations: &mut Vec<String>) -> Option<String> {
+fn read_audited_source(
+    path: &Path,
+    relative: &str,
+    violations: &mut Vec<String>,
+) -> Option<String> {
     match fs::read_to_string(path) {
         Ok(text) => Some(text),
         Err(error) => {
@@ -879,7 +918,7 @@ const PLAN_VALIDATOR_CALLERS: &[&str] = &[
 
 /// The target-operation accessor for its working program.
 const WORKING_PROGRAM_ACCESSORS: &[&str] = &["working_program_for_validation"];
-const TARGET_REPLAY_RECORD: &str = "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input/src/publication/target_replay.rs";
+const TARGET_REPLAY_RECORD: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_replay.rs";
 /// Binding belongs to the driver after preparation, not to setters on the
 /// prepared stage output. Neither the old definitions nor callers may return.
 const RETIRED_INSTALLATION_SETTERS: &[&str] = &[
@@ -901,7 +940,10 @@ const IMAGE_REPLAY_READERS: &[&str] = &[
 ];
 
 fn is_test_source(relative: &str) -> bool {
-    relative.contains("/tests/") || Path::new(relative).file_name().is_some_and(|name| name == "tests.rs")
+    relative.contains("/tests/")
+        || Path::new(relative)
+            .file_name()
+            .is_some_and(|name| name == "tests.rs")
 }
 
 fn line_calls_any(line: &str, entries: &[&str]) -> bool {
@@ -986,7 +1028,7 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
     ),
     (
         "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding/src/lib.rs",
-        "encode_bound_function_body",
+        "encode",
         1,
     ),
     (
@@ -996,7 +1038,7 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
     ),
     (
         "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout/src/lib.rs",
-        "resolve_program",
+        "resolve",
         1,
     ),
     (
@@ -1008,6 +1050,11 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
         "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions/src/lib.rs",
         "place_function_text",
         2,
+    ),
+    (
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects/src/lib.rs",
+        "publish",
+        1,
     ),
 ];
 
@@ -1140,7 +1187,7 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         root,
         &["retain_target_operations"],
         &["source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_lowering/mod.rs"],
-        &[(TARGET_REPLAY_RECORD, "pub fn retain_target_operations(")],
+        &[(TARGET_REPLAY_RECORD, "pub(crate) fn retain_target_operations(")],
         "only native program planning can issue the archived target with its emitted facts",
     ));
     errors.extend(call_violations(
@@ -1210,7 +1257,10 @@ pub fn installation_mutation_violations(root: &Path) -> Vec<String> {
 
 pub fn representation_spelling_violations(root: &Path) -> Vec<String> {
     let mut violations = Vec::new();
-    for owner in ["source-rust/subsystems/compiler", "source-rust/subsystems/interpreter"] {
+    for owner in [
+        "source-rust/subsystems/compiler",
+        "source-rust/subsystems/interpreter",
+    ] {
         let mut files = Vec::new();
         collect_rs_files(&root.join(owner), &mut files, &mut violations);
         for path in files {
@@ -1494,7 +1544,8 @@ mod tests {
 
     #[test]
     fn encoder_cannot_acquire_the_binding_issuer() {
-        let rules: Vec<_> = forbidden_rules().into_iter()
+        let rules: Vec<_> = forbidden_rules()
+            .into_iter()
             .filter(|rule| rule.forbidden_packages.contains(&BINDING_ISSUER))
             .collect();
         let key = [("installation-binding-issuer", BINDING_ISSUER, None)];
@@ -1653,11 +1704,9 @@ mod tests {
                 .any(|error| error
                     .contains("source-syntax -> 06_lowered-program-to-checked-program"))
         );
-        assert!(
-            violations
-                .iter()
-                .any(|error| error.contains("source-record -> 05_prepared-typed-trees-to-lowered-program"))
-        );
+        assert!(violations.iter().any(|error| {
+            error.contains("source-record -> 05_prepared-typed-trees-to-lowered-program")
+        }));
     }
 
     #[test]
@@ -1668,13 +1717,38 @@ mod tests {
             (native_stages::DRIVER, stages[6], None, true),
             (stages[12], stages[10], None, false),
             (stages[13], stages[10], None, false),
-            (linear_pipeline::PSI_STAGES[7], SOURCE_PROVIDER_PUBLICATION, None, true),
-            (NATIVE_PROVIDER_DEMAND, SOURCE_PROVIDER_PUBLICATION, None, true),
+            (
+                linear_pipeline::PSI_STAGES[7],
+                SOURCE_PROVIDER_PUBLICATION,
+                None,
+                true,
+            ),
+            (
+                NATIVE_PROVIDER_DEMAND,
+                SOURCE_PROVIDER_PUBLICATION,
+                None,
+                true,
+            ),
             (PACKAGE_MANAGER, SOURCE_PROVIDER_PUBLICATION, None, false),
             (stages[1], SOURCE_PROVIDER_PUBLICATION, None, false),
-            ("source-rust/subsystems/compiler/psi/execution-inputs/providers", "source-rust/subsystems/compiler/build/evaluation/receipts", None, false),
-            ("source-rust/subsystems/compiler/build/inputs", linear_pipeline::PSI_STAGES[7], None, false),
-            ("source-rust/subsystems/compiler/build/inputs", stages[0], None, false),
+            (
+                "source-rust/subsystems/compiler/psi/execution-inputs/providers",
+                "source-rust/subsystems/compiler/build/evaluation/receipts",
+                None,
+                false,
+            ),
+            (
+                "source-rust/subsystems/compiler/build/inputs",
+                linear_pipeline::PSI_STAGES[7],
+                None,
+                false,
+            ),
+            (
+                "source-rust/subsystems/compiler/build/inputs",
+                stages[0],
+                None,
+                false,
+            ),
             (library, stages[2], None, false),
             (library, stages[2], Some("build"), false),
             (library, stages[2], Some("dev"), true),
@@ -1759,8 +1833,7 @@ mod tests {
 
     #[test]
     fn selection_representations_cannot_reach_earlier_forms_through_any_crate() {
-        let plan =
-            "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations";
+        let plan = "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations";
         let helper = "omega-rust/omega/compilation/backend/helper";
         let unit = "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit";
         let reaches = |kind: Option<&str>| Metadata {
@@ -1811,7 +1884,11 @@ mod tests {
             check(&metadata(None), "leaf").unwrap(),
             ["entry -> helper -> leaf: forbidden"]
         );
-        assert!(check(&metadata(Some("dev")), "unrelated").unwrap().is_empty());
+        assert!(
+            check(&metadata(Some("dev")), "unrelated")
+                .unwrap()
+                .is_empty()
+        );
         let mut complete = metadata(None);
         complete.packages.push(pkg("leaf", "leaf", &[]));
         assert!(check(&complete, "unrelated").unwrap().is_empty());
@@ -1821,8 +1898,7 @@ mod tests {
     fn a_nested_package_is_not_the_crate_it_sits_in() {
         let form = "source-rust/subsystems/compiler/psi-to-native/representations/machine-code";
         let working = STAGE_02_WORKING_FORM;
-        let vocabulary =
-            "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary";
+        let vocabulary = "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary";
         let metadata = |dependency: &str| Metadata {
             workspace_root: "/repo".to_owned(),
             packages: vec![
@@ -1903,8 +1979,7 @@ mod tests {
 
     #[test]
     fn native_forms_reach_vocabulary_encoders_but_not_the_sealed_module() {
-        let plan =
-            "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations";
+        let plan = "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations";
         let helper = "omega-rust/omega/compilation/backend/helper";
         let wire = "source-rust/subsystems/compiler/psi/artifact/wire";
         assert!(native_forms().contains(&plan));
@@ -2012,7 +2087,9 @@ mod tests {
         let image = "source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image/image-emission/src";
         assert_eq!(
             backend_execution_plan_read_violations(&root),
-            ["source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image: implementation directory is missing"]
+            [
+                "source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image: implementation directory is missing"
+            ]
         );
         let files = [
             (
@@ -2144,7 +2221,8 @@ mod tests {
 
     #[test]
     fn selection_cannot_reach_the_forms_its_plan_was_prepared_from() {
-        const ABSTRACT: &str = "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations";
+        const ABSTRACT: &str =
+            "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations";
         for (dependency, kind, permitted) in [
             (ABSTRACT, None, false),
             (
@@ -2342,7 +2420,11 @@ mod tests {
                 pkg("published", SOURCE_PROVIDER_PUBLICATION, &[]),
             ],
         };
-        assert!(pipeline_dependency_violations(&metadata).unwrap().is_empty());
+        assert!(
+            pipeline_dependency_violations(&metadata)
+                .unwrap()
+                .is_empty()
+        );
         metadata.packages[3] = pkg(
             "published",
             SOURCE_PROVIDER_PUBLICATION,
@@ -2361,20 +2443,30 @@ mod tests {
         let providers = format!("{PSI_EXECUTION_INPUTS}/providers");
         let predicates = format!("{PSI_SEMANTICS}/closed-predicates");
         let helper = "shared/helper";
-        for owner in [codec.as_str(), providers.as_str(), predicates.as_str(), NUMERICS] {
+        for owner in [
+            codec.as_str(),
+            providers.as_str(),
+            predicates.as_str(),
+            NUMERICS,
+        ] {
             let metadata = Metadata {
                 workspace_root: "/repo".into(),
                 packages: vec![
                     pkg("psi", PSI_RECORDS, &[]),
-                    pkg("reader", owner, &[
-                        ("helper", helper, None),
-                        ("native", native, Some("dev")),
-                    ]),
-                    pkg("helper", helper, &[
-                        ("facade", PRODUCT_COORDINATOR, None),
-                        ("receipts", build, Some("build")),
-                        ("source", SOURCE_COMPILER, None),
-                    ]),
+                    pkg(
+                        "reader",
+                        owner,
+                        &[("helper", helper, None), ("native", native, Some("dev"))],
+                    ),
+                    pkg(
+                        "helper",
+                        helper,
+                        &[
+                            ("facade", PRODUCT_COORDINATOR, None),
+                            ("receipts", build, Some("build")),
+                            ("source", SOURCE_COMPILER, None),
+                        ],
+                    ),
                     pkg("facade", PRODUCT_COORDINATOR, &[]),
                     pkg("receipts", build, &[]),
                     pkg("source", SOURCE_COMPILER, &[]),
@@ -2382,9 +2474,16 @@ mod tests {
                 ],
             };
             let violations = pipeline_dependency_violations(&metadata).unwrap();
-            for chain in ["reader -> helper -> facade", "reader -> helper -> receipts",
-                          "reader -> helper -> source", "reader -> native: a source or Psi test"] {
-                assert!(violations.iter().any(|row| row.contains(chain)), "{owner}: {violations:?}");
+            for chain in [
+                "reader -> helper -> facade",
+                "reader -> helper -> receipts",
+                "reader -> helper -> source",
+                "reader -> native: a source or Psi test",
+            ] {
+                assert!(
+                    violations.iter().any(|row| row.contains(chain)),
+                    "{owner}: {violations:?}"
+                );
             }
             assert_eq!(violations.len(), 4, "{owner}: {violations:?}");
         }
@@ -2399,32 +2498,67 @@ mod tests {
             packages: vec![
                 pkg("psi", PSI_RECORDS, &[]),
                 pkg("codec", &codec, &[("psi", PSI_RECORDS, None)]),
-                pkg("entry-memory", &entry, &[("psi", PSI_RECORDS, None), ("codec", &codec, None)]),
+                pkg(
+                    "entry-memory",
+                    &entry,
+                    &[("psi", PSI_RECORDS, None), ("codec", &codec, None)],
+                ),
                 pkg("source", SOURCE_COMPILER, &[]),
                 pkg("native", native_stages::DRIVER, &[]),
                 pkg("helper", "shared/helper", &[("codec", &codec, None)]),
             ],
         };
-        assert!(pipeline_dependency_violations(&metadata).unwrap().is_empty());
-        metadata.packages[0] = pkg("psi", PSI_RECORDS, &[
-            ("helper", "shared/helper", None), ("entry-memory", &entry, Some("dev")),
-        ]);
+        assert!(
+            pipeline_dependency_violations(&metadata)
+                .unwrap()
+                .is_empty()
+        );
+        metadata.packages[0] = pkg(
+            "psi",
+            PSI_RECORDS,
+            &[
+                ("helper", "shared/helper", None),
+                ("entry-memory", &entry, Some("dev")),
+            ],
+        );
         let violations = pipeline_dependency_violations(&metadata).unwrap();
         assert_eq!(violations.len(), 2, "{violations:?}");
-        assert!(violations.iter().any(|row| row.contains("psi -> helper -> codec")));
-        assert!(violations.iter().any(|row| row.contains("psi -> entry-memory")));
+        assert!(
+            violations
+                .iter()
+                .any(|row| row.contains("psi -> helper -> codec"))
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|row| row.contains("psi -> entry-memory"))
+        );
 
         let records = format!("{PSI_RECORDS}/types/reflection");
         metadata.packages[0] = pkg("psi", PSI_RECORDS, &[]);
         let predicates = format!("{PSI_SEMANTICS}/closed-predicates");
-        metadata.packages.push(pkg("predicates", &predicates, &[("psi", PSI_RECORDS, None)]));
         metadata.packages.push(pkg(
-            "reflection", &records, &[("codec", &codec, None), ("predicates", &predicates, None)],
+            "predicates",
+            &predicates,
+            &[("psi", PSI_RECORDS, None)],
+        ));
+        metadata.packages.push(pkg(
+            "reflection",
+            &records,
+            &[("codec", &codec, None), ("predicates", &predicates, None)],
         ));
         let violations = pipeline_dependency_violations(&metadata).unwrap();
         assert_eq!(violations.len(), 2, "{violations:?}");
-        assert!(violations.iter().any(|row| row.contains("reflection -> codec")));
-        assert!(violations.iter().any(|row| row.contains("reflection -> predicates")));
+        assert!(
+            violations
+                .iter()
+                .any(|row| row.contains("reflection -> codec"))
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|row| row.contains("reflection -> predicates"))
+        );
     }
 
     #[test]
@@ -2456,12 +2590,19 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         assert!(calls.iter().any(|error| error.contains(name)), "{calls:?}");
         assert!(
-            calls.iter().any(|error| error.contains("other.rs:1: retired call")),
+            calls
+                .iter()
+                .any(|error| error.contains("other.rs:1: retired call")),
             "{calls:?}"
         );
-        assert!(spellings.iter().any(|error| error.contains(name)), "{spellings:?}");
         assert!(
-            missing_owner.iter().any(|error| error.starts_with(interpreter.to_string_lossy().as_ref())),
+            spellings.iter().any(|error| error.contains(name)),
+            "{spellings:?}"
+        );
+        assert!(
+            missing_owner
+                .iter()
+                .any(|error| error.starts_with(interpreter.to_string_lossy().as_ref())),
             "{missing_owner:?}"
         );
     }

@@ -1,0 +1,156 @@
+use super::*;
+
+/// Write each instruction at its framed offset. Source offsets advance only over
+/// instruction bytes, so empty rows retain their order beside returns.
+pub(crate) struct FrameWriter<'a> {
+    pub bytes: Vec<u8>,
+    pub source_offset: u64,
+    pub frame: FunctionAppliedFrameProtocol,
+    epilogue: &'a [u8],
+}
+
+impl<'a> FrameWriter<'a> {
+    pub(crate) fn new(
+        machine: MachineId,
+        size: u64,
+        prologue: &[u8],
+        epilogue: &'a [u8],
+    ) -> Result<Self, FunctionFragmentFrameApplicationError> {
+        if prologue.is_empty() != epilogue.is_empty() {
+            return Err(FunctionFragmentFrameApplicationError::UnsupportedFramedControl(machine));
+        }
+        let capacity = usize::try_from(size)
+            .ok()
+            .and_then(|size| size.checked_add(prologue.len()))
+            .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(capacity)
+            .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+        bytes.extend_from_slice(prologue);
+        Ok(Self {
+            bytes,
+            source_offset: 0,
+            epilogue,
+            frame: FunctionAppliedFrameProtocol {
+                machine,
+                prologue_function_offset: 0,
+                prologue_byte_count: prologue.len() as u64,
+                epilogues: Vec::new(),
+            },
+        })
+    }
+
+    pub(crate) fn write(
+        &mut self,
+        block: SelectedBlockId,
+        instruction: SelectedInstructionId,
+        control: &FunctionFragmentControlProvenance,
+        bytes: &[u8],
+        last: bool,
+    ) -> Result<u64, FunctionFragmentFrameApplicationError> {
+        use FunctionFragmentControlProvenance as Control;
+        match control {
+            Control::Return { psi_return_edge } => {
+                if !last {
+                    return Err(FunctionFragmentFrameApplicationError::MissingFinalReturn(
+                        self.frame.machine,
+                    ));
+                }
+                self.frame.epilogues.push(FunctionAppliedFrameEpilogue {
+                    block,
+                    return_instruction: instruction,
+                    psi_return_edge: *psi_return_edge,
+                    function_offset: self.bytes.len() as u64,
+                    byte_count: self.epilogue.len() as u64,
+                });
+                self.append(self.epilogue)?;
+            }
+            Control::HostedExitProcess { .. }
+            | Control::OperationTrap { .. }
+            | Control::EliminateEmpty { .. }
+            | Control::Crash { .. }
+            | Control::InternalCall {
+                owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
+                ..
+            } if !last || bytes.is_empty() => {
+                return Err(FunctionFragmentFrameApplicationError::MissingFinalReturn(
+                    self.frame.machine,
+                ));
+            }
+            _ => {}
+        }
+        self.source_offset = advance(self.source_offset, bytes.len())?;
+        self.append(bytes)
+    }
+
+    fn append(&mut self, bytes: &[u8]) -> Result<u64, FunctionFragmentFrameApplicationError> {
+        let offset = self.bytes.len() as u64;
+        self.bytes
+            .try_reserve(bytes.len())
+            .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(offset)
+    }
+}
+
+pub(super) fn shift_row_fixups(
+    row: &mut FunctionFragmentInstructionSpan,
+    shift: u64,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    if let Some(fixup) = &mut row.internal_machine_fixup {
+        shift_fixup(fixup, shift)?;
+    }
+    if let Some(fixup) = &mut row.normalized_foreign_call_fixup {
+        shift_foreign_fixup(fixup, shift)?;
+    }
+    if let Some(fixup) = &mut row.image_address_fixup {
+        fixup.fields = fixup
+            .fields
+            .shifted(shift)
+            .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+    }
+    Ok(())
+}
+
+fn shift_offset(offset: &mut u64, shift: u64) -> Result<(), FunctionFragmentFrameApplicationError> {
+    *offset = offset
+        .checked_add(shift)
+        .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+    Ok(())
+}
+
+pub(super) fn shift_fixup(
+    fixup: &mut FunctionFragmentInternalMachineFixup,
+    shift: u64,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    shift_offset(&mut fixup.opcode_function_offset, shift)?;
+    shift_offset(&mut fixup.patch_function_offset, shift)?;
+    shift_offset(&mut fixup.reference_function_offset, shift)?;
+    Ok(())
+}
+
+pub(super) fn shift_foreign_fixup(
+    fixup: &mut machine_code::FunctionFragmentNormalizedForeignCallFixup,
+    shift: u64,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    shift_offset(&mut fixup.opcode_function_offset, shift)?;
+    shift_offset(&mut fixup.patch_function_offset, shift)?;
+    shift_offset(&mut fixup.reference_function_offset, shift)?;
+    for callback in &mut fixup.callbacks {
+        shift_offset(&mut callback.code_function_offset, shift)?;
+        match &mut callback.encoding {
+            machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 {
+                patch_function_offset,
+            } => shift_offset(patch_function_offset, shift)?,
+            machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress {
+                page_patch_function_offset,
+                page_offset_patch_function_offset,
+            } => {
+                shift_offset(page_patch_function_offset, shift)?;
+                shift_offset(page_offset_patch_function_offset, shift)?;
+            }
+        }
+    }
+    Ok(())
+}

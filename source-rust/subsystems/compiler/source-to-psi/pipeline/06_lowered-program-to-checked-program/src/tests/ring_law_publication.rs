@@ -60,7 +60,12 @@ fn modules(
             _ => None,
         })
         .expect("an accepted root");
-    let input = crate::lowering::lower_for_publication(prepared, compilation, publication).unwrap();
+    let input = crate::lowering::lower(crate::lowering::CompilationLowering {
+        owner: prepared,
+        compilation,
+        publication,
+    })
+    .unwrap();
     let (published, _) =
         crate::judge_publication(input, Default::default(), Default::default()).unwrap();
     let (_, program, _) = published.into_source_and_program();

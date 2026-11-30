@@ -46,7 +46,6 @@ enum BoundaryOperation<'a> {
     Request(Result<TerminalBuildRequestOperation, &'a str>),
     Filesystem(Result<TerminalBuildFilesystemOperation, &'a str>),
     ProductQuery(Result<TerminalBuildQueryOperation, &'a str>),
-    Program { launcher: bool },
 }
 
 fn classify(source: &TypedTrees, symbol: SymbolHandle) -> Option<BoundaryOperation<'_>> {
@@ -64,18 +63,16 @@ fn classify(source: &TypedTrees, symbol: SymbolHandle) -> Option<BoundaryOperati
         }
     }
     if is_installed_launcher(source, owner.symbol, name) {
-        return Some(BoundaryOperation::Program { launcher: true });
+        return Some(BoundaryOperation::Request(Ok(
+            TerminalBuildRequestOperation::LaunchProgram,
+        )));
     }
     let protocol =
         |name| owner.is_boundary && is_build_protocol(&source.symbols, owner.symbol, name);
     if protocol(SELECTION_PROTOCOL) {
         Some(BoundaryOperation::Selection(name))
     } else if protocol("BuildRequestOperations") {
-        Some(if name == "forward_program" {
-            BoundaryOperation::Program { launcher: false }
-        } else {
-            BoundaryOperation::Request(request_operation(name))
-        })
+        Some(BoundaryOperation::Request(request_operation(name)))
     } else if protocol("BuildFilesystemOperations") {
         Some(BoundaryOperation::Filesystem(filesystem_operation(name)))
     } else if protocol("BuildProductOperations") {
@@ -131,41 +128,6 @@ pub(crate) fn produce(
                 boundary,
             };
             match protocol {
-                BoundaryOperation::Program { launcher } => {
-                    let application =
-                        source
-                            .closed_requirement_application(*symbol)
-                            .ok_or_else(|| {
-                                refused("program launcher requires one closed program type")
-                            })?;
-                    let Some([argument]) = application.local_arguments.as_array() else {
-                        return Err(refused("program launcher requires one closed program type"));
-                    };
-                    let crate::source_state::types::TypeReferenceNode::Named { symbol, .. } =
-                        source
-                            .type_reference_table
-                            .type_reference(argument.type_reference())
-                    else {
-                        return Err(refused(
-                            "ProgramLaunch requires an exact nominal data declaration",
-                        ));
-                    };
-                    let authored = source.symbols.authored_origin(*symbol);
-                    if source.unique_data_definition_by_symbol(authored).is_none() {
-                        return Err(refused(
-                            "ProgramLaunch requires an exact nominal data declaration",
-                        ));
-                    }
-                    let program = authored_span(source, authored)?;
-                    companions.requests.push(TerminalBuildRequestCall {
-                        site,
-                        action: if launcher {
-                            TerminalBuildRequestOperation::LaunchProgram { program }
-                        } else {
-                            TerminalBuildRequestOperation::ForwardProgram { program }
-                        },
-                    });
-                }
                 BoundaryOperation::Selection(name) => {
                     let designated = operands
                         .binary_search_by_key(&(site.machine, site.operation), |(site, _)| *site)
@@ -408,7 +370,7 @@ fn installed_filesystem_operation(
 /// no authority.
 fn is_installed_launcher(source: &TypedTrees, owner: SymbolHandle, operation: &str) -> bool {
     source.symbols.name(owner) == "Launcher"
-        && operation == "run"
+        && operation == "launch_program"
         && declared_in_companion(source, owner, BuildCompanionFile::BuildProgram)
 }
 
@@ -573,6 +535,8 @@ fn request_operation(name: &str) -> Result<TerminalBuildRequestOperation, &str> 
         "copy_bytes" => Request::CopyBytes,
         "artifact_only" => Request::ArtifactOnly,
         "inherit_network" => Request::InheritNetwork,
+        "delegate_programs" => Request::DelegateProgram,
+        "remap_directory" => Request::RemapDirectory,
         "register_path_dependency" => Request::PathDependency,
         "register_bundled_dependency" => Request::BundledDependency,
         "register_git_dependency" => Request::GitDependency,

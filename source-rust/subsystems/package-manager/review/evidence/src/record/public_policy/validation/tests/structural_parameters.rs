@@ -667,3 +667,140 @@ fn receiving_a_udp_reply_requires_a_distinct_current_approval() {
         Err(PackagePolicyRecoveryError::InvalidValue)
     );
 }
+
+#[test]
+fn saved_applied_providers_keep_static_arguments_and_check_owner_membership() {
+    use application_identity::type_identity::encoding::{CoordinateTag, atom, compound};
+    use application_identity::type_identity::vocabulary::{IndexForm, Label, TypeForm};
+
+    let owner = "56".repeat(32);
+    let schema_nominal = format!("nominal(package-owner(32:{owner}),path(Reading))");
+    let schema_app = compound(
+        CoordinateTag::TraitApplication,
+        [
+            atom(CoordinateTag::Declaration, &schema_nominal),
+            compound(CoordinateTag::Arguments, [atom(IndexForm::Integer, "17")]),
+            compound(CoordinateTag::Lifetimes, []),
+        ],
+    );
+    let provider_nominal = format!("nominal(package-owner(32:{owner}),path(FirstReading))");
+    let named_type = |owner_hex: &str, path: &str| {
+        compound(
+            TypeForm::Named,
+            [atom(
+                Label::Name,
+                &format!("nominal(package-owner(32:{owner_hex}),path({path}))"),
+            )],
+        )
+    };
+    let provider_app = |argument: String| {
+        compound(
+            IndexForm::StaticApplication,
+            [
+                atom(IndexForm::ConstName, &provider_nominal),
+                argument,
+                atom(IndexForm::Integer, "17"),
+            ],
+        )
+    };
+    let mut current = policy(Some(vec![1, 3]));
+    let package = current.package;
+    let plan = PackagePolicyProviderPlan {
+        plan_name: "linux_x86_64::Reading::FirstReading".into(),
+        realizing_package: Some(package),
+        schema_declaration: identity("Reading"),
+        schema_application: Some(type_identity(&schema_app)),
+        provider_type: "FirstReading".into(),
+        provider_type_declaration: Some(identity("FirstReading")),
+        provider_application: Some(type_identity(&provider_app(named_type(&owner, "Holder")))),
+        target: current.target.target_name().into(),
+        methods: vec![PackagePolicyServiceMethod {
+            completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+            name: "total".into(),
+            requirement_owner: identity("Reading"),
+            requirement: identity("Reading::total"),
+            signature: PackagePolicyServiceSignature {
+                schema_arguments: vec![type_identity(&atom(IndexForm::Integer, "17"))],
+                schema_lifetime_parameter_count: 0,
+                schema_lifetime_arguments: Vec::new(),
+                application_lifetime_parameter_count: 0,
+                requirement_arguments: Vec::new(),
+                requirement_lifetime_arguments: Vec::new(),
+                requirement_lifetime_parameter_count: 0,
+                static_parameters: Vec::new(),
+                parameters: Vec::new(),
+                result: Some(type_identity(U64)),
+            },
+            authority: PackagePolicyServiceAuthority {
+                service_reach: Vec::new(),
+                synchronous_invocations: Vec::new(),
+                progress_premises: Vec::new(),
+            },
+            parameter_count: 0,
+            parameter_type_identities: Vec::new(),
+            entry_claims: Vec::new(),
+            has_result: true,
+            result_type_identity: Some(U64.into()),
+            domain_memberships: Vec::new(),
+            result_claims: Vec::new(),
+            service_reach: Vec::new(),
+            synchronous_invocations: Vec::new(),
+            may_suspend: false,
+            may_block: false,
+            admitted_same_stack_bytes: 0,
+            terminates_guarantee: false,
+            termination_premises: Vec::new(),
+            identities: Default::default(),
+            calling: Vec::new(),
+        }],
+        rows: vec![PackagePolicyProviderRow {
+            method: "total".into(),
+            requirement: identity("Reading::total"),
+            requirement_application: None,
+            realization: Some(identity("FirstReading::total")),
+            native_build: None,
+            requirement_lifetime_partition: Vec::new(),
+            admitted_same_stack_bytes: 0,
+            binding: PackagePolicyProviderBinding::CheckedAdapter {
+                machine_identity: "FirstReading::total".into(),
+                machine_package_identity: Some(package),
+            },
+            compiler_intrinsic_execution: None,
+            installation_reach: None,
+        }],
+        grants: Vec::new(),
+    };
+    current.selected_providers.plans.push(plan);
+    assert_eq!(recover(&current), Ok(current.clone()));
+    let standalone_bytes = current.selected_providers.canonical_bytes().unwrap();
+    assert_eq!(
+        crate::record::PackagePolicySelectedProviders::recover_canonical(
+            &standalone_bytes,
+            Default::default()
+        ),
+        Ok(current.selected_providers.clone())
+    );
+    let mut forged = current.canonical_bytes().unwrap();
+    let index = crate::encoding::PACKAGE_POLICY_BASELINE_MAGIC.len();
+    forged[index..index + 2]
+        .copy_from_slice(&crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS.to_le_bytes());
+    assert!(PackagePolicyBaseline::recover_canonical(&forged, Default::default()).is_err());
+
+    let mut wrong_provider = current.clone();
+    wrong_provider.selected_providers.plans[0].provider_type_declaration =
+        Some(identity("SecondReading"));
+    assert!(wrong_provider.validate_canonical_structure().is_err());
+
+    let foreign = semantic_vocabulary::PackageKeyIdentity::from_digest([0x42; 32]).unwrap();
+    let mut foreign_arg = current;
+    foreign_arg.selected_providers.plans[0].provider_application = Some(type_identity(
+        &provider_app(named_type(&"42".repeat(32), "ForeignHolder")),
+    ));
+    let missing = foreign_arg
+        .validate_package_membership(|candidate| candidate != foreign, Default::default())
+        .unwrap_err();
+    assert_eq!(
+        missing.error(),
+        crate::encoding::PackagePolicyMembershipError::UnknownPackage { package: foreign }
+    );
+}

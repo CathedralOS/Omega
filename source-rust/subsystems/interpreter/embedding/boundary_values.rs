@@ -42,7 +42,7 @@ pub(crate) mod entry_results {
             if *expected != scalar_type {
                 return Err("scalar entry check changed its captured result carrier".into());
             }
-            Ok(*value)
+            Ok(value.clone())
         }
     }
 
@@ -144,7 +144,7 @@ pub(crate) mod entry_results {
             let value = self
                 .values
                 .get(&result)
-                .copied()
+                .cloned()
                 .ok_or_else(|| failure("completed entry result has no scalar value"))?;
             if value.scalar_type() != *expected {
                 return Err(failure(
@@ -211,7 +211,7 @@ pub(crate) mod entry_results {
             observations
                 .rows
                 .get(&result)
-                .and_then(|(_, value)| *value)
+                .and_then(|(_, value)| value.clone())
                 .ok_or_else(|| {
                     failure("entry result occurrence was not requested or not completed")
                 })
@@ -1419,9 +1419,10 @@ pub(crate) mod values {
     pub use terminal_semantics::entry_values::{TerminalScalarValue, TerminalStructuralValue};
 
     pub(crate) fn scalar_contents(value: TerminalScalarValue) -> crate::TerminalStorageContents {
+        let stored_scalar = value.scalar_type();
         crate::TerminalStorageContents::Scalar {
             value,
-            stored_scalar: value.scalar_type(),
+            stored_scalar,
         }
     }
 
@@ -1934,7 +1935,7 @@ pub(crate) mod values {
                             || field_type.scalar_type() != Some(value.scalar_type())
                             || !value.satisfies_field(field_type)
                             || !crate::storage::primitive_storage::scalar_fits_storage(
-                                stored, *value,
+                                stored, value,
                             )
                         {
                             return Err(malformed());
@@ -1964,16 +1965,18 @@ pub(crate) mod values {
                         let crate::TerminalStorageContents::Scalar {
                             value,
                             stored_scalar,
-                        } = field.contents
+                        } = &field.contents
                         else {
                             return Err(malformed());
                         };
+                        let value = value.clone();
+                        let stored_scalar = *stored_scalar;
                         if field.path != path
                             || stored_scalar != stored
                             || field_type.scalar_type() != Some(value.scalar_type())
                             || !value.satisfies_field(field_type)
                             || !crate::storage::primitive_storage::scalar_fits_storage(
-                                stored, value,
+                                stored, &value,
                             )
                         {
                             return Err(malformed());
@@ -2243,7 +2246,7 @@ pub(crate) mod values {
                     .fields
                     .iter()
                     .map(|field| {
-                        let crate::TerminalStorageContents::Scalar { value, .. } = field.contents
+                        let crate::TerminalStorageContents::Scalar { value, .. } = &field.contents
                         else {
                             panic!("the fixture supplies scalar fields");
                         };
@@ -2528,7 +2531,7 @@ pub(crate) mod values {
         pub value: bool,
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct TerminalStructuralPrimitiveValue {
         pub argument_index: u32,
         pub value: TerminalScalarValue,
@@ -2648,17 +2651,19 @@ pub(crate) mod values {
     }
 
     pub(crate) fn scalar_view_value(
-        value: TerminalScalarValue,
+        value: &TerminalScalarValue,
     ) -> Result<terminal_semantics::ScalarViewValue, crate::boundary::errors::TerminalInterpretError>
     {
         use crate::boundary::errors::{host_address_mixed, malformed, undetermined_nan_bits};
         use terminal_semantics::ScalarViewValue;
         match value {
-            TerminalScalarValue::Callable { .. } => Err(malformed()),
+            TerminalScalarValue::Callable { .. } | TerminalScalarValue::WideInteger { .. } => {
+                Err(malformed())
+            }
             TerminalScalarValue::HostAddress { .. } => Err(host_address_mixed()),
-            TerminalScalarValue::Boolean(value) => Ok(ScalarViewValue::Boolean(value)),
-            TerminalScalarValue::Integer { value, .. } => Ok(ScalarViewValue::Integer(value)),
-            TerminalScalarValue::IeeeFloat(value) => Ok(ScalarViewValue::IeeeFloat(value)),
+            TerminalScalarValue::Boolean(value) => Ok(ScalarViewValue::Boolean(*value)),
+            TerminalScalarValue::Integer { value, .. } => Ok(ScalarViewValue::Integer(*value)),
+            TerminalScalarValue::IeeeFloat(value) => Ok(ScalarViewValue::IeeeFloat(*value)),
             TerminalScalarValue::UndeterminedNaN(_) => Err(undetermined_nan_bits()),
         }
     }

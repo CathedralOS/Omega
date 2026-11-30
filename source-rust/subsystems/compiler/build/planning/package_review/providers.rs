@@ -135,6 +135,12 @@ struct AuthoredProvider {
     subject_path: String,
     subject_application: Option<String>,
     provider_identity: String,
+    provider_application: Option<String>,
+    provider_application_handle: Option<
+        arena::Handle<
+            source_compiler::representations::source_state::product_operand::ProductOperandApplication,
+        >,
+    >,
 }
 
 impl AuthoredProvider {
@@ -391,6 +397,7 @@ struct PreparedProviders<'a> {
 struct PreparedProvider {
     schema: PackageReviewServiceIdentity,
     provider: PackageReviewNominalIdentity,
+    provider_application: Option<review_evidence::record::PackageReviewTypeIdentity>,
     methods: Vec<PackagePolicyServiceMethod>,
     rows: Vec<PreparedRow>,
 }
@@ -443,6 +450,7 @@ impl PreparedProviders<'_> {
                 schema_application: captured.schema.application,
                 provider_type: captured.provider.path().to_owned(),
                 provider_type_declaration: Some(captured.provider),
+                provider_application: captured.provider_application,
                 target: plan.target.clone(),
                 methods: captured.methods,
                 rows,
@@ -900,11 +908,27 @@ impl PolicySource<'_> {
         let mut supplies = self
             .declarations
             .supplied_declarations(target.target_name())?;
-        supplies
-            .sort_by_key(|(slot, implementation)| (symbol_key(*slot), symbol_key(*implementation)));
-        supplies.dedup();
+        supplies.sort_by(|left, right| {
+            (
+                symbol_key(left.slot),
+                symbol_key(left.provider),
+                left.slot_application.as_deref(),
+                left.provider_application.as_deref(),
+            )
+                .cmp(&(
+                    symbol_key(right.slot),
+                    symbol_key(right.provider),
+                    right.slot_application.as_deref(),
+                    right.provider_application.as_deref(),
+                ))
+        });
+        supplies.dedup_by(|left, right| {
+            symbol_key(left.slot) == symbol_key(right.slot)
+                && symbol_key(left.provider) == symbol_key(right.provider)
+                && left.slot_application == right.slot_application
+                && left.provider_application == right.provider_application
+        });
         let mut explicit = Vec::new();
-        let mut selected_applications = Vec::new();
         for selection in self
             .declarations
             .explicit_providers()
@@ -919,18 +943,6 @@ impl PolicySource<'_> {
                 return Err(unavailable("the complete Build provider selection"));
             };
             let provider = &selection.provider_type;
-            if provider.applied
-                || supplies
-                    .binary_search_by_key(
-                        &(symbol_key(subject.symbol), symbol_key(provider.symbol)),
-                        |(slot, implementation)| (symbol_key(*slot), symbol_key(*implementation)),
-                    )
-                    .is_err()
-            {
-                return Err(unavailable(
-                    "the exact active Build provider declaration and supply",
-                ));
-            }
             for selected in [subject, provider] {
                 if source.symbols.symbol_package_identity(selected.symbol) != selected.package
                     || source.symbols.display_path(selected.symbol, "::") != selected.canonical_path
@@ -938,55 +950,76 @@ impl PolicySource<'_> {
                     return Err(unavailable("the exact Build provider selection custody"));
                 }
             }
-            if subject.applied {
-                let application = subject
-                    .application_identity
-                    .clone()
-                    .ok_or_else(|| unavailable("the Build-selected service application"))?;
-                selected_applications.push((
-                    symbol_key(subject.symbol),
-                    symbol_key(provider.symbol),
-                    application,
+            let subject_application = if subject.applied {
+                Some(
+                    subject
+                        .application_identity
+                        .as_deref()
+                        .ok_or_else(|| unavailable("the Build-selected service application"))?,
+                )
+            } else {
+                None
+            };
+            let provider_application = if provider.applied {
+                Some(
+                    provider
+                        .application_identity
+                        .as_deref()
+                        .ok_or_else(|| unavailable("the Build-selected provider application"))?,
+                )
+            } else {
+                None
+            };
+            if supplies
+                .binary_search_by(|entry| {
+                    (
+                        symbol_key(entry.slot),
+                        symbol_key(entry.provider),
+                        entry.slot_application.as_deref(),
+                        entry.provider_application.as_deref(),
+                    )
+                        .cmp(&(
+                            symbol_key(subject.symbol),
+                            symbol_key(provider.symbol),
+                            subject_application,
+                            provider_application,
+                        ))
+                })
+                .is_err()
+            {
+                return Err(unavailable(
+                    "the exact active Build provider declaration and supply",
                 ));
             }
             explicit.push(subject.symbol);
         }
-        selected_applications.sort();
-        selected_applications.dedup();
         let mut authored = Vec::new();
-        for (subject, provider) in supplies {
+        for supply in supplies {
             // Individual source requirements and numeric operators have different
             // settlement paths; only a schema supply can match this plan key.
             if source
-                .trait_definition_by_symbol(subject)
+                .trait_definition_by_symbol(supply.slot)
                 .is_none_or(|d| !d.is_boundary)
             {
                 continue;
             }
-            let coordinates = (symbol_key(subject), symbol_key(provider));
-            let first = selected_applications.partition_point(|(s, p, _)| (*s, *p) < coordinates);
-            let last = selected_applications.partition_point(|(s, p, _)| (*s, *p) <= coordinates);
-            let declaration = AuthoredProvider {
-                subject,
-                provider,
-                subject_owner: source.symbols.symbol_package_identity(subject),
-                provider_owner: source.symbols.symbol_package_identity(provider),
-                subject_path: source.symbols.display_path(subject, "::"),
-                subject_application: None,
-                provider_identity: source
-                    .normalized_hermetic_symbol_identity(provider)
+            let provider_identity = match &supply.provider_application {
+                Some(identity) => identity.clone(),
+                None => source
+                    .normalized_hermetic_symbol_identity(supply.provider)
                     .map_err(unavailable)?,
             };
-            if first == last {
-                authored.push(declaration);
-            } else {
-                authored.extend(selected_applications[first..last].iter().map(
-                    |(_, _, application)| AuthoredProvider {
-                        subject_application: Some(application.clone()),
-                        ..declaration.clone()
-                    },
-                ));
-            }
+            authored.push(AuthoredProvider {
+                subject: supply.slot,
+                provider: supply.provider,
+                subject_owner: source.symbols.symbol_package_identity(supply.slot),
+                provider_owner: source.symbols.symbol_package_identity(supply.provider),
+                subject_path: source.symbols.display_path(supply.slot, "::"),
+                subject_application: supply.slot_application,
+                provider_identity,
+                provider_application: supply.provider_application,
+                provider_application_handle: supply.provider_application_handle,
+            });
         }
         authored.sort_unstable_by(|left, right| left.key().cmp(&right.key()));
         Ok((authored, explicit))
@@ -1070,6 +1103,47 @@ impl PolicySource<'_> {
             return Err(unavailable(
                 "the selected provider's local source declaration",
             ));
+        }
+        let conformance = source
+            .conformance_by_symbol(choice.provider)
+            .ok_or_else(|| unavailable("the selected provider's conformance declaration"))?;
+        let provider_needs_application =
+            !conformance.type_parameters.is_empty() || !conformance.lifetime_parameters.is_empty();
+        if choice.provider_application.is_some() != provider_needs_application
+            || plan.provider_application != choice.provider_application
+        {
+            return Err(unavailable(
+                "the selected provider's complete static application",
+            ));
+        }
+        if let Some(handle) = choice.provider_application_handle {
+            if !source.product_operand_applications.is_valid(handle) {
+                return Err(unavailable(
+                    "the selected provider's prepared static arguments",
+                ));
+            }
+            let applied = source.product_operand_applications.get(handle);
+            let arguments: &[_] = applied
+                .implementation
+                .as_ref()
+                .map(|implementation| implementation.arguments.as_ref())
+                .or_else(|| {
+                    applied
+                        .argument
+                        .application
+                        .as_deref()
+                        .map(|application| application.arguments.as_ref())
+                })
+                .unwrap_or(&[]);
+            for argument in arguments {
+                if argument.type_reference.is_valid() {
+                    self.require_type_dependencies(
+                        choice.provider,
+                        argument.type_reference,
+                        review_evidence::record::PackageReviewSemanticDependencyExposure::PrivateImplementation,
+                    )?;
+                }
+            }
         }
         let declaration_symbols = &declarations.accepted.closure().elaboration().boundaries;
         let provider_rows = &plan.rows;
@@ -1164,6 +1238,10 @@ impl PolicySource<'_> {
         Ok(PreparedProvider {
             schema: receiver_identity,
             provider: provider_type_declaration,
+            provider_application: choice
+                .provider_application
+                .clone()
+                .map(|canonical| review_evidence::record::PackageReviewTypeIdentity { canonical }),
             methods: projected_methods,
             rows,
         })
@@ -1194,13 +1272,25 @@ impl PolicySource<'_> {
             body,
             declarations.behaviors[index],
         )?;
-        let realization = *declarations
+        let mut realization = *declarations
             .accepted
             .closure()
             .elaboration()
             .machines
             .get(candidate)
             .ok_or_else(|| unavailable("the selected provider's original declaration"))?;
+        let mut seen = Vec::new();
+        while let Some(receipt) = self
+            .typed()
+            .machine_instantiation(realization)
+            .map_err(|_| unavailable("the selected provider's authored declaration"))?
+        {
+            if seen.contains(&realization) {
+                return Err(unavailable("a non-cyclic authored provider realization"));
+            }
+            seen.push(realization);
+            realization = receipt.template();
+        }
         // The selected method publishes both ceilings. The exact checked
         // realization may use a subset of each, regardless of whether the
         // reach ceiling is fixed or settled at installation.

@@ -52,6 +52,7 @@ impl Program<'_> {
         Ok((
             binder,
             Some(StaticMachineTarget {
+                binder,
                 position,
                 target,
                 occurrence,
@@ -711,7 +712,8 @@ impl Program<'_> {
             )
         } else {
             self.static_argument_selection(caller, argument)?;
-            let selection = self.selected_callback_body(caller, argument, supplier)?;
+            let selection =
+                self.selected_callback_body(caller, required.symbol, argument, supplier)?;
             (
                 crate::callables::static_contracts::SourceImplementation::Machine(
                     selection.machine,
@@ -739,7 +741,11 @@ impl Program<'_> {
                     Unserved::Call("callable argument lost its exact application identity"),
                 )
             })?;
-        let envelope = self.static_envelope(caller, required, false)?;
+        let is_boundary = self
+            .typed
+            .trait_machine_signature(required.symbol)
+            .is_some_and(|(owner, _)| owner.is_boundary);
+        let envelope = self.static_envelope(caller, required, is_boundary)?;
         let conformance =
             u32::try_from(self.static_contracts.conformances.len()).map_err(|_| {
                 refuse_at(
@@ -769,6 +775,7 @@ impl Program<'_> {
     fn selected_callback_body(
         &mut self,
         caller: MachineId,
+        required_symbol: SymbolHandle,
         argument: &StaticMachineArgument,
         supplier: SymbolHandle,
     ) -> Checked<AppliedCallback> {
@@ -828,8 +835,16 @@ impl Program<'_> {
                 captured,
             }
         } else {
+            let machine = if let Some((declaring_trait, _)) =
+                self.typed.trait_machine_signature(required_symbol)
+                && declaring_trait.is_boundary
+            {
+                self.provider(target, declaring_trait.symbol, required_symbol)?
+            } else {
+                self.machine(target)?
+            };
             AppliedCallback {
-                machine: self.machine(target)?,
+                machine,
                 callbacks: Vec::new(),
                 captured: Vec::new(),
             }

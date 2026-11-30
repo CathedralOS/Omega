@@ -1,0 +1,217 @@
+use optimization_core::OptimizationWorkBudget;
+use register_environment::ValidatedTargetRegisterEnvironment;
+use register_model::RegisterOperandAccess;
+use selected_instructions::{
+    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    VirtualRegisterId,
+};
+
+use super::AddressFoldError;
+use crate::selected_rewrites::ValidatedSelectedAnalysis;
+use crate::selected_rewrites::rewrites::block_edges::member_position;
+use crate::selected_rewrites::rewrites::carrier_pair;
+
+pub(crate) struct Admission<'source> {
+    pub function: &'source SelectedFunction,
+    pub block_index: usize,
+    pub consumer_index: usize,
+    pub input: VirtualRegisterId,
+    pub kind: SelectedInstructionKind,
+}
+
+pub(crate) fn consumer_shape(
+    kind: SelectedInstructionKind,
+) -> Option<(u32, RegisterOperandAccess)> {
+    use SelectedInstructionKind::*;
+    let scale = match kind {
+        Load8 { .. } | AddressOffset { .. } => 1,
+        Load16 { .. } => 2,
+        Load32 { .. } => 4,
+        Load64 { .. } => 8,
+        Store { byte_size, .. } => match byte_size {
+            1 | 2 | 4 | 8 => u32::from(byte_size),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let second = match kind {
+        Load8 { .. } | Load16 { .. } | Load32 { .. } | Load64 { .. } | AddressOffset { .. } => {
+            RegisterOperandAccess::Def
+        }
+        Store { .. } => RegisterOperandAccess::Use,
+        _ => return None,
+    };
+    Some((scale, second))
+}
+
+pub(crate) fn admitted_offset(
+    combined: u32,
+    scale: u32,
+    architecture: target::Architecture,
+) -> bool {
+    match architecture {
+        target::Architecture::Aarch64 => combined.is_multiple_of(scale) && combined / scale <= 4095,
+        target::Architecture::X86_64 => combined <= i32::MAX as u32,
+    }
+}
+
+pub(crate) fn rewrite_scan_steps(
+    plan: &selected_instructions::SelectedInstructionPlan,
+    function: &selected_instructions::SelectedFunction,
+) -> Result<usize, AddressFoldError> {
+    crate::selected_rewrites::rewrites::rewrite_scan(plan, function)
+        .ok_or(AddressFoldError::IdentityOverflow)
+}
+
+pub(crate) fn admit<'source>(
+    source: &'source impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    access: SelectedInstructionId,
+    environment: &'source ValidatedTargetRegisterEnvironment,
+    budget: OptimizationWorkBudget,
+) -> Result<Admission<'source>, AddressFoldError> {
+    let (plan, function) = crate::selected_rewrites::rewrites::plan_function(
+        source,
+        function_index,
+        environment,
+        || AddressFoldError::SourceMismatch,
+    )?;
+    let (block_index, consumer_index) =
+        member_position(function, access).ok_or(AddressFoldError::SourceMismatch)?;
+    let block = &function.blocks[block_index];
+    let consumer = &block.instructions[consumer_index];
+    let (scale, second_access) =
+        consumer_shape(consumer.kind).ok_or(AddressFoldError::UnsupportedInstruction)?;
+    let Some((pointer_operand, second_operand)) = carrier_pair(consumer, second_access) else {
+        return Err(AddressFoldError::UnsupportedInstruction);
+    };
+    let pointer = pointer_operand.virtual_register;
+    let find_register = |register| function.virtual_register(register);
+    let pointer_register = find_register(pointer).ok_or(AddressFoldError::UnsupportedProducer)?;
+    let second_register =
+        find_register(second_operand.virtual_register).ok_or(AddressFoldError::UnsupportedUse)?;
+    let row = environment
+        .constraint(consumer.constraint)
+        .ok_or(AddressFoldError::ConstraintMismatch)?;
+    if !crate::selected_rewrites::rewrites::declares_pair(
+        row,
+        RegisterOperandAccess::Use,
+        second_access,
+    ) || row.operands[0].class != pointer_operand.class
+        || pointer_operand.class != pointer_register.class
+        || row.operands[1].class != second_operand.class
+        || second_operand.class != second_register.class
+    {
+        return Err(AddressFoldError::ConstraintMismatch);
+    }
+    let producer_index = super::super::operand_probes::last_definition_before(
+        &block.instructions,
+        consumer_index,
+        pointer,
+    )
+    .ok_or(AddressFoldError::UnsupportedProducer)?;
+    let producer = &block.instructions[producer_index];
+    let SelectedInstructionKind::AddressOffset {
+        byte_offset: producer_offset,
+    } = producer.kind
+    else {
+        return Err(AddressFoldError::UnsupportedProducer);
+    };
+    let Some((base_operand, result_operand)) = carrier_pair(producer, RegisterOperandAccess::Def)
+    else {
+        return Err(AddressFoldError::UnsupportedProducer);
+    };
+    if result_operand.virtual_register != pointer {
+        return Err(AddressFoldError::UnsupportedProducer);
+    }
+    let base = base_operand.virtual_register;
+    if base == pointer {
+        return Err(AddressFoldError::UnsupportedProducer);
+    }
+    let base_register = find_register(base).ok_or(AddressFoldError::UnsupportedUse)?;
+    if base_register.class != pointer_operand.class {
+        return Err(AddressFoldError::UnsupportedUse);
+    }
+    let producer_row = environment
+        .constraint(producer.constraint)
+        .ok_or(AddressFoldError::ConstraintMismatch)?;
+    if !crate::selected_rewrites::rewrites::declares_pair(
+        producer_row,
+        RegisterOperandAccess::Use,
+        RegisterOperandAccess::Def,
+    ) || producer_row.operands[0].class != base_operand.class
+        || base_operand.class != base_register.class
+        || producer_row.operands[1].class != result_operand.class
+        || result_operand.class != pointer_register.class
+    {
+        return Err(AddressFoldError::ConstraintMismatch);
+    }
+    for instruction in &block.instructions[producer_index + 1..consumer_index] {
+        if instruction.operands.iter().any(|operand| {
+            operand.access != RegisterOperandAccess::Use && operand.virtual_register == base
+        }) {
+            return Err(AddressFoldError::UnsupportedUse);
+        }
+    }
+    let byte_offset = match consumer.kind {
+        selected_instructions::load_width_triple_pattern!(byte_offset, ..)
+        | SelectedInstructionKind::Load64 { byte_offset }
+        | SelectedInstructionKind::Store { byte_offset, .. }
+        | SelectedInstructionKind::AddressOffset { byte_offset } => byte_offset,
+        _ => return Err(AddressFoldError::UnsupportedInstruction),
+    };
+    let combined = byte_offset
+        .checked_add(producer_offset)
+        .ok_or(AddressFoldError::UnsupportedOffset)?;
+    if !admitted_offset(combined, scale, plan.target.architecture) {
+        return Err(AddressFoldError::UnsupportedOffset);
+    }
+    let kind = match consumer.kind {
+        SelectedInstructionKind::Load8 { .. } => SelectedInstructionKind::Load8 {
+            byte_offset: combined,
+        },
+        SelectedInstructionKind::Load16 { .. } => SelectedInstructionKind::Load16 {
+            byte_offset: combined,
+        },
+        SelectedInstructionKind::Load32 { .. } => SelectedInstructionKind::Load32 {
+            byte_offset: combined,
+        },
+        SelectedInstructionKind::Load64 { .. } => SelectedInstructionKind::Load64 {
+            byte_offset: combined,
+        },
+        SelectedInstructionKind::Store { byte_size, .. } => SelectedInstructionKind::Store {
+            byte_offset: combined,
+            byte_size,
+        },
+        SelectedInstructionKind::AddressOffset { .. } => SelectedInstructionKind::AddressOffset {
+            byte_offset: combined,
+        },
+        _ => return Err(AddressFoldError::UnsupportedInstruction),
+    };
+    let steps = rewrite_scan_steps(plan, function)?
+        .checked_add(block.instructions.len())
+        .and_then(|total| total.checked_add(block.instructions.len()))
+        .ok_or(AddressFoldError::IdentityOverflow)?;
+    crate::selected_rewrites::rewrites::charge_steps(
+        steps,
+        budget,
+        || AddressFoldError::IdentityOverflow,
+        || AddressFoldError::WorkBudgetExceeded,
+    )?;
+    Ok(Admission {
+        function,
+        block_index,
+        consumer_index,
+        input: base,
+        kind,
+    })
+}
+
+pub(crate) fn rewritten(admitted: &Admission<'_>) -> SelectedInstruction {
+    let mut instruction = admitted.function.blocks[admitted.block_index].instructions
+        [admitted.consumer_index]
+        .clone();
+    instruction.kind = admitted.kind;
+    instruction.operands[0].virtual_register = admitted.input;
+    instruction
+}

@@ -5,5 +5,3 @@ pub use target_vocabulary::publication::{
     PrimitiveLocalFact, RamObligation, RamSource, ScalarCallOrigin, ScalarCallResultFact,
     SemanticEmissionFacts,
 };
-
-pub mod target_replay;

@@ -739,7 +739,7 @@ impl TerminalEffectHandler for NativeImport<'_> {
                     Input::ByteView(home, offset, length)
                 }
                 Parameter::Scalar { index, scalar } => {
-                    let value = native_scalars[*index];
+                    let value = native_scalars[*index].clone();
                     if value.scalar_type() != *scalar { return Err(rejection("native scalar actual changed its declared carrier")); }
                     if is_host_address_carrier(*scalar) {
                         Input::Value(self.native.host_address_argument(value)?)
@@ -891,13 +891,15 @@ impl TerminalEffectHandler for NativeImport<'_> {
                     };
                     let native_value = decode(&observed, field.stored, field.logical)?;
                     let replacement = match &self.filesystem {
-                        Some(filesystem) => {
-                            filesystem.output_scalar(*index, native_value, scalar_result)?
-                        }
+                        Some(filesystem) => filesystem.output_scalar(
+                            *index,
+                            native_value.clone(),
+                            scalar_result.clone(),
+                        )?,
                         None => None,
                     };
-                    if let Some(value) = replacement {
-                        let encoded = encode(value, field.stored)?;
+                    if let Some(ref value) = replacement {
+                        let encoded = encode(value.clone(), field.stored)?;
                         let encoded = encoded.get(..codec.extent).ok_or_else(|| {
                             rejection("virtualized native scalar exceeds its exact mutable codec")
                         })?;

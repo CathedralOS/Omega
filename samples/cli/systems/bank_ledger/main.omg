@@ -3,14 +3,9 @@ use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 // Bank ledger with fixed-capacity transaction list.
 //
-// Stresses: [i32 in Saturating; 8] fixed-array with const-indexed reads/writes, running
-// balance accumulation, deposit/withdraw operations, and multi-step arithmetic.
-//
-// Historical workaround note: a native miscompile used to trigger when a let-bound
-// local was captured and passed as an argument to a nested dispatch state within
-// the same machine call (`let slot = count; ... try1(slot, val)` gave wrong slot
-// values on repeated calls). Probe-verified FIXED (native==interp) on 2026-07-01;
-// the field-read style below is retained but no longer load-bearing.
+// Exercises: [i32 in Saturating; 8] fixed-array with indexed writes and
+// const-indexed reads, running balance accumulation, deposit/withdraw
+// operations, and multi-step arithmetic.
 //
 // Transactions (positive=deposit, negative=withdraw):
 //   txns[0] = +500   deposit 500
@@ -27,7 +22,7 @@ use {system}/console.omg;
 
 data Ledger [copy] {
     txns: [i32 in Saturating; 8];
-    count: i32 in Saturating;
+    count: u64;
     balance: i32 in Saturating;
 }
 
@@ -88,56 +83,20 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 }
 
-// Deposit: write amount to slot given by count, then increment count.
-// Workaround: guard on (count+1) after increment to pick the target slot.
+// Deposit: write amount to the slot given by count, then increment count.
 machine deposit(main: @mutable Main, amount: i32 in Saturating) {
-    main.ledger.count = main.ledger.count + 1;
-    transition main.ledger.count == 1 {
-        true -> write0(main, amount),
-        _ -> check2(main, amount)
+    let slot: u64 = main.ledger.count;
+    transition slot < 8 {
+        true -> write(main, slot, amount),
+        _ -> done()
     }
 
-    machine write0(main: @mutable Main, amount: i32 in Saturating) { main.ledger.txns[0] = amount; }
-
-    machine check2(main: @mutable Main, amount: i32 in Saturating) {
-        transition main.ledger.count == 2 {
-            true -> write1(main, amount),
-            _ -> check3(main, amount)
-        }
+    machine write(main: @mutable Main, slot: u64, amount: i32 in Saturating)
+    requires slot < 8
+    {
+        main.ledger.txns[slot] = amount;
+        main.ledger.count = slot + 1;
     }
-    machine write1(main: @mutable Main, amount: i32 in Saturating) { main.ledger.txns[1] = amount; }
-
-    machine check3(main: @mutable Main, amount: i32 in Saturating) {
-        transition main.ledger.count == 3 {
-            true -> write2(main, amount),
-            _ -> check4(main, amount)
-        }
-    }
-    machine write2(main: @mutable Main, amount: i32 in Saturating) { main.ledger.txns[2] = amount; }
-
-    machine check4(main: @mutable Main, amount: i32 in Saturating) {
-        transition main.ledger.count == 4 {
-            true -> write3(main, amount),
-            _ -> check5(main, amount)
-        }
-    }
-    machine write3(main: @mutable Main, amount: i32 in Saturating) { main.ledger.txns[3] = amount; }
-
-    machine check5(main: @mutable Main, amount: i32 in Saturating) {
-        transition main.ledger.count == 5 {
-            true -> write4(main, amount),
-            _ -> check6(main, amount)
-        }
-    }
-    machine write4(main: @mutable Main, amount: i32 in Saturating) { main.ledger.txns[4] = amount; }
-
-    machine check6(main: @mutable Main, amount: i32 in Saturating) {
-        transition main.ledger.count == 6 {
-            true -> write5(main, amount),
-            _ -> done()
-        }
-    }
-    machine write5(main: @mutable Main, amount: i32 in Saturating) { main.ledger.txns[5] = amount; }
 
     machine done() {}
 }

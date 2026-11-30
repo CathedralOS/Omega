@@ -51,6 +51,7 @@ pub use crate::interfaces::installed_interrupt::TerminalInstalledInterruptRegist
 pub use crate::interfaces::service_schemas::{
     ProviderExportMember, TerminalProgramEntryContract, TerminalProviderExport,
     TerminalProviderSelection, TerminalSealedNativeIntrinsic, TerminalServiceSchema,
+    core_marker_service_application,
 };
 pub use crate::interfaces::*;
 pub use crate::layouts::native_layouts::{
@@ -145,8 +146,14 @@ pub use language_core::inline_assembly::{
     AsmSystemRegister as SystemRegister, AsmTargetApplicability as RegisterTargetApplicability,
 };
 pub use psi_effect_contracts::{
-    ContractDependency, template_contract_commitment, validate_published_dependency,
-    validate_published_set_dependency,
+    ContractDependency, PortableWriteEntry, PortableWriteFrameDependency,
+    PortableWriteFrameMapping, PortableWriteFrameTarget, WriteFrameBinderMapping,
+    WriteFrameDependency, WriteFrameTarget, commit_published_write_frame,
+    evaluate_write_frame_dependency, hash_portable_write_frame_dependency,
+    is_normalized_write_frame_dependency, is_normalized_write_frame_paths,
+    join_write_frame_dependency, normalize_write_frame_dependency, normalize_write_frame_paths,
+    substitute_write_frame_dependency, template_contract_commitment, validate_published_dependency,
+    validate_published_set_dependency, validate_published_write_frame_dependency,
 };
 pub use semantic_vocabulary::byte_predicates::ByteSequencePredicate;
 pub use semantic_vocabulary::byte_predicates::ByteSequencePredicateSet;

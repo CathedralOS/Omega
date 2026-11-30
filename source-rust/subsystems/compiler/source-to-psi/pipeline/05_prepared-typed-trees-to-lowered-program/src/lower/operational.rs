@@ -149,6 +149,11 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
             | Statement::AssemblyAdjacent { .. }
             | Statement::Declare { .. }
             | Statement::CaptureReference { .. } => {}
+            Statement::AssemblyGraph { blocks, .. } => {
+                for block in blocks {
+                    self::statements(machine, &block.statements)?;
+                }
+            }
         }
     }
     Ok(())
@@ -181,6 +186,7 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
             }
         }
         ExpressionKind::Integer(_)
+        | ExpressionKind::WideInteger(_)
         | ExpressionKind::Float(_)
         | ExpressionKind::ErasedApplication(_)
         | ExpressionKind::ScalarApplication { .. }

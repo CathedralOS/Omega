@@ -1002,7 +1002,7 @@ fn typed_const_records_forward_the_declared_value_and_reject_another_schema() {
         path: Box::new([Identifier::generated("Selected")]),
         ..Default::default()
     };
-    let operand = super::Operand::read(
+    let operand = typed_trees::static_operand_binding::Operand::read(
         &mut program,
         &crate::source_state::data::TypeParameter {
             symbol: selected,

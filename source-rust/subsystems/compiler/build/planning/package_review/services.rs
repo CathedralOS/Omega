@@ -43,10 +43,14 @@ pub(super) fn identities(
     // its own declaration. Join the Product source before selecting its schema.
     let mut surfaces = BTreeMap::new();
     for schema in &module.interfaces.service_schemas {
-        let key = module.identities.text(schema.declaration)
+        let key = module
+            .identities
+            .text(schema.declaration)
             .ok_or_else(|| unavailable("the checked schema's physical declaration"))?;
         if declarations.contains_key(key) && surfaces.insert(schema.application, schema).is_some() {
-            return Err(unavailable("one Product declaration per service application"));
+            return Err(unavailable(
+                "one Product declaration per service application",
+            ));
         }
     }
     module

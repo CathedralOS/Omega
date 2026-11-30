@@ -6,7 +6,9 @@ pub use admission::{ReviewedUnsafeAdmission, ReviewedUnsafePath};
 use diagnostics::Diagnostic;
 use language_core::core_vocabulary::UnsafeAtom;
 use review_evidence::record::PackageReviewNominalIdentity;
-use semantic_vocabulary::{OperationId, PackageKeyIdentity, ServiceId, TargetMachineCallable as Callable};
+use semantic_vocabulary::{
+    OperationId, PackageKeyIdentity, ServiceId, TargetMachineCallable as Callable,
+};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

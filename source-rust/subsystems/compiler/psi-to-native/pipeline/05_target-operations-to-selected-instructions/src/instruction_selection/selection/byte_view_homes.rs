@@ -1,0 +1,173 @@
+use selected_instructions::VirtualRegisterId;
+use semantic_vocabulary::{PlaceId, StructuralPlaceKind, ValueId};
+use std::collections::BTreeSet;
+
+use crate::instruction_selection::SelectedInstructionError;
+
+#[derive(Clone, Copy)]
+pub(crate) struct ByteViewHomes {
+    pub place: PlaceId,
+    pub source: PlaceId,
+    pub root: Option<PlaceId>,
+    pub backing_pointer: VirtualRegisterId,
+    pub byte_offset: VirtualRegisterId,
+    pub byte_length: VirtualRegisterId,
+    pub root_length: ValueId,
+}
+
+pub(crate) fn own_view_root(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    place: PlaceId,
+) -> Option<PlaceId> {
+    match source
+        .structural
+        .as_ref()
+        .and_then(|contract| contract.structural_place(place))
+        .map(|declaration| declaration.kind)
+    {
+        Some(StructuralPlaceKind::BlockParameter { .. }) => None,
+        _ => Some(place),
+    }
+}
+
+pub(crate) fn view_backing_roots(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    views: &[ByteViewHomes],
+    place: PlaceId,
+    extent: ValueId,
+) -> Result<Option<Vec<(PlaceId, ValueId)>>, SelectedInstructionError> {
+    if let Some(view) = views.iter().find(|view| view.place == place) {
+        return match view.root {
+            Some(root) => Ok(Some(vec![(root, view.root_length)])),
+            None => bound_view_roots(
+                source,
+                views,
+                view.source,
+                view.root_length,
+                &mut BTreeSet::new(),
+            )
+            .map(Some),
+        };
+    }
+    if crate::instruction_selection::selection::established_view_input::view_type(source, place)
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let Some(contract) = source.structural.as_ref() else {
+        return Ok(None);
+    };
+    if !contract.structural_places.iter().any(|declaration| {
+        declaration.id == place
+            && matches!(declaration.kind, StructuralPlaceKind::BlockParameter { .. })
+    }) {
+        return Ok(None);
+    }
+    bound_view_roots(source, views, place, extent, &mut BTreeSet::new()).map(Some)
+}
+
+fn bound_view_roots(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    views: &[ByteViewHomes],
+    parameter: PlaceId,
+    extent: ValueId,
+    explored: &mut BTreeSet<PlaceId>,
+) -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
+    let roots = transitive_view_roots(source, views, parameter, extent, explored)?;
+    if roots.is_empty() {
+        return Err(SelectedInstructionError::custody());
+    }
+    Ok(roots)
+}
+
+fn transitive_view_roots(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    views: &[ByteViewHomes],
+    parameter: PlaceId,
+    extent: ValueId,
+    explored: &mut BTreeSet<PlaceId>,
+) -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
+    if !explored.insert(parameter) {
+        return Ok(Vec::new());
+    }
+    if let Some(view) = views.iter().find(|view| view.place == parameter) {
+        return match view.root {
+            Some(root) => Ok(vec![(root, view.root_length)]),
+            None => transitive_view_roots(source, views, view.source, view.root_length, explored),
+        };
+    }
+    bound_view_roots_recurse(source, views, parameter, extent, explored)
+}
+
+fn bound_view_roots_recurse(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    views: &[ByteViewHomes],
+    parameter: PlaceId,
+    extent: ValueId,
+    explored: &mut BTreeSet<PlaceId>,
+) -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
+    let Some(contract) = source.structural.as_ref() else {
+        return Err(SelectedInstructionError::custody());
+    };
+    let Some(declaration) = contract.structural_place(parameter) else {
+        return Err(SelectedInstructionError::custody());
+    };
+    let StructuralPlaceKind::BlockParameter { block, .. } = declaration.kind else {
+        return Err(SelectedInstructionError::custody());
+    };
+    let bound_root = |place: PlaceId,
+                      explored: &mut BTreeSet<PlaceId>|
+     -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
+        if views.iter().any(|view| view.place == place) {
+            return transitive_view_roots(source, views, place, extent, explored);
+        }
+        let kind = contract
+            .structural_place(place)
+            .map(|declaration| declaration.kind);
+        match kind {
+            Some(
+                StructuralPlaceKind::Parameter { .. }
+                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                | StructuralPlaceKind::OperationResult { .. },
+            ) => Ok(vec![(place, extent)]),
+            Some(StructuralPlaceKind::BlockParameter { .. }) => {
+                transitive_view_roots(source, views, place, extent, explored)
+            }
+            _ => Err(SelectedInstructionError::custody()),
+        }
+    };
+    let mut bound_edges = 0usize;
+    let mut unbound_edges = 0usize;
+    let mut roots: Vec<(PlaceId, ValueId)> = Vec::new();
+    for owner in &source.blocks {
+        for (target, successor) in super::structural_successors(&owner.terminator) {
+            if target != block {
+                continue;
+            }
+            let mut bound = false;
+            for binding in successor {
+                let binding = &binding.semantic;
+                if binding.parameter != parameter {
+                    continue;
+                }
+                if binding.argument.path.is_empty() {
+                    bound = true;
+                    for candidate in bound_root(binding.argument.place, explored)? {
+                        if !roots.contains(&candidate) {
+                            roots.push(candidate);
+                        }
+                    }
+                }
+            }
+            if bound {
+                bound_edges += 1;
+            } else {
+                unbound_edges += 1;
+            }
+        }
+    }
+    if bound_edges == 0 || unbound_edges != 0 {
+        return Err(SelectedInstructionError::custody());
+    }
+    Ok(roots)
+}

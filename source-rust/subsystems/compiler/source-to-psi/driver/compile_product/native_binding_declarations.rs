@@ -27,17 +27,16 @@ use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::{
     NativeBindingFormations, ProductDeclarationLookup, ProductRequestAuthors,
 };
-use checked_program_to_psi::provider_choice_inputs;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::PackageKeyIdentity;
 use symbols::SymbolHandle;
 
 use super::retained_application;
-pub use checked_program_to_psi::provider_choice_inputs::NativeBindingSelection;
+pub use provider_choice_inputs::NativeBindingSelection;
 use retained_product_selections::CapturedNativeDeclaration;
 
-pub use checked_program_to_psi::provider_choice_inputs::require_canonical_requirement;
-use checked_program_to_psi::provider_choice_inputs::requirement_owner;
+pub use provider_choice_inputs::require_canonical_requirement;
+use provider_choice_inputs::requirement_owner;
 
 /// A Build often binds several methods of the same service on several targets.
 fn service_commitments<'program>(

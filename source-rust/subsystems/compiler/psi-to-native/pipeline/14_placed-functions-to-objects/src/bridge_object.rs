@@ -1,7 +1,7 @@
 //! Build adapter and entry objects from stage 12 resolved layouts, issuing
 //! them through `published-object-issuer`.
 
-use crate::RelocationKind;
+use crate::{PlacedForm, RelocationKind, sealed::PlacedFormSealed};
 use machine_code::layout::AdapterCallField;
 use physical_recipes::native_foreign_bridge::ForeignAdapterParts;
 use published_object::{
@@ -30,7 +30,34 @@ pub(crate) fn bridge_from_call_field<Code>(
     NativeBridgeObject::issue(OBJECT_PUBLISHER, code, relocation)
 }
 
-pub fn build_foreign_adapter_object(
+impl PlacedFormSealed for ResolvedForeignAdapter {
+    type Published = Result<ForeignAdapterObject, String>;
+
+    fn publish_placed(self) -> Self::Published {
+        build_foreign_adapter_object(self)
+    }
+}
+impl PlacedForm for ResolvedForeignAdapter {}
+
+impl PlacedFormSealed for ResolvedCallableEntry {
+    type Published = CallableEntryTransport;
+
+    fn publish_placed(self) -> Self::Published {
+        build_callable_entry_transport(self)
+    }
+}
+impl PlacedForm for ResolvedCallableEntry {}
+
+impl PlacedFormSealed for ResolvedPrivateEntry {
+    type Published = PrivateEntryObject;
+
+    fn publish_placed(self) -> Self::Published {
+        build_private_entry_object(self)
+    }
+}
+impl PlacedForm for ResolvedPrivateEntry {}
+
+fn build_foreign_adapter_object(
     placed: ResolvedForeignAdapter,
 ) -> Result<ForeignAdapterObject, String> {
     let ForeignAdapterParts {
@@ -104,7 +131,7 @@ pub fn build_foreign_adapter_object(
     ))
 }
 
-pub fn build_callable_entry_transport(layout: ResolvedCallableEntry) -> CallableEntryTransport {
+fn build_callable_entry_transport(layout: ResolvedCallableEntry) -> CallableEntryTransport {
     let (context, bridge) = layout.into_parts();
     CallableEntryTransport::issue(
         OBJECT_PUBLISHER,
@@ -113,18 +140,7 @@ pub fn build_callable_entry_transport(layout: ResolvedCallableEntry) -> Callable
     )
 }
 
-/// A private entry must have passed call-field layout before object construction.
-///
-/// ```compile_fail,E0308
-/// fn skip_layout(encoded_bytes: Vec<u8>) {
-///     let _ = object_file::build_private_entry_object(encoded_bytes);
-/// }
-/// ```
-/// Only stage 12 imports the layout issuer.
-/// ```compile_fail,E0432
-/// use resolved_layout_issuer::RESOLVER;
-/// ```
-pub fn build_private_entry_object(placed: ResolvedPrivateEntry) -> PrivateEntryObject {
+fn build_private_entry_object(placed: ResolvedPrivateEntry) -> PrivateEntryObject {
     let (identity, transport) = placed.into_parts();
     PrivateEntryObject::issue(
         OBJECT_PUBLISHER,

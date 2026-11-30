@@ -297,6 +297,7 @@ pub(crate) struct Program<'t> {
     /// selection retains code without adding an invocation to its call graph.
     pub callables: crate::callables::CallableNamespace,
     pub boundaries: crate::declare::boundaries::BoundaryNamespace,
+    pub(crate) installed_interrupts: Vec<calls::installed_interrupts::SourceInstalledInterrupt>,
     pub external_providers: crate::declare::external_providers::ExternalProviderNamespace,
     pub static_contracts: crate::callables::static_contracts::StaticContracts,
     pub declaration_metadata: Vec<SymbolHandle>,
@@ -400,7 +401,12 @@ pub(crate) struct Program<'t> {
     rigid: bool,
     /// The machines that are a requirement's contract with no body.
     pub requirements: Vec<MachineId>,
-    pub(crate) root_witness_callees: Vec<(MachineId, MachineId, crate::body::Signature)>,
+    pub(crate) root_witness_callees: Vec<(
+        MachineId,
+        MachineId,
+        crate::body::Signature,
+        Option<Vec<terminal_psi::PortableWriteEntry>>,
+    )>,
     /// Stubbed requirement callees whose original body does not return normally.
     pub(crate) non_returning_requirements: Vec<MachineId>,
     /// Only the ordinary/callable header reader allocates this family. Record
@@ -713,6 +719,7 @@ impl<'t> Program<'t> {
             binder_crash_relaxations: IdTable::default(),
             callables: crate::callables::CallableNamespace::default(),
             boundaries: crate::declare::boundaries::BoundaryNamespace::default(),
+            installed_interrupts: Vec::new(),
             external_providers:
                 crate::declare::external_providers::ExternalProviderNamespace::default(),
             static_contracts: crate::callables::static_contracts::StaticContracts::default(),

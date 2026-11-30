@@ -748,6 +748,30 @@ fn payload_contract_at_cut(
                             },
                         );
                     }
+                    None if machine
+                        .private_storage
+                        .read_only_boundary_calls
+                        .binary_search(&current)
+                        .is_ok()
+                        && machine.calls_at(current).iter().all(|call| {
+                            matches!(
+                                &call.target,
+                                DescriptorInvocationTarget::Provider {
+                                    effects,
+                                    invalidates_contents: false,
+                                    ..
+                                } if effects.is_empty()
+                            )
+                        }) =>
+                    {
+                        retain_private_grants(
+                            types,
+                            machine,
+                            content_independent,
+                            &mut after.values,
+                            |_| true,
+                        );
+                    }
                     None => {
                         let private = machine.private_storage.at(current);
                         clear_except(&mut after.values, |place| {
@@ -801,6 +825,8 @@ fn payload_contract_at_cut(
                         }
                         None if step.byte_write.is_some_and(|destination| {
                             writes_incoming_bytes(types, machine, analysis, current, destination)
+                        }) || query.as_ref().is_some_and(|query| {
+                            writes_provider_referent(machine, analysis, current, query)
                         }) =>
                         {
                             retain_private_grants(
@@ -1560,6 +1586,30 @@ fn writes_incoming_bytes(
                         _ => false,
                     })
         })
+}
+
+fn writes_provider_referent(
+    machine: &DescriptorMachine,
+    analysis: &mut DescriptorAnalysis<'_>,
+    position: DescriptorPosition,
+    query: &DescriptorContentsQuery,
+) -> bool {
+    let Some(crossing) = query.steps.iter().rposition(|step| {
+        *step == DescriptorContentsStep::Address(DescriptorPathSegment::Referent)
+    }) else {
+        return false;
+    };
+    let prefix = DescriptorContentsQuery {
+        root: query.root,
+        steps: query.steps[..crossing].to_vec(),
+    };
+    let Some(origins) = analysis.symbolic_contents_origins(machine.id, position, &prefix) else {
+        return false;
+    };
+    !origins.is_empty()
+        && origins
+            .iter()
+            .all(|origin| matches!(origin, DescriptorSourceOrigin::Provider(_)))
 }
 
 fn retain_private_grants(

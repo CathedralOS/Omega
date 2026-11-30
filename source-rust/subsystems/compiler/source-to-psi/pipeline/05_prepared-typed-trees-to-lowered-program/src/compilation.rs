@@ -2,14 +2,87 @@
 //! Generic dependency discovery, selected witnesses and source correspondence
 //! belong here; the next stage only judges the modules and relationships emitted.
 
-pub mod source_roster;
+mod source_roster;
+
+pub use source_roster::LoweredRosterClosure;
 
 use crate::source_state::TypedTrees;
-use lowered_source_publication::{LoweredSourcePublication, PublicationSource};
+use diagnostics::Diagnostic;
+use lowered_source_publication::source_roster::SourceCompilationRoster;
+use lowered_source_publication::{Compilation, LoweredSourcePublication, PublicationSource};
 use lowered_source_publication_issuer::LOWERING;
+use prepared_source::PreparedTypedTrees;
 use symbols::SymbolHandle;
 use terminal_check_tables::RootPurpose;
 use terminal_check_tables::compilation::{GenericForms, PreparedCompilation, TerminalCompilation};
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A lowering request accepted by Stage 05's single entry point [`lower`].
+pub trait LoweringRequest: sealed::Sealed {
+    type Output;
+
+    #[doc(hidden)]
+    fn lower(self) -> Result<Self::Output, Vec<Diagnostic>>;
+}
+
+/// Lower one explicit compilation (a Build or selected invocation) directly
+/// into a source-bound terminal publication.
+pub struct CompilationLowering<'a> {
+    pub owner: PreparedTypedTrees,
+    pub compilation: Compilation<'a>,
+    pub publication: terminal_codec::TerminalPublication,
+}
+
+/// Lower a Product roster directly into a complete source-bound terminal
+/// publication.
+pub struct RosterLowering {
+    pub owner: PreparedTypedTrees,
+    pub roster: SourceCompilationRoster,
+}
+
+/// Lower only the closure of a Product roster so provider settlement can
+/// inspect it before deciding whether to complete or retry.
+pub struct RosterClosureLowering<'source> {
+    pub owner: &'source PreparedTypedTrees,
+    pub roster: SourceCompilationRoster,
+}
+
+impl sealed::Sealed for CompilationLowering<'_> {}
+impl LoweringRequest for CompilationLowering<'_> {
+    type Output = LoweredSourcePublication;
+
+    fn lower(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        let prepared = prepare_compilation(&self.owner, self.compilation, self.publication)?;
+        Ok(bind_source(self.owner, self.publication, prepared, None))
+    }
+}
+
+impl sealed::Sealed for RosterLowering {}
+impl LoweringRequest for RosterLowering {
+    type Output = LoweredSourcePublication;
+
+    fn lower(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        source_roster::lower_roster(self.roster, self.owner)
+    }
+}
+
+impl sealed::Sealed for RosterClosureLowering<'_> {}
+impl<'source> LoweringRequest for RosterClosureLowering<'source> {
+    type Output = LoweredRosterClosure<'source>;
+
+    fn lower(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        source_roster::lower_roster_closure(self.roster, self.owner)
+    }
+}
+
+/// Lower prepared typed source into a source-bound terminal compilation or
+/// inspectable roster closure.
+pub fn lower<R: LoweringRequest>(request: R) -> Result<R::Output, Vec<Diagnostic>> {
+    request.lower()
+}
 
 type WitnessRow<'source> = (
     SymbolHandle,
@@ -26,41 +99,13 @@ pub struct LoweredCompilationWithSource {
     pub source: crate::SourceCorrespondence,
 }
 
-/// Lower one selected compilation of the source that completed typed
-/// preparation, and bind the result to that source for the checker and for
-/// publication. A snapshot stage 04 did not issue is not accepted:
-///
-/// ```compile_fail,E0308
-/// use std::sync::Arc;
-/// use typed_trees::source_state::FrozenTypedTrees;
-/// use prepared_typed_trees_to_lowered_program::{Compilation, lower_for_publication};
-/// fn bypass(snapshot: Arc<FrozenTypedTrees>, roots: Compilation<'_>) {
-///     let _ = lower_for_publication(snapshot, roots, terminal_codec::TerminalPublication::Portable);
-/// }
-/// ```
-///
-/// Lowering cannot issue its own input either. Only stage 04 links the crate
-/// that supplies the capability `PreparedTypedTrees::new` asks for:
-///
-/// ```compile_fail,E0433
-/// let _ = prepared_source_issuer::PREPARATION;
-/// ```
-pub fn lower_for_publication(
-    owner: crate::PreparedTypedTrees,
-    compilation: crate::Compilation<'_>,
-    publication: terminal_codec::TerminalPublication,
-) -> Result<LoweredSourcePublication, Vec<diagnostics::Diagnostic>> {
-    let prepared = prepare_compilation(&owner, compilation, publication)?;
-    Ok(bind_source(owner, publication, prepared, None))
-}
-
 /// Bind what `prepare_compilation` derived from `owner` to that owner.
 /// `roster` is the Product roster the roots were borrowed from, when there is one.
 pub(super) fn bind_source(
-    owner: crate::PreparedTypedTrees,
+    owner: PreparedTypedTrees,
     publication: terminal_codec::TerminalPublication,
     prepared: LoweredCompilationWithSource,
-    roster: Option<crate::compilation::source_roster::SourceCompilationRoster>,
+    roster: Option<SourceCompilationRoster>,
 ) -> LoweredSourcePublication {
     LoweredSourcePublication::from_lowering(
         LOWERING,
@@ -74,20 +119,13 @@ pub(super) fn bind_source(
     )
 }
 
-/// Lower the compilation from stage 04's completed output.
-///
-/// ```compile_fail,E0308
-/// use typed_trees::source_state::FrozenTypedTrees;
-/// use prepared_typed_trees_to_lowered_program::{Compilation, prepare_compilation};
-/// fn bypass(snapshot: &FrozenTypedTrees, roots: Compilation<'_>) {
-///     let _ = prepare_compilation(snapshot, roots, terminal_codec::TerminalPublication::Portable);
-/// }
-/// ```
+/// Lower the compilation from stage 04's completed output without binding
+/// publication custody (exposed for unit and integration tests).
 pub fn prepare_compilation(
-    typed: &crate::PreparedTypedTrees,
-    compilation: crate::Compilation<'_>,
+    typed: &PreparedTypedTrees,
+    compilation: Compilation<'_>,
     publication: terminal_codec::TerminalPublication,
-) -> Result<LoweredCompilationWithSource, Vec<diagnostics::Diagnostic>> {
+) -> Result<LoweredCompilationWithSource, Vec<Diagnostic>> {
     Ok(prepare_closure(typed, compilation, publication)?.complete(RootPurpose::Execution, false))
 }
 
@@ -213,6 +251,16 @@ fn collect_callee_summaries(
                         .machine(id)
                         .is_some_and(|body| !body.blocks.is_empty()))
                 .then_some(id),
+                fixed_root_write_frame: (root && inferred_inputs.binary_search(&id).is_err())
+                    .then(|| {
+                        let body = module.machine(id).filter(|body| !body.blocks.is_empty())?;
+                        terminal_semantics::borrowed_storage::portable_write_frame(
+                            module,
+                            &body.contract,
+                        )
+                        .ok()
+                    })
+                    .flatten(),
                 envelope: envelope.clone(),
                 crash_routes: outcome.crash_routes.clone(),
                 completes_normally: outcome.completes_normally,
@@ -380,8 +428,8 @@ impl<'source> PreparedClosure<'source> {
 
 /// Lower the closure of `compilation` (`PreparedClosure`).
 pub(crate) fn prepare_closure<'source>(
-    owner: &'source crate::PreparedTypedTrees,
-    compilation: crate::Compilation<'_>,
+    owner: &'source PreparedTypedTrees,
+    compilation: Compilation<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Result<PreparedClosure<'source>, Vec<diagnostics::Diagnostic>> {
     let domain_schemas = owner.domain_schemas();

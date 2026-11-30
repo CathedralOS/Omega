@@ -1,12 +1,33 @@
 //! Resolve the layout of each declared entry field before the object assigns its relocation.
+use crate::{EncodedForm, sealed::EncodedFormSealed};
 use diagnostics::Diagnostic;
 use encoded_body::entries::{EncodedHostedProgramEntry, EncodedPhysicalEntry};
 use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol};
-pub use resolved_layout::entries::{ResolvedHostedProgram, ResolvedPhysicalProgram};
+use resolved_layout::entries::{ResolvedHostedProgram, ResolvedPhysicalProgram};
 use resolved_layout_issuer::RESOLVER;
 use target::Architecture;
 
-pub fn resolve_hosted_program<Context>(
+impl<Context> EncodedFormSealed for EncodedHostedProgramEntry<Context> {
+    type Resolved = ResolvedHostedProgram<Context>;
+    type Error = Diagnostic;
+
+    fn resolve_encoded(self) -> Result<Self::Resolved, Self::Error> {
+        resolve_hosted_program(self)
+    }
+}
+impl<Context> EncodedForm for EncodedHostedProgramEntry<Context> {}
+
+impl<Context> EncodedFormSealed for EncodedPhysicalEntry<Context> {
+    type Resolved = ResolvedPhysicalProgram<Context>;
+    type Error = Diagnostic;
+
+    fn resolve_encoded(self) -> Result<Self::Resolved, Self::Error> {
+        resolve_physical_program(self)
+    }
+}
+impl<Context> EncodedForm for EncodedPhysicalEntry<Context> {}
+
+fn resolve_hosted_program<Context>(
     encoded: EncodedHostedProgramEntry<Context>,
 ) -> Result<ResolvedHostedProgram<Context>, Diagnostic> {
     let (context, entry, imports) = encoded.into_parts();
@@ -45,7 +66,7 @@ pub fn resolve_hosted_program<Context>(
     ))
 }
 
-pub fn resolve_physical_program<Context>(
+fn resolve_physical_program<Context>(
     encoded: EncodedPhysicalEntry<Context>,
 ) -> Result<ResolvedPhysicalProgram<Context>, Diagnostic> {
     let (context, bridge, switch) = encoded.into_parts();

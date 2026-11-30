@@ -126,8 +126,15 @@ enum Guest {
     Free,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrivatePosixAbi {
+    LinuxX64,
+    LinuxArm64,
+    DarwinArm64,
+}
+
 pub struct PrivateLinuxFilesystem {
-    arm64: bool,
+    abi: PrivatePosixAbi,
     nodes: Vec<Option<Node>>,
     descriptions: Vec<Option<Description>>,
     guests: Vec<Guest>,
@@ -153,7 +160,7 @@ impl PrivateLinuxFilesystem {
     pub fn new() -> Self {
         let now = now();
         Self {
-            arm64: false,
+            abi: PrivatePosixAbi::LinuxX64,
             nodes: vec![Some(Node {
                 contents: Contents::Directory {
                     parent: ROOT,
@@ -178,7 +185,74 @@ impl PrivateLinuxFilesystem {
     /// Present records in `linux_arm64`'s layouts (open flags, `struct stat`)
     /// rather than `linux_x86_64`'s. The namespace itself is host-independent.
     pub fn select_target(&mut self, arm64: bool) {
-        self.arm64 = arm64;
+        self.abi = if arm64 {
+            PrivatePosixAbi::LinuxArm64
+        } else {
+            PrivatePosixAbi::LinuxX64
+        };
+    }
+
+    /// Present `struct stat` and directory entries in Darwin LP64 layouts while
+    /// keeping the same host-independent private namespace.
+    pub fn select_darwin(&mut self) {
+        self.abi = PrivatePosixAbi::DarwinArm64;
+    }
+
+    /// Translate a positive Linux `errno` produced by this filesystem into its
+    /// Darwin `errno` value.
+    pub const fn darwin_errno(errno: i64) -> i32 {
+        match errno {
+            EAGAIN => 35,
+            EDEADLK => 11,
+            ENAMETOOLONG => 63,
+            ENOTEMPTY => 66,
+            ELOOP => 62,
+            other => other as i32,
+        }
+    }
+
+    /// Translate Darwin `AT_FDCWD` (-2) to `LINUX_AT_FDCWD` (-100).
+    pub const fn darwin_at_fd(fd: i32) -> i32 {
+        if fd == -2 { LINUX_AT_FDCWD } else { fd }
+    }
+
+    /// Translate Darwin `open`/`openat` flags into the Linux x86-64 flag bits
+    /// expected by `openat`.
+    pub const fn darwin_open_flags(flags: i32) -> i64 {
+        let mut out = (flags as i64) & O_ACCMODE;
+        if flags & 0x0008 != 0 {
+            out |= O_APPEND;
+        }
+        if flags & 0x0200 != 0 {
+            out |= O_CREAT;
+        }
+        if flags & 0x0400 != 0 {
+            out |= O_TRUNC;
+        }
+        if flags & 0x0800 != 0 {
+            out |= O_EXCL;
+        }
+        if flags & 0x0100 != 0 {
+            // Linux x86-64 O_NOFOLLOW
+            out |= 0o400000;
+        }
+        if flags & 0x0010_0000 != 0 {
+            // Linux x86-64 O_DIRECTORY
+            out |= 0o200000;
+        }
+        out
+    }
+
+    /// Translate Darwin `fstatat`/`unlinkat` flags into Linux `AT_*` bits.
+    pub const fn darwin_at_flags(flags: i32) -> i64 {
+        let mut out = 0i64;
+        if flags & 0x0020 != 0 {
+            out |= AT_SYMLINK_NOFOLLOW;
+        }
+        if flags & 0x0080 != 0 {
+            out |= AT_REMOVEDIR;
+        }
+        out
     }
 
     pub fn models_standard(&self, guest: i32) -> bool {
@@ -190,7 +264,97 @@ impl PrivateLinuxFilesystem {
 
     /// The layout of one `struct stat` on this target.
     pub fn metadata_extent(&self) -> usize {
-        if self.arm64 { 128 } else { 144 }
+        match self.abi {
+            PrivatePosixAbi::LinuxArm64 => 128,
+            PrivatePosixAbi::LinuxX64 | PrivatePosixAbi::DarwinArm64 => 144,
+        }
+    }
+
+    /// Canonicalize `path` within this private namespace, following symbolic
+    /// links and resolving `.` and `..` components from `/`.
+    pub fn realpath(&self, path: &[u8]) -> Result<Vec<u8>, i64> {
+        if path.is_empty() {
+            return Err(ENOENT);
+        }
+        if path.len() >= PATH_MAX {
+            return Err(ENAMETOOLONG);
+        }
+        let mut depth = 0usize;
+        let mut current = ROOT;
+        let mut resolved = Vec::new();
+        self.resolve_canonical(path, &mut current, &mut resolved, &mut depth)?;
+        let mut canonical = Vec::new();
+        if resolved.is_empty() {
+            canonical.push(b'/');
+        } else {
+            for part in &resolved {
+                canonical.push(b'/');
+                canonical.extend_from_slice(part);
+            }
+        }
+        if canonical.len() >= PATH_MAX {
+            return Err(ENAMETOOLONG);
+        }
+        Ok(canonical)
+    }
+
+    fn resolve_canonical(
+        &self,
+        path: &[u8],
+        current: &mut NodeId,
+        resolved: &mut Vec<Vec<u8>>,
+        depth: &mut usize,
+    ) -> Result<(), i64> {
+        if path.is_empty() {
+            return Err(ENOENT);
+        }
+        if path.len() >= PATH_MAX {
+            return Err(ENAMETOOLONG);
+        }
+        if path[0] == b'/' {
+            *current = ROOT;
+            resolved.clear();
+        }
+        let trailing_slash = path.ends_with(b"/");
+        for component in path.split(|byte| *byte == b'/').filter(|p| !p.is_empty()) {
+            if component.len() > NAME_MAX {
+                return Err(ENAMETOOLONG);
+            }
+            if !self.is_directory(*current) {
+                return Err(ENOTDIR);
+            }
+            if !self.permits(*current, 1) {
+                return Err(EACCES);
+            }
+            match component {
+                b"." => {}
+                b".." => {
+                    if let Contents::Directory { parent, .. } = &self.node(*current)?.contents {
+                        *current = *parent;
+                        resolved.pop();
+                    } else {
+                        return Err(ENOTDIR);
+                    }
+                }
+                name => {
+                    let found = self.entry(*current, name).ok_or(ENOENT)?;
+                    if let Contents::Symlink(target) = &self.node(found)?.contents {
+                        *depth += 1;
+                        if *depth > SYMLINK_DEPTH {
+                            return Err(ELOOP);
+                        }
+                        self.resolve_canonical(target, current, resolved, depth)?;
+                    } else {
+                        *current = found;
+                        resolved.push(name.to_vec());
+                    }
+                }
+            }
+        }
+        if trailing_slash && !self.is_directory(*current) {
+            return Err(ENOTDIR);
+        }
+        Ok(())
     }
 
     pub fn call(
@@ -740,10 +904,9 @@ impl PrivateLinuxFilesystem {
     }
 
     fn openat(&mut self, at: i32, path: &[u8], flags: i64, mode: i64) -> Result<i64, i64> {
-        let (directory_flag, nofollow_flag) = if self.arm64 {
-            (0o40000, 0o100000)
-        } else {
-            (0o200000, 0o400000)
+        let (directory_flag, nofollow_flag) = match self.abi {
+            PrivatePosixAbi::LinuxArm64 => (0o40000, 0o100000),
+            PrivatePosixAbi::LinuxX64 | PrivatePosixAbi::DarwinArm64 => (0o200000, 0o400000),
         };
         let access = flags & O_ACCMODE;
         if access == O_ACCMODE {
@@ -978,32 +1141,63 @@ impl PrivateLinuxFilesystem {
         let mut put = |offset: usize, bytes: &[u8]| {
             buffer[offset..offset + bytes.len()].copy_from_slice(bytes);
         };
-        if self.arm64 {
-            put(8, &inode.to_le_bytes());
-            put(16, &mode.to_le_bytes());
-            put(20, &(links as u32).to_le_bytes());
-            put(24, &entry.uid.to_le_bytes());
-            put(28, &entry.gid.to_le_bytes());
-            put(48, &size.to_le_bytes());
-            put(56, &(PAGE as i32).to_le_bytes());
-            put(64, &(blocks as i64).to_le_bytes());
-        } else {
-            put(8, &inode.to_le_bytes());
-            put(16, &links.to_le_bytes());
-            put(24, &mode.to_le_bytes());
-            put(28, &entry.uid.to_le_bytes());
-            put(32, &entry.gid.to_le_bytes());
-            put(48, &size.to_le_bytes());
-            put(56, &(PAGE as i64).to_le_bytes());
-            put(64, &(blocks as i64).to_le_bytes());
-        }
-        for (offset, time) in [
-            (72, entry.accessed),
-            (88, entry.modified),
-            (104, entry.changed),
-        ] {
-            put(offset, &time.seconds.to_le_bytes());
-            put(offset + 8, &time.nanoseconds.to_le_bytes());
+        match self.abi {
+            PrivatePosixAbi::LinuxArm64 => {
+                put(8, &inode.to_le_bytes());
+                put(16, &mode.to_le_bytes());
+                put(20, &(links as u32).to_le_bytes());
+                put(24, &entry.uid.to_le_bytes());
+                put(28, &entry.gid.to_le_bytes());
+                put(48, &size.to_le_bytes());
+                put(56, &(PAGE as i32).to_le_bytes());
+                put(64, &(blocks as i64).to_le_bytes());
+                for (offset, time) in [
+                    (72, entry.accessed),
+                    (88, entry.modified),
+                    (104, entry.changed),
+                ] {
+                    put(offset, &time.seconds.to_le_bytes());
+                    put(offset + 8, &time.nanoseconds.to_le_bytes());
+                }
+            }
+            PrivatePosixAbi::LinuxX64 => {
+                put(8, &inode.to_le_bytes());
+                put(16, &links.to_le_bytes());
+                put(24, &mode.to_le_bytes());
+                put(28, &entry.uid.to_le_bytes());
+                put(32, &entry.gid.to_le_bytes());
+                put(48, &size.to_le_bytes());
+                put(56, &(PAGE as i64).to_le_bytes());
+                put(64, &(blocks as i64).to_le_bytes());
+                for (offset, time) in [
+                    (72, entry.accessed),
+                    (88, entry.modified),
+                    (104, entry.changed),
+                ] {
+                    put(offset, &time.seconds.to_le_bytes());
+                    put(offset + 8, &time.nanoseconds.to_le_bytes());
+                }
+            }
+            PrivatePosixAbi::DarwinArm64 => {
+                // DarwinStatRecord (144 bytes, LP64).
+                put(4, &(mode as u16).to_le_bytes());
+                put(6, &(links as u16).to_le_bytes());
+                put(8, &inode.to_le_bytes());
+                put(16, &entry.uid.to_le_bytes());
+                put(20, &entry.gid.to_le_bytes());
+                for (offset, time) in [
+                    (32, entry.accessed),
+                    (48, entry.modified),
+                    (64, entry.changed),
+                    (80, entry.changed),
+                ] {
+                    put(offset, &time.seconds.to_le_bytes());
+                    put(offset + 8, &time.nanoseconds.to_le_bytes());
+                }
+                put(96, &size.to_le_bytes());
+                put(104, &(blocks as i64).to_le_bytes());
+                put(112, &(PAGE as i32).to_le_bytes());
+            }
         }
         Ok(())
     }
@@ -1054,6 +1248,52 @@ impl PrivateLinuxFilesystem {
         }
         self.description_mut(description)?.offset = position as u64;
         Ok(written as i64)
+    }
+
+    /// Emit Darwin 64-bit `struct dirent` records for `___getdirentries64`,
+    /// returning `(bytes_written, updated_position)`.
+    pub fn getdirentries64(&mut self, guest: i32, buffer: &mut [u8]) -> Result<(i64, i64), i64> {
+        let description = self.description_of(guest)?;
+        let open = self.descriptions[description].as_ref().ok_or(EBADF)?;
+        let (node, mut position) = (open.node, open.offset as usize);
+        let Contents::Directory { parent, entries } = &self.node(node)?.contents else {
+            return Err(ENOTDIR);
+        };
+        let mut written = 0usize;
+        loop {
+            let (name, child): (&[u8], NodeId) = match position {
+                0 => (b".", node),
+                1 => (b"..", *parent),
+                index => match entries.get(index - 2) {
+                    Some((name, child)) => (name, *child),
+                    None => break,
+                },
+            };
+            let length = (21 + name.len() + 1).next_multiple_of(8);
+            if written + length > buffer.len() {
+                if written == 0 {
+                    return Err(EINVAL);
+                }
+                break;
+            }
+            let kind: u8 = match self.node(child).map(|entry| &entry.contents) {
+                Ok(Contents::Directory { .. }) => 4,
+                Ok(Contents::Symlink(_)) => 10,
+                _ => 8,
+            };
+            let record = &mut buffer[written..written + length];
+            record.fill(0);
+            record[0..8].copy_from_slice(&(child as u64 + 1).to_le_bytes());
+            record[8..16].copy_from_slice(&(position as u64 + 1).to_le_bytes());
+            record[16..18].copy_from_slice(&(length as u16).to_le_bytes());
+            record[18..20].copy_from_slice(&(name.len() as u16).to_le_bytes());
+            record[20] = kind;
+            record[21..21 + name.len()].copy_from_slice(name);
+            written += length;
+            position += 1;
+        }
+        self.description_mut(description)?.offset = position as u64;
+        Ok((written as i64, position as i64))
     }
 
     fn chmod(&mut self, node: NodeId, mode: i64) -> Result<(), i64> {
@@ -1412,5 +1652,96 @@ mod tests {
         );
         fs.close(fd as i32);
         assert_eq!(open(&mut fs, "/locked", 1), -13);
+    }
+
+    #[test]
+    fn realpath_resolves_dots_symlinks_and_errors() {
+        let mut fs = PrivateLinuxFilesystem::new();
+        let dir = path("/sub");
+        assert_eq!(
+            fs.call(
+                Op::Mkdirat,
+                &mut [K::Directory(LINUX_AT_FDCWD), K::Path(&dir), K::Value(0o755)]
+            ),
+            0
+        );
+        let fd = open(&mut fs, "/sub/note.txt", 0o101);
+        assert_eq!(fs.close(fd as i32), 0);
+        let target = path("sub/note.txt");
+        let link = path("/alias");
+        assert_eq!(
+            fs.call(
+                Op::Symlinkat,
+                &mut [
+                    K::Path(&target),
+                    K::Directory(LINUX_AT_FDCWD),
+                    K::Path(&link),
+                ]
+            ),
+            0
+        );
+        assert_eq!(
+            fs.realpath(b"/sub/../sub/./note.txt"),
+            Ok(b"/sub/note.txt".to_vec())
+        );
+        assert_eq!(fs.realpath(b"alias"), Ok(b"/sub/note.txt".to_vec()));
+        assert_eq!(fs.realpath(b"/"), Ok(b"/".to_vec()));
+        assert_eq!(fs.realpath(b"/missing"), Err(super::ENOENT));
+        assert_eq!(fs.realpath(b"/sub/note.txt/"), Err(super::ENOTDIR));
+
+        let loop_a = path("/loop_a");
+        let loop_b = path("/loop_b");
+        assert_eq!(
+            fs.call(
+                Op::Symlinkat,
+                &mut [
+                    K::Path(&loop_b),
+                    K::Directory(LINUX_AT_FDCWD),
+                    K::Path(&loop_a)
+                ]
+            ),
+            0
+        );
+        assert_eq!(
+            fs.call(
+                Op::Symlinkat,
+                &mut [
+                    K::Path(&loop_a),
+                    K::Directory(LINUX_AT_FDCWD),
+                    K::Path(&loop_b)
+                ]
+            ),
+            0
+        );
+        assert_eq!(fs.realpath(b"/loop_a"), Err(super::ELOOP));
+    }
+
+    #[test]
+    fn darwin_stat_and_getdirentries64_encode_lp64_layouts() {
+        let mut fs = PrivateLinuxFilesystem::new();
+        fs.select_darwin();
+        let fd = open(&mut fs, "/hello.txt", 0o101);
+        assert_eq!(fs.write(fd as i32, b"omega"), 5);
+        let mut stat = [0u8; 144];
+        assert_eq!(
+            fs.call(
+                Op::Fstat,
+                &mut [K::Descriptor(fd as i32), K::Output(&mut stat)]
+            ),
+            0
+        );
+        assert_eq!(i64::from_le_bytes(stat[96..104].try_into().unwrap()), 5);
+        assert_eq!(
+            u16::from_le_bytes(stat[4..6].try_into().unwrap()) & 0o170000,
+            0o100000
+        );
+        assert_eq!(fs.close(fd as i32), 0);
+
+        let dir_fd = open(&mut fs, "/", 0);
+        let mut entries = [0u8; 256];
+        let (written, next_pos) = fs.getdirentries64(dir_fd as i32, &mut entries).unwrap();
+        assert!(written > 0);
+        assert_eq!(next_pos, 3); // `.`, `..`, `hello.txt`
+        assert_eq!(fs.close(dir_fd as i32), 0);
     }
 }

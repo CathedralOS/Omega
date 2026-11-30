@@ -345,8 +345,7 @@ pub(crate) fn render_build_request(
 
 fn build_request(output: &mut Output, request: &RestrictedBuildRequest) -> fmt::Result {
     use package_compilation::build_execution::{
-        ProgramDeclarationOwner, RestrictedBuildGrant, RestrictedBuildGrantRoot,
-        RestrictedBuildOperation,
+        RestrictedBuildGrant, RestrictedBuildGrantRoot, RestrictedBuildOperation,
     };
     let operation = match request.operation() {
         RestrictedBuildOperation::ProgramLaunch(_) => "program-launch",
@@ -373,23 +372,11 @@ fn build_request(output: &mut Output, request: &RestrictedBuildRequest) -> fmt::
     if let RestrictedBuildOperation::ProgramLaunch(program) = request.operation() {
         writeln!(
             output,
-            "program {:?} file {:?} sha256 {} timeout-ms {}",
-            program.declaration,
-            program.file,
+            "program {:?} sha256 {} timeout-ms {}",
+            program.logical_path,
             Hex(&program.image_sha256),
             program.timeout_ms
         )?;
-        match &program.owner {
-            ProgramDeclarationOwner::RequestingSource => {
-                writeln!(output, "program-owner requesting-source")?
-            }
-            ProgramDeclarationOwner::Package(package) => {
-                writeln!(output, "program-owner package {}", Hex(package))?
-            }
-            ProgramDeclarationOwner::Toolchain(source) => {
-                writeln!(output, "program-owner toolchain {}", Hex(source))?
-            }
-        }
         for (access, paths) in [("read", &program.readable), ("write", &program.writable)] {
             for path in paths {
                 writeln!(

@@ -724,6 +724,27 @@ pub(crate) fn returned_for_result(
         Proposition::IntegerMathLessOrEqual(left, right) => {
             Proposition::IntegerMathLessOrEqual(math(left), math(right))
         }
+        Proposition::ScalarIeeeFloatComparison {
+            kind,
+            format,
+            left,
+            right,
+        } => Proposition::ScalarIeeeFloatComparison {
+            kind: *kind,
+            format: *format,
+            left: term(left),
+            right: term(right),
+        },
+        Proposition::DeclarationIdentity(identity) if identity.is_float_meaning() => {
+            Proposition::DeclarationIdentity(identity.map_float_sources_or_invalid(term))
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => Proposition::Implication {
+            premise: Box::new(returned_for_result(premise, result, value)),
+            conclusion: Box::new(returned_for_result(conclusion, result, value)),
+        },
         Proposition::Conjunction(conjuncts) => Proposition::Conjunction(parts(conjuncts)),
         Proposition::Disjunction(disjuncts) => Proposition::Disjunction(parts(disjuncts)),
         other => other.clone(),

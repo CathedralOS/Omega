@@ -8,52 +8,13 @@ use {system}/console.omg;
 // flag gate, value-returning helpers (balance_of mutating the ledger, total()),
 // and sequential value-call results combined in arithmetic.
 //
-// *** MISCOMPILE FIXED (historical; verified native==interp==70 on 2026-07-01) ***
-//
-// This sample originally documented a live miscompile (native exited 93 while the
-// interpreter exited 70). The probe arms below (exit codes 91-93) are retained as a
-// regression tripwire.
-//
-// Historical root cause (confirmed by arm-argument probes at the time):
-//   When dispatching the THIRD case variant `Transaction::Transfer { to, amount }`
-//   and passing both fields as sub-state arguments `check_xfer(idx, to, amount)`,
-//   the SECOND payload field `amount` received the value of the FIRST payload
-//   field `to` in native emission.  The interpreter extracted both fields correctly.
-//
-// Minimal trigger:
-//   data Transaction {
-//     case Deposit(amount: i32);     // 1st variant
-//     case Withdraw(amount: i32);    // 2nd variant
-//     case Transfer(to: i32, amount: i32);  // 3rd variant - 2-field payload
-//     case Freeze;                   // 4th - no payload
-//     ...
-//   }
-//   machine M::apply(main: @mutable M, idx: i32, tx: Transaction) {
-//     transition tx {
-//       Transaction::Transfer { to, amount } -> block check_xfer(main, idx, to, amount)
-//       ...
-//     }
-//     state check_xfer(main: @mutable M, idx: i32, to: i32, amount: i32) {
-//       // In native: `amount` == `to` (3 instead of 40).
-//       // Confirmed: `to`==3 passes, `amount`==3 passes, `amount`==40 fails.
-//     }
-//   }
-//   // Call: M::apply(main, 0, Transaction::Transfer { to: 3, amount: 40 });
-//   // Expected: check_xfer(0, 3, 40) -- `to`=3, `amount`=40.
-//   // Actual:   check_xfer(0, 3, 3)  -- `amount` reads first-field slot (3).
-//
-// This is a different bug from the stack_vm sequential-value-call slot reuse.
-// That bug requires a value-returning callee that captures+mutates+returns main.
-// This bug is purely in case-payload argument extraction for the 3rd+ variant
-// with 2+ payload fields.
-//
 // Transaction sequence (hand-traced):
 //   apply(0, Deposit(100))              acc[0].bal=100
 //   apply(1, Deposit(200))              acc[1].bal=200
 //   apply(1, Withdraw(80))              acc[1].bal=120
 //   apply(2, Freeze)                    acc[2].frozen=1
 //   apply(2, Deposit(50))               acc[2] frozen -> skipped
-//   apply(0, Transfer(to=3, amount=40)) acc[0].bal=60, acc[3].bal=40  [was the MISCOMPILE site]
+//   apply(0, Transfer(to=3, amount=40)) acc[0].bal=60, acc[3].bal=40
 //   apply(2, Unfreeze)                  acc[2].frozen=0
 //   apply(2, Deposit(30))               acc[2].bal=30
 //   apply(1, Query)                     query_count++ only
@@ -64,7 +25,7 @@ use {system}/console.omg;
 //
 // Exit codes:
 //   70  success
-//   71  raw acc[0].balance != 40 (the historical Transfer miscompile propagated here)
+//   71  raw acc[0].balance != 40
 //   72  raw acc[2].balance != 30
 //   73  raw acc[1].balance != 120
 //   74  raw acc[3].balance != 40
@@ -72,9 +33,6 @@ use {system}/console.omg;
 //   76  balance_of(2) != 30 (value-call read layer)
 //   77  balance_of(0)+balance_of(2) != 70 (sequential value-call arithmetic)
 //   78  total() != 230
-//   91  Transfer sub-state: src (idx) != 0  [probe arm]
-//   92  Transfer sub-state: dst (to) != 3   [probe arm]
-//   93  Transfer sub-state: amount != 40    [historically fired in native -- amount==3 not 40]
 //
 // Expected exit: 70.
 
@@ -229,12 +187,7 @@ machine is_frozen(main: @mutable Main, idx: i32 in Wrapping) -> i32 in Wrapping 
     }
 }
 
-// ── value-returning: balance_of (capture+mutate main+return) ──────────────────
-// The query_count bump lives in the ENTRY (one bump per query, before the
-// dispatch): inline value-call ARM bodies run for every arm and re-emit, so a
-// per-arm mutation fired 3x per call natively (interp 1x -- unobserved by the
-// exit checks until the effectful-arm fence caught it 2026-07-07). Entry
-// effects are ordered by the deferral machinery and safe.
+// ── value-returning: balance_of (counts each query, then reads account balance) ──
 machine balance_of(main: @mutable Main, idx: i32 in Wrapping) -> i32 in Wrapping {
     main.query_count = main.query_count + 1;
     transition idx == 0 {
@@ -281,11 +234,11 @@ machine total(main: @mutable Main) -> i32 in Wrapping {
 }
 
 // ── case dispatcher: apply a transaction to an account index ──────────────────
-machine apply(main: @mutable Main, idx: i32 in Wrapping, tx: Transaction) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine apply(main: @mutable Main, idx: i32 in Wrapping, tx: Transaction) {
     transition tx {
         Transaction::Deposit { amount } -> check_frozen_dep(main, idx, amount),
         Transaction::Withdraw { amount } -> check_frozen_wd(main, idx, amount),
-        Transaction::Transfer { to, amount } -> block check_xfer(main, idx, to, amount),
+        Transaction::Transfer { to, amount } -> xfer(main, idx, to, amount),
         Transaction::Freeze -> do_freeze_now(main, idx),
         Transaction::Unfreeze -> do_unfreeze_now(main, idx),
         Transaction::Query -> do_query(main),
@@ -316,57 +269,8 @@ machine apply(main: @mutable Main, idx: i32 in Wrapping, tx: Transaction) reache
         do_withdraw(main, idx, amount);
     }
 
-    // Transfer path: probe the extracted payload fields.
-    // In native: `amount` receives the value of `to` (the first payload field).
-    machine check_xfer(main: @mutable Main, idx: i32 in Wrapping, to: i32 in Wrapping, amount: i32 in Wrapping) {
-        // Guard chain that exposed the (now-fixed) miscompile:
-        // src (=idx) should be 0 for our apply(0, Transfer{...}) call.
-        transition idx == 0 {
-            true -> block xfer_check_to(main, to, amount),
-            _ -> block xfer_bad_idx(main)
-        }
-    }
-
-    machine xfer_bad_idx(main: @mutable Main) {
-        |console|::Console::write_line("FAIL: Transfer sub-state src idx != 0 -- probe arm (exit 91)");
-        |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(91);
-    }
-
-    machine xfer_check_to(main: @mutable Main, to: i32 in Wrapping, amount: i32 in Wrapping) {
-        // to should be 3.
-        transition to == 3 {
-            true -> block xfer_check_amount(main, to, amount),
-            _ -> block xfer_bad_to(main)
-        }
-    }
-
-    machine xfer_bad_to(main: @mutable Main) {
-        |console|::Console::write_line("FAIL: Transfer payload field to != 3 -- probe arm (exit 92)");
-        |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(92);
-    }
-
-    machine xfer_check_amount(main: @mutable Main, to: i32 in Wrapping, amount: i32 in Wrapping) {
-        // amount should be 40. In native: amount==3 (same as `to`).
-        // Historical MISCOMPILE arm: fired in native (exit 93) while the payload-extraction bug was live; now a regression tripwire.
-        transition amount == 40 {
-            true -> xfer_do(main, to, amount),
-            _ -> block xfer_bad_amount(main)
-        }
-    }
-
-    machine xfer_bad_amount(main: @mutable Main) {
-        |console|::Console::write_line("FAIL: Transfer payload field amount != 40 -- historical miscompile tripwire (exit 93)");
-        |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(93);
-    }
-
-    machine xfer_do(main: @mutable Main, to: i32 in Wrapping, amount: i32 in Wrapping) {
-        do_withdraw(main, 0 as +Wrapping, amount);
+    machine xfer(main: @mutable Main, idx: i32 in Wrapping, to: i32 in Wrapping, amount: i32 in Wrapping) {
+        do_withdraw(main, idx, amount);
         do_deposit(main, to, amount);
     }
 
@@ -388,18 +292,16 @@ machine apply(main: @mutable Main, idx: i32 in Wrapping, tx: Transaction) reache
 // ── main: scripted transaction sequence + multi-layer verification ─────────────
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("account_ledger: event-sourced account ledger -- case-payload dispatch, frozen gates, value-call checksums");
-    // 10 apply calls. `apply` acknowledges `block` transitively (its failure
-    // arms call `block console.read_line`), so each call site repeats it.
-    block apply(main, 0 as +Wrapping, Transaction::Deposit { amount: 100 as +Wrapping });
-    block apply(main, 1 as +Wrapping, Transaction::Deposit { amount: 200 as +Wrapping });
-    block apply(main, 1 as +Wrapping, Transaction::Withdraw { amount: 80 as +Wrapping });
-    block apply(main, 2 as +Wrapping, Transaction::Freeze);
-    block apply(main, 2 as +Wrapping, Transaction::Deposit { amount: 50 as +Wrapping });
-    block apply(main, 0 as +Wrapping, Transaction::Transfer { to: 3 as +Wrapping, amount: 40 as +Wrapping });
-    block apply(main, 2 as +Wrapping, Transaction::Unfreeze);
-    block apply(main, 2 as +Wrapping, Transaction::Deposit { amount: 30 as +Wrapping });
-    block apply(main, 1 as +Wrapping, Transaction::Query);
-    block apply(main, 0 as +Wrapping, Transaction::Withdraw { amount: 20 as +Wrapping });
+    apply(main, 0 as +Wrapping, Transaction::Deposit { amount: 100 as +Wrapping });
+    apply(main, 1 as +Wrapping, Transaction::Deposit { amount: 200 as +Wrapping });
+    apply(main, 1 as +Wrapping, Transaction::Withdraw { amount: 80 as +Wrapping });
+    apply(main, 2 as +Wrapping, Transaction::Freeze);
+    apply(main, 2 as +Wrapping, Transaction::Deposit { amount: 50 as +Wrapping });
+    apply(main, 0 as +Wrapping, Transaction::Transfer { to: 3 as +Wrapping, amount: 40 as +Wrapping });
+    apply(main, 2 as +Wrapping, Transaction::Unfreeze);
+    apply(main, 2 as +Wrapping, Transaction::Deposit { amount: 30 as +Wrapping });
+    apply(main, 1 as +Wrapping, Transaction::Query);
+    apply(main, 0 as +Wrapping, Transaction::Withdraw { amount: 20 as +Wrapping });
 
     // Layer 1: raw field guards (bypass value-call entirely).
     transition main.accounts[0].balance == 40 {
@@ -489,8 +391,6 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     // Layer 3: two sequential value-call results combined in arithmetic.
     // balance_of(0) + balance_of(2) = 40 + 30 = 70 (the key checksum).
-    // If layers 1-2 pass but this fires, it's a value-call arithmetic miscompile
-    // (the stack_vm-style bug -- distinct from the payload-extraction bug above).
     machine vcall_check_sum(main: @mutable Main, b0: i32 in Wrapping, b2: i32 in Wrapping) {
         let checksum: i32 in Wrapping = b0 + b2;
         transition checksum == 70 {

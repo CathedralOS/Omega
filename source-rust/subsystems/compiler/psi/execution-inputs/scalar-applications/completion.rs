@@ -239,6 +239,19 @@ fn native_value_identity_bytes(
                     IeeeFloatFormat::Binary64 => 1,
                 },
             ]),
+            Value::WideInteger { scalar_type, value } => {
+                bytes.push(7);
+                semantic_vocabulary::identity_encoding::encode_integer_type(
+                    &mut bytes,
+                    scalar_type,
+                );
+                bytes.push(u8::from(value.is_negative()));
+                let words = value.magnitude_words();
+                bytes.extend_from_slice(&(words.len() as u32).to_le_bytes());
+                for word in words {
+                    bytes.extend_from_slice(&word.to_le_bytes());
+                }
+            }
         }
     }
     bytes

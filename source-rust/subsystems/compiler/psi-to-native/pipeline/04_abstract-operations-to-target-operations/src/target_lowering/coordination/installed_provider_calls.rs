@@ -1,0 +1,189 @@
+use crate::target_lowering::LoweringError;
+use abstract_operations::{AbstractOperation, AbstractOperationPlan};
+use operation_evidence::provider_calls::InstalledProviderCallEvidence;
+use provider_admission::AdmittedProviderInstallation;
+use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId};
+use std::collections::BTreeMap;
+
+pub(crate) type BoundaryCallKey = (MachineId, InvocationSite, BoundaryMachineId);
+
+pub(crate) type InstalledCallsByCall = BTreeMap<BoundaryCallKey, InstalledProviderCallEvidence>;
+
+pub(crate) type BoundaryCallsByKey<'a> =
+    BTreeMap<(MachineId, InvocationSite, BoundaryMachineId), &'a AbstractOperation>;
+
+pub(crate) fn index_installed_provider_calls(
+    plan: &AbstractOperationPlan,
+    installation: Option<&AdmittedProviderInstallation>,
+) -> Result<InstalledCallsByCall, LoweringError> {
+    let installed_calls = installation
+        .map(|installation| {
+            if installation.psi() != plan.psi {
+                return Err(LoweringError::ProviderInstallationIdentityMismatch);
+            }
+            Ok(installation.installed_provider_calls())
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let mut installed_by_call = InstalledCallsByCall::new();
+    for installed in installed_calls {
+        let key = (
+            installed.caller,
+            installed.invocation_site,
+            installed.boundary,
+        );
+        if installed_by_call.insert(key, installed).is_some() {
+            return Err(LoweringError::DuplicateSelectedBoundaryCall {
+                machine: key.0,
+                operation: key.1,
+                boundary: key.2,
+            });
+        }
+    }
+    Ok(installed_by_call)
+}
+
+pub(crate) fn index_boundary_calls(plan: &AbstractOperationPlan) -> BoundaryCallsByKey<'_> {
+    plan.functions
+        .iter()
+        .flat_map(|function| {
+            function
+                .operations()
+                .filter_map(move |operation| match operation {
+                    AbstractOperation::BoundaryCall {
+                        psi_operation,
+                        boundary,
+                        ..
+                    } => Some((
+                        (function.machine, (*psi_operation).into(), *boundary),
+                        operation,
+                    )),
+                    AbstractOperation::ExternalCompletion {
+                        psi_edge, boundary, ..
+                    } => Some((
+                        (
+                            function.machine,
+                            InvocationSite::ExternalCompletion(*psi_edge),
+                            *boundary,
+                        ),
+                        operation,
+                    )),
+                    _ => None,
+                })
+        })
+        .collect()
+}
+
+pub(crate) fn validate_installed_provider_calls(
+    plan: &AbstractOperationPlan,
+    installed_by_call: &InstalledCallsByCall,
+    boundary_calls: &BoundaryCallsByKey<'_>,
+) -> Result<(), LoweringError> {
+    for (key, installed) in installed_by_call {
+        if let Some(AbstractOperation::ExternalCompletion {
+            arguments,
+            structural_arguments,
+            kind,
+            ..
+        }) = boundary_calls.get(key).copied()
+        {
+            let declaration = plan
+                .boundary_machine(key.2)
+                .ok_or(LoweringError::UnknownBoundarySettlement(key.2))?;
+            crate::target_lowering::control_flow::validate_external_completion_result(
+                key.2,
+                declaration.completion,
+                *kind,
+                &declaration.result,
+                plan.structural_types.as_slice(),
+            )?;
+            if installed.result != terminal_psi::OperationResult::Unit
+                || installed.scalar_arguments != *arguments
+                || installed.structural_arguments != *structural_arguments
+                || !installed.completion_claim_sources.is_empty()
+                || !installed.completion_receipts.is_empty()
+                || installed.provider.boundary != key.2
+                || !plan.provider_candidates.contains(&installed.provider)
+            {
+                return Err(LoweringError::SelectedBoundaryCallEvidenceMismatch {
+                    machine: key.0,
+                    operation: key.1,
+                    boundary: key.2,
+                });
+            }
+            continue;
+        }
+        let Some(AbstractOperation::BoundaryCall {
+            result,
+            arguments,
+            structural_arguments,
+            completion_claim_sources,
+            completion_receipts,
+            ..
+        }) = boundary_calls.get(key).copied()
+        else {
+            return Err(LoweringError::UnknownSelectedBoundaryCall {
+                machine: key.0,
+                operation: key.1,
+                boundary: key.2,
+            });
+        };
+        let exact_result = match (result, &installed.result) {
+            (
+                abstract_operations::AbstractBoundaryResult::Unit,
+                terminal_psi::OperationResult::Unit,
+            ) => true,
+            (
+                abstract_operations::AbstractBoundaryResult::Scalar(actual),
+                terminal_psi::OperationResult::Scalar(expected),
+            ) => actual.value == expected.id && actual.scalar_type == expected.scalar_type,
+            (
+                abstract_operations::AbstractBoundaryResult::Structural(actual),
+                terminal_psi::OperationResult::Structural(expected),
+            ) => actual == expected,
+            _ => false,
+        };
+        let declared_result_matches =
+            plan.boundary_machine(key.2).is_some_and(|declaration| {
+                match (result, &declaration.result) {
+                    (
+                        abstract_operations::AbstractBoundaryResult::Unit,
+                        terminal_psi::BoundaryMachineResult::Unit,
+                    ) => true,
+                    (
+                        abstract_operations::AbstractBoundaryResult::Scalar(actual),
+                        terminal_psi::BoundaryMachineResult::Scalar(expected),
+                    ) => actual.scalar_type == expected.scalar_type,
+                    (
+                        abstract_operations::AbstractBoundaryResult::Structural(actual),
+                        terminal_psi::BoundaryMachineResult::Structural(expected),
+                    ) => {
+                        actual.structural_type == expected.structural_type
+                            && actual.multiplicity == expected.multiplicity
+                            && actual.qualifications == expected.qualifications
+                            && actual.projected_qualifications == expected.projected_qualifications
+                    }
+                    _ => false,
+                }
+            });
+        if !exact_result
+            || !declared_result_matches
+            || installed.scalar_arguments != *arguments
+            || installed.structural_arguments != *structural_arguments
+            || installed.completion_claim_sources != *completion_claim_sources
+            || installed.completion_receipts != *completion_receipts
+            || installed.provider.boundary != key.2
+            || !plan
+                .provider_candidates
+                .iter()
+                .any(|candidate| candidate == &installed.provider)
+        {
+            return Err(LoweringError::SelectedBoundaryCallEvidenceMismatch {
+                machine: key.0,
+                operation: key.1,
+                boundary: key.2,
+            });
+        }
+    }
+    Ok(())
+}

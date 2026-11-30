@@ -41,6 +41,48 @@ fn order(proposition: &Proposition, format: IeeeFloatFormat) -> Option<Order<'_>
     })
 }
 
+/// Directed order edges supplied by one IEEE comparison premise.
+/// `a == b` implies both `a <= b` and `b <= a` for every IEEE value (false for NaN).
+fn order_edges(proposition: &Proposition, format: IeeeFloatFormat) -> Vec<Order<'_>> {
+    let Proposition::ScalarIeeeFloatComparison {
+        kind,
+        format: actual,
+        left,
+        right,
+    } = proposition
+    else {
+        return Vec::new();
+    };
+    if *actual != format {
+        return Vec::new();
+    }
+    match kind {
+        IeeeFloatComparisonKind::LessThan => vec![Order {
+            left,
+            right,
+            strict: true,
+        }],
+        IeeeFloatComparisonKind::LessOrEqual => vec![Order {
+            left,
+            right,
+            strict: false,
+        }],
+        IeeeFloatComparisonKind::Equal => vec![
+            Order {
+                left,
+                right,
+                strict: false,
+            },
+            Order {
+                left: right,
+                right: left,
+                strict: false,
+            },
+        ],
+        _ => Vec::new(),
+    }
+}
+
 fn relation(
     format: IeeeFloatFormat,
     left: ScalarTerm,
@@ -243,48 +285,47 @@ impl Prover<'_> {
                     return Some(ex_falso(absurd, goal));
                 }
             }
-            let Some(edge) = order(&fact, *format) else {
-                continue;
-            };
-            let endpoint = if matches!(edge.left, ScalarTerm::IeeeFloatLiteral(_)) {
-                edge.left
-            } else if matches!(edge.right, ScalarTerm::IeeeFloatLiteral(_)) {
-                edge.right
-            } else {
-                continue;
-            };
-            if !attempted_cycles.insert((*format, endpoint.clone())) {
-                continue;
-            }
-            let cycle = relation(*format, endpoint.clone(), endpoint.clone(), true);
-            let negation = Proposition::Implication {
-                premise: Box::new(cycle.clone()),
-                conclusion: Box::new(Proposition::Falsehood),
-            };
-            if decide_primitive(
-                self.context,
-                &negation,
-                PrimitiveJudgment::ClosedIeeeFloatRelation,
-            )
-            .is_err()
-            {
-                continue;
-            }
-            if let Some(premise) = graphs
-                .get(format)
-                .and_then(|graph| self.ieee_order_from_graph(&cycle, graph))
-            {
-                let absurd = node(
-                    Proposition::Falsehood,
-                    ProofRule::ImplicationElimination {
-                        implication: Box::new(primitive(
-                            negation,
-                            PrimitiveJudgment::ClosedIeeeFloatRelation,
-                        )),
-                        premise: Box::new(premise),
-                    },
-                );
-                return Some(ex_falso(absurd, goal));
+            for edge in order_edges(&fact, *format) {
+                let endpoint = if matches!(edge.left, ScalarTerm::IeeeFloatLiteral(_)) {
+                    edge.left
+                } else if matches!(edge.right, ScalarTerm::IeeeFloatLiteral(_)) {
+                    edge.right
+                } else {
+                    continue;
+                };
+                if !attempted_cycles.insert((*format, endpoint.clone())) {
+                    continue;
+                }
+                let cycle = relation(*format, endpoint.clone(), endpoint.clone(), true);
+                let negation = Proposition::Implication {
+                    premise: Box::new(cycle.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                };
+                if decide_primitive(
+                    self.context,
+                    &negation,
+                    PrimitiveJudgment::ClosedIeeeFloatRelation,
+                )
+                .is_err()
+                {
+                    continue;
+                }
+                if let Some(premise) = graphs
+                    .get(format)
+                    .and_then(|graph| self.ieee_order_from_graph(&cycle, graph))
+                {
+                    let absurd = node(
+                        Proposition::Falsehood,
+                        ProofRule::ImplicationElimination {
+                            implication: Box::new(primitive(
+                                negation,
+                                PrimitiveJudgment::ClosedIeeeFloatRelation,
+                            )),
+                            premise: Box::new(premise),
+                        },
+                    );
+                    return Some(ex_falso(absurd, goal));
+                }
             }
         }
         None
@@ -306,16 +347,15 @@ impl Prover<'_> {
             record_literal(term);
         }
         for (index, fact) in self.facts.iter().enumerate() {
-            let Some(edge) = order(fact.proposition(), format) else {
-                continue;
-            };
-            record_literal(edge.left);
-            record_literal(edge.right);
-            edges.entry(edge.left.clone()).or_default().push(Edge {
-                endpoint: edge.right.clone(),
-                strict: edge.strict,
-                step: Step::Fact(index),
-            });
+            for edge in order_edges(fact.proposition(), format) {
+                record_literal(edge.left);
+                record_literal(edge.right);
+                edges.entry(edge.left.clone()).or_default().push(Edge {
+                    endpoint: edge.right.clone(),
+                    strict: edge.strict,
+                    step: Step::Fact(index),
+                });
+            }
         }
         // Sort only literals whose self-order the kernel decides. This excludes
         // NaNs without inventing a total IEEE order. Adjacent bridges suffice

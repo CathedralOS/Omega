@@ -1,11 +1,13 @@
 //! Close each demanded member at the map arguments supplied by an explicit or lexical call.
 
-use super::{Operand, Served, Site, Stop, copied_symbol, copy_declarations, unserved};
+use super::copy::{copied_symbol, copy_declarations};
+use super::sites::Site;
 use crate::source_state::references::StaticArgumentCall;
 use crate::source_state::{
     CapturedMachineApplication, CapturedMachineDeclaration, CapturedMachineState,
     NamedConformanceCaptureIndex, TypedTrees,
 };
+use typed_trees::static_operand_binding::{Operand, Served, Stop, unserved};
 
 pub(super) fn serve(
     program: &mut TypedTrees,

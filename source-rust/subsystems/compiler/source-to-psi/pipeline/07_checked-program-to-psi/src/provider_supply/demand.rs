@@ -1,9 +1,9 @@
 //! Finish one product target's source choices while the accepted source owns its declarations.
 use super::explicit_build_requirements;
-use crate::provider_choice_inputs::NativeBuildSupply;
-use crate::provider_choice_inputs::ProviderSelection;
 use crate::{AcceptedTerminalSource, SourcePublication};
 use diagnostics::Diagnostic;
+use provider_choice_inputs::NativeBuildSupply;
+use provider_choice_inputs::ProviderSelection;
 use semantic_vocabulary::BoundaryMachineId;
 use std::sync::{Arc, Weak};
 

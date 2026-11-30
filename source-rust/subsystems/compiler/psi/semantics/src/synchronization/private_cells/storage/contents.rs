@@ -4,7 +4,7 @@
 mod indices;
 
 use super::{Assumption, CaseEffect, Location};
-use crate::entry_values::TerminalScalarValue as Scalar;
+use crate::synchronization::Scalar;
 use crate::synchronization::progress::ScalarFact;
 use crate::synchronization::spin::{AtomicWordUpdate, CellUpdate};
 use semantic_vocabulary::{ScalarType, StructuralCaseId};

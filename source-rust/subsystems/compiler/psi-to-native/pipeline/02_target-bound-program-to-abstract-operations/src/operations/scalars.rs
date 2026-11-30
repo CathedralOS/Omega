@@ -512,6 +512,13 @@ pub(crate) mod scalar_applications {
                 result: result.id,
                 value,
             },
+            TerminalScalarValue::WideInteger { .. } => {
+                return Err(LoweringError::UnmaterializableScalarApplication {
+                    operation: operation.id,
+                    application,
+                    reason: "wide compile-time integer constant native lowering is not yet enabled",
+                });
+            }
             TerminalScalarValue::Integer { value, .. } => AbstractOperation::IntegerConstant {
                 observed: None,
                 psi_operation: operation.id,

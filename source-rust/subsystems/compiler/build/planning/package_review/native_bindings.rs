@@ -478,11 +478,13 @@ fn binding_policy(
     producer: PackagePolicyEvaluatedBindingProducer,
 ) -> PackagePolicyProviderBinding {
     match binding {
-        EvaluatedNativeBinding::FunctionField(field) => PackagePolicyProviderBinding::FunctionField {
-            target: field.target().identity().as_str().to_owned(),
-            selector: Box::new(field.selector().clone()),
-            producer,
-        },
+        EvaluatedNativeBinding::FunctionField(field) => {
+            PackagePolicyProviderBinding::FunctionField {
+                target: field.target().identity().as_str().to_owned(),
+                selector: Box::new(field.selector().clone()),
+                producer,
+            }
+        }
         EvaluatedNativeBinding::Import(import) => import_policy(import, producer),
         EvaluatedNativeBinding::Syscall(syscall) => PackagePolicyProviderBinding::Syscall {
             number: syscall.number(),
@@ -500,37 +502,37 @@ fn import_policy(
 ) -> PackagePolicyProviderBinding {
     let locator = import.locator();
     PackagePolicyProviderBinding::Import {
-                target: locator.target().identity().as_str().to_owned(),
-                locator: match locator.locator() {
-                    ForeignLocatorCandidate::PeByName { library, export } => {
-                        PackageReviewForeignLocator::PeByName {
-                            library: library.clone(),
-                            export: export.clone(),
-                        }
-                    }
-                    ForeignLocatorCandidate::PeByOrdinal { library, ordinal } => {
-                        PackageReviewForeignLocator::PeByOrdinal {
-                            library: library.clone(),
-                            ordinal: *ordinal,
-                        }
-                    }
-                    ForeignLocatorCandidate::ElfVersioned {
-                        object,
-                        symbol,
-                        version,
-                    } => PackageReviewForeignLocator::ElfVersioned {
-                        object: object.clone(),
-                        symbol: symbol.clone(),
-                        version: version.clone(),
-                    },
-                    ForeignLocatorCandidate::MachODylibSymbol {
-                        install_name,
-                        symbol,
-                    } => PackageReviewForeignLocator::MachODylibSymbol {
-                        install_name: install_name.clone(),
-                        symbol: symbol.clone(),
-                    },
-                },
+        target: locator.target().identity().as_str().to_owned(),
+        locator: match locator.locator() {
+            ForeignLocatorCandidate::PeByName { library, export } => {
+                PackageReviewForeignLocator::PeByName {
+                    library: library.clone(),
+                    export: export.clone(),
+                }
+            }
+            ForeignLocatorCandidate::PeByOrdinal { library, ordinal } => {
+                PackageReviewForeignLocator::PeByOrdinal {
+                    library: library.clone(),
+                    ordinal: *ordinal,
+                }
+            }
+            ForeignLocatorCandidate::ElfVersioned {
+                object,
+                symbol,
+                version,
+            } => PackageReviewForeignLocator::ElfVersioned {
+                object: object.clone(),
+                symbol: symbol.clone(),
+                version: version.clone(),
+            },
+            ForeignLocatorCandidate::MachODylibSymbol {
+                install_name,
+                symbol,
+            } => PackageReviewForeignLocator::MachODylibSymbol {
+                install_name: install_name.clone(),
+                symbol: symbol.clone(),
+            },
+        },
         producer,
     }
 }

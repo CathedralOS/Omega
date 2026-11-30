@@ -461,8 +461,8 @@ pub(super) fn settle<'execution>(
         settlements.push(AdmittedBoundarySettlement {
             boundary,
             execution: AdmittedBoundaryExecution::CompilerBuiltin(settled),
-            realization: target_operations::BoundarySettlementRealization::Builtin(
-                target_operations::BoundaryRealization::StaticInterrupt {
+            realization: target_vocabulary::BoundarySettlementRealization::Builtin(
+                target_vocabulary::BoundaryRealization::StaticInterrupt {
                     boundary,
                     operation,
                 },

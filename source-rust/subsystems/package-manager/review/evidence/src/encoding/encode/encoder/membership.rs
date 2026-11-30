@@ -63,6 +63,17 @@ impl<'identity> Encoder<'identity> {
         self.check()
     }
 
+    pub(crate) fn observe_static_argument(
+        &mut self,
+        identity: &str,
+    ) -> Result<(), PackageReviewEncodingError> {
+        if let Some(observer) = &mut self.membership {
+            let result = observer.static_argument(identity);
+            self.record_membership_result(result);
+        }
+        self.check()
+    }
+
     pub(crate) fn observe_nominal_path(
         &mut self,
         path: &str,

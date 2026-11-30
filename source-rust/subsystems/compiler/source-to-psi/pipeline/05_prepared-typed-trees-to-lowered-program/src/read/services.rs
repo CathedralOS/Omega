@@ -1736,6 +1736,13 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
         | Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
         | Statement::Declare { .. } => {}
+        Statement::AssemblyGraph { blocks, .. } => {
+            for block in blocks {
+                for statement in &block.statements {
+                    collect_statement(statement, calls);
+                }
+            }
+        }
         Statement::Dispatch {
             subject,
             arms,
@@ -1933,6 +1940,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         | E::ScalarApplication { .. }
         | E::ByteLiteral(_)
         | E::Integer(_)
+        | E::WideInteger(_)
         | E::Boolean(_)
         | E::Slot(_)
         | E::MachineValue { .. } => {}
@@ -2235,8 +2243,12 @@ impl<'t> Program<'t> {
             if !summary.fixed_inputs_and_full_write_ceiling
                 && let Some(body) = summary.fixed_root_body
             {
-                self.root_witness_callees
-                    .push((id, body, signature.clone()));
+                self.root_witness_callees.push((
+                    id,
+                    body,
+                    signature.clone(),
+                    summary.fixed_root_write_frame.clone().flatten(),
+                ));
             }
         }
         let summary_reaches = if matches!(signature.reaches, crate::Ceiling::Inferred) {
@@ -2594,7 +2606,13 @@ impl<'t> Program<'t> {
                     unserved("a static callback binding has no exact selected machine")
                 })?;
             if typed.machine_callable_parameters(selected).is_empty() {
-                self.machine(selected.symbol)?;
+                if let Some((declaring_trait, _)) = typed.trait_machine_signature(signature.symbol)
+                    && declaring_trait.is_boundary
+                {
+                    self.provider(selected.symbol, declaring_trait.symbol, signature.symbol)?;
+                } else {
+                    self.machine(selected.symbol)?;
+                }
             }
             bounds.push((binding.parameter, bound));
         }

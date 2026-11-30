@@ -1,0 +1,101 @@
+use super::request_validation::resolve_registers;
+use super::{
+    MachineAlternativeFamily, MachineAlternativeKey, RegisterViewId, SelectedInstructionKind,
+    ValidatedPhysicalRegisterModel, ValidatedX86_64SelectedFormEncoding,
+    X86_64SelectedFormEncodingError as Error, X86_64SelectedFormFootprint,
+};
+use selected_instructions::LocalStorageSlotId;
+use target::NativeTarget;
+pub use target_x86_64::inspection::decode_x86_64_selected_hosted_write_byte_i32;
+
+fn request(
+    target: NativeTarget,
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: SelectedInstructionKind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    displacement: i64,
+) -> Result<(u8, i32), Error> {
+    if !crate::hosted_syscall_target(target)
+        || physical.identity() != crate::canonical_x86_64_physical_register_model_identity()
+        || !matches!(
+            kind,
+            SelectedInstructionKind::HostedWriteByteI32 {
+                slot: LocalStorageSlotId::Boundary { .. }
+            }
+        )
+        || alternative
+            != (MachineAlternativeKey {
+                family: MachineAlternativeFamily::HostedWriteByteI32,
+                variant: 0,
+            })
+        || !(0..=i64::from(i32::MAX)).contains(&displacement)
+    {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let regs = resolve_registers(physical, operands)?;
+    let &[reg] = regs.as_slice() else {
+        return Err(Error::EncodedFormMismatch);
+    };
+    let disp = i32::try_from(displacement).map_err(|_| Error::EncodedFormMismatch)?;
+    Ok((reg, disp))
+}
+
+fn finish(operands: &[RegisterViewId], bytes: Vec<u8>) -> ValidatedX86_64SelectedFormEncoding {
+    ValidatedX86_64SelectedFormEncoding {
+        bytes,
+        footprint: X86_64SelectedFormFootprint {
+            register_reads: operands.to_vec(),
+            register_writes: Vec::new(),
+            writes_rflags: true,
+            encoded: target_x86_64::form_effects::hosted_write_byte::effects(),
+        },
+    }
+}
+
+pub fn encode_x86_64_selected_hosted_write_byte_form(
+    target: NativeTarget,
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: SelectedInstructionKind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    displacement: i64,
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let (reg, disp) = request(target, physical, kind, alternative, operands, displacement)?;
+    let kernel = crate::hosted_kernel::hosted_kernel(target).ok_or(Error::EncodedFormMismatch)?;
+    let mut bytes = vec![
+        0x40 | ((reg >> 3) << 2),
+        0x88,
+        0x84 | ((reg & 7) << 3),
+        0x24,
+    ];
+    bytes.extend(disp.to_le_bytes());
+    bytes.extend([0xbf, 1, 0, 0, 0, 0x48, 0x8d, 0xb4, 0x24]);
+    bytes.extend(disp.to_le_bytes());
+    bytes.extend([0xba, 1, 0, 0, 0, 0xb8]);
+    bytes.extend(kernel.write.to_le_bytes());
+    bytes.extend([0x0f, 0x05]);
+    if kernel.carry_reports_failure {
+        bytes.extend([0x72, 0x05]);
+    }
+    bytes.extend([0x48, 0x85, 0xc0, 0x7f, 0x02, 0x0f, 0x0b]);
+    Ok(finish(operands, bytes))
+}
+
+pub fn validate_x86_64_selected_hosted_write_byte_form(
+    target: NativeTarget,
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: SelectedInstructionKind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    displacement: i64,
+    bytes: &[u8],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let (reg, disp) = request(target, physical, kind, alternative, operands, displacement)?;
+    if target_x86_64::inspection::decode_hosted_write_byte_register(target, bytes)
+        != Some((reg, disp as u32))
+    {
+        return Err(Error::EncodedFormMismatch);
+    }
+    Ok(finish(operands, bytes.to_vec()))
+}

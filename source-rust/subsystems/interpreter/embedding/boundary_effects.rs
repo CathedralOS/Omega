@@ -25,7 +25,7 @@ pub(crate) mod boundary_predicates {
     pub(crate) fn scalar_literals(
         arguments: &[TerminalScalarValue],
     ) -> Result<Vec<ScalarTerm>, TerminalInterpretError> {
-        arguments.iter().copied().map(scalar_literal).collect()
+        arguments.iter().cloned().map(scalar_literal).collect()
     }
 
     fn scalar_literal(argument: TerminalScalarValue) -> Result<ScalarTerm, TerminalInterpretError> {
@@ -88,7 +88,7 @@ pub(crate) mod boundary_predicates {
         }
         let arguments = arguments
             .iter()
-            .copied()
+            .cloned()
             .map(BoundScalar::new)
             .collect::<Result<_, _>>()?;
         Ok((parameters, arguments))
@@ -192,7 +192,7 @@ pub(crate) mod boundary_predicates {
                 return Err(malformed());
             }
             parameters.push(result);
-            arguments.push(BoundScalar::new(*value)?);
+            arguments.push(BoundScalar::new(value.clone())?);
         }
         closed_predicates::check_predicate_evaluation_size(boundary.scalar_ensures.iter())
             .map_err(|_| {
@@ -2782,7 +2782,7 @@ pub(crate) mod original_storage {
             &self.path
         }
         pub fn value(&self) -> TerminalScalarValue {
-            self.value
+            self.value.clone()
         }
         pub fn backing(&self) -> Option<&Rc<dyn TerminalScalarBacking>> {
             self.backing.as_ref()
@@ -3668,7 +3668,7 @@ pub(crate) mod results {
                     TerminalBoundaryStorageValue {
                         path: vec![Path::Field(scalar_field)],
                         contents: TerminalStorageContents::Scalar {
-                            value,
+                            value: value.clone(),
                             stored_scalar: scalar_type,
                         },
                     },
@@ -3684,7 +3684,7 @@ pub(crate) mod results {
                     2 => fields.push(fields[1].clone()),
                     3 => {
                         fields[0].contents = TerminalStorageContents::Scalar {
-                            value,
+                            value: value.clone(),
                             stored_scalar: ScalarType::Boolean,
                         };
                     }
@@ -3726,7 +3726,7 @@ pub(crate) mod results {
                                 scalar_field
                             ))
                             .map(|cell| cell.read().unwrap()),
-                        Some(value)
+                        Some(value.clone())
                     );
                     Arc::make_mut(&mut original)[0] = b'X';
                     let bytes = execution
@@ -3926,7 +3926,7 @@ pub(crate) mod scalar_loans {
         }
 
         pub fn value(&self) -> TerminalScalarValue {
-            self.value
+            self.value.clone()
         }
 
         pub fn storage_scalar_type(&self) -> ScalarType {
@@ -3939,14 +3939,13 @@ pub(crate) mod scalar_loans {
         ) -> Result<(), TerminalEffectRejection> {
             if !matches!(self.access, StructuralAccess::MutableBorrow)
                 || value.scalar_type() != self.value.scalar_type()
-                || !terminal_scalar_belongs_to_type(value)
+                || !terminal_scalar_belongs_to_type(&value)
                 || self.stored_scalar.is_some_and(|stored| {
-                    !crate::storage::primitive_storage::scalar_fits_storage(stored, value)
+                    !crate::storage::primitive_storage::scalar_fits_storage(stored, &value)
                 })
-                || self
-                    .restriction
-                    .as_ref()
-                    .is_some_and(|field| !satisfies_source_restriction(value, field, self.encoding))
+                || self.restriction.as_ref().is_some_and(|field| {
+                    !satisfies_source_restriction(&value, field, self.encoding)
+                })
             {
                 return Err(TerminalEffectRejection::new(
                     "boundary scalar replacement violates access, carrier or original field restriction",
@@ -3973,7 +3972,7 @@ pub(crate) mod scalar_loans {
     }
 
     pub(crate) fn satisfies_source_restriction(
-        value: TerminalScalarValue,
+        value: &TerminalScalarValue,
         field: &StructuralFieldType,
         encoding: Option<PrimitiveStorageEncoding>,
     ) -> bool {
@@ -3981,8 +3980,8 @@ pub(crate) mod scalar_loans {
             Some(encoding) => field
                 .scalar_type()
                 .ok_or(malformed())
-                .and_then(|scalar| encoding.source_value(value, scalar)),
-            None => Ok(value),
+                .and_then(|scalar| encoding.source_value(value.clone(), scalar)),
+            None => Ok(value.clone()),
         };
         source.is_ok_and(|source| source.satisfies_field(field))
     }
@@ -4066,13 +4065,13 @@ pub(crate) mod scalar_loans {
             let restriction = execution.captured_scalar_restriction(&storage, access, None)?;
             if let (Some(field), Some(encoding)) = (&restriction, storage.encoding) {
                 let source_type = field.scalar_type().ok_or(malformed())?;
-                let source_value = encoding.source_value(original, source_type)?;
+                let source_value = encoding.source_value(original.clone(), source_type)?;
                 if source_value != execution.endpoint_scalar(source, &storage.endpoint)? {
                     return Err(malformed());
                 }
             }
             if restriction.as_ref().is_some_and(|field| {
-                !satisfies_source_restriction(original, field, storage.encoding)
+                !satisfies_source_restriction(&original, field, storage.encoding)
             }) {
                 return Err(malformed());
             }
@@ -4083,7 +4082,7 @@ pub(crate) mod scalar_loans {
                 argument_index,
                 field_path: field_path.clone(),
                 access,
-                value: original,
+                value: original.clone(),
                 restriction: restriction.clone(),
                 stored_scalar: storage.storage_scalar(),
                 encoding: storage.encoding,
@@ -4119,19 +4118,23 @@ pub(crate) mod scalar_loans {
                     || buffer.field_path != binding.field_path
                     || buffer.access != binding.access
                     || buffer.value.scalar_type() != binding.scalar_type
-                    || !terminal_scalar_belongs_to_type(buffer.value)
+                    || !terminal_scalar_belongs_to_type(&buffer.value)
                     || buffer.stored_scalar != binding.storage.storage_scalar()
                     || buffer.encoding != binding.storage.encoding
                     || binding.storage.storage_scalar().is_some_and(|stored| {
                         !crate::storage::primitive_storage::scalar_fits_storage(
                             stored,
-                            buffer.value,
+                            &buffer.value,
                         )
                     })
                     || (binding.access == StructuralAccess::SharedBorrow
                         && buffer.value != binding.original)
                     || binding.restriction.as_ref().is_some_and(|field| {
-                        !satisfies_source_restriction(buffer.value, field, binding.storage.encoding)
+                        !satisfies_source_restriction(
+                            &buffer.value,
+                            field,
+                            binding.storage.encoding,
+                        )
                     })
                 {
                     return Err(malformed());
@@ -4147,9 +4150,9 @@ pub(crate) mod scalar_loans {
                     binding.shared_view,
                 )?;
                 let expected = if binding.direct_original {
-                    buffer.value
+                    buffer.value.clone()
                 } else {
-                    binding.original
+                    binding.original.clone()
                 };
                 if (binding.direct_original && buffer.original_storage.is_none())
                     || current != expected

@@ -216,11 +216,11 @@ pub(crate) fn emit_realization_object(
     let runtime_provisions = runtime_provisions
         .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::encode));
     let hosted_entry = hosted_entry
-        .map(native_encoding::hosted_program::encode_hosted_program_entry)
+        .map(native_encoding::encode)
         .transpose()
         .map_err(|error| vec![error])?;
     let physical_entry = physical_entry
-        .map(native_encoding::physical_entry::encode_physical_entry)
+        .map(native_encoding::encode)
         .transpose()
         .map_err(|error| vec![error])?;
     let encoded = BodyRoster {
@@ -234,11 +234,11 @@ pub(crate) fn emit_realization_object(
     let runtime_provisions = runtime_provisions
         .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::place));
     let hosted_entry = hosted_entry
-        .map(placement::program_entry_layout::resolve_hosted_program)
+        .map(placement::resolve)
         .transpose()
         .map_err(|error| vec![error])?;
     let physical_entry = physical_entry
-        .map(placement::program_entry_layout::resolve_physical_program)
+        .map(placement::resolve)
         .transpose()
         .map_err(|error| vec![error])?;
     let layouts = encoded.try_map(
@@ -247,10 +247,8 @@ pub(crate) fn emit_realization_object(
     )?;
     let runtime_provisions = runtime_provisions
         .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::construct));
-    let hosted_entry =
-        hosted_entry.map(object_file::program_entry_object::build_hosted_program_object);
-    let physical_entry =
-        physical_entry.map(object_file::program_entry_object::build_physical_program_object);
+    let hosted_entry = hosted_entry.map(object_file::publish);
+    let physical_entry = physical_entry.map(object_file::publish);
     let objects = observation.timings.measure(
         artifacts::compile_timings::StageMeta::new("Native 14", "PlacedFunctions", "BodyObjects"),
         || {

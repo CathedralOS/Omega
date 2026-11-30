@@ -1,0 +1,222 @@
+use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::obligation_provenance;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::scaled_element_index;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::{
+    Builder, IntegerSign, LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId,
+    SelectedInstructionProvenance, SelectedMemoryAccessRole, VirtualRegisterId, memory,
+};
+use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
+use crate::instruction_selection::structural_inputs::structural_reference_input::element_leaf_geometry;
+use terminal_psi::StructuralTypeShape;
+
+pub(crate) fn element_observation(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    match &row.kind {
+        LegalizedScalarInstructionKind::ElementViewRead { .. } => {
+            element_view_read(function, builder, row)
+        }
+        LegalizedScalarInstructionKind::ElementViewLength {
+            source,
+            length_byte_offset,
+            ..
+        } => {
+            if source.path.is_empty() && builder.transport.element_view(source.place).is_some() {
+                element_view_length(builder, row, source.place, *length_byte_offset)
+            } else {
+                crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::read(
+                    function, builder, row,
+                )
+            }
+        }
+        _ => Err(invalid()),
+    }
+}
+
+fn element_view_read(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let LegalizedScalarInstructionKind::ElementViewRead {
+        source: ref descriptor,
+        index,
+        length,
+        obligation,
+        accepted_fact,
+        ref path,
+        ref indices,
+    } = row.kind
+    else {
+        return Err(invalid());
+    };
+    let definition = row.result.ok_or_else(|| invalid())?;
+    let (_, index_register, _, index_type) = builder.resolve(index).ok_or_else(|| invalid())?;
+    if index_type
+        != semantic_vocabulary::ClosedScalarType::Integer(
+            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
+                .map_err(|_| invalid())?,
+        )
+    {
+        return Err(invalid());
+    }
+    let source = descriptor.place;
+    let Some((geometry, StructuralTypeShape::ElementView { element, .. })) =
+        descriptor_operands::source_geometry(function, descriptor)
+    else {
+        return Err(invalid());
+    };
+    let stride = if let Some(view) = descriptor
+        .path
+        .is_empty()
+        .then(|| builder.transport.element_view(source))
+        .flatten()
+    {
+        view.element_stride
+    } else {
+        descriptor_operands::element_stride(function, descriptor).ok_or_else(invalid)?
+    };
+    let (byte_offset, byte_count) = element_leaf_geometry(
+        element,
+        path,
+        definition.scalar_type.as_checking(),
+        function.geometry(),
+    )
+    .ok_or_else(invalid)?;
+    if !crate::instruction_selection::structural_inputs::runtime_indices_match(
+        indices,
+        &geometry.elements,
+    ) {
+        return Err(invalid());
+    }
+    let pointer = descriptor_operands::backing(function, builder, row, descriptor, indices)?;
+    let physical_index = scaled_element_index(
+        builder,
+        source,
+        stride,
+        index_register,
+        index,
+        length,
+        obligation,
+        accepted_fact,
+        row,
+    )?;
+    let output = builder.register(
+        definition.value,
+        definition.definition_site,
+        definition.scalar_type,
+    )?;
+    let address = transport_register(builder, source, 0)?;
+    builder.emit_byte_view_address(
+        pointer,
+        physical_index,
+        address,
+        obligation_provenance(row, &[index, length], &[obligation]),
+    )?;
+    let (address, displacement) =
+        crate::instruction_selection::selection::construction::scalar_graph::structural::memory_pointer(
+            builder,
+            row,
+            source,
+            address,
+            byte_offset,
+            byte_count,
+        )?;
+    memory(
+        builder,
+        row,
+        source,
+        byte_offset,
+        byte_count,
+        SelectedMemoryAccessRole::ReadElementView {
+            index,
+            length,
+            obligation,
+            accepted_fact,
+        },
+    )?;
+    let (kind, constraint) =
+        load_transfer(&builder.constraints.keys, byte_count, displacement).ok_or_else(invalid)?;
+    builder.emit(
+        kind,
+        constraint.ok_or_else(|| invalid())?,
+        &[address, output],
+        operation_provenance(row, vec![index, length, definition.value]),
+    )?;
+    crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::normalize_storage_load(builder, definition, output)
+}
+
+fn element_view_length(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    source: PlaceId,
+    length_byte_offset: u32,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    if length_byte_offset != 8 {
+        return Err(invalid());
+    }
+    let definition = row.result.ok_or_else(|| invalid())?;
+    if definition.scalar_type
+        != semantic_vocabulary::ClosedScalarType::Integer(
+            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
+                .map_err(|_| invalid())?,
+        )
+    {
+        return Err(invalid());
+    }
+    let output = builder.register(
+        definition.value,
+        definition.definition_site,
+        definition.scalar_type,
+    )?;
+    let view = builder
+        .transport
+        .element_view(source)
+        .copied()
+        .ok_or_else(|| invalid())?;
+    builder.emit_copy_i64(
+        view.element_length,
+        output,
+        SelectedInstructionProvenance {
+            operations: vec![row.operation],
+            values: vec![definition.value, view.root_length],
+            ..Default::default()
+        },
+    )?;
+    Ok(output)
+}
+
+pub(crate) fn element_backing_pointer(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    source: PlaceId,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    if let Some(view) = builder.transport.element_view(source) {
+        return Ok(view.backing_pointer);
+    }
+    let descriptor = builder
+        .transport
+        .pointers
+        .iter()
+        .find(|(place, _)| *place == source)
+        .map(|(_, register)| *register)
+        .ok_or_else(|| invalid())?;
+    let pointer = transport_register(builder, source, 0)?;
+    memory(
+        builder,
+        row,
+        source,
+        0,
+        8,
+        SelectedMemoryAccessRole::ReadPlace,
+    )?;
+    builder.emit_load64(0, descriptor, pointer, provenance(row))?;
+    Ok(pointer)
+}

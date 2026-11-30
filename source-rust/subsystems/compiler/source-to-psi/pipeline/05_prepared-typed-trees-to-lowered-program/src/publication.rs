@@ -4,14 +4,14 @@ pub(crate) mod calling;
 pub(crate) mod claims;
 pub(crate) mod proof_scope;
 pub(crate) mod reach;
-pub mod selection_questions;
+pub(crate) mod selection_questions;
 
 use crate::Elaboration;
 use semantic_vocabulary::MachineId;
 
-pub use lowered_source_publication::{
-    DesignatedOperands, RequirementInvocation, RequirementReview, RequirementReviewMetadata,
-    RequirementService, SourceCorrespondence, SourceFormCorrespondence,
+pub use lowered_source_publication::DesignatedOperands;
+pub(crate) use lowered_source_publication::{
+    RequirementReview, RequirementReviewMetadata, RequirementService, SourceFormCorrespondence,
 };
 
 pub(crate) struct PreparedProgram<'source> {
@@ -24,6 +24,7 @@ pub(crate) struct PreparedProgram<'source> {
     pub prepared_applications: Vec<(MachineId, crate::declare::PreparedApplication)>,
     pub forwarded_calls: arena::IdTable<MachineId, Vec<terminal_psi::ClosedForwardedCall>>,
     pub callback_witnesses: Vec<crate::CallbackWitness>,
+    pub installed_interrupt_sites: Vec<(MachineId, semantic_vocabulary::OperationId, usize)>,
     pub pending_publication: Option<PendingSourcePublication<'source>>,
 }
 

@@ -2,8 +2,8 @@
 
 use crate::declaration_selection::CapturedNativeIntent;
 use build_model::receipts::NativeBuildEvaluation;
-use checked_program_to_psi::provider_choice_inputs::{NativeBindingSelection, NativeBuildSupply};
 use diagnostics::Diagnostic;
+use provider_choice_inputs::{NativeBindingSelection, NativeBuildSupply};
 use retained_product_selections::CapturedNativeDeclaration;
 use std::sync::Arc;
 use typed_trees::TypedTrees;

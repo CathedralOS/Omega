@@ -1,0 +1,609 @@
+/*
+We select place-backed structural operations in the ordinary instruction stream,
+managing per-function `Transport` state and dispatching record, case, array,
+local-storage, reference, runtime-address, activation-claim, and native-code-layout
+operations alongside the view/byte (`selection_views_and_bytes`), access-lifecycle
+(`selection_access_lifecycles`), and interrupt (`selection_interrupts`) modules.
+*/
+
+pub(crate) use crate::instruction_selection::SelectedInstructionError;
+pub(crate) use crate::instruction_selection::selection::byte_view_homes::ByteViewHomes;
+pub(crate) use crate::instruction_selection::selection::construction::scalar_graph::call_arguments::{
+    invocation_memory_origin, invocation_provenance,
+};
+pub(crate) use crate::instruction_selection::selection::construction::scalar_graph::{
+    Builder, IntegerSign, LegalizedScalarInstructionKind, ScalarType, SelectedBlockId,
+    SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance, ValueLocation,
+    VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+};
+pub(crate) use crate::instruction_selection::selection::element_view_homes::ElementViewHomes;
+pub(crate) use calling_conventions::IndirectPointerLocation;
+pub(crate) use legalized_operations::LegalizedScalarInstruction;
+pub(crate) use optimization_core::AcceptedObligationFactIdentity;
+pub(crate) use selected_instructions::{
+    SelectedBoundarySettlement, SelectedCallContract, SelectedMemoryAccess,
+    SelectedMemoryAccessRole, SelectedOutgoingArgumentSlot,
+};
+pub(crate) use semantic_vocabulary::{
+    IntegerType, IntegerValue, ObligationId, OperationId, PlaceId, ValueId,
+};
+pub(crate) use terminal_psi::StructuralAccess;
+
+pub(crate) mod block_views;
+pub(crate) mod entry;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_access_lifecycles as access_lifecycles;
+pub(crate) use block_views::block_entry;
+pub(crate) use entry::entry;
+pub(crate) mod atomic_outcome;
+pub(crate) mod run_partition;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_concatenation;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_copy;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_field_read;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_field_store;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_view_field_store;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::byte_views;
+pub(crate) mod descriptor_operands;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_interrupts::interrupt_installation;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_interrupts::interrupt_installation_calls;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_interrupts::interrupt_installation_guards;
+pub(crate) mod leaf_copy;
+pub(crate) mod literals;
+pub(crate) mod local_storage;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_interrupts::static_interrupts;
+
+pub(crate) fn establish_atomic_outcome(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+    observed: VirtualRegisterId,
+    expected: VirtualRegisterId,
+    scalar: semantic_vocabulary::ClosedScalarType,
+) -> Result<(), SelectedInstructionError> {
+    atomic_outcome::establish(source, row, builder, observed, expected, scalar)
+}
+pub(crate) mod activation_storage;
+pub(crate) mod native_code_layout;
+pub(crate) use local_storage::{byte_field_argument, fixed_array_argument};
+pub(crate) mod case_membership;
+pub(crate) mod descriptor_tables;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::element_establishment;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::element_view_write;
+pub(in crate::instruction_selection) use crate::instruction_selection::selection_views_and_bytes::element_views;
+pub(crate) mod primitive_locals;
+pub(crate) use case_membership::observe;
+pub(crate) use descriptor_tables::emit as descriptor_tables;
+pub(crate) mod indirect_results;
+pub(crate) mod record;
+pub(crate) mod reference;
+pub(crate) use local_storage::descriptor as stage_descriptor;
+pub(crate) mod ieee_float_classify;
+pub(crate) mod packed_integer;
+pub(crate) mod scalar_array;
+pub(crate) mod scalar_case;
+
+pub(crate) mod structural_array;
+pub(crate) mod structural_local;
+pub(crate) mod zero_fill;
+pub(crate) mod zeroed;
+pub(crate) use primitive_locals::{global_descriptor_table, read};
+pub(crate) mod encoded_scalar;
+pub(crate) mod fragmented_scalar;
+pub(crate) mod runtime_address;
+pub(crate) mod scalar_store;
+pub(crate) mod subslice;
+
+pub(crate) use byte_field_read::read_byte as byte_field_read;
+pub(crate) use byte_views::{byte_equal, byte_observation, byte_predicate};
+pub(crate) use element_views::element_observation;
+
+#[derive(Default)]
+pub(crate) struct Transport {
+    pub(crate) parameter_homes: Vec<bool>,
+    pub(crate) result_pointer: Option<VirtualRegisterId>,
+    pub pointers: Vec<(PlaceId, VirtualRegisterId)>,
+    pub(crate) views: Vec<ByteViewHomes>,
+    pub(crate) element_views: Vec<ElementViewHomes>,
+    pub fragments: Vec<(PlaceId, u32, VirtualRegisterId)>,
+    pub slots: Vec<SelectedOutgoingArgumentSlot>,
+    pub local_slots: Vec<selected_instructions::SelectedLocalStorageSlot>,
+    pub calls: Vec<SelectedCallContract>,
+    pub normalized_foreign_calls: Vec<selected_instructions::SelectedNormalizedForeignCall>,
+    pub memory: Vec<SelectedMemoryAccess>,
+    pub settlements: Vec<SelectedBoundarySettlement>,
+    pub(crate) owned_copies: Vec<OwnedCopy>,
+}
+
+/// A whole copy of an owned block parameter into a fresh slot, which
+/// `shared_parameters::share` may dissolve once it knows neither copy is
+/// written.
+pub(crate) struct OwnedCopy {
+    pub(crate) operation: OperationId,
+    pub(crate) slot: selected_instructions::LocalStorageSlotId,
+    pub(crate) place: PlaceId,
+    pub(crate) source: VirtualRegisterId,
+    /// The instructions that copy the bytes, by position.
+    pub(crate) instructions: std::ops::Range<u32>,
+}
+
+impl Transport {
+    pub(crate) fn push_structural_local_slot(
+        &mut self,
+        operation: OperationId,
+        place: PlaceId,
+        byte_size: u32,
+        alignment: u16,
+    ) -> selected_instructions::LocalStorageSlotId {
+        let id = selected_instructions::LocalStorageSlotId::Structural { operation, place };
+        self.local_slots
+            .push(selected_instructions::SelectedLocalStorageSlot {
+                id,
+                byte_size,
+                alignment,
+            });
+        id
+    }
+
+    pub(crate) fn view(&self, place: PlaceId) -> Option<&ByteViewHomes> {
+        self.views.iter().find(|view| view.place == place)
+    }
+
+    pub(crate) fn element_view(&self, place: PlaceId) -> Option<&ElementViewHomes> {
+        self.element_views.iter().find(|view| view.place == place)
+    }
+}
+
+#[track_caller]
+pub(crate) fn invalid() -> SelectedInstructionError {
+    SelectedInstructionError::custody()
+}
+
+pub(crate) fn transport_register(
+    builder: &mut Builder<'_>,
+    place: PlaceId,
+    byte_offset: u32,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    crate::instruction_selection::selection::construction::scalar_graph::structural_case::register(
+        builder,
+        place,
+        byte_offset,
+        64,
+        false,
+    )
+}
+
+pub(crate) fn scaled_element_index(
+    builder: &mut Builder<'_>,
+    place: PlaceId,
+    stride: u32,
+    index_register: VirtualRegisterId,
+    index: ValueId,
+    length: ValueId,
+    obligation: ObligationId,
+    accepted_fact: AcceptedObligationFactIdentity,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let view = builder.transport.element_view(place).copied();
+    let stride_register = transport_register(builder, place, 0)?;
+    let scaled_index = transport_register(builder, place, 0)?;
+    builder.emit_materialize_i64(
+        IntegerValue::Unsigned(u128::from(stride)),
+        stride_register,
+        obligation_provenance(row, &[index, length], &[obligation]),
+    )?;
+    builder.emit(
+        SelectedInstructionKind::WrappingMultiplyI64,
+        builder.constraints.keys.multiply_i64,
+        &[index_register, stride_register, scaled_index],
+        obligation_provenance(row, &[index, length], &[obligation]),
+    )?;
+    let physical_index = if let Some(view) = view {
+        let offset = transport_register(builder, place, 0)?;
+        builder.emit(
+            SelectedInstructionKind::ExactAddI64 {
+                obligation,
+                accepted_fact,
+            },
+            builder.constraints.keys.add_i64,
+            &[view.byte_offset, scaled_index, offset],
+            obligation_provenance(row, &[index, length, view.root_length], &[obligation]),
+        )?;
+        offset
+    } else {
+        scaled_index
+    };
+    Ok(physical_index)
+}
+
+pub(crate) fn place_pointer(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: PlaceId,
+    byte_offset: u32,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    place_pointer_at_site(builder, invocation_provenance(row), place, byte_offset)
+}
+
+pub(crate) fn place_pointer_at_site(
+    builder: &mut Builder<'_>,
+    provenance: SelectedInstructionProvenance,
+    place: PlaceId,
+    byte_offset: u32,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let incoming = builder
+        .transport
+        .pointers
+        .iter()
+        .find(|(source, _)| *source == place)
+        .map(|(_, pointer)| *pointer);
+    let input = if let Some(pointer) = incoming {
+        pointer
+    } else {
+        let mut homes = builder
+            .transport
+            .local_slots
+            .iter()
+            .filter(|home| home.id.structural_place() == Some(place));
+        let home = homes
+            .next()
+            .ok_or_else(|| {
+                SelectedInstructionError::custody_because(
+                    "address transport has neither an incoming pointer nor a local aggregate home",
+                )
+            })?
+            .clone();
+        if homes.next().is_some() {
+            return Err(invalid());
+        }
+        let pointer = transport_register(builder, place, 0)?;
+        let origin = match (
+            provenance.operations.as_slice(),
+            provenance.edges.as_slice(),
+        ) {
+            ([operation], []) => {
+                selected_instructions::SelectedMemoryAccessOrigin::Operation(*operation)
+            }
+            ([], [edge]) => selected_instructions::SelectedMemoryAccessOrigin::Edge(*edge),
+            _ => return Err(invalid()),
+        };
+        memory_at_origin(
+            builder,
+            origin,
+            place,
+            0,
+            home.byte_size,
+            SelectedMemoryAccessRole::AddressLocal { slot: home.id },
+        )?;
+        builder.emit_local_frame_address(home.id, pointer, provenance.clone())?;
+        pointer
+    };
+    let output = transport_register(builder, place, byte_offset)?;
+    transport_at_byte_offset(builder, input, output, byte_offset, provenance)
+}
+
+pub(crate) fn view_element_pointer(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: PlaceId,
+    byte_offset: u32,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let input = runtime_address::projection_base(source, builder, row, place, byte_offset)?
+        .ok_or_else(|| invalid())?;
+    let output = transport_register(builder, place, byte_offset)?;
+    transport_at_byte_offset(
+        builder,
+        input,
+        output,
+        byte_offset,
+        invocation_provenance(row),
+    )
+}
+
+pub(crate) fn operation(
+    function: usize,
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    block: SelectedBlockId,
+    block_start: usize,
+    row: &LegalizedScalarInstruction,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    builder: &mut Builder<'_>,
+) -> Result<bool, SelectedInstructionError> {
+    use crate::instruction_selection::selection_scalar_graph::{normalized_foreign, unit_call};
+    use LegalizedScalarInstructionKind as Kind;
+    match &row.kind {
+        Kind::InstallStaticInterrupt { .. } => {
+            interrupt_installation::emit(function, source, row, builder)?
+        }
+        Kind::IeeeFloatClassify { .. } => ieee_float_classify::establish(source, builder, row)?,
+        Kind::EstablishByteSequenceConcatenation { .. } => {
+            byte_concatenation::establish(source, builder, row)?
+        }
+        Kind::StructuralByteSequenceFieldByteStore { .. } => {
+            byte_field_store::replace_byte(source, builder, row)?
+        }
+        Kind::ByteSequenceStore { .. } | Kind::StructuralByteSequenceFieldStore { .. } => {
+            byte_field_store::replace(source, builder, row)?
+        }
+        Kind::StructuralByteViewFieldStore { .. } => {
+            byte_view_field_store::replace(source, builder, row)?
+        }
+        Kind::ByteSequenceWrite { .. } => byte_views::write(source, builder, row)?,
+        Kind::ElementViewWrite { .. } => element_view_write::write(source, builder, row)?,
+        Kind::EstablishPrimitiveLocal { .. } | Kind::PrimitiveLocalStore { .. } => {
+            primitive_locals::write(source, row, builder)?
+        }
+        Kind::EstablishRecord { .. } => record::establish(source, row, builder)?,
+        Kind::StaticInterrupt { .. } => static_interrupts::emit(source, row, builder)?,
+        Kind::AccessLifecycle { .. } => access_lifecycles::emit(source, row, builder)?,
+        Kind::EstablishCase { .. } => scalar_case::establish(source, row, builder)?,
+        Kind::StructuralLeafCopy { .. } => leaf_copy::copy(source, row, builder)?,
+        Kind::StoreStructuralField { .. } => leaf_copy::reseat(source, row, builder)?,
+        Kind::PackedIntegerUnary { .. } | Kind::PackedIntegerBinary { .. } => {
+            packed_integer::emit(source, row, builder)?
+        }
+        Kind::EstablishStructuralArray { .. } => structural_array::establish(source, row, builder)?,
+        Kind::EstablishScalarArray { .. } => scalar_array::establish(source, row, builder)?,
+        Kind::EstablishZeroedStructural { .. } => zeroed::establish(source, row, builder)?,
+        Kind::EstablishStructuralLocal { .. } => structural_local::establish(source, row, builder)?,
+        Kind::StructuralScalarFieldStore { .. } | Kind::WriteOnlyPrimitiveStore { .. } => {
+            scalar_store::emit(source, row, builder)?
+        }
+        Kind::EstablishActivationClaim { .. }
+        | Kind::SplitActivationClaim { .. }
+        | Kind::MergeActivationClaim { .. }
+        | Kind::ReleaseActivationClaim { .. } => activation_storage::emit(source, builder, row)?,
+        Kind::SplitRun { .. } | Kind::MergeRun { .. } => run_partition::emit(builder, row)?,
+        Kind::EstablishNativeCodeLayout { .. } => {
+            native_code_layout::establish(source, builder, row)?
+        }
+        Kind::EstablishByteSequenceLiteral { .. } => literals::establish(builder, row)?,
+        Kind::ByteSequenceSubslice { .. } | Kind::ElementViewSubslice { .. } => {
+            subslice::create(source, builder, row)?
+        }
+        Kind::EstablishElementView { .. } => {
+            element_establishment::establish(source, builder, row)?
+        }
+        Kind::BorrowAt { .. } => reference::borrow_at(source, row, builder)?,
+        Kind::UpgradeMutability { result, .. }
+            if source
+                .geometry()
+                .declaration(result.structural_type)
+                .is_ok_and(|ty| ty.shape.is_view_descriptor()) =>
+        {
+            descriptor_operands::upgrade(source, builder, row)?
+        }
+        Kind::UpgradeMutability { .. }
+        | Kind::EstablishReference { .. }
+        | Kind::EstablishAccessReference { .. } => reference::establish(source, row, builder)?,
+        Kind::ElementViewFixedArray { .. } => {
+            reference::establish_view_window(source, row, builder)?
+        }
+        Kind::NormalizedForeignCall(_) => {
+            normalized_foreign::emit(function, source, row, environment, builder)?
+        }
+        Kind::ReleaseReference { .. }
+        | Kind::DecomposeStructuralValue { .. }
+        | Kind::EstablishTrivialAffineLocal { .. } => {
+            if row.result.is_some() {
+                return Err(invalid());
+            }
+        }
+        Kind::BoundarySettlement(settlement) => {
+            if row.result.is_some()
+                || row.operation != settlement.operation
+                || row.effect != settlement.effect
+                || row.ownership != settlement.ownership
+                || row.work != settlement.work
+            {
+                return Err(invalid());
+            }
+            let instruction_index = builder
+                .instructions
+                .len()
+                .checked_sub(block_start)
+                .ok_or_else(|| invalid())?;
+            builder
+                .transport
+                .settlements
+                .push(SelectedBoundarySettlement {
+                    block,
+                    instruction_index: instruction_index.try_into().map_err(|_| invalid())?,
+                    settlement:
+                        selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(
+                            settlement.clone(),
+                        ),
+                });
+        }
+        _ if row.result.is_some() => return Ok(false),
+        Kind::Call(_) => unit_call::emit(function, source, row, environment, builder)?,
+        _ => return Err(invalid()),
+    }
+    Ok(true)
+}
+
+pub(crate) fn provenance(
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+) -> SelectedInstructionProvenance {
+    invocation_provenance(row)
+}
+
+pub(crate) fn operation_provenance(
+    row: &LegalizedScalarInstruction,
+    values: Vec<ValueId>,
+) -> SelectedInstructionProvenance {
+    SelectedInstructionProvenance {
+        operations: vec![row.operation],
+        values,
+        work: row.work.clone(),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn obligation_provenance(
+    row: &LegalizedScalarInstruction,
+    values: &[ValueId],
+    obligations: &[ObligationId],
+) -> SelectedInstructionProvenance {
+    SelectedInstructionProvenance {
+        operations: vec![row.operation],
+        values: values.to_vec(),
+        obligations: obligations.to_vec(),
+        ..Default::default()
+    }
+}
+/// Store the scalar's exact byte extent, including unrounded three- through seven-byte words.
+#[allow(clippy::too_many_arguments)]
+fn store_scalar_to_place(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    place: PlaceId,
+    pointer: VirtualRegisterId,
+    offset: u32,
+    width: u8,
+    value: ValueId,
+    register: VirtualRegisterId,
+) -> Result<(), SelectedInstructionError> {
+    if width.is_power_of_two() {
+        return record::store(
+            builder,
+            row,
+            place,
+            pointer,
+            offset,
+            width,
+            register,
+            vec![value],
+            Vec::new(),
+        );
+    }
+    fragmented_scalar::store_container(
+        builder,
+        row,
+        place,
+        pointer,
+        offset,
+        u32::from(width),
+        fragmented_scalar::StorageAccess::Place {
+            indices: &[],
+            byte_offset: 0,
+        },
+        register,
+        Some(value),
+    )
+}
+
+pub(crate) fn memory_pointer(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: PlaceId,
+    pointer: VirtualRegisterId,
+    byte_offset: u32,
+    byte_size: u32,
+) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
+    displaced_memory_pointer(
+        builder,
+        place,
+        pointer,
+        byte_offset,
+        byte_size,
+        provenance(row),
+    )
+}
+
+pub(crate) fn displaced_memory_pointer(
+    builder: &mut Builder<'_>,
+    place: PlaceId,
+    pointer: VirtualRegisterId,
+    byte_offset: u32,
+    byte_size: u32,
+    provenance: SelectedInstructionProvenance,
+) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
+    if builder
+        .environment
+        .admits_pointer_displacement(byte_offset, byte_size)
+    {
+        return Ok((pointer, byte_offset));
+    }
+    let address = transport_register(builder, place, byte_offset)?;
+    builder.emit_address_offset(byte_offset, pointer, address, provenance)?;
+    Ok((address, 0))
+}
+
+pub(crate) fn memory(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: PlaceId,
+    byte_offset: u32,
+    byte_count: u32,
+    role: SelectedMemoryAccessRole,
+) -> Result<(), SelectedInstructionError> {
+    memory_at_origin(
+        builder,
+        invocation_memory_origin(row),
+        place,
+        byte_offset,
+        byte_count,
+        role,
+    )
+}
+
+pub(crate) fn memory_at_origin(
+    builder: &mut Builder<'_>,
+    origin: selected_instructions::SelectedMemoryAccessOrigin,
+    place: PlaceId,
+    byte_offset: u32,
+    byte_count: u32,
+    role: SelectedMemoryAccessRole,
+) -> Result<(), SelectedInstructionError> {
+    builder.transport.memory.push(SelectedMemoryAccess {
+        instruction: SelectedInstructionId(
+            builder
+                .instructions
+                .len()
+                .try_into()
+                .map_err(|_| invalid())?,
+        ),
+        origin,
+        place,
+        byte_offset,
+        byte_count,
+        role,
+    });
+    Ok(())
+}
+
+pub(crate) fn transport_at_byte_offset(
+    builder: &mut Builder<'_>,
+    input: VirtualRegisterId,
+    output: VirtualRegisterId,
+    byte_offset: u32,
+    provenance: SelectedInstructionProvenance,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    builder.emit(
+        if byte_offset == 0 {
+            SelectedInstructionKind::CopyI64
+        } else {
+            SelectedInstructionKind::AddressOffset { byte_offset }
+        },
+        if byte_offset == 0 {
+            builder.constraints.keys.copy_i64
+        } else {
+            builder
+                .constraints
+                .keys
+                .address_offset
+                .ok_or_else(|| invalid())?
+        },
+        &[input, output],
+        provenance,
+    )?;
+    Ok(output)
+}
+
+pub(crate) fn storage_address(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    primitive_locals::address(source, builder, row)
+}

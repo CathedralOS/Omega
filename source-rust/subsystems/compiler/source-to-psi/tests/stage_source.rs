@@ -930,6 +930,51 @@ fn a_generic_call_forwards_the_callers_const_service_argument() {
 }
 
 #[test]
+fn applied_service_reaches_none_and_transitive_parent_closure() {
+    let package = PackageKeyIdentity::from_digest([0x73; 32]).unwrap();
+    let source = r#"
+        public trait Ordinary<const Id: u64> {}
+        public boundary trait Parent<const Id: u64> {
+            machine ping() reaches Parent<Id> crashes none;
+        }
+        public boundary trait Child<const Id: u64>: Parent<0u64> + Ordinary<Id> {}
+        public boundary trait GrandChild<const Id: u64>: Child<Id> + Ordinary<Id> {}
+        public boundary trait Silent<const Id: u64> {
+            machine total() -> u64 reaches none crashes none;
+        }
+        public machine quiet_caller() -> u64 reaches none crashes none {
+            Silent::<17u64>::total()
+        }
+        public machine closed_parent_caller() reaches GrandChild<17u64> crashes none {
+            Parent::<0u64>::ping();
+        }
+    "#;
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None).expect(
+        "reaches none requirement adds no reach and transitive parent closure substitutes 0u64",
+    );
+
+    let wrong_parent = source.replace("Parent::<0u64>::ping();", "Parent::<17u64>::ping();");
+    let (files, root) = captured(package, &wrong_parent);
+    assert!(
+        compile(product(files, root, package, &[]).unwrap(), None).is_err(),
+        "GrandChild<17u64> closes to Parent<0u64>, not Parent<17u64>"
+    );
+
+    let bare_service = source.replace("reaches GrandChild<17u64>", "reaches GrandChild");
+    let (files, root) = captured(package, &bare_service);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None)
+        .expect_err("bare parameterized boundary trait must reject");
+    assert!(
+        errors.iter().any(|error| {
+            error.message.contains("requires an explicit application")
+                && error.message.contains("GrandChild<Id>")
+        }),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn recursion_substitutes_a_forwarded_callbacks_published_reach() {
     let package = PackageKeyIdentity::from_digest([0x7a; 32]).unwrap();
     let source =

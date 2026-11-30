@@ -1,11 +1,18 @@
 use crate::TerminalIdentityIndex;
 use crate::digest_encoder::DomainDigestEncoder;
-use psi_effect_contracts::ContractDependency;
-use semantic_vocabulary::{MachineId, ServiceId};
+use psi_effect_contracts::{
+    ContractDependency, PortableWriteEntry, PortableWriteFrameDependency,
+    PortableWriteFrameMapping, PortableWriteFrameTarget, WriteFrameBinderMapping,
+    WriteFrameDependency, WriteFrameTarget, validate_published_write_frame_dependency,
+};
+use semantic_vocabulary::{MachineId, ServiceId, StructuralFieldId};
+
+pub type ClosedWriteFrameDependency = WriteFrameDependency<StructuralFieldId>;
 
 /// The template publishes each binder's admissible reach, independently of
 /// the callable chosen for this application. Use the service identities
 /// rather than their module-local coordinates in the commitment.
+#[allow(clippy::too_many_arguments)]
 pub fn closed_reach_template_commitment<'parameter, 'identity>(
     base: [u8; 32],
     parameters: impl IntoIterator<Item = &'parameter ClosedReachParameter>,
@@ -13,7 +20,9 @@ pub fn closed_reach_template_commitment<'parameter, 'identity>(
     blocking: &ContractDependency<bool, Vec<u32>>,
     crashes: &[ContractDependency<bool, Vec<u32>>; 2],
     termination: &ContractDependency<bool, Vec<u32>>,
+    write_frame: &ClosedWriteFrameDependency,
     service_identity: impl Fn(ServiceId) -> Option<&'identity str>,
+    write_path: impl Fn(u32, &[StructuralFieldId]) -> Result<PortableWriteEntry, &'static str>,
 ) -> Result<[u8; 32], &'static str> {
     let mut bounds = None;
     let mut parameter_count = 0;
@@ -51,6 +60,54 @@ pub fn closed_reach_template_commitment<'parameter, 'identity>(
             }
         }
     }
+    validate_published_write_frame_dependency(write_frame, parameter_count)?;
+    let portable_write_frame: PortableWriteFrameDependency = match write_frame {
+        None => None,
+        Some(term) => {
+            let mut concrete = term
+                .concrete
+                .iter()
+                .map(|(formal, fields)| write_path(*formal, fields))
+                .collect::<Result<Vec<_>, _>>()?;
+            concrete.sort_unstable();
+            concrete.dedup();
+            let mut projections = term
+                .parameters
+                .iter()
+                .map(|projection| match projection {
+                    WriteFrameBinderMapping::Invoked { binder } => {
+                        Ok(PortableWriteFrameMapping::Invoked { binder: *binder })
+                    }
+                    WriteFrameBinderMapping::Formal {
+                        binder,
+                        callee_formal,
+                        target,
+                    } => {
+                        let target = match target {
+                            WriteFrameTarget::Opaque => PortableWriteFrameTarget::Opaque,
+                            WriteFrameTarget::Exact { formal, fields } => {
+                                PortableWriteFrameTarget::Exact(write_path(*formal, fields)?)
+                            }
+                            WriteFrameTarget::Whole { formal, fields } => {
+                                PortableWriteFrameTarget::Whole(write_path(*formal, fields)?)
+                            }
+                        };
+                        Ok(PortableWriteFrameMapping::Formal {
+                            binder: *binder,
+                            callee_formal: *callee_formal,
+                            target,
+                        })
+                    }
+                })
+                .collect::<Result<Vec<_>, &'static str>>()?;
+            projections.sort_unstable();
+            projections.dedup();
+            Some(ContractDependency {
+                concrete,
+                parameters: projections,
+            })
+        }
+    };
     psi_effect_contracts::template_contract_commitment(
         bounds.map_or(base, DomainDigestEncoder::finish),
         parameter_count,
@@ -58,6 +115,7 @@ pub fn closed_reach_template_commitment<'parameter, 'identity>(
         blocking,
         crashes,
         termination,
+        &portable_write_frame,
     )
 }
 
@@ -73,6 +131,8 @@ pub struct ClosedReachApplication {
     /// Divergence dependency term (`concrete == true` means `NotGuaranteed`;
     /// `concrete == false` means `Terminates` conditioned on `parameters`).
     pub termination_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
+    /// Write-frame dependency term over static callback binders (`None` is ceiling).
+    pub write_frame_dependency: ClosedWriteFrameDependency,
     pub specialization_commitment: [u8; 32],
     pub parameter_kinds: Vec<u8>,
     pub telescope: Vec<ClosedReachParameter>,
@@ -101,6 +161,7 @@ pub struct ClosedReachCapture {
     pub blocking_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
     pub crash_dependencies: [psi_effect_contracts::ContractDependency<bool, Vec<u32>>; 2],
     pub termination_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
+    pub write_frame_dependency: ClosedWriteFrameDependency,
     pub specialization_commitment: [u8; 32],
     pub parameter_kinds: Vec<u8>,
     pub telescope: Vec<ClosedReachParameter>,
@@ -157,6 +218,7 @@ pub struct ClosedReachMachineBinding {
     pub selected_identity: TerminalIdentityIndex,
     pub selected_contract_commitment: [u8; 32],
     pub selected_reach: Vec<ServiceId>,
+    pub selected_writes: crate::PublishedWriteFrame,
     pub callee: Option<MachineId>,
     pub schema: Option<ClosedReachSchema>,
 }

@@ -50,7 +50,7 @@ pub(crate) mod atomic_operations {
             let operand = |value| {
                 self.values
                     .get(&value)
-                    .copied()
+                    .cloned()
                     .filter(|operand: &TerminalScalarValue| operand.scalar_type() == scalar_type)
                     .ok_or(TerminalInterpretError::VerifiedValueMissing(value))
             };
@@ -78,10 +78,10 @@ pub(crate) mod atomic_operations {
                 } => Some(
                     terminal_semantics::atomic_read_modify_write(
                         arithmetic,
-                        prior.ok_or(malformed())?,
+                        prior.clone().ok_or(malformed())?,
                         operand(value)?,
                     )
-                        .ok_or(malformed())?,
+                    .ok_or(malformed())?,
                 ),
                 AtomicAccessEvent::CompareExchange {
                     expected,
@@ -93,7 +93,7 @@ pub(crate) mod atomic_operations {
                     replacement,
                     ..
                 } => {
-                    let matched = prior.ok_or(malformed())? == operand(expected)?;
+                    let matched = prior.as_ref().ok_or(malformed())? == &operand(expected)?;
                     matched.then(|| operand(replacement)).transpose()?
                 }
             };
@@ -103,6 +103,7 @@ pub(crate) mod atomic_operations {
                 }
                 _ => None,
             };
+            let replaced = replacement.is_some();
             let mut writes = PrimitiveStorageWrites::default();
             if let Some(value) = replacement {
                 writes.stage(self, place, storage, scalar_type, value)?;
@@ -122,7 +123,7 @@ pub(crate) mod atomic_operations {
                         custody,
                     )
                     .ok_or(malformed())?;
-                    let index = usize::from(replacement.is_some());
+                    let index = usize::from(replaced);
                     let result_case = cases[index].id;
                     let fields = match custody.outcome_identity.cases()[index].payload {
                         None => Vec::new(),
@@ -443,7 +444,11 @@ pub(crate) mod capabilities {
         if private_entry_ram.iter().any(|recipe| {
             recipe.terminal() != program.identity.semantic()
                 || recipe.input().machine != entry
-                || !program.catalogs.access.access_view_inputs.contains(recipe.input())
+                || !program
+                    .catalogs
+                    .access
+                    .access_view_inputs
+                    .contains(recipe.input())
         }) {
             return Err(malformed());
         }
@@ -784,7 +789,8 @@ pub(crate) mod capabilities {
                             for descriptor in &values.descriptors {
                                 let selected = program
                                     .catalogs
-                                    .execution.callables
+                                    .execution
+                                    .callables
                                     .descriptor(*descriptor)
                                     .ok_or_else(malformed)?;
                                 pending.push(selected.machine);
@@ -1265,7 +1271,7 @@ pub(crate) mod capabilities {
                 )
                 .unwrap();
                 execution.x86_flags = Some(crate::TerminalX86FlagsEnvironment::new(0x202).unwrap());
-                if let Some(input) = input {
+                if let Some(input) = input.clone() {
                     execution.values.insert(operand, input).unwrap();
                 }
                 let result = execution.resume(
@@ -1289,9 +1295,8 @@ pub(crate) mod capabilities {
             let requirement_identity = intern_identity(catalogs, "graph boundary");
             let provider_identity = intern_identity(catalogs, "graph provider");
             let candidate_identity = intern_identity(catalogs, "graph candidate");
-            catalogs
-                .interfaces.provider_candidates
-                .push(terminal_psi::ProviderCandidateConformance {
+            catalogs.interfaces.provider_candidates.push(
+                terminal_psi::ProviderCandidateConformance {
                     boundary,
                     requirement_identity,
                     source_requirement_identity: requirement_identity,
@@ -1306,7 +1311,8 @@ pub(crate) mod capabilities {
                     candidate: MachineId::new(2).unwrap(),
                     signature: terminal_psi::ProviderSignature::empty(),
                     refinement: terminal_psi::ProviderRefinement::empty(),
-                });
+                },
+            );
         }
 
         fn boundary_declaration(
@@ -1459,7 +1465,10 @@ pub(crate) mod capabilities {
                 log: Rc<Log>,
             }
             impl crate::TerminalEffectHandler for Parked {
-                fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
+                fn handle_effect(
+                    &mut self,
+                    _: &TerminalEffect,
+                ) -> Result<(), TerminalEffectRejection> {
                     panic!("a discarded guest's host operation is never handled")
                 }
                 fn poll_host_computation(
@@ -1568,9 +1577,13 @@ pub(crate) mod capabilities {
             let log = Rc::new(Log::default());
             let mut provider_supplies = TerminalRuntimeSupplies::from(selected.selection());
             provider_supplies.entry = Some(terminal_psi::TargetMachineCallable::Machine(candidate));
-            let mut binding =
-                TerminalComponentBinding::new(selected.clone(), program.clone(), provider_supplies, None)
-                    .unwrap();
+            let mut binding = TerminalComponentBinding::new(
+                selected.clone(),
+                program.clone(),
+                provider_supplies,
+                None,
+            )
+            .unwrap();
             binding
                 .bind_import(
                     host,
@@ -1619,7 +1632,10 @@ pub(crate) mod capabilities {
 
             // A late completion settles through the adapter, not through
             // resumption, and only then does the consumer close.
-            assert!(matches!(consumer.discard(), TerminalDiscardStatus::Outstanding(_)));
+            assert!(matches!(
+                consumer.discard(),
+                TerminalDiscardStatus::Outstanding(_)
+            ));
             log.finished.set(true);
             assert_eq!(consumer.discard(), TerminalDiscardStatus::Settled);
             assert_eq!(log.cancellations.get(), 1);
@@ -1697,17 +1713,19 @@ pub(crate) mod capabilities {
             boundary.structural_parameters[0].access = StructuralAccess::Owned;
             boundary.structural_parameters[0].structural_type = array;
             assert!(!boundary.requires_checked_non_observation(|id| catalogs.structural_type(id)));
-            catalogs.types.structural_types[2].shape = terminal_psi::StructuralTypeShape::FixedArray {
-                element: descriptor,
-                length: terminal_psi::ArrayExtent::Literal(1),
-            };
+            catalogs.types.structural_types[2].shape =
+                terminal_psi::StructuralTypeShape::FixedArray {
+                    element: descriptor,
+                    length: terminal_psi::ArrayExtent::Literal(1),
+                };
             assert!(boundary.requires_checked_non_observation(|id| catalogs.structural_type(id)));
             boundary.structural_parameters[0].structural_type = borrowed;
             assert!(boundary.requires_checked_non_observation(|id| catalogs.structural_type(id)));
-            catalogs.types.structural_types[1].shape = terminal_psi::StructuralTypeShape::Reference {
-                referent: borrowed,
-                access: StructuralAccess::SharedBorrow,
-            };
+            catalogs.types.structural_types[1].shape =
+                terminal_psi::StructuralTypeShape::Reference {
+                    referent: borrowed,
+                    access: StructuralAccess::SharedBorrow,
+                };
             assert!(!boundary.requires_checked_non_observation(|id| catalogs.structural_type(id)));
         }
 
@@ -1736,7 +1754,8 @@ pub(crate) mod capabilities {
         ) {
             program
                 .fixture_module_mut()
-                .interfaces.boundary_machines
+                .interfaces
+                .boundary_machines
                 .iter_mut()
                 .find(|declaration| declaration.id == boundary)
                 .unwrap()
@@ -1770,11 +1789,14 @@ pub(crate) mod capabilities {
                 semantic_vocabulary::BoundaryRequirementKind::Trait;
             catalogs.interfaces.boundary_machines[0].service_reach_is_installation_bound = true;
             let identity = intern_identity(catalogs, "X");
-            catalogs.interfaces.services.push(terminal_psi::ServiceDeclaration {
-                id: service,
-                identity,
-                parents: Vec::new(),
-            });
+            catalogs
+                .interfaces
+                .services
+                .push(terminal_psi::ServiceDeclaration {
+                    id: service,
+                    identity,
+                    parents: Vec::new(),
+                });
             // Even without a catalog candidate, an abstract requirement is
             // an unresolved installation obligation, never an implicit import.
             assert_eq!(check(&program, None).unwrap().missing_providers, [boundary]);
@@ -1800,8 +1822,8 @@ pub(crate) mod capabilities {
             assert!(
                 matches!(check(&program, Some(&installation)), Err(TerminalInterpretError::InstallationServiceReach(reason)) if reason.contains("exceeds its published upper bound"))
             );
-            program.fixture_module_mut().interfaces.boundary_machines[0].published_service_ceiling =
-                vec![service];
+            program.fixture_module_mut().interfaces.boundary_machines[0]
+                .published_service_ceiling = vec![service];
             check(&program, Some(&installation))
                 .expect("the same selected row fits the wider bound");
         }
@@ -2042,7 +2064,8 @@ pub(crate) mod capabilities {
             let missing = BoundaryMachineId::new(2).unwrap();
             program
                 .fixture_module_mut()
-                .interfaces.boundary_machines
+                .interfaces
+                .boundary_machines
                 .iter_mut()
                 .find(|declaration| declaration.id == external)
                 .unwrap()
@@ -2287,8 +2310,12 @@ pub(crate) mod capabilities {
         #[test]
         fn capability_graph_dynamic_call_refuses_external_completion_in_later_table() {
             let mut program = dynamic_program();
-            program.fixture_module_mut().execution.dynamic_dispatch.tables[0].rows[0] =
-                Some(program.resolve_entry(None).unwrap());
+            program
+                .fixture_module_mut()
+                .execution
+                .dynamic_dispatch
+                .tables[0]
+                .rows[0] = Some(program.resolve_entry(None).unwrap());
             let boundary = install_process_exit_caller(&mut program, 2);
             assert_eq!(
                 check(&program, None),
@@ -2308,7 +2335,8 @@ pub(crate) mod capabilities {
             let kind = ExternalCompletionKind::ProcessExit;
             program
                 .fixture_module_mut()
-                .interfaces.boundary_machines
+                .interfaces
+                .boundary_machines
                 .iter_mut()
                 .find(|declaration| declaration.id == boundary)
                 .unwrap()
@@ -2425,7 +2453,8 @@ pub(crate) mod capabilities {
             let catalogs = program.fixture_module_mut();
             let identity = intern_identity(catalogs, "graph cleanup carrier");
             catalogs
-                .types.structural_types
+                .types
+                .structural_types
                 .push(terminal_psi::StructuralTypeDeclaration {
                     declaration_identity: Default::default(),
                     id: structural_type,
@@ -2873,17 +2902,25 @@ pub(crate) mod content_transformations {
             }
             let mut actual = Vec::new();
             let types = module
-                .types.structural_types
+                .types
+                .structural_types
                 .iter()
                 .map(|declaration| (declaration.id, declaration))
                 .collect::<std::collections::BTreeMap<_, _>>();
             let boundaries = module
-                .types.structural_types
+                .types
+                .structural_types
                 .iter()
                 .filter_map(|declaration| declaration.owns_linear_claim.then_some(declaration.id))
-                .chain(module.types.structural_types.iter().filter_map(|declaration| {
-                    declaration.nominal_cleanup.as_ref().map(|_| declaration.id)
-                }))
+                .chain(
+                    module
+                        .types
+                        .structural_types
+                        .iter()
+                        .filter_map(|declaration| {
+                            declaration.nominal_cleanup.as_ref().map(|_| declaration.id)
+                        }),
+                )
                 .collect::<std::collections::BTreeSet<_>>();
             for parent in parents {
                 if parent.access != terminal_psi::StructuralAccess::Owned {
@@ -3978,7 +4015,6 @@ pub(crate) mod execution {
             self.result.as_ref()
         }
 
-
         pub(crate) fn scalar_value(
             &self,
             value: ValueId,
@@ -3986,17 +4022,24 @@ pub(crate) mod execution {
             let scalar = self
                 .values
                 .get(&value)
-                .copied()
+                .cloned()
                 .ok_or(TerminalInterpretError::VerifiedValueMissing(value))?;
             if let TerminalScalarValue::Callable {
                 contract,
                 descriptor,
             } = scalar
-                && (self.program.catalogs.execution.callables.contract(contract).is_none()
+                && (self
+                    .program
+                    .catalogs
+                    .execution
+                    .callables
+                    .contract(contract)
+                    .is_none()
                     || self
                         .program
                         .catalogs
-                        .execution.callables
+                        .execution
+                        .callables
                         .descriptor(descriptor)
                         .is_none_or(|selected| selected.contract != contract))
             {
@@ -4758,7 +4801,7 @@ pub(crate) mod scalar_operations {
                 let result = operation.result.expect_scalar();
                 let source = self.scalar_value(operand)?;
                 let source_type = source.scalar_type();
-                let source_value = crate::boundary::values::scalar_view_value(source)?;
+                let source_value = crate::boundary::values::scalar_view_value(&source)?;
                 let viewed =
                     ScalarRepresentationViewPair::classify(source_type, result.scalar_type)
                         .and_then(|pair| pair.view(source_value))
@@ -4904,7 +4947,7 @@ pub(crate) mod scalar_operations {
                 if raw_result.scalar_type() != ScalarType::IeeeFloat(format) {
                     return Err(malformed());
                 }
-                let raw_meaning = operand_meaning(raw_result)?;
+                let raw_meaning = operand_meaning(raw_result.clone())?;
                 let adapted = match policy {
                     FloatResultPolicy::Trapping { .. } => {
                         if FloatSemantics::apply_trapping_policy(raw_meaning).is_err() {
@@ -4915,8 +4958,8 @@ pub(crate) mod scalar_operations {
                         raw_result
                     }
                     FloatResultPolicy::Saturating { eligible, .. } => {
-                        let eligible = match self.values.get(eligible).copied() {
-                            Some(TerminalScalarValue::Boolean(eligible)) => eligible,
+                        let eligible = match self.values.get(eligible) {
+                            Some(TerminalScalarValue::Boolean(eligible)) => *eligible,
                             Some(_) => return Err(malformed()),
                             None => {
                                 return Err(TerminalInterpretError::VerifiedValueMissing(
@@ -4979,14 +5022,16 @@ pub(crate) mod scalar_operations {
         // nothing in either the Psi or the native run. `None` means neither
         // operand is a host address, so the ordinary integer rules apply.
         pub(crate) fn host_address_ordering(
-            left: TerminalScalarValue,
-            right: TerminalScalarValue,
+            left: &TerminalScalarValue,
+            right: &TerminalScalarValue,
         ) -> Result<Option<std::cmp::Ordering>, TerminalInterpretError> {
-            let host = |value| matches!(value, TerminalScalarValue::HostAddress { .. });
+            let host = |value: &TerminalScalarValue| {
+                matches!(value, TerminalScalarValue::HostAddress { .. })
+            };
             if !host(left) && !host(right) {
                 return Ok(None);
             }
-            let side = |value| match value {
+            let side = |value: &TerminalScalarValue| match *value {
                 TerminalScalarValue::HostAddress {
                     scalar_type,
                     address,
@@ -5018,15 +5063,14 @@ pub(crate) mod scalar_operations {
                 unreachable!("dispatched {}", stringify!($name))
             };
             let (scalar_type, left, right, left_type, right_type) =
-                self.integer_operands(operation, left, right)?;
+                self.integer_operands_big(operation, left, right)?;
             if left_type != scalar_type || right_type != scalar_type {
                 return Err(malformed());
             }
-            let value = scalar_type.$method(left, right).ok_or(malformed())?;
-            self.store_scalar(
-                operation,
-                TerminalScalarValue::Integer { scalar_type, value },
-            )
+            let value = scalar_type.$method(&left, &right).ok_or(malformed())?;
+            let stored = TerminalScalarValue::from_integer_big(scalar_type, value)
+                .ok_or(malformed())?;
+            self.store_scalar(operation, stored)
         }
     )+}
 }
@@ -5043,15 +5087,33 @@ pub(crate) mod scalar_operations {
                 }
             }
 
+            pub(crate) fn integer_operand_big(
+                &self,
+                operand: semantic_vocabulary::ValueId,
+            ) -> Result<(IntegerType, bignum::BigInt), TerminalInterpretError> {
+                match self.scalar_value(operand)? {
+                    TerminalScalarValue::Integer { scalar_type, value } => {
+                        Ok((scalar_type, IntegerType::big_from_compact(value)))
+                    }
+                    TerminalScalarValue::WideInteger { scalar_type, value } => {
+                        Ok((scalar_type, *value))
+                    }
+                    TerminalScalarValue::HostAddress { .. } => Err(host_address_mixed()),
+                    _ => Err(malformed()),
+                }
+            }
+
             fn host_address_ordering(
                 &self,
                 left: semantic_vocabulary::ValueId,
                 right: semantic_vocabulary::ValueId,
             ) -> Result<Option<std::cmp::Ordering>, TerminalInterpretError> {
-                host_address_ordering(self.scalar_value(left)?, self.scalar_value(right)?)
+                let left = self.scalar_value(left)?;
+                let right = self.scalar_value(right)?;
+                host_address_ordering(&left, &right)
             }
 
-            fn integer_operands(
+            fn integer_operands_big(
                 &self,
                 operation: &terminal_psi::Operation,
                 left: semantic_vocabulary::ValueId,
@@ -5059,16 +5121,16 @@ pub(crate) mod scalar_operations {
             ) -> Result<
                 (
                     IntegerType,
-                    IntegerValue,
-                    IntegerValue,
+                    bignum::BigInt,
+                    bignum::BigInt,
                     IntegerType,
                     IntegerType,
                 ),
                 TerminalInterpretError,
             > {
                 let scalar_type = integer_scalar_type(operation)?;
-                let (left_type, left) = self.integer_operand(left)?;
-                let (right_type, right) = self.integer_operand(right)?;
+                let (left_type, left) = self.integer_operand_big(left)?;
+                let (right_type, right) = self.integer_operand_big(right)?;
                 Ok((scalar_type, left, right, left_type, right_type))
             }
 
@@ -5094,10 +5156,10 @@ pub(crate) mod scalar_operations {
                     return self
                         .store_scalar(operation, TerminalScalarValue::Boolean(ordering.is_eq()));
                 }
-                let (left_type, left) = self.integer_operand(left)?;
-                let (right_type, right) = self.integer_operand(right)?;
+                let (left_type, left) = self.integer_operand_big(left)?;
+                let (right_type, right) = self.integer_operand_big(right)?;
                 let ordering = left_type
-                    .compare_with(left, right_type, right)
+                    .compare_big_with(&left, right_type, &right)
                     .ok_or(malformed())?;
                 self.store_scalar(operation, TerminalScalarValue::Boolean(ordering.is_eq()))
             }
@@ -5113,10 +5175,10 @@ pub(crate) mod scalar_operations {
                 let ordering = match self.host_address_ordering(left, right)? {
                     Some(ordering) => ordering,
                     None => {
-                        let (left_type, left_value) = self.integer_operand(left)?;
-                        let (right_type, right_value) = self.integer_operand(right)?;
+                        let (left_type, left_value) = self.integer_operand_big(left)?;
+                        let (right_type, right_value) = self.integer_operand_big(right)?;
                         left_type
-                            .compare_with(left_value, right_type, right_value)
+                            .compare_big_with(&left_value, right_type, &right_value)
                             .ok_or(malformed())?
                     }
                 };
@@ -5134,40 +5196,32 @@ pub(crate) mod scalar_operations {
             ) -> Result<OperationFlow, TerminalInterpretError> {
                 dispatched_operation!(operation => IntegerBitwiseNot { operand });
                 let scalar_type = integer_scalar_type(operation)?;
-                let (operand_type, operand) = self.integer_operand(operand)?;
+                let (operand_type, operand) = self.integer_operand_big(operand)?;
                 if operand_type != scalar_type {
                     return Err(malformed());
                 }
-                let value = scalar_type.bitwise_not(operand).ok_or(malformed())?;
-                self.store_scalar(
-                    operation,
-                    TerminalScalarValue::Integer { scalar_type, value },
-                )
+                let value = scalar_type.bitwise_not_big(&operand).ok_or(malformed())?;
+                let stored =
+                    TerminalScalarValue::from_integer_big(scalar_type, value).ok_or(malformed())?;
+                self.store_scalar(operation, stored)
             }
 
             fn execute_integer_unary_cast(
                 &mut self,
                 operation: &terminal_psi::Operation,
                 operand: semantic_vocabulary::ValueId,
-                cast: fn(IntegerType, IntegerType, IntegerValue) -> Option<IntegerValue>,
+                cast: fn(IntegerType, IntegerType, &bignum::BigInt) -> Option<bignum::BigInt>,
             ) -> Result<OperationFlow, TerminalInterpretError> {
                 let target_type = integer_scalar_type(operation)?;
-                let TerminalScalarValue::Integer {
-                    scalar_type: source_type,
-                    value,
-                } = self.scalar_value(operand)?
-                else {
-                    return Err(malformed());
-                };
-                let value = cast(source_type, target_type, value)
+                let (source_type, value) = self
+                    .scalar_value(operand)?
+                    .integer_big()
+                    .ok_or(malformed())?;
+                let value = cast(source_type, target_type, &value)
                     .ok_or_else(|| Self::unrepresentable_result(operation))?;
-                self.store_scalar(
-                    operation,
-                    TerminalScalarValue::Integer {
-                        scalar_type: target_type,
-                        value,
-                    },
-                )
+                let stored =
+                    TerminalScalarValue::from_integer_big(target_type, value).ok_or(malformed())?;
+                self.store_scalar(operation, stored)
             }
 
             pub(crate) fn execute_integer_widen(
@@ -5175,7 +5229,7 @@ pub(crate) mod scalar_operations {
                 operation: &terminal_psi::Operation,
             ) -> Result<OperationFlow, TerminalInterpretError> {
                 dispatched_operation!(operation => IntegerWiden { operand });
-                self.execute_integer_unary_cast(operation, operand, IntegerType::widen_value_to)
+                self.execute_integer_unary_cast(operation, operand, IntegerType::widen_big_to)
             }
 
             pub(crate) fn execute_integer_exact_cast(
@@ -5183,11 +5237,7 @@ pub(crate) mod scalar_operations {
                 operation: &terminal_psi::Operation,
             ) -> Result<OperationFlow, TerminalInterpretError> {
                 dispatched_operation!(operation => IntegerExactCast { operand, .. });
-                self.execute_integer_unary_cast(
-                    operation,
-                    operand,
-                    IntegerType::exact_cast_value_to,
-                )
+                self.execute_integer_unary_cast(operation, operand, IntegerType::exact_cast_big_to)
             }
 
             pub(crate) fn execute_integer_bitwise_and(
@@ -5201,28 +5251,27 @@ pub(crate) mod scalar_operations {
                     unreachable!("dispatched execute_integer_bitwise_and")
                 };
                 let scalar_type = integer_scalar_type(operation)?;
-                let (left_type, left_value) = self.integer_operand(left)?;
-                let (right_type, right_value) = self.integer_operand(right)?;
+                let (left_type, left_value) = self.integer_operand_big(left)?;
+                let (right_type, right_value) = self.integer_operand_big(right)?;
                 if left_type != scalar_type || right_type != scalar_type {
                     return Err(malformed());
                 }
                 let value = match operation.kind {
                     OperationKind::IntegerBitwiseAnd { .. } => {
-                        scalar_type.bitwise_and(left_value, right_value)
+                        scalar_type.bitwise_and_big(&left_value, &right_value)
                     }
                     OperationKind::IntegerBitwiseOr { .. } => {
-                        scalar_type.bitwise_or(left_value, right_value)
+                        scalar_type.bitwise_or_big(&left_value, &right_value)
                     }
                     OperationKind::IntegerBitwiseXor { .. } => {
-                        scalar_type.bitwise_xor(left_value, right_value)
+                        scalar_type.bitwise_xor_big(&left_value, &right_value)
                     }
                     _ => unreachable!(),
                 }
                 .ok_or(malformed())?;
-                self.store_scalar(
-                    operation,
-                    TerminalScalarValue::Integer { scalar_type, value },
-                )
+                let stored =
+                    TerminalScalarValue::from_integer_big(scalar_type, value).ok_or(malformed())?;
+                self.store_scalar(operation, stored)
             }
 
             pub(crate) fn execute_wrapping_integer_shift_left(
@@ -5237,40 +5286,31 @@ pub(crate) mod scalar_operations {
                     unreachable!("dispatched execute_wrapping_integer_shift_left")
                 };
                 let value_type = integer_scalar_type(operation)?;
-                let TerminalScalarValue::Integer {
-                    scalar_type: actual_value_type,
-                    value,
-                } = self.scalar_value(value)?
-                else {
-                    return Err(malformed());
-                };
-                let (count_type, count) = self.integer_operand(count)?;
+                let (actual_value_type, value) =
+                    self.scalar_value(value)?.integer_big().ok_or(malformed())?;
+                let (count_type, count) = self.integer_operand_big(count)?;
                 if actual_value_type != value_type {
                     return Err(malformed());
                 }
                 let value = match operation.kind {
                     OperationKind::WrappingIntegerShiftLeft { .. } => {
-                        value_type.wrapping_shift_left(value, count_type, count)
+                        value_type.wrapping_shift_left_big(&value, count_type, &count)
                     }
                     OperationKind::WrappingIntegerShiftRight { .. } => {
-                        value_type.wrapping_shift_right(value, count_type, count)
+                        value_type.wrapping_shift_right_big(&value, count_type, &count)
                     }
                     OperationKind::ExactIntegerShiftLeft { .. } => {
-                        value_type.exact_shift_left(value, count_type, count)
+                        value_type.exact_shift_left_big(&value, count_type, &count)
                     }
                     OperationKind::ExactIntegerShiftRight { .. } => {
-                        value_type.exact_shift_right(value, count_type, count)
+                        value_type.exact_shift_right_big(&value, count_type, &count)
                     }
                     _ => unreachable!(),
                 }
                 .ok_or_else(|| Self::unrepresentable_result(operation))?;
-                self.store_scalar(
-                    operation,
-                    TerminalScalarValue::Integer {
-                        scalar_type: value_type,
-                        value,
-                    },
-                )
+                let stored =
+                    TerminalScalarValue::from_integer_big(value_type, value).ok_or(malformed())?;
+                self.store_scalar(operation, stored)
             }
 
             pub(crate) fn execute_exact_integer_add(
@@ -5293,7 +5333,7 @@ pub(crate) mod scalar_operations {
                     unreachable!("dispatched execute_exact_integer_add")
                 };
                 let (scalar_type, left, right, left_type, right_type) =
-                    self.integer_operands(operation, left, right)?;
+                    self.integer_operands_big(operation, left, right)?;
                 let operands_match =
                     if matches!(operation.kind, OperationKind::ExactIntegerAdd { .. }) {
                         scalar_type.admits_exact_add_operands(left_type, right_type)
@@ -5307,52 +5347,53 @@ pub(crate) mod scalar_operations {
                 }
                 let value = match operation.kind {
                     OperationKind::ExactIntegerAdd { .. } => {
-                        scalar_type.exact_add_values(left_type, left, right_type, right)
+                        scalar_type.exact_add_big(left_type, &left, right_type, &right)
                     }
                     OperationKind::WrappingIntegerAdd { .. } => {
-                        scalar_type.wrapping_add(left, right)
+                        scalar_type.wrapping_add_big(&left, &right)
                     }
                     OperationKind::ExactIntegerSubtract { .. } => {
-                        scalar_type.exact_subtract_values(left_type, left, right_type, right)
+                        scalar_type.exact_sub_big(left_type, &left, right_type, &right)
                     }
                     OperationKind::WrappingIntegerSubtract { .. } => {
-                        scalar_type.wrapping_sub(left, right)
+                        scalar_type.wrapping_sub_big(&left, &right)
                     }
                     OperationKind::ExactIntegerMultiply { .. } => {
-                        scalar_type.exact_mul(left, right)
+                        scalar_type.exact_mul_big(&left, &right)
                     }
-                    OperationKind::ExactIntegerDivide { .. } => scalar_type.exact_div(left, right),
+                    OperationKind::ExactIntegerDivide { .. } => {
+                        scalar_type.exact_div_big(&left, &right)
+                    }
                     OperationKind::ExactIntegerRemainder { .. } => {
-                        scalar_type.exact_rem(left, right)
+                        scalar_type.exact_rem_big(&left, &right)
                     }
                     OperationKind::WrappingIntegerDivide { .. } => {
-                        scalar_type.wrapping_div(left, right)
+                        scalar_type.wrapping_div_big(&left, &right)
                     }
                     OperationKind::WrappingIntegerRemainder { .. } => {
-                        scalar_type.wrapping_rem(left, right)
+                        scalar_type.wrapping_rem_big(&left, &right)
                     }
                     OperationKind::SaturatingIntegerDivide { .. } => {
-                        scalar_type.saturating_div(left, right)
+                        scalar_type.saturating_div_big(&left, &right)
                     }
                     OperationKind::SaturatingIntegerRemainder { .. } => {
-                        scalar_type.saturating_rem(left, right)
+                        scalar_type.saturating_rem_big(&left, &right)
                     }
                     OperationKind::WrappingIntegerMultiply { .. } => {
-                        scalar_type.wrapping_mul(left, right)
+                        scalar_type.wrapping_mul_big(&left, &right)
                     }
                     _ => unreachable!(),
                 }
                 .ok_or_else(|| Self::unrepresentable_result(operation))?;
-                self.store_scalar(
-                    operation,
-                    TerminalScalarValue::Integer { scalar_type, value },
-                )
+                let stored =
+                    TerminalScalarValue::from_integer_big(scalar_type, value).ok_or(malformed())?;
+                self.store_scalar(operation, stored)
             }
 
             saturating_integer_op! {
-                execute_saturating_integer_add : SaturatingIntegerAdd => saturating_add ;
-                execute_saturating_integer_subtract : SaturatingIntegerSubtract => saturating_sub ;
-                execute_saturating_integer_multiply : SaturatingIntegerMultiply => saturating_mul ;
+                execute_saturating_integer_add : SaturatingIntegerAdd => saturating_add_big ;
+                execute_saturating_integer_subtract : SaturatingIntegerSubtract => saturating_sub_big ;
+                execute_saturating_integer_multiply : SaturatingIntegerMultiply => saturating_mul_big ;
             }
 
             pub(crate) fn require_boolean_result(
@@ -5495,28 +5536,28 @@ pub(crate) mod scalar_operations {
                     value: IntegerValue::Unsigned(value),
                 };
                 assert_eq!(
-                    host_address_ordering(host(0x7000), host(0x7000)),
+                    host_address_ordering(&host(0x7000), &host(0x7000)),
                     Ok(Some(std::cmp::Ordering::Equal))
                 );
                 assert_eq!(
-                    host_address_ordering(host(0x7000), host(0x8000)),
+                    host_address_ordering(&host(0x7000), &host(0x8000)),
                     Ok(Some(std::cmp::Ordering::Less))
                 );
                 assert_eq!(
-                    host_address_ordering(host(0x7000), interpreter(0)),
+                    host_address_ordering(&host(0x7000), &interpreter(0)),
                     Ok(Some(std::cmp::Ordering::Greater))
                 );
                 assert_eq!(
-                    host_address_ordering(interpreter(0x7001), interpreter(0x7001)),
+                    host_address_ordering(&interpreter(0x7001), &interpreter(0x7001)),
                     Ok(None)
                 );
                 // Same number, different provenance: no defined answer.
                 assert_eq!(
-                    host_address_ordering(host(0x7001), interpreter(0x7001)),
+                    host_address_ordering(&host(0x7001), &interpreter(0x7001)),
                     Err(TerminalInterpretError::HostAddressMixed)
                 );
                 assert_eq!(
-                    host_address_ordering(interpreter(0x7001), host(0x7001)),
+                    host_address_ordering(&interpreter(0x7001), &host(0x7001)),
                     Err(TerminalInterpretError::HostAddressMixed)
                 );
                 let count = TerminalScalarValue::Integer {
@@ -5525,7 +5566,7 @@ pub(crate) mod scalar_operations {
                     value: IntegerValue::Unsigned(0),
                 };
                 assert_eq!(
-                    host_address_ordering(host(0x7000), count),
+                    host_address_ordering(&host(0x7000), &count),
                     Err(TerminalInterpretError::HostAddressMixed)
                 );
             }
@@ -5575,8 +5616,8 @@ pub(crate) mod scalar_operations {
                 dispatched_operation!(operation => TrappingInteger { operation: trapping });
                 let result_type = crate::engine::scalar_operations::integer_scalar_type(operation)?;
                 let binary = |execution: &Self, left: ValueId, right: ValueId| {
-                    let (left_type, left) = execution.integer_operand(left)?;
-                    let (right_type, right) = execution.integer_operand(right)?;
+                    let (left_type, left) = execution.integer_operand_big(left)?;
+                    let (right_type, right) = execution.integer_operand_big(right)?;
                     if left_type != result_type || right_type != result_type {
                         return Err(malformed());
                     }
@@ -5585,40 +5626,40 @@ pub(crate) mod scalar_operations {
                 let exact = match trapping {
                     TrappingIntegerOperation::Add { left, right } => {
                         let (left, right) = binary(self, left, right)?;
-                        result_type.exact_add(left, right)
+                        result_type.exact_add_big(result_type, &left, result_type, &right)
                     }
                     TrappingIntegerOperation::Subtract { left, right } => {
                         let (left, right) = binary(self, left, right)?;
-                        result_type.exact_sub(left, right)
+                        result_type.exact_sub_big(result_type, &left, result_type, &right)
                     }
                     TrappingIntegerOperation::Multiply { left, right } => {
                         let (left, right) = binary(self, left, right)?;
-                        result_type.exact_mul(left, right)
+                        result_type.exact_mul_big(&left, &right)
                     }
                     TrappingIntegerOperation::Divide { left, right } => {
                         let (left, right) = binary(self, left, right)?;
-                        result_type.exact_div(left, right)
+                        result_type.exact_div_big(&left, &right)
                     }
                     TrappingIntegerOperation::Remainder { left, right } => {
                         let (left, right) = binary(self, left, right)?;
-                        result_type.exact_rem(left, right)
+                        result_type.exact_rem_big(&left, &right)
                     }
                     TrappingIntegerOperation::ShiftLeft { value, count }
                     | TrappingIntegerOperation::ShiftRight { value, count } => {
-                        let (value_type, value) = self.integer_operand(value)?;
-                        let (count_type, count) = self.integer_operand(count)?;
+                        let (value_type, value) = self.integer_operand_big(value)?;
+                        let (count_type, count) = self.integer_operand_big(count)?;
                         if value_type != result_type {
                             return Err(malformed());
                         }
                         if matches!(trapping, TrappingIntegerOperation::ShiftLeft { .. }) {
-                            result_type.exact_shift_left(value, count_type, count)
+                            result_type.exact_shift_left_big(&value, count_type, &count)
                         } else {
-                            result_type.exact_shift_right(value, count_type, count)
+                            result_type.exact_shift_right_big(&value, count_type, &count)
                         }
                     }
                     TrappingIntegerOperation::Convert { operand } => {
-                        let (source_type, value) = self.integer_operand(operand)?;
-                        source_type.exact_cast_value_to(result_type, value)
+                        let (source_type, value) = self.integer_operand_big(operand)?;
+                        source_type.exact_cast_big_to(result_type, &value)
                     }
                 };
                 let Some(value) = exact else {
@@ -5626,13 +5667,9 @@ pub(crate) mod scalar_operations {
                         self.operation_trap(operation),
                     )));
                 };
-                self.store_scalar(
-                    operation,
-                    TerminalScalarValue::Integer {
-                        scalar_type: result_type,
-                        value,
-                    },
-                )
+                let stored =
+                    TerminalScalarValue::from_integer_big(result_type, value).ok_or(malformed())?;
+                self.store_scalar(operation, stored)
             }
         }
     }
@@ -5643,18 +5680,21 @@ pub(crate) mod scalar_operations {
     use numerics::float_semantics::{FloatFormat, FloatMeaning, FloatSemantics};
     use semantic_vocabulary::IeeeFloatFormat;
 
-    pub(crate) fn terminal_scalar_belongs_to_type(value: TerminalScalarValue) -> bool {
+    pub(crate) fn terminal_scalar_belongs_to_type(value: &TerminalScalarValue) -> bool {
         match value {
             TerminalScalarValue::Callable { .. } | TerminalScalarValue::Boolean(_) => true,
-            TerminalScalarValue::Integer { scalar_type, value } => scalar_type.admits(value),
+            TerminalScalarValue::Integer { scalar_type, value } => scalar_type.admits(*value),
+            TerminalScalarValue::WideInteger { scalar_type, value } => {
+                scalar_type.admits_big(value)
+            }
             TerminalScalarValue::HostAddress {
                 scalar_type,
                 address,
             } => {
-                address != 0
+                *address != 0
                     && scalar_type.is_address()
                     && scalar_type.admits(semantic_vocabulary::IntegerValue::Unsigned(u128::from(
-                        address,
+                        *address,
                     )))
             }
             TerminalScalarValue::IeeeFloat(_) | TerminalScalarValue::UndeterminedNaN(_) => true,
@@ -5736,14 +5776,16 @@ pub(crate) mod scalar_operations {
                 let unknown = fma(float_result_policy::FloatEvaluation::CompileTime);
                 assert_eq!(unknown, TerminalScalarValue::UndeterminedNaN(format));
                 assert_eq!(
-                    scalar_reference_observation(unknown, ScalarType::IeeeFloat(format)).unwrap(),
+                    scalar_reference_observation(unknown.clone(), ScalarType::IeeeFloat(format))
+                        .unwrap(),
                     unknown,
                 );
                 assert!(
-                    scalar_reference_observation(unknown, ScalarType::Integer(integer)).is_err()
+                    scalar_reference_observation(unknown.clone(), ScalarType::Integer(integer))
+                        .is_err()
                 );
                 assert!(
-                    float_result_policy::operand_meaning(unknown)
+                    float_result_policy::operand_meaning(unknown.clone())
                         .unwrap()
                         .is_nan()
                 );

@@ -1,12 +1,14 @@
 //! Prepare the selected implementation of a generic boundary method for each
 //! argument tuple used by that method's callers.
 
-use super::{GeneratedMachines, Stop, specialize_application, symbol_order};
+use super::application::specialize_application;
+use super::{GeneratedMachines, symbol_order};
 use crate::source_state::TypedTrees;
 use crate::source_state::trait_definition::AppliedTraitScope;
 use diagnostics::Diagnostic;
 use std::collections::HashSet;
 use symbols::SymbolHandle;
+use typed_trees::static_operand_binding::Stop;
 
 pub(super) struct SelectedMethods {
     providers: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)>,

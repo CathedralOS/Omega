@@ -19,10 +19,10 @@ SecondCalculationBody satisfies Calculation {
         machine bad() -> u64 { crash Trap; }
     }
 }
-machine journey(expected: u64, expected_tag: u64) reaches Calculation + |provider|::Reading crashes Trap {
+machine journey(expected: u64, expected_tag: u64) reaches Calculation + |provider|::Reading<17u64> crashes Trap {
     let difference: u64 = Calculation::consume(expected_tag);
     transition difference == expected { true -> done(), false -> bad() }
     machine done() {} machine bad() { crash Trap; }
 }
-machine first_entry() reaches Calculation + |provider|::Reading crashes Trap { journey(100u64, 17u64); }
-machine second_entry() reaches Calculation + |provider|::Reading crashes Trap { journey(1100u64, 29u64); }
+machine first_entry() reaches Calculation + |provider|::Reading<17u64> crashes Trap { journey(100u64, 17u64); }
+machine second_entry() reaches Calculation + |provider|::Reading<17u64> crashes Trap { journey(1100u64, 29u64); }

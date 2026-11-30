@@ -53,6 +53,8 @@ pub(in crate::encoding) fn policy(
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.applied_services =
         value.schema_version >= crate::encoding::BASELINE_WITH_APPLIED_SERVICES;
+    encoder.applied_providers =
+        value.schema_version >= crate::encoding::BASELINE_WITH_APPLIED_PROVIDERS;
     encoder.package_identity_field("package", value.package)?;
     encoder.string_field("target", value.target.identity().as_str())?;
     encoder.field("public_api", |encoder| {
@@ -368,23 +370,7 @@ pub(super) fn request(
         Ok(())
     })?;
     if let PackagePolicyRestrictedBuildOperation::ProgramLaunch(program) = &request.operation {
-        encoder.field("program_owner", |encoder| {
-            use build_consent::ProgramDeclarationOwner;
-            match program.owner {
-                ProgramDeclarationOwner::RequestingSource => encoder.tag("requesting_source", 0),
-                ProgramDeclarationOwner::Package(digest) => {
-                    encoder.tag("package", 1);
-                    encoder.fixed_bytes_field("key", &digest)?;
-                }
-                ProgramDeclarationOwner::Toolchain(digest) => {
-                    encoder.tag("toolchain_source", 2);
-                    encoder.fixed_bytes_field("source", &digest)?;
-                }
-            }
-            Ok(())
-        })?;
-        encoder.string_field("declaration", &program.declaration)?;
-        encoder.string_field("file", &program.file)?;
+        encoder.string_field("logical_path", &program.logical_path)?;
         encoder.fixed_bytes_field("image_sha256", &program.image_sha256)?;
         encoder.sequence_field("readable", &program.readable, |encoder, path| {
             encoder.bytes(path)

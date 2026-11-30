@@ -1,0 +1,990 @@
+use super::*;
+use crate::saturating_forms::SaturatingRealization;
+use crate::test_support::{reject_every_bit_flip, rejects_every_bit_flip};
+use optimization_core::AcceptedObligationFactIdentity;
+use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
+use selected_instructions::{
+    AtomicForm, AtomicOperation, AtomicWidth, ByteSequencePredicate, FloatResultPolicyForm,
+    FloatResultPolicyKind, FrameStorageSlotId, IeeeFloatArithmeticForm,
+    IeeeFloatArithmeticOperation, IeeeFloatFormat, IeeeFloatIntegerCarrier,
+    IeeeFloatToIntegerDomain, LocalStorageSlotId, MachineAlternativeFamily as Fam,
+    MachineAlternativeKey, MachineEncodedControlEffect, MachineEncodedMemoryEffect,
+    MachineSizeKnowledge, MemoryFenceKind, PackedByteWidth, RegisterOperation,
+    SaturatingCarrier as C, SaturatingOperation as SatOp, SelectedCallTarget,
+    SelectedImageAddressReference, SelectedInstructionKind as Kind, SystemRegister, TrappingForm,
+    TrappingOperation as TrapOp,
+};
+use semantic_vocabulary::{
+    IntegerSign, IntegerValue, MachineId, ObligationId, OperationId, PlaceId,
+};
+use target::NativeTarget;
+
+fn phys() -> &'static ValidatedPhysicalRegisterModel {
+    crate::validated_aarch64_physical_register_model()
+}
+
+fn v(p: &ValidatedPhysicalRegisterModel, name: &str) -> RegisterViewId {
+    p.model().view_named(name).unwrap().id
+}
+
+fn vs(p: &ValidatedPhysicalRegisterModel, names: &[&str]) -> Vec<RegisterViewId> {
+    names.iter().map(|n| v(p, n)).collect()
+}
+
+fn key(family: Fam) -> MachineAlternativeKey {
+    MachineAlternativeKey { family, variant: 0 }
+}
+
+fn le(words: &[u32]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+fn ob() -> ObligationId {
+    ObligationId::new(1).unwrap()
+}
+
+fn fact() -> AcceptedObligationFactIdentity {
+    AcceptedObligationFactIdentity::from_bytes([3; 32])
+}
+
+#[test]
+fn scalar_forms_match_golden_words_and_reject_bit_flips() {
+    let extend_thirteen = |sign| {
+        let integer = semantic_vocabulary::ClosedIntegerType::new(sign, 13).unwrap();
+        Kind::ExtendIntegerWord(
+            selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+        )
+    };
+    use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
+
+    let p = phys();
+    #[rustfmt::skip]
+    let cases: Vec<(Kind, Fam, &[&str], &[u32], bool)> = vec![
+        (Kind::AtomicFence, Fam::AtomicFence, &[], &[0xd503_3fbf], false),
+        (Kind::Crash, Fam::Crash, &[], &[0xd420_0000], false),
+        (Kind::RegisterAccess { operation: RegisterOperation::MemoryFence(MemoryFenceKind::Aarch64Load) }, Fam::MemoryFence, &[], &[0xd503_3dbf], false),
+        (Kind::RegisterAccess { operation: RegisterOperation::MemoryFence(MemoryFenceKind::Aarch64Store) }, Fam::MemoryFence, &[], &[0xd503_3ebf], false),
+        (Kind::RegisterAccess { operation: RegisterOperation::MemoryFence(MemoryFenceKind::Aarch64Full) }, Fam::MemoryFence, &[], &[0xd503_3fbf], false),
+        (Kind::RegisterAccess { operation: RegisterOperation::SystemRead(SystemRegister::SctlrEl1) }, Fam::SystemRegisterRead, &["x3"], &[0xd538_1003], false),
+        (Kind::RegisterAccess { operation: RegisterOperation::SystemWrite(SystemRegister::TpidrEl1) }, Fam::SystemRegisterWrite, &["x4"], &[0xd518_d084], false),
+        (Kind::ReturnUnit, Fam::ReturnUnit, &[], &[0xd65f_03c0], false),
+        (Kind::ReturnScalar, Fam::ReturnScalar, &["x0"], &[0xd65f_03c0], false),
+        (Kind::ReturnScalar, Fam::ReturnScalar, &["d0"], &[0xd65f_03c0], false),
+        (Kind::ReturnAggregate { fragment_count: 2 }, Fam::ReturnAggregate, &["x0", "x1"], &[0xd65f_03c0], false),
+        (Kind::MaterializeBooleanEqual, Fam::MaterializeBooleanEqual, &["x2"], &[0x9a9f_17e2], false),
+        (Kind::MaterializeBooleanU64LessThan, Fam::MaterializeBooleanU64LessThan, &["x2"], &[0x9a9f_27e2], false),
+        (Kind::MaterializeBooleanI64LessThan, Fam::MaterializeBooleanI64LessThan, &["x2"], &[0x9a9f_a7e2], false),
+        (Kind::MaterializeBooleanU64LessOrEqual, Fam::MaterializeBooleanU64LessOrEqual, &["x2"], &[0x9a9f_87e2], false),
+        (Kind::MaterializeBooleanI64LessOrEqual, Fam::MaterializeBooleanI64LessOrEqual, &["x2"], &[0x9a9f_c7e2], false),
+        (Kind::MaterializeI64 { value: IntegerValue::Unsigned(0x1234_0000_5678_9abc) }, Fam::MaterializeI64, &["x5"], &[0xd293_5785, 0xf2aa_cf05, 0xf2e2_4685], false),
+        (Kind::ImageAddress { reference: SelectedImageAddressReference::RetainedEntryStorageStart }, Fam::ImageAddress, &["x3"], &[0x9000_0003, 0x9100_0063], false),
+        (Kind::CopyI64, Fam::CopyI64, &["x1", "x2"], &[0xaa01_03e2], false),
+        (Kind::BitwiseNotI64, Fam::BitwiseNotI64, &["x1", "x2"], &[0xaa21_03e2], false),
+        (Kind::ZeroExtendU8, Fam::ZeroExtendU8, &["x1", "x2"], &[0xd340_1c22], false),
+        (Kind::ZeroExtendU16, Fam::ZeroExtendU16, &["x1", "x2"], &[0xd340_3c22], false),
+        (Kind::ZeroExtendU32, Fam::ZeroExtendU32, &["x1", "x2"], &[0xd340_7c22], false),
+        (extend_thirteen(Unsigned), Fam::ExtendIntegerWord, &["x1", "x2"], &[0xd340_3022], false),
+        (extend_thirteen(Signed), Fam::ExtendIntegerWord, &["x1", "x1"], &[0x9340_3021], false),
+        (Kind::SignExtendI8, Fam::SignExtendI8, &["x1", "x2"], &[0x9340_1c22], false),
+        (Kind::SignExtendI16, Fam::SignExtendI16, &["x1", "x2"], &[0x9340_3c22], false),
+        (Kind::SignExtendI32, Fam::SignExtendI32, &["x1", "x2"], &[0x9340_7c22], false),
+        (Kind::CompareI64Zero, Fam::CompareI64Zero, &["x3"], &[0xf100_007f], true),
+        (Kind::CompareI64Immediate { immediate: IntegerValue::Unsigned(42) }, Fam::CompareI64Immediate, &["x3"], &[0xf100_a87f], true),
+        (Kind::CompareI64, Fam::CompareI64, &["x1", "x2"], &[0xeb02_003f], true),
+        (Kind::ByteViewAddress, Fam::ByteViewAddress, &["x1", "x2", "x3"], &[0x8b02_0023], false),
+        (Kind::WrappingAddI64, Fam::WrappingAddI64, &["x1", "x2", "x3"], &[0x8b02_0023], false),
+        (Kind::WrappingSubtractI64, Fam::WrappingSubtractI64, &["x1", "x2", "x3"], &[0xcb02_0023], false),
+        (Kind::WrappingMultiplyI64, Fam::WrappingMultiplyI64, &["x1", "x2", "x3"], &[0x9b02_7c23], false),
+        (Kind::BitwiseAndI64, Fam::BitwiseAndI64, &["x1", "x2", "x3"], &[0x8a02_0023], false),
+        (Kind::BitwiseOrI64, Fam::BitwiseOrI64, &["x1", "x2", "x3"], &[0xaa02_0023], false),
+        (Kind::BitwiseXorI64, Fam::BitwiseXorI64, &["x1", "x2", "x3"], &[0xca02_0023], false),
+        (Kind::ExactAddI64Immediate { immediate: IntegerValue::Unsigned(16), obligation: ob(), accepted_fact: fact() }, Fam::ExactAddI64Immediate, &["x1", "x2"], &[0x9100_4022], false),
+        (Kind::ExactSubtractI64Immediate { immediate: IntegerValue::Unsigned(16), obligation: ob(), accepted_fact: fact() }, Fam::ExactSubtractI64Immediate, &["x1", "x2"], &[0xd100_4022], false),
+        (Kind::ExactDivideU64 { obligation: ob(), accepted_fact: fact() }, Fam::ExactDivideU64, &["x9", "x10", "x11"], &[0x9aca_092b], false),
+        (Kind::ExactDivideI64 { obligation: ob(), accepted_fact: fact() }, Fam::ExactDivideI64, &["x9", "x10", "x11"], &[0x9aca_0d2b], false),
+        (Kind::ExactRemainderU64 { obligation: ob(), accepted_fact: fact() }, Fam::ExactRemainderU64, &["x9", "x10", "x11"], &[0x9aca_092b, 0x9b0a_a56b], false),
+        (Kind::WrappingRemainderI64 { obligation: ob(), accepted_fact: fact() }, Fam::WrappingRemainderI64, &["x9", "x10", "x11"], &[0x9aca_0d2b, 0x9b0a_a56b], false),
+        (Kind::WrappingShiftLeftI64, Fam::WrappingShiftLeftI64, &["x1", "x2", "x3"], &[0x9ac2_2023], false),
+        (Kind::WrappingShiftRightU64, Fam::WrappingShiftRightU64, &["x1", "x2", "x3"], &[0x9ac2_2423], false),
+        (Kind::WrappingShiftRightI64, Fam::WrappingShiftRightI64, &["x1", "x2", "x3"], &[0x9ac2_2823], false),
+    ];
+    for (kind, family, names, expected, nzcv) in cases {
+        let ops = vs(p, names);
+        let k = key(family);
+        let encoded = encode_aarch64_selected_form(p, kind, k, &ops).unwrap();
+        assert_eq!(encoded.bytes(), le(expected), "{kind:?}");
+        assert_eq!(encoded.footprint().writes_nzcv, nzcv, "{kind:?}");
+        validate_aarch64_selected_form_encoding(p, kind, k, &ops, encoded.bytes()).unwrap();
+        rejects_every_bit_flip(p, kind, k, &ops, encoded.bytes());
+    }
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::ReturnScalar,
+            key(Fam::ReturnScalar),
+            &vs(p, &["x1"])
+        )
+        .is_err()
+    );
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::ExactRemainderU64 {
+                obligation: ob(),
+                accepted_fact: fact()
+            },
+            key(Fam::ExactRemainderU64),
+            &vs(p, &["x1", "x2", "x1"])
+        )
+        .is_err()
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(4096)
+            },
+            key(Fam::CompareI64Immediate),
+            &vs(p, &["x0"])
+        ),
+        Err(Aarch64SelectedFormEncodingError::ImmediateOutsideU12)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(p, Kind::PackedAddI16x8, key(Fam::CopyI64), &[]),
+        Err(Aarch64SelectedFormEncodingError::AlternativeMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(p, Kind::Jump, key(Fam::Jump), &[]),
+        Err(Aarch64SelectedFormEncodingError::LayoutDependentForm)
+    );
+}
+
+#[test]
+fn saturating_forms_match_all_forty_clang_golden_vectors() {
+    let p = phys();
+    #[rustfmt::skip]
+    const ROWS: [(SatOp, C, &[u32]); 40] = [
+        (SatOp::Add, C::I8, &[0x8b02_0023, 0xb240_1be4, 0xeb04_007f, 0x9a83_c083, 0xb279_e3e4, 0xeb04_007f, 0x9a83_b083]),
+        (SatOp::Add, C::I16, &[0x8b02_0023, 0xb240_3be4, 0xeb04_007f, 0x9a83_c083, 0xb271_c3e4, 0xeb04_007f, 0x9a83_b083]),
+        (SatOp::Add, C::I32, &[0x8b02_0023, 0xb240_7be4, 0xeb04_007f, 0x9a83_c083, 0xb261_83e4, 0xeb04_007f, 0x9a83_b083]),
+        (SatOp::Add, C::I64, &[0x937f_fc24, 0xd240_f884, 0xab02_0023, 0x9a83_6083]),
+        (SatOp::Add, C::U8, &[0x8b02_0023, 0xb240_1fe4, 0xeb04_007f, 0x9a83_c083]),
+        (SatOp::Add, C::U16, &[0x8b02_0023, 0xb240_3fe4, 0xeb04_007f, 0x9a83_c083]),
+        (SatOp::Add, C::U32, &[0x8b02_0023, 0xb240_7fe4, 0xeb04_007f, 0x9a83_c083]),
+        (SatOp::Add, C::U64, &[0xab02_0023, 0xda9f_3063]),
+        (SatOp::Subtract, C::I8, &[0xcb02_0023, 0xb240_1be4, 0xeb04_007f, 0x9a83_c083, 0xb279_e3e4, 0xeb04_007f, 0x9a83_b083]),
+        (SatOp::Subtract, C::I16, &[0xcb02_0023, 0xb240_3be4, 0xeb04_007f, 0x9a83_c083, 0xb271_c3e4, 0xeb04_007f, 0x9a83_b083]),
+        (SatOp::Subtract, C::I32, &[0xcb02_0023, 0xb240_7be4, 0xeb04_007f, 0x9a83_c083, 0xb261_83e4, 0xeb04_007f, 0x9a83_b083]),
+        (SatOp::Subtract, C::I64, &[0x937f_fc24, 0xd240_f884, 0xeb02_0023, 0x9a83_6083]),
+        (SatOp::Subtract, C::U8, &[0xeb02_0023, 0x9a9f_2063]),
+        (SatOp::Subtract, C::U16, &[0xeb02_0023, 0x9a9f_2063]),
+        (SatOp::Subtract, C::U32, &[0xeb02_0023, 0x9a9f_2063]),
+        (SatOp::Subtract, C::U64, &[0xeb02_0023, 0x9a9f_2063]),
+        (SatOp::Divide, C::I8, &[0x9ac2_0c23, 0xb240_1be4, 0xeb04_007f, 0x9a83_c083]),
+        (SatOp::Divide, C::I16, &[0x9ac2_0c23, 0xb240_3be4, 0xeb04_007f, 0x9a83_c083]),
+        (SatOp::Divide, C::I32, &[0x9ac2_0c23, 0xb240_7be4, 0xeb04_007f, 0x9a83_c083]),
+        (SatOp::Divide, C::I64, &[0x9ac2_0c23, 0xb241_03e4, 0xeb04_007f, 0xba41_0840, 0xb240_fbe4, 0x9a83_0083]),
+        (SatOp::Divide, C::U8, &[0x9ac2_0823]),
+        (SatOp::Divide, C::U16, &[0x9ac2_0823]),
+        (SatOp::Divide, C::U32, &[0x9ac2_0823]),
+        (SatOp::Divide, C::U64, &[0x9ac2_0823]),
+        (SatOp::Remainder, C::I8, &[0x9ac2_0c23, 0x9b02_8463]),
+        (SatOp::Remainder, C::I16, &[0x9ac2_0c23, 0x9b02_8463]),
+        (SatOp::Remainder, C::I32, &[0x9ac2_0c23, 0x9b02_8463]),
+        (SatOp::Remainder, C::I64, &[0x9ac2_0c23, 0x9b02_8463]),
+        (SatOp::Remainder, C::U8, &[0x9ac2_0823, 0x9b02_8463]),
+        (SatOp::Remainder, C::U16, &[0x9ac2_0823, 0x9b02_8463]),
+        (SatOp::Remainder, C::U32, &[0x9ac2_0823, 0x9b02_8463]),
+        (SatOp::Remainder, C::U64, &[0x9ac2_0823, 0x9b02_8463]),
+        (SatOp::Multiply, C::I8, &[0x9b02_7c23, 0xb240_1be4, 0xeb04_007f, 0x9a83_c083, 0xb279_e3e4, 0xeb04_007f, 0x9a83_b083]),
+        (SatOp::Multiply, C::I16, &[0x9b02_7c23, 0xb240_3be4, 0xeb04_007f, 0x9a83_c083, 0xb271_c3e4, 0xeb04_007f, 0x9a83_b083]),
+        (SatOp::Multiply, C::I32, &[0x9b02_7c23, 0xb240_7be4, 0xeb04_007f, 0x9a83_c083, 0xb261_83e4, 0xeb04_007f, 0x9a83_b083]),
+        (SatOp::Multiply, C::I64, &[0x9b42_7c24, 0x9b02_7c23, 0xeb83_fc9f, 0x937f_fc84, 0xd240_f884, 0x9a83_1083]),
+        (SatOp::Multiply, C::U8, &[0x9b02_7c23, 0xb240_1fe4, 0xeb04_007f, 0x9a83_8083]),
+        (SatOp::Multiply, C::U16, &[0x9b02_7c23, 0xb240_3fe4, 0xeb04_007f, 0x9a83_8083]),
+        (SatOp::Multiply, C::U32, &[0x9b02_7c23, 0xb240_7fe4, 0xeb04_007f, 0x9a83_8083]),
+        (SatOp::Multiply, C::U64, &[0x9bc2_7c24, 0x9b02_7c23, 0xf100_009f, 0xda9f_0063]),
+    ];
+    for (op, carrier, expected) in ROWS {
+        let (kind, family) = match op {
+            SatOp::Add => (Kind::SaturatingAdd { carrier }, Fam::SaturatingAdd(carrier)),
+            SatOp::Subtract => (
+                Kind::SaturatingSubtract { carrier },
+                Fam::SaturatingSubtract(carrier),
+            ),
+            SatOp::Divide => (
+                Kind::SaturatingDivide {
+                    carrier,
+                    obligation: ob(),
+                    accepted_fact: fact(),
+                },
+                Fam::SaturatingDivide(carrier),
+            ),
+            SatOp::Remainder => (
+                Kind::SaturatingRemainder {
+                    carrier,
+                    obligation: ob(),
+                    accepted_fact: fact(),
+                },
+                Fam::SaturatingRemainder(carrier),
+            ),
+            SatOp::Multiply => (
+                Kind::SaturatingMultiply { carrier },
+                Fam::SaturatingMultiply(carrier),
+            ),
+        };
+        let n = SaturatingRealization::of(op, carrier).operand_count();
+        let ops = vs(p, &["x1", "x2", "x3", "x4"][..n]);
+        let encoded = encode_aarch64_selected_form(p, kind, key(family), &ops).unwrap();
+        assert_eq!(encoded.bytes(), le(expected), "{op:?} {carrier:?}");
+        rejects_every_bit_flip(p, kind, key(family), &ops, encoded.bytes());
+        if n == 4 {
+            assert!(
+                encode_aarch64_selected_form(
+                    p,
+                    kind,
+                    key(family),
+                    &vs(p, &["x1", "x2", "x3", "x3"])
+                )
+                .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn trapping_forms_match_all_seventy_two_clang_golden_vectors() {
+    let p = phys();
+    const fn conv(source: IntegerSign, c: C, w: &'static [u32]) -> (TrapOp, C, &'static [u32]) {
+        (TrapOp::Convert { source }, c, w)
+    }
+    #[rustfmt::skip]
+    const ROWS: [(TrapOp, C, &[u32]); 72] = [
+        (TrapOp::Add, C::I8, &[0x8b02_0023, 0xeb23_807f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Add, C::I16, &[0x8b02_0023, 0xeb23_a07f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Add, C::I32, &[0x8b02_0023, 0xeb23_c07f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Add, C::I64, &[0xab02_0023, 0x5400_0047, 0xd420_0000]),
+        (TrapOp::Add, C::U8, &[0x8b02_0023, 0xeb23_007f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Add, C::U16, &[0x8b02_0023, 0xeb23_207f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Add, C::U32, &[0x8b02_0023, 0xeb23_407f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Add, C::U64, &[0xab02_0023, 0x5400_0043, 0xd420_0000]),
+        (TrapOp::Subtract, C::I8, &[0xcb02_0023, 0xeb23_807f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Subtract, C::I16, &[0xcb02_0023, 0xeb23_a07f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Subtract, C::I32, &[0xcb02_0023, 0xeb23_c07f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Subtract, C::I64, &[0xeb02_0023, 0x5400_0047, 0xd420_0000]),
+        (TrapOp::Subtract, C::U8, &[0xcb02_0023, 0xeb23_007f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Subtract, C::U16, &[0xcb02_0023, 0xeb23_207f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Subtract, C::U32, &[0xcb02_0023, 0xeb23_407f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Subtract, C::U64, &[0xeb02_0023, 0x5400_0042, 0xd420_0000]),
+        (TrapOp::Multiply, C::I8, &[0x9b02_7c23, 0xeb23_807f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Multiply, C::I16, &[0x9b02_7c23, 0xeb23_a07f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Multiply, C::I32, &[0x9b02_7c23, 0xeb23_c07f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Multiply, C::I64, &[0x9b42_7c24, 0x9b02_7c23, 0xeb83_fc9f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Multiply, C::U8, &[0x9b02_7c23, 0xeb23_007f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Multiply, C::U16, &[0x9b02_7c23, 0xeb23_207f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Multiply, C::U32, &[0x9b02_7c23, 0xeb23_407f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Multiply, C::U64, &[0x9bc2_7c24, 0x9b02_7c23, 0xf100_009f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Divide, C::I8, &[0xb500_0042, 0xd420_0000, 0x9ac2_0c23, 0xeb23_807f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Divide, C::I16, &[0xb500_0042, 0xd420_0000, 0x9ac2_0c23, 0xeb23_a07f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Divide, C::I32, &[0xb500_0042, 0xd420_0000, 0x9ac2_0c23, 0xeb23_c07f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::Divide, C::I64, &[0xb500_0042, 0xd420_0000, 0xb100_045f, 0xfa41_0820, 0x5400_0047, 0xd420_0000, 0x9ac2_0c23]),
+        (TrapOp::Divide, C::U8, &[0xb500_0042, 0xd420_0000, 0x9ac2_0823]),
+        (TrapOp::Divide, C::U16, &[0xb500_0042, 0xd420_0000, 0x9ac2_0823]),
+        (TrapOp::Divide, C::U32, &[0xb500_0042, 0xd420_0000, 0x9ac2_0823]),
+        (TrapOp::Divide, C::U64, &[0xb500_0042, 0xd420_0000, 0x9ac2_0823]),
+        (TrapOp::Remainder, C::I8, &[0xb500_0042, 0xd420_0000, 0x9ac2_0c24, 0xeb24_809f, 0x5400_0040, 0xd420_0000, 0x9b02_8483]),
+        (TrapOp::Remainder, C::I16, &[0xb500_0042, 0xd420_0000, 0x9ac2_0c24, 0xeb24_a09f, 0x5400_0040, 0xd420_0000, 0x9b02_8483]),
+        (TrapOp::Remainder, C::I32, &[0xb500_0042, 0xd420_0000, 0x9ac2_0c24, 0xeb24_c09f, 0x5400_0040, 0xd420_0000, 0x9b02_8483]),
+        (TrapOp::Remainder, C::I64, &[0xb500_0042, 0xd420_0000, 0xb100_045f, 0xfa41_0820, 0x5400_0047, 0xd420_0000, 0x9ac2_0c24, 0x9b02_8483]),
+        (TrapOp::Remainder, C::U8, &[0xb500_0042, 0xd420_0000, 0x9ac2_0824, 0x9b02_8483]),
+        (TrapOp::Remainder, C::U16, &[0xb500_0042, 0xd420_0000, 0x9ac2_0824, 0x9b02_8483]),
+        (TrapOp::Remainder, C::U32, &[0xb500_0042, 0xd420_0000, 0x9ac2_0824, 0x9b02_8483]),
+        (TrapOp::Remainder, C::U64, &[0xb500_0042, 0xd420_0000, 0x9ac2_0824, 0x9b02_8483]),
+        (TrapOp::ShiftLeft, C::I8, &[0xf100_205f, 0x5400_0043, 0xd420_0000, 0x9ac2_2023, 0xeb23_807f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::ShiftLeft, C::I16, &[0xf100_405f, 0x5400_0043, 0xd420_0000, 0x9ac2_2023, 0xeb23_a07f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::ShiftLeft, C::I32, &[0xf100_805f, 0x5400_0043, 0xd420_0000, 0x9ac2_2023, 0xeb23_c07f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::ShiftLeft, C::I64, &[0xf101_005f, 0x5400_0043, 0xd420_0000, 0x9ac2_2023, 0x9ac2_2864, 0xeb01_009f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::ShiftLeft, C::U8, &[0xf100_205f, 0x5400_0043, 0xd420_0000, 0x9ac2_2023, 0xeb23_007f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::ShiftLeft, C::U16, &[0xf100_405f, 0x5400_0043, 0xd420_0000, 0x9ac2_2023, 0xeb23_207f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::ShiftLeft, C::U32, &[0xf100_805f, 0x5400_0043, 0xd420_0000, 0x9ac2_2023, 0xeb23_407f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::ShiftLeft, C::U64, &[0xf101_005f, 0x5400_0043, 0xd420_0000, 0x9ac2_2023, 0x9ac2_2464, 0xeb01_009f, 0x5400_0040, 0xd420_0000]),
+        (TrapOp::ShiftRight, C::I8, &[0xf100_205f, 0x5400_0043, 0xd420_0000, 0x9ac2_2823]),
+        (TrapOp::ShiftRight, C::I16, &[0xf100_405f, 0x5400_0043, 0xd420_0000, 0x9ac2_2823]),
+        (TrapOp::ShiftRight, C::I32, &[0xf100_805f, 0x5400_0043, 0xd420_0000, 0x9ac2_2823]),
+        (TrapOp::ShiftRight, C::I64, &[0xf101_005f, 0x5400_0043, 0xd420_0000, 0x9ac2_2823]),
+        (TrapOp::ShiftRight, C::U8, &[0xf100_205f, 0x5400_0043, 0xd420_0000, 0x9ac2_2423]),
+        (TrapOp::ShiftRight, C::U16, &[0xf100_405f, 0x5400_0043, 0xd420_0000, 0x9ac2_2423]),
+        (TrapOp::ShiftRight, C::U32, &[0xf100_805f, 0x5400_0043, 0xd420_0000, 0x9ac2_2423]),
+        (TrapOp::ShiftRight, C::U64, &[0xf101_005f, 0x5400_0043, 0xd420_0000, 0x9ac2_2423]),
+        conv(IntegerSign::Signed, C::I8, &[0xeb21_803f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Signed, C::I16, &[0xeb21_a03f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Signed, C::I32, &[0xeb21_c03f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Signed, C::I64, &[0xaa01_03e3]),
+        conv(IntegerSign::Signed, C::U8, &[0xf278_dc3f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Signed, C::U16, &[0xf270_bc3f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Signed, C::U32, &[0xf260_7c3f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Signed, C::U64, &[0xf241_003f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Unsigned, C::I8, &[0xf279_e03f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Unsigned, C::I16, &[0xf271_c03f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Unsigned, C::I32, &[0xf261_803f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Unsigned, C::I64, &[0xf241_003f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Unsigned, C::U8, &[0xf278_dc3f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Unsigned, C::U16, &[0xf270_bc3f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Unsigned, C::U32, &[0xf260_7c3f, 0x5400_0040, 0xd420_0000, 0xaa01_03e3]),
+        conv(IntegerSign::Unsigned, C::U64, &[0xaa01_03e3]),
+    ];
+    assert_eq!(TrappingForm::ALL.len(), ROWS.len());
+    for (operation, carrier, expected) in ROWS {
+        let form = TrappingForm { operation, carrier };
+        let kind = Kind::TrappingInteger { form };
+        let ops = vs(
+            p,
+            if form.source_count() == 1 {
+                &["x1", "x3", "x4"]
+            } else {
+                &["x1", "x2", "x3", "x4"]
+            },
+        );
+        let encoded =
+            encode_aarch64_selected_form(p, kind, key(Fam::TrappingInteger(form)), &ops).unwrap();
+        assert_eq!(encoded.bytes(), le(expected), "{form:?}");
+        assert_eq!(
+            usize::from(target_aarch64::form_effects::trapping_forms::byte_size(
+                form
+            )),
+            encoded.bytes().len()
+        );
+        rejects_every_bit_flip(
+            p,
+            kind,
+            key(Fam::TrappingInteger(form)),
+            &ops,
+            encoded.bytes(),
+        );
+    }
+}
+
+#[test]
+fn atomic_forms_match_golden_vectors_and_reject_bit_flips() {
+    let p = phys();
+    for (width, load, store) in [
+        (AtomicWidth::Bits8, 0x085f_fd2b_u32, 0x0811_fd30_u32),
+        (AtomicWidth::Bits16, 0x485f_fd2b, 0x4811_fd30),
+        (AtomicWidth::Bits32, 0x885f_fd2b, 0x8811_fd30),
+        (AtomicWidth::Bits64, 0xc85f_fd2b, 0xc811_fd30),
+    ] {
+        for (op, narrow, wide) in [
+            (AtomicOperation::FetchAdd, 0x0b0a_0170_u32, 0x8b0a_0170_u32),
+            (AtomicOperation::FetchSub, 0x4b0a_0170, 0xcb0a_0170),
+            (AtomicOperation::Swap, 0x2a0a_03f0, 0xaa0a_03f0),
+            (AtomicOperation::FetchAnd, 0x0a0a_0170, 0x8a0a_0170),
+            (AtomicOperation::FetchOr, 0x2a0a_0170, 0xaa0a_0170),
+            (AtomicOperation::FetchXor, 0x4a0a_0170, 0xca0a_0170),
+        ] {
+            let form = AtomicForm {
+                operation: op,
+                width,
+            };
+            let kind = Kind::AtomicAccess { form };
+            let ops = vs(p, &["x9", "x10", "x11"]);
+            let encoded =
+                encode_aarch64_selected_form(p, kind, key(Fam::AtomicAccess(form)), &ops).unwrap();
+            let alu = if width == AtomicWidth::Bits64 {
+                wide
+            } else {
+                narrow
+            };
+            assert_eq!(
+                encoded.bytes(),
+                le(&[0xd503_3fbf, load, alu, store, 0x35ff_ffb1, 0xd503_3fbf])
+            );
+            rejects_every_bit_flip(p, kind, key(Fam::AtomicAccess(form)), &ops, encoded.bytes());
+        }
+    }
+    for form in AtomicForm::ALL {
+        let kind = Kind::AtomicAccess { form };
+        let ops = match form.operation {
+            AtomicOperation::Load | AtomicOperation::Store => vs(p, &["x1", "x2"]),
+            AtomicOperation::CompareExchange => vs(p, &["x9", "x10", "x11", "x12"]),
+            AtomicOperation::CompareExchangeOnce => vs(p, &["x1", "x2", "x3", "x4", "x5"]),
+            _ => vs(p, &["x9", "x10", "x11"]),
+        };
+        let encoded =
+            encode_aarch64_selected_form(p, kind, key(Fam::AtomicAccess(form)), &ops).unwrap();
+        validate_aarch64_selected_form_encoding(
+            p,
+            kind,
+            key(Fam::AtomicAccess(form)),
+            &ops,
+            encoded.bytes(),
+        )
+        .unwrap();
+        rejects_every_bit_flip(p, kind, key(Fam::AtomicAccess(form)), &ops, encoded.bytes());
+    }
+}
+
+#[test]
+fn float_arithmetic_policy_and_bit_transfers_match_golden_words_and_declared_lengths() {
+    let p = phys();
+    use IeeeFloatArithmeticOperation as FOp;
+    use IeeeFloatFormat::{Binary32, Binary64};
+    #[rustfmt::skip]
+    const GOLDEN: &[(IeeeFloatArithmeticForm, &[&str], &[u32])] = &[
+        (IeeeFloatArithmeticForm { operation: FOp::Add, format: Binary64 }, &["x1", "x2", "x0"], &[0x9e67_0030, 0x9e67_0051, 0x1e71_2a10, 0x9e66_0200]),
+        (IeeeFloatArithmeticForm { operation: FOp::Divide, format: Binary32 }, &["x3", "x4", "x5"], &[0x1e27_0070, 0x1e27_0091, 0x1e31_1a10, 0x1e26_0205]),
+        (IeeeFloatArithmeticForm { operation: FOp::Minimum, format: Binary64 }, &["x1", "x2", "x0"], &[0x9e67_0030, 0x9e67_0051, 0x7ef0_e632, 0x2e71_1e12, 0x9e66_0240]),
+        (IeeeFloatArithmeticForm { operation: FOp::MultiplyThenAdd, format: Binary64 }, &["x1", "x2", "x3", "x0"], &[0x9e67_0030, 0x9e67_0051, 0x1e71_0a10, 0x9e67_0071, 0x1e71_2a10, 0x9e66_0200]),
+        (IeeeFloatArithmeticForm { operation: FOp::ConvertFormat, format: Binary64 }, &["x3", "x4"], &[0x1e27_0070, 0x1e22_c210, 0x9e66_0204]),
+        (IeeeFloatArithmeticForm { operation: FOp::FromInteger(IeeeFloatIntegerCarrier::I8), format: Binary64 }, &["x3", "x4"], &[0x1300_1c64, 0x1e62_0090, 0x9e66_0204]),
+        (IeeeFloatArithmeticForm { operation: FOp::TruncateToInteger { target: IeeeFloatIntegerCarrier::I32, domain: IeeeFloatToIntegerDomain::Trapping }, format: Binary64 }, &["x3", "x4"], &[0x9e67_0070, 0xd2f8_3c04, 0xf2a0_0404, 0x9e67_0091, 0x7ef1_e612, 0x9e66_0244, 0xb500_0044, 0xd420_0000, 0xd2e8_3c04, 0x9e67_0091, 0x7ef0_e632, 0x9e66_0244, 0xb500_0044, 0xd420_0000, 0x1e78_0204, 0x9340_7c84]),
+        (IeeeFloatArithmeticForm { operation: FOp::TruncateToInteger { target: IeeeFloatIntegerCarrier::I8, domain: IeeeFloatToIntegerDomain::Saturating }, format: Binary64 }, &["x3", "x4"], &[0x9e67_0070, 0xd2f8_0c04, 0x9e67_0091, 0x1e71_4a10, 0xd2e8_0be4, 0xf2d8_0004, 0x9e67_0091, 0x1e71_5a10, 0x1e78_0204, 0x9340_7c84]),
+        (IeeeFloatArithmeticForm { operation: FOp::Classify, format: Binary64 }, &["x0", "x0"], &[0x9e67_0010, 0xd374_f800, 0xb400_00a0, 0xd11f_fc00, 0xb400_0140, 0xd280_0040, 0x1400_000e, 0x9e66_0200, 0xd340_f800, 0xb400_0060, 0xd280_0060, 0x1400_0009, 0xd280_0080, 0x1400_0007, 0x9e66_0200, 0xd340_cc00, 0xb400_0060, 0xd280_0000, 0x1400_0002, 0xd280_0020, 0xb400_0100, 0x9e67_0011, 0x9e66_0200, 0xd37f_fc00, 0xd360_7c00, 0x9e67_0010, 0x0eb1_1e10, 0x9e66_0200]),
+    ];
+    for &(form, names, expected) in GOLDEN {
+        let ops = vs(p, names);
+        let encoded = encode_aarch64_selected_form(
+            p,
+            Kind::NearestIeeeFloatArithmetic { form },
+            key(Fam::NearestIeeeFloatArithmetic(form)),
+            &ops,
+        )
+        .unwrap();
+        assert_eq!(encoded.bytes(), le(expected), "{form:?}");
+    }
+    for form in IeeeFloatArithmeticForm::ALL {
+        let ops = vs(
+            p,
+            &["x6", "x7", "x30", "x12"][4 - form.operand_count() - 1..],
+        );
+        let kind = Kind::NearestIeeeFloatArithmetic { form };
+        let encoded =
+            encode_aarch64_selected_form(p, kind, key(Fam::NearestIeeeFloatArithmetic(form)), &ops)
+                .unwrap();
+        if let MachineSizeKnowledge::ExactBytes(n) =
+            target_aarch64::float_sizes::ieee_float_arithmetic_size(form)
+        {
+            assert_eq!(encoded.bytes().len(), usize::from(n), "{form:?}");
+        }
+        rejects_every_bit_flip(
+            p,
+            kind,
+            key(Fam::NearestIeeeFloatArithmetic(form)),
+            &ops,
+            encoded.bytes(),
+        );
+    }
+    for form in FloatResultPolicyForm::ALL {
+        let ops = vs(
+            p,
+            if form.can_trap() {
+                &["x3", "x4"]
+            } else {
+                &["x1", "x3", "x4"]
+            },
+        );
+        let kind = Kind::FloatResultPolicy { form };
+        let encoded =
+            encode_aarch64_selected_form(p, kind, key(Fam::FloatResultPolicy(form)), &ops).unwrap();
+        if form
+            == (FloatResultPolicyForm {
+                format: Binary64,
+                policy: FloatResultPolicyKind::Trapping,
+            })
+        {
+            assert_eq!(
+                encoded.bytes(),
+                le(&[
+                    0x9e67_0070,
+                    0x9e66_0204,
+                    0xd374_f884,
+                    0xf11f_fc9f,
+                    0x5400_0041,
+                    0xd420_0000,
+                    0x9e66_0204
+                ])
+            );
+        }
+        if let MachineSizeKnowledge::ExactBytes(n) =
+            target_aarch64::float_sizes::float_result_policy_size(form)
+        {
+            assert_eq!(encoded.bytes().len(), usize::from(n), "{form:?}");
+        }
+        rejects_every_bit_flip(
+            p,
+            kind,
+            key(Fam::FloatResultPolicy(form)),
+            &ops,
+            encoded.bytes(),
+        );
+    }
+    for (kind, family, names, expected) in [
+        (
+            Kind::Float32ToBits,
+            Fam::Float32ToBits,
+            &["d3", "x4"],
+            0x1e26_0064_u32,
+        ),
+        (
+            Kind::Float64ToBits,
+            Fam::Float64ToBits,
+            &["d3", "x4"],
+            0x9e66_0064,
+        ),
+        (
+            Kind::BitsToFloat32,
+            Fam::BitsToFloat32,
+            &["x3", "d4"],
+            0x1e27_0064,
+        ),
+        (
+            Kind::BitsToFloat64,
+            Fam::BitsToFloat64,
+            &["x3", "d4"],
+            0x9e67_0064,
+        ),
+    ] {
+        let ops = vs(p, names);
+        let encoded = encode_aarch64_selected_form(p, kind, key(family), &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected.to_le_bytes());
+        rejects_every_bit_flip(p, kind, key(family), &ops, encoded.bytes());
+    }
+}
+
+#[test]
+fn byte_sequences_and_encoded_scalar_match_golden_bytes_and_reject_mutations() {
+    let p = phys();
+    let zero_ops = vs(p, &["x0", "x1", "x2"]);
+    let zero =
+        encode_aarch64_selected_form(p, Kind::ZeroBytes, key(Fam::ZeroBytes), &zero_ops).unwrap();
+    assert_eq!(
+        zero.bytes(),
+        le(&[
+            0xd280_0002,
+            0xb400_00a1,
+            0x3822_681f,
+            0x9100_0442,
+            0xeb01_005f,
+            0x54ff_ffa1
+        ])
+    );
+    rejects_every_bit_flip(
+        p,
+        Kind::ZeroBytes,
+        key(Fam::ZeroBytes),
+        &zero_ops,
+        zero.bytes(),
+    );
+
+    let copy_ops = vs(p, &["x0", "x1", "x2", "x3", "x4"]);
+    let copy =
+        encode_aarch64_selected_form(p, Kind::CopyBytes, key(Fam::CopyBytes), &copy_ops).unwrap();
+    rejects_every_bit_flip(
+        p,
+        Kind::CopyBytes,
+        key(Fam::CopyBytes),
+        &copy_ops,
+        copy.bytes(),
+    );
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::CopyBytes,
+            key(Fam::CopyBytes),
+            &vs(p, &["x0", "x1", "x2", "x0", "x4"])
+        )
+        .is_err()
+    );
+
+    let cmp_ops = vs(p, &["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"]);
+    let cmp = encode_aarch64_selected_form(
+        p,
+        Kind::CompareByteSequences,
+        key(Fam::CompareByteSequences),
+        &cmp_ops,
+    )
+    .unwrap();
+    rejects_every_bit_flip(
+        p,
+        Kind::CompareByteSequences,
+        key(Fam::CompareByteSequences),
+        &cmp_ops,
+        cmp.bytes(),
+    );
+
+    for pred in ByteSequencePredicate::ALL {
+        let kind = Kind::ScanByteSequence { predicate: pred };
+        let scan =
+            encode_aarch64_selected_form(p, kind, key(Fam::ScanByteSequence), &copy_ops).unwrap();
+        rejects_every_bit_flip(p, kind, key(Fam::ScanByteSequence), &copy_ops, scan.bytes());
+    }
+
+    let codec_ops: [RegisterViewId; 6] = vs(p, &["x0", "x1", "x2", "x3", "x4", "x5"])
+        .try_into()
+        .unwrap();
+    encoded_scalar_plan::harness::rejects_every_single_bit_mutation(
+        codec_ops,
+        |k, alt, ops| encode_aarch64_selected_form(p, k, alt, ops).map(|e| e.bytes),
+        |k, alt, ops, bytes| {
+            validate_aarch64_selected_form_encoding(p, k, alt, ops, bytes).is_err()
+        },
+    );
+}
+
+#[test]
+fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations() {
+    let p = phys();
+    let jmp = encode_aarch64_selected_jump_form(p, key(Fam::Jump), -16).unwrap();
+    assert_eq!(jmp.bytes(), 0x17ff_fffc_u32.to_le_bytes());
+    reject_every_bit_flip(jmp.bytes(), "jump", |b| {
+        validate_aarch64_selected_jump_form(p, key(Fam::Jump), -16, b).is_err()
+    });
+    assert_eq!(
+        encode_aarch64_selected_jump_form(p, key(Fam::Jump), 2),
+        Err(Aarch64SelectedFormEncodingError::BranchDisplacementMisaligned)
+    );
+
+    for (fam, disp, form, expected) in [
+        (
+            Fam::ConditionalBranchNonZero,
+            16,
+            Aarch64ConditionalBranchForm::CanonicalWordV1,
+            &[0x5400_0081_u32][..],
+        ),
+        (
+            Fam::ConditionalBranchU64LessThan,
+            -8,
+            Aarch64ConditionalBranchForm::CanonicalWordV1,
+            &[0x54ff_ffc3][..],
+        ),
+        (
+            Fam::ConditionalBranchI64LessThan,
+            12,
+            Aarch64ConditionalBranchForm::CanonicalWordV1,
+            &[0x5400_006b][..],
+        ),
+        (
+            Fam::ConditionalBranchNonZero,
+            1 << 20,
+            Aarch64ConditionalBranchForm::WidenedPairV1,
+            &[0x5400_0040, 0x1403_ffff][..],
+        ),
+    ] {
+        let br =
+            encode_aarch64_selected_conditional_branch_form(p, key(fam), fam, form, disp).unwrap();
+        assert_eq!(br.bytes(), le(expected));
+        reject_every_bit_flip(br.bytes(), "branch", |b| {
+            validate_aarch64_selected_conditional_branch_form(p, key(fam), fam, form, disp, b)
+                .is_err()
+        });
+    }
+    let cbnz = encode_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(p, v(p, "x5"), 20)
+        .unwrap();
+    assert_eq!(cbnz.bytes(), 0xb500_00a5_u32.to_le_bytes());
+    reject_every_bit_flip(cbnz.bytes(), "cbnz", |b| {
+        validate_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(p, v(p, "x5"), 20, b)
+            .is_err()
+    });
+
+    let to_fp = |e: ValidatedAarch64SelectedFormEncoding| isa_conformance::narrow_load::Footprint {
+        bytes: e.bytes().to_vec(),
+        register_reads: e.footprint().register_reads.clone(),
+        register_writes: e.footprint().register_writes.clone(),
+        memory: e.footprint().encoded.memory,
+        stack: e.footprint().encoded.stack,
+        trap: e.footprint().encoded.trap,
+        flags_untouched: !e.footprint().writes_nzcv,
+    };
+    isa_conformance::narrow_load::conformance(
+        p,
+        &isa_conformance::narrow_load::Roster {
+            bases: &["x0", "x1", "x15", "x28"],
+            destination: "x2",
+            offsets: |w| vec![0, u32::from(w), 4095 * u32::from(w)],
+        },
+        &isa_conformance::narrow_load::Exact {
+            operands: ["x1", "x2"],
+            expected: [(1, &[0x22, 0, 0x40, 0x39]), (2, &[0x22, 0, 0x40, 0x79])],
+            signed_opcode: (2, [0x80, 0x80]),
+            invalid_views: &["sp", "w1", "d0"],
+            invalid_offsets: &[(2, 1), (2, 8192), (1, 4096)],
+        },
+        |k, alt, ops, d| encode_aarch64_selected_memory_form(p, k, alt, ops, d).map(to_fp),
+        |k, alt, ops, d, b| validate_aarch64_selected_memory_form(p, k, alt, ops, d, b).map(to_fp),
+    );
+    let l32 = encode_aarch64_selected_memory_form(
+        p,
+        Kind::Load32 { byte_offset: 4 },
+        key(Fam::Load32),
+        &vs(p, &["x1", "x2"]),
+        4,
+    )
+    .unwrap();
+    assert_eq!(l32.bytes(), &[0x22, 0x04, 0x40, 0xb9]);
+    let idx = encode_aarch64_selected_memory_form(
+        p,
+        Kind::Load8Indexed,
+        key(Fam::Load8Indexed),
+        &vs(p, &["x1", "x2", "x3"]),
+        0,
+    )
+    .unwrap();
+    assert_eq!(idx.bytes(), 0x3862_6823_u32.to_le_bytes());
+    let pk_kind = Kind::LoadPacked {
+        byte_offset: 2,
+        width: PackedByteWidth::Three,
+    };
+    let pk_ops = vs(p, &["x1", "x2", "x3"]);
+    let pk =
+        encode_aarch64_selected_memory_form(p, pk_kind, key(Fam::LoadPacked3), &pk_ops, 2).unwrap();
+    reject_every_bit_flip(pk.bytes(), "packed", |b| {
+        validate_aarch64_selected_memory_form(p, pk_kind, key(Fam::LoadPacked3), &pk_ops, 2, b)
+            .is_err()
+    });
+    let st = encode_aarch64_selected_memory_form(
+        p,
+        Kind::Store {
+            byte_offset: 16,
+            byte_size: 8,
+        },
+        key(Fam::Store),
+        &vs(p, &["x1", "x2"]),
+        16,
+    )
+    .unwrap();
+    assert_eq!(st.bytes(), 0xf900_0822_u32.to_le_bytes());
+    let slot = FrameStorageSlotId::Local(LocalStorageSlotId::Structural {
+        operation: OperationId::new(104).unwrap(),
+        place: PlaceId::new(102).unwrap(),
+    });
+    let fr = encode_aarch64_selected_frame_form(
+        p,
+        Kind::Store64 {
+            slot,
+            byte_offset: 8,
+        },
+        key(Fam::Store64),
+        &vs(p, &["x9", "x10"]),
+        64,
+        32,
+    )
+    .unwrap();
+    reject_every_bit_flip(fr.bytes(), "aligned frame", |b| {
+        validate_aarch64_selected_frame_form(
+            p,
+            Kind::Store64 {
+                slot,
+                byte_offset: 8,
+            },
+            key(Fam::Store64),
+            &vs(p, &["x9", "x10"]),
+            64,
+            32,
+            b,
+        )
+        .is_err()
+    });
+
+    let bslot = LocalStorageSlotId::Boundary {
+        operation: OperationId::new(1).unwrap(),
+    };
+    let fp = encode_aarch64_selected_floating_control_form(
+        p,
+        Kind::SaveFloatingControl { slot: bslot },
+        key(Fam::SaveFloatingControl),
+        &[],
+        16,
+    )
+    .unwrap();
+    reject_every_bit_flip(fp.bytes(), "fpcr", |b| {
+        validate_aarch64_selected_memory_form(
+            p,
+            Kind::SaveFloatingControl { slot: bslot },
+            key(Fam::SaveFloatingControl),
+            &[],
+            16,
+            b,
+        )
+        .is_err()
+    });
+
+    let sslot = LocalStorageSlotId::Structural {
+        operation: OperationId::new(1).unwrap(),
+        place: PlaceId::new(1).unwrap(),
+    };
+    for target in [NativeTarget::linux_arm64(), NativeTarget::macos_arm64()] {
+        let ex = hosted_exit_process::encode_aarch64_selected_hosted_exit_process_form(
+            target,
+            p,
+            Kind::HostedExitProcessI32,
+            key(Fam::HostedExitProcessI32),
+            &vs(p, &["x1"]),
+        )
+        .unwrap();
+        reject_every_bit_flip(ex.bytes(), "hosted_exit", |b| {
+            hosted_exit_process::validate_aarch64_selected_hosted_exit_process_form(
+                target,
+                p,
+                Kind::HostedExitProcessI32,
+                key(Fam::HostedExitProcessI32),
+                &vs(p, &["x1"]),
+                b,
+            )
+            .is_err()
+        });
+        let rd = hosted_read_byte::encode_aarch64_selected_hosted_read_byte_form(
+            target,
+            p,
+            Kind::HostedReadByte { slot: sslot },
+            key(Fam::HostedReadByte),
+            &[],
+            16,
+        )
+        .unwrap();
+        reject_every_bit_flip(rd.bytes(), "hosted_read", |b| {
+            hosted_read_byte::validate_aarch64_selected_hosted_read_byte_form(
+                target,
+                p,
+                Kind::HostedReadByte { slot: sslot },
+                key(Fam::HostedReadByte),
+                &[],
+                16,
+                b,
+            )
+            .is_err()
+        });
+        let wr = encode_aarch64_selected_hosted_write_byte_form(
+            target,
+            p,
+            Kind::HostedWriteByteI32 { slot: bslot },
+            key(Fam::HostedWriteByteI32),
+            &vs(p, &["x1"]),
+            16,
+        )
+        .unwrap();
+        reject_every_bit_flip(wr.bytes(), "hosted_write", |b| {
+            validate_aarch64_selected_hosted_write_byte_form(
+                target,
+                p,
+                Kind::HostedWriteByteI32 { slot: bslot },
+                key(Fam::HostedWriteByteI32),
+                &vs(p, &["x1"]),
+                16,
+                b,
+            )
+            .is_err()
+        });
+    }
+}
+
+#[test]
+fn call_templates_and_callback_fields_cover_linux_macos_and_windows_arm64() {
+    let p = phys();
+    let constraints = crate::validate_aarch64_register_constraint_catalog(
+        crate::aarch64_register_constraint_catalog(p),
+        p,
+    )
+    .unwrap();
+    let kind = Kind::CallScalar {
+        target: SelectedCallTarget::Machine(MachineId::new(7).unwrap()),
+    };
+    assert!(
+        crate::AARCH64_REQUIRED_REGISTER_CONSTRAINTS
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+    );
+    for target in [
+        NativeTarget::linux_arm64(),
+        NativeTarget::macos_arm64(),
+        NativeTarget::windows_arm64(),
+    ] {
+        let catalog = crate::aarch64_machine_effect_catalog(target, &constraints).unwrap();
+        let ops = vs(p, &["x0", "x1", "x0"]);
+        let eff = &catalog
+            .declarations
+            .iter()
+            .find(|d| {
+                d.semantic == selected_instructions::MachineSemanticKind::CallScalar
+                    && d.alternatives[0].encoded.external_operand_reads.len() == 2
+            })
+            .unwrap()
+            .alternatives[0]
+            .encoded;
+        let tmpl = encode_aarch64_selected_scalar_call_template(
+            target,
+            p,
+            kind,
+            key(Fam::CallScalar),
+            &ops,
+            eff,
+        )
+        .unwrap();
+        assert_eq!(tmpl.bytes(), &crate::ORDINARY_DIRECT_CALL_BYTES);
+        assert_eq!(
+            tmpl.fixup(),
+            scalar_call::canonical_fixup(MachineId::new(7).unwrap())
+        );
+        assert!(
+            validate_aarch64_selected_scalar_call_template(
+                target,
+                p,
+                kind,
+                key(Fam::CallScalar),
+                &ops,
+                eff,
+                &[0, 0, 0, 0],
+                tmpl.fixup()
+            )
+            .is_err()
+        );
+        assert_eq!(
+            tmpl.effects().control,
+            MachineEncodedControlEffect::DirectRelativeCallV1
+        );
+        assert_eq!(tmpl.effects().memory, MachineEncodedMemoryEffect::NoneV1);
+    }
+
+    use calling_conventions::{MachineRegister as R, PrivateCallbackPlacements};
+    use layout_plans::LayoutPlacementReport::{At, Bits};
+    let field = Aarch64CallbackMaterializationDestination::RecordField {
+        root_register: R::Aarch64X(0),
+        placements: PrivateCallbackPlacements::new(&[Bits {
+            container: 4,
+            container_width: 32,
+            destination_lsb: 5,
+            source_lsb: 17,
+            width: 10,
+        }]),
+    };
+    assert_eq!(
+        normalized_foreign_call::callback_group_bytes(&field).unwrap(),
+        [
+            0x10, 0x00, 0x00, 0x90, 0x10, 0x02, 0x00, 0x91, 0x11, 0x04, 0x40, 0xb9, 0x0f, 0x6a,
+            0x51, 0xd3, 0xf1, 0x25, 0x7b, 0xb3, 0x11, 0x04, 0x00, 0xb9
+        ]
+    );
+    for root in [R::Aarch64X(0), R::Aarch64X(15), R::Aarch64X(30), R::X86Rdi] {
+        for placements in [
+            vec![],
+            vec![At { offset: 0 }],
+            vec![At { offset: 4096 }],
+            vec![Bits {
+                container: 8,
+                container_width: 64,
+                destination_lsb: 1,
+                source_lsb: 3,
+                width: 4,
+            }],
+        ] {
+            let dest = Aarch64CallbackMaterializationDestination::RecordField {
+                root_register: root,
+                placements: PrivateCallbackPlacements::new(&placements),
+            };
+            let actual = normalized_foreign_call::callback_group_bytes(&dest)
+                .map(|b| u16::try_from(b.len()).unwrap());
+            assert_eq!(
+                target_aarch64::callback_geometry::callback_field_bytes(root, &placements),
+                actual
+            );
+        }
+    }
+}

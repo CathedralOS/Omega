@@ -1,0 +1,853 @@
+use crate::source_state::TypedTrees;
+use crate::source_state::declarations::operator::operand_signatures::normalized_operand_parameters;
+use crate::source_state::declarations::operator::type_matching::type_reference_matches;
+use crate::source_state::declarations::operator::{
+    OperatorConstBinding, OperatorDefinition, SpelledOperator,
+    selected_trait_operator_meaning_exists, trait_scope_operator_meaning_exists,
+};
+use crate::source_state::expression::BinaryOperator;
+use crate::source_state::operator::indexing;
+use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+use language_core::operator_spelling::OperatorSpelling;
+use numerics::arithmetic::ArithmeticDomain;
+use symbols::SymbolHandle;
+
+pub fn resolve_spelling<'program>(
+    program: &'program TypedTrees,
+    spelling: OperatorSpelling,
+    receiver_type: Option<TypeReferenceHandle>,
+    use_site: source_text::SourceSpan,
+) -> Vec<SpelledOperator<'program>> {
+    spelled_candidates(program, spelling, receiver_type, use_site).collect()
+}
+
+fn spelled_candidates<'program>(
+    program: &'program TypedTrees,
+    spelling: OperatorSpelling,
+    receiver_type: Option<TypeReferenceHandle>,
+    use_site: source_text::SourceSpan,
+) -> impl Iterator<Item = SpelledOperator<'program>> + 'program {
+    use crate::source_state::declaration_index::OperatorSpellingRow;
+    program
+        .operator_spelling_rows(spelling)
+        .into_iter()
+        .flat_map(move |rows| {
+            (0..rows.len()).map(move |position| match rows[position] {
+                OperatorSpellingRow::Root(handle) => {
+                    let operator = program.operators.get(handle);
+                    SpelledOperator {
+                        operator,
+                        domain: operator
+                            .home_domain
+                            .is_valid()
+                            .then(|| {
+                                crate::source_state::domain::domain_by_symbol(
+                                    program,
+                                    operator.home_domain,
+                                )
+                            })
+                            .flatten(),
+                    }
+                }
+                OperatorSpellingRow::Domain { operator, domain } => SpelledOperator {
+                    operator: program.operators.get(operator),
+                    domain: Some(program.domain_definitions.get(domain)),
+                },
+            })
+        })
+        .filter(move |candidate| {
+            let declaration = program
+                .symbols
+                .symbol_provenance_source_span(candidate.operator.symbol);
+            let visible = candidate.operator.is_public
+                || declaration.is_none_or(|declaration| {
+                    program.symbols.same_source_package(use_site, declaration)
+                });
+            visible
+                && (program
+                    .symbols
+                    .source_reference_may_select_symbol(use_site, candidate.operator.symbol)
+                    || (program
+                        .symbols
+                        .source_reference_can_see_symbol(use_site, candidate.operator.symbol)
+                        && (candidate.domain.is_some()
+                            || super::primitive_float::is_default_primitive_operator(
+                                program,
+                                candidate.operator,
+                            ))))
+        })
+        .filter(move |candidate| match receiver_type {
+            Some(receiver_type) => {
+                operator_matches_receiver(program, candidate.operator, receiver_type)
+            }
+            None => true,
+        })
+}
+
+pub fn binary_operator_spelling(operator: BinaryOperator) -> Option<OperatorSpelling> {
+    Some(match operator {
+        BinaryOperator::Add => OperatorSpelling::Add,
+        BinaryOperator::Subtract => OperatorSpelling::Subtract,
+        BinaryOperator::Multiply => OperatorSpelling::Multiply,
+        BinaryOperator::Divide => OperatorSpelling::Divide,
+        BinaryOperator::Modulo => OperatorSpelling::Modulo,
+        _ => return comparison_operator_spelling(operator),
+    })
+}
+
+pub const fn comparison_operator_spelling(operator: BinaryOperator) -> Option<OperatorSpelling> {
+    Some(match operator {
+        BinaryOperator::Equal => OperatorSpelling::Equal,
+        BinaryOperator::NotEqual => OperatorSpelling::NotEqual,
+        BinaryOperator::Less => OperatorSpelling::Less,
+        BinaryOperator::LessOrEqual => OperatorSpelling::LessEqual,
+        BinaryOperator::Greater => OperatorSpelling::Greater,
+        BinaryOperator::GreaterOrEqual => OperatorSpelling::GreaterEqual,
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CoreIntegerCarrier {
+    Concrete(symbols::BuiltinTypeAtom),
+    Family(SymbolHandle, TypeReferenceHandle),
+}
+
+fn core_integer_carrier_operand(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+) -> Option<(TypeReferenceHandle, CoreIntegerCarrier, ArithmeticDomain)> {
+    use crate::source_state::types::TypeConstraintNode;
+    let table = &program.type_reference_table;
+    if !table.contains_type_reference(reference) {
+        return None;
+    }
+    if let TypeReferenceNode::Reference { referee, .. } = table.type_reference(reference) {
+        let value = scalar_operand_read_type(program, reference, *referee);
+        return (value != reference)
+            .then(|| core_integer_carrier_operand(program, value))
+            .flatten();
+    }
+    let (bare, policy) = match table.type_reference(reference) {
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            let mut policy = ArithmeticDomain::Exact;
+            for constraint in table.constraint_span(*constraints)? {
+                let TypeConstraintNode::ArithmeticDomain(current) = constraint else {
+                    return None;
+                };
+                if *current != ArithmeticDomain::Exact {
+                    if policy != ArithmeticDomain::Exact {
+                        return None;
+                    }
+                    policy = *current;
+                }
+            }
+            (*base_type, policy)
+        }
+        _ => (reference, ArithmeticDomain::Exact),
+    };
+    let carrier = match table.type_reference(bare) {
+        TypeReferenceNode::Named { symbol, .. } => {
+            let atom @ symbols::BuiltinTypeAtom::Integer(_) =
+                program.symbols.builtin_type_atom(*symbol)?
+            else {
+                return None;
+            };
+            CoreIntegerCarrier::Concrete(atom)
+        }
+        TypeReferenceNode::Generic {
+            base_symbol,
+            arguments,
+            ..
+        } if program.symbols.integer_family(*base_symbol).is_some() => {
+            let [width] = table.type_reference_handles(*arguments) else {
+                return None;
+            };
+            CoreIntegerCarrier::Family(*base_symbol, *width)
+        }
+        _ => return None,
+    };
+    Some((bare, carrier, policy))
+}
+
+/// Read the exact carrier and single core policy, without treating ordinary
+/// domain membership as permission to use the core operator signatures.
+/// What a core integer operator returns before any enclosing cast. An
+/// anonymous numeric operand lands in a known carrier as a plain operand.
+pub fn core_integer_result(
+    program: &TypedTrees,
+    operator: BinaryOperator,
+    written: ArithmeticDomain,
+    left: Option<TypeReferenceHandle>,
+    right: Option<TypeReferenceHandle>,
+) -> Option<TypeReferenceHandle> {
+    let read = |reference| match reference {
+        Some(reference) => core_integer_carrier_operand(program, reference).map(Some),
+        None => Some(None),
+    };
+    let left_type = read(left)?;
+    let right_type = read(right)?;
+    let policy = |operand: Option<(TypeReferenceHandle, CoreIntegerCarrier, ArithmeticDomain)>| {
+        operand.map_or(ArithmeticDomain::Exact, |(_, _, policy)| policy)
+    };
+    if written != ArithmeticDomain::Exact
+        && [policy(left_type), policy(right_type)]
+            .into_iter()
+            .any(|policy| policy != ArithmeticDomain::Exact)
+    {
+        return None;
+    }
+    if operator.is_shift() {
+        // The count can land an anonymous value's carrier, but the result
+        // of shifting that value still carries no count qualification.
+        return left.or_else(|| right_type.map(|(bare, _, _)| bare));
+    }
+    if let (Some((_, left_carrier, _)), Some((_, right_carrier, _))) = (left_type, right_type)
+        && left_carrier != right_carrier
+    {
+        return None;
+    }
+    let result_policy = operator.core_integer_policy(policy(left_type), policy(right_type))?;
+    if result_policy == ArithmeticDomain::Exact {
+        return left_type.or(right_type).map(|(bare, _, _)| bare);
+    }
+    if policy(left_type) == result_policy {
+        left
+    } else {
+        right
+    }
+}
+
+pub fn core_integer_operand(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+) -> Option<(
+    TypeReferenceHandle,
+    symbols::BuiltinTypeAtom,
+    ArithmeticDomain,
+)> {
+    let (bare, CoreIntegerCarrier::Concrete(atom), policy) =
+        core_integer_carrier_operand(program, reference)?
+    else {
+        return None;
+    };
+    Some((bare, atom, policy))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperandType {
+    Reference(TypeReferenceHandle),
+    Primitive(crate::source_state::types::PrimitiveType),
+    Unknown,
+}
+
+impl OperandType {
+    pub fn from_reference(type_reference: Option<TypeReferenceHandle>) -> Self {
+        type_reference.map_or(Self::Unknown, Self::Reference)
+    }
+}
+
+pub fn resolve_spelling_for_operands<'program>(
+    program: &'program TypedTrees,
+    spelling: OperatorSpelling,
+    operand_types: &[Option<TypeReferenceHandle>],
+    use_site: source_text::SourceSpan,
+) -> Vec<SpelledOperator<'program>> {
+    resolve_spelling_for_operand_types(
+        program,
+        spelling,
+        &operand_types
+            .iter()
+            .copied()
+            .map(OperandType::from_reference)
+            .collect::<Vec<_>>(),
+        use_site,
+    )
+}
+
+pub fn resolve_spelling_for_operand_types<'program>(
+    program: &'program TypedTrees,
+    spelling: OperatorSpelling,
+    operand_types: &[OperandType],
+    use_site: source_text::SourceSpan,
+) -> Vec<SpelledOperator<'program>> {
+    spelled_candidates(program, spelling, None, use_site)
+        .filter(|candidate| operator_matches_operands(program, candidate.operator, operand_types))
+        .collect()
+}
+
+/// Scoped operator contracts take precedence over compiler scalar meanings.
+pub fn has_scoped_operator_meaning(
+    program: &TypedTrees,
+    owner_symbol: SymbolHandle,
+    spelling: OperatorSpelling,
+    operand_types: &[Option<TypeReferenceHandle>],
+) -> bool {
+    let machine_symbol = program
+        .machine_holding_state(owner_symbol)
+        .map_or(owner_symbol, |machine| machine.symbol);
+    let abstract_trait_meaning = owner_symbol.is_valid() && {
+        let parent = program.symbols.get(owner_symbol).parent;
+        parent.is_valid()
+            && program.symbols.symbols().nodes().is_valid(parent)
+            && program.symbols.get(parent).kind == symbols::SymbolKind::Trait
+            && program
+                .trait_definition_by_symbol(parent)
+                .is_some_and(|definition| {
+                    program
+                        .trait_machine_signature_by_symbol(definition, owner_symbol)
+                        .is_some()
+                        && trait_scope_operator_meaning_exists(
+                            program,
+                            definition,
+                            spelling,
+                            operand_types,
+                        )
+                })
+    };
+    abstract_trait_meaning
+        || selected_trait_operator_meaning_exists(program, machine_symbol, spelling, operand_types)
+        || !super::bound_trait_operator_meanings(program, machine_symbol, spelling, operand_types)
+            .is_empty()
+        || super::trait_operators::abstract_requirement_may_have_operator_bound(
+            program,
+            owner_symbol,
+            spelling,
+        )
+}
+
+pub fn has_builtin_spelled_expression_meaning(
+    program: &TypedTrees,
+    owner_symbol: SymbolHandle,
+    expression: crate::source_state::expression::ExpressionHandle,
+    spelling: OperatorSpelling,
+    operand_types: &[Option<TypeReferenceHandle>],
+) -> bool {
+    let anonymous_operands = operand_types.iter().all(Option::is_none)
+        && program
+            .expression_table
+            .binary_node(expression)
+            .is_some_and(|binary| {
+                crate::source_state::closed_numeric::has_anonymous_numeric_results(
+                    program,
+                    binary.left,
+                ) && crate::source_state::closed_numeric::has_anonymous_numeric_results(
+                    program,
+                    binary.right,
+                )
+            });
+    (anonymous_operands
+        || !spelling_for_operands_exists(
+            program,
+            spelling,
+            &operand_types
+                .iter()
+                .copied()
+                .map(OperandType::from_reference)
+                .collect::<Vec<_>>(),
+            program.expression_table.source_span(expression),
+        ))
+        && !has_scoped_operator_meaning(program, owner_symbol, spelling, operand_types)
+        && operand_types.iter().flatten().all(|reference| {
+            // Builtins require unqualified operands. Reuse the same
+            // complete identity as declaration matching, including a
+            // reference's referent and a layout's semantic carrier.
+            operator_operand_is_qualified(program, *reference) == Some(false)
+        })
+        && crate::source_state::closed_numeric::has_builtin_anonymous_operands(
+            program, expression, spelling,
+        )
+}
+
+fn spelling_for_operands_exists(
+    program: &TypedTrees,
+    spelling: OperatorSpelling,
+    operand_types: &[OperandType],
+    use_site: source_text::SourceSpan,
+) -> bool {
+    spelled_candidates(program, spelling, None, use_site)
+        .any(|candidate| operator_matches_operands(program, candidate.operator, operand_types))
+}
+
+fn operator_matches_operands(
+    program: &TypedTrees,
+    operator: &OperatorDefinition,
+    operand_types: &[OperandType],
+) -> bool {
+    operator_matches_operands_with_indexed_collection(program, operator, operand_types, false)
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OperatorOperandBindings {
+    pub types: Vec<(SymbolHandle, TypeReferenceHandle)>,
+    pub constants: Vec<OperatorConstBinding>,
+}
+
+pub(crate) fn operator_matches_operands_with_indexed_collection(
+    program: &TypedTrees,
+    operator: &OperatorDefinition,
+    operand_types: &[OperandType],
+    indexed_collection: bool,
+) -> bool {
+    operand_bindings_with_indexed_collection(program, operator, operand_types, indexed_collection)
+        .is_some()
+}
+
+pub(super) fn operand_bindings_with_indexed_collection(
+    program: &TypedTrees,
+    operator: &OperatorDefinition,
+    operand_types: &[OperandType],
+    indexed_collection: bool,
+) -> Option<OperatorOperandBindings> {
+    operand_bindings_for_signature(
+        program,
+        program.operator_parameters(operator),
+        program.operator_type_parameters(operator),
+        operand_types,
+        indexed_collection,
+        None,
+    )
+}
+
+/// Direct operators and bound members use the same operand telescope. A
+/// bound member starts with the substitutions of its exact trait schema.
+pub(super) fn operand_bindings_for_signature(
+    program: &TypedTrees,
+    parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
+    type_parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+    operand_types: &[OperandType],
+    indexed_collection: bool,
+    trait_scope: Option<&crate::source_state::trait_definition::AppliedTraitScope<'_>>,
+) -> Option<OperatorOperandBindings> {
+    if parameters.len() != operand_types.len() {
+        return None;
+    }
+    use super::type_matching::OperatorTypeScope;
+    let type_scope = trait_scope.map_or(OperatorTypeScope::Declaration, OperatorTypeScope::Trait);
+    let mut bindings = Vec::new();
+    if let Some(scope) = trait_scope {
+        for parameter in program.trait_type_parameters(scope.declaration) {
+            let argument = scope.parameter_argument(program, parameter.symbol);
+            if program.contains_type_reference(argument) {
+                bindings.push((parameter.symbol, argument));
+            }
+        }
+    }
+    let supplied = bindings.len();
+    let mut const_bindings = Vec::new();
+    let matches = operand_types
+        .iter()
+        .zip(normalized_operand_parameters(parameters))
+        .enumerate()
+        .all(|(position, (actual, expected))| {
+            let actual = match *actual {
+                OperandType::Unknown | OperandType::Primitive(_) => return true,
+                OperandType::Reference(actual) => actual,
+            };
+            let collection = indexed_collection && position == 0;
+            let expected = expected.type_reference;
+            let (left, right) = if collection {
+                indexing::shared_collection_elements(program, actual, expected)
+                    .unwrap_or((actual, expected))
+            } else {
+                (
+                    scalar_operand_read_type(program, actual, expected),
+                    expected,
+                )
+            };
+            let mut matches = |left, right| {
+                super::type_matching::type_reference_matches_with_policy(
+                    program,
+                    left,
+                    right,
+                    None,
+                    type_parameters,
+                    &mut bindings,
+                    &mut const_bindings,
+                    type_scope,
+                )
+            };
+            (matches(left, right)
+                || collection
+                    && indexing::borrowed_collection_types(program, actual, expected)
+                        .is_some_and(|(actual, expected)| matches(actual, expected)))
+                && qualifications_match(program, actual, expected, &bindings, &const_bindings)
+        });
+    // Missing numeric syntax supplies a carrier only. Check it after
+    // inference, so a formal `T` uses the known partner's substitution
+    // but a qualified formal can never manufacture a domain on a literal.
+    let numeric_operands_match = matches && operand_types.iter().zip(normalized_operand_parameters(parameters)).all(|(actual, expected)| {
+        let reference = || plain_parameter_type(program, expected.type_reference, &bindings);
+        match actual {
+            OperandType::Reference(_) => true,
+            OperandType::Unknown => reference().is_some_and(|reference| {
+                program.primitive_type_reference(reference).is_some_and(|primitive| primitive.accepts_integer_literal() || primitive.accepts_float_literal())
+                    || matches!(program.type_reference_table.type_reference(reference), TypeReferenceNode::Named {symbol, ..} if matches!(program.symbols.builtin_type_atom(*symbol), Some(symbols::BuiltinTypeAtom::Int | symbols::BuiltinTypeAtom::UInt)))
+            }),
+            OperandType::Primitive(actual) => reference().and_then(|reference| program.primitive_type_reference(reference)) == Some(*actual),
+        }
+    });
+    if !numeric_operands_match
+        || !bindings_satisfy_known_multiplicities(program, type_parameters, &bindings)
+    {
+        return None;
+    }
+    // The receiver already owns its trait arguments. Only bindings
+    // learned from this operand tuple belong to the call.
+    Some(OperatorOperandBindings {
+        types: bindings.split_off(supplied),
+        constants: const_bindings,
+    })
+}
+
+fn plain_parameter_type(
+    program: &TypedTrees,
+    expected: TypeReferenceHandle,
+    bindings: &[(SymbolHandle, TypeReferenceHandle)],
+) -> Option<TypeReferenceHandle> {
+    if !qualification_identity(program, expected, bindings)?.is_empty() {
+        return None;
+    }
+    let projected =
+        crate::source_state::static_applications::project_type_operand(program, expected, bindings);
+    Some(projected)
+}
+
+/// Compare complete qualifications under the inferred declaration
+/// application. Predicates and policies are identities too, not merely
+/// membership facts a caller may add or remove implicitly.
+pub(super) fn qualifications_match(
+    program: &TypedTrees,
+    actual: TypeReferenceHandle,
+    expected: TypeReferenceHandle,
+    bindings: &[(SymbolHandle, TypeReferenceHandle)],
+    const_bindings: &[OperatorConstBinding],
+) -> bool {
+    let Some(actual) = qualification_identity(program, actual, &[]) else {
+        return false;
+    };
+    let mut substitutions = std::borrow::Cow::Borrowed(bindings);
+    for binding in const_bindings {
+        if let Some(argument) = binding.argument {
+            substitutions.to_mut().push((binding.symbol, argument));
+        }
+    }
+    let Some(expected) = qualification_identity(program, expected, &substitutions) else {
+        return false;
+    };
+    actual == expected
+}
+
+type QualificationIdentity = Vec<(
+    (u32, u32),
+    crate::source_state::type_identity::constraint_identity::NormalizedConstraint,
+)>;
+
+/// Exact qualification of an operator operand; an unresolved identity
+/// cannot establish either a qualified or an unqualified signature.
+pub fn operator_operand_is_qualified(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+) -> Option<bool> {
+    qualification_identity(program, reference, &[]).map(|identity| !identity.is_empty())
+}
+
+fn qualification_identity(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+    bindings: &[(SymbolHandle, TypeReferenceHandle)],
+) -> Option<QualificationIdentity> {
+    use crate::source_state::type_identity::constraint_identity::normalized_constraints;
+    use crate::source_state::type_identity::identity_context::{
+        SubstitutionSemantics, TypeIdentityContext,
+    };
+    if !program.contains_type_reference(reference) {
+        return None;
+    }
+    let projected = crate::source_state::static_applications::project_type_operand(
+        program, reference, bindings,
+    );
+    // Supplied arguments already belong to their own telescope.
+    if projected != reference {
+        return qualification_identity(program, projected, &[]);
+    }
+    match program.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::Reference { referee, .. } => {
+            qualification_identity(program, *referee, bindings)
+        }
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            let mut result = qualification_identity(program, *base_type, bindings)?;
+            let nodes = program.type_reference_table.constraint_span(*constraints)?;
+            for node in nodes {
+                match node {
+                    crate::source_state::types::TypeConstraintNode::Named(_) => {
+                        return None;
+                    }
+                    crate::source_state::types::TypeConstraintNode::Domain(domain)
+                        if domain.subject
+                            == crate::source_state::types::DomainConstraintSubject::Declared
+                            && (!program.symbols.symbols().nodes().is_valid(domain.symbol)
+                                || program.symbols.get(domain.symbol).kind
+                                    != symbols::SymbolKind::Domain) =>
+                    {
+                        return None;
+                    }
+                    _ => {}
+                }
+            }
+            let invalid = std::cell::Cell::new(false);
+            let context = TypeIdentityContext {
+                substitutions: bindings,
+                substitution_semantics: SubstitutionSemantics::Simultaneous,
+                invalid_index_argument: Some(&invalid),
+                invalid_application: Some(&invalid),
+                ..Default::default()
+            };
+            // Normalized argument meanings do not replace nominal
+            // declaration custody, and a diagnostic alias is no identity.
+            result.extend(
+                nodes
+                    .iter()
+                    .zip(normalized_constraints(program, *constraints, &context))
+                    .map(|(node, meaning)| {
+                        let declaration = match node {
+                            crate::source_state::types::TypeConstraintNode::Domain(domain)
+                                if domain.subject
+                                    == crate::source_state::types::DomainConstraintSubject::Declared =>
+                            {
+                                domain.symbol
+                            }
+                            _ => SymbolHandle::invalid(),
+                        };
+                        (
+                            (declaration.arena_index(), declaration.generation()),
+                            meaning,
+                        )
+                    }),
+            );
+            if invalid.get() {
+                return None;
+            }
+            result.sort();
+            result.dedup();
+            Some(result)
+        }
+        _ => match program.layout_storage_arguments(reference) {
+            Some(storage) => qualification_identity(program, storage.semantic_type, bindings),
+            None => Some(Vec::new()),
+        },
+    }
+}
+
+fn bindings_satisfy_known_multiplicities(
+    program: &TypedTrees,
+    parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+    bindings: &[(SymbolHandle, TypeReferenceHandle)],
+) -> bool {
+    parameters.iter().all(|parameter| {
+        if !matches!(
+            parameter.kind,
+            crate::source_state::data::TypeParameterKind::Type
+        ) || !parameter.symbol.is_valid()
+            || parameter.bounds.multiplicity == language_core::Multiplicity::Affine
+        {
+            return true;
+        }
+        let Some((_, actual)) = bindings
+            .iter()
+            .find(|(symbol, _)| *symbol == parameter.symbol)
+        else {
+            return true;
+        };
+        !closed_multiplicity_carrier(program, *actual, 0)
+            || program.type_multiplicity(*actual) == parameter.bounds.multiplicity
+    })
+}
+
+fn closed_multiplicity_carrier(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+    depth: usize,
+) -> bool {
+    if depth >= 64 || !program.contains_type_reference(reference) {
+        return false;
+    }
+    let closed = |reference| closed_multiplicity_carrier(program, reference, depth + 1);
+    match program.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::Callable { .. } => program
+            .runtime_callable_type_identity(
+                crate::source_state::type_identity::TypeIdentityRequest::ordinary(reference),
+            )
+            .is_ok(),
+        TypeReferenceNode::Unit => true,
+        TypeReferenceNode::Constrained { base_type, .. } => closed(*base_type),
+        TypeReferenceNode::Reference {
+            referee, lifetime, ..
+        } => lifetime.is_none() && closed(*referee),
+        TypeReferenceNode::FixedArray { element_type, .. } => {
+            program.closed_fixed_array_length(reference).is_some() && closed(*element_type)
+        }
+        TypeReferenceNode::Slice { element_type } => closed(*element_type),
+        TypeReferenceNode::ConstExpression(_) => false,
+        TypeReferenceNode::Named { symbol, .. } => {
+            if program.data_type_parameter_by_symbol(*symbol).is_some() {
+                return false;
+            }
+            if !symbol.is_valid() {
+                return false;
+            }
+            if let Some(atom) = program.symbols.builtin_type_atom(*symbol) {
+                return symbols::PrimitiveType::from_builtin_atom(atom).is_some();
+            }
+            let Some(definition) = program.unique_data_definition_by_symbol(*symbol) else {
+                return false;
+            };
+            if let Some(origin) = definition.generic_instance {
+                return closed(origin);
+            }
+            program.data_type_parameters(definition).is_empty()
+                && definition.lifetime_parameters.is_empty()
+        }
+        TypeReferenceNode::Generic {
+            base_symbol,
+            lifetime_arguments,
+            arguments,
+            ..
+        } => {
+            let Some(definition) = program.unique_data_definition_by_symbol(*base_symbol) else {
+                return false;
+            };
+            lifetime_arguments.is_empty()
+                && definition.lifetime_parameters.is_empty()
+                && closed_multiplicity_arguments(
+                    program,
+                    program.data_type_parameters(definition),
+                    program.type_reference_handles(*arguments),
+                    depth + 1,
+                )
+        }
+    }
+}
+
+fn closed_multiplicity_arguments(
+    program: &TypedTrees,
+    parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+    arguments: &[TypeReferenceHandle],
+    depth: usize,
+) -> bool {
+    parameters.len() == arguments.len()
+        && parameters
+            .iter()
+            .zip(arguments)
+            .all(|(parameter, argument)| {
+                if !parameter.symbol.is_valid() || !program.contains_type_reference(*argument) {
+                    return false;
+                }
+                match parameter.kind {
+                    crate::source_state::data::TypeParameterKind::Type => {
+                        closed_multiplicity_carrier(program, *argument, depth)
+                    }
+                    crate::source_state::data::TypeParameterKind::Const { .. }
+                    | crate::source_state::data::TypeParameterKind::Value { .. } => {
+                        program
+                            .static_const_literal_from_type_reference(*argument)
+                            .is_some()
+                            || matches!(
+                                program.type_reference_table.type_reference(*argument),
+                                TypeReferenceNode::ConstExpression(value)
+                                    if matches!(program.expression_table.expression(*value),
+                                        crate::source_state::expression::ExpressionNode::Boolean(_))
+                            )
+                    }
+                    _ => false,
+                }
+            })
+}
+
+pub fn scalar_operand_read_type(
+    program: &TypedTrees,
+    actual: TypeReferenceHandle,
+    expected: TypeReferenceHandle,
+) -> TypeReferenceHandle {
+    let Some(expected_primitive) = program.primitive_type_reference(expected) else {
+        return actual;
+    };
+    let TypeReferenceNode::Reference {
+        referee, access, ..
+    } = program.type_reference_table.type_reference(actual)
+    else {
+        return actual;
+    };
+    if matches!(
+        access,
+        language_core::ReferenceAccess::Shared | language_core::ReferenceAccess::Mutable
+    ) && program.primitive_type_reference(*referee) == Some(expected_primitive)
+    {
+        *referee
+    } else {
+        actual
+    }
+}
+
+pub fn declared_domain_constraints(
+    program: &TypedTrees,
+    type_reference: TypeReferenceHandle,
+) -> Vec<&crate::source_state::types::DomainConstraint> {
+    match program.type_reference_table.type_reference(type_reference) {
+        TypeReferenceNode::Reference { referee, .. } => {
+            declared_domain_constraints(program, *referee)
+        }
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            let mut domains = declared_domain_constraints(program, *base_type);
+            domains.extend(
+                program
+                    .type_reference_table
+                    .constraints(*constraints)
+                    .iter()
+                    .filter_map(|constraint| match constraint {
+                        crate::source_state::types::TypeConstraintNode::Domain(domain) => {
+                            Some(domain)
+                        }
+                        _ => None,
+                    }),
+            );
+            domains
+        }
+        _ => program
+            .layout_storage_arguments(type_reference)
+            .map_or_else(Vec::new, |storage| {
+                declared_domain_constraints(program, storage.semantic_type)
+            }),
+    }
+}
+
+fn operator_matches_receiver(
+    program: &TypedTrees,
+    operator: &OperatorDefinition,
+    receiver_type: TypeReferenceHandle,
+) -> bool {
+    let Some(receiver_parameter) = program.operator_parameters(operator).first() else {
+        return false;
+    };
+    type_reference_matches(
+        program,
+        receiver_type,
+        receiver_parameter.type_reference,
+        None,
+        program.operator_type_parameters(operator),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+}
+
+#[cfg(test)]
+pub(crate) mod token_roster_tests;

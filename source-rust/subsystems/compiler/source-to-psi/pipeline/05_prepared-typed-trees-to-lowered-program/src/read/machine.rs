@@ -1206,7 +1206,11 @@ impl<'t> Program<'t> {
     /// Whether `applied` is `requirement` itself or one closed application
     /// of it: a generic member's instance (`keep<u8>`) is bound to the
     /// requirement `keep<T>` it was prepared from.
-    fn applies_requirement(&self, applied: SymbolHandle, requirement: SymbolHandle) -> bool {
+    pub(super) fn applies_requirement(
+        &self,
+        applied: SymbolHandle,
+        requirement: SymbolHandle,
+    ) -> bool {
         applied == requirement
             || self
                 .typed
@@ -1829,7 +1833,12 @@ impl<'t> Program<'t> {
         // arguments are explicit (machines.md, "Static declarations and
         // explicit state"). Test retained attachment, not name spelling:
         // module, trait and lexical qualification remain independent.
-        if machine.has_data_owner() {
+        // Sealed core compiler boundary namespaces (e.g. X86StaticInterruptScope::run)
+        // are compiler-owned declarations, not user data-owned machines.
+        let sealed_boundary_namespace = machine.has_bodyless_signature()
+            && machine.supply_mode == source_declarations::MachineSupplyMode::Boundary
+            && self.typed.sealed_callable(machine.symbol).is_some();
+        if machine.has_data_owner() && !sealed_boundary_namespace {
             return Err(crate::reject(
                 id,
                 SourceOrigin::of(
@@ -3284,14 +3293,17 @@ impl<'t> Program<'t> {
             {
                 continue;
             }
-            if self.rigid
-                && matches!(
-                    parameter.kind,
-                    crate::source_state::data::TypeParameterKind::Machine { .. }
-                )
-                && self.requirement_headers.iter().any(|(origin, _)| {
-                    *origin == RequirementHeaderOrigin::CallableParameter(parameter.symbol)
-                })
+            if let crate::source_state::data::TypeParameterKind::Machine { contract } =
+                &parameter.kind
+                && ((self.rigid
+                    && self.requirement_headers.iter().any(|(origin, _)| {
+                        *origin == RequirementHeaderOrigin::CallableParameter(parameter.symbol)
+                    }))
+                    || (self.reading_schema
+                        && self
+                            .typed
+                            .machine_parameter_contract_view(contract)
+                            .is_some()))
             {
                 continue;
             }
@@ -3948,8 +3960,15 @@ impl<'t> Program<'t> {
                 ),
             ));
         }
+        let reading_schema = std::mem::replace(&mut self.reading_schema, abstract_schema);
         let binders = if abstract_schema {
-            self.rigid_requirement_binders(id, signature)?
+            match self.rigid_requirement_binders(id, signature) {
+                Ok(binders) => binders,
+                Err(error) => {
+                    self.reading_schema = reading_schema;
+                    return Err(error);
+                }
+            }
         } else {
             Vec::new()
         };
@@ -3958,7 +3977,6 @@ impl<'t> Program<'t> {
         // a standalone generic check form owns its binders in generic_trait.
         let outer = std::mem::replace(&mut self.scope, scope.values);
         let outer_source = std::mem::replace(&mut self.source_scope, scope.source);
-        let reading_schema = std::mem::replace(&mut self.reading_schema, abstract_schema);
         let declared = if abstract_schema {
             Declarer::Schema {
                 declares_no_crash_route: signature.declares_no_crash_route,
@@ -5628,6 +5646,7 @@ fn bindings(statement: &Statement, slot_names: &[String], out: &mut Vec<(SourceS
         }
         Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
+        | Statement::AssemblyGraph { .. }
         | Statement::RegisterAccess { .. }
         | Statement::GlobalDescriptorTable { .. }
         | Statement::CaptureReference { .. }
@@ -5652,6 +5671,7 @@ fn value_exits(statement: &Statement, exits: &mut Vec<(SourceSpan, usize)>) {
             .collect(),
         Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
+        | Statement::AssemblyGraph { .. }
         | Statement::RegisterAccess { .. }
         | Statement::GlobalDescriptorTable { .. }
         | Statement::CaptureReference { .. }
@@ -5716,6 +5736,7 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
         }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
+        | ExpressionKind::WideInteger(_)
         | ExpressionKind::Float(_)
         | ExpressionKind::ErasedApplication(_)
         | ExpressionKind::ScalarApplication { .. }

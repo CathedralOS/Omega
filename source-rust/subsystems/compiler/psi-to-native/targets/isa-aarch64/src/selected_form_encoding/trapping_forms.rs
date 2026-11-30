@@ -1,0 +1,154 @@
+use super::enc;
+use selected_instructions::{SaturatingCarrier as C, TrappingForm, TrappingOperation as Op};
+use semantic_vocabulary::IntegerSign;
+pub(crate) use target_aarch64::form_effects::trapping_forms::{
+    conversion_high_bit, effects, operand_count,
+};
+
+const fn ext_code(carrier: C) -> u32 {
+    match carrier {
+        C::U8 => 0,
+        C::U16 => 1,
+        C::U32 => 2,
+        C::I8 => 4,
+        C::I16 => 5,
+        C::I32 => 6,
+        C::I64 | C::U64 => panic!("64-bit carriers have no narrow extension check"),
+    }
+}
+
+pub(crate) fn append_words(w: &mut Vec<u32>, form: TrappingForm, regs: &[u8]) {
+    let c = form.carrier;
+    let skip_trap = |w: &mut Vec<u32>, cond: u8| w.extend([enc::b_cond(cond, 2), enc::BRK_0]);
+    let narrow_check = |w: &mut Vec<u32>, v: u8| {
+        w.push(0xeb20_001f | (u32::from(v) << 16) | (ext_code(c) << 13) | (u32::from(v) << 5));
+        skip_trap(w, enc::EQ);
+    };
+    if let Op::Convert { source } = form.operation {
+        let (src, dst) = (regs[0], regs[1]);
+        if let Some(bit) = conversion_high_bit(source, c) {
+            w.push(
+                0xf240_001f
+                    | ((64 - u32::from(bit)) << 16)
+                    | ((63 - u32::from(bit)) << 10)
+                    | (u32::from(src) << 5),
+            );
+            skip_trap(w, enc::EQ);
+        } else if source == IntegerSign::Signed && c != C::I64 {
+            narrow_check(w, src);
+        }
+        w.push(enc::mov(dst, src));
+        return;
+    }
+    let (left, right, val, scratch) = (regs[0], regs[1], regs[2], regs[3]);
+    match form.operation {
+        Op::Add | Op::Subtract if !c.is_narrow() => {
+            let op = if form.operation == Op::Add {
+                0xab00_0000
+            } else {
+                0xeb00_0000
+            };
+            w.push(enc::rrr(op, val, left, right));
+            let cond = match (form.operation, c.is_signed()) {
+                (_, true) => enc::VC,
+                (Op::Add, false) => enc::LO,
+                _ => enc::HS,
+            };
+            skip_trap(w, cond);
+        }
+        Op::Add | Op::Subtract | Op::Multiply if c.is_narrow() => {
+            let op = match form.operation {
+                Op::Add => 0x8b00_0000,
+                Op::Subtract => 0xcb00_0000,
+                _ => 0x9b00_7c00,
+            };
+            w.push(enc::rrr(op, val, left, right));
+            narrow_check(w, val);
+        }
+        Op::Multiply => {
+            let hi_op = if c.is_signed() {
+                0x9b40_7c00
+            } else {
+                0x9bc0_7c00
+            };
+            w.extend([
+                enc::rrr(hi_op, scratch, left, right),
+                enc::rrr(0x9b00_7c00, val, left, right),
+                if c.is_signed() {
+                    0xeb80_fc1f | (u32::from(val) << 16) | (u32::from(scratch) << 5)
+                } else {
+                    enc::cmp_imm(true, scratch, 0)
+                },
+            ]);
+            skip_trap(w, enc::EQ);
+        }
+        Op::Divide | Op::Remainder => {
+            w.extend([enc::cbnz(right, 2), enc::BRK_0]);
+            if c == C::I64 {
+                w.extend([
+                    0xb100_041f | (u32::from(right) << 5),
+                    0xfa41_0800 | (u32::from(left) << 5),
+                ]);
+                skip_trap(w, enc::VC);
+            }
+            let q = if form.operation == Op::Divide {
+                val
+            } else {
+                scratch
+            };
+            w.push(enc::rrr(
+                if c.is_signed() {
+                    0x9ac0_0c00
+                } else {
+                    0x9ac0_0800
+                },
+                q,
+                left,
+                right,
+            ));
+            if c.is_signed() && c.is_narrow() {
+                narrow_check(w, q);
+            }
+            if form.operation == Op::Remainder {
+                w.push(enc::msub(val, scratch, right, left));
+            }
+        }
+        Op::ShiftLeft | Op::ShiftRight => {
+            w.push(enc::cmp_imm(true, right, c.bits()));
+            skip_trap(w, enc::LO);
+            if form.operation == Op::ShiftRight {
+                w.push(enc::rrr(
+                    if c.is_signed() {
+                        0x9ac0_2800
+                    } else {
+                        0x9ac0_2400
+                    },
+                    val,
+                    left,
+                    right,
+                ));
+                return;
+            }
+            w.push(enc::rrr(0x9ac0_2000, val, left, right));
+            if c.is_narrow() {
+                narrow_check(w, val);
+            } else {
+                w.extend([
+                    enc::rrr(
+                        if c.is_signed() {
+                            0x9ac0_2800
+                        } else {
+                            0x9ac0_2400
+                        },
+                        scratch,
+                        val,
+                        right,
+                    ),
+                    enc::cmp_reg(scratch, left),
+                ]);
+                skip_trap(w, enc::EQ);
+            }
+        }
+        Op::Add | Op::Subtract | Op::Convert { .. } => unreachable!(),
+    }
+}

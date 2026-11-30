@@ -1,0 +1,256 @@
+use crate::selected_rewrites::rewrites::operand_probes::effect_declaration;
+use std::collections::BTreeSet;
+
+use optimization_core::OptimizationWorkBudget;
+use register_environment::ValidatedTargetRegisterEnvironment;
+use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
+use selected_instructions::{
+    MachineSemanticKind, PreparedMachineEffectCatalog, SelectedInstruction, SelectedInstructionId,
+    SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand, VirtualRegisterId,
+};
+use semantic_vocabulary::IntegerValue;
+
+use super::ConstantBooleanError;
+use super::pair::{
+    CONDITION_MATERIALIZATION_RULES, condition_materialization_for, declared_consumer,
+    declared_producers,
+};
+use crate::selected_rewrites::ValidatedSelectedAnalysis;
+use crate::selected_rewrites::analyses::machine_effects::machine_semantic_kind;
+use crate::selected_rewrites::rewrites::block_edges::{function_at, member_position};
+use crate::selected_rewrites::rewrites::condition_state::{
+    ConditionStateError, adjacency, backward_cone, entry_index, instruction_at, reaching_event,
+    resolved_operands,
+};
+
+impl From<ConditionStateError> for ConstantBooleanError {
+    fn from(error: ConditionStateError) -> Self {
+        match error {
+            ConditionStateError::Use => ConstantBooleanError::UnsupportedUse,
+            ConditionStateError::Producer => ConstantBooleanError::UnsupportedProducer,
+            ConditionStateError::Literal => ConstantBooleanError::UnsupportedLiteral,
+        }
+    }
+}
+
+pub(crate) struct Admission<'source> {
+    pub block_index: usize,
+    pub materialization_index: usize,
+    pub materialization_id: SelectedInstructionId,
+    pub provenance: SelectedInstructionProvenance,
+    pub operand: SelectedOperand,
+    pub value: IntegerValue,
+    pub row: &'source RegisterInstructionConstraint,
+}
+
+pub(crate) fn admit<'source>(
+    source: &'source impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    materialization: SelectedInstructionId,
+    environment: &'source ValidatedTargetRegisterEnvironment,
+    effect_catalog: &PreparedMachineEffectCatalog,
+    budget: OptimizationWorkBudget,
+) -> Result<Admission<'source>, ConstantBooleanError> {
+    let plan = source.selected_plan();
+    if plan.target != environment.target() {
+        return Err(ConstantBooleanError::SourceMismatch);
+    }
+    let catalog = effect_catalog.catalog();
+    if catalog.target != plan.target
+        || catalog.register_constraints != environment.constraints().identity()
+        || catalog.selected_keys != environment.selected_keys()
+    {
+        return Err(ConstantBooleanError::EffectSurfaceMismatch);
+    }
+    let function = function_at(plan, function_index, ConstantBooleanError::SourceMismatch)?;
+    let (block_index, materialization_index) =
+        member_position(function, materialization).ok_or(ConstantBooleanError::SourceMismatch)?;
+    let materialization_instruction =
+        &function.blocks[block_index].instructions[materialization_index];
+    let consumer_kind = machine_semantic_kind(materialization_instruction.kind);
+    if !declared_consumer(materialization_instruction.kind)
+        || materialization_instruction.operands.len() != 1
+        || materialization_instruction.implicit_uses.is_empty()
+        || !materialization_instruction.implicit_defs.is_empty()
+        || !materialization_instruction.clobbers.is_empty()
+    {
+        return Err(ConstantBooleanError::UnsupportedInstruction);
+    }
+    let operand = &materialization_instruction.operands[0];
+    if operand.operand != 0
+        || operand.access != RegisterOperandAccess::Def
+        || operand.fixed_view.is_some()
+        || operand.tied_to.is_some()
+        || operand.early_clobber
+    {
+        return Err(ConstantBooleanError::UnsupportedInstruction);
+    }
+    let result: VirtualRegisterId = operand.virtual_register;
+    let result_register = function
+        .virtual_register(result)
+        .ok_or(ConstantBooleanError::UnsupportedUse)?;
+    let keys = environment.selected_keys();
+    let consumer_row = environment
+        .constraint(materialization_instruction.constraint)
+        .ok_or(ConstantBooleanError::ConstraintMismatch)?;
+    if !(consumer_row.operands.len() == 1
+        && consumer_row.operands[0].operand == 0
+        && consumer_row.operands[0].access == RegisterOperandAccess::Def)
+    {
+        return Err(ConstantBooleanError::ConstraintMismatch);
+    }
+    let rewritten_key = keys
+        .for_semantic(MachineSemanticKind::MaterializeI64)
+        .ok_or(ConstantBooleanError::ConstraintMismatch)?;
+    let rewritten_row = environment
+        .constraint(rewritten_key)
+        .ok_or(ConstantBooleanError::ConstraintMismatch)?;
+    if rewritten_row.operands.len() != 1
+        || rewritten_row.operands[0].operand != 0
+        || rewritten_row.operands[0].access != RegisterOperandAccess::Def
+        || rewritten_row.operands[0].class != result_register.class
+        || rewritten_row.operands[0].fixed_view.is_some()
+        || rewritten_row.operands[0].tied_to.is_some()
+        || rewritten_row.operands[0].early_clobber
+        || !rewritten_row.implicit_uses.is_empty()
+        || !rewritten_row.implicit_defs.is_empty()
+        || !rewritten_row.clobbers.is_empty()
+    {
+        return Err(ConstantBooleanError::ConstraintMismatch);
+    }
+    let mut flag_universe = BTreeSet::new();
+    for producer_kind in declared_producers() {
+        let key = keys
+            .for_semantic(producer_kind)
+            .ok_or(ConstantBooleanError::ConstraintMismatch)?;
+        flag_universe.extend(
+            environment
+                .constraint(key)
+                .ok_or(ConstantBooleanError::ConstraintMismatch)?
+                .implicit_defs
+                .iter()
+                .copied(),
+        );
+    }
+    let (successors, predecessors) = adjacency(function);
+    let entry = entry_index(function).ok_or(ConstantBooleanError::SourceMismatch)?;
+    let cone = backward_cone(&predecessors, block_index);
+    let mut flag_uses = Vec::new();
+    let mut plain_uses = Vec::new();
+    let mut compare_site = None;
+    for unit in &materialization_instruction.implicit_uses {
+        if !flag_universe.contains(unit) {
+            plain_uses.push(*unit);
+            continue;
+        }
+        flag_uses.push(*unit);
+        let event = reaching_event(
+            function,
+            entry,
+            &successors,
+            &cone,
+            block_index,
+            materialization_index,
+            *unit,
+        )?;
+        if compare_site.is_some_and(|site| site != event) {
+            return Err(ConstantBooleanError::UnsupportedUse);
+        }
+        compare_site = Some(event);
+    }
+    if flag_uses.is_empty() {
+        return Err(ConstantBooleanError::UnsupportedUse);
+    }
+    let compare_site = compare_site.ok_or(ConstantBooleanError::UnsupportedUse)?;
+    let compare_instruction = instruction_at(function, compare_site);
+    if flag_uses
+        .iter()
+        .any(|unit| !compare_instruction.implicit_defs.contains(unit))
+    {
+        return Err(ConstantBooleanError::UnsupportedUse);
+    }
+    let rule = condition_materialization_for(
+        machine_semantic_kind(compare_instruction.kind),
+        consumer_kind,
+    )
+    .ok_or(ConstantBooleanError::UnsupportedProducer)?;
+    if !rule.matches_producer(compare_instruction.kind) {
+        return Err(ConstantBooleanError::UnsupportedProducer);
+    }
+    debug_assert!(
+        CONDITION_MATERIALIZATION_RULES
+            .iter()
+            .all(|declared| declared.rewritten() == rule.rewritten()),
+        "every declared materialization pair rewrites to MaterializeI64"
+    );
+    if !rule.admits_unit_flow(
+        &flag_uses,
+        &plain_uses,
+        materialization_instruction,
+        rewritten_row,
+    ) {
+        return Err(ConstantBooleanError::UnsupportedUse);
+    }
+    let (left, right) =
+        resolved_operands(function, compare_instruction, rule.operand_resolution())?;
+    let value = rule.decided_value(left, right);
+    let consumer_declaration = effect_declaration(
+        effect_catalog,
+        consumer_kind,
+        materialization_instruction.constraint,
+    )
+    .ok_or(ConstantBooleanError::EffectSurfaceMismatch)?;
+    let rewritten_declaration =
+        effect_declaration(effect_catalog, rule.rewritten(), rewritten_row.key)
+            .ok_or(ConstantBooleanError::EffectSurfaceMismatch)?;
+    if !rule.admits_declarations(&flag_universe, consumer_declaration, rewritten_declaration) {
+        return Err(ConstantBooleanError::EffectSurfaceMismatch);
+    }
+    let materialize_surface = rewritten_row
+        .implicit_uses
+        .iter()
+        .chain(rewritten_row.implicit_defs.iter())
+        .chain(rewritten_row.clobbers.iter())
+        .collect::<BTreeSet<_>>()
+        .len();
+    let steps = crate::selected_rewrites::rewrites::constant_fold_steps(
+        plan,
+        function,
+        &successors,
+        materialization_instruction.implicit_uses.len(),
+        flag_universe.len(),
+        materialize_surface,
+        compare_instruction.implicit_defs.len(),
+        || ConstantBooleanError::IdentityOverflow,
+    )?;
+    crate::selected_rewrites::rewrites::charge_steps(
+        steps,
+        budget,
+        || ConstantBooleanError::IdentityOverflow,
+        || ConstantBooleanError::WorkBudgetExceeded,
+    )?;
+    Ok(Admission {
+        block_index,
+        materialization_index,
+        materialization_id: materialization,
+        provenance: materialization_instruction.provenance.clone(),
+        operand: *operand,
+        value,
+        row: rewritten_row,
+    })
+}
+
+pub(crate) fn rewritten(admitted: &Admission<'_>) -> SelectedInstruction {
+    SelectedInstruction {
+        id: admitted.materialization_id,
+        kind: SelectedInstructionKind::MaterializeI64 {
+            value: admitted.value,
+        },
+        constraint: admitted.row.key,
+        operands: vec![admitted.operand],
+        implicit_uses: admitted.row.implicit_uses.clone(),
+        implicit_defs: admitted.row.implicit_defs.clone(),
+        clobbers: admitted.row.clobbers.clone(),
+        provenance: admitted.provenance.clone(),
+    }
+}

@@ -18,6 +18,7 @@ use selected_instructions::{
 use semantic_vocabulary::{
     IntegerValue, ScalarType, StructuralFieldId, StructuralTypeId, WorkScheduleIdentity,
 };
+use target_lowering::replay::BoundaryOriginFacts;
 use target_lowering::test_support::*;
 use target_operations::{
     TargetCasePointerSlot, TargetControlCaseSuccessor, TargetControlTerminator,
@@ -30,7 +31,6 @@ use terminal_psi::{
     StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
     TerminalIdentityTableBuilder, TerminalModule,
 };
-use verified_optimization_input::publication::target_replay::BoundaryOriginFacts;
 
 #[test]
 fn stored_sum_rows_select_the_same_instructions_as_main() {
@@ -453,7 +453,7 @@ fn select(name: &str, plan: &AbstractOperationPlan, target: TargetOperationPlan)
             .all(|(_, body)| body.invocations.is_empty()),
         "{name}: the sum-layout fixture has no call occurrences"
     );
-    let callable_bindings = verified_optimization_input::NativeCallableBindings::default();
+    let callable_bindings = NativeCallableBindings::default();
     let prepared = prepare_fixture_execution_plan(
         &target,
         &unit,

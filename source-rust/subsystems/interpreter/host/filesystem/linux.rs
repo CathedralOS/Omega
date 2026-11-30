@@ -70,6 +70,7 @@ fn authority(
 pub(in super::super) struct LinuxFilesystemWrite {
     context: FilesystemContext,
     authority: Result<(), &'static str>,
+    darwin: bool,
 }
 
 impl LinuxFilesystemWrite {
@@ -79,6 +80,23 @@ impl LinuxFilesystemWrite {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
     ) -> Option<Self> {
+        let darwin = context.private().is_some()
+            && binding.foreign_import_locator().is_some_and(|locator| {
+                matches!(
+                    runtime_abi::descriptor_import(locator),
+                    Some((runtime_abi::DescriptorAbi::DarwinLibSystem, _))
+                )
+            });
+        if darwin {
+            if let Some(private) = context.private() {
+                private.borrow_mut().select_darwin();
+            }
+            return Some(Self {
+                context: context.clone(),
+                authority: authority(context, program, declaration),
+                darwin: true,
+            });
+        }
         let streams = context.standard_streams_only
             && binding.system_call().is_some_and(|call| {
                 matches!(
@@ -89,6 +107,7 @@ impl LinuxFilesystemWrite {
         (streams || matching_host(context, binding)).then(|| Self {
             context: context.clone(),
             authority: authority(context, program, declaration),
+            darwin: false,
         })
     }
 
@@ -107,7 +126,16 @@ impl LinuxFilesystemWrite {
         } // EBADF
         self.authority.map_err(rejection)?;
         if let Some(private) = self.context.private() {
-            return Ok(i128::from(private.borrow_mut().write(descriptor, bytes)));
+            let status = private.borrow_mut().write(descriptor, bytes);
+            if self.darwin && status < 0 {
+                if let Some(errno) = self.context.private_errno() {
+                    errno.set(
+                        native_provider_runtime::PrivateLinuxFilesystem::darwin_errno(-status),
+                    );
+                }
+                return Ok(-1);
+            }
+            return Ok(i128::from(status));
         }
         self.context
             .linux
@@ -136,7 +164,16 @@ impl LinuxFilesystemWrite {
         } // EBADF
         self.authority.map_err(rejection)?;
         if let Some(private) = self.context.private() {
-            return Ok(i128::from(private.borrow_mut().read(descriptor, bytes)));
+            let status = private.borrow_mut().read(descriptor, bytes);
+            if self.darwin && status < 0 {
+                if let Some(errno) = self.context.private_errno() {
+                    errno.set(
+                        native_provider_runtime::PrivateLinuxFilesystem::darwin_errno(-status),
+                    );
+                }
+                return Ok(-1);
+            }
+            return Ok(i128::from(status));
         }
         self.context
             .linux

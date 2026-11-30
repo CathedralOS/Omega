@@ -395,7 +395,16 @@ impl Names<'_> {
                 plan.grants()
             )?;
             if let Some(provider) = plan.provider_type_declaration() {
-                writeln!(output, "    provider-type {}", self.name(provider))?;
+                if let Some(application) = plan.provider_application() {
+                    writeln!(
+                        output,
+                        "    provider-type {} ({})",
+                        self.name(provider),
+                        application.canonical()
+                    )?;
+                } else {
+                    writeln!(output, "    provider-type {}", self.name(provider))?;
+                }
             } else {
                 writeln!(
                     output,

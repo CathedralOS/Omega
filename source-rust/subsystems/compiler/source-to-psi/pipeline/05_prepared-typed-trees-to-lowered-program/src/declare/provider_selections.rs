@@ -7,9 +7,7 @@ use semantic_vocabulary::{MachineId, PackageKeyIdentity};
 use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
 
-pub use lowered_source_publication::provider_selections::{
-    ProviderSelectionInput, ProviderSelections, ProviderUse,
-};
+pub(crate) use lowered_source_publication::provider_selections::{ProviderSelections, ProviderUse};
 
 pub(crate) struct SourceProviderSelections<'source> {
     pub(crate) source: &'source crate::source_state::TypedTrees,

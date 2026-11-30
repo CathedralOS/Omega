@@ -1,0 +1,83 @@
+use super::LiveDefinitions;
+use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
+use abstract_operations::AbstractFunction;
+use target_operations::{TargetUnitOperation, TerminalPsiProvenance};
+
+pub(crate) type RowParts<'s, 'a> = (
+    &'a AbstractFunction,
+    &'a StructuralTypeLookup<'a>,
+    &'s mut LiveDefinitions,
+    &'s mut Vec<TargetUnitOperation>,
+    &'s mut TerminalPsiProvenance,
+);
+
+pub(crate) type RowView<'s, 'a> = (
+    &'a AbstractFunction,
+    &'a StructuralTypeLookup<'a>,
+    &'s LiveDefinitions,
+    &'s mut Vec<TargetUnitOperation>,
+    &'s mut TerminalPsiProvenance,
+);
+
+pub(crate) struct RowSite<'a> {
+    pub(crate) function: &'a AbstractFunction,
+    pub(crate) types: &'a StructuralTypeLookup<'a>,
+    pub(crate) live: &'a mut LiveDefinitions,
+    pub(crate) operations: &'a mut Vec<TargetUnitOperation>,
+    pub(crate) provenance: &'a mut TerminalPsiProvenance,
+}
+
+impl<'a> RowSite<'a> {
+    pub(crate) fn new(
+        function: &'a AbstractFunction,
+        types: &'a StructuralTypeLookup<'a>,
+        live: &'a mut LiveDefinitions,
+        operations: &'a mut Vec<TargetUnitOperation>,
+        provenance: &'a mut TerminalPsiProvenance,
+    ) -> Self {
+        Self {
+            function,
+            types,
+            live,
+            operations,
+            provenance,
+        }
+    }
+
+    pub(crate) fn parts(&mut self) -> RowParts<'_, 'a> {
+        (
+            self.function,
+            self.types,
+            self.live,
+            self.operations,
+            self.provenance,
+        )
+    }
+
+    pub(crate) fn view(&mut self) -> RowView<'_, 'a> {
+        (
+            self.function,
+            self.types,
+            self.live,
+            self.operations,
+            self.provenance,
+        )
+    }
+
+    pub(crate) fn establish_home(
+        &mut self,
+        psi_operation: semantic_vocabulary::OperationId,
+        result: &terminal_psi::StructuralOperationResult,
+    ) -> Result<
+        target_operations::TargetStructuralHomeRequirement,
+        crate::target_lowering::LoweringError,
+    > {
+        super::aggregate_results::established_home(
+            self.live,
+            psi_operation,
+            result,
+            self.types,
+            self.function.machine,
+        )
+    }
+}

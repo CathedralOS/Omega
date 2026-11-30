@@ -459,3 +459,47 @@ public machine acknowledge() reaches |assembly|::PortIo {
         "{report}"
     );
 }
+
+#[test]
+fn inline_assembly_cfg_carries_working_registers_and_zero_flag_branches() {
+    let positive = r#"
+machine countdown(seed: u32) -> u32 requires seed == 2 ensures result == 0 {
+    let mutable output: u32 = 99;
+    asm clobbers rax, rflags {
+    entry:
+        mov eax, seed;
+        jmp loop;
+    loop requires eax > 0:
+        sub eax, 1;
+        jnz loop;
+    done requires eax == 0 ensures output == 0:
+        mov output, eax
+    }
+    output
+}
+
+machine main() crashes Trap {
+    let value: u32 = countdown(2);
+    transition value == 0 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    let (run, report) = observations::run(
+        &stage_source(positive),
+        &["run", "--target", "linux_x86_64"],
+        &["main.omg"],
+    );
+    assert!(
+        run.status.success() && report.contains("Psi exit 0"),
+        "{report}"
+    );
+
+    let uninitialized = positive.replace("mov eax, seed;\n        ", "");
+    let (refused, refused_report) = check_x86_source(&uninitialized);
+    assert!(
+        !refused.status.success()
+            && refused_report.contains("initialized register on its incoming edge"),
+        "{refused_report}"
+    );
+}

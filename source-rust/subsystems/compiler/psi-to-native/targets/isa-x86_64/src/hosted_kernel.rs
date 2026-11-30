@@ -65,65 +65,7 @@ fn decode_darwin_read_byte(bytes: &[u8]) -> Option<u32> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        DARWIN_READ_BYTE_LEAF_BYTES, decode_darwin_read_byte, encode_darwin_read_byte_to_stack,
-        hosted_exit_syscall_number, hosted_kernel,
-    };
-    use target::NativeTarget;
-
-    #[test]
-    fn hosted_kernels_are_exactly_linux_and_intel_macos() {
-        assert_eq!(
-            hosted_exit_syscall_number(NativeTarget::linux_x64()),
-            Some(231)
-        );
-        assert_eq!(
-            hosted_exit_syscall_number(NativeTarget::macos_x64()),
-            Some(0x0200_0001)
-        );
-        assert_eq!(
-            hosted_kernel(NativeTarget::macos_x64()).unwrap().write,
-            0x0200_0004
-        );
-        assert!(
-            hosted_kernel(NativeTarget::macos_x64())
-                .unwrap()
-                .carry_reports_failure
-        );
-        assert!(
-            !hosted_kernel(NativeTarget::linux_x64())
-                .unwrap()
-                .carry_reports_failure
-        );
-        for other in [
-            NativeTarget::windows_x64(),
-            NativeTarget::uefi_x64(),
-            NativeTarget::macos_arm64(),
-            NativeTarget::linux_arm64(),
-        ] {
-            assert_eq!(hosted_kernel(other), None, "{other:?}");
-        }
-    }
-
-    #[test]
-    fn darwin_read_traps_on_carry_before_comparing_the_count() {
-        for home in [0_u32, 32, 2147483640] {
-            let bytes = encode_darwin_read_byte_to_stack(home, home + 4).unwrap();
-            assert_eq!(bytes.len(), DARWIN_READ_BYTE_LEAF_BYTES);
-            assert_eq!(decode_darwin_read_byte(&bytes), Some(home));
-            assert_eq!(&bytes[31..40], &[0xb8, 3, 0, 0, 2, 0x0f, 0x05, 0x72, 25]);
-            assert_eq!(&bytes[40 + 25..40 + 27], &[0x0f, 0x0b]);
-            for bit in 0..bytes.len() * 8 {
-                let mut changed = bytes.clone();
-                changed[bit / 8] ^= 1 << (bit % 8);
-                assert_eq!(decode_darwin_read_byte(&changed), None, "bit {bit}");
-            }
-            let linux = crate::encode_linux_read_byte_to_stack(home, home + 4).unwrap();
-            assert_eq!(decode_darwin_read_byte(&linux), None);
-        }
-    }
-}
+mod tests;
 
 pub fn encode_linux_read_byte_to_stack(
     home_byte_offset: u32,
@@ -216,30 +158,4 @@ pub fn encode_linux_write_line_literal(
 }
 
 #[cfg(test)]
-mod linux_tests {
-    use super::{encode_linux_read_byte_to_stack, encode_linux_write_line_literal};
-
-    #[test]
-    fn linux_write_literal_and_read_byte_keep_exact_bytes() {
-        let (bytes, data) = encode_linux_write_line_literal(&[0, 0x80, 0xff]).unwrap();
-        assert_eq!(&bytes[data.clone()], &[0, 0x80, 0xff, b'\n']);
-        assert_eq!(&bytes[data.start - 2..data.start], &[0x0f, 0x0b]);
-        let retry = bytes
-            .windows(2)
-            .position(|window| window == [0x0f, 0x85])
-            .expect("retry branch");
-        let displacement = i32::from_le_bytes(bytes[retry + 2..retry + 6].try_into().unwrap());
-        let retry_target = i64::try_from(retry + 6).unwrap() + i64::from(displacement);
-        let loop_start = bytes
-            .windows(7)
-            .position(|window| window == [0xb8, 1, 0, 0, 0, 0x0f, 0x05])
-            .unwrap();
-        assert_eq!(retry_target, i64::try_from(loop_start).unwrap());
-
-        let byte_read = encode_linux_read_byte_to_stack(16, 20).unwrap();
-        assert_eq!(&byte_read[..2], &[0x31, 0xc0]);
-        assert_eq!(&byte_read[5..9], &16_u32.to_le_bytes());
-        assert!(byte_read.windows(2).any(|window| window == [0x0f, 0x05]));
-        assert_eq!(&byte_read[byte_read.len() - 2..], &[0x0f, 0x0b]);
-    }
-}
+mod linux_tests;

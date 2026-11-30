@@ -71,7 +71,7 @@ impl Stored {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entry_values::TerminalScalarValue as Scalar;
+    use crate::synchronization::Scalar;
     use crate::synchronization::progress::ScalarFact;
     use semantic_vocabulary::ScalarType;
 

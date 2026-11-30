@@ -2,7 +2,7 @@
 //! successive comparison thresholds every word takes the same branches.
 
 use super::{Observation, SpinCondition};
-use crate::entry_values::TerminalScalarValue as Scalar;
+use crate::synchronization::Scalar;
 use crate::synchronization::{progress::ScalarFact, spin::Operand};
 use semantic_vocabulary::{IntegerValue, ScalarType};
 use std::collections::{BTreeSet, HashMap};

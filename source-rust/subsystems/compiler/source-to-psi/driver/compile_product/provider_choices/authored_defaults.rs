@@ -1,7 +1,7 @@
 //! Read provider default declarations while their exact typed source is available.
 use crate::source_state::provider_declarations::ProviderPlanningContext;
-use checked_program_to_psi::provider_choice_inputs::{ProviderSelection, TargetProviderDefaults};
 use diagnostics::Diagnostic;
+use provider_choice_inputs::{ProviderSelection, TargetProviderDefaults};
 use semantic_vocabulary::source_selections::CompositionMode;
 
 /// "The selected target package supplies ordinary named default provider

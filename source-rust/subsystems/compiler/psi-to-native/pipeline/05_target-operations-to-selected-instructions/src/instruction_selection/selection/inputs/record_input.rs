@@ -1,0 +1,409 @@
+use crate::instruction_selection::selection::established_view_input::{
+    element_view_type, view_access, view_type,
+};
+use calling_conventions::ValueShape;
+use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use terminal_psi::{
+    RecordFieldValue, StructuralFieldType, StructuralMultiplicity, StructuralTypeShape,
+    find_structural_type,
+};
+
+pub(crate) fn declared_parameters<'source>(
+    source: &'source crate::instruction_selection::native_geometry::NativeFunction<'source>,
+) -> Option<impl Iterator<Item = &'source terminal_psi::StructuralParameterDeclaration> + 'source> {
+    let signature = source.structural.as_ref()?;
+    Some(
+        signature
+            .parameters
+            .iter()
+            .map(|parameter| &parameter.semantic)
+            .chain(
+                source
+                    .blocks
+                    .iter()
+                    .filter(|block| block.id != source.entry_block)
+                    .flat_map(|block| block.structural_parameters.iter()),
+            ),
+    )
+}
+
+pub(crate) fn fields(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Option<Vec<(u32, ValueShape, Option<semantic_vocabulary::ScalarType>)>> {
+    let LegalizedScalarInstructionKind::EstablishRecord {
+        result,
+        fields,
+        instantiated,
+        shape,
+    } = &row.kind
+    else {
+        return None;
+    };
+    let declarations = source.geometry();
+    if row.result.is_some()
+        || crate::instruction_selection::structural_inputs::shape(
+            result.structural_type,
+            declarations,
+        )? != *shape
+    {
+        return None;
+    }
+    let mut selected_declarations = declarations
+        .iter()
+        .filter(|entry| entry.id == result.structural_type);
+    let declaration = selected_declarations.next()?;
+    if selected_declarations.next().is_some() {
+        return None;
+    }
+    let StructuralTypeShape::Record {
+        fields: expected, ..
+    } = &declaration.shape
+    else {
+        return None;
+    };
+    let expected = expected.iter().filter(|field| !field.relevance.is_erased());
+    if fields.len() != expected.clone().count() {
+        return None;
+    }
+    let mut offset = 0u32;
+    let mut placed = Vec::with_capacity(fields.len());
+    for (field, expected) in fields.iter().zip(expected) {
+        if field.field != expected.id || expected.relevance.is_erased() {
+            return None;
+        }
+        let operand_type = instantiated
+            .get(field.field)
+            .unwrap_or(&expected.field_type);
+        let operand_shape = field_shape(source, result, field, expected, operand_type)?;
+        let storage_shape = if operand_type == &expected.field_type {
+            operand_shape
+        } else {
+            let slot = declarations
+                .field_storage_shape(expected, result.structural_type)
+                .ok()?;
+            match declarations.package_reference_field(&expected.field_type, operand_type) {
+                Some(true) => {
+                    let layout = runtime_abi::ScalarReferenceLayout::NATIVE;
+                    let direct = ValueShape::integer(layout.address_byte_size, layout.alignment);
+                    let descriptor = ValueShape::integer(layout.byte_size, layout.alignment);
+                    if slot != descriptor
+                        || !(operand_shape == direct || operand_shape == descriptor)
+                    {
+                        return None;
+                    }
+                }
+                Some(false) => return None,
+                None if slot != operand_shape => return None,
+                None => {}
+            }
+            slot
+        };
+        let alignment = u32::from(storage_shape.alignment);
+        offset = match expected.storage.as_ref() {
+            Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(fragments)) => {
+                u32::try_from(fragments.byte_envelope()?.0).ok()?
+            }
+            Some(storage) => u32::try_from(storage.byte_offset()?).ok()?,
+            None => offset.checked_add(alignment.checked_sub(1)?)? / alignment * alignment,
+        };
+        if offset.checked_add(storage_shape.byte_size)? > shape.byte_size {
+            return None;
+        }
+        placed.push((offset, operand_shape, operand_type.scalar_type()));
+        offset = offset.checked_add(storage_shape.byte_size)?;
+    }
+    (offset <= shape.byte_size).then_some(placed)
+}
+
+pub(crate) fn field_shape(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    parent: &terminal_psi::StructuralOperationResult,
+    field: &terminal_psi::RecordFieldInitializer,
+    expected: &terminal_psi::StructuralFieldDeclaration,
+    operand_type: &StructuralFieldType,
+) -> Option<ValueShape> {
+    if field.field != expected.id || expected.relevance.is_erased() {
+        return None;
+    }
+    match &field.value {
+        RecordFieldValue::Scalar {
+            range_obligation, ..
+        } => {
+            if terminal_semantics::scalar_field_requires_evidence(operand_type)
+                != range_obligation.is_some()
+            {
+                return None;
+            }
+            let scalar = operand_type.scalar_type()?;
+            match expected.storage.as_ref() {
+                Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(fragments)) => {
+                    if expected.field_type.atomic_scalar_type().is_some() {
+                        return None;
+                    }
+                    Some(ValueShape::integer(
+                        u32::try_from(fragments.byte_envelope()?.1).ok()?,
+                        1,
+                    ))
+                }
+                Some(storage) => {
+                    let codec = runtime_abi::ScalarStorageCodec::from_scalar(
+                        storage.stored_scalar().unwrap_or(scalar),
+                    )?;
+                    Some(ValueShape::integer(u32::from(codec.byte_size()), 1))
+                }
+                None => calling_conventions::terminal_layout::register_storage_shape(scalar),
+            }
+        }
+        RecordFieldValue::Structural(argument) => {
+            structural_operand_shape(source, parent, argument, operand_type)
+        }
+    }
+}
+
+fn place_parameters<'a>(
+    source: &'a crate::instruction_selection::native_geometry::NativeFunction<'a>,
+    signature: &'a legalized_operations::LegalizedStructuralContract,
+    place: semantic_vocabulary::PlaceId,
+) -> impl Iterator<Item = &'a terminal_psi::StructuralParameterDeclaration> + 'a {
+    signature
+        .parameters
+        .iter()
+        .map(|parameter| &parameter.semantic)
+        .chain(
+            source
+                .blocks
+                .iter()
+                .filter(move |block| block.id != source.entry_block)
+                .flat_map(|block| block.structural_parameters.iter()),
+        )
+        .filter(move |parameter| parameter.place == place)
+}
+
+pub(crate) fn structural_operand_shape(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    parent: &terminal_psi::StructuralOperationResult,
+    argument: &terminal_psi::StructuralArgument,
+    field_type: &StructuralFieldType,
+) -> Option<ValueShape> {
+    let declarations = source.geometry();
+    if !argument.path.is_empty() {
+        let expected_type = field_type.as_structural()?;
+        let (selected, _) = projected_operand(source, argument)?;
+        if selected != expected_type || argument.place == parent.place {
+            return None;
+        }
+        return crate::instruction_selection::structural_inputs::structural_reference_input::shape(
+            selected,
+            declarations,
+        );
+    }
+    let shape = match field_type {
+        field_type
+            if matches!(
+                field_type.byte_sequence_carrier(),
+                Some(terminal_psi::ByteSequenceCarrier::BoundedOwned { .. })
+            ) =>
+        {
+            if argument.access != terminal_psi::StructuralAccess::Owned
+                || !argument.path.is_empty()
+                || argument.place == parent.place
+            {
+                return None;
+            }
+            let signature = source.structural.as_ref()?;
+            let mut parameters = place_parameters(source, signature, argument.place);
+            let child_type = if let Some(parameter) = parameters.next() {
+                if parameters.next().is_some()
+                    || parameter.access != terminal_psi::StructuralAccess::Owned
+                    || parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                    || !parameter.projected_qualifications.is_empty()
+                {
+                    return None;
+                }
+                parameter.structural_type
+            } else {
+                let (_, result) =
+                    crate::instruction_selection::selection::aggregate_result_input::home(
+                        source,
+                        argument.place,
+                    )?;
+                if result.multiplicity != StructuralMultiplicity::Unrestricted
+                    || !result.projected_qualifications.is_empty()
+                    || !result.qualification_establishments.is_empty()
+                    || !result.claims.is_empty()
+                {
+                    return None;
+                }
+                result.structural_type
+            };
+            let declaration = find_structural_type(declarations, child_type)?;
+            if declaration.shape
+                != StructuralTypeShape::ByteSequence(field_type.byte_sequence_carrier()?)
+            {
+                return None;
+            }
+            crate::instruction_selection::structural_inputs::structural_reference_input::shape(
+                child_type,
+                declarations,
+            )?
+        }
+        field_type if descriptor_shape(field_type, declarations).is_some() => {
+            let expected = descriptor_shape(field_type, declarations)?;
+            if argument.access != terminal_psi::StructuralAccess::Owned
+                || !argument.path.is_empty()
+                || argument.place == parent.place
+            {
+                return None;
+            }
+            let child_type = view_type(source, argument.place)
+                .or_else(|| element_view_type(source, argument.place))?;
+            let occurrence_access = view_access(source, argument.place);
+            let readable = match occurrence_access {
+                Some(terminal_psi::StructuralAccess::SharedBorrow) => true,
+                Some(terminal_psi::StructuralAccess::MutableBorrow) => {
+                    parent.multiplicity == StructuralMultiplicity::Affine
+                }
+                _ => false,
+            };
+            if !readable
+                || !descriptor_family(
+                    find_structural_type(declarations, child_type)
+                        .map(|declaration| &declaration.shape),
+                    &expected,
+                    occurrence_access,
+                )
+            {
+                return None;
+            }
+            crate::instruction_selection::structural_inputs::structural_reference_input::shape(
+                child_type,
+                declarations,
+            )?
+        }
+        StructuralFieldType::Structural(nested) => {
+            if argument.access != terminal_psi::StructuralAccess::Owned
+                || !argument.path.is_empty()
+                || argument.place == parent.place
+            {
+                return None;
+            }
+            let signature = source.structural.as_ref()?;
+            let mut matches = place_parameters(source, signature, argument.place)
+                .map(|parameter| {
+                    (
+                        parameter.structural_type,
+                        parameter.access == terminal_psi::StructuralAccess::Owned,
+                    )
+                })
+                .chain(source.instructions().filter_map(|row| {
+                    let result = row.kind.get_structural_result()?;
+                    (result.place == argument.place).then_some((result.structural_type, true))
+                }));
+            let (child_type, plain_owned) = matches.next()?;
+            if matches.next().is_some() || child_type != *nested || !plain_owned {
+                return None;
+            }
+            crate::instruction_selection::structural_inputs::structural_reference_input::shape(
+                *nested,
+                declarations,
+            )?
+        }
+        _ => return None,
+    };
+    Some(shape)
+}
+
+fn descriptor_shape(
+    field_type: &StructuralFieldType,
+    declarations: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
+) -> Option<StructuralTypeShape> {
+    match field_type {
+        StructuralFieldType::Structural(child) => find_structural_type(declarations, *child)
+            .filter(|declaration| !declaration.owns_linear_claim)
+            .map(|declaration| declaration.shape.clone())
+            // Owned sequences carry aggregate storage, including when a
+            // local supplies a record field. Only physical descriptors use
+            // the view-origin and access checks above.
+            .filter(|shape| {
+                matches!(
+                    shape,
+                    StructuralTypeShape::ElementView {
+                        access: Some(_),
+                        ..
+                    } | StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
+                    )
+                )
+            }),
+        StructuralFieldType::ByteSequence(
+            carrier @ terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
+        )
+        | StructuralFieldType::PredicateByteSequence {
+            carrier: carrier @ terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
+            ..
+        } => Some(StructuralTypeShape::ByteSequence(*carrier)),
+        _ => None,
+    }
+}
+
+fn descriptor_family(
+    actual: Option<&StructuralTypeShape>,
+    expected: &StructuralTypeShape,
+    occurrence_access: Option<terminal_psi::StructuralAccess>,
+) -> bool {
+    let Some(actual) = actual else {
+        return false;
+    };
+    match terminal_semantics::stored_reference_access(expected) {
+        Some(requested) => occurrence_access.is_some_and(|access| {
+            terminal_semantics::descriptor_reborrow_shapes_match(
+                actual,
+                access,
+                Some(access),
+                expected,
+                requested,
+            )
+        }),
+        None => terminal_semantics::descriptor_geometry_matches(actual, expected),
+    }
+}
+
+pub(crate) fn projected_operand(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    argument: &terminal_psi::StructuralArgument,
+) -> Option<(semantic_vocabulary::StructuralTypeId, u32)> {
+    if argument.access != terminal_psi::StructuralAccess::Owned || argument.path.is_empty() {
+        return None;
+    }
+    let signature = source.structural.as_ref()?;
+    let mut parameters = place_parameters(source, signature, argument.place);
+    let root = if let Some(parameter) = parameters.next() {
+        if parameters.next().is_some() || parameter.access != terminal_psi::StructuralAccess::Owned
+        {
+            return None;
+        }
+        parameter.structural_type
+    } else {
+        let (_, result) = crate::instruction_selection::selection::aggregate_result_input::home(
+            source,
+            argument.place,
+        )?;
+        result.structural_type
+    };
+    let (_, selected) = terminal_semantics::canonical_static_projection(
+        signature.structural_types.iter(),
+        root,
+        &argument.path,
+    )?;
+    let (physical_type, offset) =
+        crate::instruction_selection::structural_inputs::structural_reference_input::project(
+            root,
+            &argument.path,
+            source.geometry(),
+        )?;
+    (physical_type == selected.id).then_some((physical_type, offset))
+}
+
+#[cfg(test)]
+mod descriptor_tests;

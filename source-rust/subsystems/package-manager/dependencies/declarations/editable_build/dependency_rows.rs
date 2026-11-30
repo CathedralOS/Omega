@@ -342,7 +342,7 @@ machine build(builder: @mutable BuildPlan) {
             "Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"x\" }))",
             "_ = Build::dependency(builder)",
             "_ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"x\" }), 1)",
-            "_ = Build::dependency(builder, Source::Path { location: \"x\" }, ProgramLaunch::Inherit::<Packer>())",
+            "_ = Build::dependency(builder, Source::Path { location: \"x\" }, |dependency|::with_programs(builder, @paths[..]))",
             // An alias configuration must follow its description directly.
             "let mutable x: DependencyDescription = |dependency|::from_source(Source::Path { location: \"x\" });\n    _ = Build::dependency(builder, x)",
             "let x: DependencyDescription = |dependency|::from_source(Source::Path { location: \"x\" });\n    |dependency|::with_alias(@mutable x, \"x\");\n    _ = Build::dependency(builder, x)",

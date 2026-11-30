@@ -684,7 +684,7 @@ fn a_retained_type_parameter_stays_open_and_keeps_its_selected_declaration() {
         !data_applications::prepare(&mut program, selected.type_reference).unwrap(),
         "an open parameter is not a closed data application"
     );
-    let operand = super::Operand::read(
+    let operand = typed_trees::static_operand_binding::Operand::read(
         &mut program,
         &TypeParameter {
             symbol: forward.parameter,
@@ -710,7 +710,10 @@ fn a_retained_type_parameter_stays_open_and_keeps_its_selected_declaration() {
 
     let mut changed = selected.clone();
     changed.symbol = boolean;
-    assert!(super::named_type(&mut program, &changed, relay.machine).is_err());
+    assert!(
+        typed_trees::static_operand_binding::named_type(&mut program, &changed, relay.machine)
+            .is_err()
+    );
     let parameters = program
         .machine_by_symbol(relay.machine)
         .unwrap()
@@ -723,7 +726,8 @@ fn a_retained_type_parameter_stays_open_and_keeps_its_selected_declaration() {
         type_reference: carrier,
     };
     assert!(
-        super::named_type(&mut program, &selected, relay.machine).is_err(),
+        typed_trees::static_operand_binding::named_type(&mut program, &selected, relay.machine)
+            .is_err(),
         "a const parameter cannot be passed as a type"
     );
 }
@@ -1286,11 +1290,11 @@ fn scalar_specialization_keeps_the_carrier_refusal_and_open_parameter() {
         ..StaticMachineArgument::default()
     };
     assert!(matches!(
-        super::Operand::read(&mut program, &parameter, &negative, sized),
+        typed_trees::static_operand_binding::Operand::read(&mut program, &parameter, &negative, sized),
         Err(super::Stop::Unserved(reason)) if reason == "a static integer is outside its declared carrier"
     ));
     assert!(matches!(
-        super::Operand::read(&mut program, &parameter, &argument(parameter.symbol, "N"), sized),
+        typed_trees::static_operand_binding::Operand::read(&mut program, &parameter, &argument(parameter.symbol, "N"), sized),
         Ok(operand) if operand.declaration() == Some(parameter.symbol)
     ));
 }
@@ -1312,7 +1316,7 @@ fn a_repeated_template_binder_reports_the_failed_check_before_copying() {
     program.machine_mut(position).type_parameters = binders;
     let symbols = program.symbols.symbols().len();
     assert!(matches!(
-        super::template(&program, relay.machine),
+        super::copy::template(&program, relay.machine),
         Err(super::Stop::Unserved(reason)) if reason == "a declaration template repeats a callable binder"
     ));
     assert_eq!(program.symbols.symbols().len(), symbols);
@@ -1353,7 +1357,7 @@ fn implementation_selection_keeps_the_owned_requirement_lookup_error() {
         ..Default::default()
     });
     let selected = argument(selected, "selected");
-    let operand = super::Operand {
+    let operand = typed_trees::static_operand_binding::Operand {
         parameter: binder,
         identity: super::Identity::Declaration(selected.symbol),
         value: StaticMachineBindingValue::Conformance(selected.clone()),
@@ -1362,7 +1366,7 @@ fn implementation_selection_keeps_the_owned_requirement_lookup_error() {
     };
     // The missing owner record makes the shared lookup return an owned error.
     assert!(matches!(
-        super::selections(&program, &[operand]),
+        super::requirements::selections(&program, &[operand]),
         Err(super::Stop::Unserved(std::borrow::Cow::Owned(reason)))
             if reason == "evidence child lost its declaring bound owner"
     ));
@@ -1572,7 +1576,7 @@ fn an_existing_nested_copy_does_not_accept_another_argument_or_source_selection(
             .position(|machine| machine.symbol == owner)
             .unwrap();
         let site = super::call_sites(&program, position)[0];
-        let child = super::entered_machine(&program, site.applied(&program).unwrap().target)
+        let child = super::sites::entered_machine(&program, site.applied(&program).unwrap().target)
             .unwrap()
             .0;
         let requested = if foreign_owner { byte } else { boolean };
@@ -1658,18 +1662,29 @@ fn an_already_bound_tuple_keeps_even_an_unused_parameter() {
         .iter()
         .zip(&actual)
         .map(|(parameter, argument)| {
-            super::Operand::read(&mut program, parameter, argument, owner)
-                .unwrap_or_else(|_| panic!("closed argument"))
+            typed_trees::static_operand_binding::Operand::read(
+                &mut program,
+                parameter,
+                argument,
+                owner,
+            )
+            .unwrap_or_else(|_| panic!("closed argument"))
         })
         .collect::<Vec<_>>();
-    super::bind(&mut program, application, &selected).unwrap();
+    typed_trees::static_operand_binding::bind(&mut program, application, &selected).unwrap();
     assert!(
-        super::bound_arguments(&mut program, &parameters, &parameters, application, &actual)
-            .is_ok()
+        super::application::bound_arguments(
+            &mut program,
+            &parameters,
+            &parameters,
+            application,
+            &actual
+        )
+        .is_ok()
     );
     let different_unused = [argument(byte, "u8"), argument(byte, "u8")];
     assert!(matches!(
-        super::bound_arguments(
+        super::application::bound_arguments(
             &mut program,
             &parameters,
             &parameters,
@@ -2162,7 +2177,7 @@ fn product_entry_uses_the_same_closed_callback_application_as_an_ordinary_call()
     assert_eq!(receipt.binding_application, application);
     let target = calls(program, entry)[0].target_symbol;
     let (target, _) =
-        super::entered_machine(program, target).expect("an exact ordinary call target");
+        super::sites::entered_machine(program, target).expect("an exact ordinary call target");
     assert_eq!(
         program.machine_specialization(target).unwrap().template,
         source.forward.machine
@@ -2179,7 +2194,8 @@ fn product_entry_uses_the_same_closed_callback_application_as_an_ordinary_call()
 
 #[test]
 fn applied_callbacks_close_type_const_and_nested_applications_through_real_receipts() {
-    use super::{GeneratedMachines, close_machine_argument};
+    use super::GeneratedMachines;
+    use super::application::close_machine_argument;
     let mut source = source();
     let consumer = callback_consumer(&mut source);
     let supplying = callback_supply(&mut source);
@@ -2624,8 +2640,9 @@ fn closed_callback_requirements_are_retained_for_the_lowered_checker() {
 
 #[test]
 fn copied_invocation_rows_rebind_only_owned_targets() {
-    use super::{Operand, copy_declarations};
+    use super::copy::copy_declarations;
     use crate::source_state::signature::{AuthoredInvocation, AuthoredInvocationTarget};
+    use typed_trees::static_operand_binding::Operand;
 
     let mut source = source();
     let program = &mut source.program;
@@ -2705,9 +2722,10 @@ fn copied_invocation_rows_rebind_only_owned_targets() {
 
 #[test]
 fn copied_layout_queries_keep_the_kind_and_substitute_the_exact_type_operand() {
-    use super::{Operand, copy_declarations};
+    use super::copy::copy_declarations;
     use crate::source_state::expression::DataLayoutQueryRequest;
     use language_core::data_layout_queries::DataLayoutQueryKind;
+    use typed_trees::static_operand_binding::Operand;
 
     for kind in [DataLayoutQueryKind::Size, DataLayoutQueryKind::Alignment] {
         let mut source = source();
@@ -2780,7 +2798,8 @@ fn copied_layout_queries_keep_the_kind_and_substitute_the_exact_type_operand() {
 
 #[test]
 fn copied_statement_applications_rewrite_structural_type_operands() {
-    use super::{Operand, copy_declarations};
+    use super::copy::copy_declarations;
+    use typed_trees::static_operand_binding::Operand;
     let (mut source, _, selection) = statement_callback_source();
     let program = &mut source.program;
     let parameter = named(program, source.relay.parameter, "T");
@@ -2855,7 +2874,8 @@ fn copied_statement_applications_rewrite_structural_type_operands() {
 
 #[test]
 fn applied_callbacks_with_nested_open_types_wait_for_the_enclosing_application() {
-    use super::{GeneratedMachines, close_machine_argument};
+    use super::GeneratedMachines;
+    use super::application::close_machine_argument;
     let mut source = source();
     let supplying = callback_supply(&mut source);
     // The callback's slice refers to the enclosing relay's type parameter.
@@ -2931,7 +2951,8 @@ fn an_open_consumer_keeps_its_call_arguments_and_application_in_agreement() {
 
 #[test]
 fn nested_const_callback_applications_keep_their_values_in_the_selected_tuple() {
-    use super::{GeneratedMachines, close_machine_argument};
+    use super::GeneratedMachines;
+    use super::application::close_machine_argument;
     use crate::source_state::data::MachineParameterContract;
     let mut source = source();
     let consumer = callback_consumer(&mut source);
@@ -3046,7 +3067,8 @@ fn nested_const_callback_applications_keep_their_values_in_the_selected_tuple() 
 
 #[test]
 fn open_callback_applications_retain_the_whole_binding_tuple() {
-    use super::{GeneratedMachines, specialize_application};
+    use super::GeneratedMachines;
+    use super::application::specialize_application;
     let mut source = source();
     let consumer = callback_consumer(&mut source);
     let mut arguments = vec![
@@ -3155,7 +3177,7 @@ fn constructed_type_arguments_keep_their_supplying_binders_open() {
         let mut generated = super::GeneratedMachines::default();
         assert!(
             matches!(
-                super::specialize_application(
+                super::application::specialize_application(
                     &mut program,
                     forward.machine,
                     &parameters,
@@ -3190,7 +3212,7 @@ fn constructed_type_arguments_keep_their_supplying_binders_open() {
                 .is_err()
         );
         assert!(
-            matches!(super::named_type(&mut program, &arguments[0], main), Err(super::Stop::Unserved(reason)) if reason == "open operands do not close a requirement instance"),
+            matches!(typed_trees::static_operand_binding::named_type(&mut program, &arguments[0], main), Err(super::Stop::Unserved(reason)) if reason == "open operands do not close a requirement instance"),
             "an unrelated machine cannot supply another declaration's type binder"
         );
     }
@@ -3246,19 +3268,19 @@ fn a_substituted_const_expression_is_exact_in_its_parameter_type() {
                 domain: ArithmeticDomain::Exact,
             })
     };
-    let operand = |value: IntegerLiteral| super::Operand {
+    let operand = |value: IntegerLiteral| typed_trees::static_operand_binding::Operand {
         parameter: count,
         identity: super::Identity::Scalar(value.to_string()),
         argument: argument(count, "Count"),
         value: StaticMachineBindingValue::Const(TypeReferenceHandle::invalid()),
-        closed_value: Some(super::Value::Integer(value)),
+        closed_value: Some(typed_trees::static_operand_binding::Value::Integer(value)),
     };
     assert!(matches!(
-        super::substituted_const_int(&program, sum, &[operand(landed("3", "u8"))]),
+        super::substitution::substituted_const_int(&program, sum, &[operand(landed("3", "u8"))]),
         Ok(Some(value)) if value.value_u64() == Some(4) && value.landing().unwrap().landed_type == numeric_literals::LandedIntegerType::U8
     ));
     assert!(matches!(
-        super::substituted_const_int(
+        super::substitution::substituted_const_int(
             &program,
             sum,
             &[operand(landed("340282366920938463463374607431768211454", "u128"))],
@@ -3266,13 +3288,13 @@ fn a_substituted_const_expression_is_exact_in_its_parameter_type() {
         Ok(Some(value)) if value.magnitude_u128() == Some(u128::MAX) && value.landing().unwrap().landed_type.bit_width() == Some(128)
     ));
     assert!(matches!(
-        super::substituted_const_int(&program, sum, &[operand(landed("255", "u8"))]),
+        super::substitution::substituted_const_int(&program, sum, &[operand(landed("255", "u8"))]),
         Err(super::Stop::Rejected(reason))
             if reason == "the constant argument `Count + 1` of this application has no value: \
                           the value 256 is outside `u8`"
     ));
     assert!(matches!(
-        super::substituted_const_int(&program, sum, &[]),
+        super::substitution::substituted_const_int(&program, sum, &[]),
         Ok(None)
     ));
 }

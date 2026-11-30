@@ -52,18 +52,18 @@ impl Arguments {
                 },
             )?,
             Some("--program") => {
-                let selector = super::take_text(arguments, "--program")?;
+                let logical_path = super::take_text(arguments, "--program")?;
                 if programs
                     .bindings
                     .iter()
-                    .any(|binding| binding.selector == selector)
+                    .any(|binding| binding.logical_path == logical_path)
                 {
-                    return Err(format!("duplicate program grant for `{selector}`"));
+                    return Err(format!("duplicate program grant for `{logical_path}`"));
                 }
                 let executable = PathBuf::from(super::take_value(arguments, "--program")?);
                 programs
                     .bindings
-                    .push(BuildProgramBinding::new(selector, executable)?);
+                    .push(BuildProgramBinding::new(logical_path, executable)?);
             }
             Some(option @ ("--program-read" | "--program-write" | "--program-timeout")) => {
                 let binding = programs
@@ -112,12 +112,10 @@ impl Arguments {
             })
             .transpose()?;
 
-        if !programs.bindings.is_empty() {
-            if !programs.allow {
-                return Err(
-                    "program bindings require the root --allow ProgramLaunch ceiling".into(),
-                );
-            }
+        if !programs.bindings.is_empty() && !programs.allow {
+            return Err("program bindings require the root --allow ProgramLaunch ceiling".into());
+        }
+        if programs.allow {
             programs.worker = Some(
                 std::env::current_exe()
                     .map_err(|why| format!("cannot locate the program supervisor: {why}"))?,
@@ -174,5 +172,82 @@ mod tests {
                 error.message
             );
         }
+    }
+
+    #[test]
+    fn program_flags_validate_logical_paths_duplicates_limits_and_ceiling() {
+        for (flags, diagnostic) in [
+            ("--program /tools/packer ./packer", "--allow ProgramLaunch"),
+            (
+                "--allow ProgramLaunch --program Packer ./packer",
+                "canonical absolute path",
+            ),
+            (
+                "--allow ProgramLaunch --program / ./packer",
+                "canonical absolute path",
+            ),
+            (
+                "--allow ProgramLaunch --program /tools/../packer ./packer",
+                "canonical absolute path",
+            ),
+            (
+                "--allow ProgramLaunch --program /tools/packer ./a --program /tools/packer ./b",
+                "duplicate program grant",
+            ),
+            ("--allow ProgramLaunch --program-read a.txt", "must follow"),
+            (
+                "--allow ProgramLaunch --program /tools/packer ./a --program-timeout 0",
+                "positive millisecond",
+            ),
+            (
+                "--allow ProgramLaunch --program /tools/packer ./a --program-timeout 50 --program-timeout 100",
+                "duplicate timeout",
+            ),
+        ] {
+            let tokens = ["build"]
+                .into_iter()
+                .chain(flags.split_whitespace())
+                .chain(["build.omg"]);
+            let error = parse(tokens.map(OsString::from)).err().expect(flags);
+            assert_eq!(error.exit, USAGE_ERROR_EXIT, "{flags}");
+            assert!(
+                error.message.contains(diagnostic),
+                "{flags}: {}",
+                error.message
+            );
+        }
+
+        let parsed = parse(
+            [
+                "build",
+                "--allow",
+                "ProgramLaunch",
+                "--program",
+                "/tools/packer",
+                "./packer",
+                "--program-read",
+                "in.bin",
+                "--program-write",
+                "out.bin",
+                "--program-timeout",
+                "5000",
+                "build.omg",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        )
+        .unwrap();
+        let crate::arguments::Invocation::Compile(arguments) = parsed.0 else {
+            panic!("expected compile invocation");
+        };
+        assert!(arguments.programs.allow);
+        assert_eq!(arguments.programs.bindings.len(), 1);
+        assert_eq!(arguments.programs.bindings[0].logical_path, "/tools/packer");
+        assert_eq!(arguments.programs.bindings[0].read, [b"in.bin".to_vec()]);
+        assert_eq!(arguments.programs.bindings[0].write, [b"out.bin".to_vec()]);
+        assert_eq!(
+            arguments.programs.bindings[0].timeout,
+            Some(std::time::Duration::from_millis(5000))
+        );
     }
 }

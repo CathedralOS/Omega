@@ -7,6 +7,63 @@ use std::sync::Arc;
 
 mod prepared_worker;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RawWriteFrameTarget {
+    Storage(DescriptorLocation),
+    WholeStorage(DescriptorLocation),
+    NativeAddress(ValueId),
+    Opaque,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RawWriteFrameMapping {
+    Invoked {
+        binder: u32,
+    },
+    Formal {
+        binder: u32,
+        callee_formal: u32,
+        target: RawWriteFrameTarget,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RawForwardedWriteFrameSite {
+    pub(crate) site: terminal_psi::CallSite,
+    pub(crate) callee: MachineId,
+    pub(crate) bindings: Vec<(u32, u32)>,
+    pub(crate) arg_targets: Vec<Vec<RawWriteFrameTarget>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RawDirectWriteFrameDependency {
+    /// `None` means opaque ceiling.
+    pub(crate) fixed: Option<(Vec<StorageWriteTarget>, Vec<RawWriteFrameMapping>)>,
+    pub(crate) forwarded: Vec<RawForwardedWriteFrameSite>,
+}
+
+impl RawDirectWriteFrameDependency {
+    fn opaque() -> Self {
+        Self {
+            fixed: None,
+            forwarded: Vec::new(),
+        }
+    }
+}
+
+pub(crate) struct StaticCallbackWriteSite<'a> {
+    pub(crate) site: semantic_vocabulary::InvocationSite,
+    pub(crate) binder: u32,
+    pub(crate) callee_structural_count: usize,
+    pub(crate) callee_scalar_ids: &'a [ValueId],
+}
+
+pub(crate) struct ForwardedWriteSite<'a> {
+    pub(crate) call: &'a terminal_psi::ClosedForwardedCall,
+    pub(crate) callee_structural_count: usize,
+    pub(crate) callee_scalar_ids: &'a [ValueId],
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Origin {
     Provider(DescriptorProviderOrigin<Origin>),
@@ -851,6 +908,7 @@ impl<'a> Replay<'a> {
         if matches!(machine.calls.get(&position), Some(None)) {
             return Ok(None);
         }
+        let is_direct_call = machine.direct_call(position).is_some();
         for call in machine.calls_at(position) {
             if self
                 .invocation_state(identity, position, call.owner)
@@ -858,10 +916,15 @@ impl<'a> Replay<'a> {
             {
                 continue;
             }
-            let DescriptorInvocationTarget::Machine(callee) = &call.target else {
-                return Ok(None);
+            let callee = match &call.target {
+                DescriptorInvocationTarget::Machine(callee) => *callee,
+                DescriptorInvocationTarget::Public {
+                    effects_machine: Some(callee),
+                    ..
+                } if is_direct_call => *callee,
+                _ => return Ok(None),
             };
-            self.prepare_write_frame(*callee)?;
+            self.prepare_write_frame(callee)?;
         }
         let states = self
             .snapshots
@@ -959,12 +1022,17 @@ impl<'a> Replay<'a> {
                 // An infeasible cleanup action has no executable effects.
                 continue;
             };
-            let DescriptorInvocationTarget::Machine(callee) = &call.target else {
-                return Ok(None);
+            let callee = match &call.target {
+                DescriptorInvocationTarget::Machine(callee) => *callee,
+                DescriptorInvocationTarget::Public {
+                    effects_machine: Some(callee),
+                    ..
+                } if is_direct_call => *callee,
+                _ => return Ok(None),
             };
             let Some(frame) = self
                 .summaries
-                .get(callee)
+                .get(&callee)
                 .and_then(Option::as_ref)
                 .and_then(|summary| summary.storage_frame.writes.as_ref())
                 .and_then(|writes| writes.as_ref().as_ref())
@@ -972,7 +1040,7 @@ impl<'a> Replay<'a> {
                 return Ok(None);
             };
             let callee = self
-                .machine(*callee)
+                .machine(callee)
                 .ok_or("write frame call has no callee")?;
             for written in frame {
                 let StorageWriteTarget::Storage(written) = written else {
@@ -1251,6 +1319,528 @@ impl<'a> Replay<'a> {
             }
         }
         Ok(Some(normalized))
+    }
+
+    fn classify_fixed_write(
+        &self,
+        machine: &DescriptorMachine,
+        write: StorageWriteTarget,
+    ) -> Result<Option<Option<StorageWriteTarget>>, &'static str> {
+        if write == StorageWriteTarget::Unlocated {
+            return Ok(None);
+        }
+        let StorageWriteTarget::Storage(location) = &write else {
+            return Ok(Some(Some(write)));
+        };
+        let Some(place) = machine.unique_place(location.root) else {
+            return Err("write frame has no unique storage origin");
+        };
+        match place.definition {
+            DescriptorDefinition::Local => Ok(Some(None)),
+            DescriptorDefinition::Parameter {
+                access: StructuralAccess::Owned,
+                ..
+            }
+            | DescriptorDefinition::Arrival {
+                access: StructuralAccess::Owned,
+            } if self
+                .inline_steps(machine, &DescriptorContentsQuery::from_location(location))
+                .is_some_and(|steps| steps.into_iter().all(|inline| inline)) =>
+            {
+                Ok(Some(None))
+            }
+            DescriptorDefinition::Parameter { .. } => Ok(Some(Some(write))),
+            DescriptorDefinition::Literal | DescriptorDefinition::Arrival { .. } => Ok(None),
+        }
+    }
+
+    fn classify_arg_location(
+        &self,
+        machine: &DescriptorMachine,
+        mut location: DescriptorLocation,
+        force_whole: bool,
+    ) -> Result<Option<RawWriteFrameTarget>, &'static str> {
+        let Some(place) = machine.unique_place(location.root) else {
+            return Err("write-frame dependency argument has no unique storage origin");
+        };
+        match place.definition {
+            DescriptorDefinition::Local => Ok(None),
+            DescriptorDefinition::Parameter {
+                access: StructuralAccess::Owned,
+                structural_type,
+                ..
+            } => {
+                let inline = self
+                    .inline_steps(machine, &DescriptorContentsQuery::from_location(&location))
+                    .is_some_and(|steps| steps.into_iter().all(|inline| inline));
+                let has_indirect = self
+                    .type_index
+                    .descriptor_location_type(structural_type, &location.path)
+                    .is_none_or(|tip| {
+                        terminal_psi::structural_type_contains_reference_by(
+                            |id| self.type_index.unique(id),
+                            tip,
+                        )
+                    });
+                if inline && !has_indirect {
+                    Ok(None)
+                } else {
+                    Ok(Some(RawWriteFrameTarget::Opaque))
+                }
+            }
+            DescriptorDefinition::Parameter { .. } => {
+                let field_prefix_len = location
+                    .path
+                    .iter()
+                    .take_while(|segment| matches!(segment, DescriptorPathSegment::Field(_)))
+                    .count();
+                let exact = !force_whole && field_prefix_len == location.path.len();
+                location.path.truncate(field_prefix_len);
+                if exact {
+                    Ok(Some(RawWriteFrameTarget::Storage(location)))
+                } else {
+                    Ok(Some(RawWriteFrameTarget::WholeStorage(location)))
+                }
+            }
+            DescriptorDefinition::Literal | DescriptorDefinition::Arrival { .. } => {
+                Ok(Some(RawWriteFrameTarget::Opaque))
+            }
+        }
+    }
+
+    fn resolve_call_arg_targets(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        states: &BTreeMap<DescriptorPosition, State>,
+        call: &DescriptorInvocation,
+        callee_structural_count: usize,
+        callee_scalar_ids: &[ValueId],
+        tracks_native_addresses: bool,
+    ) -> Result<Vec<Vec<RawWriteFrameTarget>>, &'static str> {
+        let total = callee_structural_count
+            + if tracks_native_addresses {
+                callee_scalar_ids.len()
+            } else {
+                0
+            };
+        let mut out = Vec::with_capacity(total);
+        for parameter in 0..callee_structural_count {
+            let Some(actual) = self.actual_slot(call, parameter, &[]) else {
+                out.push(vec![RawWriteFrameTarget::Opaque]);
+                continue;
+            };
+            if let Some(targets) = self.native_write_targets(machine, before, &actual) {
+                let mut resolved = Vec::with_capacity(targets.len());
+                for target in targets {
+                    match target {
+                        StorageWriteTarget::NativeAddress(formal) => {
+                            resolved.push(RawWriteFrameTarget::NativeAddress(formal));
+                        }
+                        StorageWriteTarget::Storage(location) => {
+                            if let Some(classified) =
+                                self.classify_arg_location(machine, location, true)?
+                            {
+                                resolved.push(classified);
+                            }
+                        }
+                        StorageWriteTarget::Unlocated => {
+                            resolved.push(RawWriteFrameTarget::Opaque);
+                        }
+                    }
+                }
+                out.push(resolved);
+            } else if let Some(storage) = self.canonical_storage(machine, before, &actual, None) {
+                let mut resolved = Vec::new();
+                if let Some(classified) = self.classify_arg_location(machine, storage, false)? {
+                    resolved.push(classified);
+                }
+                out.push(resolved);
+            } else {
+                out.push(vec![RawWriteFrameTarget::Opaque]);
+            }
+        }
+        if tracks_native_addresses {
+            for &scalar_id in callee_scalar_ids {
+                let Some(actual) = call
+                    .native_address_arguments
+                    .iter()
+                    .find(|row| row.parameter == scalar_id)
+                else {
+                    out.push(vec![RawWriteFrameTarget::Opaque]);
+                    continue;
+                };
+                if actual.opaque || (actual.sources.is_empty() && actual.parameters.is_empty()) {
+                    out.push(vec![RawWriteFrameTarget::Opaque]);
+                    continue;
+                }
+                let mut resolved = Vec::new();
+                for &formal in &actual.parameters {
+                    resolved.push(RawWriteFrameTarget::NativeAddress(formal));
+                }
+                for observed in &actual.sources {
+                    let Some(captured) = states.get(&observed.at) else {
+                        resolved.push(RawWriteFrameTarget::Opaque);
+                        continue;
+                    };
+                    let source = &observed.location;
+                    if let Some(targets) = self.native_write_targets(machine, captured, source) {
+                        for target in targets {
+                            match target {
+                                StorageWriteTarget::NativeAddress(formal) => {
+                                    resolved.push(RawWriteFrameTarget::NativeAddress(formal));
+                                }
+                                StorageWriteTarget::Storage(location) => {
+                                    if let Some(classified) =
+                                        self.classify_arg_location(machine, location, true)?
+                                    {
+                                        resolved.push(classified);
+                                    }
+                                }
+                                StorageWriteTarget::Unlocated => {
+                                    resolved.push(RawWriteFrameTarget::Opaque);
+                                }
+                            }
+                        }
+                    } else if let Some(storage) =
+                        self.canonical_storage(machine, captured, source, None)
+                    {
+                        if let Some(classified) =
+                            self.classify_arg_location(machine, storage, true)?
+                        {
+                            resolved.push(classified);
+                        }
+                    } else {
+                        resolved.push(RawWriteFrameTarget::Opaque);
+                    }
+                }
+                out.push(resolved);
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn infer_direct_write_frame_dependency(
+        &mut self,
+        identity: MachineId,
+        static_callbacks: &[StaticCallbackWriteSite<'_>],
+        forwarded_calls: &[ForwardedWriteSite<'_>],
+        tracks_native_addresses: bool,
+    ) -> Result<RawDirectWriteFrameDependency, &'static str> {
+        if self.prepare_states(identity).is_none() {
+            return Ok(RawDirectWriteFrameDependency::opaque());
+        }
+        if self.machine(identity).is_none() {
+            return Err("write-frame dependency owner disappeared");
+        }
+        let positions: Vec<_> = self
+            .snapshots
+            .get(&identity)
+            .and_then(|cached| cached.ready())
+            .map(|prepared| &prepared.before)
+            .ok_or("write-frame dependency has no prepared storage flow")?
+            .keys()
+            .copied()
+            .collect();
+        let match_static = |owner: terminal_psi::InvocationOwner| -> Option<usize> {
+            use semantic_vocabulary::InvocationSite;
+            use terminal_psi::InvocationOwner;
+            let primary: InvocationSite = owner.into();
+            static_callbacks.iter().position(|row| {
+                row.site == primary
+                    || matches!(
+                        (owner, row.site),
+                        (
+                            InvocationOwner::InvokeNoNormal(edge),
+                            InvocationSite::ExternalCompletion(other)
+                        ) if edge == other
+                    )
+            })
+        };
+        let match_forwarded = |owner: terminal_psi::InvocationOwner| -> Option<usize> {
+            use terminal_psi::{CallSite, InvocationOwner};
+            let site = match owner {
+                InvocationOwner::Operation(op) => CallSite::Operation(op),
+                InvocationOwner::InvokeNoNormal(edge) | InvocationOwner::Cleanup { edge, .. } => {
+                    CallSite::Edge(edge)
+                }
+            };
+            forwarded_calls.iter().position(|row| row.call.site == site)
+        };
+        let mut fixed_writes = Vec::new();
+        let mut projections = Vec::new();
+        let mut forwarded = Vec::new();
+        for position in positions {
+            let machine = self
+                .machine(identity)
+                .ok_or("write-frame dependency owner disappeared")?;
+            let has_symbolic = machine.calls_at(position).iter().any(|call| {
+                match_static(call.owner).is_some()
+                    || match_forwarded(call.owner).is_some_and(|idx| {
+                        matches!(
+                            &call.target,
+                            DescriptorInvocationTarget::Machine(callee)
+                                | DescriptorInvocationTarget::Public {
+                                    effects_machine: Some(callee),
+                                    ..
+                                } if forwarded_calls[idx].call.callee == *callee
+                        )
+                    })
+            });
+            if !has_symbolic {
+                let Some(writes) = self.write_targets(identity, position)? else {
+                    return Ok(RawDirectWriteFrameDependency::opaque());
+                };
+                let machine = self
+                    .machine(identity)
+                    .ok_or("write-frame dependency owner disappeared")?;
+                for write in writes {
+                    let Some(classified) = self.classify_fixed_write(machine, write)? else {
+                        return Ok(RawDirectWriteFrameDependency::opaque());
+                    };
+                    if let Some(target) = classified {
+                        fixed_writes.push(target);
+                    }
+                }
+                continue;
+            }
+            let is_direct_call = machine.direct_call(position).is_some();
+            // Prepare frames for any non-symbolic sibling calls (e.g. cleanup) at this position.
+            let sibling_callees: Vec<MachineId> = {
+                let mut callees = Vec::new();
+                for call in machine.calls_at(position) {
+                    if self
+                        .invocation_state(identity, position, call.owner)
+                        .is_none()
+                    {
+                        continue;
+                    }
+                    if match_static(call.owner).is_some() {
+                        continue;
+                    }
+                    if let Some(idx) = match_forwarded(call.owner) {
+                        let callee_matches = match &call.target {
+                            DescriptorInvocationTarget::Machine(callee)
+                            | DescriptorInvocationTarget::Public {
+                                effects_machine: Some(callee),
+                                ..
+                            } => forwarded_calls[idx].call.callee == *callee,
+                            _ => false,
+                        };
+                        if callee_matches {
+                            continue;
+                        }
+                    }
+                    let callee = match &call.target {
+                        DescriptorInvocationTarget::Machine(callee) => *callee,
+                        DescriptorInvocationTarget::Public {
+                            effects_machine: Some(callee),
+                            ..
+                        } if is_direct_call => *callee,
+                        _ => return Ok(RawDirectWriteFrameDependency::opaque()),
+                    };
+                    callees.push(callee);
+                }
+                callees
+            };
+            for callee in sibling_callees {
+                self.prepare_write_frame(callee)?;
+            }
+            let machine = self
+                .machine(identity)
+                .ok_or("write-frame dependency owner disappeared")?;
+            let states = self
+                .snapshots
+                .get(&identity)
+                .and_then(|cached| cached.ready())
+                .map(|prepared| &prepared.before)
+                .ok_or("write-frame dependency has no prepared flow")?;
+            let Some(_) = states.get(&position) else {
+                continue;
+            };
+            for call in machine.calls_at(position) {
+                let Some(before) = self.invocation_state(identity, position, call.owner) else {
+                    continue;
+                };
+                if let Some(cb_idx) = match_static(call.owner) {
+                    let cb = &static_callbacks[cb_idx];
+                    projections.push(RawWriteFrameMapping::Invoked { binder: cb.binder });
+                    let arg_targets = self.resolve_call_arg_targets(
+                        machine,
+                        before,
+                        states,
+                        call,
+                        cb.callee_structural_count,
+                        cb.callee_scalar_ids,
+                        tracks_native_addresses,
+                    )?;
+                    for (callee_formal, targets) in arg_targets.into_iter().enumerate() {
+                        let callee_formal = u32::try_from(callee_formal)
+                            .map_err(|_| "write-frame dependency formal exceeds ordinal range")?;
+                        for target in targets {
+                            projections.push(RawWriteFrameMapping::Formal {
+                                binder: cb.binder,
+                                callee_formal,
+                                target,
+                            });
+                        }
+                    }
+                    continue;
+                }
+                if let Some(fwd_idx) = match_forwarded(call.owner) {
+                    let fwd = &forwarded_calls[fwd_idx];
+                    let callee_matches = match &call.target {
+                        DescriptorInvocationTarget::Machine(callee)
+                        | DescriptorInvocationTarget::Public {
+                            effects_machine: Some(callee),
+                            ..
+                        } => fwd.call.callee == *callee,
+                        _ => false,
+                    };
+                    if callee_matches {
+                        let arg_targets = self.resolve_call_arg_targets(
+                            machine,
+                            before,
+                            states,
+                            call,
+                            fwd.callee_structural_count,
+                            fwd.callee_scalar_ids,
+                            tracks_native_addresses,
+                        )?;
+                        forwarded.push(RawForwardedWriteFrameSite {
+                            site: fwd.call.site,
+                            callee: fwd.call.callee,
+                            bindings: fwd.call.bindings.clone(),
+                            arg_targets,
+                        });
+                        continue;
+                    }
+                }
+                // Sibling non-symbolic call (such as cleanup) at this position.
+                let callee_id = match &call.target {
+                    DescriptorInvocationTarget::Machine(callee) => *callee,
+                    DescriptorInvocationTarget::Public {
+                        effects_machine: Some(callee),
+                        ..
+                    } if is_direct_call => *callee,
+                    _ => return Ok(RawDirectWriteFrameDependency::opaque()),
+                };
+                let Some(frame) = self
+                    .summaries
+                    .get(&callee_id)
+                    .and_then(Option::as_ref)
+                    .and_then(|summary| summary.storage_frame.writes.as_ref())
+                    .and_then(|writes| writes.as_ref().as_ref())
+                else {
+                    return Ok(RawDirectWriteFrameDependency::opaque());
+                };
+                let callee = self
+                    .machine(callee_id)
+                    .ok_or("write-frame dependency sibling call has no callee")?;
+                for written in frame {
+                    let StorageWriteTarget::Storage(written) = written else {
+                        let StorageWriteTarget::NativeAddress(formal) = written else {
+                            return Ok(RawDirectWriteFrameDependency::opaque());
+                        };
+                        let Some(actual) = call
+                            .native_address_arguments
+                            .iter()
+                            .find(|row| row.parameter == *formal)
+                        else {
+                            return Ok(RawDirectWriteFrameDependency::opaque());
+                        };
+                        if actual.opaque
+                            || (actual.sources.is_empty() && actual.parameters.is_empty())
+                        {
+                            return Ok(RawDirectWriteFrameDependency::opaque());
+                        }
+                        for &formal in &actual.parameters {
+                            fixed_writes.push(StorageWriteTarget::NativeAddress(formal));
+                        }
+                        for observed in &actual.sources {
+                            let Some(captured) = states.get(&observed.at) else {
+                                return Ok(RawDirectWriteFrameDependency::opaque());
+                            };
+                            let source = &observed.location;
+                            if let Some(targets) =
+                                self.native_write_targets(machine, captured, source)
+                            {
+                                for target in targets {
+                                    let Some(classified) =
+                                        self.classify_fixed_write(machine, target)?
+                                    else {
+                                        return Ok(RawDirectWriteFrameDependency::opaque());
+                                    };
+                                    if let Some(target) = classified {
+                                        fixed_writes.push(target);
+                                    }
+                                }
+                            } else if let Some(storage) =
+                                self.canonical_storage(machine, captured, source, None)
+                            {
+                                let Some(classified) = self.classify_fixed_write(
+                                    machine,
+                                    StorageWriteTarget::Storage(storage),
+                                )?
+                                else {
+                                    return Ok(RawDirectWriteFrameDependency::opaque());
+                                };
+                                if let Some(target) = classified {
+                                    fixed_writes.push(target);
+                                }
+                            } else {
+                                return Ok(RawDirectWriteFrameDependency::opaque());
+                            }
+                        }
+                        continue;
+                    };
+                    let Some((parameter, _, _)) = self.parameter(callee, written.root) else {
+                        return Err("published write does not name a callee formal");
+                    };
+                    let Some(actual) = self.actual_slot(call, parameter, &written.path) else {
+                        return Ok(RawDirectWriteFrameDependency::opaque());
+                    };
+                    if let Some(targets) = self.native_write_targets(machine, before, &actual) {
+                        for target in targets {
+                            let Some(classified) = self.classify_fixed_write(machine, target)?
+                            else {
+                                return Ok(RawDirectWriteFrameDependency::opaque());
+                            };
+                            if let Some(target) = classified {
+                                fixed_writes.push(target);
+                            }
+                        }
+                    } else if let Some(storage) =
+                        self.canonical_storage(machine, before, &actual, None)
+                    {
+                        let Some(classified) = self
+                            .classify_fixed_write(machine, StorageWriteTarget::Storage(storage))?
+                        else {
+                            return Ok(RawDirectWriteFrameDependency::opaque());
+                        };
+                        if let Some(target) = classified {
+                            fixed_writes.push(target);
+                        }
+                    } else {
+                        return Ok(RawDirectWriteFrameDependency::opaque());
+                    }
+                }
+            }
+        }
+        fixed_writes.sort_unstable();
+        let mut normalized: Vec<StorageWriteTarget> = Vec::with_capacity(fixed_writes.len());
+        for write in fixed_writes {
+            if !normalized
+                .last()
+                .is_some_and(|prior| prior.contains(&write))
+            {
+                normalized.push(write);
+            }
+        }
+        Ok(RawDirectWriteFrameDependency {
+            fixed: Some((normalized, projections)),
+            forwarded,
+        })
     }
 
     /// The row for this machine, or `None` when no row or more than one row

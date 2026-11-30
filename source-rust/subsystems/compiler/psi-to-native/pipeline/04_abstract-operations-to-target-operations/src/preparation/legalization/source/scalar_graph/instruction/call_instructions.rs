@@ -1,0 +1,150 @@
+use super::super::{Error, TargetOperationPlan};
+use crate::preparation::LegalizationError;
+use crate::preparation::legalization::scalar_graph_input::normalized_foreign::native_callbacks_at;
+use legalized_operations::{
+    LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarInstructionKind,
+};
+use semantic_vocabulary::OperationId;
+
+pub(crate) fn project_call(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let target_operations::TargetUnitOperation::Call {
+        psi_operation,
+        suspension_crossing,
+        origin,
+        target,
+        call_plan,
+        result,
+        scalar_arguments,
+        arguments,
+        access_bindings,
+        claim_transfers,
+        requirement_obligations,
+        crash_continuations,
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    let mut lowered = scalar_arguments
+        .iter()
+        .map(LegalizedScalarArgument::from)
+        .collect::<Vec<_>>();
+    for argument in arguments {
+        lowered.push(LegalizedScalarArgument::Structural {
+            indices: crate::preparation::legalization::runtime_indices::retained_operands(
+                facts,
+                machine,
+                *psi_operation,
+                &argument.indices,
+            )?,
+            semantic: terminal_psi::StructuralArgument {
+                place: argument.place,
+                path: argument.path.clone(),
+                access: argument.access,
+            },
+            target: argument.clone(),
+        });
+    }
+    let structural_result = match result {
+        target_operations::TargetCallResult::Structural { result, .. } => Some(result.clone()),
+        _ => None,
+    };
+    let mut descriptor_origins = match result {
+        target_operations::TargetCallResult::Structural {
+            descriptor_origins, ..
+        } => descriptor_origins.clone(),
+        _ => Vec::new(),
+    };
+    if let target_operations::TargetCallResult::Structural {
+        reference_results, ..
+    } = result
+    {
+        descriptor_origins.extend(reference_results.iter().flat_map(|reference| {
+            reference.origins.iter().map(|origin| {
+                let Some((root, path, exact, indirect)) = origin.storage_envelope() else {
+                    return legalized_operations::LegalizedDescriptorOrigin::Opaque;
+                };
+                legalized_operations::LegalizedDescriptorOrigin::Argument {
+                    source: terminal_psi::StructuralArgument {
+                        place: root,
+                        path,
+                        access: terminal_psi::StructuralAccess::SharedBorrow,
+                    },
+                    exact,
+                    indirect,
+                }
+            })
+        }));
+    }
+    Ok(LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
+        suspension_crossing: *suspension_crossing,
+        descriptor_origins,
+        access_bindings: access_bindings.clone(),
+        target: *target,
+        arguments: lowered,
+        structural_result,
+        result_placement: call_plan.result.clone(),
+        call_plan: call_plan.clone(),
+        source: origin.clone(),
+        claim_transfers: claim_transfers.clone(),
+        requirement_obligations: requirement_obligations.clone(),
+        crash_continuations: crash_continuations.clone(),
+    }))
+}
+
+pub(crate) fn project_normalized_foreign_call(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    native: &TargetOperationPlan,
+    operation: OperationId,
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let target_operations::TargetUnitOperation::NormalizedForeignCall {
+        psi_operation,
+        suspension_crossing,
+        boundary,
+        provider_execution,
+        binding,
+        scalar_arguments,
+        structural_arguments,
+        result,
+        descriptor_input,
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    if *psi_operation != operation {
+        return Err(Error::custody());
+    }
+    let callbacks = native_callbacks_at(native, machine, operation, &binding.boundary_entry_plan)?
+        .into_iter()
+        .cloned()
+        .collect();
+    Ok(LegalizedScalarInstructionKind::NormalizedForeignCall(
+        legalized_operations::LegalizedNormalizedForeignCall {
+            suspension_crossing: *suspension_crossing,
+            boundary: *boundary,
+            provider_execution: *provider_execution,
+            binding: binding.clone(),
+            scalar_arguments: scalar_arguments.clone(),
+            structural_indices: structural_arguments
+                .iter()
+                .map(|argument| {
+                    crate::preparation::legalization::runtime_indices::retained_operands(
+                        facts,
+                        machine,
+                        operation,
+                        &argument.indices,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            structural_arguments: structural_arguments.clone(),
+            result: result.clone(),
+            callbacks,
+            descriptor_input: *descriptor_input,
+        },
+    ))
+}

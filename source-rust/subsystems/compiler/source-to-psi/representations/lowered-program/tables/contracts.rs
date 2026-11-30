@@ -84,6 +84,7 @@ pub struct GenericCallableDeclaration {
     pub blocking: terminal_psi::ContractDependency<bool, Vec<u32>>,
     pub crashes: [terminal_psi::ContractDependency<bool, Vec<u32>>; 2],
     pub termination: terminal_psi::ContractDependency<bool, Vec<u32>>,
+    pub write_frame: terminal_psi::ClosedWriteFrameDependency,
     pub projections: Vec<GenericCallbackDependency>,
 }
 

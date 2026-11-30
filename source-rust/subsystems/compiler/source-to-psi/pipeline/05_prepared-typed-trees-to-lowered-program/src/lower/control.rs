@@ -5,6 +5,7 @@ A record value returns through `ReturnStructural`, naming the root that
 holds it.
 */
 
+mod assembly_graph;
 mod conditions;
 
 use semantic_vocabulary::{
@@ -556,6 +557,19 @@ impl Lowering<'_> {
                 *self.slot_mut(*slot)? = Some(Bound::UninitializedRegister);
                 Ok(Reached::Value(()))
             }
+            Statement::AssemblyGraph {
+                scratch_slots,
+                scalar_clause_slots,
+                structural_clause_slots,
+                blocks,
+                source,
+            } => self.lower_assembly_graph(
+                scratch_slots,
+                scalar_clause_slots,
+                structural_clause_slots,
+                blocks,
+                *source,
+            ),
             Statement::Bind { slot, value } => {
                 // A loan or a write inside a branch may require this scalar
                 // to live in storage. Later assignments update the same place.

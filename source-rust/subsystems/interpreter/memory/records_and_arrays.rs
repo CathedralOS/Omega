@@ -1106,7 +1106,8 @@ pub(crate) mod record {
                             execution.read_primitive_argument(source, value, &path, scalar_type)?
                         }
                     };
-                    if value.scalar_type() != scalar_type || !terminal_scalar_belongs_to_type(value)
+                    if value.scalar_type() != scalar_type
+                        || !terminal_scalar_belongs_to_type(&value)
                     {
                         return Err(malformed());
                     }
@@ -1805,11 +1806,11 @@ pub(crate) mod record {
                             return Err(malformed());
                         };
                         if value.scalar_type() != scalar_type
-                            || !terminal_scalar_belongs_to_type(*value)
+                            || !terminal_scalar_belongs_to_type(value)
                         {
                             return Err(malformed());
                         }
-                        self.primitives.insert(destination.clone(), *value)?;
+                        self.primitives.insert(destination.clone(), value.clone())?;
                     }
                     StructuralTypeShape::FixedArray {
                         element,
@@ -2630,7 +2631,7 @@ pub(crate) mod record {
                                 matches!(scalar.scalar_type(), semantic_vocabulary::ScalarType::Callable(actual)
                                     if checked.admits_descriptor(&self.program.catalogs, self.current_machine, origin, actual))
                             });
-                        if !matches || !terminal_scalar_belongs_to_type(scalar) {
+                        if !matches || !terminal_scalar_belongs_to_type(&scalar) {
                             return Err(malformed());
                         }
                         storage.stage_scalar_endpoint(
@@ -4042,7 +4043,7 @@ pub(crate) mod scalar_array {
             value: TerminalScalarValue,
         ) -> Result<(), TerminalInterpretError> {
             if self.cell(index).ok_or(malformed())?.scalar_type() != value.scalar_type()
-                || !crate::engine::scalar_operations::terminal_scalar_belongs_to_type(value)
+                || !crate::engine::scalar_operations::terminal_scalar_belongs_to_type(&value)
             {
                 return Err(malformed());
             }
@@ -4669,7 +4670,11 @@ pub(crate) mod scalar_array {
                 StructuralTypeId::new(1).unwrap(),
                 Vec::new(),
                 2,
-                [TerminalScalarValue::Boolean(false); 2].map(Ok),
+                [
+                    TerminalScalarValue::Boolean(false),
+                    TerminalScalarValue::Boolean(false),
+                ]
+                .map(Ok),
                 account,
             )
             .unwrap()
@@ -4736,7 +4741,10 @@ pub(crate) mod scalar_array {
             assert_eq!(value.storage_identity, Some(7));
             assert_eq!(
                 inspected.elements().unwrap(),
-                [TerminalScalarValue::Boolean(false); 2]
+                [
+                    TerminalScalarValue::Boolean(false),
+                    TerminalScalarValue::Boolean(false),
+                ]
             );
             assert_eq!(sponsor.live_storage_cells(), 4);
             assert_eq!(sponsor.peak_live_cells(), 4);
@@ -4770,7 +4778,7 @@ pub(crate) mod scalar_array {
 
         #[derive(Debug)]
         struct OriginalCell {
-            value: std::cell::Cell<TerminalScalarValue>,
+            value: std::cell::RefCell<TerminalScalarValue>,
             faulted: std::cell::Cell<bool>,
         }
 
@@ -4779,14 +4787,14 @@ pub(crate) mod scalar_array {
                 if self.faulted.get() {
                     return Err(TerminalEffectRejection::new("original cell unavailable"));
                 }
-                Ok(self.value.get())
+                Ok(self.value.borrow().clone())
             }
 
             fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
                 if self.faulted.get() {
                     return Err(TerminalEffectRejection::new("original cell unavailable"));
                 }
-                self.value.set(value);
+                *self.value.borrow_mut() = value;
                 Ok(())
             }
         }
@@ -4801,7 +4809,7 @@ pub(crate) mod scalar_array {
 
         fn original(value: u8) -> std::rc::Rc<OriginalCell> {
             std::rc::Rc::new(OriginalCell {
-                value: std::cell::Cell::new(byte(value)),
+                value: std::cell::RefCell::new(byte(value)),
                 faulted: std::cell::Cell::new(false),
             })
         }
@@ -4842,7 +4850,7 @@ pub(crate) mod scalar_array {
             assert_eq!(inspected.elements().unwrap(), [byte(4), byte(1)]);
             assert_eq!(value.elements().unwrap(), [byte(4), byte(9)]);
             assert_eq!(value.cell(0), inspected.cell(0));
-            home.value.set(byte(23));
+            home.value.replace(byte(23));
             assert_eq!(value.element(0).unwrap(), Some(byte(23)));
             assert_eq!(inspected.element(0).unwrap(), Some(byte(23)));
             assert_eq!(snapshot.elements()[0], byte(7));
@@ -4853,7 +4861,7 @@ pub(crate) mod scalar_array {
                     .set_element(0, TerminalScalarValue::Boolean(true))
                     .is_err()
             );
-            assert_eq!(home.value.get(), byte(23));
+            assert_eq!(home.value.borrow().clone(), byte(23));
         }
 
         #[test]
@@ -4879,7 +4887,7 @@ pub(crate) mod scalar_array {
                     .is_err()
             );
             value.set_element(0, byte(31)).unwrap();
-            assert_eq!(home.value.get(), byte(31));
+            assert_eq!(home.value.borrow().clone(), byte(31));
         }
 
         #[test]
@@ -4896,7 +4904,7 @@ pub(crate) mod scalar_array {
             assert_eq!(value.elements().unwrap(), inspected.elements().unwrap());
             value.install_resident(0, resident).unwrap();
             assert_eq!(sponsor.live_storage_cells(), 4);
-            home.value.set(byte(47));
+            home.value.replace(byte(47));
             assert_eq!(value.element(0).unwrap(), Some(byte(47)));
             assert_eq!(inspected.element(0).unwrap(), Some(byte(7)));
             let further_inspection = value.clone();
@@ -4912,14 +4920,14 @@ pub(crate) mod scalar_array {
         #[test]
         fn retained_packed_cells_keep_the_scalar_wire_format_and_decode_as_local_snapshots() {
             let (value, home) = resident_array();
-            home.value.set(byte(37));
+            home.value.replace(byte(37));
             let limits = RecordLimits::default();
             let portable = value.snapshot().unwrap();
             let encoded = encode(portable.elements.as_ref(), limits).unwrap();
             assert_eq!(encoded, encode(&vec![byte(37), byte(1)], limits).unwrap());
             let restored: ScalarArrayStorage<TerminalScalarValue> =
                 decode(&encoded, limits).unwrap();
-            home.value.set(byte(41));
+            home.value.replace(byte(41));
             assert_eq!(restored.elements(), [byte(37), byte(1)]);
             assert_eq!(value.element(0).unwrap(), Some(byte(41)));
             home.faulted.set(true);
@@ -4934,7 +4942,7 @@ pub(crate) mod scalar_array {
             let bytes = crate::TerminalByteRead::cells(value.cells()).unwrap();
             assert_eq!(bytes.len(), 2);
             assert_eq!(bytes.read(0).unwrap(), 7);
-            home.value.set(byte(43));
+            home.value.replace(byte(43));
             assert_eq!(bytes.read(0).unwrap(), 43);
             let mut output = [0; 2];
             bytes.copy_to(&mut output).unwrap();
@@ -4971,7 +4979,7 @@ pub(crate) mod scalar_array {
             runtime
                 .install_resident(0, ScalarCell::resident(byte(7), home.clone()).unwrap())
                 .unwrap();
-            home.value.set(byte(59));
+            home.value.replace(byte(59));
             runtime.storage_identity = Some(29);
             let portable = runtime.snapshot().unwrap();
             assert_eq!(sponsor.live_storage_cells(), 4);
@@ -4980,7 +4988,7 @@ pub(crate) mod scalar_array {
             let bytes = encode(&portable, RecordLimits::default()).unwrap();
             let restored: TerminalScalarArrayValue =
                 decode(&bytes, RecordLimits::default()).unwrap();
-            home.value.set(byte(61));
+            home.value.replace(byte(61));
             assert_eq!(portable.elements(), restored.elements());
             assert_eq!(restored.elements()[0], byte(59));
             assert_eq!(runtime.element(0).unwrap(), Some(byte(61)));
@@ -5074,10 +5082,10 @@ pub(crate) mod structural_storage {
             value: TerminalScalarValue,
             actual: ScalarType,
         ) -> Result<(), &'static str> {
-            if value.scalar_type() != scalar || !terminal_scalar_belongs_to_type(value) {
+            if value.scalar_type() != scalar || !terminal_scalar_belongs_to_type(&value) {
                 return Err("scalar contents differ from the declared logical carrier");
             }
-            if actual != stored_scalar || !scalar_fits_storage(actual, value) {
+            if actual != stored_scalar || !scalar_fits_storage(actual, &value) {
                 return Err("scalar contents differ from the declared stored carrier");
             }
             if restriction.is_some_and(|field| !value.satisfies_field(field)) {
@@ -5738,7 +5746,7 @@ pub(crate) mod structural_storage {
                                 error.in_argument_preparation("retain captured scalar restriction")
                             })?;
                         if original_restriction.as_ref().is_some_and(|field| {
-                            !satisfies_source_restriction(value, field, storage.encoding)
+                            !satisfies_source_restriction(&value, field, storage.encoding)
                         }) {
                             return Err(malformed());
                         }
@@ -5747,7 +5755,7 @@ pub(crate) mod structural_storage {
                             storage: storage.clone(),
                             scalar: logical,
                             shared,
-                            original: value,
+                            original: value.clone(),
                             restriction: original_restriction,
                             restoration_owner,
                         });

@@ -1,0 +1,167 @@
+use crate::source_resolved::SymbolResolvedTrees;
+use crate::source_resolved::data::TypeParameterKind;
+use crate::source_symbols::JoinedPath;
+use symbols::{SymbolKind, SymbolNameRef};
+
+pub(super) type SymbolSeed<'name> = (SymbolKind, SymbolNameRef<'name>);
+
+pub(super) fn symbol_seed<'name>(
+    kind: SymbolKind,
+    name: &'name crate::source_resolved::name::DiagnosticName,
+    has_sources: bool,
+) -> SymbolSeed<'name> {
+    if has_sources && name.is_source_backed() {
+        (
+            kind,
+            SymbolNameRef::OwnedSource {
+                value: name.as_str(),
+                source_span: name.source_span(),
+            },
+        )
+    } else {
+        (kind, SymbolNameRef::Borrowed(name.as_str()))
+    }
+}
+
+/*
+    The value-parameter child stream of one callable signature: every
+    declaration kind seeds its parameter children, in order, from the same
+    declared names.
+*/
+pub(in crate::resolution::names::symbol_table) fn parameter_seeds<'name>(
+    parameters: impl IntoIterator<Item = &'name crate::source_resolved::signature::StateParameter>,
+    has_sources: bool,
+) -> impl Iterator<Item = SymbolSeed<'name>> {
+    parameters
+        .into_iter()
+        .map(move |parameter| symbol_seed(SymbolKind::Parameter, &parameter.name, has_sources))
+}
+
+/*
+    The type-parameter children of one declaration, in declaration order.
+    `proposition_parameters` is true only where the declaring family admits
+    proposition binders.
+*/
+pub(in crate::resolution::names::symbol_table) fn type_parameter_seeds<'name>(
+    parameters: impl IntoIterator<Item = &'name crate::source_resolved::data::TypeParameter>,
+    proposition_parameters: bool,
+    has_sources: bool,
+) -> impl Iterator<Item = SymbolSeed<'name>> {
+    parameters
+        .into_iter()
+        .map(move |parameter| type_parameter_seed(parameter, proposition_parameters, has_sources))
+}
+
+/*
+    Seed a type parameter's child symbol: `Machine` binders always get their
+    own kind; `Proposition` binders get theirs only where the declaring family
+    admits proposition parameters.
+*/
+pub(in crate::resolution::names::symbol_table) fn type_parameter_seed<'name>(
+    parameter: &'name crate::source_resolved::data::TypeParameter,
+    proposition_parameters: bool,
+    has_sources: bool,
+) -> SymbolSeed<'name> {
+    let kind = match parameter.kind {
+        TypeParameterKind::Implementation => SymbolKind::ConformanceParameter,
+        TypeParameterKind::Machine { .. } => SymbolKind::MachineParameter,
+        TypeParameterKind::Proposition { .. } if proposition_parameters => {
+            SymbolKind::PropositionParameter
+        }
+        _ => SymbolKind::TypeParameter,
+    };
+    symbol_seed(kind, &parameter.name, has_sources)
+}
+
+/*
+    A machine declaration's seed. Compiler-synthesized machines (trait
+    defaults, equatable realizations) carry a generated name, so the authored
+    carrier occurrence in the conformance supplies the declaration's exact
+    provenance: that occurrence pins the conforming package's identity even
+    when the carrier declaration itself lives in another package.
+*/
+pub(super) fn machine_symbol_seed<'name>(
+    machine: &'name crate::source_resolved::machine::Machine,
+    has_sources: bool,
+) -> SymbolSeed<'name> {
+    if machine.target.is_some() {
+        return symbol_seed(
+            SymbolKind::Machine,
+            &machine.target_symbol_name,
+            has_sources,
+        );
+    }
+    if has_sources
+        && !machine.name.is_source_backed()
+        && let Some(attached) = machine
+            .attached_data
+            .as_ref()
+            .filter(|attached| attached.is_source_backed())
+    {
+        return (
+            SymbolKind::Machine,
+            SymbolNameRef::OwnedSource {
+                value: machine.name.as_str(),
+                source_span: attached.source_span(),
+            },
+        );
+    }
+    symbol_seed(SymbolKind::Machine, &machine.name, has_sources)
+}
+
+pub(super) fn operator_symbol_name(
+    program: &SymbolResolvedTrees,
+    operator: &crate::source_resolved::operator::OperatorDefinition,
+) -> String {
+    program.operator_path_string(operator.name)
+}
+
+pub(super) fn measure_symbol_name(
+    program: &SymbolResolvedTrees,
+    measure: &crate::source_resolved::measure::MeasureDefinition,
+) -> String {
+    program.measure_path_members(measure.name).joined_path()
+}
+
+pub(super) fn measure_symbol_seed<'name>(
+    program: &SymbolResolvedTrees,
+    measure: &crate::source_resolved::measure::MeasureDefinition,
+    canonical_name: &'name str,
+    has_sources: bool,
+) -> SymbolSeed<'name> {
+    match program.measure_path_members(measure.name).last() {
+        Some(name) if has_sources && name.is_source_backed() => (
+            SymbolKind::Measure,
+            SymbolNameRef::OwnedSource {
+                value: canonical_name,
+                source_span: name.source_span(),
+            },
+        ),
+        _ => (SymbolKind::Measure, SymbolNameRef::Borrowed(canonical_name)),
+    }
+}
+
+pub(super) fn operator_symbol_seed<'name>(
+    program: &SymbolResolvedTrees,
+    operator: &crate::source_resolved::operator::OperatorDefinition,
+    canonical_name: &'name str,
+    has_sources: bool,
+) -> SymbolSeed<'name> {
+    let source_name = program.operator_path_members(operator.name).last();
+    if has_sources && source_name.is_some_and(|name| name.is_source_backed()) {
+        (
+            SymbolKind::Operator,
+            SymbolNameRef::OwnedSource {
+                value: canonical_name,
+                source_span: source_name
+                    .expect("source-backed operator path member")
+                    .source_span(),
+            },
+        )
+    } else {
+        (
+            SymbolKind::Operator,
+            SymbolNameRef::Borrowed(canonical_name),
+        )
+    }
+}

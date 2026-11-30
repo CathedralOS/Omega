@@ -390,6 +390,7 @@ impl NumericMethod {
             schema_application: None,
             provider_type: leaf.plan.provider_type.clone(),
             provider_type_declaration: provider_type_declaration.clone(),
+            provider_application: None,
             target: target.target_name().to_owned(),
             methods: vec![super::providers::service_method_policy(
                 method,

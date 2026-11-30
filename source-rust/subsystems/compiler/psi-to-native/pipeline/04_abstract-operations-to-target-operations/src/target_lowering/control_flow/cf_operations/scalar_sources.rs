@@ -1,0 +1,171 @@
+use super::LiveDefinitions;
+use crate::target_lowering::LoweringError;
+use crate::target_lowering::unit::known_integers::KnownUnitInteger;
+use abstract_operations::AbstractFunction;
+use semantic_vocabulary::{OperationId, ValueId};
+use std::collections::BTreeMap;
+use target_operations::{
+    TargetStructuralRuntimeIndex, TargetUnitScalarArgumentSource, TargetUnitScalarHomeRequirement,
+};
+
+#[derive(Clone, Copy)]
+pub(crate) struct ScalarSources<'a> {
+    pub integers: &'a BTreeMap<ValueId, KnownUnitInteger>,
+    pub scalar_homes: &'a BTreeMap<ValueId, TargetUnitScalarHomeRequirement>,
+    pub booleans: &'a BTreeMap<ValueId, (OperationId, bool)>,
+    pub ieee_float_constants:
+        &'a BTreeMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>,
+    pub scalar_block_parameters: &'a BTreeMap<ValueId, target_operations::TargetScalarBlockValue>,
+}
+
+impl<'a> From<&'a LiveDefinitions> for ScalarSources<'a> {
+    fn from(live: &'a LiveDefinitions) -> Self {
+        Self {
+            integers: &live.integers,
+            scalar_homes: &live.scalar_homes,
+            booleans: &live.booleans,
+            ieee_float_constants: &live.ieee_float_constants,
+            scalar_block_parameters: &live.scalar_block_parameters,
+        }
+    }
+}
+
+pub(crate) fn source(
+    value: ValueId,
+    function: &AbstractFunction,
+    live: &LiveDefinitions,
+) -> Result<TargetUnitScalarArgumentSource, LoweringError> {
+    resolved_source(value, function, &ScalarSources::from(live))
+}
+
+pub(crate) fn resolved_source(
+    value: ValueId,
+    function: &AbstractFunction,
+    sources: &ScalarSources<'_>,
+) -> Result<TargetUnitScalarArgumentSource, LoweringError> {
+    if let Some(known) = sources.integers.get(&value) {
+        return Ok(known.into_target_source(value));
+    }
+    if let Some(home) = sources.scalar_homes.get(&value) {
+        return Ok(TargetUnitScalarArgumentSource::Home(*home));
+    }
+    if let Some((defining_operation, immediate)) = sources.booleans.get(&value) {
+        return Ok(TargetUnitScalarArgumentSource::BooleanImmediate {
+            defining_operation: *defining_operation,
+            source_value: value,
+            value: *immediate,
+        });
+    }
+    if let Some((defining_operation, immediate)) = sources.ieee_float_constants.get(&value) {
+        return Ok(TargetUnitScalarArgumentSource::IeeeFloatImmediate {
+            defining_operation: *defining_operation,
+            source_value: value,
+            value: *immediate,
+        });
+    }
+    if let Some(parameter) = sources.scalar_block_parameters.get(&value) {
+        return Ok(TargetUnitScalarArgumentSource::BlockParameter(*parameter));
+    }
+    let (position, parameter) = function
+        .parameters
+        .iter()
+        .enumerate()
+        .find(|(_, parameter)| parameter.value == value)
+        .ok_or(LoweringError::UnknownValue(value))?;
+    Ok(TargetUnitScalarArgumentSource::Parameter {
+        parameter_index: u32::try_from(position).map_err(|_| LoweringError::UnknownValue(value))?,
+        source_value: value,
+        scalar_type: parameter.scalar_type,
+    })
+}
+
+pub(crate) fn runtime_indices(
+    runs: Vec<crate::target_lowering::structural_layout::RuntimeIndex>,
+    function: &AbstractFunction,
+    sources: &ScalarSources<'_>,
+    types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
+) -> Result<Vec<TargetStructuralRuntimeIndex>, LoweringError> {
+    runs.into_iter()
+        .map(|selector| {
+            let operand = resolved_source(selector.index, function, sources)?;
+            if !matches!(types.closed_scalar(operand.scalar_type()), Some(semantic_vocabulary::ClosedScalarType::Integer(integer))
+                if integer.bits() <= 64)
+            {
+                return Err(LoweringError::ValueTypeMismatch(selector.index));
+            }
+            Ok(TargetStructuralRuntimeIndex {
+                operand,
+                stride: selector.stride,
+                extent: selector.extent,
+                obligation: selector.obligation,
+            })
+        })
+        .collect()
+}
+
+/// Retain selector geometry while the producer still owns the storage types.
+pub(crate) fn projection_indices(
+    function: &AbstractFunction,
+    types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
+    live: &LiveDefinitions,
+    argument: &terminal_psi::StructuralArgument,
+) -> Result<Vec<TargetStructuralRuntimeIndex>, LoweringError> {
+    if !argument
+        .path
+        .iter()
+        .any(|segment| segment.runtime_index().is_some())
+    {
+        return Ok(Vec::new());
+    }
+    let root = live
+        .structural_homes
+        .get(&argument.place)
+        .map(|home| home.structural_type())
+        .or_else(|| {
+            live.views
+                .get(&argument.place)
+                .map(|(_, structural_type)| *structural_type)
+        })
+        .or_else(|| {
+            live.trivial_affine_locals
+                .get(&argument.place)
+                .map(|(_, structural_type)| *structural_type)
+        })
+        .or_else(|| {
+            function
+                .arrival_parameter(argument.place)
+                .map(|parameter| parameter.structural_type)
+        })
+        .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+    let regions = crate::target_lowering::structural_layout::reference_projection_regions(
+        root,
+        &argument.path,
+        types,
+    )
+    .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+    let (_, _, _, leaf_indices) =
+        crate::target_lowering::structural_layout::runtime_storage_projection(
+            regions.root,
+            regions.path,
+            types,
+        )?;
+    runtime_indices(
+        regions.selector_runs(leaf_indices),
+        function,
+        &ScalarSources::from(live),
+        types,
+    )
+}
+
+pub(crate) fn argument_indices<const COUNT: usize>(
+    function: &AbstractFunction,
+    types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
+    live: &LiveDefinitions,
+    arguments: [&terminal_psi::StructuralArgument; COUNT],
+) -> Result<[Vec<TargetStructuralRuntimeIndex>; COUNT], LoweringError> {
+    let mut indices = std::array::from_fn(|_| Vec::new());
+    for (argument, indices) in arguments.into_iter().zip(&mut indices) {
+        *indices = projection_indices(function, types, live, argument)?;
+    }
+    Ok(indices)
+}

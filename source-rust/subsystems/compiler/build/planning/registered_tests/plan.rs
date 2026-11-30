@@ -86,15 +86,16 @@ impl PlannedTest {
         request: TestExecution,
     ) -> Self {
         let linux = matches!(target, TargetProfile::LinuxX64 | TargetProfile::LinuxArm64);
+        let darwin = matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64);
         let windows_host_private_psi = cfg!(windows)
             && matches!(
                 target,
                 TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
             )
             && TargetProfile::host_if_supported() == Some(target);
-        let psi_missing_adapter =
-            (root.inputs.private_filesystem && !linux && !windows_host_private_psi)
-                .then_some("the target has no private filesystem adapter");
+        let psi_private_filesystem = linux || darwin || windows_host_private_psi;
+        let psi_missing_adapter = (root.inputs.private_filesystem && !psi_private_filesystem)
+            .then_some("the target has no private filesystem adapter");
         let native_missing_adapter = (root.inputs.private_filesystem && !linux)
             .then_some("the target has no private filesystem adapter");
         let psi = Destination {
@@ -130,7 +131,7 @@ impl PlannedTest {
                 Some(IsolatedExecutionGrant::captured_process(
                     target,
                     super::standard_input(&root.inputs, target).is_some(),
-                    root.inputs.private_filesystem && (linux || windows_host_private_psi),
+                    root.inputs.private_filesystem && psi_private_filesystem,
                 ));
             let program = Program::CheckedSource {
                 publication: suite.compile(&root)?,

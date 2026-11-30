@@ -73,7 +73,7 @@ pub(crate) mod borrowed_completion {
                 };
                 value
             } else {
-                scalar.original
+                scalar.original.clone()
             };
             if (binding.direct_original && buffer.original_storage.is_none()) || current != expected
             {
@@ -162,7 +162,7 @@ pub(crate) mod borrowed_completion {
                         .map(|position| &binding.scalars[position]);
                     if let Some(original) = original
                         && original.restriction.as_ref().is_some_and(|field| {
-                            !satisfies_source_restriction(value, field, original.storage.encoding)
+                            !satisfies_source_restriction(&value, field, original.storage.encoding)
                         })
                     {
                         return Err(malformed());
@@ -891,7 +891,7 @@ pub(crate) mod original_residence {
                         return Err(malformed());
                     }
                     for (value, backing) in request.values.iter().zip(&backings) {
-                        ScalarCell::resident(value.value, backing.clone())?;
+                        ScalarCell::resident(value.value.clone(), backing.clone())?;
                         let [Path::FixedIndex(index)] = value.path.as_slice() else {
                             return Err(malformed());
                         };
@@ -936,7 +936,7 @@ pub(crate) mod original_residence {
                 {
                     prepared.push((
                         endpoint,
-                        ScalarCell::resident(original.value, backing).map_err(|error| {
+                        ScalarCell::resident(original.value.clone(), backing).map_err(|error| {
                             error.in_argument_preparation("validate original resident scalar")
                         })?,
                     ));

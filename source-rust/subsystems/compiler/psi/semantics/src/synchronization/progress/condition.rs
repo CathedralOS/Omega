@@ -3,7 +3,7 @@
 //! actual scalars, including the original selected entry's typed inputs.
 use super::ScalarFact;
 use super::comparison::Evidence;
-use crate::entry_values::TerminalScalarValue as Scalar;
+use crate::synchronization::Scalar;
 use crate::synchronization::{
     facts::BranchFacts,
     spin::{CellUpdate, Comparison, Operand, SpinCondition},
