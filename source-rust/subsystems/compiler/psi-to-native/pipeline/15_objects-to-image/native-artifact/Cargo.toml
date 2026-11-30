@@ -37,7 +37,8 @@ image-macho = { path = "../image-macho" }
 image-emission = { path = "../image-emission" }
 installation-conditions = { path = "../../../verification/installation-admission/conditions" }
 machine-code = { path = "../../../representations/machine-code" }
-object-file = { path = "../../14_placed-functions-to-objects" }
+native-object = { path = "../../../representations/object-file" }
+published-object = { path = "../../../representations/object-file/published" }
 optimization-core = { path = "../../../representations/optimization-records" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 terminal-psi = { path = "../../../../psi" }

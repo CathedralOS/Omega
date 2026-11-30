@@ -1,0 +1,288 @@
+//! Issued body object publications and optional replay containers.
+//! Only stage 14 (`object-file`) holds `published_object_issuer::ObjectPublisher`
+//! and may construct these records.
+
+use crate::sections::{BodyObjectError, FunctionObjectSections};
+use machine_code::code_layout::{NativeCodeLayout, NativeCodeLayoutError};
+use native_object::{RelocationFreeObjectError, RelocationFreeObjectPlan};
+use placed_body::{
+    PlacedBodyEvidence, PlacedFunctionText as IssuedPlacedText, RetainedFrameApplication,
+};
+use published_object_issuer::ObjectPublisher;
+use std::sync::Arc;
+
+pub type BodyPublication = machine_code::layout::EncodedBodyPublication<
+    physical_program::BodyPublication<Arc<physical_program::BoundBodyContracts>>,
+>;
+pub type PlacedFunctionText = IssuedPlacedText<BodyPublication>;
+
+/// Linkable object sections, physical source evidence, and any requested audit inputs.
+/// Only object construction can issue the three together.
+///
+/// ```compile_fail,E0308
+/// fn forge(
+///     publication: published_object::ObjectPublication,
+///     sections: std::sync::Arc<published_object::FunctionObjectSections>,
+/// ) {
+///     let _ = published_object::PublishedFunctionObject::issue((), publication, sections, None);
+/// }
+/// ```
+pub struct PublishedFunctionObject {
+    publication: ObjectPublication,
+    sections: Arc<FunctionObjectSections>,
+    replay: Option<Arc<StagedOptimizedRelocationFreeObjectContainer>>,
+}
+
+impl PublishedFunctionObject {
+    pub fn issue(
+        _: ObjectPublisher,
+        publication: ObjectPublication,
+        sections: Arc<FunctionObjectSections>,
+        replay: Option<Arc<StagedOptimizedRelocationFreeObjectContainer>>,
+    ) -> Self {
+        Self {
+            publication,
+            sections,
+            replay,
+        }
+    }
+
+    pub fn publication(&self) -> &ObjectPublication {
+        &self.publication
+    }
+
+    pub fn sections(&self) -> &FunctionObjectSections {
+        &self.sections
+    }
+
+    pub fn shared_sections(&self) -> Arc<FunctionObjectSections> {
+        Arc::clone(&self.sections)
+    }
+
+    pub fn into_parts(
+        self,
+    ) -> (
+        ObjectPublication,
+        FunctionObjectSections,
+        Option<Arc<StagedOptimizedRelocationFreeObjectContainer>>,
+    ) {
+        (
+            self.publication,
+            Arc::unwrap_or_clone(self.sections),
+            self.replay,
+        )
+    }
+
+    pub fn into_shared_parts(
+        self,
+    ) -> (
+        ObjectPublication,
+        Arc<FunctionObjectSections>,
+        Option<Arc<StagedOptimizedRelocationFreeObjectContainer>>,
+    ) {
+        (self.publication, self.sections, self.replay)
+    }
+}
+
+#[derive(Debug)]
+#[must_use = "a staged object container owns its complete text-section custody"]
+pub struct StagedOptimizedRelocationFreeObjectContainer {
+    sections: Arc<FunctionObjectSections>,
+    publication: ObjectPublication,
+    source: PlacedFunctionText,
+    frame_application: RetainedFrameApplication,
+}
+
+impl StagedOptimizedRelocationFreeObjectContainer {
+    pub fn issue(
+        _: ObjectPublisher,
+        sections: Arc<FunctionObjectSections>,
+        publication: ObjectPublication,
+        source: PlacedFunctionText,
+        frame_application: RetainedFrameApplication,
+    ) -> Self {
+        Self {
+            sections,
+            publication,
+            source,
+            frame_application,
+        }
+    }
+
+    pub fn published_object(&self) -> PublishedFunctionObject {
+        PublishedFunctionObject {
+            replay: None,
+            publication: self.publication.clone(),
+            sections: Arc::clone(&self.sections),
+        }
+    }
+
+    pub fn sections(&self) -> &FunctionObjectSections {
+        &self.sections
+    }
+
+    pub fn shared_sections(&self) -> Arc<FunctionObjectSections> {
+        Arc::clone(&self.sections)
+    }
+
+    pub fn original_target(&self) -> Option<&physical_program::RetainedTargetOperations> {
+        self.source.contracts().body.original_for_audit()
+    }
+
+    pub fn original_encoding(&self) -> Option<&machine_code::layout::PhysicalEncodingReadback> {
+        self.source.contracts().original_encoding()
+    }
+
+    /// Share the placed code, object relocations and body evidence that image
+    /// construction consumes.
+    pub fn publication(&self) -> ObjectPublication {
+        self.publication.clone()
+    }
+
+    pub fn frame_application_for_audit(&self) -> &RetainedFrameApplication {
+        &self.frame_application
+    }
+
+    /// Independently check the physical roots and frame of supplied placed code
+    /// against the bindings issued for this object.
+    pub fn verify_placement(
+        &self,
+        placed: &PlacedFunctionText,
+    ) -> Result<(), RelocationFreeObjectContainerError> {
+        let encoded = placed.encoding_subject();
+        let bound = self
+            .publication
+            .contracts
+            .encoding_subject(encoded.frame.clone())
+            .map_err(|_| RelocationFreeObjectContainerError::PublicationMismatch)?;
+        if bound != encoded
+            || self.publication.contracts.needs_installed_branch_checks()
+                != placed.placed_body().has_installed_branch_checks()
+            || self.publication.contracts != placed.contracts().body.facts
+            || self.publication.text != placed.shared_text_section()
+        {
+            return Err(RelocationFreeObjectContainerError::PublicationMismatch);
+        }
+        Ok(())
+    }
+
+    pub fn installation_authority(&self) -> &installation_admission::BoundInstallationAuthority {
+        &self.publication.contracts.installations
+    }
+
+    pub const fn source(&self) -> &PlacedFunctionText {
+        &self.source
+    }
+
+    pub fn object(&self) -> &RelocationFreeObjectPlan {
+        self.publication.object()
+    }
+
+    pub fn emission_facts(&self) -> &physical_program::EmissionFacts {
+        &self.publication.contracts.facts
+    }
+
+    pub fn same_text(&self, other: &Self) -> bool {
+        self.publication.same_text(&other.publication)
+    }
+}
+
+/// The complete current records needed to interpret an object's placed code.
+/// Construction is restricted to the object producer; independent admission
+/// compares these records with the explicitly retained originals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectPublication {
+    contracts: Arc<physical_program::BoundBodyContracts>,
+    object: Arc<RelocationFreeObjectPlan>,
+    text: Arc<machine_code::RelocationFreeTextSectionPlacement>,
+    native_layouts: Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError>,
+    body: Arc<PlacedBodyEvidence>,
+    fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
+}
+
+impl ObjectPublication {
+    pub fn issue(
+        _: ObjectPublisher,
+        contracts: Arc<physical_program::BoundBodyContracts>,
+        object: Arc<RelocationFreeObjectPlan>,
+        text: Arc<machine_code::RelocationFreeTextSectionPlacement>,
+        native_layouts: Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError>,
+        body: Arc<PlacedBodyEvidence>,
+        fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
+    ) -> Self {
+        Self {
+            contracts,
+            object,
+            text,
+            native_layouts,
+            body,
+            fixed_activations,
+        }
+    }
+
+    pub fn fixed_activations(&self) -> &[encoded_body::entries::IssuedFixedActivationCall] {
+        &self.fixed_activations
+    }
+
+    /// Clones of one publication share the object issued for that body.
+    pub fn same_issuance(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.object, &other.object)
+    }
+
+    pub fn emission_facts(&self) -> &physical_program::EmissionFacts {
+        &self.contracts.facts
+    }
+
+    pub fn installation_authority(
+        &self,
+    ) -> &Arc<installation_admission::BoundInstallationAuthority> {
+        &self.contracts.installations
+    }
+
+    pub fn bindings(&self) -> &machine_code::import_code::EncodedBodyBindings {
+        &self.body.bindings
+    }
+
+    pub fn body(&self) -> &PlacedBodyEvidence {
+        &self.body
+    }
+
+    pub fn object(&self) -> &RelocationFreeObjectPlan {
+        &self.object
+    }
+
+    pub fn native_code_layouts(&self) -> Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError> {
+        self.native_layouts.clone()
+    }
+
+    pub fn text(&self) -> &machine_code::RelocationFreeTextSectionPlacement {
+        &self.text
+    }
+
+    /// Two publications place the same code when their placed text sections
+    /// are equal. Clones of one publication share the text and compare by address.
+    pub fn same_text(&self, other: &Self) -> bool {
+        self.text == other.text && self.fixed_activations == other.fixed_activations
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelocationFreeObjectContainerError {
+    Sections(BodyObjectError),
+    PublicationMismatch,
+    InvalidObject(RelocationFreeObjectError),
+    LengthOverflow,
+    MissingSemanticEntry,
+    ArtifactMismatch,
+}
+
+impl std::fmt::Display for RelocationFreeObjectContainerError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "relocation-free optimizer object custody failed: {self:?}"
+        )
+    }
+}
+
+impl std::error::Error for RelocationFreeObjectContainerError {}

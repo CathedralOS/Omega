@@ -12,9 +12,13 @@ macro_rules! native {
 pub(super) const DRIVER: &str = native!("");
 const ANALYSES: &str =
     native!("/pipeline/06_selected-instructions-to-selected-instructions/analyses");
+#[cfg(test)]
 const IMAGE: &str = native!("/pipeline/15_objects-to-image/image");
+#[cfg(test)]
 const IMAGE_ELF: &str = native!("/pipeline/15_objects-to-image/image-elf");
+#[cfg(test)]
 const IMAGE_MACHO: &str = native!("/pipeline/15_objects-to-image/image-macho");
+#[cfg(test)]
 const IMAGE_PE: &str = native!("/pipeline/15_objects-to-image/image-pe");
 pub(super) const IMAGE_EMISSION: &str = native!("/pipeline/15_objects-to-image/image-emission");
 pub(super) const NATIVE_ARTIFACT: &str = native!("/pipeline/15_objects-to-image/native-artifact");
@@ -45,6 +49,8 @@ const RESOLVED_LAYOUT: &str = native!("/representations/machine-code/resolved");
 const RESOLVED_LAYOUT_ISSUER: &str = native!("/representations/machine-code/resolved/issuer");
 const PLACED_BODY: &str = native!("/representations/machine-code/placed");
 const PLACED_BODY_ISSUER: &str = native!("/representations/machine-code/placed/issuer");
+const PUBLISHED_OBJECT: &str = native!("/representations/object-file/published");
+const PUBLISHED_OBJECT_ISSUER: &str = native!("/representations/object-file/published/issuer");
 /// Program forms instruction selection consumes. Later stages read the facts
 /// they need from the target vocabulary and the physical program instead.
 const EARLIER_FORMS: [&str; 5] = [
@@ -74,6 +80,7 @@ pub(super) fn scoped_readers() -> Vec<Allowance> {
         stages[7],
         stages[8],
         stages[11],
+        stages[12],
         IMAGE_EMISSION,
     ] {
         readers.push((OBJECT_REPLAY, dependency));
@@ -294,13 +301,25 @@ pub(super) fn rules() -> Vec<Rule> {
         }],
     });
     rules.push(Rule {
-        owners: vec![IMAGE, IMAGE_ELF, IMAGE_MACHO, IMAGE_PE],
+        owners: vec![stages[13]],
         forbidden: vec![stages[12]],
         forbidden_packages: vec![],
-        reason: "image format writers consume the native-object representation, not stage 14 object construction",
+        reason: "image emission consumes the native-object and published-object representations, not stage 14 object construction",
         except_package: None,
         except_owners: vec![],
         allowed: vec![],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![PUBLISHED_OBJECT_ISSUER],
+        reason: "only object construction may issue published body and entry objects",
+        except_package: Some(PUBLISHED_OBJECT),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[12],
+            dependency: PUBLISHED_OBJECT_ISSUER,
+        }],
     });
     rules.push(Rule {
         owners: vec![stages[6]],
@@ -610,21 +629,51 @@ mod tests {
     }
 
     #[test]
-    fn image_writers_read_the_object_representation_without_stage_14() {
+    fn image_stage_reads_object_representations_without_stage_14_or_issuer() {
         let native_object = native!("/representations/object-file");
-        for writer in [IMAGE, IMAGE_ELF, IMAGE_MACHO, IMAGE_PE] {
-            for (dependency, permitted) in [(native_object, true), (NATIVE_STAGES[12], false)] {
+        for package in [
+            IMAGE,
+            IMAGE_ELF,
+            IMAGE_MACHO,
+            IMAGE_PE,
+            IMAGE_EMISSION,
+            NATIVE_ARTIFACT,
+        ] {
+            for (dependency, permitted) in [
+                (native_object, true),
+                (PUBLISHED_OBJECT, true),
+                (NATIVE_STAGES[12], false),
+                (PUBLISHED_OBJECT_ISSUER, false),
+            ] {
                 let metadata = Metadata {
                     workspace_root: "/repo".into(),
-                    packages: vec![pkg("writer", writer, &[("dependency", dependency, None)])],
+                    packages: vec![pkg("stage15", package, &[("dependency", dependency, None)])],
                 };
                 let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
                 assert_eq!(
                     violations.is_empty(),
                     permitted,
-                    "{writer} -> {dependency}: {violations:?}"
+                    "{package} -> {dependency}: {violations:?}"
                 );
             }
+        }
+        for (owner, dependency, permitted) in [
+            (DRIVER, PUBLISHED_OBJECT_ISSUER, false),
+            (OBJECT_REPLAY, NATIVE_STAGES[12], true),
+            (OBJECT_REPLAY, PUBLISHED_OBJECT_ISSUER, false),
+            (NATIVE_STAGES[12], PUBLISHED_OBJECT_ISSUER, true),
+            (PUBLISHED_OBJECT, PUBLISHED_OBJECT_ISSUER, true),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {dependency}: {violations:?}"
+            );
         }
     }
 

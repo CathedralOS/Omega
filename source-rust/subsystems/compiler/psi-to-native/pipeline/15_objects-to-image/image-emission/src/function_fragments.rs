@@ -1070,215 +1070,17 @@ mod attribution {
     }
 }
 
-mod byte_literals {
-    use super::Error;
-    use crate::{ObjectArtifact, object_input::ObjectEmissionInput};
-    use object_file::body_object::byte_literals::pool_contents;
-    pub(super) use object_file::body_object::byte_literals::{POOL_SYMBOL_NAME, records};
-    use object_file::{SectionKind, SymbolKind, SymbolSection};
-    pub(super) fn validate(
-        source: &ObjectEmissionInput,
-        artifact: &ObjectArtifact,
-        pool_text_offset: usize,
-    ) -> Result<(), Error> {
-        let expected = pool_contents(source.publication(), pool_text_offset)?;
-        let (pool, (pool_bytes, addresses)) = match (&artifact.byte_literal_pool, expected) {
-            (None, None) => {
-                if artifact.text_bytes.len() != pool_text_offset {
-                    return Err(Error::Mismatch("byte-literal pool bytes without literals"));
-                }
-                return Ok(());
-            }
-            (Some(pool), Some(expected)) => (pool, expected),
-            _ => return Err(Error::Mismatch("byte-literal pool roster changed")),
-        };
-        let layout = &artifact.object.layout;
-        let symbol = layout
-            .symbols
-            .is_valid(pool.symbol)
-            .then(|| layout.symbols.get(pool.symbol))
-            .ok_or(Error::Mismatch("byte-literal pool symbol is missing"))?;
-        if pool.text_offset != pool_text_offset
-            || pool.byte_count != pool_bytes.len()
-            || pool.addresses != addresses
-            || artifact.text_bytes.get(pool_text_offset..) != Some(pool_bytes.as_slice())
-            || symbol.name != POOL_SYMBOL_NAME
-            || symbol.section != SymbolSection::Section(SectionKind::Text)
-            || symbol.offset != pool_text_offset
-            || symbol.size != pool_bytes.len()
-            || symbol.kind != SymbolKind::Object
-        {
-            return Err(Error::Mismatch(
-                "byte-literal pool differs from its literals",
-            ));
-        }
-        let expected_records = records(pool, &artifact.functions)?;
-        let actual = super::image_addresses::rows_for_symbols(&artifact.relocations, [pool.symbol]);
-        if actual != expected_records {
-            return Err(Error::Mismatch(
-                "byte-literal relocation differs from its placed address",
-            ));
-        }
-        Ok(())
-    }
-}
-
-mod image_addresses {
-    use object_file::{ObjectSymbolHandle, RelocationOrigin, RelocationPlan, RelocationRecord};
-    pub(super) fn rows_for_symbols(
-        plan: &RelocationPlan,
-        symbols: impl IntoIterator<Item = ObjectSymbolHandle>,
-    ) -> Vec<RelocationRecord> {
-        let symbols = symbols.into_iter().collect::<Vec<_>>();
-        plan.records()
-            .filter(|(_, record)| {
-                symbols.iter().any(|symbol| {
-                    record.symbol_handle == *symbol
-                        || record.origin
-                            == RelocationOrigin::Materialization {
-                                object_symbol_handle: *symbol,
-                            }
-                })
-            })
-            .map(|(_, record)| record.clone())
-            .collect()
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::rows_for_symbols;
-        use object_file::{
-            ObjectPlan, ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationPlan,
-            RelocationRecord, SectionKind, SymbolKind, SymbolPlan, SymbolSection,
-        };
-
-        fn symbol(object: &mut ObjectPlan, name: &str) -> ObjectSymbolHandle {
-            object.layout.symbols.insert(SymbolPlan {
-                name: name.into(),
-                section: SymbolSection::Section(SectionKind::Text),
-                offset: 0,
-                size: 0,
-                kind: SymbolKind::Object,
-            })
-        }
-
-        fn record(
-            origin: RelocationOrigin,
-            symbol_handle: ObjectSymbolHandle,
-            offset: usize,
-        ) -> RelocationRecord {
-            RelocationRecord {
-                origin,
-                section: SectionKind::Text,
-                offset,
-                byte_width: 4,
-                symbol_handle,
-                addend: 0,
-                kind: RelocationKind::X86_64Relative32,
-            }
-        }
-
-        #[test]
-        fn owned_rows_join_binding_symbols_and_materialization_origins_in_plan_order() {
-            let mut object = ObjectPlan::with_capacity(target::NativeTarget::macos_arm64(), 1, 2);
-            let first = symbol(&mut object, "first");
-            let second = symbol(&mut object, "second");
-            let mut plan = RelocationPlan::with_target(object.target);
-            plan.push_record(record(
-                RelocationOrigin::Materialization {
-                    object_symbol_handle: second,
-                },
-                first,
-                0,
-            ));
-            plan.push_record(record(
-                RelocationOrigin::Materialization {
-                    object_symbol_handle: first,
-                },
-                first,
-                8,
-            ));
-            plan.push_record(record(
-                RelocationOrigin::Materialization {
-                    object_symbol_handle: second,
-                },
-                second,
-                16,
-            ));
-            let rows = rows_for_symbols(&plan, [first]);
-            assert_eq!(rows.len(), 2);
-            assert_eq!(rows[0].offset, 0);
-            assert_eq!(rows[1].offset, 8);
-            let both = rows_for_symbols(&plan, [second, first]);
-            assert_eq!(
-                both.iter().map(|row| row.offset).collect::<Vec<_>>(),
-                [0, 8, 16]
-            );
-            assert!(rows_for_symbols(&plan, []).is_empty());
-        }
-    }
-}
-
-pub(crate) mod image_residence {
-    use super::{Error, image_addresses::rows_for_symbols};
-    pub(crate) use object_file::body_object::image_residence::declare_symbol;
-    use object_file::body_object::image_residence::observes_residence;
-    pub(super) use object_file::body_object::image_residence::records;
-    use object_file::{SymbolKind, SymbolSection};
-    pub(super) fn validate(
-        source: &crate::object_input::ObjectEmissionInput,
-        artifact: &crate::ObjectArtifact,
-    ) -> Result<(), Error> {
-        let addresses = &source.text_section().unresolved_image_addresses;
-        let present = addresses.iter().any(observes_residence);
-        if present != artifact.retained_entry_storage.is_valid() {
-            return Err(Error::Mismatch(
-                "image residence observation roster changed",
-            ));
-        }
-        if !present {
-            return Ok(());
-        }
-        let symbol = artifact
-            .object
-            .layout
-            .symbols
-            .get(artifact.retained_entry_storage);
-        if artifact.profile != Some(target::TargetProfile::UefiX64)
-            || symbol.section != SymbolSection::None
-            || symbol.offset != 0
-            || symbol.size != 0
-            || symbol.kind != SymbolKind::Object
-        {
-            return Err(Error::Mismatch(
-                "image residence was defined before physical placement",
-            ));
-        }
-        let expected = records(
-            addresses,
-            artifact.retained_entry_storage,
-            &artifact.functions,
-        )?;
-        let actual = rows_for_symbols(&artifact.relocations, [artifact.retained_entry_storage]);
-        if actual != expected {
-            return Err(Error::Mismatch("image residence relocations changed"));
-        }
-        Ok(())
-    }
-}
-
 pub(crate) mod code_descriptors {
     use super::Error;
-    use object_file::{
+    use native_object::{
         ObjectPlan, RelocationOrigin, RelocationPlan, RelocationRecord, SectionKind,
     };
-
-    use object_file::body_object::code_descriptors::place;
-    pub(super) use object_file::body_object::code_descriptors::records;
-    pub(crate) use object_file::body_object::code_descriptors::{
-        ObjectCodeDescriptorPool, address_source, target_entries,
+    pub(crate) use published_object::{
+        ObjectCodeDescriptorPool, code_descriptor_address_source as address_source,
+        code_descriptor_target_entries as target_entries,
     };
-    pub(super) fn validate(
+
+    pub(super) fn validate_selections(
         artifact: &crate::ObjectArtifact,
         selections: Option<&super::current_image_selections::CurrentImageSelections>,
     ) -> Result<(), Error> {
@@ -1336,47 +1138,6 @@ pub(crate) mod code_descriptors {
                 selections.require(address, result)?;
             }
         }
-        let mut expected = ObjectPlan::with_capacity(artifact.target, 1, pool.descriptors.len());
-        let (rebuilt, data) = place(&pool.catalogs, &pool.addresses, &mut expected)?;
-        let rebuilt = rebuilt.ok_or(Error::Mismatch("implementation table pool disappeared"))?;
-        if artifact.data_bytes.get(..data.len()) != Some(data.as_slice())
-            || rebuilt.descriptors.len() != pool.descriptors.len()
-        {
-            return Err(Error::Mismatch("code descriptor bytes changed"));
-        }
-        let data_section = artifact
-            .object
-            .layout
-            .sections
-            .iter()
-            .find(|(_, section)| section.kind == SectionKind::Data)
-            .ok_or(Error::Mismatch(
-                "implementation table data section is absent",
-            ))?
-            .1;
-        if data_section.size != artifact.data_bytes.len() || data_section.alignment != 8 {
-            return Err(Error::Mismatch(
-                "implementation table data geometry changed",
-            ));
-        }
-        for (actual, expected_table) in pool.descriptors.iter().zip(&rebuilt.descriptors) {
-            if actual.source != expected_table.source
-                || actual.data_offset != expected_table.data_offset
-                || actual.byte_count != expected_table.byte_count
-                || !artifact.object.layout.symbols.is_valid(actual.symbol)
-                || artifact.object.layout.symbols.get(actual.symbol)
-                    != expected.layout.symbols.get(expected_table.symbol)
-            {
-                return Err(Error::Mismatch("code descriptor symbol changed"));
-            }
-        }
-        let actual = super::image_addresses::rows_for_symbols(
-            &artifact.relocations,
-            pool.descriptors.iter().map(|table| table.symbol),
-        );
-        if actual != records(pool, &artifact.functions)? {
-            return Err(Error::Mismatch("code descriptor relocations changed"));
-        }
         Ok(())
     }
 
@@ -1388,28 +1149,39 @@ pub(crate) mod code_descriptors {
         let mut expected = Vec::new();
         for namespace in crate::object::private_object_composition::namespaces(artifact) {
             let local = namespace.artifact;
+            let issued = local.emission_input.sections();
+            if local.code_descriptor_pool != issued.code_descriptor_pool
+                || local.native_code_layout_pool != issued.native_code_layout_pool
+                || local.data_bytes != issued.data_bytes
+                || local.relocations != issued.relocations
+            {
+                return Err(Error::Mismatch(
+                    "initialized image data differs from stage 14 publication",
+                ));
+            }
             let image_selections = local.image_data.selections.as_ref();
-            let Some(pool) = &local.code_descriptor_pool else {
-                if !local.data_bytes.is_empty() && local.native_code_layout_pool.is_none() {
+            validate_selections(local, image_selections)?;
+            super::native_code_layouts::validate_selections(local, image_selections)?;
+            if local.code_descriptor_pool.is_none() && local.native_code_layout_pool.is_none() {
+                if !local.data_bytes.is_empty() {
                     return Err(Error::Mismatch(
                         "initialized image data has no implementation table owner",
                     ));
                 }
-                expected.extend(super::native_code_layouts::image_data_records(
-                    &namespace,
-                    artifact,
-                    object,
-                    image_selections,
-                )?);
                 continue;
-            };
-            validate(local, image_selections)?;
-            for symbol in pool
-                .descriptors
+            }
+            let data_symbols = local
+                .code_descriptor_pool
                 .iter()
-                .map(|table| table.symbol)
-                .chain(local.functions.iter().map(|function| function.symbol))
-            {
+                .flat_map(|pool| pool.descriptors.iter().map(|table| table.symbol))
+                .chain(
+                    local
+                        .native_code_layout_pool
+                        .iter()
+                        .flat_map(|pool| pool.layouts.iter().map(|row| row.symbol)),
+                )
+                .chain(local.functions.iter().map(|function| function.symbol));
+            for symbol in data_symbols {
                 let symbol = namespace.symbol(symbol)?;
                 if !object.layout.symbols.is_valid(symbol)
                     || object.layout.symbols.get(symbol)
@@ -1420,23 +1192,22 @@ pub(crate) mod code_descriptors {
                     ));
                 }
             }
-            for mut record in records(pool, &local.functions)? {
-                record.symbol_handle = namespace.symbol(record.symbol_handle)?;
-                record.origin = RelocationOrigin::Materialization {
-                    object_symbol_handle: namespace.symbol(record.origin.symbol_handle())?,
+            for (_, record) in issued
+                .relocations
+                .records()
+                .filter(|(_, record)| record.section == SectionKind::Data)
+            {
+                let mut rebased = record.clone();
+                rebased.symbol_handle = namespace.symbol(rebased.symbol_handle)?;
+                rebased.origin = RelocationOrigin::Materialization {
+                    object_symbol_handle: namespace.symbol(rebased.origin.symbol_handle())?,
                 };
-                record.offset = record
+                rebased.offset = rebased
                     .offset
                     .checked_add(namespace.data_offset)
                     .ok_or(Error::Overflow)?;
-                expected.push(record);
+                expected.push(rebased);
             }
-            expected.extend(super::native_code_layouts::image_data_records(
-                &namespace,
-                artifact,
-                object,
-                image_selections,
-            )?);
         }
         validate_data_relocation_roster(&expected, relocations)
     }
@@ -1463,83 +1234,49 @@ pub(crate) mod code_descriptors {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use object_file::body_object::code_descriptors::records_for_symbols;
-        use object_file::{RelocationKind, SymbolKind, SymbolPlan, SymbolSection};
-        use terminal_psi::TerminalDynamicDispatchCatalog;
-        use terminal_psi::{TerminalDynamicInterface, TerminalDynamicSlot, TerminalDynamicTable};
-
-        fn catalog(
-            rows: Vec<Option<semantic_vocabulary::MachineId>>,
-        ) -> TerminalDynamicDispatchCatalog {
-            TerminalDynamicDispatchCatalog {
-                interfaces: vec![TerminalDynamicInterface {
-                    id: 0,
-                    identity: terminal_psi::TerminalIdentityIndex(1),
-                    slots: (0..rows.len())
-                        .map(|slot| TerminalDynamicSlot {
-                            slot: slot as u32,
-                            declaring_trait_identity: terminal_psi::TerminalIdentityIndex(1),
-                            requirement_identity: terminal_psi::TerminalIdentityIndex(slot as u32),
-                            family_tuple: Vec::new(),
-                            scalar_parameters: Vec::new(),
-                            structural_parameters: Vec::new(),
-                            entry_claim_paths: Vec::new(),
-                            result: terminal_psi::BoundaryMachineResult::Unit,
-                            result_claim_paths: Vec::new(),
-                            result_reference_regions: Vec::new(),
-                        })
-                        .collect(),
-                }],
-                tables: vec![TerminalDynamicTable {
-                    id: 0,
-                    interface: 0,
-                    implementation_identity: terminal_psi::TerminalIdentityIndex(2),
-                    rows,
-                }],
-            }
-        }
+        use native_object::{RelocationKind, SymbolKind, SymbolPlan, SymbolSection};
 
         #[test]
-        fn trap_rows_keep_slot_offsets_and_callable_relocations() {
-            let machine = semantic_vocabulary::MachineId::new(1).unwrap();
-            let catalog = catalog(vec![None, Some(machine), None, Some(machine)]);
-            let catalogs =
-                target_vocabulary::NativeCodeCatalogs::seal(catalog, Default::default()).unwrap();
+        fn data_relocation_roster_rejects_extra_missing_and_substituted_entries() {
             let mut object = ObjectPlan::with_capacity(target::NativeTarget::macos_arm64(), 2, 2);
-            let (pool, data) = place(&catalogs, &[], &mut object).unwrap();
-            let pool = pool.unwrap();
-            assert_eq!(data, vec![0; 32]);
-            let symbol = object.layout.symbols.insert(SymbolPlan {
+            let table = object.layout.symbols.insert(SymbolPlan {
+                name: "table".into(),
+                section: SymbolSection::Section(SectionKind::Data),
+                offset: 0,
+                size: 32,
+                kind: SymbolKind::Object,
+            });
+            let function = object.layout.symbols.insert(SymbolPlan {
                 name: "function".into(),
                 section: SymbolSection::Section(SectionKind::Text),
                 offset: 0,
                 size: 4,
                 kind: SymbolKind::Function,
             });
-            let relocations =
-                records_for_symbols(&pool, |selected| (selected == machine).then_some(symbol))
-                    .unwrap();
-            assert_eq!(
-                relocations
-                    .iter()
-                    .map(|record| record.offset)
-                    .collect::<Vec<_>>(),
-                [8, 24]
-            );
-            assert!(
-                relocations
-                    .iter()
-                    .all(|record| record.symbol_handle == symbol
-                        && record.kind == RelocationKind::Absolute64
-                        && record.section == SectionKind::Data
-                        && record.byte_width == 8)
-            );
-            assert_eq!(
-                records_for_symbols(&pool, |selected| (selected == machine).then_some(symbol))
-                    .unwrap()
-                    .len(),
-                2
-            );
+            let relocations = vec![
+                RelocationRecord {
+                    origin: RelocationOrigin::Materialization {
+                        object_symbol_handle: table,
+                    },
+                    section: SectionKind::Data,
+                    offset: 8,
+                    byte_width: 8,
+                    symbol_handle: function,
+                    addend: 0,
+                    kind: RelocationKind::Absolute64,
+                },
+                RelocationRecord {
+                    origin: RelocationOrigin::Materialization {
+                        object_symbol_handle: table,
+                    },
+                    section: SectionKind::Data,
+                    offset: 24,
+                    byte_width: 8,
+                    symbol_handle: function,
+                    addend: 0,
+                    kind: RelocationKind::Absolute64,
+                },
+            ];
             let relocation_plan = |rows: &[RelocationRecord]| {
                 let mut plan = RelocationPlan::with_target(object.target);
                 for row in rows {
@@ -1548,7 +1285,7 @@ pub(crate) mod code_descriptors {
                 plan
             };
             assert!(
-                validate_data_relocation_roster(&relocations, &relocation_plan(&relocations),)
+                validate_data_relocation_roster(&relocations, &relocation_plan(&relocations))
                     .is_ok()
             );
             let mut extra = relocations.clone();
@@ -1559,208 +1296,26 @@ pub(crate) mod code_descriptors {
                 validate_data_relocation_roster(&relocations, &relocation_plan(&extra)).is_err()
             );
             let mut substituted = relocations.clone();
-            substituted[0].symbol_handle = pool.descriptors[0].symbol;
+            substituted[0].symbol_handle = table;
             assert!(
-                validate_data_relocation_roster(&relocations, &relocation_plan(&substituted),)
+                validate_data_relocation_roster(&relocations, &relocation_plan(&substituted))
                     .is_err()
             );
             assert!(
-                validate_data_relocation_roster(&relocations, &relocation_plan(&relocations[..1]),)
+                validate_data_relocation_roster(&relocations, &relocation_plan(&relocations[..1]))
                     .is_err()
             );
             assert!(validate_data_relocation_roster(&[], &relocation_plan(&relocations)).is_err());
         }
-
-        #[test]
-        fn empty_tables_keep_distinct_nonzero_storage() {
-            let mut catalog = catalog(Vec::new());
-            catalog.tables.push(TerminalDynamicTable {
-                id: 1,
-                interface: 0,
-                implementation_identity: terminal_psi::TerminalIdentityIndex(3),
-                rows: Vec::new(),
-            });
-            let mut object = ObjectPlan::with_capacity(target::NativeTarget::macos_arm64(), 1, 2);
-            let catalogs =
-                target_vocabulary::NativeCodeCatalogs::seal(catalog, Default::default()).unwrap();
-            let (pool, data) = place(&catalogs, &[], &mut object).unwrap();
-            let pool = pool.unwrap();
-            assert_eq!(data, vec![0; 16]);
-            assert_eq!(
-                pool.descriptors
-                    .iter()
-                    .map(|table| table.data_offset)
-                    .collect::<Vec<_>>(),
-                [0, 8]
-            );
-            assert_ne!(pool.descriptors[0].symbol, pool.descriptors[1].symbol);
-            assert!(records_for_symbols(&pool, |_| None).unwrap().is_empty());
-        }
-    }
-}
-
-mod imports {
-    use super::Error;
-    use crate::ObjectArtifact;
-
-    use crate::object_input::ObjectEmissionInput;
-    use machine_code::CallbackAddressEncoding;
-    use object_file::{
-        SymbolKind, SymbolSection, normalized_import_symbol_name, object_function_reference,
-    };
-
-    use object_file::body_object::imports::call_for_import_field;
-    pub(super) fn validate(
-        source: &ObjectEmissionInput,
-        artifact: &ObjectArtifact,
-        private_address_records: usize,
-    ) -> Result<(), Error> {
-        let calls = object_file::body_object::imports::readback(
-            source.publication(),
-            &artifact.object,
-            &artifact.relocations,
-            &artifact.functions,
-        )?;
-        let import_calls = calls
-            .iter()
-            .filter_map(|call| call.binding.import_locator().map(|locator| (call, locator)))
-            .collect::<Vec<_>>();
-        let fields = &source
-            .publication()
-            .object()
-            .unresolved_normalized_foreign_calls;
-        let layout = &artifact.object.layout;
-        let expected_records = fields.len()
-            + calls
-                .iter()
-                .flat_map(|call| call.callback_addresses.iter())
-                .map(|callback| match callback.encoding {
-                    CallbackAddressEncoding::X86_64Relative32 { .. } => 1,
-                    CallbackAddressEncoding::Aarch64PageAddress { .. } => 2,
-                })
-                .sum::<usize>();
-        let mut observation_records = super::image_residence::records(
-            &source.text_section().unresolved_image_addresses,
-            artifact.retained_entry_storage,
-            &artifact.functions,
-        )?
-        .len();
-        if let Some(pool) = &artifact.byte_literal_pool {
-            observation_records += super::byte_literals::records(pool, &artifact.functions)?.len();
-        }
-        if let Some(pool) = &artifact.code_descriptor_pool {
-            observation_records +=
-                super::code_descriptors::records(pool, &artifact.functions)?.len();
-        }
-        if let Some(pool) = &artifact.native_code_layout_pool {
-            observation_records +=
-                super::native_code_layouts::records(pool, &artifact.functions)?.len();
-        }
-        let expected_records = expected_records + observation_records + private_address_records;
-        if artifact.foreign_calls != calls
-            || artifact.relocations.record_count() != expected_records
-            || fields.len() != import_calls.len()
-        {
-            return Err(Error::Mismatch("fragment import relocation roster changed"));
-        }
-        let mut imports = layout.normalized_imports.iter();
-        let mut symbols = layout.symbols.iter().skip(
-            artifact.functions.len()
-                + layout.function_symbols.len()
-                + usize::from(artifact.byte_literal_pool.is_some())
-                + usize::from(artifact.retained_entry_storage.is_valid())
-                + artifact
-                    .code_descriptor_pool
-                    .as_ref()
-                    .map_or(0, |pool| pool.descriptors.len())
-                + artifact
-                    .native_code_layout_pool
-                    .as_ref()
-                    .map_or(0, |pool| pool.layouts.len()),
-        );
-        let mut prior_locators = Vec::new();
-        for row in fields {
-            let field = &row.resolution;
-            let (_, locator) = call_for_import_field(&import_calls, field)?;
-            if prior_locators.contains(&locator) {
-                continue;
-            }
-            prior_locators.push(locator);
-            let (Some(import), Some((symbol_handle, symbol))) = (imports.next(), symbols.next())
-            else {
-                return Err(Error::Mismatch("fragment import is missing"));
-            };
-            if import.locator.as_ref() != locator
-                || import.symbol != symbol_handle
-                || symbol.name != normalized_import_symbol_name(locator)
-                || symbol.kind != SymbolKind::Import
-                || symbol.section != SymbolSection::None
-                || symbol.offset != 0
-                || symbol.size != 0
-                || layout
-                    .symbols
-                    .iter()
-                    .filter(|(_, other)| other.name == symbol.name)
-                    .count()
-                    != 1
-            {
-                return Err(Error::Mismatch(
-                    "fragment import differs from selected locator",
-                ));
-            }
-        }
-        if imports.next().is_some() || symbols.next().is_some() {
-            return Err(Error::Mismatch("fragment import roster has extra rows"));
-        }
-        for (call, _) in &import_calls {
-            for callback in &call.callback_addresses {
-                let Some((callback_symbol, callback_plan)) =
-                    object_function_reference(&artifact.object, callback.target.callback_function)
-                else {
-                    return Err(Error::Mismatch(
-                        "fragment import callback private function is missing",
-                    ));
-                };
-                let mut carriers = artifact
-                    .private_functions
-                    .iter()
-                    .filter(|private| private.identity == callback.target.callback_function);
-                match (carriers.next(), carriers.next()) {
-                    (Some(private), None)
-                        if private.function.symbol == callback_symbol
-                            && private.function.text_offset == callback_plan.offset
-                            && private.function.byte_count == callback_plan.size => {}
-                    (None, None)
-                        if callback_plan.section == SymbolSection::None
-                            && callback_plan.kind == SymbolKind::Function
-                            && callback_plan.offset == 0
-                            && callback_plan.size == 0
-                            && object_file::private_function_symbol_name(
-                                callback.target.callback_function,
-                            )
-                            .as_deref()
-                                == Some(callback_plan.name.as_str()) => {}
-                    _ => {
-                        return Err(Error::Mismatch(
-                            "fragment callback definition or reference differs",
-                        ));
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 }
 
 pub(crate) mod native_code_layouts {
     use super::Error;
-    use object_file::{ObjectPlan, RelocationOrigin, RelocationRecord, SectionKind};
+    pub(crate) use published_object::NativeCodeLayoutPool;
     use selected_instructions::SelectedImageAddressReference;
 
-    pub(crate) use object_file::body_object::native_code_layouts::NativeCodeLayoutPool;
-    use object_file::body_object::native_code_layouts::place;
-    pub(super) use object_file::body_object::native_code_layouts::records;
-    pub(super) fn validate(
+    pub(super) fn validate_selections(
         artifact: &crate::ObjectArtifact,
         selections: Option<&super::current_image_selections::CurrentImageSelections>,
     ) -> Result<(), Error> {
@@ -1802,99 +1357,7 @@ pub(crate) mod native_code_layouts {
                 selections.require(address, None)?;
             }
         }
-        let mut object = ObjectPlan::with_capacity(artifact.target, 1, pool.layouts.len());
-        let mut data = artifact
-            .data_bytes
-            .get(..prefix)
-            .ok_or(Error::Mismatch("native metadata prefix is truncated"))?
-            .to_vec();
-        let rebuilt = place(
-            &artifact.image_data.native_layouts,
-            &addresses,
-            &mut object,
-            &mut data,
-        )?
-        .ok_or(Error::Mismatch("native metadata pool disappeared"))?;
-        if data != artifact.data_bytes || rebuilt.layouts.len() != pool.layouts.len() {
-            return Err(Error::Mismatch(
-                "native metadata bytes or realization roster changed",
-            ));
-        }
-        for (actual, rebuilt) in pool.layouts.iter().zip(&rebuilt.layouts) {
-            if actual.layout != rebuilt.layout
-                || actual.data_offset != rebuilt.data_offset
-                || actual.byte_count != rebuilt.byte_count
-                || !artifact.object.layout.symbols.is_valid(actual.symbol)
-                || artifact.object.layout.symbols.get(actual.symbol)
-                    != object.layout.symbols.get(rebuilt.symbol)
-            {
-                return Err(Error::Mismatch(
-                    "native metadata symbol or final instruction attribution changed",
-                ));
-            }
-        }
-        let section = artifact
-            .object
-            .layout
-            .sections
-            .iter()
-            .find(|(_, section)| section.kind == SectionKind::Data)
-            .ok_or(Error::Mismatch("native metadata has no data section"))?
-            .1;
-        if section.size != data.len() || section.alignment != 8 {
-            return Err(Error::Mismatch("native metadata data geometry changed"));
-        }
-        let actual = super::image_addresses::rows_for_symbols(
-            &artifact.relocations,
-            pool.layouts.iter().map(|descriptor| descriptor.symbol),
-        );
-        if actual != records(pool, &artifact.functions)? {
-            return Err(Error::Mismatch("native metadata relocation roster changed"));
-        }
         Ok(())
-    }
-
-    pub(crate) fn image_data_records(
-        namespace: &crate::object::private_object_composition::ObjectNamespace<'_>,
-        root: &crate::ObjectArtifact,
-        object: &ObjectPlan,
-        selections: Option<&super::current_image_selections::CurrentImageSelections>,
-    ) -> Result<Vec<RelocationRecord>, Error> {
-        let local = namespace.artifact;
-        let Some(pool) = &local.native_code_layout_pool else {
-            return Ok(Vec::new());
-        };
-        validate(local, selections)?;
-        for symbol in pool
-            .layouts
-            .iter()
-            .map(|row| row.symbol)
-            .chain(local.functions.iter().map(|function| function.symbol))
-        {
-            let symbol = namespace.symbol(symbol)?;
-            if !object.layout.symbols.is_valid(symbol)
-                || object.layout.symbols.get(symbol) != root.object.layout.symbols.get(symbol)
-            {
-                return Err(Error::Mismatch(
-                    "image changed native metadata symbol custody",
-                ));
-            }
-        }
-        records(pool, &local.functions)?
-            .into_iter()
-            .filter(|row| row.section == SectionKind::Data)
-            .map(|mut row| {
-                row.symbol_handle = namespace.symbol(row.symbol_handle)?;
-                row.origin = RelocationOrigin::Materialization {
-                    object_symbol_handle: namespace.symbol(row.origin.symbol_handle())?,
-                };
-                row.offset = row
-                    .offset
-                    .checked_add(namespace.data_offset)
-                    .ok_or(Error::Overflow)?;
-                Ok(row)
-            })
-            .collect()
     }
 }
 
@@ -2165,84 +1628,6 @@ mod port_effects {
     }
 }
 
-mod private_addresses {
-    use super::Error;
-    use crate::ObjectArtifact;
-    use function_identity::MachineFunctionIdentity;
-    use machine_code::PlacedImageAddress;
-    use object_file::{ObjectPlan, RelocationRecord, SymbolKind, SymbolSection};
-
-    pub(super) use object_file::body_object::private_addresses::identities;
-    use object_file::body_object::private_addresses::records;
-    pub(super) fn validate(
-        identities: &[MachineFunctionIdentity],
-        addresses: &[PlacedImageAddress],
-        artifact: &ObjectArtifact,
-    ) -> Result<usize, Error> {
-        validate_symbols(identities, &artifact.object, artifact.functions.len())?;
-        let expected = records(
-            addresses,
-            &artifact.object,
-            &artifact.functions,
-            artifact.psi,
-        )?;
-        validate_relocation_tail(&artifact.relocations, &expected)?;
-        Ok(expected.len())
-    }
-
-    fn validate_symbols(
-        identities: &[MachineFunctionIdentity],
-        object: &ObjectPlan,
-        ordinary_functions: usize,
-    ) -> Result<(), Error> {
-        let layout = &object.layout;
-        if identities.len() != layout.function_symbols.len() {
-            return Err(Error::Mismatch("private function reference roster changed"));
-        }
-        let mut symbols = layout.symbols.iter().skip(ordinary_functions);
-        for (identity, (_, reference)) in identities.iter().zip(layout.function_symbols.iter()) {
-            let (handle, symbol) = symbols.next().ok_or(Error::Mismatch(
-                "private function reference symbol is absent",
-            ))?;
-            if reference.identity != *identity
-                || reference.symbol != handle
-                || object_file::private_function_symbol_name(*identity).as_deref()
-                    != Some(symbol.name.as_str())
-                || symbol.kind != SymbolKind::Function
-                || symbol.section != SymbolSection::None
-                || symbol.offset != 0
-                || symbol.size != 0
-            {
-                return Err(Error::Mismatch(
-                    "private function reference differs from its retained identity",
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_relocation_tail(
-        relocations: &object_file::RelocationPlan,
-        expected: &[RelocationRecord],
-    ) -> Result<(), Error> {
-        let start = relocations
-            .record_count()
-            .checked_sub(expected.len())
-            .ok_or(Error::Mismatch("private address relocation is absent"))?;
-        if !relocations
-            .records()
-            .skip(start)
-            .map(|(_, row)| row)
-            .eq(expected.iter())
-        {
-            return Err(Error::Mismatch(
-                "private address relocations differ from retained observations",
-            ));
-        }
-        Ok(())
-    }
-}
-
 mod production {
     use super::{Error, attribution, host, source};
     use crate::{
@@ -2258,10 +1643,10 @@ mod production {
     /// function and stack evidence describes the object-relative coordinates.
     /// Explicit audits retain their original stage inputs alongside this view.
     pub fn prepare_object_for_image(
-        object: object_file::PublishedFunctionObject,
+        object: published_object::PublishedFunctionObject,
     ) -> Result<ObjectArtifact, Error> {
-        let (publication, sections, replay) = object.into_parts();
-        let object_file::FunctionObjectSections {
+        let (publication, shared_sections, replay) = object.into_shared_parts();
+        let published_object::FunctionObjectSections {
             object,
             relocations,
             text_bytes,
@@ -2272,9 +1657,10 @@ mod production {
             byte_literal_pool,
             code_descriptor_pool,
             native_code_layout_pool,
-        } = sections;
-        let emission_input = Arc::new(crate::object_input::ObjectEmissionInput::from_publication(
+        } = shared_sections.as_ref().clone();
+        let emission_input = Arc::new(crate::object_input::ObjectEmissionInput::from_issued(
             publication,
+            shared_sections,
         ));
         let source = emission_input.as_ref();
         let callable_invocations = source::callable_invocations(source)?;
@@ -2450,7 +1836,7 @@ mod production {
 pub(crate) mod replay {
     use std::sync::Arc;
 
-    use object_file::StagedOptimizedRelocationFreeObjectContainer;
+    use published_object::StagedOptimizedRelocationFreeObjectContainer;
     pub use verified_optimization_input::publication::target_replay::RetainedTargetOperations;
 
     pub use machine_code::layout::PhysicalEncodingReadback;
@@ -2458,7 +1844,7 @@ pub(crate) mod replay {
     /// The preceding object stage supplies every input to this explicit audit.
     ///
     /// ```compile_fail,E0061
-    /// fn inject_target(artifact: &mut image_emission::ObjectArtifact, object: std::sync::Arc<object_file::StagedOptimizedRelocationFreeObjectContainer>,
+    /// fn inject_target(artifact: &mut image_emission::ObjectArtifact, object: std::sync::Arc<published_object::StagedOptimizedRelocationFreeObjectContainer>,
     ///                  target: image_emission::RetainedTargetOperations) {
     ///     let _ = artifact.attach_issued_replay(object, Some(target));
     /// }
@@ -4697,7 +4083,7 @@ pub enum FunctionFragmentObjectArtifactError {
     CallableInvocation {
         detail: String,
     },
-    Source(object_file::RelocationFreeObjectContainerError),
+    Source(published_object::RelocationFreeObjectContainerError),
     Unsupported(&'static str),
     UnaccountedOperation {
         machine: semantic_vocabulary::MachineId,
@@ -4746,7 +4132,7 @@ pub enum FunctionFragmentObjectArtifactError {
         detail: Option<String>,
     },
     PrivateFunctions(crate::ObjectStackError),
-    ForeignCalls(object_file::ForeignCallPlacementError),
+    ForeignCalls(published_object::ForeignCallPlacementError),
     NativeEntryBridge(physical_recipes::native_entry_bridge::NativeEntryBridgeError),
     PhysicalEntry(diagnostics::Diagnostic),
     NativeCodeLayout(machine_code::code_layout::NativeCodeLayoutError),
@@ -4879,7 +4265,7 @@ fn host(value: u64) -> Result<usize, Error> {
 }
 
 pub(crate) fn refuse_symbol_collision(
-    object: &object_file::ObjectPlan,
+    object: &native_object::ObjectPlan,
     name: &str,
     reason: &'static str,
 ) -> Result<(), Error> {
@@ -4908,15 +4294,15 @@ impl From<installation_admission::ram::Error> for FunctionFragmentObjectArtifact
     }
 }
 
-impl From<object_file::body_object::Error> for FunctionFragmentObjectArtifactError {
-    fn from(error: object_file::body_object::Error) -> Self {
-        use object_file::body_object::Error;
+impl From<published_object::BodyObjectError> for FunctionFragmentObjectArtifactError {
+    fn from(error: published_object::BodyObjectError) -> Self {
+        use published_object::BodyObjectError;
         match error {
-            Error::Mismatch(reason) => Self::Mismatch(reason),
-            Error::Unsupported(reason) => Self::Unsupported(reason),
-            Error::Overflow => Self::Overflow,
-            Error::NativeCodeLayout(error) => Self::NativeCodeLayout(error),
-            Error::ForeignCalls(error) => Self::ForeignCalls(error),
+            BodyObjectError::Mismatch(reason) => Self::Mismatch(reason),
+            BodyObjectError::Unsupported(reason) => Self::Unsupported(reason),
+            BodyObjectError::Overflow => Self::Overflow,
+            BodyObjectError::NativeCodeLayout(error) => Self::NativeCodeLayout(error),
+            BodyObjectError::ForeignCalls(error) => Self::ForeignCalls(error),
         }
     }
 }

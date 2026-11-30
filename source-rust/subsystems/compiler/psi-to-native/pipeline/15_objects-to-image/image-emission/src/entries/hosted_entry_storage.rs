@@ -82,10 +82,10 @@ pub(super) fn partitions(
 }
 
 pub(crate) struct HostedEntryStorage {
-    pub(crate) scratch: object_file::ObjectSymbolHandle,
-    pub(crate) stack_top: object_file::ObjectSymbolHandle,
-    pub(crate) private_ram: Vec<object_file::ObjectSymbolHandle>,
-    pub(crate) observation_headers: Vec<object_file::ObjectSymbolHandle>,
+    pub(crate) scratch: native_object::ObjectSymbolHandle,
+    pub(crate) stack_top: native_object::ObjectSymbolHandle,
+    pub(crate) private_ram: Vec<native_object::ObjectSymbolHandle>,
+    pub(crate) observation_headers: Vec<native_object::ObjectSymbolHandle>,
 }
 
 pub(crate) fn provision(
@@ -93,13 +93,13 @@ pub(crate) fn provision(
     layout: &HostedStackLayout,
 ) -> Result<
     (
-        object_file::ObjectPlan,
+        native_object::ObjectPlan,
         HostedEntryPartitions,
         HostedEntryStorage,
     ),
     Diagnostic,
 > {
-    use object_file::{SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection};
+    use native_object::{SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection};
     let invalid = || invalid(artifact.target);
     let mut object = artifact.object.clone();
     let existing = artifact.original_bss()?;

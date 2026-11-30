@@ -35,9 +35,9 @@ use calling_conventions::ValuePlacement;
 use calling_conventions::validate_boundary_entry_plan;
 use image_emission::{ObjectCodeAttribution, ObjectForeignCall, ObjectFunction};
 use machine_code::CallbackAddressDestination;
-use object_file::RelocationKind;
-use object_file::SectionKind;
-use object_file::invocation_relocation_origin;
+use native_object::RelocationKind;
+use native_object::SectionKind;
+use native_object::invocation_relocation_origin;
 use sha2::{Digest, Sha256};
 use target::Architecture;
 use target::NativeTarget;
@@ -1080,19 +1080,19 @@ fn callback_reference(
     object: &image_emission::ObjectArtifact,
     linked_object: &image_emission::ObjectArtifact,
     function: function_identity::MachineFunctionIdentity,
-) -> Result<object_file::ObjectSymbolHandle, &'static str> {
-    object_file::object_function_symbol(linked_object.object(), function)
+) -> Result<native_object::ObjectSymbolHandle, &'static str> {
+    native_object::object_function_symbol(linked_object.object(), function)
         .ok_or("normalized foreign D41 callback lost its linked private definition")?;
-    object_file::object_function_reference(object.object(), function)
+    native_object::object_function_reference(object.object(), function)
         .map(|(symbol, _)| symbol)
         .ok_or("normalized foreign D41 callback lost its private object reference")
 }
 
 fn admitted_callback_relocation<'a>(
-    candidates: impl Iterator<Item = &'a object_file::RelocationRecord>,
-    origin: object_file::RelocationOrigin,
+    candidates: impl Iterator<Item = &'a native_object::RelocationRecord>,
+    origin: native_object::RelocationOrigin,
     offset: usize,
-    callback_symbol: object_file::ObjectSymbolHandle,
+    callback_symbol: native_object::ObjectSymbolHandle,
     kind: RelocationKind,
 ) -> Result<NormalizedForeignCallbackRelocation, &'static str> {
     let mut matching = candidates.filter(|candidate| {

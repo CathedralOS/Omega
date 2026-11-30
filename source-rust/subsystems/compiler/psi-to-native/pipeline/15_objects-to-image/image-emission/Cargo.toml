@@ -32,7 +32,8 @@ image = { path = "../image" }
 image-elf = { path = "../image-elf" }
 image-macho = { path = "../image-macho" }
 image-pe = { path = "../image-pe" }
-object-file = { path = "../../14_placed-functions-to-objects" }
+native-object = { path = "../../../representations/object-file" }
+published-object = { path = "../../../representations/object-file/published" }
 target = { path = "../../../targets/target" }
 machine-code = { path = "../../../representations/machine-code" }
 function-identity = { path = "../../../representations/function-identity" }

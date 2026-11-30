@@ -7,7 +7,9 @@ references before image composition can bind them.
 */
 
 /*
-Image composition reads `ObjectPlan` and `RelocationPlan` directly.
+Image composition reads `PublishedFunctionObject`, `ObjectPlan`, and
+`RelocationPlan` directly from `representations/object-file` and
+`representations/object-file/published` without linking this stage.
 
 We use the following rules when composing plans.
 - `target_matrix` names one row for each of the six 64-bit `(architecture, object_format)`
@@ -29,36 +31,17 @@ We use the following rules when composing plans.
   therefore cannot collide.
 */
 
-/*
-`image` consumes `ObjectPlan` and `RelocationPlan` to assemble final native
-executables, while the optimization pipeline stages and validates
-`StagedOptimizedRelocationFreeObjectContainer` through `fragment_container`.
-We re-export the machine-code text-section placement types here so downstream
-consumers can inspect placed fragments and relocation requirements from one
-boundary.
-*/
-
 mod bridge_object;
 pub use bridge_object::{
-    BridgeCallRelocation, CallableEntryTransport, ForeignAdapterObject, ForeignAdapterObjectParts,
-    NativeBridgeObject, NativeEntryBridge, NativeForeignBridge, PrivateEntryObject,
+    build_callable_entry_transport, build_foreign_adapter_object, build_private_entry_object,
 };
 pub mod body_object;
-pub use body_object::{
-    FunctionObjectSections, ObjectByteLiteralAddress, ObjectByteLiteralPool, ObjectFunctionLocation,
-};
-mod foreign_calls;
-pub use foreign_calls::{
-    ForeignCallPlacementError, ObjectForeignCall, derive_normalized_foreign_call_custody,
-    fragment_instruction_span, place_foreign_call, resolve_instruction_sequence,
-};
 mod fragment_container;
 pub mod text_section;
 
 pub use fragment_container::{
-    ObjectPublication, PublishedFunctionObject, RelocationFreeObjectContainerError,
-    StagedOptimizedRelocationFreeObjectContainer, publish_function_object,
-    publish_function_object_with_activations, validate_optimized_relocation_free_object_container,
+    publish_function_object, publish_function_object_with_activations,
+    validate_optimized_relocation_free_object_container,
 };
 pub use machine_code::{
     InternalMachineCallResolutionKind, InternalMachineCallResolutionState,
@@ -83,6 +66,15 @@ pub use native_object::{
     object_symbol_handle_by_import_locator, object_symbol_name, object_target_policy,
     private_function_symbol_name, relocation_kind_tag, section_name,
     validate_relocation_free_object,
+};
+pub use published_object::{
+    BridgeCallRelocation, CallableEntryTransport, ForeignAdapterObject, ForeignAdapterObjectParts,
+    ForeignCallPlacementError, FunctionObjectSections, NativeBridgeObject, NativeEntryBridge,
+    NativeForeignBridge, ObjectByteLiteralAddress, ObjectByteLiteralPool, ObjectForeignCall,
+    ObjectFunctionLocation, ObjectPublication, PrivateEntryObject, PublishedFunctionObject,
+    RelocationFreeObjectContainerError, StagedOptimizedRelocationFreeObjectContainer,
+    derive_normalized_foreign_call_custody, fragment_instruction_span, place_foreign_call,
+    resolve_instruction_sequence,
 };
 pub(crate) use text_section::{
     RelocationFreeObjectFromTextError, construct_relocation_free_object_from_text,

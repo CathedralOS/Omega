@@ -2,9 +2,9 @@
 use crate::entries::{hosted_entry_storage, hosted_receiver, hosted_unit_entry};
 use diagnostics::Diagnostic;
 use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol, HostedEntryMode};
-use object_file::{ObjectSymbolHandle, RelocationOrigin, RelocationRecord, SectionKind};
+use native_object::{ObjectSymbolHandle, RelocationOrigin, RelocationRecord, SectionKind};
 
-pub type EncodedHostedProgramEntry = object_file::program_entry_object::HostedProgramObject<
+pub type EncodedHostedProgramEntry = published_object::HostedProgramObject<
     physical_recipes::hosted_program::HostedProgramContext<
         verified_optimization_input::hosted_receiver::AdmittedHostedReceiver,
     >,
@@ -53,21 +53,21 @@ pub(crate) fn prepare(
     };
     let mut imports = Vec::with_capacity(code.imports.len());
     for locator in &code.imports {
-        let existing = object_file::object_symbol_handle_by_foreign_locator(&object, locator);
+        let existing = native_object::object_symbol_handle_by_foreign_locator(&object, locator);
         let symbol = if object.layout.symbols.is_valid(existing) {
             existing
         } else {
-            let symbol = object.layout.symbols.insert(object_file::SymbolPlan {
-                name: object_file::normalized_foreign_import_symbol_name(locator),
-                section: object_file::SymbolSection::None,
+            let symbol = object.layout.symbols.insert(native_object::SymbolPlan {
+                name: native_object::normalized_foreign_import_symbol_name(locator),
+                section: native_object::SymbolSection::None,
                 offset: 0,
                 size: 0,
-                kind: object_file::SymbolKind::Import,
+                kind: native_object::SymbolKind::Import,
             });
             object
                 .layout
                 .normalized_imports
-                .push(object_file::NormalizedImportPlan {
+                .push(native_object::NormalizedImportPlan {
                     symbol,
                     locator: locator.clone().into(),
                 });

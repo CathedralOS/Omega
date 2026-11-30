@@ -786,7 +786,7 @@ fn check_callback_publication(retain_body_source: bool) {
         ),
     )
     .expect("encode the closed callback entry plan");
-    let entry = object_file::PrivateEntryObject::from_layout(
+    let entry = object_file::build_private_entry_object(
         placement::entry_layout::resolve_private_entry(entry).unwrap(),
     );
     let private = image_emission::bind_private_function_entry(entry, Arc::new(body.into_object()))

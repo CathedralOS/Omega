@@ -7,7 +7,7 @@ and fragment-published object routes.
 
 use crate::digest_encoder::content_identity as sha256;
 use boundary_applications::BoundaryApplicationRealization;
-use object_file::{RelocationKind, RelocationOrigin, RelocationRecord, SectionKind};
+use native_object::{RelocationKind, RelocationOrigin, RelocationRecord, SectionKind};
 use target::{Architecture, NativeTarget};
 use target_vocabulary::CallSiteOwner;
 use terminal_psi::OperationKind;
@@ -524,8 +524,8 @@ fn validate_checked_call_relocation(
     emitted_callee: semantic_vocabulary::MachineId,
     byte_count: usize,
     architecture: Architecture,
-    caller_symbol: object_file::ObjectSymbolHandle,
-    callee_symbol: object_file::ObjectSymbolHandle,
+    caller_symbol: native_object::ObjectSymbolHandle,
+    callee_symbol: native_object::ObjectSymbolHandle,
     operation: semantic_vocabulary::OperationId,
     object_offset: usize,
     object_end: usize,
@@ -678,13 +678,13 @@ mod tests {
     fn checked_call_relocation() -> RelocationRecord {
         RelocationRecord {
             origin: RelocationOrigin::SemanticOperation {
-                function_symbol_handle: object_file::ObjectSymbolHandle::from_arena_index(1),
+                function_symbol_handle: native_object::ObjectSymbolHandle::from_arena_index(1),
                 operation_identity: 3,
             },
             section: SectionKind::Text,
             offset: 12,
             byte_width: 4,
-            symbol_handle: object_file::ObjectSymbolHandle::from_arena_index(2),
+            symbol_handle: native_object::ObjectSymbolHandle::from_arena_index(2),
             addend: 0,
             kind: RelocationKind::X86_64Relative32,
         }
@@ -696,8 +696,8 @@ mod tests {
             semantic_vocabulary::MachineId::new(2).expect("callee"),
             6,
             Architecture::X86_64,
-            object_file::ObjectSymbolHandle::from_arena_index(1),
-            object_file::ObjectSymbolHandle::from_arena_index(2),
+            native_object::ObjectSymbolHandle::from_arena_index(1),
+            native_object::ObjectSymbolHandle::from_arena_index(2),
             semantic_vocabulary::OperationId::new(3).expect("operation"),
             10,
             16,
@@ -718,7 +718,7 @@ mod tests {
 
         relocation = checked_call_relocation();
         relocation.origin = RelocationOrigin::SemanticOperation {
-            function_symbol_handle: object_file::ObjectSymbolHandle::from_arena_index(1),
+            function_symbol_handle: native_object::ObjectSymbolHandle::from_arena_index(1),
             operation_identity: 4,
         };
         assert!(validate(&relocation).is_err());

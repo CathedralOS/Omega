@@ -488,7 +488,7 @@ mod tests {
                 name: "entry".into(),
                 section: image::FinalImageSection::Text,
                 size: 4,
-                kind: object_file::SymbolKind::Function,
+                kind: native_object::SymbolKind::Function,
                 ..Default::default()
             });
         image_macho::emit_macho_executable_signed(image, identifier)

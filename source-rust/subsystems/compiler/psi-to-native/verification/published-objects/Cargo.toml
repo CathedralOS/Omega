@@ -20,6 +20,7 @@ register-allocation = { package = "selected-instructions-to-register-homes", pat
 encoding-admission = { path = "../../representations/machine-code/encoding-admission" }
 frame-planning = { package = "post-allocation-machine-to-framed-machine", path = "../../pipeline/09_post-allocation-machine-to-framed-machine" }
 function-layout = { path = "../../pipeline/13_resolved-layout-to-placed-functions" }
+object-file = { path = "../../pipeline/14_placed-functions-to-objects" }
 target-lowering = { package = "abstract-operations-to-target-operations", path = "../../pipeline/04_abstract-operations-to-target-operations" }
 installation-admission = { path = "../installation-admission" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }

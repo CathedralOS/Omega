@@ -24,7 +24,7 @@ impl AdmittedRuntimeProgram {
     pub fn finish(
         terminal: verified_optimization_input::RetainedTerminalArtifact,
         plan: verified_optimization_input::runtime_provisions::NativeRuntimePlan<
-            object_file::ForeignAdapterObject,
+            published_object::ForeignAdapterObject,
         >,
         components: Vec<Arc<crate::NativeComponentProduct>>,
     ) -> Result<Self, &'static str> {
@@ -337,7 +337,7 @@ impl TerminalRuntimeProvisions {
 }
 
 pub fn emit_runtime_adapter(
-    adapter: object_file::ForeignAdapterObject,
+    adapter: published_object::ForeignAdapterObject,
 ) -> Result<Arc<image_emission::NativeForeignAdapterImage>, String> {
     image_emission::emit_native_foreign_adapter(adapter)
         .map(Arc::new)

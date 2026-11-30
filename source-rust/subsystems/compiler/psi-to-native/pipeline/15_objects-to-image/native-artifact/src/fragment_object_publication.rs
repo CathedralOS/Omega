@@ -15,7 +15,7 @@ use verified_optimization_input::ValidatedNativeProgramEntrySettlement;
 pub struct FragmentObjectPublicationRequest<'request> {
     pub runtime: Option<
         verified_optimization_input::runtime_provisions::NativeRuntimePlan<
-            object_file::ForeignAdapterObject,
+            published_object::ForeignAdapterObject,
         >,
     >,
     pub program_entry: Option<&'request ValidatedNativeProgramEntrySettlement>,
@@ -57,7 +57,7 @@ pub struct PublishedFragmentObject {
     pub(crate) object: image_emission::ObjectArtifact,
     pub(crate) runtime: Option<
         verified_optimization_input::runtime_provisions::NativeRuntimePlan<
-            object_file::ForeignAdapterObject,
+            published_object::ForeignAdapterObject,
         >,
     >,
 }
@@ -160,12 +160,12 @@ pub fn publish_fragment_object(
 /// Prepare the independently issued body for image composition.
 ///
 /// ```compile_fail,E0308
-/// fn substitute_view(view: object_file::ObjectPublication) {
+/// fn substitute_view(view: published_object::ObjectPublication) {
 ///     let _ = native_artifact::emit_fragment_object(view);
 /// }
 /// ```
 pub fn emit_fragment_object(
-    issued: object_file::PublishedFunctionObject,
+    issued: published_object::PublishedFunctionObject,
 ) -> Result<FragmentObjectProjection, Vec<Diagnostic>> {
     let object = image_emission::prepare_object_for_image(issued)
         .map_err(|error| native_artifact_error("fragment object publication", error))?;

@@ -1,26 +1,13 @@
 use super::ObjectFunctionLocation;
 use super::{Error, refuse_symbol_collision};
 use crate::{
-    ObjectPlan, ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationRecord,
-    SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection,
+    ObjectPlan, RelocationKind, RelocationOrigin, RelocationRecord, SectionKind, SectionPlan,
+    SymbolKind, SymbolPlan, SymbolSection,
 };
 use machine_code::PlacedImageAddress;
 use machine_code::code_layout::NativeCodeLayout;
+pub use published_object::sections::{NativeCodeLayoutPool, NativeLayoutObject};
 use selected_instructions::SelectedImageAddressReference;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeCodeLayoutPool {
-    pub addresses: Vec<PlacedImageAddress>,
-    pub layouts: Vec<NativeLayoutObject>,
-    pub data_start: usize,
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeLayoutObject {
-    pub layout: NativeCodeLayout,
-    pub symbol: ObjectSymbolHandle,
-    pub data_offset: usize,
-    pub byte_count: usize,
-}
 
 pub fn place(
     native_layouts: &[NativeCodeLayout],

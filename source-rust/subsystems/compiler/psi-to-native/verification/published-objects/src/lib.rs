@@ -209,6 +209,8 @@ pub fn verify_body_fixed_frame(
         current,
     )
     .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
+    object_file::validate_optimized_relocation_free_object_container(replay.fragment_source())
+        .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
     let layout = current.relaxed_layout();
     let requirements =
         physical::verify_originals(originals, &encoded.physical, layout).map_err(|error| {

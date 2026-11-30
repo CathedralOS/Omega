@@ -13,7 +13,7 @@ pub(crate) mod component_object {
     use image::{
         FinalImage, FinalImageInput, FinalImageRelocation, FinalImageSection, FinalImageSymbol,
     };
-    use object_file::SymbolKind;
+    use native_object::SymbolKind;
 
     pub struct ComponentFunctionImage {
         pub(crate) body: crate::ObjectArtifact,
@@ -373,7 +373,7 @@ pub(crate) mod component_shared_image {
             }
             let body_symbol = image.symbol_table.symbols.get(body_handle);
             if body_symbol.section != image::FinalImageSection::Text
-                || body_symbol.kind != object_file::SymbolKind::Function
+                || body_symbol.kind != native_object::SymbolKind::Function
                 || body_symbol.offset != function.text_offset
                 || body_symbol.size != function.byte_count
             {
@@ -424,7 +424,7 @@ pub(crate) mod private_object_composition {
         ObjectCompilerPrivateFunction, PrivateFunctionObject, PrivateObjectSymbolBinding,
     };
     use function_identity::MachineFunctionIdentity;
-    use object_file::{
+    use native_object::{
         FunctionSymbolPlan, ObjectPlan, ObjectSymbolHandle, RelocationOrigin, SectionKind,
         SectionPlan, SymbolKind, SymbolPlan, SymbolSection, object_function_reference,
     };
@@ -529,7 +529,7 @@ pub(crate) mod private_object_composition {
         if let Some((symbol, _)) = object_function_reference(object, identity) {
             return Ok(symbol);
         }
-        let name = object_file::private_function_symbol_name(identity)
+        let name = native_object::private_function_symbol_name(identity)
             .ok_or(Error::Mismatch("invalid private function identity"))?;
         refuse_symbol_collision(object, &name, "private function symbol collision")?;
         let symbol = object.layout.symbols.insert(SymbolPlan {
@@ -549,7 +549,7 @@ pub(crate) mod private_object_composition {
         private: &PrivateFunctionObject,
     ) -> Result<(), Error> {
         let body = &private.body;
-        let prefix = object_file::private_function_symbol_name(private.identity)
+        let prefix = native_object::private_function_symbol_name(private.identity)
             .ok_or(Error::Mismatch("invalid private identity"))?;
         let text_offset = align_section(linked, SectionKind::Text, &prefix)?;
         let data_offset = align_section(linked, SectionKind::Data, &prefix)?;
@@ -562,81 +562,79 @@ pub(crate) mod private_object_composition {
                 .iter()
                 .find(|(_, row)| row.symbol == local)
                 .map(|(_, row)| row.identity);
-            let linked_symbol = if local == body.object.layout.entry_symbol
-                && private.entry_bridge.is_none()
-            {
-                let handle = private_symbol(&mut linked.object, private.identity)?;
-                let destination = linked.object.layout.symbols.get_mut(handle);
-                if destination.section != SymbolSection::None {
-                    return Err(Error::Mismatch("duplicate private function definition"));
-                }
-                destination.section = SymbolSection::Section(SectionKind::Text);
-                destination.offset = symbol
-                    .offset
-                    .checked_add(text_offset)
-                    .ok_or(Error::Overflow)?;
-                destination.size = symbol.size;
-                handle
-            } else if local == body.retained_entry_storage {
-                if !linked.retained_entry_storage.is_valid() {
-                    linked.retained_entry_storage =
-                        crate::object::function_fragments::image_residence::declare_symbol(
-                            &mut linked.object,
-                        )?;
-                }
-                linked.retained_entry_storage
-            } else if let Some(identity) = private_reference {
-                private_symbol(&mut linked.object, identity)?
-            } else if symbol.kind == SymbolKind::Import {
-                let locator = body
-                    .object
-                    .layout
-                    .normalized_imports
-                    .iter()
-                    .find(|import| import.symbol == local)
-                    .ok_or(Error::Mismatch("private import has no normalized locator"))?;
-                if let Some(import) = linked
-                    .object
-                    .layout
-                    .normalized_imports
-                    .iter()
-                    .find(|import| import.locator == locator.locator)
-                {
-                    import.symbol
+            let linked_symbol =
+                if local == body.object.layout.entry_symbol && private.entry_bridge.is_none() {
+                    let handle = private_symbol(&mut linked.object, private.identity)?;
+                    let destination = linked.object.layout.symbols.get_mut(handle);
+                    if destination.section != SymbolSection::None {
+                        return Err(Error::Mismatch("duplicate private function definition"));
+                    }
+                    destination.section = SymbolSection::Section(SectionKind::Text);
+                    destination.offset = symbol
+                        .offset
+                        .checked_add(text_offset)
+                        .ok_or(Error::Overflow)?;
+                    destination.size = symbol.size;
+                    handle
+                } else if local == body.retained_entry_storage {
+                    if !linked.retained_entry_storage.is_valid() {
+                        linked.retained_entry_storage =
+                            published_object::declare_image_residence_symbol(&mut linked.object)?;
+                    }
+                    linked.retained_entry_storage
+                } else if let Some(identity) = private_reference {
+                    private_symbol(&mut linked.object, identity)?
+                } else if symbol.kind == SymbolKind::Import {
+                    let locator = body
+                        .object
+                        .layout
+                        .normalized_imports
+                        .iter()
+                        .find(|import| import.symbol == local)
+                        .ok_or(Error::Mismatch("private import has no normalized locator"))?;
+                    if let Some(import) = linked
+                        .object
+                        .layout
+                        .normalized_imports
+                        .iter()
+                        .find(|import| import.locator == locator.locator)
+                    {
+                        import.symbol
+                    } else {
+                        let name =
+                            native_object::normalized_import_symbol_name(locator.locator.as_ref());
+                        if linked
+                            .object
+                            .layout
+                            .symbols
+                            .iter()
+                            .any(|(_, symbol)| symbol.name == name)
+                        {
+                            return Err(Error::Mismatch("private import symbol name collision"));
+                        }
+                        linked
+                            .object
+                            .layout
+                            .insert_normalized_import(name, locator.locator.as_ref())
+                    }
                 } else {
-                    let name = object_file::normalized_import_symbol_name(locator.locator.as_ref());
+                    let mut relocated = symbol.clone();
+                    relocated.name = format!("{prefix}_{}", symbol.name);
+                    relocated.offset = symbol
+                        .offset
+                        .checked_add(section_offset(symbol.section, text_offset, data_offset)?)
+                        .ok_or(Error::Overflow)?;
                     if linked
                         .object
                         .layout
                         .symbols
                         .iter()
-                        .any(|(_, symbol)| symbol.name == name)
+                        .any(|(_, other)| other.name == relocated.name)
                     {
-                        return Err(Error::Mismatch("private import symbol name collision"));
+                        return Err(Error::Mismatch("private body symbol collision"));
                     }
-                    linked
-                        .object
-                        .layout
-                        .insert_normalized_import(name, locator.locator.as_ref())
-                }
-            } else {
-                let mut relocated = symbol.clone();
-                relocated.name = format!("{prefix}_{}", symbol.name);
-                relocated.offset = symbol
-                    .offset
-                    .checked_add(section_offset(symbol.section, text_offset, data_offset)?)
-                    .ok_or(Error::Overflow)?;
-                if linked
-                    .object
-                    .layout
-                    .symbols
-                    .iter()
-                    .any(|(_, other)| other.name == relocated.name)
-                {
-                    return Err(Error::Mismatch("private body symbol collision"));
-                }
-                linked.object.layout.symbols.insert(relocated)
-            };
+                    linked.object.layout.symbols.insert(relocated)
+                };
             bindings.insert(PrivateObjectSymbolBinding {
                 local,
                 linked: linked_symbol,
@@ -686,7 +684,7 @@ pub(crate) mod private_object_composition {
                 .object
                 .layout
                 .function_unwinds
-                .push(object_file::FunctionUnwindPlan {
+                .push(native_object::FunctionUnwindPlan {
                     symbol: remap(&bindings, unwind.symbol)?,
                     frame: unwind.frame.clone(),
                 });
@@ -733,7 +731,7 @@ pub(crate) mod private_object_composition {
             linked.text_bytes.extend_from_slice(bridge.bytes());
             linked
                 .relocations
-                .push_record(object_file::RelocationRecord {
+                .push_record(native_object::RelocationRecord {
                     origin: RelocationOrigin::Materialization {
                         object_symbol_handle: symbol,
                     },

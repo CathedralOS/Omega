@@ -1,9 +1,12 @@
 //! Sections, symbols and relocations for one placed body. All offsets in this
 //! artifact are object-relative; image composition rebases them as a unit.
 use crate::{
-    ForeignCallPlacementError, ObjectForeignCall, ObjectPlan, ObjectPublication,
-    ObjectSymbolHandle, RelocationPlan, SectionKind, SectionPlan, SymbolKind, SymbolPlan,
-    SymbolSection, entry_symbol_name,
+    ObjectPlan, ObjectPublication, SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection,
+    entry_symbol_name,
+};
+pub use published_object::sections::{
+    BodyObjectError as Error, FunctionObjectSections, ObjectByteLiteralAddress,
+    ObjectByteLiteralPool, ObjectFunctionLocation,
 };
 use semantic_vocabulary::MachineId;
 pub mod byte_literals;
@@ -14,35 +17,7 @@ pub mod image_residence;
 pub mod imports;
 pub mod native_code_layouts;
 pub mod private_addresses;
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ObjectByteLiteralPool {
-    pub symbol: ObjectSymbolHandle,
-    pub text_offset: usize,
-    pub byte_count: usize,
-    pub addresses: Vec<ObjectByteLiteralAddress>,
-}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ObjectByteLiteralAddress {
-    pub machine: MachineId,
-    pub literal: machine_code::ByteLiteralReference,
-    pub fields: machine_code::ImageAddressFields,
-    pub pool_offset: usize,
-    pub byte_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ObjectFunctionLocation {
-    pub machine: MachineId,
-    pub symbol: ObjectSymbolHandle,
-    pub text_offset: usize,
-    pub byte_count: usize,
-}
-impl AsRef<Self> for ObjectFunctionLocation {
-    fn as_ref(&self) -> &Self {
-        self
-    }
-}
 fn find_object_function(
     functions: &[impl AsRef<ObjectFunctionLocation>],
     machine: MachineId,
@@ -52,14 +27,7 @@ fn find_object_function(
         .map(AsRef::as_ref)
         .find(|row| row.machine == machine)
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Error {
-    Mismatch(&'static str),
-    Unsupported(&'static str),
-    ForeignCalls(ForeignCallPlacementError),
-    NativeCodeLayout(machine_code::code_layout::NativeCodeLayoutError),
-    Overflow,
-}
+
 fn host(value: u64) -> Result<usize, Error> {
     usize::try_from(value).map_err(|_| Error::Overflow)
 }
@@ -75,149 +43,131 @@ pub(crate) fn refuse_symbol_collision(
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FunctionObjectSections {
-    pub object: ObjectPlan,
-    pub relocations: RelocationPlan,
-    pub text_bytes: Vec<u8>,
-    pub data_bytes: Vec<u8>,
-    pub functions: Vec<ObjectFunctionLocation>,
-    pub foreign_calls: Vec<ObjectForeignCall>,
-    pub retained_entry_storage: ObjectSymbolHandle,
-    pub byte_literal_pool: Option<ObjectByteLiteralPool>,
-    pub code_descriptor_pool: Option<code_descriptors::ObjectCodeDescriptorPool>,
-    pub native_code_layout_pool: Option<native_code_layouts::NativeCodeLayoutPool>,
-}
-impl FunctionObjectSections {
-    pub(crate) fn assemble(source: &ObjectPublication) -> Result<Self, Error> {
-        let text = source.text();
-        let mut object = ObjectPlan::with_capacity(text.target, 1, text.functions.len());
-        let mut functions = Vec::with_capacity(text.functions.len());
-        for placed in &text.functions {
-            let offset = host(placed.section_offset)?;
-            let length = host(placed.byte_count)?;
-            let symbol = object.layout.symbols.insert(SymbolPlan {
-                name: if placed.machine == text.semantic_entry {
-                    entry_symbol_name(text.target)
-                } else {
-                    format!("omega_terminal_machine_{}", placed.machine.get())
-                },
-                section: SymbolSection::Section(SectionKind::Text),
-                offset,
-                size: length,
-                kind: SymbolKind::Function,
-            });
-            if placed.machine == text.semantic_entry {
-                object.layout.entry_symbol = symbol;
-            }
-            functions.push(ObjectFunctionLocation {
-                machine: placed.machine,
-                symbol,
-                text_offset: offset,
-                byte_count: length,
-            });
+pub(crate) fn assemble(source: &ObjectPublication) -> Result<FunctionObjectSections, Error> {
+    let text = source.text();
+    let mut object = ObjectPlan::with_capacity(text.target, 1, text.functions.len());
+    let mut functions = Vec::with_capacity(text.functions.len());
+    for placed in &text.functions {
+        let offset = host(placed.section_offset)?;
+        let length = host(placed.byte_count)?;
+        let symbol = object.layout.symbols.insert(SymbolPlan {
+            name: if placed.machine == text.semantic_entry {
+                entry_symbol_name(text.target)
+            } else {
+                format!("omega_terminal_machine_{}", placed.machine.get())
+            },
+            section: SymbolSection::Section(SectionKind::Text),
+            offset,
+            size: length,
+            kind: SymbolKind::Function,
+        });
+        if placed.machine == text.semantic_entry {
+            object.layout.entry_symbol = symbol;
         }
-        object.layout.function_unwinds = function_unwinds(source, &functions)?;
-        let profile = source.emission_facts().physical.contracts.profile();
-        let catalogs = source
+        functions.push(ObjectFunctionLocation {
+            machine: placed.machine,
+            symbol,
+            text_offset: offset,
+            byte_count: length,
+        });
+    }
+    object.layout.function_unwinds = function_unwinds(source, &functions)?;
+    let profile = source.emission_facts().physical.contracts.profile();
+    let catalogs = source
+        .emission_facts()
+        .physical
+        .contracts
+        .publication()
+        .code_catalogs();
+    let foreign_calls = crate::derive_normalized_foreign_call_custody(
+        source
             .emission_facts()
             .physical
-            .contracts
-            .publication()
-            .code_catalogs();
-        let foreign_calls = crate::derive_normalized_foreign_call_custody(
-            source
-                .emission_facts()
-                .physical
-                .foreign_calls
-                .as_ref()
-                .map_err(|error| Error::ForeignCalls(error.clone().into()))?,
-            source.text(),
-        )
-        .map_err(Error::ForeignCalls)?;
-        let mut text_bytes = fixed_activations::resolved_text(source, &foreign_calls)?.into_owned();
-        let private_identities = private_addresses::identities(
-            &foreign_calls,
-            &text.unresolved_image_addresses,
-            text.psi,
-        )?;
-        private_addresses::declare(&private_identities, &mut object)?;
-        let byte_literal_pool = byte_literals::place(source, &mut object, &mut text_bytes)?;
-        let (code_descriptor_pool, mut data_bytes) = code_descriptors::place(
-            catalogs,
-            &source.text().unresolved_image_addresses,
-            &mut object,
-        )?;
-        let native_code_layout_pool = native_code_layouts::place(
-            source
-                .native_code_layouts()
-                .map_err(Error::NativeCodeLayout)?
-                .as_ref(),
-            &source.text().unresolved_image_addresses,
-            &mut object,
-            &mut data_bytes,
-        )?;
-        let retained_entry_storage = image_residence::declare(
-            &source.text().unresolved_image_addresses,
-            &mut object,
-            profile,
-        )?;
-        object.layout.sections.insert(SectionPlan {
-            kind: SectionKind::Text,
-            size: text_bytes.len(),
-            alignment: host(text.section_alignment)?,
-        });
-        let calls = imports::placed_calls(source, &functions, &foreign_calls)?;
-        let (object, mut relocations) =
-            object
-                .with_import_relocations(&calls)
-                .map_err(|error| match error {
-                    crate::ImportRelocationError::Mismatch(reason) => Error::Mismatch(reason),
-                    crate::ImportRelocationError::Overflow => Error::Overflow,
-                })?;
-        if let Some(pool) = &byte_literal_pool {
-            relocations.extend(byte_literals::records(pool, &functions)?);
-        }
-        if let Some(pool) = &code_descriptor_pool {
-            relocations.extend(code_descriptors::records(pool, &functions)?);
-        }
-        if let Some(pool) = &native_code_layout_pool {
-            relocations.extend(native_code_layouts::records(pool, &functions)?);
-        }
-        relocations.extend(image_residence::records(
-            &source.text().unresolved_image_addresses,
-            retained_entry_storage,
-            &functions,
-        )?);
-        relocations.extend(private_addresses::records(
-            &text.unresolved_image_addresses,
-            &object,
-            &functions,
-            text.psi,
-        )?);
-        let bindings = source.bindings();
-        object.check_bindings(bindings).map_err(Error::Mismatch)?;
-        check_windows_internet_companion(
-            object
-                .layout
-                .normalized_imports
-                .iter()
-                .map(|symbol| symbol.locator.as_ref()),
-            bindings.windows_internet.is_some(),
-        )?;
-        Ok(Self {
-            object,
-            relocations,
-            text_bytes,
-            data_bytes,
-            functions,
-            foreign_calls,
-            retained_entry_storage,
-            byte_literal_pool,
-            code_descriptor_pool,
-            native_code_layout_pool,
-        })
+            .foreign_calls
+            .as_ref()
+            .map_err(|error| Error::ForeignCalls(error.clone().into()))?,
+        source.text(),
+    )
+    .map_err(Error::ForeignCalls)?;
+    let mut text_bytes = fixed_activations::resolved_text(source, &foreign_calls)?.into_owned();
+    let private_identities =
+        private_addresses::identities(&foreign_calls, &text.unresolved_image_addresses, text.psi)?;
+    private_addresses::declare(&private_identities, &mut object)?;
+    let byte_literal_pool = byte_literals::place(source, &mut object, &mut text_bytes)?;
+    let (code_descriptor_pool, mut data_bytes) = code_descriptors::place(
+        catalogs,
+        &source.text().unresolved_image_addresses,
+        &mut object,
+    )?;
+    let native_code_layout_pool = native_code_layouts::place(
+        source
+            .native_code_layouts()
+            .map_err(Error::NativeCodeLayout)?
+            .as_ref(),
+        &source.text().unresolved_image_addresses,
+        &mut object,
+        &mut data_bytes,
+    )?;
+    let retained_entry_storage = image_residence::declare(
+        &source.text().unresolved_image_addresses,
+        &mut object,
+        profile,
+    )?;
+    object.layout.sections.insert(SectionPlan {
+        kind: SectionKind::Text,
+        size: text_bytes.len(),
+        alignment: host(text.section_alignment)?,
+    });
+    let calls = imports::placed_calls(source, &functions, &foreign_calls)?;
+    let (object, mut relocations) =
+        object
+            .with_import_relocations(&calls)
+            .map_err(|error| match error {
+                crate::ImportRelocationError::Mismatch(reason) => Error::Mismatch(reason),
+                crate::ImportRelocationError::Overflow => Error::Overflow,
+            })?;
+    if let Some(pool) = &byte_literal_pool {
+        relocations.extend(byte_literals::records(pool, &functions)?);
     }
+    if let Some(pool) = &code_descriptor_pool {
+        relocations.extend(code_descriptors::records(pool, &functions)?);
+    }
+    if let Some(pool) = &native_code_layout_pool {
+        relocations.extend(native_code_layouts::records(pool, &functions)?);
+    }
+    relocations.extend(image_residence::records(
+        &source.text().unresolved_image_addresses,
+        retained_entry_storage,
+        &functions,
+    )?);
+    relocations.extend(private_addresses::records(
+        &text.unresolved_image_addresses,
+        &object,
+        &functions,
+        text.psi,
+    )?);
+    let bindings = source.bindings();
+    object.check_bindings(bindings).map_err(Error::Mismatch)?;
+    check_windows_internet_companion(
+        object
+            .layout
+            .normalized_imports
+            .iter()
+            .map(|symbol| symbol.locator.as_ref()),
+        bindings.windows_internet.is_some(),
+    )?;
+    Ok(FunctionObjectSections {
+        object,
+        relocations,
+        text_bytes,
+        data_bytes,
+        functions,
+        foreign_calls,
+        retained_entry_storage,
+        byte_literal_pool,
+        code_descriptor_pool,
+        native_code_layout_pool,
+    })
 }
 
 fn check_windows_internet_companion<'a>(
