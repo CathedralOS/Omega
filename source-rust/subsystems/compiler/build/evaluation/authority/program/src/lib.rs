@@ -12,6 +12,8 @@ use std::{
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(windows)]
+mod windows;
 
 const PRIVATE_BYTES: usize = 64 << 20;
 const WORKER: &str = "--omega-private-program-worker";
@@ -70,7 +72,12 @@ impl ReviewedProgram {
             linux::require_static_image(&bytes)?;
             Ok(Self(bytes.into()))
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        {
+            windows::require_pe_image(&bytes)?;
+            Ok(Self(bytes.into()))
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             Err(io::Error::other("this host cannot confine a Build program"))
         }
@@ -102,7 +109,12 @@ impl ReviewedProgram {
         {
             linux::run(&self.0, worker, &strings, files, timeout, false)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        {
+            let _ = worker;
+            windows::run(&self.0, &strings, files, timeout)
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             let _ = (worker, files, timeout, strings, &self.0);
             Err(io::Error::other("this host cannot confine a Build program"))
@@ -126,7 +138,12 @@ pub fn require_host(worker: &Path) -> io::Result<()> {
         }
         Ok(())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let _ = worker;
+        windows::require_host()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = worker;
         Err(io::Error::other("this host cannot confine a Build program"))

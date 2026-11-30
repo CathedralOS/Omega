@@ -81,6 +81,7 @@ pub(crate) struct TerminalBuildFilesystemHost {
         semantic_vocabulary::BoundaryMachineId,
         file_result::FileResult,
     )>,
+    incoming_directories: BuildDirectoryMappings,
     account: EvaluationInvocationAccount,
     machine_name: String,
     activation: Mutex<Option<FilesystemActivation>>,
@@ -142,11 +143,16 @@ impl TerminalBuildFilesystemHost {
                 None
             } else {
                 Some(FilesystemFacets {
-                    directories: crate::host::requests::build_facet(artifact, original, "directories")?,
+                    directories: crate::host::requests::build_facet(
+                        artifact,
+                        original,
+                        "directories",
+                    )?,
                     source: crate::host::requests::build_facet(artifact, original, "source")?,
                     output: original_output.clone(),
                 })
             },
+            incoming_directories: scope.directories().clone(),
             account: account.clone(),
             machine_name: machine_name.to_owned(),
             activation: Mutex::new(activation),
@@ -155,6 +161,29 @@ impl TerminalBuildFilesystemHost {
 
     pub(super) fn program_file_account(&self) -> &EvaluationInvocationAccount {
         &self.account
+    }
+
+    /// Forward an incoming directory mapping read-only under a child's remapped
+    /// guest path when this activation holds a mount covering `from`.
+    pub(super) fn try_forward_readonly_directory(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Result<Option<BuildDirectoryMappings>, String> {
+        if self
+            .incoming_directories
+            .resolve_entry(from.as_bytes())
+            .is_err()
+        {
+            return Ok(None);
+        }
+        let remounted = self
+            .incoming_directories
+            .remount(from, to, DirectoryAccess::ReadOnly, |dir, rel| {
+                dir.subtree(rel)
+            })
+            .map_err(|error| format!("cannot remap directory `{from}` to `{to}`: {error}"))?;
+        Ok(Some(remounted))
     }
 
     pub(super) fn with_program_files<T>(
@@ -256,8 +285,15 @@ impl TerminalBuildFilesystemHost {
             .transpose()
     }
 
-    fn source_root(&self, value: &TerminalStructuralValue) -> Result<FilesystemGrantRootIdentity, String> {
-        if self.facets.as_ref().is_some_and(|facets| value == &facets.source) {
+    fn source_root(
+        &self,
+        value: &TerminalStructuralValue,
+    ) -> Result<FilesystemGrantRootIdentity, String> {
+        if self
+            .facets
+            .as_ref()
+            .is_some_and(|facets| value == &facets.source)
+        {
             Ok(BUILD_SOURCE_ROOT_IDENTITY)
         } else {
             Err("BuildSource operation requires an issued input facet".into())
@@ -442,22 +478,40 @@ impl FilesystemAdapter {
             }
             Operation::MapDirectory | Operation::ForwardDirectory => {
                 let prefix = structural(0)?;
-                let previous = markers.iter().position(|marker| marker.value == *prefix && matches!(marker.kind, MarkerKind::Directory { .. }));
-                let guest = std::str::from_utf8(bytes(2)?).map_err(|_| "guest directory is not UTF-8")?;
-                let Some(TerminalScalarValue::Boolean(writable)) = arguments.first() else { return Err("directory mapping requires a Boolean access choice".into()) };
-                let access = if *writable { DirectoryAccess::ReadWrite } else { DirectoryAccess::ReadOnly };
+                let previous = markers.iter().position(|marker| {
+                    marker.value == *prefix && matches!(marker.kind, MarkerKind::Directory { .. })
+                });
+                let guest =
+                    std::str::from_utf8(bytes(2)?).map_err(|_| "guest directory is not UTF-8")?;
+                let Some(TerminalScalarValue::Boolean(writable)) = arguments.first() else {
+                    return Err("directory mapping requires a Boolean access choice".into());
+                };
+                let access = if *writable {
+                    DirectoryAccess::ReadWrite
+                } else {
+                    DirectoryAccess::ReadOnly
+                };
                 let (grants, storage, retained) = if action == Operation::ForwardDirectory {
-                    let from = std::str::from_utf8(bytes(1)?).map_err(|_| "current guest directory is not UTF-8")?;
+                    let from = std::str::from_utf8(bytes(1)?)
+                        .map_err(|_| "current guest directory is not UTF-8")?;
                     let (grants, storage) = runtime.forward_directory(from, guest, access)?;
                     (grants, Some(storage), 0)
                 } else {
                     let (root, relative) = path(1)?;
                     let view = runtime.runtime_directory(root, relative, access)?;
                     let mut grants = BuildDirectoryMappings::default();
-                    grants.insert(guest, view, access).map_err(|error| format!("invalid successor directory mapping {guest}: {error}"))?;
+                    grants.insert(guest, view, access).map_err(|error| {
+                        format!("invalid successor directory mapping {guest}: {error}")
+                    })?;
                     (grants, None, guest.len() + relative.len())
                 };
-                mint(markers, &self.host.account, result, retained, || Ok(MarkerKind::Directory { previous, grants, _rows: storage }))
+                mint(markers, &self.host.account, result, retained, || {
+                    Ok(MarkerKind::Directory {
+                        previous,
+                        grants,
+                        _rows: storage,
+                    })
+                })
             }
             Operation::Open => {
                 let root = self.host.source_root(structural(0)?)?;

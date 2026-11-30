@@ -181,21 +181,11 @@ impl RestrictedBuildBounds {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProgramDeclarationOwner {
-    /// The request row is already scoped to the exact requesting occurrence.
-    RequestingSource,
-    Package([u8; 32]),
-    Toolchain([u8; 32]),
-}
-
-/// Portable review meaning for one demanded program. The installed image
-/// digest binds its runtime too on hosts admitting only static executables.
+/// Portable review meaning for one bound executable grant. The installed image
+/// digest pins its bytes at grant creation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestrictedProgramLaunch {
-    pub owner: ProgramDeclarationOwner,
-    pub declaration: String,
-    pub file: String,
+    pub logical_path: String,
     pub image_sha256: [u8; 32],
     pub readable: Vec<Vec<u8>>,
     pub writable: Vec<Vec<u8>>,

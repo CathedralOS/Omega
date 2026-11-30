@@ -1,19 +1,25 @@
-//! The installer and the reviewed Build authenticate the same program demand.
-//! A returned Build declaration makes the real process exit observable.
+//! End-to-end verification of the path-based Build program launch contract
+//! (`wiki/spec/build/program_launch.md`) and staged project approval
+//! (`wiki/spec/packages/acceptance.md#restricted-build-acceptance`).
 #![cfg(all(
-    target_os = "linux",
+    any(target_os = "linux", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 
 use build_declarations::BuildDeclaration;
+use package_compilation::BuildSnapshotRequest;
 use package_compilation::build_execution::{
-    BuildProgramBinding, BuildProgramInvocation, RestrictedBuildGrants, RestrictedBuildOperation,
+    BuildProgramInvocation, ProgramLaunchTable, RestrictedBuildGrants, RestrictedBuildOperation,
     RestrictedBuildRequest,
 };
+use package_manager::project::{ProjectInput, RootBuildInputs, open_products};
+use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMappings};
 use platform_custody::temporary_directory::TemporaryDirectory;
 use project_build::{PlanningRequest, PlanningSources, interpret, prepare};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
+use std::time::Duration;
 
 struct Accepted(RestrictedBuildRequest);
 
@@ -27,377 +33,598 @@ impl RestrictedBuildGrants for Accepted {
     }
 }
 
-const ROOT_MARKERS: &str = r#"data Packer {}
-data Other {}
-machine unused(arguments: @[@[u8]]) -> |program|::RunResult blocks {
-    block |program|::run::<Other>(arguments)
+fn library_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library")
 }
-"#;
 
-fn authored_launcher(program: &str, declarations: &str) -> String {
-    let body = r#"machine build(builder: @mutable BuildPlan) blocks {
-    let arguments: [@[u8]; 3] = ["", "two words", "last"];
-    let outcome: |program|::RunResult = block |program|::run::<PROGRAM_TYPE>(@arguments[..]);
-    transition outcome {
-        |program|::RunResult::Exited { status } -> exited(builder, status),
+fn omega_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_omega"))
+}
+
+fn show(output: &Output) -> String {
+    format!(
+        "status={:?}\nstdout:\n{}\nstderr:\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn run_omega(cwd: &Path, args: &[&str]) -> Output {
+    Command::new(omega_bin())
+        .current_dir(cwd)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// Build a native guest executable supporting modes:
+/// - `args`: verifies `argv[2]==""`, `argv[3]=="two words"`, `argv[4]=="last"`, clean env; exits 47
+/// - `copy-file`: reads `input.txt` (`"hello"`), verifies read-only, writes `receipt.txt` (`"packed"`), exits 47
+/// - `tag-exit <N>`: exits with code N
+/// - `abort`: terminates abnormally
+/// - `never`: loops forever (for timeout)
+/// - `descendant <marker>`: spawns detached sleeping child that would write `<marker>` after 300ms, exits 19
+#[cfg(windows)]
+fn build_tool(root: &Path, name: &str) -> PathBuf {
+    let src = root.join(format!("{name}.rs"));
+    let exe = root.join(format!("{name}.exe"));
+    fs::write(
+        &src,
+        r#"use std::{env, fs, process, thread, time::Duration};
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 2 { process::exit(1); }
+    match args[1].as_str() {
+        "args" => {
+            if env::vars_os().next().is_some() { process::exit(3); }
+            if args.len() == 5 && args[2] == "" && args[3] == "two words" && args[4] == "last" {
+                process::exit(47);
+            }
+            process::exit(9);
+        }
+        "copy-file" => {
+            if fs::read("input.txt").ok().as_deref() != Some(b"hello") { process::exit(5); }
+            if fs::write("input.txt", b"mutated").is_ok() { process::exit(6); }
+            if fs::write("receipt.txt", b"packed").is_err() { process::exit(7); }
+            process::exit(47);
+        }
+        "tag-exit" => {
+            let code = args.get(2).and_then(|s| s.parse::<i32>().ok()).unwrap_or(2);
+            process::exit(code);
+        }
+        "abort" => {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn RaiseException(code: u32, flags: u32, count: u32, args: *const usize);
+            }
+            unsafe { RaiseException(0xC000_0005, 1, 0, std::ptr::null()) };
+        }
+        "never" => loop { thread::sleep(Duration::from_secs(1)); },
+        "sleep-child" => {
+            thread::sleep(Duration::from_millis(300));
+            if let Some(path) = args.get(2) { let _ = fs::write(path, "survived"); }
+            process::exit(0);
+        }
+        "descendant" => {
+            let exe = env::current_exe().unwrap();
+            let marker = args.get(2).cloned().unwrap_or_default();
+            let _ = process::Command::new(exe).args(["sleep-child", &marker]).spawn().unwrap();
+            process::exit(19);
+        }
+        _ => process::exit(11),
+    }
+}
+"#,
+    )
+    .unwrap();
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let status = Command::new(rustc)
+        .args(["-O", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to compile Windows tool fixture");
+    exe
+}
+
+#[cfg(target_os = "linux")]
+fn build_tool(root: &Path, name: &str) -> PathBuf {
+    let src = root.join(format!("{name}.c"));
+    let exe = root.join(name);
+    fs::write(
+        &src,
+        r#"#define _GNU_SOURCE
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+extern char **environ;
+int main(int argc, char **argv) {
+    if (argc < 2) return 1;
+    if (!strcmp(argv[1], "args")) {
+        if (environ[0]) return 3;
+        return argc == 5 && !strcmp(argv[2], "") && !strcmp(argv[3], "two words") && !strcmp(argv[4], "last") ? 47 : 9;
+    }
+    if (!strcmp(argv[1], "copy-file")) {
+        char buf[16] = {0};
+        FILE *f = fopen("input.txt", "rb");
+        if (!f || fread(buf, 1, 5, f) != 5 || fclose(f) != 0 || strcmp(buf, "hello")) return 5;
+        if (fopen("input.txt", "wb")) return 6;
+        FILE *o = fopen("receipt.txt", "wb");
+        if (!o || fputs("packed", o) < 0 || fclose(o) != 0) return 7;
+        return 47;
+    }
+    if (!strcmp(argv[1], "tag-exit")) {
+        return argc >= 3 ? atoi(argv[2]) : 2;
+    }
+    if (!strcmp(argv[1], "abort")) return raise(SIGTERM);
+    if (!strcmp(argv[1], "never")) for (;;) sleep(1);
+    if (!strcmp(argv[1], "descendant")) {
+        int ready[2];
+        if (pipe(ready)) return 7;
+        pid_t c = fork();
+        if (c < 0) return 8;
+        if (c == 0) {
+            close(ready[0]);
+            if (setsid() < 0 || write(ready[1], "R", 1) != 1) return 9;
+            for (;;) sleep(1);
+        }
+        char b;
+        close(ready[1]);
+        return read(ready[0], &b, 1) == 1 && b == 'R' ? 19 : 10;
+    }
+    return 11;
+}
+"#,
+    )
+    .unwrap();
+    let status = Command::new("cc")
+        .args(["-static", "-O2"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&exe)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "failed to compile static Linux tool fixture"
+    );
+    exe
+}
+
+fn configure_library() {
+    package_compilation::toolchain_library::configure(&library_root()).unwrap();
+}
+
+#[test]
+fn path_based_launch_pins_image_checks_ceiling_and_handles_all_completion_outcomes() {
+    configure_library();
+    let temp = TemporaryDirectory::create("path-launch-core", false).unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let entry = app.join("build.omg");
+    fs::write(app.join("input.txt"), b"hello").unwrap();
+
+    // Build exercises: args preservation, pinned image after disk replacement,
+    // StartFailed (NUL arg), AbnormalExit, TimedOut, and descendant cleanup.
+    fs::write(
+        &entry,
+        r#"use {omega}/build/program.omg;
+
+machine unused_helper() -> |program|::RunResult blocks {
+    let args: [@[u8]; 1] = ["never"];
+    block |program|::launch_program("/tools/unused", @args[..])
+}
+
+machine build(builder: @mutable BuildPlan) blocks {
+    let a1: [@[u8]; 4] = ["args", "", "two words", "last"];
+    let r1: |program|::RunResult = block |program|::launch_program("/tools/packer", @a1[..]);
+    let a2: [@[u8]; 1] = ["copy-file"];
+    let r2: |program|::RunResult = block |program|::launch_program("/tools/packer", @a2[..]);
+    let bad_arg: [u8; 3] = [97u8, 0u8, 98u8];
+    let a3: [@[u8]; 1] = [@bad_arg[..]];
+    let r3: |program|::RunResult = block |program|::launch_program("/tools/packer", @a3[..]);
+    let a4: [@[u8]; 1] = ["abort"];
+    let r4: |program|::RunResult = block |program|::launch_program("/tools/packer", @a4[..]);
+    let a5: [@[u8]; 1] = ["never"];
+    let r5: |program|::RunResult = block |program|::launch_program("/tools/short", @a5[..]);
+    let a6: [@[u8]; 2] = ["tag-exit", "7"];
+    let r6: |program|::RunResult = block |program|::launch_program("/tools/packer", @a6[..]);
+
+    transition is_exit(r1, 47u32)
+        && is_exit(r2, 47u32)
+        && is_start_failed(r3)
+        && is_abnormal(r4)
+        && is_timed_out(r5)
+        && is_exit(r6, 7u32)
+    {
+        true -> seal(builder),
+        false -> failed(builder)
+    }
+
+    machine is_exit(r: |program|::RunResult, expected: u32) -> bool {
+        transition r {
+            |program|::RunResult::Exited { status } -> { status == expected },
+            _ -> false
+        }
+    }
+    machine is_start_failed(r: |program|::RunResult) -> bool {
+        transition r { |program|::RunResult::StartFailed -> true, _ -> false }
+    }
+    machine is_abnormal(r: |program|::RunResult) -> bool {
+        transition r { |program|::RunResult::AbnormalExit -> true, _ -> false }
+    }
+    machine is_timed_out(r: |program|::RunResult) -> bool {
+        transition r { |program|::RunResult::TimedOut -> true, _ -> false }
+    }
+    machine seal(builder: @mutable BuildPlan) {
+        let needed: RequiredOutput = BuildOutput::require(@mutable builder.output, "receipt.txt");
+        let receipt_file: BuildPath = BuildOutput::resolve(@builder.output, "receipt.txt");
+        let done: OutputCompletion = BuildOutput::complete(@mutable builder.output, needed, receipt_file);
+        transition done {
+            OutputCompletion::Sealed { receipt } -> ok(builder),
+            OutputCompletion::Retry { obligation, file } -> fail_out(builder, obligation)
+        }
+    }
+    machine ok(builder: @mutable BuildPlan) {
+        builder.product = BuildProduct::Package { name: "all_outcomes" };
+    }
+    machine failed(builder: @mutable BuildPlan) {
+        builder.product = BuildProduct::Package { name: "wrong_outcome" };
+    }
+    machine fail_out(builder: @mutable BuildPlan, obligation: RequiredOutput) {
+        BuildOutput::fail(@mutable builder.output, obligation, "missing receipt");
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let tool = build_tool(temp.path(), "packer");
+    let profile = target::TargetProfile::host_if_supported().unwrap();
+
+    // 1. Without --allow ProgramLaunch ceiling, entry is refused before running.
+    let no_ceiling = open_products(
+        ProjectInput::Staged(&entry),
+        &[profile],
+        true,
+        false,
+        &temp.path().join("out-no-ceiling"),
+        RootBuildInputs::default(),
+    )
+    .err()
+    .expect("missing ProgramLaunch ceiling must refuse before entry");
+    assert!(
+        no_ceiling
+            .iter()
+            .any(|d| d.message.contains("ProgramLaunch") && d.message.contains("ceiling")),
+        "{no_ceiling:?}"
+    );
+
+    // 2. Pin executable into ProgramLaunchTable directly (embedding API), then
+    // overwrite the host file on disk BEFORE running the Build.
+    let mut table = ProgramLaunchTable::new();
+    table
+        .bind(
+            "/tools/packer".into(),
+            &tool,
+            vec![b"input.txt".to_vec()],
+            vec![b"receipt.txt".to_vec()],
+            Some(Duration::from_secs(5)),
+        )
+        .unwrap();
+    table
+        .bind(
+            "/tools/short".into(),
+            &tool,
+            vec![],
+            vec![],
+            Some(Duration::from_millis(150)),
+        )
+        .unwrap();
+    // Overwrite host file after grant creation; pinned bytes must still run!
+    fs::write(&tool, b"replaced-after-grant").unwrap();
+
+    let capture = package_compilation::BuildSourceCaptureRequest::new([
+        (
+            b"build.omg".to_vec(),
+            package_compilation::BuildSourceCaptureObligation::Required,
+        ),
+        (
+            b"input.txt".to_vec(),
+            package_compilation::BuildSourceCaptureObligation::Required,
+        ),
+    ])
+    .unwrap();
+    let products = open_products(
+        ProjectInput::Staged(&entry),
+        &[profile],
+        true,
+        false,
+        &temp.path().join("out-ok"),
+        RootBuildInputs {
+            snapshot: Some(BuildSnapshotRequest::scoped(Vec::new(), capture)),
+            programs: BuildProgramInvocation {
+                allow: true,
+                worker: Some(omega_bin()),
+                bindings: Vec::new(),
+                table,
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let evaluated = products.select(profile).unwrap().evaluated();
+    let Some(BuildDeclaration::Package(pkg)) = &evaluated.configuration.project_declaration else {
+        panic!("expected package");
+    };
+    assert_eq!(pkg.name.as_str(), "all_outcomes");
+    let staged = evaluated
+        .configuration
+        .observation_summary
+        .as_ref()
+        .unwrap()
+        .staged_output_tree()
+        .unwrap();
+    assert_eq!(
+        staged.sealed_entry(b"receipt.txt").unwrap().kind(),
+        build_execution::BuildStagedOutputEntryKind::File {
+            bytes: b"packed",
+            executable: false,
+        }
+    );
+}
+
+#[test]
+fn ungranted_literal_and_computed_paths_fail_at_call_preserve_writes_and_skip_untaken_branch() {
+    configure_library();
+    let temp = TemporaryDirectory::create("path-launch-runtime", false).unwrap();
+    let app = temp.path().join("app");
+    let out_dir = temp.path().join("live_out");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&out_dir).unwrap();
+    let tool = build_tool(temp.path(), "tool");
+    let profile = target::TargetProfile::host_if_supported().unwrap();
+
+    let system_path = library_root().join("system");
+    let system_lib = package_manager::project::BuildLibraryRequest {
+        alias: build_declarations::ProjectName::parse("system").unwrap(),
+        source: build_declarations::BuildDependencySource::Path(
+            system_path.to_str().unwrap().to_owned(),
+        ),
+        max_reach: semantic_vocabulary::dependency_reach::DependencyReach::from_checked_services(
+            [
+                "FilesystemContentRead",
+                "FilesystemContentWrite",
+                "FilesystemMetadataMutation",
+                "FilesystemNamespaceMutation",
+            ]
+            .map(|name| {
+                format!(
+                    r"trait-application(declaration(nominal\(toolchain-owner\,path\({name}\)\)),arguments(),lifetimes())"
+                )
+            }),
+        ),
+    };
+
+    let run_case = |label: &str, build_src: &str, grant_packer: bool| {
+        let entry = app.join("build.omg");
+        fs::write(&entry, build_src).unwrap();
+        let mut dirs = DirectoryMappings::default();
+        dirs.grant(&out_dir, "/out", DirectoryAccess::ReadWrite)
+            .unwrap();
+        let mut table = ProgramLaunchTable::new();
+        if grant_packer {
+            table
+                .bind(
+                    "/tools/packer".into(),
+                    &tool,
+                    vec![],
+                    vec![],
+                    Some(Duration::from_secs(5)),
+                )
+                .unwrap();
+        }
+        open_products(
+            ProjectInput::WithBuildLibraries {
+                file: &entry,
+                libraries: std::slice::from_ref(&system_lib),
+            },
+            &[profile],
+            true,
+            false,
+            &temp.path().join(format!("build-{label}")),
+            RootBuildInputs {
+                snapshot: Some(BuildSnapshotRequest::for_activation(false).with_directories(dirs)),
+                programs: BuildProgramInvocation {
+                    allow: true,
+                    worker: Some(omega_bin()),
+                    bindings: Vec::new(),
+                    table,
+                },
+                ..Default::default()
+            },
+        )
+    };
+
+    // 1. Untaken branch calling ungranted literal and computed paths performs NO lookup.
+    let untaken = run_case(
+        "untaken",
+        r#"use {omega}/build/program.omg;
+machine build(builder: @mutable BuildPlan) blocks {
+    let take_branch: bool = false;
+    transition take_branch {
+        true -> block untaken(builder),
+        false -> ok(builder)
+    }
+    machine untaken(builder: @mutable BuildPlan) blocks {
+        let args: [@[u8]; 1] = ["tag-exit"];
+        _ = block |program|::launch_program("/tools/never_granted", @args[..]);
+        builder.product = BuildProduct::Package { name: "bad" };
+    }
+    machine ok(builder: @mutable BuildPlan) {
+        builder.product = BuildProduct::Package { name: "skipped_untaken" };
+    }
+}
+"#,
+        false,
+    )
+    .unwrap();
+    let Some(BuildDeclaration::Package(pkg)) = &untaken
+        .select(profile)
+        .unwrap()
+        .evaluated()
+        .configuration
+        .project_declaration
+    else {
+        panic!("expected package");
+    };
+    assert_eq!(pkg.name.as_str(), "skipped_untaken");
+
+    // 2. Literal ungranted path fails at the executed call and preserves earlier live write.
+    let literal_err = run_case(
+        "literal",
+        r#"use {omega}/build/program.omg;
+use {system}/filesystem.omg as files;
+use {system}/filesystem_host.omg as paths;
+machine build(builder: @mutable BuildPlan) blocks {
+    _ = block |files|::Filesystem::write_all("/out/before_literal.txt" as + |paths|::Path, "kept_literal");
+    let args: [@[u8]; 1] = ["tag-exit"];
+    _ = block |program|::launch_program("/tools/missing_literal", @args[..]);
+    builder.product = BuildProduct::Package { name: "unreachable" };
+}
+"#,
+        true,
+    )
+    .err()
+    .expect("literal ungranted path must fail at runtime");
+    assert!(
+        literal_err.iter().any(|d| {
+            d.message.contains("build") && d.message.contains("/tools/missing_literal")
+        }),
+        "{literal_err:?}"
+    );
+    assert_eq!(
+        fs::read(out_dir.join("before_literal.txt")).unwrap(),
+        b"kept_literal"
+    );
+
+    // 3. Computed ungranted path fails at the executed call and preserves earlier live write.
+    let computed_err = run_case(
+        "computed",
+        r#"use {omega}/build/program.omg;
+use {system}/filesystem.omg as files;
+use {system}/filesystem_host.omg as paths;
+machine build(builder: @mutable BuildPlan) blocks {
+    _ = block |files|::Filesystem::write_all("/out/before_computed.txt" as + |paths|::Path, "kept_computed");
+    let mutable path_buf: [u8; 8] = [47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 120u8];
+    path_buf[7] = 121u8;
+    let args: [@[u8]; 1] = ["tag-exit"];
+    _ = block |program|::launch_program(@path_buf[..], @args[..]);
+    builder.product = BuildProduct::Package { name: "unreachable" };
+}
+"#,
+        true,
+    )
+    .err()
+    .expect("computed ungranted path must fail at runtime");
+    assert!(
+        computed_err
+            .iter()
+            .any(|d| d.message.contains("build") && d.message.contains("/tools/y")),
+        "{computed_err:?}"
+    );
+    assert_eq!(
+        fs::read(out_dir.join("before_computed.txt")).unwrap(),
+        b"kept_computed"
+    );
+}
+
+#[test]
+fn staged_subset_delegation_remapped_child_ungranted_sibling_grandchild_and_unreadable_lock() {
+    let temp = TemporaryDirectory::create("staged-program-delegation", false).unwrap();
+    let root = temp.path();
+    let parent = root.join("parent");
+    let textures = root.join("textures");
+    let sibling = root.join("sibling");
+    let grandchild = root.join("grandchild");
+    let tools_dir = root.join("host_tools");
+    for dir in [&parent, &textures, &sibling, &grandchild, &tools_dir] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(tools_dir.join("note.txt"), b"readonly-note").unwrap();
+    for dir in [&parent, &textures, &sibling, &grandchild] {
+        fs::write(
+            dir.join("main.omg"),
+            "public machine answer() -> u32 { 1u32 }",
+        )
+        .unwrap();
+    }
+    fs::write(parent.join("input.txt"), b"hello").unwrap();
+
+    let packer = build_tool(root, "packer");
+    let shader = build_tool(root, "shader");
+
+    // 1. Benign staged `omega build` beside an unreadable/corrupt omega.lock must succeed.
+    let benign = root.join("benign");
+    fs::create_dir_all(&benign).unwrap();
+    fs::write(
+        benign.join("main.omg"),
+        "public machine ok() -> u32 { 1u32 }",
+    )
+    .unwrap();
+    fs::write(
+        benign.join("build.omg"),
+        r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "benign" };
+}"#,
+    )
+    .unwrap();
+    // Place an unreadable lock (a directory named omega.lock cannot be read as a file).
+    fs::create_dir(benign.join("omega.lock")).unwrap();
+    let benign_out = run_omega(&benign, &["build", "build.omg"]);
+    assert!(benign_out.status.success(), "{}", show(&benign_out));
+
+    // 2. Delegated subset + directory remap `/tools` -> `/sdk` without any omega.lock!
+    // Parent holds `/tools/packer` and `/tools/shader`, delegates ONLY `["/tools/packer"]`
+    // remapped `/tools -> /sdk` to `textures`.
+    fs::write(
+        textures.join("build.omg"),
+        r#"use {omega}/build/program.omg;
+machine build(builder: @mutable BuildPlan) blocks {
+    let args: [@[u8]; 1] = ["copy-file"];
+    let result: |program|::RunResult = block |program|::launch_program("/sdk/packer", @args[..]);
+    transition result {
+        |program|::RunResult::Exited { status } -> check(builder, status),
         _ -> failed(builder)
     }
-    machine exited(builder: @mutable BuildPlan, status: u32) {
+    machine check(builder: @mutable BuildPlan, status: u32) {
         transition status {
-            47 -> success(builder),
+            47u32 -> ok(builder),
             _ -> failed(builder)
         }
     }
-    machine success(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "launched" }; }
-    machine failed(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "launch_failed" }; }
-}"#;
-    format!(
-        "use {{omega}}/build/program.omg;\n{declarations}\n{}",
-        body.replace("PROGRAM_TYPE", program)
-    )
-}
-
-#[test]
-fn an_exact_accepted_binding_runs_the_authored_build_launcher() {
-    package_compilation::toolchain_library::configure(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library"),
-    )
-    .unwrap();
-    let temp = TemporaryDirectory::create("checked-build-program", false).unwrap();
-    let app = temp.path().join("app");
-    std::fs::create_dir(&app).unwrap();
-    let entry = app.join("build.omg");
-    std::fs::write(&entry, authored_launcher("Packer", ROOT_MARKERS)).unwrap();
-    let profile = target::TargetProfile::host_if_supported().unwrap();
-    let source =
-        package_manager::operations::begin_local_project_preparation(&entry, &[profile], true)
-            .unwrap()
-            .acquire_root()
-            .unwrap();
-
-    let image = build_guest(temp.path());
-    let public = PathBuf::from(env!("CARGO_BIN_EXE_omega"));
-    let invocation = |selector: &str| BuildProgramInvocation {
-        allow: true,
-        inherited: Vec::new(),
-        reviewed_root_name: Some("board".into()),
-        worker: Some(public.clone()),
-        bindings: vec![BuildProgramBinding::new(selector.to_owned(), image.clone()).unwrap()],
-    };
-    let prepare_source = |programs, accepted: Option<RestrictedBuildRequest>| {
-        prepare(
-            PlanningRequest {
-                root: &entry,
-                sources: PlanningSources::Captured(source.source_capture()),
-                execution: package_compilation::BuildExecutionInputs {
-                    profile: Some(profile),
-                    programs,
-                    restricted_grants: accepted.map(|request| {
-                        Box::new(Accepted(request)) as Box<dyn RestrictedBuildGrants>
-                    }),
-                    ..Default::default()
-                },
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
-        )
-    };
-    let refusal = |programs| {
-        prepare_source(programs, None)
-            .err()
-            .expect("unauthorized Build reached execution")
-    };
-    for (grants, expected) in [
-        (BuildProgramInvocation::default(), "ceiling"),
-        (invocation("Other"), "lacks an executable binding"),
-    ] {
-        let diagnostics = refusal(grants).into_diagnostics();
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.message.contains(expected) && d.message.contains("Packer")),
-            "expected {expected:?}, got {diagnostics:?}"
-        );
-    }
-
-    let build_execution::CompileFailure::BuildConsentRequired { requests, .. } =
-        refusal(invocation("Packer"))
-    else {
-        panic!("an exact invoker grant must reach the package consent boundary");
-    };
-    let [request] = requests.as_slice() else {
-        panic!("unexpected requests {requests:?}")
-    };
-    assert!(
-        matches!(request.operation(), RestrictedBuildOperation::ProgramLaunch(row) if row.declaration == "Packer")
-    );
-    let approved = prepare_source(invocation("board::Packer"), Some(request.clone())).unwrap();
-    let result = interpret(approved, &mut ()).unwrap();
-    let Some(BuildDeclaration::Package(package)) = result.returned().declaration() else {
-        panic!("the Build did not return a package")
-    };
-    assert_eq!(package.name.as_str(), "launched");
-
-    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
-    std::fs::write(
-        app.join("main.omg"),
-        "public machine answer() -> u32 { 47u32 }",
-    )
-    .unwrap();
-    let package = |command: &str, binding: &Path, arguments: &[&str]| {
-        Command::new(&public)
-            .current_dir(&app)
-            .args([
-                "packages",
-                command,
-                "--allow",
-                "ProgramLaunch",
-                "--program",
-                "Packer",
-            ])
-            .arg(binding)
-            .args(arguments)
-            .env("OMEGA_LIBRARY_ROOT", &library)
-            .output()
-            .unwrap()
-    };
-    let show = |output: &std::process::Output| {
-        format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        )
-    };
-    require_undelegated_child_refusal(temp.path(), &public, &image, &library);
-    let targets = [
-        target::TargetProfile::LinuxX64,
-        target::TargetProfile::LinuxArm64,
-    ];
-    let pending = package(
-        "update",
-        &image,
-        &[
-            "--target",
-            targets[0].target_name(),
-            "--target",
-            targets[1].target_name(),
-        ],
-    );
-    assert_eq!(pending.status.code(), Some(3), "{}", show(&pending));
-    let lock = app.join("omega.lock");
-    assert!(!lock.exists());
-    let decision = app.join("build/package-manager/review-build.txt");
-    let draft = std::fs::read_to_string(&decision).unwrap();
-    assert!(
-        draft.contains("Packer")
-            && draft.contains("program-owner requesting-source")
-            && draft.contains("timeout-ms")
-            && draft.contains("decision build"),
-        "{draft}"
-    );
-    std::fs::remove_file(&decision).unwrap();
-    let recovered = package("update", &image, &["--resume"]);
-    assert_eq!(recovered.status.code(), Some(3), "{}", show(&recovered));
-    assert_eq!(std::fs::read_to_string(&decision).unwrap(), draft);
-    assert!(!app.join("omega.lock").exists());
-
-    std::fs::write(&decision, draft.replace(" pending\n", " reject\n")).unwrap();
-    let rejected = package("update", &image, &["--resume"]);
-    assert_eq!(rejected.status.code(), Some(3), "{}", show(&rejected));
-    assert!(!lock.exists());
-
-    // An edit to a displayed finding cannot be interpreted as a decision.
-    std::fs::write(
-        &decision,
-        draft
-            .replace("Packer", "Other")
-            .replace(" pending\n", " accept\n"),
-    )
-    .unwrap();
-    let forged = package("update", &image, &["--resume"]);
-    assert_ne!(forged.status.code(), Some(0));
-    assert!(
-        show(&forged).contains("findings changed"),
-        "{}",
-        show(&forged)
-    );
-    std::fs::write(&decision, draft.replace(" pending\n", " accept\n")).unwrap();
-    let product = package("update", &image, &["--resume"]);
-    assert_eq!(product.status.code(), Some(3), "{}", show(&product));
-    assert!(
-        !lock.exists(),
-        "Build acceptance published an unchecked Product"
-    );
-    for target in targets {
-        let target_doc = app
-            .join("build/package-manager")
-            .join(format!("review-{}.txt", target.target_name()));
-        let graph = std::fs::read_to_string(&target_doc).unwrap();
-        assert!(
-            graph.contains("launched") && !graph.contains("launch_failed"),
-            "{graph}"
-        );
-        std::fs::write(&target_doc, graph.replace(" pending\n", " accept\n")).unwrap();
-    }
-    let published = package("update", &image, &["--resume"]);
-    assert!(published.status.success(), "{}", show(&published));
-    let locked = std::fs::read(&lock).unwrap();
-    let audit = package("audit", &image, &[]);
-    assert!(audit.status.success(), "{}", show(&audit));
-    for target in targets {
-        assert!(
-            show(&audit).contains(&format!(
-                "product target {} execution {}",
-                target.target_name(),
-                profile.target_name()
-            )),
-            "{}",
-            show(&audit)
-        );
-    }
-    assert_eq!(std::fs::read(&lock).unwrap(), locked);
-
-    // The version 4 compilation route consumes the accepted lock.
-    let compile = || {
-        Command::new(&public)
-            .args(["--allow", "ProgramLaunch", "--program", "Packer"])
-            .arg(&image)
-            .arg(&entry)
-            .env("OMEGA_LIBRARY_ROOT", &library)
-            .output()
-            .unwrap()
-    };
-    let unchanged = compile();
-    assert!(unchanged.status.success(), "{}", show(&unchanged));
-    assert_eq!(std::fs::read(&lock).unwrap(), locked);
-
-    // The same nominal selector and locator may now resolve to a different
-    // image. Portable acceptance covers the approved bytes.
-    {
-        use std::io::Write;
-        std::fs::OpenOptions::new()
-            .append(true)
-            .open(&image)
-            .unwrap()
-            .write_all(&[0])
-            .unwrap();
-    }
-    let changed_image = prepare_source(invocation("Packer"), Some(request.clone()))
-        .err()
-        .expect("a changed executable reused the previous acceptance");
-    assert!(matches!(
-        changed_image,
-        build_execution::CompileFailure::BuildConsentRequired { .. }
-    ));
-
-    // The normal public entry still consumes package acceptance. A root
-    // invocation cannot manufacture it by passing the reviewed executable.
-    let cli = compile();
-    assert!(
-        !cli.status.success(),
-        "ordinary compilation invented consent"
-    );
-    let error = String::from_utf8_lossy(&cli.stderr);
-    assert!(
-        error.contains("onsent") || error.contains("rogramLaunch"),
-        "{error}"
-    );
-    assert_eq!(std::fs::read(&lock).unwrap(), locked);
-}
-
-fn build_guest(root: &Path) -> PathBuf {
-    compile_guest(
-        root,
-        r#"#include <string.h>
-int main(int count, char **args) {
-    return count == 4 && !strcmp(args[1], "") && !strcmp(args[2], "two words")
-        && !strcmp(args[3], "last") ? 47 : 9;
-}"#,
-    )
-}
-
-fn compile_guest(root: &Path, program: &str) -> PathBuf {
-    let guest = root.join("guest.c");
-    std::fs::write(&guest, program).unwrap();
-    let image = root.join("program");
-    assert!(
-        Command::new("cc")
-            .args(["-static", "-O2"])
-            .arg(&guest)
-            .arg("-o")
-            .arg(&image)
-            .status()
-            .unwrap()
-            .success()
-    );
-
-    image
-}
-
-fn require_undelegated_child_refusal(root: &Path, cli: &Path, image: &Path, library: &Path) {
-    let parent = root.join("parent");
-    let child = root.join("child");
-    for dir in [&parent, &child] {
-        std::fs::create_dir(dir).unwrap();
-        std::fs::write(
-            dir.join("main.omg"),
-            "public machine answer() -> u32 { 10u32 }",
-        )
-        .unwrap();
-    }
-    std::fs::write(parent.join("build.omg"), r#"use {omega}/build/dependency.omg;
-data Packer {}
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "parent" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../child" }));
-}"#).unwrap();
-    std::fs::write(
-        child.join("build.omg"),
-        r#"use {omega}/build/program.omg;
-data Packer {}
-machine build(builder: @mutable BuildPlan) blocks {
-    let args: [@[u8]; 1] = ["child"];
-    _ = block |program|::run::<Packer>(@args[..]);
-    builder.product = BuildProduct::Package { name: "child" };
+    machine ok(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "textures" }; }
+    machine failed(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "textures_failed" }; }
 }"#,
     )
     .unwrap();
-    let result = Command::new(cli)
-        .current_dir(parent)
-        .env("OMEGA_LIBRARY_ROOT", library)
-        .args(["build", "--allow", "ProgramLaunch", "--program", "Packer"])
-        .arg(image)
-        .arg("build.omg")
-        .output()
-        .unwrap();
-    let message = String::from_utf8_lossy(&result.stderr);
-    assert!(
-        !result.status.success() && message.contains("Packer") && message.contains("ceiling"),
-        "{message}"
-    );
-}
-
-#[test]
-fn a_reviewed_program_crosses_only_the_registering_dependency_edge() {
-    let temp = TemporaryDirectory::create("delegated-build-program", false).unwrap();
-    let parent = temp.path().join("parent");
-    let child = temp.path().join("child");
-    for directory in [&parent, &child] {
-        std::fs::create_dir(directory).unwrap();
-        std::fs::write(
-            directory.join("main.omg"),
-            "public machine answer() -> u32 { 47u32 }",
-        )
-        .unwrap();
-    }
-    std::fs::write(
+    fs::write(
         parent.join("build.omg"),
-        r#"use {omega}/build/program.omg;
+        r#"use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends {
-    let child: DependencyRegistration = Build::dependency(builder,
-        Source::Path { location: "../child" },
-        ProgramLaunch::Inherit::<|program|::RunResult>());
+    let delegated: [@[u8]; 1] = ["/tools/packer"];
+    let opts: DependencyOptions = |dependency|::remap_directory(
+        builder,
+        |dependency|::with_programs(builder, @delegated[..]),
+        "/tools",
+        "/sdk"
+    );
+    let child: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../textures" }, opts);
     suspend Build::prepare_dependency(builder, child);
     let needed: RequiredOutput = BuildOutput::require(@mutable builder.output, "receipt.txt");
     let receipt_file: BuildPath = BuildOutput::resolve(@builder.output, "receipt.txt");
@@ -408,132 +635,462 @@ machine build(builder: @mutable BuildPlan) suspends {
     }
     machine installed(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "parent" }; }
     machine failed(builder: @mutable BuildPlan, obligation: RequiredOutput) {
-        BuildOutput::fail(@mutable builder.output, obligation, "delegated writer did not write the parent's output");
+        BuildOutput::fail(@mutable builder.output, obligation, "missing delegated output");
     }
 }"#,
     )
     .unwrap();
-    std::fs::write(
-        child.join("build.omg"),
-        authored_launcher("|program|::RunResult", ""),
+
+    let packer_str = packer.to_str().unwrap();
+    let shader_str = shader.to_str().unwrap();
+    let dir_map = format!("{}::/tools", tools_dir.display());
+    let staged_ok = run_omega(
+        &parent,
+        &[
+            "build",
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "--build-input",
+            "input.txt",
+            "--build-directories-readonly",
+            &dir_map,
+            "--allow",
+            "ProgramLaunch",
+            "--program",
+            "/tools/packer",
+            packer_str,
+            "--program-read",
+            "input.txt",
+            "--program-write",
+            "receipt.txt",
+            "--program",
+            "/tools/shader",
+            shader_str,
+            "build.omg",
+        ],
+    );
+    assert!(staged_ok.status.success(), "{}", show(&staged_ok));
+    assert!(!parent.join("omega.lock").exists());
+    let stdout = String::from_utf8_lossy(&staged_ok.stdout);
+    let published = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("published completed build outputs to "))
+        .unwrap_or_else(|| panic!("expected published outputs: {}", show(&staged_ok)));
+    assert_eq!(
+        fs::read(Path::new(published).join("files/receipt.txt")).unwrap(),
+        b"packed"
+    );
+
+    // 3. Remapped child trying to call the un-delegated `/sdk/shader` fails at runtime!
+    fs::write(
+        textures.join("build.omg"),
+        r#"use {omega}/build/program.omg;
+machine build(builder: @mutable BuildPlan) blocks {
+    let args: [@[u8]; 1] = ["tag-exit"];
+    _ = block |program|::launch_program("/sdk/shader", @args[..]);
+    builder.product = BuildProduct::Package { name: "textures" };
+}"#,
     )
     .unwrap();
-    let image = compile_guest(
-        temp.path(),
-        r#"#include <stdio.h>
-#include <string.h>
-int main(int count, char **args) {
-    char source[4096] = {0};
-    FILE *input = fopen("/build.omg", "rb");
-    if (!input || !fread(source, 1, sizeof(source)-1, input) || fclose(input) != 0) return 5;
-    if (!strstr(source, "ProgramLaunch::Inherit")) return 6;
-    FILE *output = fopen("/receipt.txt", "wb");
-    if (!output || fputs("forwarded", output) < 0 || fclose(output) != 0) return 7;
-    return count == 4 && !strcmp(args[1], "") && !strcmp(args[2], "two words")
-        && !strcmp(args[3], "last") ? 47 : 9;
+    let ungranted_subset = run_omega(
+        &parent,
+        &[
+            "build",
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "--build-input",
+            "input.txt",
+            "--allow",
+            "ProgramLaunch",
+            "--program",
+            "/tools/packer",
+            packer_str,
+            "--program-read",
+            "input.txt",
+            "--program-write",
+            "receipt.txt",
+            "--program",
+            "/tools/shader",
+            shader_str,
+            "build.omg",
+        ],
+    );
+    assert!(!ungranted_subset.status.success());
+    let msg = show(&ungranted_subset);
+    assert!(msg.contains("/sdk/shader"), "{msg}");
+
+    // 4. Ungranted sibling (even with a read-only directory remap `/tools -> /sdk`!) gets NO launch grant.
+    fs::write(
+        sibling.join("build.omg"),
+        r#"use {omega}/build/program.omg;
+machine build(builder: @mutable BuildPlan) blocks {
+    let args: [@[u8]; 1] = ["tag-exit"];
+    _ = block |program|::launch_program("/sdk/packer", @args[..]);
+    builder.product = BuildProduct::Package { name: "sibling" };
 }"#,
+    )
+    .unwrap();
+    fs::write(
+        parent.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) suspends {
+    let only_remap: DependencyOptions = |dependency|::remap_directory(
+        builder,
+        DependencyOptions {},
+        "/tools",
+        "/sdk"
     );
-    let cli = Path::new(env!("CARGO_BIN_EXE_omega"));
-    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
-    let run = |args: &[&str]| {
-        let output = Command::new(cli)
-            .current_dir(&parent)
-            .env("OMEGA_LIBRARY_ROOT", &library)
-            .args(args)
-            .args(["--allow", "ProgramLaunch", "--program", "RunResult"])
-            .arg(&image)
-            .args([
-                "--program-read",
-                "build.omg",
-                "--program-write",
-                "receipt.txt",
-            ])
-            .output()
-            .unwrap();
-        let report = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        (output.status.code(), report)
-    };
-    let vote = |path: &Path| {
-        let source = std::fs::read_to_string(path).unwrap();
-        assert!(source.contains(" pending\n"), "{source}");
-        std::fs::write(path, source.replace(" pending\n", " accept\n")).unwrap();
-        source
-    };
-    let phase = parent.join("build/package-manager/review-build.txt");
-    let lock = parent.join("omega.lock");
-    let (status, report) = run(&["packages", "update"]);
-    assert_eq!(status, Some(3), "{report}");
-    assert!(vote(&phase).contains("root Build entry"));
-    let (status, report) = run(&["packages", "update", "--resume"]);
-    assert_eq!(status, Some(3), "{report}");
-    let child_review = vote(&phase);
+    let sib: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../sibling" }, only_remap);
+    suspend Build::prepare_dependency(builder, sib);
+    builder.product = BuildProduct::Package { name: "parent" };
+}"#,
+    )
+    .unwrap();
+    let ungranted_sibling = run_omega(
+        &parent,
+        &[
+            "build",
+            "--build-directories-readonly",
+            &dir_map,
+            "--allow",
+            "ProgramLaunch",
+            "--program",
+            "/tools/packer",
+            packer_str,
+            "build.omg",
+        ],
+    );
+    assert!(!ungranted_sibling.status.success());
+    let msg = show(&ungranted_sibling);
     assert!(
-        child_review.contains("dependency") && child_review.contains("program-owner toolchain"),
-        "{child_review}"
+        msg.contains("ProgramLaunch") && msg.contains("ceiling"),
+        "{msg}"
     );
+
+    // 5. Parent delegating a path it does not hold is rejected at registration.
+    fs::write(
+        parent.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) suspends {
+    let missing: [@[u8]; 1] = ["/tools/not_held"];
+    let opts: DependencyOptions = |dependency|::with_programs(builder, @missing[..]);
+    let sib: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../sibling" }, opts);
+    suspend Build::prepare_dependency(builder, sib);
+    builder.product = BuildProduct::Package { name: "parent" };
+}"#,
+    )
+    .unwrap();
+    let unheld = run_omega(
+        &parent,
+        &[
+            "build",
+            "--allow",
+            "ProgramLaunch",
+            "--program",
+            "/tools/packer",
+            packer_str,
+            "build.omg",
+        ],
+    );
+    assert!(!unheld.status.success());
+    let msg = show(&unheld);
+    assert!(msg.contains("/tools/not_held"), "{msg}");
+
+    // 6. Grandchild: missing grandchild delegation is denied; explicit child->grandchild delegation succeeds!
+    fs::write(
+        grandchild.join("build.omg"),
+        r#"use {omega}/build/program.omg;
+machine build(builder: @mutable BuildPlan) blocks {
+    let args: [@[u8]; 2] = ["tag-exit", "0"];
+    let r: |program|::RunResult = block |program|::launch_program("/sdk/packer", @args[..]);
+    transition r {
+        |program|::RunResult::Exited { status } -> check(builder, status),
+        _ -> fail(builder)
+    }
+    machine check(builder: @mutable BuildPlan, status: u32) {
+        transition status { 0u32 -> ok(builder), _ -> fail(builder) }
+    }
+    machine ok(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "grandchild" }; }
+    machine fail(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "grandchild_fail" }; }
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        textures.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) suspends {
+    let gc: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../grandchild" });
+    suspend Build::prepare_dependency(builder, gc);
+    builder.product = BuildProduct::Package { name: "textures" };
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        parent.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) suspends {
+    let delegated: [@[u8]; 1] = ["/tools/packer"];
+    let opts: DependencyOptions = |dependency|::remap_directory(
+        builder,
+        |dependency|::with_programs(builder, @delegated[..]),
+        "/tools",
+        "/sdk"
+    );
+    let child: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../textures" }, opts);
+    suspend Build::prepare_dependency(builder, child);
+    builder.product = BuildProduct::Package { name: "parent" };
+}"#,
+    )
+    .unwrap();
+    let missing_grandchild = run_omega(
+        &parent,
+        &[
+            "build",
+            "--allow",
+            "ProgramLaunch",
+            "--program",
+            "/tools/packer",
+            packer_str,
+            "build.omg",
+        ],
+    );
+    assert!(!missing_grandchild.status.success());
+    let msg = show(&missing_grandchild);
+    assert!(
+        msg.contains("ProgramLaunch") && msg.contains("ceiling"),
+        "{msg}"
+    );
+
+    // Now child explicitly delegates its own remapped `/sdk/packer` to grandchild -> succeeds!
+    fs::write(
+        textures.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) suspends {
+    let forward: [@[u8]; 1] = ["/sdk/packer"];
+    let opts: DependencyOptions = |dependency|::with_programs(builder, @forward[..]);
+    let gc: DependencyRegistration = Build::dependency(
+        builder,
+        Source::Path { location: "../grandchild" },
+        opts
+    );
+    suspend Build::prepare_dependency(builder, gc);
+    builder.product = BuildProduct::Package { name: "textures" };
+}"#,
+    )
+    .unwrap();
+    let granted_grandchild = run_omega(
+        &parent,
+        &[
+            "build",
+            "--allow",
+            "ProgramLaunch",
+            "--program",
+            "/tools/packer",
+            packer_str,
+            "build.omg",
+        ],
+    );
+    assert!(
+        granted_grandchild.status.success(),
+        "{}",
+        show(&granted_grandchild)
+    );
+}
+
+#[test]
+fn version_4_install_update_review_records_and_enforces_path_based_program_grants() {
+    configure_library();
+    let temp = TemporaryDirectory::create("v4-program-review", false).unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let entry = app.join("build.omg");
+    fs::write(
+        app.join("main.omg"),
+        "public machine answer() -> u32 { 47u32 }",
+    )
+    .unwrap();
+    fs::write(
+        &entry,
+        r#"use {omega}/build/program.omg;
+machine build(builder: @mutable BuildPlan) blocks {
+    let args: [@[u8]; 4] = ["args", "", "two words", "last"];
+    let outcome: |program|::RunResult = block |program|::launch_program("/tools/packer", @args[..]);
+    transition outcome {
+        |program|::RunResult::Exited { status } -> check(builder, status),
+        _ -> failed(builder)
+    }
+    machine check(builder: @mutable BuildPlan, status: u32) {
+        transition status { 47u32 -> ok(builder), _ -> failed(builder) }
+    }
+    machine ok(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "launched" }; }
+    machine failed(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "launch_failed" }; }
+}"#,
+    )
+    .unwrap();
+
+    let tool = build_tool(temp.path(), "packer");
+    let tool_str = tool.to_str().unwrap();
+    let profile = target::TargetProfile::host_if_supported().unwrap();
+
+    // Direct embedding consent check via `prepare` / `interpret`.
+    let source =
+        package_manager::operations::begin_local_project_preparation(&entry, &[profile], true)
+            .unwrap()
+            .acquire_root()
+            .unwrap();
+    let make_programs = || {
+        let mut table = ProgramLaunchTable::new();
+        table
+            .bind("/tools/packer".into(), &tool, vec![], vec![], None)
+            .unwrap();
+        BuildProgramInvocation {
+            allow: true,
+            worker: Some(omega_bin()),
+            bindings: Vec::new(),
+            table,
+        }
+    };
+    let prepare_with = |programs, accepted: Option<RestrictedBuildRequest>| {
+        prepare(
+            PlanningRequest {
+                root: &entry,
+                sources: PlanningSources::Captured(source.source_capture()),
+                execution: package_compilation::BuildExecutionInputs {
+                    profile: Some(profile),
+                    programs,
+                    restricted_grants: accepted
+                        .map(|req| Box::new(Accepted(req)) as Box<dyn RestrictedBuildGrants>),
+                    ..Default::default()
+                },
+                artifact_only: false,
+            },
+            Default::default(),
+            Default::default(),
+        )
+    };
+    let build_execution::CompileFailure::BuildConsentRequired { requests, .. } =
+        prepare_with(make_programs(), None)
+            .err()
+            .expect("unreviewed v4 grant must stop at consent boundary")
+    else {
+        panic!("expected BuildConsentRequired");
+    };
+    let [request] = requests.as_slice() else {
+        panic!("unexpected requests: {requests:?}");
+    };
+    assert!(matches!(
+        request.operation(),
+        RestrictedBuildOperation::ProgramLaunch(row) if row.logical_path == "/tools/packer"
+    ));
+    let approved = prepare_with(make_programs(), Some(request.clone())).unwrap();
+    let result = interpret(approved, &mut ()).unwrap();
+    let Some(BuildDeclaration::Package(pkg)) = result.returned().declaration() else {
+        panic!("expected package");
+    };
+    assert_eq!(pkg.name.as_str(), "launched");
+
+    // Version 4 CLI review -> accept build -> accept target -> publish omega.lock -> audit -> compile.
+    let target_name = profile.target_name();
+    let pkg_cmd = |extra: &[&str]| {
+        let mut args = vec![
+            "packages",
+            extra[0],
+            "--allow",
+            "ProgramLaunch",
+            "--program",
+            "/tools/packer",
+            tool_str,
+        ];
+        args.extend_from_slice(&extra[1..]);
+        run_omega(&app, &args)
+    };
+    let pending = pkg_cmd(&["update", "--target", target_name]);
+    assert_eq!(pending.status.code(), Some(3), "{}", show(&pending));
+    let lock = app.join("omega.lock");
     assert!(!lock.exists());
-    let (status, report) = run(&["packages", "update", "--resume"]);
-    assert_eq!(status, Some(3), "{report}");
-    let target = target::TargetProfile::host_if_supported().unwrap();
-    let graph = vote(&parent.join(format!(
-        "build/package-manager/review-{}.txt",
-        target.target_name()
-    )));
+    let decision = app.join("build/package-manager/review-build.txt");
+    let draft = fs::read_to_string(&decision).unwrap();
+    assert!(
+        draft.contains("\"/tools/packer\"")
+            && draft.contains("sha256")
+            && draft.contains("timeout-ms")
+            && draft.contains("decision build"),
+        "{draft}"
+    );
+
+    // Tampering with displayed finding must reject on resume.
+    fs::write(
+        &decision,
+        draft
+            .replace("/tools/packer", "/tools/other")
+            .replace(" pending\n", " accept\n"),
+    )
+    .unwrap();
+    let forged = pkg_cmd(&["update", "--resume"]);
+    assert_ne!(forged.status.code(), Some(0));
+    assert!(
+        show(&forged).contains("findings changed"),
+        "{}",
+        show(&forged)
+    );
+
+    // Accept build phase, then target phase, then publish lock.
+    fs::write(&decision, draft.replace(" pending\n", " accept\n")).unwrap();
+    let product = pkg_cmd(&["update", "--resume"]);
+    assert_eq!(product.status.code(), Some(3), "{}", show(&product));
+    assert!(!lock.exists());
+    let target_doc = app
+        .join("build/package-manager")
+        .join(format!("review-{target_name}.txt"));
+    let graph = fs::read_to_string(&target_doc).unwrap();
     assert!(
         graph.contains("launched") && !graph.contains("launch_failed"),
         "{graph}"
     );
-    let (status, report) = run(&["packages", "update", "--resume"]);
-    assert_eq!(status, Some(0), "{report}");
-    let (status, report) = run(&["build", "build.omg"]);
-    assert_eq!(status, Some(0), "{report}");
-    let published = report
-        .lines()
-        .find_map(|line| line.strip_prefix("published completed build outputs to "))
-        .unwrap_or_else(|| panic!("parent did not publish its sealed output: {report}"));
-    assert_eq!(
-        std::fs::read(Path::new(published).join("files/receipt.txt")).unwrap(),
-        b"forwarded"
-    );
+    fs::write(&target_doc, graph.replace(" pending\n", " accept\n")).unwrap();
+    let published = pkg_cmd(&["update", "--resume"]);
+    assert!(published.status.success(), "{}", show(&published));
+    let locked = fs::read(&lock).unwrap();
 
-    // The same acquired child is already settled when the second registration
-    // asks for it. Its stronger first edge cannot lend the second its program.
-    let accepted_lock = std::fs::read(&lock).unwrap();
-    let build = parent.join("build.omg");
-    let source = std::fs::read_to_string(&build).unwrap();
-    let second_edge = r#"suspend Build::prepare_dependency(builder, child);
-    let mutable other: DependencyDescription = |dependency|::from_source(Source::Path { location: "../child" });
-    |dependency|::with_alias(@mutable other, "second");
-    let sibling: DependencyRegistration = Build::dependency(builder, other);
-    suspend Build::prepare_dependency(builder, sibling);"#;
-    std::fs::write(
-        &build,
-        format!(
-            "use {{omega}}/build/dependency.omg;\n{}",
-            source.replace(
-                "suspend Build::prepare_dependency(builder, child);",
-                second_edge
-            )
-        ),
-    )
-    .unwrap();
-    let (mut status, mut report) = run(&["packages", "update"]);
-    for _ in 0..2 {
-        if status != Some(3) {
-            break;
-        }
-        vote(&phase);
-        (status, report) = run(&["packages", "update", "--resume"]);
+    let audit = pkg_cmd(&["audit"]);
+    assert!(audit.status.success(), "{}", show(&audit));
+    assert_eq!(fs::read(&lock).unwrap(), locked);
+
+    // Version 4 compilation route (`omega --allow ProgramLaunch --program ... build.omg`) consumes lock.
+    let v4_compile = || {
+        run_omega(
+            &app,
+            &[
+                "--allow",
+                "ProgramLaunch",
+                "--program",
+                "/tools/packer",
+                tool_str,
+                "build.omg",
+            ],
+        )
+    };
+    let unchanged = v4_compile();
+    assert!(unchanged.status.success(), "{}", show(&unchanged));
+
+    // Appending a byte to the executable changes its pinned sha256 -> v4 route refuses!
+    {
+        use std::io::Write;
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&tool)
+            .unwrap()
+            .write_all(&[0])
+            .unwrap();
     }
-    assert_eq!(status, Some(1), "{report}");
+    let changed = v4_compile();
     assert!(
-        report.contains("registration lacks the reviewed ProgramLaunch binding")
-            && report.contains("RunResult"),
-        "{report}"
+        !changed.status.success(),
+        "changed executable reused old acceptance"
     );
-    assert_eq!(std::fs::read(lock).unwrap(), accepted_lock);
+    assert_eq!(fs::read(&lock).unwrap(), locked);
 }

@@ -550,11 +550,19 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         boundary: semantic_vocabulary::BoundaryMachineId,
         _: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
-        let program = self.host.calls.iter().any(|call| {
-            call.site.boundary == boundary && matches!(call.action, Operation::LaunchProgram { .. })
-        });
+        let action = self
+            .host
+            .calls
+            .iter()
+            .find(|call| call.site.boundary == boundary)
+            .map(|call| call.action);
+        let arguments: &[usize] = match action {
+            Some(Operation::LaunchProgram) => &[1],
+            Some(Operation::DelegateProgram) => &[2],
+            _ => &[],
+        };
         terminal_interpreter::TerminalCallStorageRequirements {
-            arguments: if program { &[0] } else { &[] },
+            arguments,
             original: false,
         }
     }
@@ -572,17 +580,79 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             .iter()
             .find(|call| crate::host::is_call_at(effect, call.site))
             .map(|call| call.action);
-        if let Some(Operation::LaunchProgram { program }) = action {
+        if action == Some(Operation::LaunchProgram) {
             if !bytes.is_empty() {
                 return Err(TerminalEffectRejection::new(
                     "program arguments may only borrow immutable byte views",
                 ));
             }
+            let TerminalEffect::BoundaryCall {
+                byte_sequence_arguments,
+                ..
+            } = effect
+            else {
+                return Err(TerminalEffectRejection::new("not a Build request effect"));
+            };
+            let path = byte_sequence_arguments
+                .first()
+                .and_then(Option::as_deref)
+                .ok_or_else(|| {
+                    TerminalEffectRejection::new("program launch lost its logical path argument")
+                })?;
             return self
                 .host
                 .programs
-                .run(program, storage, &self.host.filesystem)
+                .run(path, storage, &self.host.filesystem)
                 .map_err(TerminalEffectRejection::new);
+        }
+        if action == Some(Operation::DelegateProgram) {
+            let refuse = TerminalEffectRejection::new;
+            if !bytes.is_empty() {
+                return Err(refuse("program delegation paths must be immutable"));
+            }
+            let TerminalEffect::BoundaryCall {
+                arguments,
+                structural_arguments,
+                result,
+                ..
+            } = effect
+            else {
+                return Err(refuse("not a Build request effect"));
+            };
+            if !arguments.is_empty()
+                || structural_arguments.len() != 3
+                || structural_arguments.first() != Some(&self.host.original)
+            {
+                return Err(refuse(
+                    "program delegation requires the original compiler-issued Build receiver",
+                ));
+            }
+            let terminal_psi::BoundaryMachineResult::Structural(result_ty) = result else {
+                return Err(refuse(
+                    "Build program delegation requires its opaque result",
+                ));
+            };
+            let paths = crate::host::programs::read_borrowed_byte_views(
+                storage,
+                2,
+                256,
+                1 << 20,
+                "program delegation",
+            )
+            .map_err(TerminalEffectRejection::new)?
+            .ok_or_else(|| refuse("program delegation list exceeds its host budget"))?;
+            let mut marker = structural_arguments[1].clone();
+            for raw in paths {
+                let text = std::str::from_utf8(&raw)
+                    .map_err(|_| refuse("delegated program path must be UTF-8"))?;
+                marker = self.host.options.delegate_program(
+                    &marker,
+                    text,
+                    result_ty.structural_type,
+                    self.host.account.as_ref(),
+                )?;
+            }
+            return Ok(TerminalEffectResult::Structural(marker));
         }
         if action == Some(Operation::ReceiveDatagram) {
             let [buffer] = bytes else {
@@ -666,7 +736,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 .ok_or_else(|| refuse("Build has no admitted diagnostic sink"))?;
             self.host
                 .output()
-                .map_err(refuse)?
+                .map_err(TerminalEffectRejection::new)?
                 .write_stream(bytes, limit, self.host.account.as_ref())
                 .map_err(TerminalEffectRejection::new)?;
             return Ok(TerminalEffectResult::Unit);
@@ -716,10 +786,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             }
             return Ok(TerminalEffectResult::Unit);
         }
-        if matches!(
-            call.action,
-            Operation::InheritNetwork | Operation::ForwardProgram { .. }
-        ) {
+        if call.action == Operation::InheritNetwork {
             let ([], [], [], terminal_psi::BoundaryMachineResult::Structural(result)) = (
                 arguments.as_slice(),
                 structural_arguments.as_slice(),
@@ -730,14 +797,10 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                     "dependency delegation requires a checked selection and an opaque result",
                 ));
             };
-            let options = &self.host.options;
-            let ty = result.structural_type;
-            let account = self.host.account.as_ref();
-            let marker = if let Operation::ForwardProgram { program } = call.action {
-                options.forward_program(program, ty, account)?
-            } else {
-                options.inherit_network(ty, account)?
-            };
+            let marker = self
+                .host
+                .options
+                .inherit_network(result.structural_type, self.host.account.as_ref())?;
             return Ok(TerminalEffectResult::Structural(marker));
         }
         let returns_structural = matches!(
@@ -748,6 +811,8 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 | Operation::InputBinding
                 | Operation::AddBinding
                 | Operation::ExtendReach
+                | Operation::DelegateProgram
+                | Operation::RemapDirectory
                 | Operation::ExtendWorkspace
                 | Operation::CopyBytes
         );
@@ -779,17 +844,17 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             }
         };
         let (scalar_count, structural_count) = match call.action {
-            Operation::LaunchProgram { .. } => {
+            Operation::LaunchProgram | Operation::DelegateProgram => {
                 return Err(refuse("program call lost its borrowed argument list"));
             }
             Operation::ArtifactOnly => (0, 1),
             Operation::InputBinding | Operation::CopyBytes => (0, 2),
             Operation::AddBinding => (0, 3),
             Operation::ExtendReach | Operation::ExtendWorkspace => (0, 3),
+            Operation::RemapDirectory => (0, 4),
             Operation::PathDependency | Operation::BundledDependency => (1, 4),
             Operation::GitDependency => (2, 6),
             Operation::InheritNetwork
-            | Operation::ForwardProgram { .. }
             | Operation::ConfigureTestFixture
             | Operation::ConfigureTestEngine
             | Operation::SendDatagram
@@ -869,6 +934,22 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 )
                 .map(TerminalEffectResult::Structural);
         }
+        if call.action == Operation::RemapDirectory {
+            let terminal_psi::BoundaryMachineResult::Structural(result) = result else {
+                return Err(refuse("Build directory remap requires its opaque result"));
+            };
+            return self
+                .host
+                .options
+                .remap_directory(
+                    &structural_arguments[1],
+                    text(2)?,
+                    text(3)?,
+                    result.structural_type,
+                    self.host.account.as_ref(),
+                )
+                .map(TerminalEffectResult::Structural);
+        }
         let options = if matches!(
             call.action,
             Operation::PathDependency
@@ -885,16 +966,34 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             Default::default()
         };
         let max_reach = options.reach;
-        let programs = options
+        let programs = self
+            .host
             .programs
-            .into_iter()
-            .map(|program| {
-                self.host
-                    .programs
-                    .delegated(program, &self.host.filesystem)
-                    .map_err(TerminalEffectRejection::new)
-            })
-            .collect::<Result<_, _>>()?;
+            .delegate(
+                &options.programs,
+                &options.directory_remaps,
+                &self.host.filesystem,
+            )
+            .map_err(TerminalEffectRejection::new)?;
+        let mut directories = package_compilation::BuildDirectoryMappings::default();
+        for (from, to) in &options.directory_remaps {
+            if let Some(remapped) = self
+                .host
+                .filesystem
+                .try_forward_readonly_directory(from, to)
+                .map_err(TerminalEffectRejection::new)?
+            {
+                for (guest, mapping) in remapped.entries() {
+                    directories
+                        .insert(guest, mapping.backing().clone(), mapping.access())
+                        .map_err(|error| {
+                            TerminalEffectRejection::new(format!(
+                                "invalid child directory remap `{guest}`: {error}"
+                            ))
+                        })?;
+                }
+            }
+        }
         let forwarded = if call.action == Operation::AddBinding {
             if byte_sequence_arguments[1].is_some() {
                 return Err(refuse(
@@ -990,7 +1089,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         let project_name =
             |value: &str| ProjectName::parse(copy(value)?).map_err(TerminalEffectRejection::new);
         let request = match call.action {
-            Operation::LaunchProgram { .. } => {
+            Operation::LaunchProgram => {
                 return Err(refuse("program call lost its borrowed argument list"));
             }
             Operation::ConfigureTestFixture
@@ -1009,8 +1108,9 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             | Operation::CopyBytes
             | Operation::ExtendWorkspace
             | Operation::ExtendReach
-            | Operation::InheritNetwork
-            | Operation::ForwardProgram { .. } => {
+            | Operation::DelegateProgram
+            | Operation::RemapDirectory
+            | Operation::InheritNetwork => {
                 return Err(refuse(
                     "Build input binding or service set already returned",
                 ));
@@ -1076,6 +1176,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             backing: crate::DependencyBacking {
                 frozen: forwarded,
                 programs,
+                directories,
                 network: (options.inherit_network && self.host.network.is_granted())
                     .then(|| Arc::new(self.host.network)),
             },

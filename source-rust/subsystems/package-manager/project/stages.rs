@@ -33,16 +33,24 @@ impl SourceHost<'_, '_> {
         let mut path = entry.to_path_buf();
         let mut preparations = Vec::new();
         loop {
+            let child_snapshot = match (snapshot.take(), dependency) {
+                (Some(request), _) => Some(request),
+                (None, Some((_, backing))) if !backing.directories.is_empty() => Some(
+                    BuildSnapshotRequest::for_activation(true)
+                        .with_successor_directories(backing.directories.clone()),
+                ),
+                (None, _) => None,
+            };
             let mut execution = self.session.source_build_inputs(
                 self.profile,
-                snapshot.take(),
+                child_snapshot,
                 dependency.is_some(),
             )?;
             if let Some((_, backing)) = dependency {
                 execution.network = backing.network.as_deref().copied().unwrap_or_default();
                 execution.programs.allow = !backing.programs.is_empty();
                 execution.programs.worker = self.root_programs.worker.clone();
-                execution.programs.inherited = backing.programs.clone();
+                execution.programs.table = backing.programs.clone();
             } else {
                 execution.programs = self.root_programs.clone();
                 execution.network = self.root_network;
@@ -71,7 +79,6 @@ impl SourceHost<'_, '_> {
                     grants.subject = subject
                         .clone()
                         .unwrap_or(package_compilation::RestrictedBuildSubject::Root);
-                    execution.programs.reviewed_root_name = grants.name.clone();
                     execution.restricted_grants = Some(Box::new(grants));
                 }
             }

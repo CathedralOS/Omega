@@ -161,7 +161,8 @@ impl PlannedProduct {
             subject.dependency_closure().clone(),
             subject.source_consumption_commitment(),
             build.generated_sources.clone(),
-        ).with_enabled_unsafe_atoms(build.enabled_unsafe_atoms.clone());
+        )
+        .with_enabled_unsafe_atoms(build.enabled_unsafe_atoms.clone());
         if build.declared_product_selections.is_empty()
             && build.product_selection_requests.is_empty()
             && build.native_formations.is_empty()
@@ -268,8 +269,11 @@ pub fn prepare(
                 .take()
                 .map(package_compilation::BuildSnapshotRequest::new);
             if !successor.directories.is_empty() {
-                let snapshot = execution.snapshot.take().unwrap_or_else(|| package_compilation::BuildSnapshotRequest::for_activation(false));
-                execution.snapshot = Some(snapshot.with_successor_directories(successor.directories));
+                let snapshot = execution.snapshot.take().unwrap_or_else(|| {
+                    package_compilation::BuildSnapshotRequest::for_activation(false)
+                });
+                execution.snapshot =
+                    Some(snapshot.with_successor_directories(successor.directories));
             }
             entry = CapturedBuildEntry::Successor {
                 path: request.root,
@@ -358,11 +362,19 @@ pub fn prepare(
     };
     let evaluation = prepare_build_evaluation(
         BuildEvaluationRequest {
-            preceding_entries: preparations.stages[preparations.first_stage_in_package..].iter().map(|(_, stage)| {
-                stage.configuration.executed_entry.as_ref().map(|entry| &entry.declaration).ok_or_else(|| {
-                    refusal("a preparing Build lost its entered declaration".to_owned())
+            preceding_entries: preparations.stages[preparations.first_stage_in_package..]
+                .iter()
+                .map(|(_, stage)| {
+                    stage
+                        .configuration
+                        .executed_entry
+                        .as_ref()
+                        .map(|entry| &entry.declaration)
+                        .ok_or_else(|| {
+                            refusal("a preparing Build lost its entered declaration".to_owned())
+                        })
                 })
-            }).collect::<Result<_, _>>()?,
+                .collect::<Result<_, _>>()?,
             execution_purpose: BuildExecutionPurpose::Source,
             root_path: request.root,
             interval: &interval,

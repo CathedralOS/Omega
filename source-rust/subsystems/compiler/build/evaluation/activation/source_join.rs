@@ -19,7 +19,8 @@ pub struct BuildDependencySelection {
 #[derive(Clone, Default)]
 pub struct DependencyBacking {
     pub frozen: Option<crate::host::requests::FrozenBuildBinding>,
-    pub programs: Vec<package_compilation::DelegatedProgram>,
+    pub programs: package_compilation::ProgramLaunchTable,
+    pub directories: package_compilation::BuildDirectoryMappings,
     /// The live grant belongs to this issued request. Clones name the same
     /// in-flight registration when a suspended activation resumes at the final join.
     pub network: Option<std::sync::Arc<package_compilation::BuildNetworkInvocation>>,
@@ -96,6 +97,7 @@ impl ReturnedBuild {
                 let backing = issued.dependency_backing();
                 if backing.frozen.is_some()
                     || !backing.programs.is_empty()
+                    || !backing.directories.is_empty()
                     || backing.network.is_some()
                 {
                     backings.insert((*purpose, *ordinal), backing.clone());
