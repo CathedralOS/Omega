@@ -20,7 +20,7 @@ The remaining source is grouped by the work it owns:
 - [`statements/`](src/statements/) lowers statements and their retained assignments.
 - [`types/`](src/types/) lowers type references and handles qualification, borrow
   requests and declared-type queries.
-- [`tests/unit/`](tests/unit/) holds the stage-wide unit tests; local helper tests
+- [`src/tests/`](src/tests/) holds the stage-wide unit tests; local helper tests
   stay with their owning module.
 
 ## Entry points
