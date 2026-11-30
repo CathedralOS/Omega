@@ -573,16 +573,30 @@ impl<'a> Prover<'a> {
                 )
             })
             .collect();
-        let values: Vec<usize> = (0..self.facts.len())
-            .filter(|&index| {
-                matches!(
-                    self.facts[index].proposition(),
-                    Proposition::Equal(subject @ (ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }), other)
-                        if subject != other
-                            && subject.scalar_type().as_integer().is_some()
-                )
-            })
-            .collect();
+        // Keep the first definition per subject, matching
+        // `ValueEqualities::from_semantic_axioms`, and only cite the
+        // definitions transitively reachable from `end_fact` and `wanted`.
+        // Passing every equality in `self.facts` expands unrelated derived
+        // transport trees and duplicates them across both order directions.
+        let mut subject_index: std::collections::HashMap<ScalarTerm, usize, CandidateHash> =
+            std::collections::HashMap::with_hasher(CandidateHash::default());
+        let mut values: Vec<usize> = Vec::new();
+        for (index, fact) in self.facts.iter().enumerate() {
+            if let Proposition::Equal(
+                subject @ (ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }),
+                other,
+            ) = fact.proposition()
+                && subject != other
+                && subject.scalar_type().as_integer().is_some()
+                && !subject_index.contains_key(subject)
+            {
+                subject_index.insert(subject.clone(), values.len());
+                values.push(index);
+            }
+        }
+        let mut used = vec![false; values.len()];
+        let mut selected: Vec<usize> = Vec::new();
+        let mut pending: Vec<ScalarTerm> = Vec::new();
         let other = |proposition: &Proposition, term: &IntegerMathTerm| match proposition {
             Proposition::IntegerMathEqual(left, right) if left == term && right != term => {
                 Some(right.clone())
@@ -618,7 +632,51 @@ impl<'a> Prover<'a> {
                         continue;
                     }
                     let wanted = sorted(&middle, &second);
-                    let equalities = || values.iter().map(|&index| self.facts[index].proposition());
+                    for pos in selected.drain(..) {
+                        used[pos] = false;
+                    }
+                    pending.clear();
+                    for proposition in [&end_fact, &wanted] {
+                        proposition.visit_scalar_terms(|term| {
+                            if matches!(
+                                term,
+                                ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
+                            ) && subject_index.contains_key(term)
+                            {
+                                pending.push(term.clone());
+                            }
+                        });
+                    }
+                    while let Some(term) = pending.pop() {
+                        let Some(&pos) = subject_index.get(&term) else {
+                            continue;
+                        };
+                        if std::mem::replace(&mut used[pos], true) {
+                            continue;
+                        }
+                        selected.push(pos);
+                        if let Proposition::Equal(_, rhs) = self.facts[values[pos]].proposition() {
+                            rhs.visit_terms(|sub| {
+                                if matches!(
+                                    sub,
+                                    ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
+                                ) && subject_index.contains_key(sub)
+                                {
+                                    pending.push(sub.clone());
+                                }
+                            });
+                        }
+                    }
+                    selected.sort_unstable();
+                    if selected.is_empty() {
+                        used[0] = true;
+                        selected.push(0);
+                    }
+                    let equalities = || {
+                        selected
+                            .iter()
+                            .map(|&pos| self.facts[values[pos]].proposition())
+                    };
                     let (Ok(actual), Ok(needed)) = (
                         check_value_equality_denotation(self.context, &end_fact, equalities()),
                         check_value_equality_denotation(self.context, &wanted, equalities()),
@@ -629,9 +687,9 @@ impl<'a> Prover<'a> {
                         continue;
                     }
                     let premise = self.compound_order_fact(end);
-                    let equalities = values
+                    let equalities = selected
                         .iter()
-                        .map(|&index| self.compound_order_fact(index))
+                        .map(|&pos| self.compound_order_fact(values[pos]))
                         .collect();
                     node(
                         wanted,

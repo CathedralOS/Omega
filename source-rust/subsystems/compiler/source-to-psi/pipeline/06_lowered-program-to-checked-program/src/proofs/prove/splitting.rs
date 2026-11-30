@@ -243,10 +243,17 @@ impl<'a> Prover<'a> {
         };
         let untaken = Proposition::Equal(condition.clone(), ScalarTerm::Boolean(!*value));
         let absurd = Proposition::Equal(ScalarTerm::Boolean(*value), ScalarTerm::Boolean(!*value));
+        self.select_transport_inputs(&untaken);
+        let selected: Vec<usize> = self
+            .transport
+            .selected
+            .iter()
+            .map(|&index| self.equations[index])
+            .collect();
         let denotation = check_value_equality_denotation(
             self.context,
             &untaken,
-            self.equations
+            selected
                 .iter()
                 .map(|&index| self.facts[index].proposition()),
         )
@@ -261,8 +268,7 @@ impl<'a> Prover<'a> {
                         untaken.clone(),
                         ProofRule::ValueEqualityTransport {
                             premise: Box::new(premise),
-                            equalities: self
-                                .equations
+                            equalities: selected
                                 .iter()
                                 .map(|&index| self.facts[index].proof(&self.facts))
                                 .collect(),
