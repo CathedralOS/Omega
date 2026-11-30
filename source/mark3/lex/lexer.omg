@@ -139,6 +139,7 @@ public const TOK_SLASH_BANG: u16 = 99; // /!
 public const TOK_PCT_BANG: u16 = 100;  // %!
 public const TOK_SHL_BANG: u16 = 101;  // <<!
 public const TOK_SHR_BANG: u16 = 102;  // >>!
+public const TOK_TERMINATES: u16 = 103; // `terminates` (clause)
 
 // --- Primary data structures ---
 
@@ -430,130 +431,117 @@ public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
 }
 
 // Length + first-byte bucketed keyword classification (fast O(1) rejection for non-keywords).
-machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16 {
-    transition len >= 2 && len <= 10 && start < 1000000000 && start + 2 <= src.length && start + len <= src.length {
-        true -> dispatch_kw(src, start, len),
-        _ -> TOK_IDENT
-    }
-    machine dispatch_kw(src: @[u8], start: u64, len: u64) -> u16
-    requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start + len <= src.length {
-        let b0: u8 = src[start];
-        let b1: u8 = src[start + 1];
-        transition {
-            b0 < 97 || b0 > 122 -> TOK_IDENT,
-            len == 2 -> kw2(b0, b1),
-            len == 3 && start + 3 <= src.length -> kw3(src, start, b0, b1),
-            len == 4 && start + 4 <= src.length -> kw4(src, start, b0, b1),
-            len == 5 && start + 5 <= src.length -> kw5(src, start, b0, b1),
-            len == 6 && (b0 == 112 || b0 == 98 || b0 == 100) && start + 6 <= src.length -> kw6(src, start, b0, b1),
-            len == 7 && start + 7 <= src.length -> kw7(src, start, b0, b1),
-            len == 8 && (b0 == 114 || b0 == 98 || b0 == 115) && start + 8 <= src.length -> kw8(src, start, b0, b1),
-            len == 9 && b0 == 115 && start + 9 <= src.length -> kw9(src, start, b1),
-            len == 10 && b0 == 116 && start + 10 <= src.length -> kw10(src, start, b1),
-            _ -> TOK_IDENT
-        }
+machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16
+requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start + len <= src.length {
+    let b0: u8 = src[start];
+    let b1: u8 = src[start + 1];
+    transition len {
+        2  -> kw2(b0, b1),
+        3  -> kw3(src, start, b0, b1),
+        4  -> kw4(src, start, b0, b1),
+        5  -> kw5(src, start, b0, b1),
+        6  -> kw6(src, start, b0, b1),
+        7  -> kw7(src, start, b0, b1),
+        8  -> kw8(src, start, b0, b1),
+        9  -> kw9(src, start, b0, b1),
+        10 -> kw10(src, start, b0, b1),
+        _  -> TOK_IDENT
     }
     machine kw2(b0: u8, b1: u8) -> u16 {
-        transition {
-            b0 == 97 && b1 == 115 -> TOK_AS,
-            b0 == 105 && b1 == 110 -> TOK_IN,
-            _ -> TOK_IDENT
+        transition b0 {
+            97  -> match b1 == 115 { true -> TOK_AS, _ -> TOK_IDENT },
+            105 -> match b1 == 110 { true -> TOK_IN, _ -> TOK_IDENT },
+            _   -> TOK_IDENT
         }
     }
     machine kw3(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 3 <= src.length {
-        let b2: u8 = src[start + 2];
-        transition {
-            b0 == 108 && b1 == 101 && b2 == 116 -> TOK_LET,
-            b0 == 117 && b1 == 115 && b2 == 101 -> TOK_USE,
-            _ -> TOK_IDENT
+    requires start < 1000000000, start + 2 <= src.length {
+        transition b0 {
+            108 -> match b1 == 101 && start + 3 <= src.length && src[start + 2] == 116 { true -> TOK_LET, _ -> TOK_IDENT },
+            117 -> match b1 == 115 && start + 3 <= src.length && src[start + 2] == 101 { true -> TOK_USE, _ -> TOK_IDENT },
+            _   -> TOK_IDENT
         }
     }
     machine kw4(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 4 <= src.length {
-        let b2: u8 = src[start + 2];
-        let b3: u8 = src[start + 3];
-        transition {
-            b0 == 100 && b1 == 97 && b2 == 116 && b3 == 97 -> TOK_DATA,
-            b0 == 116 && b1 == 114 && b2 == 117 && b3 == 101 -> TOK_TRUE,
-            b0 == 99 && b1 == 97 && b2 == 115 && b3 == 101 -> TOK_CASE,
-            b0 == 109 && b1 == 111 && b2 == 118 && b3 == 101 -> TOK_MOVE,
-            _ -> TOK_IDENT
+    requires start < 1000000000, start + 2 <= src.length {
+        transition b0 {
+            100 -> match b1 == 97  && start + 4 <= src.length && src[start + 2] == 116 && src[start + 3] == 97  { true -> TOK_DATA, _ -> TOK_IDENT },
+            116 -> match b1 == 114 && start + 4 <= src.length && src[start + 2] == 117 && src[start + 3] == 101 { true -> TOK_TRUE, _ -> TOK_IDENT },
+            99  -> match b1 == 97  && start + 4 <= src.length && src[start + 2] == 115 && src[start + 3] == 101 { true -> TOK_CASE, _ -> TOK_IDENT },
+            109 -> match b1 == 111 && start + 4 <= src.length && src[start + 2] == 118 && src[start + 3] == 101 { true -> TOK_MOVE, _ -> TOK_IDENT },
+            _   -> TOK_IDENT
         }
     }
     machine kw5(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 5 <= src.length {
-        let b2: u8 = src[start + 2];
-        let b3: u8 = src[start + 3];
-        let b4: u8 = src[start + 4];
+    requires start < 1000000000, start + 2 <= src.length {
+        transition b0 {
+            102 -> match b1 == 97  && start + 5 <= src.length && src[start + 2] == 108 && src[start + 3] == 115 && src[start + 4] == 101 { true -> TOK_FALSE, _ -> TOK_IDENT },
+            116 -> match b1 == 114 && start + 5 <= src.length && src[start + 2] == 97  && src[start + 3] == 105 && src[start + 4] == 116 { true -> TOK_TRAIT, _ -> TOK_IDENT },
+            99  -> kw5_c(src, start, b1),
+            109 -> match b1 == 97  && start + 5 <= src.length && src[start + 2] == 116 && src[start + 3] == 99  && src[start + 4] == 104 { true -> TOK_MATCH, _ -> TOK_IDENT },
+            119 -> match b1 == 114 && start + 5 <= src.length && src[start + 2] == 105 && src[start + 3] == 116 && src[start + 4] == 101 { true -> TOK_WRITE, _ -> TOK_IDENT },
+            98  -> match b1 == 108 && start + 5 <= src.length && src[start + 2] == 111 && src[start + 3] == 99  && src[start + 4] == 107 { true -> TOK_BLOCK, _ -> TOK_IDENT },
+            _   -> TOK_IDENT
+        }
+    }
+    machine kw5_c(src: @[u8], start: u64, b1: u8) -> u16
+    requires start < 1000000000 {
         transition {
-            b0 == 102 && b1 == 97  && b2 == 108 && b3 == 115 && b4 == 101 -> TOK_FALSE,
-            b0 == 116 && b1 == 114 && b2 == 97  && b3 == 105 && b4 == 116 -> TOK_TRAIT,
-            b0 == 99  && b1 == 111 && b2 == 110 && b3 == 115 && b4 == 116 -> TOK_CONST,
-            b0 == 99  && b1 == 114 && b2 == 97  && b3 == 115 && b4 == 104 -> TOK_CRASH,
-            b0 == 109 && b1 == 97  && b2 == 116 && b3 == 99  && b4 == 104 -> TOK_MATCH,
-            b0 == 119 && b1 == 114 && b2 == 105 && b3 == 116 && b4 == 101 -> TOK_WRITE,
-            b0 == 98  && b1 == 108 && b2 == 111 && b3 == 99  && b4 == 107 -> TOK_BLOCK,
+            b1 == 111 && start + 5 <= src.length && src[start + 2] == 110 && src[start + 3] == 115 && src[start + 4] == 116 -> TOK_CONST,
+            b1 == 114 && start + 5 <= src.length && src[start + 2] == 97  && src[start + 3] == 115 && src[start + 4] == 104 -> TOK_CRASH,
             _ -> TOK_IDENT
         }
     }
     machine kw6(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 6 <= src.length {
-        let b2: u8 = src[start + 2];
-        let b3: u8 = src[start + 3];
-        let b4: u8 = src[start + 4];
-        let b5: u8 = src[start + 5];
-        transition {
-            b0 == 112 && b1 == 117 && b2 == 98  && b3 == 108 && b4 == 105 && b5 == 99  -> TOK_PUBLIC,
-            b0 == 98  && b1 == 108 && b2 == 111 && b3 == 99  && b4 == 107 && b5 == 115 -> TOK_BLOCKS,
-            b0 == 100 && b1 == 111 && b2 == 109 && b3 == 97  && b4 == 105 && b5 == 110 -> TOK_DOMAIN,
-            _ -> TOK_IDENT
+    requires start < 1000000000, start + 2 <= src.length {
+        transition b0 {
+            112 -> match b1 == 117 && start + 6 <= src.length && src[start + 2] == 98  && src[start + 3] == 108 && src[start + 4] == 105 && src[start + 5] == 99  { true -> TOK_PUBLIC, _ -> TOK_IDENT },
+            98  -> match b1 == 108 && start + 6 <= src.length && src[start + 2] == 111 && src[start + 3] == 99  && src[start + 4] == 107 && src[start + 5] == 115 { true -> TOK_BLOCKS, _ -> TOK_IDENT },
+            100 -> match b1 == 111 && start + 6 <= src.length && src[start + 2] == 109 && src[start + 3] == 97  && src[start + 4] == 105 && src[start + 5] == 110 { true -> TOK_DOMAIN, _ -> TOK_IDENT },
+            _   -> TOK_IDENT
         }
     }
     machine kw7(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 7 <= src.length {
-        let b2: u8 = src[start + 2];
-        let b3: u8 = src[start + 3];
-        let b4: u8 = src[start + 4];
-        let b5: u8 = src[start + 5];
-        let b6: u8 = src[start + 6];
+    requires start < 1000000000, start + 2 <= src.length {
+        transition b0 {
+            109 -> kw7_m(src, start, b1),
+            101 -> match b1 == 110 && start + 7 <= src.length && src[start + 2] == 115 && src[start + 3] == 117 && src[start + 4] == 114 && src[start + 5] == 101 && src[start + 6] == 115 { true -> TOK_ENSURES, _ -> TOK_IDENT },
+            114 -> match b1 == 101 && start + 7 <= src.length && src[start + 2] == 97  && src[start + 3] == 99  && src[start + 4] == 104 && src[start + 5] == 101 && src[start + 6] == 115 { true -> TOK_REACHES, _ -> TOK_IDENT },
+            99  -> match b1 == 114 && start + 7 <= src.length && src[start + 2] == 97  && src[start + 3] == 115 && src[start + 4] == 104 && src[start + 5] == 101 && src[start + 6] == 115 { true -> TOK_CRASHES, _ -> TOK_IDENT },
+            105 -> match b1 == 110 && start + 7 <= src.length && src[start + 2] == 118 && src[start + 3] == 111 && src[start + 4] == 107 && src[start + 5] == 101 && src[start + 6] == 115 { true -> TOK_INVOKES, _ -> TOK_IDENT },
+            115 -> match b1 == 117 && start + 7 <= src.length && src[start + 2] == 115 && src[start + 3] == 112 && src[start + 4] == 101 && src[start + 5] == 110 && src[start + 6] == 100 { true -> TOK_SUSPEND, _ -> TOK_IDENT },
+            _   -> TOK_IDENT
+        }
+    }
+    machine kw7_m(src: @[u8], start: u64, b1: u8) -> u16
+    requires start < 1000000000 {
         transition {
-            b0 == 109 && b1 == 97  && b2 == 99  && b3 == 104 && b4 == 105 && b5 == 110 && b6 == 101 -> TOK_MACHINE,
-            b0 == 109 && b1 == 117 && b2 == 116 && b3 == 97  && b4 == 98  && b5 == 108 && b6 == 101 -> TOK_MUTABLE,
-            b0 == 101 && b1 == 110 && b2 == 115 && b3 == 117 && b4 == 114 && b5 == 101 && b6 == 115 -> TOK_ENSURES,
-            b0 == 114 && b1 == 101 && b2 == 97  && b3 == 99  && b4 == 104 && b5 == 101 && b6 == 115 -> TOK_REACHES,
-            b0 == 99  && b1 == 114 && b2 == 97  && b3 == 115 && b4 == 104 && b5 == 101 && b6 == 115 -> TOK_CRASHES,
-            b0 == 105 && b1 == 110 && b2 == 118 && b3 == 111 && b4 == 107 && b5 == 101 && b6 == 115 -> TOK_INVOKES,
-            b0 == 115 && b1 == 117 && b2 == 115 && b3 == 112 && b4 == 101 && b5 == 110 && b6 == 100 -> TOK_SUSPEND,
+            b1 == 97  && start + 7 <= src.length && src[start + 2] == 99  && src[start + 3] == 104 && src[start + 4] == 105 && src[start + 5] == 110 && src[start + 6] == 101 -> TOK_MACHINE,
+            b1 == 117 && start + 7 <= src.length && src[start + 2] == 116 && src[start + 3] == 97  && src[start + 4] == 98  && src[start + 5] == 108 && src[start + 6] == 101 -> TOK_MUTABLE,
             _ -> TOK_IDENT
         }
     }
     machine kw8(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 8 <= src.length {
-        let b2: u8 = src[start + 2];
-        let b3: u8 = src[start + 3];
-        let b4: u8 = src[start + 4];
-        let b5: u8 = src[start + 5];
-        let b6: u8 = src[start + 6];
-        let b7: u8 = src[start + 7];
-        transition {
-            b0 == 114 && b1 == 101 && b2 == 113 && b3 == 117 && b4 == 105 && b5 == 114 && b6 == 101 && b7 == 115 -> TOK_REQUIRES,
-            b0 == 98  && b1 == 111 && b2 == 117 && b3 == 110 && b4 == 100 && b5 == 97  && b6 == 114 && b7 == 121 -> TOK_BOUNDARY,
-            b0 == 115 && b1 == 117 && b2 == 115 && b3 == 112 && b4 == 101 && b5 == 110 && b6 == 100 && b7 == 115 -> TOK_SUSPENDS,
-            _ -> TOK_IDENT
+    requires start < 1000000000, start + 2 <= src.length {
+        transition b0 {
+            114 -> match b1 == 101 && start + 8 <= src.length && src[start + 2] == 113 && src[start + 3] == 117 && src[start + 4] == 105 && src[start + 5] == 114 && src[start + 6] == 101 && src[start + 7] == 115 { true -> TOK_REQUIRES, _ -> TOK_IDENT },
+            98  -> match b1 == 111 && start + 8 <= src.length && src[start + 2] == 117 && src[start + 3] == 110 && src[start + 4] == 100 && src[start + 5] == 97  && src[start + 6] == 114 && src[start + 7] == 121 { true -> TOK_BOUNDARY, _ -> TOK_IDENT },
+            115 -> match b1 == 117 && start + 8 <= src.length && src[start + 2] == 115 && src[start + 3] == 112 && src[start + 4] == 101 && src[start + 5] == 110 && src[start + 6] == 100 && src[start + 7] == 115 { true -> TOK_SUSPENDS, _ -> TOK_IDENT },
+            _   -> TOK_IDENT
         }
     }
-    machine kw9(src: @[u8], start: u64, b1: u8) -> u16
-    requires start < 1000000000, start + 9 <= src.length {
-        match b1 == 97 && src[start + 2] == 116 && src[start + 3] == 105 && src[start + 4] == 115 && src[start + 5] == 102 && src[start + 6] == 105 && src[start + 7] == 101 && src[start + 8] == 115 {
+    machine kw9(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
+    requires start < 1000000000, start + 2 <= src.length {
+        match b0 == 115 && b1 == 97 && start + 9 <= src.length && src[start + 2] == 116 && src[start + 3] == 105 && src[start + 4] == 115 && src[start + 5] == 102 && src[start + 6] == 105 && src[start + 7] == 101 && src[start + 8] == 115 {
             true -> TOK_SATISFIES,
             _ -> TOK_IDENT
         }
     }
-    machine kw10(src: @[u8], start: u64, b1: u8) -> u16
-    requires start < 1000000000, start + 10 <= src.length {
-        match b1 == 114 && src[start + 2] == 97 && src[start + 3] == 110 && src[start + 4] == 115 && src[start + 5] == 105 && src[start + 6] == 116 && src[start + 7] == 105 && src[start + 8] == 111 && src[start + 9] == 110 {
-            true -> TOK_TRANSITION,
+    machine kw10(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
+    requires start < 1000000000, start + 2 <= src.length {
+        transition {
+            b0 == 116 && b1 == 114 && start + 10 <= src.length && src[start + 2] == 97 && src[start + 3] == 110 && src[start + 4] == 115 && src[start + 5] == 105 && src[start + 6] == 116 && src[start + 7] == 105 && src[start + 8] == 111 && src[start + 9] == 110 -> TOK_TRANSITION,
+            b0 == 116 && b1 == 101 && start + 10 <= src.length && src[start + 2] == 114 && src[start + 3] == 109 && src[start + 4] == 105 && src[start + 5] == 110 && src[start + 6] == 97 && src[start + 7] == 116 && src[start + 8] == 101 && src[start + 9] == 115 -> TOK_TERMINATES,
             _ -> TOK_IDENT
         }
     }
@@ -587,9 +575,12 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     requires idx < src.length {
         let b: u8 = src[idx];
         transition {
-            b == 32 || b == 9 || b == 10 || b == 13 -> next_tok(src, idx + 1, ts),
-            (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95 -> scan_ident(src, idx, idx + 1, ts),
-            b >= 48 && b <= 57 -> scan_int(src, idx, idx + 1, ts),
+            b == 32 && idx + 1 < src.length -> dispatch(src, idx + 1, ts),
+            b >= 97 && b <= 122 && idx + 1 < src.length -> check_ident(src, idx, idx + 1, ts),
+            b >= 48 && b <= 57 && idx + 1 < src.length -> check_int(src, idx, idx + 1, ts),
+            ((b >= 65 && b <= 90) || b == 95) && idx + 1 < src.length -> check_ident(src, idx, idx + 1, ts),
+            (b == 9 || b == 10 || b == 13) && idx + 1 < src.length -> dispatch(src, idx + 1, ts),
+            b == 32 || b == 9 || b == 10 || b == 13 -> finish_ok(ts),
             b == 34 -> scan_string(src, idx, idx + 1, ts), // '"'
             b == 39 -> scan_tick_start(src, idx, idx + 1, ts), // ''' lifetime ident
             b == 47 -> check_slash(src, idx, ts),          // '/'
@@ -599,33 +590,43 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
 
     // --- Identifiers & keywords ---
 
-    machine scan_ident(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start < idx, idx <= src.length {
-        transition idx < src.length {
-            true -> check_ident(src, start, idx, ts),
-            _ -> emit_ident(src, start, idx, ts)
-        }
-    }
     machine check_ident(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
     requires start < idx, idx < src.length {
         let c: u8 = src[idx];
-        transition (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 {
-            true -> scan_ident(src, start, idx + 1, ts),
+        let ok: bool = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95;
+        transition {
+            ok && idx + 1 < src.length -> check_ident(src, start, idx + 1, ts),
+            ok -> emit_ident(src, start, idx + 1, ts),
             _ -> emit_ident(src, start, idx, ts)
         }
     }
+    machine push_and_go(src: @[u8], start: u64, end: u64, kind: u16, ts: @mutable TokenStream) -> bool
+    requires start <= end, end <= src.length {
+        transition ts.count < 4095 {
+            true -> do_push_go(src, start, end, kind, ts),
+            _ -> fail_at(ts, start)
+        }
+    }
+    machine do_push_go(src: @[u8], start: u64, end: u64, kind: u16, ts: @mutable TokenStream) -> bool
+    requires ts.count < 4095, start <= end, end <= src.length {
+        let next: u64 = ts.count + 1;
+        ts.tokens[next] = Token { kind: kind, start: start, len: end - start };
+        ts.count = next;
+        transition end < src.length {
+            true -> dispatch(src, end, ts),
+            _ -> finish_ok(ts)
+        }
+    }
+
     machine emit_ident(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
     requires start < end, end <= src.length {
         let len: u64 = end - start;
         let b0: u8 = src[start];
-        let kind: u16 = match len >= 2 && len <= 10 && b0 >= 97 && b0 <= 122 {
+        let kind: u16 = match len >= 2 && len <= 10 && b0 >= 97 && b0 <= 122 && start < 1000000000 && start + 2 <= src.length && start + len <= src.length {
             true -> classify_keyword(src, start, len),
             _ -> TOK_IDENT
         };
-        transition push_token(ts, kind, start, len) {
-            true -> next_tok(src, end, ts),
-            _ -> false
-        }
+        push_and_go(src, start, end, kind, ts)
     }
 
     // --- Lifetime identifiers ('a, 'buf) ---
@@ -671,25 +672,21 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     // are not scanned yet; numbers currently consume ASCII alphanumeric runs so
     // hex (`0xFF`) and suffixed integers (`42u8`) stay one token.
 
-    machine scan_int(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx <= src.length {
-        transition idx < src.length {
-            true -> check_int(src, start, idx, ts),
-            _ -> emit_int(src, start, idx, ts)
-        }
-    }
     machine check_int(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
     requires start <= idx, idx < src.length {
-        transition is_ident_cont(src[idx]) {
-            true -> scan_int(src, start, idx + 1, ts),
+        let c: u8 = src[idx];
+        let is_ic: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
+        transition {
+            is_ic && idx + 1 < src.length -> check_int(src, start, idx + 1, ts),
+            is_ic -> emit_int(src, start, idx + 1, ts),
             _ -> emit_int(src, start, idx, ts)
         }
     }
     machine emit_int(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
     requires start <= end, end <= src.length {
         let len: u64 = end - start;
-        transition validate_int_token(src, start, len) && push_token(ts, TOK_INT, start, len) {
-            true -> next_tok(src, end, ts),
+        transition len == 1 || validate_int_token(src, start, len) {
+            true -> push_and_go(src, start, end, TOK_INT, ts),
             _ -> fail_at(ts, start)
         }
     }
@@ -747,10 +744,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     }
     machine emit_str(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
     requires start <= end, end <= src.length {
-        transition push_token(ts, TOK_STRING, start, end - start) {
-            true -> next_tok(src, end, ts),
-            _ -> false
-        }
+        push_and_go(src, start, end, TOK_STRING, ts)
     }
 
     // --- Comments & '/' ---
@@ -826,44 +820,35 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
 
     machine emit_one(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream) -> bool
     requires idx < src.length {
-        transition push_token(ts, kind, idx, 1) {
-            true -> next_tok(src, idx + 1, ts),
-            _ -> false
-        }
+        push_and_go(src, idx, idx + 1, kind, ts)
     }
     machine emit_two(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream) -> bool
     requires idx < src.length, idx + 1 < src.length {
-        transition push_token(ts, kind, idx, 2) {
-            true -> next_tok(src, idx + 2, ts),
-            _ -> false
-        }
+        push_and_go(src, idx, idx + 2, kind, ts)
     }
     machine emit_three(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream) -> bool
     requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length {
-        transition push_token(ts, kind, idx, 3) {
-            true -> next_tok(src, idx + 3, ts),
-            _ -> false
-        }
+        push_and_go(src, idx, idx + 3, kind, ts)
     }
 
     machine scan_punct(src: @[u8], idx: u64, b: u8, ts: @mutable TokenStream) -> bool
     requires idx < src.length {
         transition b {
-            123 -> emit_one(src, idx, TOK_LBRACE, ts),
-            125 -> emit_one(src, idx, TOK_RBRACE, ts),
-            40  -> emit_one(src, idx, TOK_LPAREN, ts),
-            41  -> emit_one(src, idx, TOK_RPAREN, ts),
-            91  -> emit_one(src, idx, TOK_LBRACKET, ts),
-            93  -> emit_one(src, idx, TOK_RBRACKET, ts),
-            59  -> emit_one(src, idx, TOK_SEMI, ts),
-            44  -> emit_one(src, idx, TOK_COMMA, ts),
-            64  -> emit_one(src, idx, TOK_AT, ts),
-            43  -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) { true -> policy_suf_b(src, idx, TOK_PLUS_PCT, TOK_PLUS_PIPE, TOK_PLUS_BANG, TOK_PLUS, ts), _ -> emit_one(src, idx, TOK_PLUS, ts) },
-            42  -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) { true -> policy_suf_b(src, idx, TOK_STAR_PCT, TOK_STAR_PIPE, TOK_STAR_BANG, TOK_STAR, ts), _ -> emit_one(src, idx, TOK_STAR, ts) },
-            37  -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) { true -> policy_suf_b(src, idx, TOK_PCT_PCT, TOK_PCT_PIPE, TOK_PCT_BANG, TOK_PERCENT, ts), _ -> emit_one(src, idx, TOK_PERCENT, ts) },
-            126 -> emit_one(src, idx, TOK_TILDE, ts),
-            94  -> emit_one(src, idx, TOK_CARET, ts),
-            36  -> emit_one(src, idx, TOK_DOLLAR, ts),
+            123 -> push_and_go(src, idx, idx + 1, TOK_LBRACE, ts),
+            125 -> push_and_go(src, idx, idx + 1, TOK_RBRACE, ts),
+            40  -> push_and_go(src, idx, idx + 1, TOK_LPAREN, ts),
+            41  -> push_and_go(src, idx, idx + 1, TOK_RPAREN, ts),
+            91  -> push_and_go(src, idx, idx + 1, TOK_LBRACKET, ts),
+            93  -> push_and_go(src, idx, idx + 1, TOK_RBRACKET, ts),
+            59  -> push_and_go(src, idx, idx + 1, TOK_SEMI, ts),
+            44  -> push_and_go(src, idx, idx + 1, TOK_COMMA, ts),
+            64  -> push_and_go(src, idx, idx + 1, TOK_AT, ts),
+            43  -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) { true -> policy_suf_b(src, idx, TOK_PLUS_PCT, TOK_PLUS_PIPE, TOK_PLUS_BANG, TOK_PLUS, ts), _ -> push_and_go(src, idx, idx + 1, TOK_PLUS, ts) },
+            42  -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) { true -> policy_suf_b(src, idx, TOK_STAR_PCT, TOK_STAR_PIPE, TOK_STAR_BANG, TOK_STAR, ts), _ -> push_and_go(src, idx, idx + 1, TOK_STAR, ts) },
+            37  -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) { true -> policy_suf_b(src, idx, TOK_PCT_PCT, TOK_PCT_PIPE, TOK_PCT_BANG, TOK_PERCENT, ts), _ -> push_and_go(src, idx, idx + 1, TOK_PERCENT, ts) },
+            126 -> push_and_go(src, idx, idx + 1, TOK_TILDE, ts),
+            94  -> push_and_go(src, idx, idx + 1, TOK_CARET, ts),
+            36  -> push_and_go(src, idx, idx + 1, TOK_DOLLAR, ts),
             45  -> check_minus(src, idx, ts),                          // '-' / '->' / '-%' / '-|' / '-!'
             58  -> check_two(src, idx, 58, TOK_COLON2, TOK_COLON, ts), // ':' / '::'
             61  -> check_two(src, idx, 61, TOK_EQ2, TOK_EQ, ts),       // '=' / '=='
@@ -873,7 +858,15 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
             38  -> check_two(src, idx, 38, TOK_AMP2, TOK_AMP, ts),     // '&' / '&&'
             124 -> check_two(src, idx, 124, TOK_PIPE2, TOK_PIPE, ts),  // '|' / '||'
             46  -> check_dot(src, idx, ts),                            // '.' / '..' / '..='
-            _   -> fail_at(ts, idx)
+            _   -> scan_eof_single(src, idx, b, ts)
+        }
+    }
+    machine scan_eof_single(src: @[u8], idx: u64, b: u8, ts: @mutable TokenStream) -> bool
+    requires idx < src.length {
+        transition {
+            (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95 -> push_and_go(src, idx, idx + 1, TOK_IDENT, ts),
+            b >= 48 && b <= 57 -> push_and_go(src, idx, idx + 1, TOK_INT, ts),
+            _ -> fail_at(ts, idx)
         }
     }
 
@@ -881,25 +874,25 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     requires idx < src.length {
         transition idx + 1 < src.length {
             true -> check_two_byte(src, idx, second, kind2, kind1, ts),
-            _ -> emit_one(src, idx, kind1, ts)
+            _ -> push_and_go(src, idx, idx + 1, kind1, ts)
         }
     }
     machine check_two_byte(src: @[u8], idx: u64, second: u8, kind2: u16, kind1: u16, ts: @mutable TokenStream) -> bool
     requires idx < src.length, idx + 1 < src.length {
         transition src[idx + 1] == second {
-            true -> emit_two(src, idx, kind2, ts),
-            _ -> emit_one(src, idx, kind1, ts)
+            true -> push_and_go(src, idx, idx + 2, kind2, ts),
+            _ -> push_and_go(src, idx, idx + 1, kind1, ts)
         }
     }
 
     machine policy_suf_b(src: @[u8], idx: u64, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream) -> bool
     requires idx < src.length, idx + 1 < src.length {
         let nb: u8 = src[idx + 1];
-        transition {
-            nb == 37  -> emit_two(src, idx, k_pct, ts),
-            nb == 124 -> emit_two(src, idx, k_pipe, ts),
-            nb == 33  -> emit_two(src, idx, k_bang, ts),
-            _ -> emit_one(src, idx, k0, ts)
+        transition nb {
+            37  -> push_and_go(src, idx, idx + 2, k_pct, ts),
+            124 -> push_and_go(src, idx, idx + 2, k_pipe, ts),
+            33  -> push_and_go(src, idx, idx + 2, k_bang, ts),
+            _   -> push_and_go(src, idx, idx + 1, k0, ts)
         }
     }
 
@@ -907,18 +900,18 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     requires idx < src.length {
         transition idx + 1 < src.length {
             true -> minus_b(src, idx, ts),
-            _ -> emit_one(src, idx, TOK_MINUS, ts)
+            _ -> push_and_go(src, idx, idx + 1, TOK_MINUS, ts)
         }
     }
     machine minus_b(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
     requires idx < src.length, idx + 1 < src.length {
         let nb: u8 = src[idx + 1];
-        transition {
-            nb == 62  -> emit_two(src, idx, TOK_ARROW, ts),
-            nb == 37  -> emit_two(src, idx, TOK_MINUS_PCT, ts),
-            nb == 124 -> emit_two(src, idx, TOK_MINUS_PIPE, ts),
-            nb == 33  -> emit_two(src, idx, TOK_MINUS_BANG, ts),
-            _ -> emit_one(src, idx, TOK_MINUS, ts)
+        transition nb {
+            62  -> push_and_go(src, idx, idx + 2, TOK_ARROW, ts),
+            37  -> push_and_go(src, idx, idx + 2, TOK_MINUS_PCT, ts),
+            124 -> push_and_go(src, idx, idx + 2, TOK_MINUS_PIPE, ts),
+            33  -> push_and_go(src, idx, idx + 2, TOK_MINUS_BANG, ts),
+            _   -> push_and_go(src, idx, idx + 1, TOK_MINUS, ts)
         }
     }
 

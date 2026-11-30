@@ -19,9 +19,21 @@ machine images_equal(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image) -> bool {
         walk(a, b, 0, end_c) && walk(a, b, 66048, 66560)
     }
     machine walk(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64, end_i: u64) -> bool {
-        transition i < end_i && i < 66560 {
-            true -> step(a, b, i, end_i),
+        transition {
+            i <= 66552 && i + 8 <= end_i -> step8(a, b, i, end_i),
+            i < end_i && i < 66560 -> step(a, b, i, end_i),
             _ -> true
+        }
+    }
+    machine step8(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64, end_i: u64) -> bool
+    requires i <= 66552 {
+        let eq: bool = a.bytes[i] == b.bytes[i] && a.bytes[i + 1] == b.bytes[i + 1]
+            && a.bytes[i + 2] == b.bytes[i + 2] && a.bytes[i + 3] == b.bytes[i + 3]
+            && a.bytes[i + 4] == b.bytes[i + 4] && a.bytes[i + 5] == b.bytes[i + 5]
+            && a.bytes[i + 6] == b.bytes[i + 6] && a.bytes[i + 7] == b.bytes[i + 7];
+        transition eq {
+            true -> walk(a, b, i + 8, end_i),
+            _ -> false
         }
     }
     machine step(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64, end_i: u64) -> bool
@@ -649,6 +661,7 @@ public machine run_all(
         && run_m7_traits_and_boundaries(ts, prog, mono, ir, cs, out, img)
         && run_m8_effects_and_process_exit(ts, prog, mono, ir, cs, out, img)
         && run_m9_domains_and_cleanup(ts, prog, mono, ir, cs, out, img)
+        && run_m10_termination(ts, prog, mono, ir, cs, out, img)
 }
 
 machine test_pe64_m5_affine_copy_linear(
@@ -868,6 +881,45 @@ machine run_m9_domains_and_cleanup(
     img: @mutable |pe64|::Pe64Image
 ) -> bool {
     test_pe64_m9_domains_policies_and_cleanup(ts, prog, mono, ir, cs, out, img)
+}
+
+machine test_pe64_m10_termination_and_zero_overhead(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    let pos: [u8; 113] = "machine cd(n:u64)->u64 terminates by n{transition n==0{true->0,_->cd(n-1)}} machine main()->u64 terminates{cd(4)}";
+    let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
+        && img.ok && img.len == 66560;
+    let len_w: u64 = out.len;
+
+    // Verify 0 emitted bytes for OP_RANK_CAPTURE / OP_RANK_CHECK (INST_ERASED):
+    let no_rk: [u8; 86] = "machine cd(n:u64)->u64{transition n==0{true->0,_->cd(n-1)}} machine main()->u64{cd(4)}";
+    let ok_no: bool = |pe64|::compile_program_to_pe64_mono(@no_rk[..], ts, prog, mono, ir, cs, out, img) && img.ok;
+    let len_no: u64 = out.len;
+    let ok_zero_bytes: bool = ok_p && ok_no && len_w > 0 && len_w == len_no;
+
+    // Negative: non-decreasing terminating loop rejected during PE64 compile:
+    let neg: [u8; 47] = "machine bad(n:u64)->u64 terminates by n{bad(n)}";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_zero_bytes && ok_n
+}
+
+machine run_m10_termination(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    test_pe64_m10_termination_and_zero_overhead(ts, prog, mono, ir, cs, out, img)
 }
 
 machine is_call_arg_op_result(ir: @|fir|::FlatIR, ca_slot: u64) -> bool {

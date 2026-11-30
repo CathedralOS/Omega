@@ -96,6 +96,10 @@ public const CHK_DOMAIN_PREDICATE: u8 = 49;
 public const CHK_DOMAIN_CONFLICT: u8 = 50;
 public const CHK_DOMAIN_MISMATCH: u8 = 51;
 public const CHK_DOMAIN_CLEANUP_FAIL: u8 = 52;
+public const CHK_TERM_NONNEGATIVE: u8 = 53;
+public const CHK_TERM_NO_DECREASE: u8 = 54;
+public const CHK_TERM_CALLS_NONTERM: u8 = 55;
+public const CHK_TERM_MISSING_MEASURE: u8 = 56;
 
 public const PSTATE_UNINIT: u8 = 0;
 public const PSTATE_INIT: u8 = 1;
@@ -175,6 +179,15 @@ public data CheckState {
     derived_crashes: u8;
     derived_op_flags: u8;
 
+    // M10 termination & ranking state (per-machine; flushed on check_machine success):
+    entry_rank_val: [u64; 4];   // Captured entry rank ValIds for components 0..entry_rank_arity
+    entry_rank_floor: [u64; 4]; // Captured entry floor ValIds (0 => const 0)
+    entry_rank_arity: u8;       // 0..=4
+    term_edge_id: [u16; 16];
+    term_edge_status: [u8; 16];
+    term_edge_count: u8;
+    term_called_nonterm: u8;
+
     // High-water marks for O(active) reset_check_state:
     dirty_places: u64;
     dirty_vals: u64;
@@ -209,12 +222,17 @@ public machine reset_check_state(cs: @mutable CheckState) {
     cs.derived_invokes = 0;
     cs.derived_crashes = 0;
     cs.derived_op_flags = 0;
+    cs.entry_rank_val[0] = 0; cs.entry_rank_val[1] = 0; cs.entry_rank_val[2] = 0; cs.entry_rank_val[3] = 0;
+    cs.entry_rank_floor[0] = 0; cs.entry_rank_floor[1] = 0; cs.entry_rank_floor[2] = 0; cs.entry_rank_floor[3] = 0;
+    cs.entry_rank_arity = 0;
+    cs.term_edge_count = 0;
+    cs.term_called_nonterm = 0;
     cs.dirty_places = 0;
     cs.dirty_vals = 0;
     cs.dirty_loans = 0;
-    clear_places(cs, 1, dp);
-    clear_vals(cs, 1, dv);
-    clear_loans(cs, 1, dl);
+    match dp > 0 { true -> clear_places(cs, 1, dp), _ -> {} };
+    match dv > 0 { true -> clear_vals(cs, 1, dv), _ -> {} };
+    match dl > 0 { true -> clear_loans(cs, 1, dl), _ -> {} };
 
     machine clear_places(cs: @mutable CheckState, i: u64, lim: u64) {
         transition {
@@ -258,18 +276,14 @@ public machine reset_check_state(cs: @mutable CheckState) {
     }
     machine do_v4(cs: @mutable CheckState, i: u64, lim: u64)
     requires i <= 508 {
-        cs.val_lo[i] = 0; cs.val_hi[i] = 0; cs.val_lo_neg[i] = 0; cs.val_hi_neg[i] = 0; cs.val_known[i] = 0; cs.val_tag_place[i] = 0; cs.val_loan_id[i] = 0;
-        cs.val_lo[i + 1] = 0; cs.val_hi[i + 1] = 0; cs.val_lo_neg[i + 1] = 0; cs.val_hi_neg[i + 1] = 0; cs.val_known[i + 1] = 0; cs.val_tag_place[i + 1] = 0; cs.val_loan_id[i + 1] = 0;
-        cs.val_lo[i + 2] = 0; cs.val_hi[i + 2] = 0; cs.val_lo_neg[i + 2] = 0; cs.val_hi_neg[i + 2] = 0; cs.val_known[i + 2] = 0; cs.val_tag_place[i + 2] = 0; cs.val_loan_id[i + 2] = 0;
-        cs.val_lo[i + 3] = 0; cs.val_hi[i + 3] = 0; cs.val_lo_neg[i + 3] = 0; cs.val_hi_neg[i + 3] = 0; cs.val_known[i + 3] = 0; cs.val_tag_place[i + 3] = 0; cs.val_loan_id[i + 3] = 0;
+        cs.val_known[i] = 0; cs.val_tag_place[i] = 0; cs.val_loan_id[i] = 0;
+        cs.val_known[i + 1] = 0; cs.val_tag_place[i + 1] = 0; cs.val_loan_id[i + 1] = 0;
+        cs.val_known[i + 2] = 0; cs.val_tag_place[i + 2] = 0; cs.val_loan_id[i + 2] = 0;
+        cs.val_known[i + 3] = 0; cs.val_tag_place[i + 3] = 0; cs.val_loan_id[i + 3] = 0;
         transition { _ -> clear_vals(cs, i + 4, lim) }
     }
     machine do_v(cs: @mutable CheckState, i: u64, lim: u64)
     requires i < 512 {
-        cs.val_lo[i] = 0;
-        cs.val_hi[i] = 0;
-        cs.val_lo_neg[i] = 0;
-        cs.val_hi_neg[i] = 0;
         cs.val_known[i] = 0;
         cs.val_tag_place[i] = 0;
         cs.val_loan_id[i] = 0;
@@ -346,7 +360,12 @@ machine sm_eq(a: SmInt, b: SmInt) -> bool {
 }
 
 machine sm_lt(a: SmInt, b: SmInt) -> bool {
-    sm_le(a, b) && !sm_eq(a, b)
+    transition {
+        a.neg == 1 && b.neg == 0 -> true,
+        a.neg == 0 && b.neg == 1 -> false,
+        a.neg == 1 && b.neg == 1 -> (a.mag > b.mag),
+        _                        -> (a.mag < b.mag)
+    }
 }
 
 machine sum_inhabited_mask(prog: @|arena|::ProgramArena, did: u64) -> u64 {
@@ -377,11 +396,21 @@ machine sum_inhabited_mask(prog: @|arena|::ProgramArena, did: u64) -> u64 {
 }
 
 machine sm_min(a: SmInt, b: SmInt) -> SmInt {
-    match sm_le(a, b) { true -> a, _ -> b }
+    transition {
+        a.neg == 1 && b.neg == 0 -> a,
+        a.neg == 0 && b.neg == 1 -> b,
+        a.neg == 1 && b.neg == 1 -> match a.mag >= b.mag { true -> a, _ -> b },
+        _                        -> match a.mag <= b.mag { true -> a, _ -> b }
+    }
 }
 
 machine sm_max(a: SmInt, b: SmInt) -> SmInt {
-    match sm_le(a, b) { true -> b, _ -> a }
+    transition {
+        a.neg == 1 && b.neg == 0 -> b,
+        a.neg == 0 && b.neg == 1 -> a,
+        a.neg == 1 && b.neg == 1 -> match a.mag >= b.mag { true -> b, _ -> a },
+        _                        -> match a.mag <= b.mag { true -> b, _ -> a }
+    }
 }
 
 machine sm_div_trunc(a: SmInt, b: SmInt) -> SmInt
@@ -397,11 +426,11 @@ machine sm_add_checked(a: SmInt, b: SmInt) -> SmOpt {
         a.neg == 1 && b.neg == 1 && a.mag <= I64_MIN_MAG && b.mag <= I64_MIN_MAG - a.mag
             -> SmOpt { ok: true, val: SmInt { neg: 1, mag: a.mag + b.mag } },
         a.neg == 0 && b.neg == 1 && a.mag >= b.mag
-            -> SmOpt { ok: true, val: sm_make(0, a.mag - b.mag) },
+            -> SmOpt { ok: true, val: SmInt { neg: 0, mag: a.mag - b.mag } },
         a.neg == 0 && b.neg == 1 && b.mag > a.mag && b.mag - a.mag <= I64_MIN_MAG
             -> SmOpt { ok: true, val: sm_make(1, b.mag - a.mag) },
         a.neg == 1 && b.neg == 0 && b.mag >= a.mag
-            -> SmOpt { ok: true, val: sm_make(0, b.mag - a.mag) },
+            -> SmOpt { ok: true, val: SmInt { neg: 0, mag: b.mag - a.mag } },
         a.neg == 1 && b.neg == 0 && a.mag > b.mag && a.mag - b.mag <= I64_MIN_MAG
             -> SmOpt { ok: true, val: sm_make(1, a.mag - b.mag) },
         _ -> SmOpt { ok: false, val: SmInt { neg: 0, mag: 0 } }
@@ -411,7 +440,7 @@ machine sm_add_checked(a: SmInt, b: SmInt) -> SmOpt {
 machine sm_sub_checked(a: SmInt, b: SmInt) -> SmOpt {
     transition {
         a.neg == 0 && b.neg == 0 && a.mag >= b.mag
-            -> SmOpt { ok: true, val: sm_make(0, a.mag - b.mag) },
+            -> SmOpt { ok: true, val: SmInt { neg: 0, mag: a.mag - b.mag } },
         a.neg == 0 && b.neg == 0 && b.mag > a.mag && b.mag - a.mag <= I64_MIN_MAG
             -> SmOpt { ok: true, val: sm_make(1, b.mag - a.mag) },
         b.neg == 1 -> sm_add_checked(a, SmInt { neg: 0, mag: b.mag }),
@@ -436,22 +465,27 @@ machine sm_mul_checked(a: SmInt, b: SmInt) -> SmOpt {
 }
 
 machine carrier_max(ty: u16) -> u64 {
-    transition {
-        ty == |fir|::TY_BOOL     -> 1,
-        ty == |fir|::TY_U8       -> 255,
-        ty == |fir|::TY_U16      -> 65535,
-        ty == |fir|::TY_U32      -> 4294967295,
-        ty == |fir|::TY_U64      -> 18446744073709551615,
-        ty == |fir|::TY_U32_WRAP -> 4294967295,
-        ty == |fir|::TY_U64_WRAP -> 18446744073709551615,
-        ty == |fir|::TY_I8       -> 127,
-        ty == |fir|::TY_I16      -> 32767,
-        ty == |fir|::TY_I32      -> 2147483647,
-        ty == |fir|::TY_I64      -> 9223372036854775807,
-        ty > |fir|::TY_UINT_BASE -> width_carrier_max(ty),
-        _ -> 0
+    transition ty {
+        2  -> 1,
+        3  -> 255,
+        9  -> 65535,
+        4  -> 4294967295,
+        5  -> 18446744073709551615,
+        11 -> 4294967295,
+        12 -> 18446744073709551615,
+        13 -> 127,
+        14 -> 32767,
+        15 -> 2147483647,
+        16 -> 9223372036854775807,
+        _  -> width_carrier_max(ty)
     }
     machine width_carrier_max(ty: u16) -> u64 {
+        transition ty > |fir|::TY_UINT_BASE {
+            true -> calc_wmax(ty),
+            _ -> 0
+        }
+    }
+    machine calc_wmax(ty: u16) -> u64 {
         let w: u64 = |fir|::int_bit_width(ty);
         let sig: bool = |fir|::is_signed_type(ty);
         transition {
@@ -465,15 +499,20 @@ machine carrier_max(ty: u16) -> u64 {
 }
 
 machine carrier_min(ty: u16) -> SmInt {
-    transition {
-        ty == |fir|::TY_I8       -> SmInt { neg: 1, mag: 128 },
-        ty == |fir|::TY_I16      -> SmInt { neg: 1, mag: 32768 },
-        ty == |fir|::TY_I32      -> SmInt { neg: 1, mag: 2147483648 },
-        ty == |fir|::TY_I64      -> SmInt { neg: 1, mag: 9223372036854775808 },
-        ty > |fir|::TY_SINT_BASE -> width_carrier_min(ty),
-        _                        -> SmInt { neg: 0, mag: 0 }
+    transition ty {
+        13 -> SmInt { neg: 1, mag: 128 },
+        14 -> SmInt { neg: 1, mag: 32768 },
+        15 -> SmInt { neg: 1, mag: 2147483648 },
+        16 -> SmInt { neg: 1, mag: 9223372036854775808 },
+        _  -> width_carrier_min(ty)
     }
     machine width_carrier_min(ty: u16) -> SmInt {
+        transition ty > |fir|::TY_SINT_BASE {
+            true -> calc_wmin(ty),
+            _ -> SmInt { neg: 0, mag: 0 }
+        }
+    }
+    machine calc_wmin(ty: u16) -> SmInt {
         let w: u64 = |fir|::int_bit_width(ty);
         transition w >= 1 && w <= 64 {
             true -> SmInt { neg: 1, mag: (1u64 << (w - 1)) },
@@ -487,13 +526,24 @@ machine carrier_max_sm(ty: u16) -> SmInt {
 }
 
 machine carrier_bits(ty: u16) -> u64 {
-    transition {
-        ty == |fir|::TY_U8 || ty == |fir|::TY_I8 -> 8,
-        ty == |fir|::TY_U16 || ty == |fir|::TY_I16 -> 16,
-        ty == |fir|::TY_U32 || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_I32 -> 32,
-        ty == |fir|::TY_U64 || ty == |fir|::TY_U64_WRAP || ty == |fir|::TY_I64 -> 64,
-        ty > |fir|::TY_UINT_BASE -> |fir|::int_bit_width(ty),
-        _ -> 0
+    transition ty {
+        3  -> 8,
+        13 -> 8,
+        9  -> 16,
+        14 -> 16,
+        4  -> 32,
+        11 -> 32,
+        15 -> 32,
+        5  -> 64,
+        12 -> 64,
+        16 -> 64,
+        _  -> bits_other(ty)
+    }
+    machine bits_other(ty: u16) -> u64 {
+        transition ty > |fir|::TY_UINT_BASE {
+            true -> |fir|::int_bit_width(ty),
+            _ -> 0
+        }
     }
 }
 
@@ -788,57 +838,62 @@ machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable NllUses) {
         transition { _ -> fwd_walk(ir, idx + 1, uses) }
     }
     machine record_inst_uses(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, uses: @mutable NllUses) {
-        let op: u8 = ins.op;
-        transition {
-            op == |fir|::OP_READ || op == |fir|::OP_MOVE || op == |fir|::OP_FIELD_READ
-                || op == |fir|::OP_BORROW || op == |fir|::OP_BORROW_FIELD || op == |fir|::OP_REBORROW
-                || op == |fir|::OP_DEREF_READ || op == |fir|::OP_DEREF_FIELD_READ || op == |fir|::OP_DEREF_MOVE_FIELD
-                || op == |fir|::OP_SLICE_LEN || op == |fir|::OP_GET_TAG || op == |fir|::OP_CASE_PAYLOAD
-                -> bump_place_use(uses, ins.arg0, idx),
-            op == |fir|::OP_INDEX_READ || op == |fir|::OP_SLICE_READ -> {
-                bump_place_use(uses, ins.arg0, idx);
-                bump_val_use(uses, ins.arg1, idx);
-            },
-            op == |fir|::OP_STORE || op == |fir|::OP_FIELD_WRITE -> bump_val_use(uses, ins.arg0, idx),
-            op == |fir|::OP_DEREF_WRITE || op == |fir|::OP_DEREF_FIELD_WRITE -> {
-                bump_place_use(uses, ins.dst, idx);
-                bump_val_use(uses, ins.arg0, idx);
-            },
-            op == |fir|::OP_INDEX_WRITE -> {
-                bump_val_use(uses, ins.arg0, idx);
-                bump_val_use(uses, ins.arg1, idx);
-            },
-            op == |fir|::OP_SLICE_WRITE -> {
-                bump_place_use(uses, ins.dst, idx);
-                bump_val_use(uses, ins.arg0, idx);
-                bump_val_use(uses, ins.arg1, idx);
-            },
-            op == |fir|::OP_MAKE_SLICE || op == |fir|::OP_MAKE_SUBSLICE -> {
-                bump_place_use(uses, ins.arg0, idx);
-                bump_place_use(uses, ins.arg1, idx);
-            },
-            op == |fir|::OP_CALL -> bump_call_arg_uses(ir, ins.arg1, ins.imm, idx, uses),
-            op == |fir|::OP_MAKE_CASE -> bump_call_arg_uses(ir, ins.arg0, ins.arg1, idx, uses),
-            op == |fir|::OP_RETURN || op == |fir|::OP_BRANCH || op == |fir|::OP_NEG_TRAP || op == |fir|::OP_BIT_NOT
-                || op == |fir|::OP_LOG_NOT || op == |fir|::OP_CAST || op == |fir|::OP_ASSUME
-                || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS || op == |fir|::OP_PROCESS_EXIT
-                -> bump_val_use(uses, ins.arg0, idx),
-            op == |fir|::OP_SELECT -> {
-                bump_val_use(uses, ins.arg0, idx);
-                bump_val_use(uses, ins.arg1, idx);
-                bump_val_use(uses, ins.imm, idx);
-            },
-            op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP || op == |fir|::OP_MUL_TRAP
-                || op == |fir|::OP_DIV_TRAP || op == |fir|::OP_MOD_TRAP || op == |fir|::OP_ADD_WRAP || op == |fir|::OP_SUB_WRAP
-                || op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE || op == |fir|::OP_CMP_EQ || op == |fir|::OP_CMP_NEQ
-                || op == |fir|::OP_BIT_AND || op == |fir|::OP_BIT_OR || op == |fir|::OP_BIT_XOR
-                || op == |fir|::OP_SHL || op == |fir|::OP_SHR || op == |fir|::OP_LOG_AND || op == |fir|::OP_LOG_OR
-                || op == |fir|::OP_IO_CALL
-                -> {
-                bump_val_use(uses, ins.arg0, idx);
-                bump_val_use(uses, ins.arg1, idx);
-            },
-            _ -> {}
+        transition ins.op {
+            2  -> bump_place_use(uses, ins.arg0, idx),
+            14 -> bump_place_use(uses, ins.arg0, idx),
+            18 -> bump_place_use(uses, ins.arg0, idx),
+            31 -> bump_place_use(uses, ins.arg0, idx),
+            35 -> bump_place_use(uses, ins.arg0, idx),
+            45 -> bump_place_use(uses, ins.arg0, idx),
+            46 -> bump_place_use(uses, ins.arg0, idx),
+            51 -> bump_place_use(uses, ins.arg0, idx),
+            52 -> bump_place_use(uses, ins.arg0, idx),
+            53 -> bump_place_use(uses, ins.arg0, idx),
+            54 -> bump_place_use(uses, ins.arg0, idx),
+            56 -> bump_place_use(uses, ins.arg0, idx),
+            16 -> { bump_place_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            36 -> { bump_place_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            3  -> bump_val_use(uses, ins.arg0, idx),
+            15 -> bump_val_use(uses, ins.arg0, idx),
+            32 -> { bump_place_use(uses, ins.dst, idx); bump_val_use(uses, ins.arg0, idx); },
+            55 -> { bump_place_use(uses, ins.dst, idx); bump_val_use(uses, ins.arg0, idx); },
+            17 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            42 -> { bump_place_use(uses, ins.dst, idx); bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            37 -> { bump_place_use(uses, ins.arg0, idx); bump_place_use(uses, ins.arg1, idx); },
+            43 -> { bump_place_use(uses, ins.arg0, idx); bump_place_use(uses, ins.arg1, idx); },
+            13 -> bump_call_arg_uses(ir, ins.arg1, ins.imm, idx, uses),
+            44 -> bump_call_arg_uses(ir, ins.arg0, ins.arg1, idx, uses),
+            6  -> bump_val_use(uses, ins.arg0, idx),
+            11 -> bump_val_use(uses, ins.arg0, idx),
+            24 -> bump_val_use(uses, ins.arg0, idx),
+            30 -> bump_val_use(uses, ins.arg0, idx),
+            39 -> bump_val_use(uses, ins.arg0, idx),
+            40 -> bump_val_use(uses, ins.arg0, idx),
+            48 -> bump_val_use(uses, ins.arg0, idx),
+            49 -> bump_val_use(uses, ins.arg0, idx),
+            50 -> bump_val_use(uses, ins.arg0, idx),
+            58 -> bump_val_use(uses, ins.arg0, idx),
+            25 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); bump_val_use(uses, ins.imm, idx); },
+            4  -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            5  -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            7  -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            8  -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            9  -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            10 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            19 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            20 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            21 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            22 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            23 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            26 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            27 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            28 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            29 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            33 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            34 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            38 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            41 -> { bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            _  -> {}
         }
     }
 
@@ -1034,10 +1089,10 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
     machine tighten_param(prog: @|arena|::ProgramArena, rc: |arena|::ReqClause, idx: u64, end_idx: u64, cs: @mutable CheckState)
     requires rc.param_index < 128, idx < 256 {
         let p: u64 = rc.param_index;
-        let cur_lo: SmInt = sm_make(cs.place_lo_neg[p], cs.place_lo[p]);
-        let cur_hi: SmInt = sm_make(cs.place_hi_neg[p], cs.place_hi[p]);
-        let imm_s: SmInt = sm_make(0, rc.imm);
-        let lt_s: SmInt = match rc.imm > 0 { true -> sm_make(0, rc.imm - 1), _ -> SmInt { neg: 1, mag: 1 } };
+        let cur_lo: SmInt = SmInt { neg: cs.place_lo_neg[p], mag: cs.place_lo[p] };
+        let cur_hi: SmInt = SmInt { neg: cs.place_hi_neg[p], mag: cs.place_hi[p] };
+        let imm_s: SmInt = SmInt { neg: 0, mag: rc.imm };
+        let lt_s: SmInt = match rc.imm > 0 { true -> SmInt { neg: 0, mag: rc.imm - 1 }, _ -> SmInt { neg: 1, mag: 1 } };
         transition {
             rc.op == |arena|::REQ_LE -> set_hi(prog, p, sm_min(imm_s, cur_hi), idx, end_idx, cs),
             rc.op == |arena|::REQ_LT -> set_hi(prog, p, sm_min(lt_s, cur_hi), idx, end_idx, cs),
@@ -1062,12 +1117,48 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
 // --- Per-instruction checkers (standalone, acyclic) ---
 
 machine check_const_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
-    let v: SmInt = sm_make(match ins.arg0 != 0 { true -> 1, _ -> 0 }, ins.imm);
-    let cmin: SmInt = carrier_min_p(prog, ins.type_id);
-    let cmax: SmInt = carrier_max_sm_p(prog, ins.type_id);
-    transition ins.dst > 0 && ins.dst < 512 && sm_le(cmin, v) && sm_le(v, cmax) {
-        true -> set_val_bounds(ins.dst, v, v, cs),
+    transition ins.dst > 0 && ins.dst < 512 {
+        true -> match ins.arg0 == 0 {
+            true -> check_pos(prog, ins, idx, ins.dst, ins.imm, cs),
+            _ -> check_slow(prog, ins, idx, ins.dst, cs)
+        },
         _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok)
+    }
+    machine check_pos(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, dst: u64, imm: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        transition ins.type_id {
+            5  -> write_pos(dst, imm, cs),
+            12 -> write_pos(dst, imm, cs),
+            2  -> match imm <= 1 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
+            3  -> match imm <= 255 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
+            9  -> match imm <= 65535 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
+            4  -> match imm <= 4294967295 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
+            11 -> match imm <= 4294967295 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
+            16 -> match imm <= 9223372036854775807 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
+            15 -> match imm <= 2147483647 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
+            13 -> match imm <= 127 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
+            14 -> match imm <= 32767 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
+            _  -> check_slow(prog, ins, idx, dst, cs)
+        }
+    }
+    machine write_pos(dst: u64, imm: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        cs.val_lo_neg[dst] = 0;
+        cs.val_lo[dst] = imm;
+        cs.val_hi_neg[dst] = 0;
+        cs.val_hi[dst] = imm;
+        cs.val_known[dst] = 1;
+        true
+    }
+    machine check_slow(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, dst: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        let v: SmInt = sm_make(match ins.arg0 != 0 { true -> 1, _ -> 0 }, ins.imm);
+        let cmin: SmInt = carrier_min_p(prog, ins.type_id);
+        let cmax: SmInt = carrier_max_sm_p(prog, ins.type_id);
+        transition sm_le(cmin, v) && sm_le(v, cmax) {
+            true -> set_val_bounds(dst, v, v, cs),
+            _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok)
+        }
     }
 }
 
@@ -1085,7 +1176,8 @@ machine check_read_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mut
     }
     machine resolve_slot(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, pid < 128 {
-        let slot: u64 = place_slot(ir, pid);
+        let off: u64 = ir.places[pid].check_slot;
+        let slot: u64 = match off == 0 { true -> pid, _ -> off };
         let all_m: u64 = all_fields_mask(ir, pid);
         let ps: u8 = cs.place_state[pid];
         let is_init: bool = (cs.place_init_mask[pid] & all_m) == all_m;
@@ -1093,30 +1185,17 @@ machine check_read_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mut
         transition {
             cs.loan_count > 0 && has_loan_conflict(cs, pid, all_m, false) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             !is_init -> reject(cs, miss_err, idx, ins.src_tok),
-            slot > 0 && slot < 128 -> check_live(ins, idx, dst, pid, slot, cs),
+            slot > 0 && slot < 128 -> copy_live(ins, idx, dst, pid, slot, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
-    machine check_live(ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, slot: u64, cs: @mutable CheckState) -> bool
+    machine copy_live(ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, slot: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, pid < 128, slot < 128 {
         cs.val_loan_id[dst] = cs.place_loan_id[pid];
-        transition cs.place_live[slot] == 1 {
-            true -> copy_bounds(dst, slot, cs),
-            _ -> reject(cs, CHK_UNINIT_READ, idx, ins.src_tok)
-        }
-    }
-    machine copy_bounds(dst: u64, slot: u64, cs: @mutable CheckState) -> bool
-    requires dst < 512, slot < 128 {
         let cur_v: u64 = cs.place_val[slot];
-        transition cur_v > 0 && cur_v < 512 {
-            true -> from_val(dst, cur_v, slot, cs),
-            _ -> from_place(dst, slot, cs)
-        }
-    }
-    machine from_val(dst: u64, cur_v: u64, slot: u64, cs: @mutable CheckState) -> bool
-    requires dst < 512, cur_v < 512, slot < 128 {
-        transition cs.val_known[cur_v] == 1 {
-            true -> copy_exact(dst, cur_v, cs),
+        transition {
+            cs.place_live[slot] != 1 -> reject(cs, CHK_UNINIT_READ, idx, ins.src_tok),
+            cur_v > 0 && cur_v < 512 && cs.val_known[cur_v] == 1 -> copy_exact(dst, cur_v, cs),
             _ -> from_place(dst, slot, cs)
         }
     }
@@ -1215,7 +1294,8 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
     }
     machine resolve_slot(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, vid: u64, cs: @mutable CheckState) -> bool
     requires pid < 128, vid < 512 {
-        let slot: u64 = place_slot(ir, pid);
+        let off: u64 = ir.places[pid].check_slot;
+        let slot: u64 = match off == 0 { true -> pid, _ -> off };
         transition slot > 0 && slot < 128 {
             true -> check_mut(prog, ir, ins, idx, pid, slot, vid, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
@@ -1243,13 +1323,19 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         cs.place_hi_neg[slot] = cs.val_hi_neg[vid];
         cs.place_state[pid] = PSTATE_INIT;
         cs.place_init_mask[pid] = all_m;
-        cs.place_linear_mask[pid] = linear_fields_mask(prog, ir, pid);
+        cs.place_linear_mask[pid] = match p.copy_kind == |arena|::COPY_LINEAR || p.type_id >= 100 {
+            true -> linear_fields_mask(prog, ir, pid),
+            _ -> 0
+        };
         let vlid: u8 = cs.val_loan_id[vid];
         match vlid > 0 && (vlid as u64) < 32 {
             true -> bind_loan(pid, vlid as u64, cs),
             _ -> {}
         };
-        invalidate_rel_place(ir, pid, cs);
+        match cs.rel_count > 0 || cs.rel_le_count > 0 {
+            true -> invalidate_rel_place(ir, pid, cs),
+            _ -> {}
+        };
         let bty: u16 = match p.type_id > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, p.type_id), _ -> p.type_id };
         transition |fir|::is_data_type(bty) && p.field_count > 1 {
             true -> mark_agg_fields(slot, p.field_count, 1, cs),
@@ -1325,8 +1411,8 @@ machine check_field_read_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs
     requires dst < 512, slot < 128 {
         let cmin: SmInt = carrier_min(ty);
         let cmax: SmInt = carrier_max_sm(ty);
-        let plo: SmInt = sm_make(cs.place_lo_neg[slot], cs.place_lo[slot]);
-        let phi: SmInt = sm_make(cs.place_hi_neg[slot], cs.place_hi[slot]);
+        let plo: SmInt = SmInt { neg: cs.place_lo_neg[slot], mag: cs.place_lo[slot] };
+        let phi: SmInt = SmInt { neg: cs.place_hi_neg[slot], mag: cs.place_hi[slot] };
         let rlo: SmInt = match sm_le(cmin, plo) && sm_le(plo, cmax) { true -> plo, _ -> cmin };
         let rhi: SmInt = match sm_le(cmin, phi) && sm_le(phi, cmax) { true -> phi, _ -> cmax };
         set_val_bounds(dst, rlo, rhi, cs)
@@ -1423,13 +1509,13 @@ machine check_add_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |f
         let bty: u16 = match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ins.type_id), _ -> ins.type_id };
         let cmin: SmInt = carrier_min(bty);
         let cmax: SmInt = carrier_max_sm(bty);
-        let lo0: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
-        let hi0: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
-        let lo1: SmInt = sm_make(cs.val_lo_neg[a1], cs.val_lo[a1]);
-        let hi1: SmInt = sm_make(cs.val_hi_neg[a1], cs.val_hi[a1]);
+        let lo0: SmInt = SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
+        let hi0: SmInt = SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
+        let lo1: SmInt = SmInt { neg: cs.val_lo_neg[a1], mag: cs.val_lo[a1] };
+        let hi1: SmInt = SmInt { neg: cs.val_hi_neg[a1], mag: cs.val_hi[a1] };
         let rlo: SmOpt = sm_add_checked(lo0, lo1);
         let rhi_raw: SmOpt = sm_add_checked(hi0, hi1);
-        let sb: SmOpt = match cs.sum_count > 0 { true -> lookup_sum_hi(ir, cs, a0, a1), _ -> SmOpt { val: sm_make(0, 0), ok: false } };
+        let sb: SmOpt = match cs.sum_count > 0 { true -> lookup_sum_hi(ir, cs, a0, a1), _ -> SmOpt { val: SmInt { neg: 0, mag: 0 }, ok: false } };
         let rhi_val: SmInt = match sb.ok { true -> sm_min(rhi_raw.val, sb.val), _ -> rhi_raw.val };
         let rhi_ok: bool = rhi_raw.ok || sb.ok;
         let exact_safe: bool = rlo.ok && rhi_ok && sm_le(cmin, rlo.val) && sm_le(rhi_val, cmax);
@@ -1439,7 +1525,7 @@ machine check_add_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |f
             ins.imm == |fir|::ARITH_WRAP -> set_val_bounds(dst, cmin, cmax, cs),
             ins.imm == |fir|::ARITH_SAT -> do_sat(dst, cmin, cmax, rlo, rhi_ok, rhi_val, cs),
             ins.imm == |fir|::ARITH_TRAP -> do_trap(dst, cmin, cmax, rlo, rhi_ok, rhi_val, exact_safe, idx, ins.src_tok, cs),
-            rlo.ok && rhi_ok && in_range -> commit(dst, a0, a1, lo0, lo1, rlo.val, rhi_val, cs),
+            rlo.ok && rhi_ok && in_range -> commit(ir, dst, a0, a1, lo0, lo1, hi1, rlo.val, rhi_val, cs),
             _ -> reject(cs, CHK_ADD_OVERFLOW, idx, ins.src_tok)
         }
     }
@@ -1457,13 +1543,33 @@ machine check_add_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |f
             _ -> false
         }
     }
-    machine commit(dst: u64, a0: u64, a1: u64, lo0: SmInt, lo1: SmInt, rlo: SmInt, rhi: SmInt, cs: @mutable CheckState) -> bool
+    machine commit(ir: @|fir|::FlatIR, dst: u64, a0: u64, a1: u64, lo0: SmInt, lo1: SmInt, hi1: SmInt, rlo: SmInt, rhi: SmInt, cs: @mutable CheckState) -> bool
     requires dst < 512 {
         _ = set_val_bounds(dst, rlo, rhi, cs);
+        match lo1.neg == 0 && lo1.mag == 1 && hi1.neg == 0 && hi1.mag == 1 && cs.rel_count > 0 {
+            true -> propagate_add1_rel(ir, dst, a0, 0, cs),
+            _ -> {}
+        };
         transition lo1.neg == 0 {
             true -> rec_a0(dst, a0, a1, lo0, cs),
             _ -> rec_a1_only(dst, a1, lo0, cs)
         }
+    }
+    machine propagate_add1_rel(ir: @|fir|::FlatIR, dst: u64, a0: u64, k: u64, cs: @mutable CheckState) {
+        transition k < cs.rel_count && k < 32 {
+            true -> step_p1(ir, dst, a0, k, cs),
+            _ -> {}
+        }
+    }
+    machine step_p1(ir: @|fir|::FlatIR, dst: u64, a0: u64, k: u64, cs: @mutable CheckState)
+    requires k < 32 {
+        let lhs: u64 = cs.rel_lhs[k];
+        let rhs: u64 = cs.rel_rhs[k];
+        match lhs > 0 && rhs > 0 && same_val_source(ir, lhs, a0) {
+            true -> record_rel_le(dst, rhs, cs),
+            _ -> {}
+        };
+        transition { _ -> propagate_add1_rel(ir, dst, a0, k + 1, cs) }
     }
     machine rec_a0(dst: u64, a0: u64, a1: u64, lo0: SmInt, cs: @mutable CheckState) -> bool {
         record_rel_le(a0, dst, cs);
@@ -1492,11 +1598,18 @@ machine check_sub_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |f
         let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
         let cmin: SmInt = carrier_min(bty);
         let cmax: SmInt = carrier_max_sm(bty);
-        let lo0: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
-        let hi0: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
-        let lo1: SmInt = sm_make(cs.val_lo_neg[a1], cs.val_lo[a1]);
-        let hi1: SmInt = sm_make(cs.val_hi_neg[a1], cs.val_hi[a1]);
-        let rlo: SmOpt = sm_sub_checked(lo0, hi1);
+        let lo0: SmInt = SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
+        let hi0: SmInt = SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
+        let lo1: SmInt = SmInt { neg: cs.val_lo_neg[a1], mag: cs.val_lo[a1] };
+        let hi1: SmInt = SmInt { neg: cs.val_hi_neg[a1], mag: cs.val_hi[a1] };
+        let rlo_raw: SmOpt = sm_sub_checked(lo0, hi1);
+        let rel_lt_ok: bool = cs.rel_count > 0 && has_rel_lt(ir, cs, a1, a0);
+        let rel_le_ok: bool = rel_lt_ok || (cs.rel_le_count > 0 && has_rel_le(ir, cs, a1, a0));
+        let rel_floor: SmInt = match rel_lt_ok { true -> SmInt { neg: 0, mag: 1 }, _ -> SmInt { neg: 0, mag: 0 } };
+        let rlo: SmOpt = match rel_le_ok {
+            true -> SmOpt { ok: true, val: match rlo_raw.ok { true -> sm_max(rlo_raw.val, rel_floor), _ -> rel_floor } },
+            _ -> rlo_raw
+        };
         let rhi: SmOpt = sm_sub_checked(hi0, lo1);
         let exact_safe: bool = rlo.ok && rhi.ok && sm_le(cmin, rlo.val) && sm_le(rhi.val, cmax);
         let in_range: bool = erased || exact_safe;
@@ -1549,8 +1662,8 @@ machine check_neg_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64,
         let cmin: SmInt = carrier_min(bty);
         let cmax: SmInt = carrier_max_sm(bty);
         let z: SmInt = SmInt { neg: 0, mag: 0 };
-        let lo0: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
-        let hi0: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
+        let lo0: SmInt = SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
+        let hi0: SmInt = SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
         let rlo: SmOpt = sm_sub_checked(z, hi0);
         let rhi: SmOpt = sm_sub_checked(z, lo0);
         let exact_safe: bool = match is_sig {
@@ -1646,13 +1759,14 @@ machine check_return_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins:
     machine check_range(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, vid: u64, cs: @mutable CheckState) -> bool
     requires vid < 512 {
         let r_base: u16 = match ir.ret_type > |fir|::TY_QUAL_BASE || ir.ret_type == |fir|::TY_U32_WRAP || ir.ret_type == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ir.ret_type), _ -> ir.ret_type };
-        let lo: SmInt = sm_make(cs.val_lo_neg[vid], cs.val_lo[vid]);
-        let hi: SmInt = sm_make(cs.val_hi_neg[vid], cs.val_hi[vid]);
+        let lo: SmInt = SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
+        let hi: SmInt = SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
         let is_agg: bool = |fir|::is_data_type(r_base);
         let is_ref: bool = |fir|::is_borrow_type(r_base) || r_base == |fir|::TY_SLICE;
         transition {
             is_ref && cs.val_known[vid] == 1 -> check_ret_lifetime(prog, ir, ins, idx, vid, cs),
             is_agg && cs.val_known[vid] == 1 && ir.vals[vid].type_id == ir.ret_type -> true,
+            !is_agg && !is_ref && cs.val_known[vid] == 1 && (r_base == |fir|::TY_U64 || r_base == |fir|::TY_U64_WRAP) && lo.neg == 0 && hi.neg == 0 -> true,
             !is_agg && !is_ref && cs.val_known[vid] == 1 && sm_le(carrier_min(r_base), lo) && sm_le(hi, carrier_max_sm(r_base)) -> true,
             _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok)
         }
@@ -1686,29 +1800,32 @@ machine check_cmp_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @muta
     }
     machine verify_ops(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512, a1 < 512 {
-        let lo0: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
-        let hi0: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
-        let lo1: SmInt = sm_make(cs.val_lo_neg[a1], cs.val_lo[a1]);
-        let hi1: SmInt = sm_make(cs.val_hi_neg[a1], cs.val_hi[a1]);
+        let lo0: SmInt = SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
+        let hi0: SmInt = SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
+        let lo1: SmInt = SmInt { neg: cs.val_lo_neg[a1], mag: cs.val_lo[a1] };
+        let hi1: SmInt = SmInt { neg: cs.val_hi_neg[a1], mag: cs.val_hi[a1] };
         let same: bool = same_val_source(ir, a0, a1);
         let op: u8 = ins.op;
         let always_t: bool = match op {
-            8  -> (sm_le(hi0, lo1) || same || has_rel_le(ir, cs, a0, a1) || has_rel_lt(ir, cs, a0, a1)), // OP_CMP_LE
-            7  -> (sm_lt(hi0, lo1) || has_rel_lt(ir, cs, a0, a1)),                                       // OP_CMP_LT
-            9  -> (same || (sm_eq(lo0, hi0) && sm_eq(lo1, hi1) && sm_eq(lo0, lo1))),                     // OP_CMP_EQ
-            10 -> (sm_lt(hi0, lo1) || sm_lt(hi1, lo0)),                                                  // OP_CMP_NEQ
-            28 -> (cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1 && cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1), // OP_LOG_AND
-            29 -> ((cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1) || (cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1)), // OP_LOG_OR
+            8  -> (sm_le(hi0, lo1) || same || (cs.rel_le_count > 0 && has_rel_le(ir, cs, a0, a1)) || (cs.rel_count > 0 && has_rel_lt(ir, cs, a0, a1))), // OP_CMP_LE
+            7  -> (sm_lt(hi0, lo1) || (cs.rel_count > 0 && has_rel_lt(ir, cs, a0, a1))),                                                               // OP_CMP_LT
+            9  -> (same || (sm_eq(lo0, hi0) && sm_eq(lo1, hi1) && sm_eq(lo0, lo1))),                                                                  // OP_CMP_EQ
+            10 -> (sm_lt(hi0, lo1) || sm_lt(hi1, lo0)),                                                                                               // OP_CMP_NEQ
+            28 -> (cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1 && cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1),                                             // OP_LOG_AND
+            29 -> ((cs.val_lo[a0] == 1 && cs.val_hi[a0] == 1) || (cs.val_lo[a1] == 1 && cs.val_hi[a1] == 1)),                                         // OP_LOG_OR
             _  -> false
         };
-        let always_f: bool = match op {
-            8  -> sm_lt(hi1, lo0),
-            7  -> (sm_le(hi1, lo0) || same),
-            9  -> (sm_lt(hi0, lo1) || sm_lt(hi1, lo0)),
-            10 -> (same || (sm_eq(lo0, hi0) && sm_eq(lo1, hi1) && sm_eq(lo0, lo1))),
-            28 -> ((cs.val_lo[a0] == 0 && cs.val_hi[a0] == 0) || (cs.val_lo[a1] == 0 && cs.val_hi[a1] == 0)),
-            29 -> (cs.val_lo[a0] == 0 && cs.val_hi[a0] == 0 && cs.val_lo[a1] == 0 && cs.val_hi[a1] == 0),
-            _  -> false
+        let always_f: bool = match always_t {
+            true -> false,
+            _ -> match op {
+                8  -> sm_lt(hi1, lo0),
+                7  -> (sm_le(hi1, lo0) || same),
+                9  -> (sm_lt(hi0, lo1) || sm_lt(hi1, lo0)),
+                10 -> (same || (sm_eq(lo0, hi0) && sm_eq(lo1, hi1) && sm_eq(lo0, lo1))),
+                28 -> ((cs.val_lo[a0] == 0 && cs.val_hi[a0] == 0) || (cs.val_lo[a1] == 0 && cs.val_hi[a1] == 0)),
+                29 -> (cs.val_lo[a0] == 0 && cs.val_hi[a0] == 0 && cs.val_lo[a1] == 0 && cs.val_hi[a1] == 0),
+                _  -> false
+            }
         };
         transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1 {
             true -> record_bool(dst, match always_t { true -> 1, _ -> 0 }, match always_f { true -> 0, _ -> 1 }, cs),
@@ -1768,10 +1885,31 @@ machine copy_check_state(src: @CheckState, dst: @mutable CheckState, max_p: u64,
         transition { _ -> cp_places(src, dst, max_p, i + 1) }
     }
     machine cp_vals(src: @CheckState, dst: @mutable CheckState, max_v: u64, i: u64) {
-        transition i <= max_v && i < 512 {
-            true -> v_one(src, dst, max_v, i),
+        transition {
+            i <= 508 && i + 3 <= max_v -> v_four(src, dst, max_v, i),
+            i <= max_v && i < 512 -> v_one(src, dst, max_v, i),
             _ -> {}
         }
+    }
+    machine v_four(src: @CheckState, dst: @mutable CheckState, max_v: u64, i: u64)
+    requires i <= 508 {
+        match src.val_known[i] == 1 {
+            true -> { dst.val_lo[i] = src.val_lo[i]; dst.val_hi[i] = src.val_hi[i]; dst.val_lo_neg[i] = src.val_lo_neg[i]; dst.val_hi_neg[i] = src.val_hi_neg[i]; dst.val_known[i] = 1; dst.val_tag_place[i] = src.val_tag_place[i]; dst.val_loan_id[i] = src.val_loan_id[i]; },
+            _ -> { dst.val_known[i] = 0; }
+        };
+        match src.val_known[i + 1] == 1 {
+            true -> { dst.val_lo[i + 1] = src.val_lo[i + 1]; dst.val_hi[i + 1] = src.val_hi[i + 1]; dst.val_lo_neg[i + 1] = src.val_lo_neg[i + 1]; dst.val_hi_neg[i + 1] = src.val_hi_neg[i + 1]; dst.val_known[i + 1] = 1; dst.val_tag_place[i + 1] = src.val_tag_place[i + 1]; dst.val_loan_id[i + 1] = src.val_loan_id[i + 1]; },
+            _ -> { dst.val_known[i + 1] = 0; }
+        };
+        match src.val_known[i + 2] == 1 {
+            true -> { dst.val_lo[i + 2] = src.val_lo[i + 2]; dst.val_hi[i + 2] = src.val_hi[i + 2]; dst.val_lo_neg[i + 2] = src.val_lo_neg[i + 2]; dst.val_hi_neg[i + 2] = src.val_hi_neg[i + 2]; dst.val_known[i + 2] = 1; dst.val_tag_place[i + 2] = src.val_tag_place[i + 2]; dst.val_loan_id[i + 2] = src.val_loan_id[i + 2]; },
+            _ -> { dst.val_known[i + 2] = 0; }
+        };
+        match src.val_known[i + 3] == 1 {
+            true -> { dst.val_lo[i + 3] = src.val_lo[i + 3]; dst.val_hi[i + 3] = src.val_hi[i + 3]; dst.val_lo_neg[i + 3] = src.val_lo_neg[i + 3]; dst.val_hi_neg[i + 3] = src.val_hi_neg[i + 3]; dst.val_known[i + 3] = 1; dst.val_tag_place[i + 3] = src.val_tag_place[i + 3]; dst.val_loan_id[i + 3] = src.val_loan_id[i + 3]; },
+            _ -> { dst.val_known[i + 3] = 0; }
+        };
+        transition { _ -> cp_vals(src, dst, max_v, i + 4) }
     }
     machine v_one(src: @CheckState, dst: @mutable CheckState, max_v: u64, i: u64)
     requires i < 512 {
@@ -1894,7 +2032,7 @@ machine lookup_sum_hi(ir: @|fir|::FlatIR, cs: @CheckState, a: u64, b: u64) -> Sm
         let sb: u64 = cs.sum_b[k];
         let hit: bool = sa > 0 && sb > 0 && ((same_val_source(ir, sa, a) && same_val_source(ir, sb, b)) || (same_val_source(ir, sa, b) && same_val_source(ir, sb, a)));
         transition hit {
-            true -> SmOpt { ok: true, val: sm_make(0, cs.sum_hi[k]) },
+            true -> SmOpt { ok: true, val: SmInt { neg: 0, mag: cs.sum_hi[k] } },
             _ -> scan(ir, cs, a, b, k + 1)
         }
     }
@@ -1925,13 +2063,13 @@ machine same_val_source(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool {
     requires v1 < 512, v2 < 512 {
         let d1: u64 = ir.vals[v1].def_inst;
         let d2: u64 = ir.vals[v2].def_inst;
-        transition d1 > 0 && d1 < 128 && d2 > 0 && d2 < 128 {
+        transition d1 > 0 && d1 < 512 && d2 > 0 && d2 < 512 {
             true -> cmp_insts(ir, d1, d2),
             _ -> false
         }
     }
     machine cmp_insts(ir: @|fir|::FlatIR, d1: u64, d2: u64) -> bool
-    requires d1 < 128, d2 < 128 {
+    requires d1 < 512, d2 < 512 {
         let i1: |fir|::Inst = ir.insts[d1];
         let i2: |fir|::Inst = ir.insts[d2];
         transition {
@@ -1951,13 +2089,13 @@ machine val_reads_place(ir: @|fir|::FlatIR, vid: u64, pid: u64) -> bool {
     machine check_def(ir: @|fir|::FlatIR, vid: u64, pid: u64) -> bool
     requires vid < 512 {
         let d: u64 = ir.vals[vid].def_inst;
-        transition d > 0 && d < 128 {
+        transition d > 0 && d < 512 {
             true -> check_op(ir, d, pid),
             _ -> false
         }
     }
     machine check_op(ir: @|fir|::FlatIR, d: u64, pid: u64) -> bool
-    requires d < 128 {
+    requires d < 512 {
         let ins: |fir|::Inst = ir.insts[d];
         (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_SLICE_LEN) && ins.arg0 == pid
     }
@@ -2163,10 +2301,10 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
     }
     machine apply(ir: @|fir|::FlatIR, op: u8, a: u64, b: u64, is_true: bool, cs: @mutable CheckState)
     requires a < 512, b < 512 {
-        let lo_a: SmInt = sm_make(cs.val_lo_neg[a], cs.val_lo[a]);
-        let hi_a: SmInt = sm_make(cs.val_hi_neg[a], cs.val_hi[a]);
-        let lo_b: SmInt = sm_make(cs.val_lo_neg[b], cs.val_lo[b]);
-        let hi_b: SmInt = sm_make(cs.val_hi_neg[b], cs.val_hi[b]);
+        let lo_a: SmInt = SmInt { neg: cs.val_lo_neg[a], mag: cs.val_lo[a] };
+        let hi_a: SmInt = SmInt { neg: cs.val_hi_neg[a], mag: cs.val_hi[a] };
+        let lo_b: SmInt = SmInt { neg: cs.val_lo_neg[b], mag: cs.val_lo[b] };
+        let hi_b: SmInt = SmInt { neg: cs.val_hi_neg[b], mag: cs.val_hi[b] };
         let one: SmInt = SmInt { neg: 0, mag: 1 };
         let lo_b_p1: SmOpt = sm_add_checked(lo_b, one);
         let hi_b_m1: SmOpt = sm_sub_checked(hi_b, one);
@@ -2221,7 +2359,7 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
     }
     machine cap_xy(ir: @|fir|::FlatIR, x: u64, y: u64, bound: u64, cs: @mutable CheckState)
     requires x < 512, y < 512 {
-        let b_sm: SmInt = sm_make(0, bound);
+        let b_sm: SmInt = SmInt { neg: 0, mag: bound };
         set_le_hi(ir, x, b_sm, cs);
         set_le_hi(ir, y, b_sm, cs);
     }
@@ -2292,8 +2430,8 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
     }
     machine set_le_hi(ir: @|fir|::FlatIR, a: u64, cap: SmInt, cs: @mutable CheckState)
     requires a < 512 {
-        let cur_lo: SmInt = sm_make(cs.val_lo_neg[a], cs.val_lo[a]);
-        let cur_hi: SmInt = sm_make(cs.val_hi_neg[a], cs.val_hi[a]);
+        let cur_lo: SmInt = SmInt { neg: cs.val_lo_neg[a], mag: cs.val_lo[a] };
+        let cur_hi: SmInt = SmInt { neg: cs.val_hi_neg[a], mag: cs.val_hi[a] };
         let nh: SmInt = sm_min(cap, cur_hi);
         cs.val_hi_neg[a] = nh.neg;
         cs.val_hi[a] = nh.mag;
@@ -2303,7 +2441,9 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
     machine set_lt(ir: @|fir|::FlatIR, a: u64, b: u64, lo_a: SmInt, hi_a: SmInt, lo_b: SmInt, cap_b: SmInt, cs: @mutable CheckState)
     requires a < 512, b < 512 {
         record_rel_lt(a, b, cs);
-        set_le(ir, a, b, lo_a, hi_a, lo_b, cap_b, cs);
+        let lo_a_p1: SmOpt = sm_add_checked(lo_a, SmInt { neg: 0, mag: 1 });
+        let eff_lo_b: SmInt = match lo_a_p1.ok { true -> sm_max(lo_a_p1.val, lo_b), _ -> lo_b };
+        set_le(ir, a, b, lo_a, hi_a, eff_lo_b, cap_b, cs);
     }
     machine set_gt(ir: @|fir|::FlatIR, a: u64, b: u64, lo_a: SmInt, floor_a: SmInt, cs: @mutable CheckState)
     requires a < 512 {
@@ -2314,7 +2454,7 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
     requires a < 512, b < 512 {
         let new_hi_a: SmInt = sm_min(cap_b, hi_a);
         let new_lo_b: SmInt = sm_max(lo_a, lo_b);
-        let hi_b: SmInt = sm_make(cs.val_hi_neg[b], cs.val_hi[b]);
+        let hi_b: SmInt = SmInt { neg: cs.val_hi_neg[b], mag: cs.val_hi[b] };
         cs.val_hi_neg[a] = new_hi_a.neg;
         cs.val_hi[a] = new_hi_a.mag;
         cs.val_lo_neg[b] = new_lo_b.neg;
@@ -2326,7 +2466,7 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
     machine set_ge(ir: @|fir|::FlatIR, a: u64, lo_a: SmInt, floor_a: SmInt, cs: @mutable CheckState)
     requires a < 512 {
         let new_lo_a: SmInt = sm_max(floor_a, lo_a);
-        let hi_a: SmInt = sm_make(cs.val_hi_neg[a], cs.val_hi[a]);
+        let hi_a: SmInt = SmInt { neg: cs.val_hi_neg[a], mag: cs.val_hi[a] };
         cs.val_lo_neg[a] = new_lo_a.neg;
         cs.val_lo[a] = new_lo_a.mag;
         cs.blk_dead = match !sm_le(new_lo_a, hi_a) { true -> 1, _ -> cs.blk_dead };
@@ -2383,9 +2523,9 @@ machine verify_one_call_req(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, fi
     }
     machine prove(vid: u64, rc: |arena|::ReqClause, cs: @CheckState) -> u8
     requires vid < 512 {
-        let lo: SmInt = sm_make(cs.val_lo_neg[vid], cs.val_lo[vid]);
-        let hi: SmInt = sm_make(cs.val_hi_neg[vid], cs.val_hi[vid]);
-        let imm_s: SmInt = sm_make(0, rc.imm);
+        let lo: SmInt = SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
+        let hi: SmInt = SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
+        let imm_s: SmInt = SmInt { neg: 0, mag: rc.imm };
         transition {
             rc.op == |arena|::REQ_LE && sm_le(hi, imm_s) -> CHK_OK,
             rc.op == |arena|::REQ_LT && sm_le(hi, imm_s) && !sm_eq(hi, imm_s) -> CHK_OK,
@@ -2542,9 +2682,37 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
             true -> CHK_OK,
             _ -> check_call_effects(prog, ir, eff_cid, idx, cs)
         };
-        transition ecode == CHK_OK {
+        let tcode: u8 = match ecode == CHK_OK && prog.term.dirty != 0 {
+            true -> check_call_term(prog, ir, eff_cid, cs),
+            _ -> ecode
+        };
+        transition tcode == CHK_OK {
             true -> run_reqs(prog, ir, first_a, argc, r_start, r_end, ins, idx, cs),
-            _ -> reject(cs, ecode, idx, ins.src_tok)
+            _ -> reject(cs, tcode, idx, ins.src_tok)
+        }
+    }
+
+    machine check_call_term(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, eff_cid: u64, cs: @mutable CheckState) -> u8
+    requires eff_cid < 512 {
+        let cur_d: u64 = ir.decl_id;
+        transition cur_d > 0 && cur_d < 512 {
+            true -> do_ct(prog, cur_d, eff_cid, cs),
+            _ -> CHK_OK
+        }
+    }
+
+    machine do_ct(prog: @|arena|::ProgramArena, cur_d: u64, callee_d: u64, cs: @mutable CheckState) -> u8
+    requires cur_d < 512, callee_d < 512 {
+        let same_scc: bool = prog.term.scc_id[cur_d] != 0 && prog.term.scc_id[cur_d] == prog.term.scc_id[callee_d];
+        let c_term: bool = (prog.term.has_terminates[callee_d] & (|arena|::TERM_PROMISED | |arena|::TERM_DERIVED_OK)) != 0;
+        let caller_prom: bool = (prog.term.has_terminates[cur_d] & |arena|::TERM_PROMISED) != 0;
+        match !same_scc && !c_term {
+            true -> { cs.term_called_nonterm = 1; },
+            _ -> {}
+        };
+        transition !same_scc && !c_term && caller_prom {
+            true -> CHK_TERM_CALLS_NONTERM,
+            _ -> CHK_OK
         }
     }
 
@@ -2681,8 +2849,8 @@ machine check_index_write_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, c
     machine prove(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, idx_v: u64, val_v: u64, cs: @mutable CheckState) -> bool
     requires pid < 128, idx_v < 512, val_v < 512 {
         let p: |fir|::Place = ir.places[pid];
-        let vlo: SmInt = sm_make(cs.val_lo_neg[val_v], cs.val_lo[val_v]);
-        let vhi: SmInt = sm_make(cs.val_hi_neg[val_v], cs.val_hi[val_v]);
+        let vlo: SmInt = SmInt { neg: cs.val_lo_neg[val_v], mag: cs.val_lo[val_v] };
+        let vhi: SmInt = SmInt { neg: cs.val_hi_neg[val_v], mag: cs.val_hi[val_v] };
         transition {
             has_loan_conflict(cs, pid, 1, true) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             p.mutable_flag != 1 -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
@@ -2878,8 +3046,8 @@ machine check_deref_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     }
     machine check_l(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, vid: u64, lid: u64, cs: @mutable CheckState) -> bool
     requires pid < 128, vid < 512, lid < 32 {
-        let vlo: SmInt = sm_make(cs.val_lo_neg[vid], cs.val_lo[vid]);
-        let vhi: SmInt = sm_make(cs.val_hi_neg[vid], cs.val_hi[vid]);
+        let vlo: SmInt = SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
+        let vhi: SmInt = SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
         let is_agg: bool = |fir|::is_data_type(ins.type_id);
         let val_ok: bool = cs.val_known[vid] == 1 && (is_agg || (sm_le(carrier_min(ins.type_id), vlo) && sm_le(vhi, carrier_max_sm(ins.type_id))));
         transition {
@@ -2943,10 +3111,10 @@ machine check_mul_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |f
         let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
         let cmin: SmInt = carrier_min(bty);
         let cmax: SmInt = carrier_max_sm(bty);
-        let lo0: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
-        let hi0: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
-        let lo1: SmInt = sm_make(cs.val_lo_neg[a1], cs.val_lo[a1]);
-        let hi1: SmInt = sm_make(cs.val_hi_neg[a1], cs.val_hi[a1]);
+        let lo0: SmInt = SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
+        let hi0: SmInt = SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
+        let lo1: SmInt = SmInt { neg: cs.val_lo_neg[a1], mag: cs.val_lo[a1] };
+        let hi1: SmInt = SmInt { neg: cs.val_hi_neg[a1], mag: cs.val_hi[a1] };
         let p00: SmOpt = sm_mul_checked(lo0, lo1);
         let p01: SmOpt = sm_mul_checked(lo0, hi1);
         let p10: SmOpt = sm_mul_checked(hi0, lo1);
@@ -2989,10 +3157,10 @@ machine check_divmod_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u
     machine prove(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, is_mod: bool, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512, a1 < 512 {
         let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
-        let lo0: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
-        let hi0: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
-        let lo1: SmInt = sm_make(cs.val_lo_neg[a1], cs.val_lo[a1]);
-        let hi1: SmInt = sm_make(cs.val_hi_neg[a1], cs.val_hi[a1]);
+        let lo0: SmInt = SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
+        let hi0: SmInt = SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
+        let lo1: SmInt = SmInt { neg: cs.val_lo_neg[a1], mag: cs.val_lo[a1] };
+        let hi1: SmInt = SmInt { neg: cs.val_hi_neg[a1], mag: cs.val_hi[a1] };
         let div_nonzero: bool = hi1.neg == 1 || (lo1.neg == 0 && lo1.mag > 0);
         let is_sig: bool = |fir|::is_signed_type(bty);
         let cmin: SmInt = carrier_min(bty);
@@ -3008,8 +3176,8 @@ machine check_divmod_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u
             min_div_neg1 && is_ws -> set_val_bounds(dst, cmin, cmax, cs),
             is_sig && !is_mod && lo1.mag > 0 && hi1.mag > 0 -> record_sig_div(dst, lo0, hi0, lo1, hi1, cs),
             is_sig -> set_val_bounds(dst, cmin, cmax, cs),
-            is_mod && hi1.mag > 0 -> set_val_bounds(dst, sm_make(0, 0), sm_make(0, hi1.mag - 1), cs),
-            !is_mod && lo1.mag > 0 && hi1.mag > 0 -> set_val_bounds(dst, sm_make(0, lo0.mag / hi1.mag), sm_make(0, hi0.mag / lo1.mag), cs),
+            is_mod && hi1.mag > 0 -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: hi1.mag - 1 }, cs),
+            !is_mod && lo1.mag > 0 && hi1.mag > 0 -> set_val_bounds(dst, SmInt { neg: 0, mag: lo0.mag / hi1.mag }, SmInt { neg: 0, mag: hi0.mag / lo1.mag }, cs),
             _ -> reject(cs, CHK_DIV_ZERO, idx, ins.src_tok)
         }
     }
@@ -3044,8 +3212,8 @@ machine check_bitwise_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: 
         let hi1: u64 = cs.val_hi[a1];
         let min_hi: u64 = match hi0 < hi1 { true -> hi0, _ -> hi1 };
         let nonneg: bool = cs.val_lo_neg[a0] == 0 && cs.val_lo_neg[a1] == 0 && cs.val_hi_neg[a0] == 0 && cs.val_hi_neg[a1] == 0;
-        let rlo: SmInt = match is_and && nonneg { true -> sm_make(0, 0), _ -> carrier_min_p(prog, ins.type_id) };
-        let rhi: SmInt = match is_and && nonneg { true -> sm_make(0, min_hi), _ -> carrier_max_sm_p(prog, ins.type_id) };
+        let rlo: SmInt = match is_and && nonneg { true -> SmInt { neg: 0, mag: 0 }, _ -> carrier_min_p(prog, ins.type_id) };
+        let rhi: SmInt = match is_and && nonneg { true -> SmInt { neg: 0, mag: min_hi }, _ -> carrier_max_sm_p(prog, ins.type_id) };
         transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1 {
             true -> set_val_bounds(dst, rlo, rhi, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
@@ -3075,8 +3243,8 @@ machine check_cast_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
     machine prove(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512 {
         let src_mask: u64 = |fir|::type_domain_mask(prog, ir.vals[a0].type_id);
-        let lo: SmInt = sm_make(cs.val_lo_neg[a0], cs.val_lo[a0]);
-        let hi: SmInt = sm_make(cs.val_hi_neg[a0], cs.val_hi[a0]);
+        let lo: SmInt = SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
+        let hi: SmInt = SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
         transition {
             src_mask != 0 -> reject(cs, CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             cs.val_known[a0] == 1 && sm_le(carrier_min_p(prog, ins.type_id), lo) && sm_le(hi, carrier_max_sm_p(prog, ins.type_id))
@@ -3093,10 +3261,10 @@ machine check_select_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -
     }
     machine prove(ins: |fir|::Inst, idx: u64, dst: u64, c: u64, v1: u64, v2: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, c < 512, v1 < 512, v2 < 512 {
-        let lo1: SmInt = sm_make(cs.val_lo_neg[v1], cs.val_lo[v1]);
-        let hi1: SmInt = sm_make(cs.val_hi_neg[v1], cs.val_hi[v1]);
-        let lo2: SmInt = sm_make(cs.val_lo_neg[v2], cs.val_lo[v2]);
-        let hi2: SmInt = sm_make(cs.val_hi_neg[v2], cs.val_hi[v2]);
+        let lo1: SmInt = SmInt { neg: cs.val_lo_neg[v1], mag: cs.val_lo[v1] };
+        let hi1: SmInt = SmInt { neg: cs.val_hi_neg[v1], mag: cs.val_hi[v1] };
+        let lo2: SmInt = SmInt { neg: cs.val_lo_neg[v2], mag: cs.val_lo[v2] };
+        let hi2: SmInt = SmInt { neg: cs.val_hi_neg[v2], mag: cs.val_hi[v2] };
         transition cs.val_known[c] == 1 && cs.val_known[v1] == 1 && cs.val_known[v2] == 1 {
             true -> set_val_bounds(dst, sm_min(lo1, lo2), sm_max(hi1, hi2), cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
@@ -3294,7 +3462,7 @@ machine check_make_slice_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs
     machine done_sl(dst: u64, lid: u8, cs: @mutable CheckState) -> bool
     requires dst < 512 {
         cs.val_loan_id[dst] = lid;
-        set_val_bounds(dst, sm_make(0, 0), sm_make(0, 0), cs)
+        set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs)
     }
 }
 
@@ -3314,8 +3482,8 @@ machine check_make_subslice_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64,
         let p: |fir|::Place = ir.places[arr_pid];
         let want_mut: bool = ir.places[hdr_pid].mutable_flag == 1;
         let access: u8 = match want_mut { true -> |fir|::ACCESS_MUT as u8, _ -> |fir|::ACCESS_SHARED as u8 };
-        let lo_hi: SmInt = sm_make(cs.val_hi_neg[lo_v], cs.val_hi[lo_v]);
-        let hi_lo: SmInt = sm_make(cs.val_lo_neg[hi_v], cs.val_lo[hi_v]);
+        let lo_hi: SmInt = SmInt { neg: cs.val_hi_neg[lo_v], mag: cs.val_hi[lo_v] };
+        let hi_lo: SmInt = SmInt { neg: cs.val_lo_neg[hi_v], mag: cs.val_lo[hi_v] };
         let bounds_ok: bool = cs.val_known[lo_v] == 1 && cs.val_known[hi_v] == 1
             && cs.val_lo_neg[lo_v] == 0
             && sm_le(lo_hi, hi_lo)
@@ -3339,7 +3507,7 @@ machine check_make_subslice_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64,
     machine done_sub(dst: u64, lid: u8, cs: @mutable CheckState) -> bool
     requires dst < 512 {
         cs.val_loan_id[dst] = lid;
-        set_val_bounds(dst, sm_make(0, 0), sm_make(0, 0), cs)
+        set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs)
     }
 }
 
@@ -3358,7 +3526,7 @@ machine check_slice_len_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs:
     machine record(dst: u64, pid: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, pid < 128 {
         cs.slice_len_val[pid] = dst;
-        set_val_bounds(dst, sm_make(0, 0), carrier_max_sm(|fir|::TY_U64), cs)
+        set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, carrier_max_sm(|fir|::TY_U64), cs)
     }
 }
 
@@ -3389,8 +3557,8 @@ machine check_slice_write_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, c
     requires pid < 128, idx_v < 512, val_v < 512 {
         let p: |fir|::Place = ir.places[pid];
         let len_v: u64 = cs.slice_len_val[pid];
-        let vlo: SmInt = sm_make(cs.val_lo_neg[val_v], cs.val_lo[val_v]);
-        let vhi: SmInt = sm_make(cs.val_hi_neg[val_v], cs.val_hi[val_v]);
+        let vlo: SmInt = SmInt { neg: cs.val_lo_neg[val_v], mag: cs.val_lo[val_v] };
+        let vhi: SmInt = SmInt { neg: cs.val_hi_neg[val_v], mag: cs.val_hi[val_v] };
         transition {
             p.type_id != |fir|::TY_SLICE || p.mutable_flag != 1 -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             cs.val_known[idx_v] != 1 || cs.val_lo_neg[idx_v] != 0 || len_v == 0 || !has_rel_lt(ir, cs, idx_v, len_v)
@@ -3451,8 +3619,8 @@ machine check_deref_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::F
         let p: |fir|::Place = ir.places[pid];
         let lid: u64 = cs.place_loan_id[pid] as u64;
         let mask: u64 = field_bit(f_idx);
-        let vlo: SmInt = sm_make(cs.val_lo_neg[vid], cs.val_lo[vid]);
-        let vhi: SmInt = sm_make(cs.val_hi_neg[vid], cs.val_hi[vid]);
+        let vlo: SmInt = SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
+        let vhi: SmInt = SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
         let is_agg: bool = |fir|::is_data_type(ins.type_id);
         let val_ok: bool = cs.val_known[vid] == 1 && (is_agg || (sm_le(carrier_min(ins.type_id), vlo) && sm_le(vhi, carrier_max_sm(ins.type_id))));
         transition {
@@ -3526,7 +3694,7 @@ machine check_get_tag_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @
     machine record(dst: u64, pid: u64, cs: @mutable CheckState) -> bool
     requires dst < 512 {
         cs.val_tag_place[dst] = pid;
-        set_val_bounds(dst, sm_make(0, 0), sm_make(0, 63), cs)
+        set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 63 }, cs)
     }
 }
 
@@ -3618,6 +3786,7 @@ data CfgStates {
     val_flags: [u8; 16384];         // blk_id * 512 + vid (bit0=known, bit1=lo_neg, bit2=hi_neg)
     val_lo: [u64; 16384];           // blk_id * 512 + vid
     val_hi: [u64; 16384];           // blk_id * 512 + vid
+    val_max: [u16; 32];             // blk_id -> highest stored ValId in this block
     rel_lhs: [u16; 1024];           // blk_id * 32 + k
     rel_rhs: [u16; 1024];           // blk_id * 32 + k
     rel_count: [u64; 32];           // blk_id
@@ -3674,68 +3843,342 @@ machine check_process_exit_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, 
     }
 }
 
-// Standalone acyclic single-instruction checker dispatch (keeps check_linear_block 2-state).
-machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+// --- M10 Termination & Ranking: Acyclic Prover Helpers & Erased Rank Handlers ---
+
+machine val_lo_ge(cs: @CheckState, v: u64, k: u64) -> bool {
+    transition v > 0 && v < 512 {
+        true -> chk(cs, v, k),
+        _ -> false
+    }
+    machine chk(cs: @CheckState, v: u64, k: u64) -> bool
+    requires v < 512 {
+        cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_lo[v] >= k
+    }
+}
+
+// Standalone acyclic prover: true iff `a < b` is provable from intervals, rel_lt, or defining ops.
+machine prove_val_lt(cs: @CheckState, ir: @|fir|::FlatIR, a: u64, b: u64) -> bool {
+    transition a > 0 && a < 512 && b > 0 && b < 512 {
+        true -> do_lt(cs, ir, a, b),
+        _ -> false
+    }
+    machine do_lt(cs: @CheckState, ir: @|fir|::FlatIR, a: u64, b: u64) -> bool
+    requires a < 512, b < 512 {
+        let int_lt: bool = cs.val_known[a] == 1 && cs.val_known[b] == 1
+            && sm_lt(SmInt { neg: cs.val_hi_neg[a], mag: cs.val_hi[a] }, SmInt { neg: cs.val_lo_neg[b], mag: cs.val_lo[b] });
+        let rel_ok: bool = !int_lt && cs.rel_count > 0 && has_rel_lt(ir, cs, a, b);
+        transition {
+            int_lt || rel_ok -> true,
+            _ -> check_def(cs, ir, a, b)
+        }
+    }
+    machine check_def(cs: @CheckState, ir: @|fir|::FlatIR, a: u64, b: u64) -> bool
+    requires a < 512, b < 512 {
+        let da: u64 = ir.vals[a].def_inst;
+        let db: u64 = ir.vals[b].def_inst;
+        transition da > 0 && da < 512 {
+            true -> check_inst(cs, ir, a, b, da, db),
+            _ -> false
+        }
+    }
+    machine check_inst(cs: @CheckState, ir: @|fir|::FlatIR, a: u64, b: u64, da: u64, db: u64) -> bool
+    requires a < 512, b < 512, da < 512 {
+        let ia: |fir|::Inst = ir.insts[da];
+        let sub_dec: bool = ia.op == |fir|::OP_SUB_TRAP && same_val_source(ir, ia.arg0, b) && val_lo_ge(cs, ia.arg1, 1);
+        let div_dec: bool = ia.op == |fir|::OP_DIV_TRAP && same_val_source(ir, ia.arg0, b) && val_lo_ge(cs, ia.arg0, 1) && val_lo_ge(cs, ia.arg1, 2);
+        let shr_dec: bool = ia.op == |fir|::OP_SHR && same_val_source(ir, ia.arg0, b) && val_lo_ge(cs, ia.arg0, 1) && val_lo_ge(cs, ia.arg1, 1);
+        transition {
+            sub_dec || div_dec || shr_dec -> true,
+            ia.op == |fir|::OP_SUB_TRAP && db > 0 && db < 512 -> check_sub_pair(cs, ir, ia.arg0, ia.arg1, db),
+            _ -> false
+        }
+    }
+    // For IncreasingTo / BoundedDistance: `lim_a - cur_a < lim_b - cur_b` when `lim_a == lim_b` and `cur_b < cur_a`.
+    machine check_sub_pair(cs: @CheckState, ir: @|fir|::FlatIR, lim_a: u64, cur_a: u64, db: u64) -> bool
+    requires db < 512 {
+        let ib: |fir|::Inst = ir.insts[db];
+        let same_lim: bool = ib.op == |fir|::OP_SUB_TRAP && same_val_source(ir, lim_a, ib.arg0);
+        transition same_lim {
+            true -> check_cur_inc(cs, ir, cur_a, ib.arg1),
+            _ -> false
+        }
+    }
+    machine check_cur_inc(cs: @CheckState, ir: @|fir|::FlatIR, cur_a: u64, cur_b: u64) -> bool {
+        transition cur_a > 0 && cur_a < 512 && cur_b > 0 && cur_b < 512 {
+            true -> chk_add(cs, ir, cur_a, cur_b),
+            _ -> false
+        }
+    }
+    machine chk_add(cs: @CheckState, ir: @|fir|::FlatIR, cur_a: u64, cur_b: u64) -> bool
+    requires cur_a < 512, cur_b < 512 {
+        let int_gt: bool = cs.val_known[cur_a] == 1 && cs.val_known[cur_b] == 1
+            && sm_lt(SmInt { neg: cs.val_hi_neg[cur_b], mag: cs.val_hi[cur_b] }, SmInt { neg: cs.val_lo_neg[cur_a], mag: cs.val_lo[cur_a] });
+        let rel_gt: bool = !int_gt && cs.rel_count > 0 && has_rel_lt(ir, cs, cur_b, cur_a);
+        let dca: u64 = ir.vals[cur_a].def_inst;
+        transition {
+            int_gt || rel_gt -> true,
+            dca > 0 && dca < 512 -> chk_add_inst(cs, ir, dca, cur_b),
+            _ -> false
+        }
+    }
+    machine chk_add_inst(cs: @CheckState, ir: @|fir|::FlatIR, dca: u64, cur_b: u64) -> bool
+    requires dca < 512 {
+        let ins: |fir|::Inst = ir.insts[dca];
+        ins.op == |fir|::OP_ADD_TRAP
+            && ((same_val_source(ir, ins.arg0, cur_b) && val_lo_ge(cs, ins.arg1, 1))
+                || (same_val_source(ir, ins.arg1, cur_b) && val_lo_ge(cs, ins.arg0, 1)))
+    }
+}
+
+// Standalone acyclic prover: true iff `a <= b` is provable.
+machine prove_val_le(cs: @CheckState, ir: @|fir|::FlatIR, a: u64, b: u64) -> bool {
     transition {
-        ins.op == |fir|::OP_CONST_INT -> check_const_inst(prog, ins, idx, cs),
-        ins.op == |fir|::OP_READ      -> check_read_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_MOVE      -> check_move_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_STORE     -> check_store_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_ADD_TRAP  -> check_add_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_SUB_TRAP  -> check_sub_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_NEG_TRAP  -> check_neg_inst(prog, ins, idx, cs),
-        ins.op == |fir|::OP_ADD_WRAP  -> check_wrap_bin_inst(ins, idx, cs),
-        ins.op == |fir|::OP_SUB_WRAP  -> check_wrap_bin_inst(ins, idx, cs),
-        ins.op == |fir|::OP_CMP_LT    -> check_cmp_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_CMP_LE    -> check_cmp_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_CMP_EQ    -> check_cmp_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_CMP_NEQ   -> check_cmp_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_CALL        -> check_call_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_FIELD_READ  -> check_field_read_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_FIELD_WRITE -> check_field_write_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_INDEX_READ  -> check_index_read_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_INDEX_WRITE -> check_index_write_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_BORROW      -> check_borrow_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_BORROW_FIELD -> check_borrow_field_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_REBORROW    -> check_reborrow_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_DEREF_READ  -> check_deref_read_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_DEREF_WRITE -> check_deref_write_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_DEREF_MOVE_FIELD -> check_deref_move_field_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_MUL_TRAP    -> check_mul_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_DIV_TRAP    -> check_divmod_inst(prog, ins, idx, false, cs),
-        ins.op == |fir|::OP_MOD_TRAP    -> check_divmod_inst(prog, ins, idx, true, cs),
-        ins.op == |fir|::OP_BIT_AND     -> check_bitwise_inst(prog, ins, idx, true, cs),
-        ins.op == |fir|::OP_BIT_OR      -> check_bitwise_inst(prog, ins, idx, false, cs),
-        ins.op == |fir|::OP_BIT_XOR     -> check_bitwise_inst(prog, ins, idx, false, cs),
-        ins.op == |fir|::OP_BIT_NOT     -> check_bit_not_inst(prog, ins, idx, cs),
-        ins.op == |fir|::OP_CAST        -> check_cast_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_SELECT      -> check_select_inst(ins, idx, cs),
-        ins.op == |fir|::OP_SHL         -> check_shift_inst(prog, ins, idx, cs),
-        ins.op == |fir|::OP_SHR         -> check_shift_inst(prog, ins, idx, cs),
-        ins.op == |fir|::OP_LOG_AND     -> check_cmp_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_LOG_OR      -> check_cmp_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_LOG_NOT           -> check_log_not_inst(ins, idx, cs),
-        ins.op == |fir|::OP_DEREF_FIELD_READ  -> check_deref_field_read_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_DEREF_FIELD_WRITE -> check_deref_field_write_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_MAKE_SLICE         -> check_make_slice_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_MAKE_SUBSLICE      -> check_make_subslice_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_SLICE_LEN          -> check_slice_len_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_SLICE_READ         -> check_slice_read_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_SLICE_WRITE        -> check_slice_write_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_IO_CALL            -> check_io_inst(ins, idx, cs),
-        ins.op == |fir|::OP_MAKE_CASE          -> check_make_case_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_GET_TAG            -> check_get_tag_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_CASE_PAYLOAD       -> check_case_payload_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_ASSUME             -> check_assume_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_ASSERT_REQ         -> check_assert_inst(ins, idx, CHK_CALL_PRECOND, cs),
-        ins.op == |fir|::OP_ASSERT_ENS         -> check_assert_inst(ins, idx, CHK_POSTCOND, cs),
-        ins.op == |fir|::OP_CRASH              -> check_crash_inst(ins, idx, cs),
-        ins.op == |fir|::OP_PROCESS_EXIT       -> check_process_exit_inst(ir, ins, idx, cs),
-        ins.op == |fir|::OP_ADMIT_DOMAIN       -> check_admit_domain_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_STRIP_DOMAIN       -> check_strip_domain_inst(prog, ir, ins, idx, cs),
-        ins.op == |fir|::OP_DOMAIN_ASSERT      -> check_domain_assert_inst(ins, idx, cs),
-        ins.op == |fir|::OP_RETURN             -> check_return_inst(prog, ir, ins, idx, cs),
-        _                                      -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        same_val_source(ir, a, b) -> true,
+        a > 0 && a < 512 && b > 0 && b < 512 -> do_le(cs, ir, a, b),
+        _ -> false
+    }
+    machine do_le(cs: @CheckState, ir: @|fir|::FlatIR, a: u64, b: u64) -> bool
+    requires a < 512, b < 512 {
+        let int_le: bool = cs.val_known[a] == 1 && cs.val_known[b] == 1
+            && sm_le(SmInt { neg: cs.val_hi_neg[a], mag: cs.val_hi[a] }, SmInt { neg: cs.val_lo_neg[b], mag: cs.val_lo[b] });
+        let rel_ok: bool = !int_le && cs.rel_le_count > 0 && has_rel_le(ir, cs, a, b);
+        transition {
+            int_le || rel_ok -> true,
+            prove_val_lt(cs, ir, a, b) -> true,
+            _ -> check_sub_eq(ir, a, b)
+        }
+    }
+    machine check_sub_eq(ir: @|fir|::FlatIR, a: u64, b: u64) -> bool
+    requires a < 512, b < 512 {
+        let da: u64 = ir.vals[a].def_inst;
+        let db: u64 = ir.vals[b].def_inst;
+        transition da > 0 && da < 512 && db > 0 && db < 512 {
+            true -> cmp_sub(ir, da, db),
+            _ -> false
+        }
+    }
+    machine cmp_sub(ir: @|fir|::FlatIR, da: u64, db: u64) -> bool
+    requires da < 512, db < 512 {
+        let ia: |fir|::Inst = ir.insts[da];
+        let ib: |fir|::Inst = ir.insts[db];
+        ia.op == |fir|::OP_SUB_TRAP && ib.op == |fir|::OP_SUB_TRAP
+            && same_val_source(ir, ia.arg0, ib.arg0)
+            && same_val_source(ir, ia.arg1, ib.arg1)
+    }
+}
+
+machine record_term_edge(cs: @mutable CheckState, eid: u64, step: u8) {
+    walk(cs, eid, step, 0)
+    machine walk(cs: @mutable CheckState, eid: u64, step: u8, i: u64) {
+        let cnt: u64 = cs.term_edge_count as u64;
+        transition i < cnt && i < 16 {
+            true -> check_slot(cs, eid, step, i),
+            _ -> append(cs, eid, step, cnt)
+        }
+    }
+    machine check_slot(cs: @mutable CheckState, eid: u64, step: u8, i: u64)
+    requires i < 16 {
+        transition (cs.term_edge_id[i] as u64) == eid {
+            true -> merge_slot(cs, step, i),
+            _ -> walk(cs, eid, step, i + 1)
+        }
+    }
+    machine merge_slot(cs: @mutable CheckState, step: u8, i: u64)
+    requires i < 16 {
+        match step == |arena|::EDGE_PRESERVE {
+            true -> { cs.term_edge_status[i] = |arena|::EDGE_PRESERVE; },
+            _ -> {}
+        };
+    }
+    machine append(cs: @mutable CheckState, eid: u64, step: u8, cnt: u64) {
+        transition cnt < 16 && eid < 2048 {
+            true -> write_e(cs, eid, step, cnt),
+            _ -> {}
+        }
+        machine write_e(cs: @mutable CheckState, eid: u64, step: u8, cnt: u64)
+        requires cnt < 16, eid < 2048 {
+            cs.term_edge_id[cnt] = eid as u16;
+            cs.term_edge_status[cnt] = step;
+            cs.term_edge_count = (cnt + 1) as u8;
+        }
+    }
+}
+
+machine check_rank_capture_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let rv: u64 = ins.arg0;
+    let k: u64 = ins.arg1;
+    let fv: u64 = ins.imm;
+    transition rv > 0 && rv < 512 && k < 4 {
+        true -> verify(ir, ins, idx, rv, k, fv, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, rv: u64, k: u64, fv: u64, cs: @mutable CheckState) -> bool
+    requires rv < 512, k < 4 {
+        let nn_ok: bool = cs.val_known[rv] == 1 && match fv == 0 {
+            true -> cs.val_lo_neg[rv] == 0,
+            _ -> prove_val_le(cs, ir, fv, rv)
+        };
+        transition nn_ok {
+            true -> commit(rv, k, fv, cs),
+            _ -> reject(cs, CHK_TERM_NONNEGATIVE, idx, ins.src_tok)
+        }
+    }
+    machine commit(rv: u64, k: u64, fv: u64, cs: @mutable CheckState) -> bool
+    requires k < 4 {
+        cs.entry_rank_val[k] = rv;
+        cs.entry_rank_floor[k] = fv;
+        let next_a: u8 = (k + 1) as u8;
+        match next_a > cs.entry_rank_arity {
+            true -> { cs.entry_rank_arity = next_a; },
+            _ -> {}
+        };
+        true
+    }
+}
+
+machine check_rank_check_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let callee: u64 = ins.arg0;
+    let first_a: u64 = ins.arg1;
+    let eid: u64 = ins.imm >> 8;
+    let arity: u64 = ins.imm & 255;
+    transition {
+        arity == 0 || arity > 4 || (arity as u8) != cs.entry_rank_arity -> reject(cs, CHK_TERM_MISSING_MEASURE, idx, ins.src_tok),
+        first_a == 0 || first_a >= 128 || first_a + arity > 128 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+        _ -> check_nn(ir, ins, idx, callee, first_a, eid, arity, 0, cs)
+    }
+    machine check_nn(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    requires arity <= 4, first_a < 128, first_a + arity <= 128 {
+        transition k < arity {
+            true -> step_nn(ir, ins, idx, callee, first_a, eid, arity, k, cs),
+            _ -> check_lex(ir, ins, idx, callee, first_a, eid, arity, 0, cs)
+        }
+    }
+    machine step_nn(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    requires arity <= 4, k < arity, first_a < 128, first_a + arity <= 128 {
+        let ca_i: u64 = first_a + k;
+        transition ca_i < 128 {
+            true -> do_nn(ir, ins, idx, callee, first_a, ca_i, eid, arity, k, cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine do_nn(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, ca_i: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    requires arity <= 4, k < arity, first_a < 128, ca_i < 128, first_a + arity <= 128 {
+        let nv: u64 = ir.call_args[ca_i];
+        let fv: u64 = cs.entry_rank_floor[k];
+        let ok: bool = nv > 0 && nv < 512 && cs.val_known[nv] == 1 && match fv == 0 {
+            true -> cs.val_lo_neg[nv] == 0,
+            _ -> prove_val_le(cs, ir, fv, nv)
+        };
+        transition ok {
+            true -> check_nn(ir, ins, idx, callee, first_a, eid, arity, k + 1, cs),
+            _ -> reject(cs, CHK_TERM_NONNEGATIVE, idx, ins.src_tok)
+        }
+    }
+    machine check_lex(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    requires arity <= 4, first_a < 128, first_a + arity <= 128 {
+        transition k < arity {
+            true -> step_lex(ir, ins, idx, callee, first_a, eid, arity, k, cs),
+            _ -> finish_preserve(ir, ins, idx, callee, eid, cs)
+        }
+    }
+    machine step_lex(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    requires arity <= 4, k < arity, first_a < 128, first_a + arity <= 128 {
+        let ca_i: u64 = first_a + k;
+        transition ca_i < 128 {
+            true -> do_lex(ir, ins, idx, callee, first_a, ca_i, eid, arity, k, cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine do_lex(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, ca_i: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    requires arity <= 4, k < arity, first_a < 128, ca_i < 128, first_a + arity <= 128 {
+        let nv: u64 = ir.call_args[ca_i];
+        let ev: u64 = cs.entry_rank_val[k];
+        transition {
+            prove_val_lt(cs, ir, nv, ev) -> finish_strict(eid, cs),
+            prove_val_le(cs, ir, nv, ev) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, cs),
+            _ -> reject(cs, CHK_TERM_NO_DECREASE, idx, ins.src_tok)
+        }
+    }
+    machine finish_strict(eid: u64, cs: @mutable CheckState) -> bool {
+        record_term_edge(cs, eid, |arena|::EDGE_STRICT);
+        true
+    }
+    machine finish_preserve(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, eid: u64, cs: @mutable CheckState) -> bool {
+        transition callee == ir.decl_id {
+            true -> reject(cs, CHK_TERM_NO_DECREASE, idx, ins.src_tok),
+            _ -> commit_pres(eid, cs)
+        }
+    }
+    machine commit_pres(eid: u64, cs: @mutable CheckState) -> bool {
+        record_term_edge(cs, eid, |arena|::EDGE_PRESERVE);
+        true
+    }
+}
+
+// Standalone acyclic single-instruction checker dispatch (O(1) subject switch, keeps check_linear_block 2-state).
+machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.op {
+        1  -> check_const_inst(prog, ins, idx, cs),                // OP_CONST_INT
+        2  -> check_read_inst(ir, ins, idx, cs),                   // OP_READ
+        3  -> check_store_inst(prog, ir, ins, idx, cs),            // OP_STORE
+        4  -> check_add_inst(prog, ir, ins, idx, cs),              // OP_ADD_TRAP
+        5  -> check_sub_inst(prog, ir, ins, idx, cs),              // OP_SUB_TRAP
+        6  -> check_return_inst(prog, ir, ins, idx, cs),           // OP_RETURN
+        7  -> check_cmp_inst(ir, ins, idx, cs),                    // OP_CMP_LT
+        8  -> check_cmp_inst(ir, ins, idx, cs),                    // OP_CMP_LE
+        9  -> check_cmp_inst(ir, ins, idx, cs),                    // OP_CMP_EQ
+        10 -> check_cmp_inst(ir, ins, idx, cs),                    // OP_CMP_NEQ
+        13 -> check_call_inst(prog, ir, ins, idx, cs),             // OP_CALL
+        14 -> check_field_read_inst(ir, ins, idx, cs),             // OP_FIELD_READ
+        15 -> check_field_write_inst(prog, ir, ins, idx, cs),      // OP_FIELD_WRITE
+        16 -> check_index_read_inst(ir, ins, idx, cs),             // OP_INDEX_READ
+        17 -> check_index_write_inst(ir, ins, idx, cs),            // OP_INDEX_WRITE
+        18 -> check_borrow_inst(ir, ins, idx, cs),                 // OP_BORROW
+        19 -> check_mul_inst(prog, ir, ins, idx, cs),              // OP_MUL_TRAP
+        20 -> check_divmod_inst(prog, ins, idx, false, cs),        // OP_DIV_TRAP
+        21 -> check_divmod_inst(prog, ins, idx, true, cs),         // OP_MOD_TRAP
+        22 -> check_bitwise_inst(prog, ins, idx, true, cs),        // OP_BIT_AND
+        23 -> check_bitwise_inst(prog, ins, idx, false, cs),       // OP_BIT_OR
+        24 -> check_cast_inst(prog, ir, ins, idx, cs),             // OP_CAST
+        25 -> check_select_inst(ins, idx, cs),                     // OP_SELECT
+        26 -> check_shift_inst(prog, ins, idx, cs),                // OP_SHL
+        27 -> check_shift_inst(prog, ins, idx, cs),                // OP_SHR
+        28 -> check_cmp_inst(ir, ins, idx, cs),                    // OP_LOG_AND
+        29 -> check_cmp_inst(ir, ins, idx, cs),                    // OP_LOG_OR
+        30 -> check_log_not_inst(ins, idx, cs),                    // OP_LOG_NOT
+        31 -> check_deref_field_read_inst(ir, ins, idx, cs),       // OP_DEREF_FIELD_READ
+        32 -> check_deref_field_write_inst(prog, ir, ins, idx, cs),// OP_DEREF_FIELD_WRITE
+        33 -> check_wrap_bin_inst(ins, idx, cs),                   // OP_ADD_WRAP
+        34 -> check_wrap_bin_inst(ins, idx, cs),                   // OP_SUB_WRAP
+        35 -> check_slice_len_inst(ir, ins, idx, cs),              // OP_SLICE_LEN
+        36 -> check_slice_read_inst(ir, ins, idx, cs),             // OP_SLICE_READ
+        37 -> check_make_slice_inst(ir, ins, idx, cs),             // OP_MAKE_SLICE
+        38 -> check_io_inst(ins, idx, cs),                         // OP_IO_CALL
+        39 -> check_neg_inst(prog, ins, idx, cs),                  // OP_NEG_TRAP
+        40 -> check_bit_not_inst(prog, ins, idx, cs),              // OP_BIT_NOT
+        41 -> check_bitwise_inst(prog, ins, idx, false, cs),       // OP_BIT_XOR
+        42 -> check_slice_write_inst(ir, ins, idx, cs),            // OP_SLICE_WRITE
+        43 -> check_make_subslice_inst(ir, ins, idx, cs),          // OP_MAKE_SUBSLICE
+        44 -> check_make_case_inst(ir, ins, idx, cs),              // OP_MAKE_CASE
+        45 -> check_get_tag_inst(ir, ins, idx, cs),                // OP_GET_TAG
+        46 -> check_case_payload_inst(ir, ins, idx, cs),           // OP_CASE_PAYLOAD
+        48 -> check_assume_inst(ir, ins, idx, cs),                 // OP_ASSUME
+        49 -> check_assert_inst(ins, idx, CHK_CALL_PRECOND, cs),   // OP_ASSERT_REQ
+        50 -> check_assert_inst(ins, idx, CHK_POSTCOND, cs),       // OP_ASSERT_ENS
+        51 -> check_move_inst(prog, ir, ins, idx, cs),             // OP_MOVE
+        52 -> check_borrow_field_inst(ir, ins, idx, cs),           // OP_BORROW_FIELD
+        53 -> check_reborrow_inst(ir, ins, idx, cs),               // OP_REBORROW
+        54 -> check_deref_read_inst(ir, ins, idx, cs),             // OP_DEREF_READ
+        55 -> check_deref_write_inst(prog, ir, ins, idx, cs),      // OP_DEREF_WRITE
+        56 -> check_deref_move_field_inst(ir, ins, idx, cs),       // OP_DEREF_MOVE_FIELD
+        57 -> check_crash_inst(ins, idx, cs),                      // OP_CRASH
+        58 -> check_process_exit_inst(ir, ins, idx, cs),           // OP_PROCESS_EXIT
+        59 -> check_admit_domain_inst(prog, ir, ins, idx, cs),     // OP_ADMIT_DOMAIN
+        60 -> check_strip_domain_inst(prog, ir, ins, idx, cs),     // OP_STRIP_DOMAIN
+        61 -> check_domain_assert_inst(ins, idx, cs),              // OP_DOMAIN_ASSERT
+        62 -> check_rank_capture_inst(ir, ins, idx, cs),           // OP_RANK_CAPTURE
+        63 -> check_rank_check_inst(ir, ins, idx, cs),             // OP_RANK_CHECK
+        _  -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
 }
 
@@ -3802,14 +4245,6 @@ machine ir_max_p(ir: @|fir|::FlatIR) -> u64 {
     match ir.check_slots > ir.place_count { true -> ir.check_slots, _ -> ir.place_count }
 }
 
-machine pack_p_flags(live: u8, lo_neg: u8, hi_neg: u8, pstate: u8) -> u8 {
-    let b0: u8 = match live != 0 { true -> 1, _ -> 0 };
-    let b1: u8 = match lo_neg != 0 { true -> 2, _ -> 0 };
-    let b2: u8 = match hi_neg != 0 { true -> 4, _ -> 0 };
-    let ps: u8 = (pstate & 3) << 4;
-    b0 | b1 | b2 | ps
-}
-
 machine loan_act_prio(a: u8) -> u8 {
     transition {
         a == LOAN_SUSPENDED -> 3,
@@ -3826,17 +4261,18 @@ requires target < 32 {
     let br: u64 = target * 32;
     let bs: u64 = target * 16;
     let max_p: u64 = ir_max_p(ir);
-    let max_v: u64 = ir.val_count;
+    let max_v: u64 = match src.dirty_vals < ir.val_count { true -> src.dirty_vals, _ -> ir.val_count };
     let rmax: u64 = match src.rel_le_count > src.rel_count { true -> src.rel_le_count, _ -> src.rel_count };
+    cfg.val_max[target] = match max_v < 512 { true -> (max_v as u16), _ -> 511 };
     cfg.rel_count[target] = src.rel_count;
     cfg.rel_le_count[target] = src.rel_le_count;
     cfg.sum_count[target] = src.sum_count;
     cfg.loan_count[target] = src.loan_count;
-    st_p(cfg, bp, src, max_p, 1);
-    st_v(cfg, bv, src, max_v, 1);
-    st_l(cfg, br, src, src.loan_count, 1);
-    st_r(cfg, br, src, rmax, 0);
-    st_s(cfg, bs, src, src.sum_count, 0);
+    match max_p > 0 { true -> st_p(cfg, bp, src, max_p, 1), _ -> {} };
+    match max_v > 0 { true -> st_v(cfg, bv, src, max_v, 1), _ -> {} };
+    match src.loan_count > 0 { true -> st_l(cfg, br, src, src.loan_count, 1), _ -> {} };
+    match rmax > 0 { true -> st_r(cfg, br, src, rmax, 0), _ -> {} };
+    match src.sum_count > 0 { true -> st_s(cfg, bs, src, src.sum_count, 0), _ -> {} };
     cfg.reached[target] = 1;
 
     machine st_p(cfg: @mutable CfgStates, bp: u64, src: @CheckState, max_p: u64, i: u64)
@@ -3849,7 +4285,7 @@ requires target < 32 {
     machine do_p(cfg: @mutable CfgStates, bp: u64, src: @CheckState, max_p: u64, i: u64)
     requires bp <= 3968, i < 128 {
         let idx: u64 = bp + i;
-        cfg.place_flags[idx] = pack_p_flags(src.place_live[i], src.place_lo_neg[i], src.place_hi_neg[i], src.place_state[i]);
+        cfg.place_flags[idx] = (src.place_live[i] & 1) | ((src.place_lo_neg[i] & 1) << 1) | ((src.place_hi_neg[i] & 1) << 2) | ((src.place_state[i] & 3) << 4);
         cfg.place_loan_id[idx] = src.place_loan_id[i];
         cfg.place_val[idx] = (src.place_val[i] & 65535) as u16;
         cfg.place_init_mask[idx] = (src.place_init_mask[i] & 4294967295) as u32;
@@ -3859,20 +4295,47 @@ requires target < 32 {
         cfg.place_hi[idx] = src.place_hi[i];
         cfg.place_tag_mask[idx] = src.place_tag_mask[i];
         cfg.slice_len_val[idx] = (src.slice_len_val[i] & 65535) as u16;
-        transition { _ -> st_p(cfg, bp, src, max_p, i + 1) }
+        transition i + 1 <= max_p && i + 1 < 128 {
+            true -> do_p(cfg, bp, src, max_p, i + 1),
+            _ -> {}
+        }
     }
     machine st_v(cfg: @mutable CfgStates, bv: u64, src: @CheckState, max_v: u64, i: u64)
     requires bv <= 15872 {
-        transition i <= max_v && i < 512 {
-            true -> do_v(cfg, bv, src, max_v, i),
+        transition {
+            i <= 508 && i + 3 <= max_v -> do_v4(cfg, bv, src, max_v, i),
+            i <= max_v && i < 512 -> do_v(cfg, bv, src, max_v, i),
             _ -> {}
         }
+    }
+    machine do_v4(cfg: @mutable CfgStates, bv: u64, src: @CheckState, max_v: u64, i: u64)
+    requires bv <= 15872, i <= 508 {
+        let i0: u64 = bv + i;
+        let i1: u64 = i0 + 1;
+        let i2: u64 = i0 + 2;
+        let i3: u64 = i0 + 3;
+        match src.val_known[i] == 1 {
+            true -> { cfg.val_lo[i0] = src.val_lo[i]; cfg.val_hi[i0] = src.val_hi[i]; cfg.val_flags[i0] = 1 | ((src.val_lo_neg[i] & 1) << 1) | ((src.val_hi_neg[i] & 1) << 2); },
+            _ -> { cfg.val_flags[i0] = 0; }
+        };
+        match src.val_known[i + 1] == 1 {
+            true -> { cfg.val_lo[i1] = src.val_lo[i + 1]; cfg.val_hi[i1] = src.val_hi[i + 1]; cfg.val_flags[i1] = 1 | ((src.val_lo_neg[i + 1] & 1) << 1) | ((src.val_hi_neg[i + 1] & 1) << 2); },
+            _ -> { cfg.val_flags[i1] = 0; }
+        };
+        match src.val_known[i + 2] == 1 {
+            true -> { cfg.val_lo[i2] = src.val_lo[i + 2]; cfg.val_hi[i2] = src.val_hi[i + 2]; cfg.val_flags[i2] = 1 | ((src.val_lo_neg[i + 2] & 1) << 1) | ((src.val_hi_neg[i + 2] & 1) << 2); },
+            _ -> { cfg.val_flags[i2] = 0; }
+        };
+        match src.val_known[i + 3] == 1 {
+            true -> { cfg.val_lo[i3] = src.val_lo[i + 3]; cfg.val_hi[i3] = src.val_hi[i + 3]; cfg.val_flags[i3] = 1 | ((src.val_lo_neg[i + 3] & 1) << 1) | ((src.val_hi_neg[i + 3] & 1) << 2); },
+            _ -> { cfg.val_flags[i3] = 0; }
+        };
+        transition { _ -> st_v(cfg, bv, src, max_v, i + 4) }
     }
     machine do_v(cfg: @mutable CfgStates, bv: u64, src: @CheckState, max_v: u64, i: u64)
     requires bv <= 15872, i < 512 {
         let idx: u64 = bv + i;
-        let k: u8 = src.val_known[i];
-        match k == 1 {
+        match src.val_known[i] == 1 {
             true -> {
                 cfg.val_lo[idx] = src.val_lo[i];
                 cfg.val_hi[idx] = src.val_hi[i];
@@ -3944,7 +4407,10 @@ requires blk_id < 32 {
     let br: u64 = blk_id * 32;
     let bs: u64 = blk_id * 16;
     let max_p: u64 = ir_max_p(ir);
-    let max_v: u64 = ir.val_count;
+    let cmv: u64 = cfg.val_max[blk_id] as u64;
+    let dmv: u64 = dst.dirty_vals;
+    let lim_v: u64 = match cmv > dmv { true -> cmv, _ -> dmv };
+    let max_v: u64 = match lim_v < ir.val_count { true -> lim_v, _ -> ir.val_count };
     let rc: u64 = cfg.rel_count[blk_id];
     let rlc: u64 = cfg.rel_le_count[blk_id];
     let sc: u64 = cfg.sum_count[blk_id];
@@ -3956,11 +4422,11 @@ requires blk_id < 32 {
     dst.loan_count = lc;
     dst.dirty_loans = match lc > dst.dirty_loans { true -> lc, _ -> dst.dirty_loans };
     dst.blk_dead = 0;
-    ld_p(cfg, bp, dst, max_p, 1);
-    ld_v(cfg, bv, dst, max_v, 1);
-    ld_l(cfg, br, dst, lc, 1);
-    ld_r(cfg, br, dst, rmax, 0);
-    ld_s(cfg, bs, dst, sc, 0);
+    match max_p > 0 { true -> ld_p(cfg, bp, dst, max_p, 1), _ -> {} };
+    match max_v > 0 { true -> ld_v(cfg, bv, dst, max_v, 1), _ -> {} };
+    match lc > 0 { true -> ld_l(cfg, br, dst, lc, 1), _ -> {} };
+    match rmax > 0 { true -> ld_r(cfg, br, dst, rmax, 0), _ -> {} };
+    match sc > 0 { true -> ld_s(cfg, bs, dst, sc, 0), _ -> {} };
 
     machine ld_p(cfg: @CfgStates, bp: u64, dst: @mutable CheckState, max_p: u64, i: u64)
     requires bp <= 3968 {
@@ -3986,14 +4452,46 @@ requires blk_id < 32 {
         dst.place_rest_mask[i] = cfg.place_rest_mask[idx] as u64;
         dst.place_tag_mask[i] = cfg.place_tag_mask[idx];
         dst.slice_len_val[i] = cfg.slice_len_val[idx] as u64;
-        transition { _ -> ld_p(cfg, bp, dst, max_p, i + 1) }
+        transition i + 1 <= max_p && i + 1 < 128 {
+            true -> do_p(cfg, bp, dst, max_p, i + 1),
+            _ -> {}
+        }
     }
     machine ld_v(cfg: @CfgStates, bv: u64, dst: @mutable CheckState, max_v: u64, i: u64)
     requires bv <= 15872 {
-        transition i <= max_v && i < 512 {
-            true -> do_v(cfg, bv, dst, max_v, i),
+        transition {
+            i <= 508 && i + 3 <= max_v -> do_v4(cfg, bv, dst, max_v, i),
+            i <= max_v && i < 512 -> do_v(cfg, bv, dst, max_v, i),
             _ -> {}
         }
+    }
+    machine do_v4(cfg: @CfgStates, bv: u64, dst: @mutable CheckState, max_v: u64, i: u64)
+    requires bv <= 15872, i <= 508 {
+        let i0: u64 = bv + i;
+        let i1: u64 = i0 + 1;
+        let i2: u64 = i0 + 2;
+        let i3: u64 = i0 + 3;
+        let vf0: u8 = cfg.val_flags[i0];
+        let vf1: u8 = cfg.val_flags[i1];
+        let vf2: u8 = cfg.val_flags[i2];
+        let vf3: u8 = cfg.val_flags[i3];
+        match (vf0 & 1) == 1 {
+            true -> { dst.val_lo[i] = cfg.val_lo[i0]; dst.val_hi[i] = cfg.val_hi[i0]; dst.val_known[i] = 1; dst.val_lo_neg[i] = (vf0 >> 1) & 1; dst.val_hi_neg[i] = (vf0 >> 2) & 1; },
+            _ -> { dst.val_known[i] = 0; }
+        };
+        match (vf1 & 1) == 1 {
+            true -> { dst.val_lo[i + 1] = cfg.val_lo[i1]; dst.val_hi[i + 1] = cfg.val_hi[i1]; dst.val_known[i + 1] = 1; dst.val_lo_neg[i + 1] = (vf1 >> 1) & 1; dst.val_hi_neg[i + 1] = (vf1 >> 2) & 1; },
+            _ -> { dst.val_known[i + 1] = 0; }
+        };
+        match (vf2 & 1) == 1 {
+            true -> { dst.val_lo[i + 2] = cfg.val_lo[i2]; dst.val_hi[i + 2] = cfg.val_hi[i2]; dst.val_known[i + 2] = 1; dst.val_lo_neg[i + 2] = (vf2 >> 1) & 1; dst.val_hi_neg[i + 2] = (vf2 >> 2) & 1; },
+            _ -> { dst.val_known[i + 2] = 0; }
+        };
+        match (vf3 & 1) == 1 {
+            true -> { dst.val_lo[i + 3] = cfg.val_lo[i3]; dst.val_hi[i + 3] = cfg.val_hi[i3]; dst.val_known[i + 3] = 1; dst.val_lo_neg[i + 3] = (vf3 >> 1) & 1; dst.val_hi_neg[i + 3] = (vf3 >> 2) & 1; },
+            _ -> { dst.val_known[i + 3] = 0; }
+        };
+        transition { _ -> ld_v(cfg, bv, dst, max_v, i + 4) }
     }
     machine do_v(cfg: @CfgStates, bv: u64, dst: @mutable CheckState, max_v: u64, i: u64)
     requires bv <= 15872, i < 512 {
@@ -4075,7 +4573,8 @@ requires target < 32 {
     let bv: u64 = target * 512;
     let br: u64 = target * 32;
     let max_p: u64 = ir_max_p(ir);
-    let max_v: u64 = ir.val_count;
+    let cmv: u64 = cfg.val_max[target] as u64;
+    let max_v: u64 = match cmv < ir.val_count { true -> cmv, _ -> ir.val_count };
     let rcnt: u64 = cfg.rel_count[target];
     let rle_cnt: u64 = cfg.rel_le_count[target];
     let old_lc: u64 = cfg.loan_count[target];
@@ -4089,10 +4588,10 @@ requires target < 32 {
 
     machine finish_merge(ir: @|fir|::FlatIR, cfg: @mutable CfgStates, bv: u64, br: u64, rcnt: u64, rle_cnt: u64, new_lc: u64, max_v: u64, inc: @CheckState) -> bool
     requires bv <= 15872, br <= 992 {
-        merge_v(cfg, bv, inc, max_v, 1);
-        merge_l(cfg, br, inc, new_lc, 1);
-        merge_r(ir, cfg, br, rcnt, inc, 0);
-        merge_rle(ir, cfg, br, rle_cnt, inc, 0);
+        match max_v > 0 { true -> merge_v(cfg, bv, inc, max_v, 1), _ -> {} };
+        match new_lc > 0 { true -> merge_l(cfg, br, inc, new_lc, 1), _ -> {} };
+        match rcnt > 0 { true -> merge_r(ir, cfg, br, rcnt, inc, 0), _ -> {} };
+        match rle_cnt > 0 { true -> merge_rle(ir, cfg, br, rle_cnt, inc, 0), _ -> {} };
         true
     }
 
@@ -4121,10 +4620,10 @@ requires target < 32 {
     requires bp <= 3968, idx < 4096, i < 128 {
         let pf: u8 = cfg.place_flags[idx];
         let both_live: bool = (pf & 1) == 1 && inc.place_live[i] == 1;
-        let d_lo: SmInt = sm_make((pf >> 1) & 1, cfg.place_lo[idx]);
-        let i_lo: SmInt = sm_make(inc.place_lo_neg[i], inc.place_lo[i]);
-        let d_hi: SmInt = sm_make((pf >> 2) & 1, cfg.place_hi[idx]);
-        let i_hi: SmInt = sm_make(inc.place_hi_neg[i], inc.place_hi[i]);
+        let d_lo: SmInt = SmInt { neg: (pf >> 1) & 1, mag: cfg.place_lo[idx] };
+        let i_lo: SmInt = SmInt { neg: inc.place_lo_neg[i], mag: inc.place_lo[i] };
+        let d_hi: SmInt = SmInt { neg: (pf >> 2) & 1, mag: cfg.place_hi[idx] };
+        let i_hi: SmInt = SmInt { neg: inc.place_hi_neg[i], mag: inc.place_hi[i] };
         let min_lo: SmInt = sm_min(d_lo, i_lo);
         let max_hi: SmInt = sm_max(d_hi, i_hi);
         let merged_init: u64 = (cfg.place_init_mask[idx] as u64) & inc.place_init_mask[i];
@@ -4140,7 +4639,7 @@ requires target < 32 {
         let new_live: u8 = match both_live { true -> 1, _ -> 0 };
         let new_ln: u8 = match both_live { true -> min_lo.neg, _ -> 0 };
         let new_hn: u8 = match both_live { true -> max_hi.neg, _ -> 0 };
-        cfg.place_flags[idx] = pack_p_flags(new_live, new_ln, new_hn, new_ps);
+        cfg.place_flags[idx] = new_live | ((new_ln & 1) << 1) | ((new_hn & 1) << 2) | ((new_ps & 3) << 4);
         cfg.place_init_mask[idx] = (merged_init & 4294967295) as u32;
         cfg.place_loan_id[idx] = match cfg.place_loan_id[idx] == inc.place_loan_id[i] { true -> cfg.place_loan_id[idx], _ -> 0 };
         cfg.place_val[idx] = match both_live && (cfg.place_val[idx] as u64) == inc.place_val[i] { true -> cfg.place_val[idx], _ -> 0 };
@@ -4181,10 +4680,39 @@ requires target < 32 {
 
     machine merge_v(cfg: @mutable CfgStates, bv: u64, inc: @CheckState, max_v: u64, i: u64)
     requires bv <= 15872 {
-        transition i <= max_v && i < 512 {
-            true -> step_v(cfg, bv, inc, max_v, i),
+        transition {
+            i <= 508 && i + 3 <= max_v -> step_v4(cfg, bv, inc, max_v, i),
+            i <= max_v && i < 512 -> step_v(cfg, bv, inc, max_v, i),
             _ -> {}
         }
+    }
+    machine step_v4(cfg: @mutable CfgStates, bv: u64, inc: @CheckState, max_v: u64, i: u64)
+    requires bv <= 15872, i <= 508 {
+        let i0: u64 = bv + i;
+        let i1: u64 = i0 + 1;
+        let i2: u64 = i0 + 2;
+        let i3: u64 = i0 + 3;
+        let vf0: u8 = cfg.val_flags[i0];
+        let vf1: u8 = cfg.val_flags[i1];
+        let vf2: u8 = cfg.val_flags[i2];
+        let vf3: u8 = cfg.val_flags[i3];
+        match (vf0 & 1) == 1 && inc.val_known[i] == 1 {
+            true -> merge_known_v(cfg, i0, vf0, inc, i),
+            _ -> match vf0 != 0 { true -> { cfg.val_flags[i0] = 0; }, _ -> {} }
+        };
+        match (vf1 & 1) == 1 && inc.val_known[i + 1] == 1 {
+            true -> merge_known_v(cfg, i1, vf1, inc, i + 1),
+            _ -> match vf1 != 0 { true -> { cfg.val_flags[i1] = 0; }, _ -> {} }
+        };
+        match (vf2 & 1) == 1 && inc.val_known[i + 2] == 1 {
+            true -> merge_known_v(cfg, i2, vf2, inc, i + 2),
+            _ -> match vf2 != 0 { true -> { cfg.val_flags[i2] = 0; }, _ -> {} }
+        };
+        match (vf3 & 1) == 1 && inc.val_known[i + 3] == 1 {
+            true -> merge_known_v(cfg, i3, vf3, inc, i + 3),
+            _ -> match vf3 != 0 { true -> { cfg.val_flags[i3] = 0; }, _ -> {} }
+        };
+        transition { _ -> merge_v(cfg, bv, inc, max_v, i + 4) }
     }
     machine step_v(cfg: @mutable CfgStates, bv: u64, inc: @CheckState, max_v: u64, i: u64)
     requires bv <= 15872, i < 512 {
@@ -4198,12 +4726,23 @@ requires target < 32 {
     }
     machine merge_known_v(cfg: @mutable CfgStates, idx: u64, vf: u8, inc: @CheckState, i: u64)
     requires idx < 16384, i < 512 {
-        let d_lo: SmInt = sm_make((vf >> 1) & 1, cfg.val_lo[idx]);
-        let i_lo: SmInt = sm_make(inc.val_lo_neg[i], inc.val_lo[i]);
-        let d_hi: SmInt = sm_make((vf >> 2) & 1, cfg.val_hi[idx]);
-        let i_hi: SmInt = sm_make(inc.val_hi_neg[i], inc.val_hi[i]);
-        let min_lo: SmInt = sm_min(d_lo, i_lo);
-        let max_hi: SmInt = sm_max(d_hi, i_hi);
+        let d_ln: u8 = (vf >> 1) & 1;
+        let d_hn: u8 = (vf >> 2) & 1;
+        let i_ln: u8 = inc.val_lo_neg[i];
+        let i_hn: u8 = inc.val_hi_neg[i];
+        let d_lm: u64 = cfg.val_lo[idx];
+        let i_lm: u64 = inc.val_lo[i];
+        let d_hm: u64 = cfg.val_hi[idx];
+        let i_hm: u64 = inc.val_hi[i];
+        transition d_ln == i_ln && d_hn == i_hn && d_lm == i_lm && d_hm == i_hm {
+            true -> {},
+            _ -> write_mv(cfg, idx, d_ln, d_lm, i_ln, i_lm, d_hn, d_hm, i_hn, i_hm)
+        }
+    }
+    machine write_mv(cfg: @mutable CfgStates, idx: u64, d_ln: u8, d_lm: u64, i_ln: u8, i_lm: u64, d_hn: u8, d_hm: u64, i_hn: u8, i_hm: u64)
+    requires idx < 16384 {
+        let min_lo: SmInt = sm_min(SmInt { neg: d_ln, mag: d_lm }, SmInt { neg: i_ln, mag: i_lm });
+        let max_hi: SmInt = sm_max(SmInt { neg: d_hn, mag: d_hm }, SmInt { neg: i_hn, mag: i_hm });
         cfg.val_flags[idx] = 1 | ((min_lo.neg & 1) << 1) | ((max_hi.neg & 1) << 2);
         cfg.val_lo[idx] = min_lo.mag;
         cfg.val_hi[idx] = max_hi.mag;
@@ -4303,7 +4842,7 @@ requires blk_id < 32 {
     requires t_blk < 32, f_blk < 32 {
         let mutable alt_cs: CheckState;
         let mp: u64 = ir_max_p(ir);
-        let mv: u64 = ir.val_count;
+        let mv: u64 = match cs.dirty_vals < ir.val_count { true -> cs.dirty_vals, _ -> ir.val_count };
         copy_check_state(cs, @mutable alt_cs, mp, mv);
         tighten_branch(ir, cond_v, true, cs);
         let ok_t: bool = commit_jump(ir, t_blk, cfg, cs);
@@ -4444,8 +4983,241 @@ public machine check_machine(prog: @mutable |arena|::ProgramArena, ir: @|fir|::F
         }
     };
     match ok {
-        true -> commit_derived_effects(prog, ir.decl_id, cs),
+        true -> {
+            commit_derived_effects(prog, ir.decl_id, cs);
+            commit_derived_term(prog, ir.decl_id, cs);
+        },
         _ -> {}
     };
     ok
+}
+
+// --- M10 Termination: Flush Edge Outcomes, Private Acyclic Derivation, & Kahn Acyclicity ---
+
+machine commit_derived_term(prog: @mutable |arena|::ProgramArena, decl_id: u64, cs: @CheckState) {
+    transition prog.term.dirty != 0 && decl_id > 0 && decl_id < 512 {
+        true -> do_commit(prog, decl_id, cs),
+        _ -> {}
+    }
+    machine do_commit(prog: @mutable |arena|::ProgramArena, d: u64, cs: @CheckState)
+    requires d < 512 {
+        flush_edges(prog, cs, 0);
+        let pub_or_bnd: u8 = |arena|::FLAG_PUBLIC | |arena|::FLAG_BOUNDARY_OP;
+        let is_priv_acyc: bool = prog.term.in_cycle[d] == 0
+            && (prog.decls[d].flags & pub_or_bnd) == 0
+            && cs.term_called_nonterm == 0;
+        match is_priv_acyc {
+            true -> { prog.term.has_terminates[d] = prog.term.has_terminates[d] | |arena|::TERM_DERIVED_OK; },
+            _ -> {}
+        };
+    }
+    machine flush_edges(prog: @mutable |arena|::ProgramArena, cs: @CheckState, i: u64) {
+        let cnt: u64 = cs.term_edge_count as u64;
+        transition i < cnt && i < 16 {
+            true -> step_fl(prog, cs, i),
+            _ -> {}
+        }
+    }
+    machine step_fl(prog: @mutable |arena|::ProgramArena, cs: @CheckState, i: u64)
+    requires i < 16 {
+        let eid: u64 = cs.term_edge_id[i] as u64;
+        let st: u8 = cs.term_edge_status[i];
+        match eid > 0 && eid < 2048 {
+            true -> {
+                let prev: u8 = prog.term.edge_status[eid];
+                let merged: u8 = match prev == |arena|::EDGE_UNCHECKED {
+                    true -> st,
+                    _ -> match prev == |arena|::EDGE_PRESERVE || st == |arena|::EDGE_PRESERVE {
+                        true -> |arena|::EDGE_PRESERVE,
+                        _ -> prev
+                    }
+                };
+                prog.term.edge_status[eid] = merged;
+            },
+            _ -> {}
+        };
+        transition { _ -> flush_edges(prog, cs, i + 1) }
+    }
+}
+
+data KahnScratch {
+    in_deg: [u16; 512];
+    queue: [u16; 512];
+    q_head: u64;
+    q_tail: u64;
+    visited: u64;
+}
+
+machine kahn_enqueue(ks: @mutable KahnScratch, v: u64)
+requires v < 512 {
+    let qt: u64 = ks.q_tail;
+    transition qt < 512 {
+        true -> do_enq(ks, v, qt),
+        _ -> {}
+    }
+    machine do_enq(ks: @mutable KahnScratch, v: u64, qt: u64)
+    requires v < 512, qt < 512 {
+        ks.queue[qt] = v as u16;
+        ks.q_tail = qt + 1;
+    }
+}
+
+machine kahn_relax_edges(prog: @|arena|::ProgramArena, ks: @mutable KahnScratch, u: u64, sid: u16)
+requires u > 0, u < 512 {
+    walk_e(prog, ks, prog.term.cg_head[u] as u64, sid, 0)
+    machine walk_e(prog: @|arena|::ProgramArena, ks: @mutable KahnScratch, e: u64, sid: u16, steps: u64) {
+        transition e > 0 && e < 2048 && steps < 2048 {
+            true -> step_e(prog, ks, e, sid, steps),
+            _ -> {}
+        }
+    }
+    machine step_e(prog: @|arena|::ProgramArena, ks: @mutable KahnScratch, e: u64, sid: u16, steps: u64)
+    requires e < 2048, steps < 2048 {
+        let v: u64 = prog.term.edge_to[e] as u64;
+        match prog.term.edge_status[e] == |arena|::EDGE_PRESERVE && v > 0 && v < 512 && prog.term.scc_id[v] == sid {
+            true -> dec_v(ks, v),
+            _ -> {}
+        };
+        transition { _ -> walk_e(prog, ks, prog.term.edge_next[e] as u64, sid, steps + 1) }
+    }
+    machine dec_v(ks: @mutable KahnScratch, v: u64)
+    requires v < 512 {
+        let cur: u64 = ks.in_deg[v] as u64;
+        transition cur > 0 && cur < 512 {
+            true -> do_dec(ks, v, cur),
+            _ -> {}
+        }
+    }
+    machine do_dec(ks: @mutable KahnScratch, v: u64, cur: u64)
+    requires v < 512, cur > 0, cur < 512 {
+        let nd: u64 = cur - 1;
+        ks.in_deg[v] = nd as u16;
+        transition nd == 0 {
+            true -> kahn_enqueue(ks, v),
+            _ -> {}
+        }
+    }
+}
+
+// Kahn's preserving-cycle detector for one multi-node SCC (strictly 2-state loop, zero recursion).
+machine kahn_check_scc(prog: @|arena|::ProgramArena, sid: u16) -> bool {
+    let sid_u: u64 = sid as u64;
+    transition sid_u > 0 && sid_u < 512 {
+        true -> run(prog, sid, prog.term.scc_size[sid_u] as u64),
+        _ -> true
+    }
+    machine run(prog: @|arena|::ProgramArena, sid: u16, expected: u64) -> bool {
+        let mutable ks: KahnScratch;
+        count_walk(prog, @mutable ks, sid, 1);
+        seed_walk(prog, @mutable ks, sid, 1);
+        kahn_walk(prog, @mutable ks, sid, 0);
+        ks.visited == expected
+    }
+    machine count_walk(prog: @|arena|::ProgramArena, ks: @mutable KahnScratch, sid: u16, e: u64) {
+        let ec: u64 = prog.term.edge_count as u64;
+        transition e <= ec && e < 2048 {
+            true -> count_step(prog, ks, sid, e),
+            _ -> {}
+        }
+    }
+    machine count_step(prog: @|arena|::ProgramArena, ks: @mutable KahnScratch, sid: u16, e: u64)
+    requires e < 2048 {
+        let u: u64 = prog.term.edge_from[e] as u64;
+        let v: u64 = prog.term.edge_to[e] as u64;
+        match prog.term.edge_status[e] == |arena|::EDGE_PRESERVE && u > 0 && u < 512 && v > 0 && v < 512 && prog.term.scc_id[u] == sid && prog.term.scc_id[v] == sid {
+            true -> inc_deg(ks, v),
+            _ -> {}
+        };
+        transition { _ -> count_walk(prog, ks, sid, e + 1) }
+    }
+    machine inc_deg(ks: @mutable KahnScratch, v: u64)
+    requires v < 512 {
+        let cur: u64 = ks.in_deg[v] as u64;
+        transition cur < 511 {
+            true -> write_deg(ks, v, cur),
+            _ -> {}
+        }
+        machine write_deg(ks: @mutable KahnScratch, v: u64, cur: u64)
+        requires v < 512, cur < 511 {
+            ks.in_deg[v] = (cur + 1) as u16;
+        }
+    }
+    machine seed_walk(prog: @|arena|::ProgramArena, ks: @mutable KahnScratch, sid: u16, d: u64) {
+        transition d <= prog.decl_count && d < 512 {
+            true -> seed_step(prog, ks, sid, d),
+            _ -> {}
+        }
+    }
+    machine seed_step(prog: @|arena|::ProgramArena, ks: @mutable KahnScratch, sid: u16, d: u64)
+    requires d < 512 {
+        match prog.decls[d].kind == |arena|::DECL_MACHINE && prog.term.scc_id[d] == sid && ks.in_deg[d] == 0 {
+            true -> kahn_enqueue(ks, d),
+            _ -> {}
+        };
+        transition { _ -> seed_walk(prog, ks, sid, d + 1) }
+    }
+    machine kahn_walk(prog: @|arena|::ProgramArena, ks: @mutable KahnScratch, sid: u16, steps: u64) {
+        let qh: u64 = ks.q_head;
+        let qt: u64 = ks.q_tail;
+        transition qh < qt && qh < 512 && steps < 512 {
+            true -> kahn_step(prog, ks, sid, qh, steps),
+            _ -> {}
+        }
+    }
+    machine kahn_step(prog: @|arena|::ProgramArena, ks: @mutable KahnScratch, sid: u16, qh: u64, steps: u64)
+    requires qh < 512, steps < 512 {
+        ks.q_head = qh + 1;
+        let u: u64 = ks.queue[qh] as u64;
+        let vis: u64 = ks.visited;
+        match vis < 511 {
+            true -> { ks.visited = vis + 1; },
+            _ -> {}
+        };
+        match u > 0 && u < 512 {
+            true -> kahn_relax_edges(prog, ks, u, sid),
+            _ -> {}
+        };
+        transition { _ -> kahn_walk(prog, ks, sid, steps + 1) }
+    }
+}
+
+machine scc_is_terminating(prog: @|arena|::ProgramArena, sid: u16) -> bool {
+    walk(prog, sid, 1)
+    machine walk(prog: @|arena|::ProgramArena, sid: u16, d: u64) -> bool {
+        transition d <= prog.decl_count && d < 512 {
+            true -> step(prog, sid, d),
+            _ -> false
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, sid: u16, d: u64) -> bool
+    requires d < 512 {
+        transition prog.decls[d].kind == |arena|::DECL_MACHINE && prog.term.scc_id[d] == sid && (prog.term.has_terminates[d] & |arena|::TERM_PROMISED) != 0 {
+            true -> true,
+            _ -> walk(prog, sid, d + 1)
+        }
+    }
+}
+
+// Post-program termination verification: verifies Kahn acyclicity on EDGE_PRESERVE edges for every cyclic terminating SCC.
+public machine verify_program_termination(prog: @mutable |arena|::ProgramArena, cs: @mutable CheckState) -> bool {
+    transition prog.term.dirty == 0 {
+        true -> true,
+        _ -> walk_scc(prog, cs, 1)
+    }
+    machine walk_scc(prog: @mutable |arena|::ProgramArena, cs: @mutable CheckState, sid: u64) -> bool {
+        let sc: u64 = prog.term.scc_count as u64;
+        transition sid <= sc && sid < 512 {
+            true -> step_scc(prog, cs, sid),
+            _ -> true
+        }
+    }
+    machine step_scc(prog: @mutable |arena|::ProgramArena, cs: @mutable CheckState, sid: u64) -> bool
+    requires sid < 512 {
+        let need_kahn: bool = prog.term.scc_size[sid] > 1 && scc_is_terminating(prog, sid as u16);
+        let ok: bool = !need_kahn || kahn_check_scc(prog, sid as u16);
+        transition ok {
+            true -> walk_scc(prog, cs, sid + 1),
+            _ -> reject(cs, CHK_TERM_NO_DECREASE, 0, 0)
+        }
+    }
 }

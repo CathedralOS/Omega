@@ -212,7 +212,28 @@ machine emit_rbp_rex_byte(out: @mutable OutputBuffer, rex: u8, op_byte: u8, modr
 
 // Emit `48 <op> <modrm> <disp32>` (REX.W + opcode + ModRM(rbp+disp32, reg) + disp32) at byte offset `byte_off`.
 machine emit_rbp_reg_byte(out: @mutable OutputBuffer, op_byte: u8, modrm: u8, byte_off: u64) -> bool {
-    emit_rbp_rex_byte(out, 72, op_byte, modrm, byte_off)
+    transition byte_off > 0 && byte_off <= 32768 && out.len <= 65529 {
+        true -> write_op(out, op_byte, modrm, byte_off),
+        _ -> fail_op(out)
+    }
+    machine write_op(out: @mutable OutputBuffer, op_byte: u8, modrm: u8, byte_off: u64) -> bool
+    requires byte_off > 0, byte_off <= 32768, out.len <= 65529 {
+        let d: u64 = 4294967296 - byte_off;
+        let pos: u64 = out.len;
+        out.bytes[pos]     = 72;
+        out.bytes[pos + 1] = op_byte;
+        out.bytes[pos + 2] = modrm;
+        out.bytes[pos + 3] = (d & 255) as u8;
+        out.bytes[pos + 4] = ((d >> 8) & 255) as u8;
+        out.bytes[pos + 5] = ((d >> 16) & 255) as u8;
+        out.bytes[pos + 6] = ((d >> 24) & 255) as u8;
+        out.len = pos + 7;
+        true
+    }
+    machine fail_op(out: @mutable OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
 }
 
 // Emit `48 8B 85 <pos_off>`: mov rax, [rbp + pos_off] (incoming stack argument).
@@ -310,31 +331,27 @@ machine arg_reg_rex(abi: u8, k: u64) -> u8 {
 
 machine arg_reg_modrm(abi: u8, k: u64) -> u8 {
     transition abi == ABI_WIN64 {
-        true -> match k == 0 {
-            true -> 141, // rcx (0x8D)
-            _ -> match k == 1 {
-                true -> 149, // rdx (0x95)
-                _ -> match k == 2 {
-                    true -> 133, // r8  (0x85 + REX.R)
-                    _ -> match k == 3 { true -> 141, _ -> 0 } // r9 (0x8D + REX.R)
-                }
-            }
-        },
-        _ -> match k == 0 {
-            true -> 189, // rdi (0xBD)
-            _ -> match k == 1 {
-                true -> 181, // rsi (0xB5)
-                _ -> match k == 2 {
-                    true -> 149, // rdx (0x95)
-                    _ -> match k == 3 {
-                        true -> 141, // rcx (0x8D)
-                        _ -> match k == 4 {
-                            true -> 133, // r8  (0x85 + REX.R)
-                            _ -> match k == 5 { true -> 141, _ -> 0 } // r9 (0x8D + REX.R)
-                        }
-                    }
-                }
-            }
+        true -> win_modrm(k),
+        _ -> sysv_modrm(k)
+    }
+    machine win_modrm(k: u64) -> u8 {
+        transition k {
+            0 -> 141, // rcx (0x8D)
+            1 -> 149, // rdx (0x95)
+            2 -> 133, // r8  (0x85 + REX.R)
+            3 -> 141, // r9  (0x8D + REX.R)
+            _ -> 0
+        }
+    }
+    machine sysv_modrm(k: u64) -> u8 {
+        transition k {
+            0 -> 189, // rdi (0xBD)
+            1 -> 181, // rsi (0xB5)
+            2 -> 149, // rdx (0x95)
+            3 -> 141, // rcx (0x8D)
+            4 -> 133, // r8  (0x85 + REX.R)
+            5 -> 141, // r9  (0x8D + REX.R)
+            _ -> 0
         }
     }
 }
@@ -2402,7 +2419,8 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         transition {
             erased -> walk_insts(prog, ir, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, out),
             idx < 511 && is_tail -> do_tail(prog, ir, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, ins, out),
-            _ -> do_normal(prog, ir, blk_id, idx, end_idx, start_fix, abi, sret_save_off, call_sret_off, ins, out)
+            dispatch(prog, ir, ins, abi, sret_save_off, call_sret_off, out) -> walk_insts(prog, ir, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, out),
+            _ -> false
         }
     }
 
@@ -2411,15 +2429,6 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         let vb: u64 = val_base(ir);
         transition emit_tail_call(ir, vb, ins, abi, out) {
             true -> walk_insts(prog, ir, blk_id, idx + 2, end_idx, start_fix, abi, sret_save_off, call_sret_off, out),
-            _ -> false
-        }
-    }
-
-    machine do_normal(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, abi: u8, sret_save_off: u64, call_sret_off: u64, ins: |fir|::Inst, out: @mutable OutputBuffer) -> bool
-    requires blk_id < 32, idx < 512 {
-        let ok: bool = dispatch(prog, ir, ins, abi, sret_save_off, call_sret_off, out);
-        transition ok {
-            true -> walk_insts(prog, ir, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, out),
             _ -> false
         }
     }
@@ -2441,72 +2450,69 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
             true -> |fir|::strip_domains(prog, ins.type_id),
             _ -> ins.type_id
         };
-        transition {
-            ins.op == |fir|::OP_CONST_INT   -> emit_const(out, vb, ins.dst, ins.arg0, ins.imm),
-            ins.op == |fir|::OP_READ        -> emit_read(ir, out, vb, ins.dst, ins.arg0, bty),
-            ins.op == |fir|::OP_MOVE        -> match ins.arg1 == |fir|::FIELD_WHOLE {
-                true -> emit_read(ir, out, vb, ins.dst, ins.arg0, bty),
-                _ -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty)
-            },
-            ins.op == |fir|::OP_STORE       -> emit_store(prog, ir, out, vb, ins.dst, ins.arg0, bty),
-            ins.op == |fir|::OP_ADD_TRAP    -> match ins.imm == 0 { true -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 3), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 0, ins.imm, bty) },
-            ins.op == |fir|::OP_SUB_TRAP    -> match ins.imm == 0 { true -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 43), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 1, ins.imm, bty) },
-            ins.op == |fir|::OP_NEG_TRAP    -> match ins.imm == 0 { true -> emit_neg(out, vb, ins.dst, ins.arg0), _ -> emit_policy_neg(out, vb, ins.dst, ins.arg0, ins.imm, bty) },
-            ins.op == |fir|::OP_ADD_WRAP    -> emit_wrap_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 3, ins.type_id == |fir|::TY_U32_WRAP),
-            ins.op == |fir|::OP_SUB_WRAP    -> emit_wrap_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 43, ins.type_id == |fir|::TY_U32_WRAP),
-            ins.op == |fir|::OP_CMP_LT      -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 156, _ -> 146 }), // setl / setb
-            ins.op == |fir|::OP_CMP_LE      -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 158, _ -> 150 }), // setle / setbe
-            ins.op == |fir|::OP_CMP_EQ      -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, 148),  // 0x94 = sete
-            ins.op == |fir|::OP_CMP_NEQ     -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, 149),  // 0x95 = setne
-            ins.op == |fir|::OP_BRANCH      -> emit_branch(out, vb, ins.arg0, ins.arg1, ins.imm),
-            ins.op == |fir|::OP_JUMP        -> emit_jump(out, ins.arg0),
-            ins.op == |fir|::OP_CALL        -> emit_call(prog, ir, vb, ins, abi, call_sret_off, out),
-            ins.op == |fir|::OP_FIELD_READ  -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty),
-            ins.op == |fir|::OP_FIELD_WRITE -> emit_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, bty),
-            ins.op == |fir|::OP_INDEX_READ  -> emit_index_read(ir, out, vb, ins.dst, ins.arg0, ins.arg1, bty),
-            ins.op == |fir|::OP_INDEX_WRITE -> emit_index_write(ir, out, vb, ins.dst, ins.arg0, ins.arg1, bty),
-            ins.op == |fir|::OP_BORROW      -> emit_borrow(ir, out, vb, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_BORROW_FIELD -> emit_borrow_field(ir, out, vb, ins.dst, ins.arg0, ins.imm & 4294967295),
-            ins.op == |fir|::OP_REBORROW    -> emit_reborrow(ir, out, vb, ins.dst, ins.arg0, ins.imm & 4294967295),
-            ins.op == |fir|::OP_DEREF_READ  -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, 0, bty),
-            ins.op == |fir|::OP_DEREF_WRITE -> emit_deref_field_write(prog, ir, out, vb, ins.dst, ins.arg0, 0, bty),
-            ins.op == |fir|::OP_DEREF_MOVE_FIELD -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty),
-            ins.op == |fir|::OP_MUL_TRAP    -> match ins.imm == 0 { true -> emit_mul(out, vb, ins.dst, ins.arg0, ins.arg1), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 2, ins.imm, bty) },
-            ins.op == |fir|::OP_DIV_TRAP    -> match ins.imm == 0 { true -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> emit_policy_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) },
-            ins.op == |fir|::OP_MOD_TRAP    -> match ins.imm == 0 { true -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> emit_policy_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) },
-            ins.op == |fir|::OP_BIT_AND     -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 35), // 0x23 = AND
-            ins.op == |fir|::OP_BIT_OR      -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 11), // 0x0B = OR
-            ins.op == |fir|::OP_BIT_XOR     -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 51), // 0x33 = XOR
-            ins.op == |fir|::OP_BIT_NOT     -> emit_bit_not(out, vb, ins.dst, ins.arg0, bty),
-            ins.op == |fir|::OP_CAST        -> emit_cast(out, vb, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_ADMIT_DOMAIN -> emit_cast(out, vb, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_STRIP_DOMAIN -> emit_cast(out, vb, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_DOMAIN_ASSERT -> true,
-            ins.op == |fir|::OP_SELECT      -> emit_select(out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm),
-            ins.op == |fir|::OP_SHL         -> match ins.imm == 0 { true -> emit_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) },
-            ins.op == |fir|::OP_SHR         -> match ins.imm == 0 { true -> emit_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) },
-            ins.op == |fir|::OP_LOG_AND     -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 35),
-            ins.op == |fir|::OP_LOG_OR      -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 11),
-            ins.op == |fir|::OP_LOG_NOT           -> emit_log_not(out, vb, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_DEREF_FIELD_READ  -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
-            ins.op == |fir|::OP_DEREF_FIELD_WRITE -> emit_deref_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
-            ins.op == |fir|::OP_MAKE_SLICE         -> emit_make_slice(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm),
-            ins.op == |fir|::OP_MAKE_SUBSLICE      -> emit_make_subslice(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm),
-            ins.op == |fir|::OP_SLICE_LEN          -> emit_slice_len(ir, out, vb, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_SLICE_READ         -> emit_slice_read(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id),
-            ins.op == |fir|::OP_SLICE_WRITE        -> emit_slice_write(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id),
-            ins.op == |fir|::OP_IO_CALL            -> emit_io_call(out, vb, ins, abi),
-            ins.op == |fir|::OP_MAKE_CASE          -> emit_make_case(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm),
-            ins.op == |fir|::OP_GET_TAG            -> emit_get_tag(ir, out, vb, ins.dst, ins.arg0, ins.imm),
-            ins.op == |fir|::OP_CASE_PAYLOAD       -> emit_case_payload(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
-            ins.op == |fir|::OP_UNREACHABLE        -> emit_unreachable(out),
-            ins.op == |fir|::OP_CRASH              -> emit_unreachable(out),
-            ins.op == |fir|::OP_PROCESS_EXIT       -> emit_process_exit(out, vb, ins.arg0, abi),
-            ins.op == |fir|::OP_ASSUME             -> true,
-            ins.op == |fir|::OP_ASSERT_REQ         -> true,
-            ins.op == |fir|::OP_ASSERT_ENS         -> true,
-            ins.op == |fir|::OP_RETURN             -> emit_return(prog, ir, out, vb, ins.arg0, abi, sret_save_off),
-            _                               -> false
+        transition ins.op {
+            1  -> emit_const(out, vb, ins.dst, ins.arg0, ins.imm), // OP_CONST_INT
+            2  -> emit_read(ir, out, vb, ins.dst, ins.arg0, bty),  // OP_READ
+            3  -> emit_store(prog, ir, out, vb, ins.dst, ins.arg0, bty), // OP_STORE
+            4  -> match ins.imm == 0 { true -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 3), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 0, ins.imm, bty) }, // OP_ADD_TRAP
+            5  -> match ins.imm == 0 { true -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 43), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 1, ins.imm, bty) }, // OP_SUB_TRAP
+            6  -> emit_return(prog, ir, out, vb, ins.arg0, abi, sret_save_off), // OP_RETURN
+            7  -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 156, _ -> 146 }), // OP_CMP_LT
+            8  -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 158, _ -> 150 }), // OP_CMP_LE
+            9  -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, 148), // OP_CMP_EQ
+            10 -> emit_cmp(out, vb, ins.dst, ins.arg0, ins.arg1, 149), // OP_CMP_NEQ
+            11 -> emit_branch(out, vb, ins.arg0, ins.arg1, ins.imm),   // OP_BRANCH
+            12 -> emit_jump(out, ins.arg0),                            // OP_JUMP
+            13 -> emit_call(prog, ir, vb, ins, abi, call_sret_off, out), // OP_CALL
+            14 -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_FIELD_READ
+            15 -> emit_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_FIELD_WRITE
+            16 -> emit_index_read(ir, out, vb, ins.dst, ins.arg0, ins.arg1, bty), // OP_INDEX_READ
+            17 -> emit_index_write(ir, out, vb, ins.dst, ins.arg0, ins.arg1, bty), // OP_INDEX_WRITE
+            18 -> emit_borrow(ir, out, vb, ins.dst, ins.arg0), // OP_BORROW
+            19 -> match ins.imm == 0 { true -> emit_mul(out, vb, ins.dst, ins.arg0, ins.arg1), _ -> emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 2, ins.imm, bty) }, // OP_MUL_TRAP
+            20 -> match ins.imm == 0 { true -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> emit_policy_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) }, // OP_DIV_TRAP
+            21 -> match ins.imm == 0 { true -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> emit_policy_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) }, // OP_MOD_TRAP
+            22 -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 35), // OP_BIT_AND
+            23 -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 11), // OP_BIT_OR
+            24 -> emit_cast(out, vb, ins.dst, ins.arg0), // OP_CAST
+            25 -> emit_select(out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_SELECT
+            26 -> match ins.imm == 0 { true -> emit_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) }, // OP_SHL
+            27 -> match ins.imm == 0 { true -> emit_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) }, // OP_SHR
+            28 -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 35), // OP_LOG_AND
+            29 -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 11), // OP_LOG_OR
+            30 -> emit_log_not(out, vb, ins.dst, ins.arg0), // OP_LOG_NOT
+            31 -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_DEREF_FIELD_READ
+            32 -> emit_deref_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_DEREF_FIELD_WRITE
+            33 -> emit_wrap_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 3, ins.type_id == |fir|::TY_U32_WRAP), // OP_ADD_WRAP
+            34 -> emit_wrap_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 43, ins.type_id == |fir|::TY_U32_WRAP), // OP_SUB_WRAP
+            35 -> emit_slice_len(ir, out, vb, ins.dst, ins.arg0), // OP_SLICE_LEN
+            36 -> emit_slice_read(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id), // OP_SLICE_READ
+            37 -> emit_make_slice(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_SLICE
+            38 -> emit_io_call(out, vb, ins, abi), // OP_IO_CALL
+            39 -> match ins.imm == 0 { true -> emit_neg(out, vb, ins.dst, ins.arg0), _ -> emit_policy_neg(out, vb, ins.dst, ins.arg0, ins.imm, bty) }, // OP_NEG_TRAP
+            40 -> emit_bit_not(out, vb, ins.dst, ins.arg0, bty), // OP_BIT_NOT
+            41 -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 51), // OP_BIT_XOR
+            42 -> emit_slice_write(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id), // OP_SLICE_WRITE
+            43 -> emit_make_subslice(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_SUBSLICE
+            44 -> emit_make_case(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_CASE
+            45 -> emit_get_tag(ir, out, vb, ins.dst, ins.arg0, ins.imm), // OP_GET_TAG
+            46 -> emit_case_payload(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_CASE_PAYLOAD
+            47 -> emit_unreachable(out), // OP_UNREACHABLE
+            48 -> true, // OP_ASSUME
+            49 -> true, // OP_ASSERT_REQ
+            50 -> true, // OP_ASSERT_ENS
+            51 -> match ins.arg1 == |fir|::FIELD_WHOLE { true -> emit_read(ir, out, vb, ins.dst, ins.arg0, bty), _ -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty) }, // OP_MOVE
+            52 -> emit_borrow_field(ir, out, vb, ins.dst, ins.arg0, ins.imm & 4294967295), // OP_BORROW_FIELD
+            53 -> emit_reborrow(ir, out, vb, ins.dst, ins.arg0, ins.imm & 4294967295), // OP_REBORROW
+            54 -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, 0, bty), // OP_DEREF_READ
+            55 -> emit_deref_field_write(prog, ir, out, vb, ins.dst, ins.arg0, 0, bty), // OP_DEREF_WRITE
+            56 -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_DEREF_MOVE_FIELD
+            57 -> emit_unreachable(out), // OP_CRASH
+            58 -> emit_process_exit(out, vb, ins.arg0, abi), // OP_PROCESS_EXIT
+            59 -> emit_cast(out, vb, ins.dst, ins.arg0), // OP_ADMIT_DOMAIN
+            60 -> emit_cast(out, vb, ins.dst, ins.arg0), // OP_STRIP_DOMAIN
+            61 -> true, // OP_DOMAIN_ASSERT
+            _  -> false
         }
     }
 }

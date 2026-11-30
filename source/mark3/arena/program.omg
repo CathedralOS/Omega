@@ -116,6 +116,70 @@ public const CHK_DOMAIN_PREDICATE: u8 = 49;
 public const CHK_DOMAIN_CONFLICT: u8 = 50;
 public const CHK_DOMAIN_MISMATCH: u8 = 51;
 public const CHK_DOMAIN_CLEANUP_FAIL: u8 = 52;
+public const CHK_TERM_NONNEGATIVE: u8 = 53;
+public const CHK_TERM_NO_DECREASE: u8 = 54;
+public const CHK_TERM_CALLS_NONTERM: u8 = 55;
+public const CHK_TERM_MISSING_MEASURE: u8 = 56;
+
+// --- M10 Termination & Ranking constants & flat SoA TermTable ---
+
+public const MAX_RANK_ARITY: u8 = 4;
+public const MAX_RANK_COMPS: u64 = 1024;
+public const MAX_CALL_EDGES: u64 = 2048;
+
+public const TERM_NONE: u8 = 0;
+public const TERM_PROMISED: u8 = 1;    // Explicit `terminates` / `terminates by` (or inherited from trait)
+public const TERM_HAS_MEASURE: u8 = 2; // Explicit `terminates by <measure>`
+public const TERM_DERIVED_OK: u8 = 4;  // Private acyclic body derived Terminates
+public const TERM_VERIFIED: u8 = 8;    // Checked in Pass 3
+
+public const RANK_VIEW_DESC: u8 = 0;         // Canonical descending (default)
+public const RANK_VIEW_INC_TO: u8 = 1;       // IncreasingTo(limit)
+public const RANK_VIEW_BOUNDED_DIST: u8 = 2; // BoundedDistance (cursor, limit)
+public const RANK_VIEW_SLICE_LEN: u8 = 3;    // Slice::Length
+
+public const EDGE_UNCHECKED: u8 = 0;
+public const EDGE_STRICT: u8 = 1;   // Proved b <_{lex} a on all reachable call sites
+public const EDGE_PRESERVE: u8 = 2; // Proved b <=_{lex} a (at least one site not strict)
+public const EDGE_FAILED: u8 = 3;
+
+public data RankCompSpan [copy] {
+    start: u64;       // Byte offset of component expr in src
+    len: u64;         // Byte length of component expr
+    aux_start: u64;   // `limit` expr for IncreasingTo / BoundedDistance (0 if none)
+    aux_len: u64;
+    floor_start: u64; // Optional `in lower..=upper` lower-bound expr (0 => default 0)
+    floor_len: u64;
+}
+
+public data TermTable {
+    dirty: u8;                     // 1 if any termination metadata/graph written (O(1) fast-path skip)
+    has_terminates: [u8; 512];     // TERM_* bitflags (indexed by DeclId 1..=511)
+    rank_start: [u64; 512];        // Raw `terminates by ...` clause byte offset
+    rank_len: [u64; 512];          // Raw clause byte length
+    rank_arity: [u8; 512];         // 0 = none; 1..=4 = single or tuple arity
+    rank_view: [u8; 512];          // RANK_VIEW_*
+    rank_comp_first: [u16; 512];   // First index in rank_comps[] (1-based; 0 = none)
+    scc_id: [u16; 512];            // 1-based SCC ID (0 = unassigned)
+    in_cycle: [u8; 512];           // 1 if scc_size > 1 or self-edge d -> d
+
+    rank_comps: [RankCompSpan; 1024];
+    rank_comp_count: u16;
+
+    // Static call graph (CSR adjacency via head/next for O(V+E) Tarjan & Kahn):
+    cg_head: [u16; 512];           // First edge index for caller DeclId (0 = none)
+    edge_from: [u16; 2048];
+    edge_to: [u16; 2048];
+    edge_next: [u16; 2048];        // Next outgoing edge for edge_from
+    edge_status: [u8; 2048];       // EDGE_*
+    edge_count: u16;
+
+    // SCC summary & callees-first check order:
+    scc_count: u16;
+    scc_size: [u16; 512];          // Number of decls in scc_id
+    topo_order: [u16; 512];        // Machine DeclIds in callees-first (reverse-topo) order
+    topo_count: u16;
+}
 
 // --- M9 Domain constants & flat POD records ---
 
@@ -437,6 +501,7 @@ public data ProgramArena {
     qual_type_count: u64;      // Always <= 127.
     has_data_cleanup: u8;      // 1 if any DECL_DATA declared `dropped by`.
     effects: EffectTable;      // Flat 1D SoA M8 effect table (O(active) reset).
+    term: TermTable;           // Flat 1D SoA M10 termination & call-graph table (O(active) reset).
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
@@ -481,13 +546,13 @@ public data TraitAncestorList [copy] {
 // --- FNV-1a 64-bit span hashing & open-addressed lookup helpers (D13) ---
 
 public machine fnv1a_span(src: @[u8], start: u64, len: u64) -> u64 {
-    transition {
-        len == 1 && start < src.length -> h1(src, start),
-        len == 2 && start < 1000000000 && start + 2 <= src.length -> h2(src, start),
-        len == 3 && start < 1000000000 && start + 3 <= src.length -> h3(src, start),
-        len == 4 && start < 1000000000 && start + 4 <= src.length -> h4(src, start),
-        start <= src.length && len <= src.length - start -> walk(src, start, len, 0, 14695981039346656037),
-        _ -> 14695981039346656037
+    transition len {
+        1 -> match start < src.length { true -> h1(src, start), _ -> 14695981039346656037 },
+        2 -> match start < 1000000000 && start + 2 <= src.length { true -> h2(src, start), _ -> 14695981039346656037 },
+        3 -> match start < 1000000000 && start + 3 <= src.length { true -> h3(src, start), _ -> 14695981039346656037 },
+        4 -> match start < 1000000000 && start + 4 <= src.length { true -> h4(src, start), _ -> 14695981039346656037 },
+        0 -> 14695981039346656037,
+        _ -> match start <= src.length && len <= src.length - start { true -> step(src, start, len, 0, 14695981039346656037), _ -> 14695981039346656037 }
     }
     machine h1(src: @[u8], s: u64) -> u64
     requires s < src.length {
@@ -516,18 +581,15 @@ public machine fnv1a_span(src: @[u8], start: u64, len: u64) -> u64 {
         let h2: u64 = (((h1 ^ (src[s + 2] as u64)) as +Wrapping) * p) as u64;
         (((h2 ^ (src[s + 3] as u64)) as +Wrapping) * p) as u64
     }
-    machine walk(src: @[u8], start: u64, len: u64, i: u64, h: u64) -> u64
-    requires start <= src.length, len <= src.length - start {
-        transition i < len {
-            true -> step(src, start, len, i, h),
-            _ -> h
-        }
-    }
     machine step(src: @[u8], start: u64, len: u64, i: u64, h: u64) -> u64
     requires start <= src.length, len <= src.length - start, i < len {
         let x: u64 in Wrapping = (h ^ (src[start + i] as u64)) as +Wrapping;
         let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
-        walk(src, start, len, i + 1, (x * p) as u64)
+        let nh: u64 = (x * p) as u64;
+        transition i + 1 < len {
+            true -> step(src, start, len, i + 1, nh),
+            _ -> nh
+        }
     }
 }
 
@@ -538,14 +600,19 @@ public machine fnv1a_mix_u64(h: u64, v: u64) -> u64 {
 }
 
 machine spans_equal_arena(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool {
-    transition {
-        a_l != b_l -> false,
-        a_l == 1 && a_s < src.length && b_s < src.length -> eq1(src, a_s, b_s),
-        a_l == 2 && a_s < 1000000000 && b_s < 1000000000 && a_s + 2 <= src.length && b_s + 2 <= src.length -> eq2(src, a_s, b_s),
-        a_l == 3 && a_s < 1000000000 && b_s < 1000000000 && a_s + 3 <= src.length && b_s + 3 <= src.length -> eq3(src, a_s, b_s),
-        a_l == 4 && a_s < 1000000000 && b_s < 1000000000 && a_s + 4 <= src.length && b_s + 4 <= src.length -> eq4(src, a_s, b_s),
-        a_s <= src.length && a_l <= src.length - a_s && b_s <= src.length && b_l <= src.length - b_s -> walk(src, a_s, b_s, a_l, 0),
+    transition a_l == b_l {
+        true -> eq_len(src, a_s, b_s, a_l),
         _ -> false
+    }
+    machine eq_len(src: @[u8], a_s: u64, b_s: u64, len: u64) -> bool {
+        transition len {
+            1 -> match a_s < src.length && b_s < src.length { true -> eq1(src, a_s, b_s), _ -> false },
+            2 -> match a_s < 1000000000 && b_s < 1000000000 && a_s + 2 <= src.length && b_s + 2 <= src.length { true -> eq2(src, a_s, b_s), _ -> false },
+            3 -> match a_s < 1000000000 && b_s < 1000000000 && a_s + 3 <= src.length && b_s + 3 <= src.length { true -> eq3(src, a_s, b_s), _ -> false },
+            4 -> match a_s < 1000000000 && b_s < 1000000000 && a_s + 4 <= src.length && b_s + 4 <= src.length { true -> eq4(src, a_s, b_s), _ -> false },
+            0 -> true,
+            _ -> match a_s <= src.length && len <= src.length - a_s && b_s <= src.length && len <= src.length - b_s { true -> step(src, a_s, b_s, len, 0), _ -> false }
+        }
     }
     machine eq1(src: @[u8], a: u64, b: u64) -> bool
     requires a < src.length, b < src.length {
@@ -563,18 +630,12 @@ machine spans_equal_arena(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) ->
     requires a < 1000000000, b < 1000000000, a + 4 <= src.length, b + 4 <= src.length {
         src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2] && src[a + 3] == src[b + 3]
     }
-    machine walk(src: @[u8], a_s: u64, b_s: u64, len: u64, i: u64) -> bool
-    requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s {
-        transition i < len {
-            true -> step(src, a_s, b_s, len, i),
-            _ -> true
-        }
-    }
     machine step(src: @[u8], a_s: u64, b_s: u64, len: u64, i: u64) -> bool
     requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s, i < len {
-        transition src[a_s + i] == src[b_s + i] {
-            true -> walk(src, a_s, b_s, len, i + 1),
-            _ -> false
+        transition {
+            src[a_s + i] != src[b_s + i] -> false,
+            i + 1 < len -> step(src, a_s, b_s, len, i + 1),
+            _ -> true
         }
     }
 }
@@ -807,6 +868,164 @@ public machine copy_decl_effects(prog: @mutable ProgramArena, src_did: u64, dst_
     }
 }
 
+public machine reset_term(term: @mutable TermTable, prev_decls: u64) {
+    let was_dirty: u8 = term.dirty;
+    let prev_edges: u64 = term.edge_count as u64;
+    let prev_sccs: u64 = term.scc_count as u64;
+    term.dirty = 0;
+    term.rank_comp_count = 0;
+    term.edge_count = 0;
+    term.scc_count = 0;
+    term.topo_count = 0;
+    match was_dirty != 0 {
+        true -> clear_all(term, prev_decls, prev_edges, prev_sccs),
+        _ -> {}
+    };
+
+    machine clear_all(term: @mutable TermTable, prev_decls: u64, prev_edges: u64, prev_sccs: u64) {
+        clear_decls(term, 1, prev_decls);
+        clear_edges(term, 1, prev_edges);
+        clear_sccs(term, 1, prev_sccs);
+    }
+
+    machine clear_decls(term: @mutable TermTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_d(term, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_d(term: @mutable TermTable, i: u64, lim: u64)
+    requires i < 512 {
+        term.has_terminates[i] = 0;
+        term.rank_start[i] = 0;
+        term.rank_len[i] = 0;
+        term.rank_arity[i] = 0;
+        term.rank_view[i] = 0;
+        term.rank_comp_first[i] = 0;
+        term.scc_id[i] = 0;
+        term.in_cycle[i] = 0;
+        term.cg_head[i] = 0;
+        transition { _ -> clear_decls(term, i + 1, lim) }
+    }
+
+    machine clear_edges(term: @mutable TermTable, i: u64, lim: u64) {
+        transition i <= lim && i < 2048 {
+            true -> step_e(term, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_e(term: @mutable TermTable, i: u64, lim: u64)
+    requires i < 2048 {
+        term.edge_from[i] = 0;
+        term.edge_to[i] = 0;
+        term.edge_next[i] = 0;
+        term.edge_status[i] = 0;
+        transition { _ -> clear_edges(term, i + 1, lim) }
+    }
+
+    machine clear_sccs(term: @mutable TermTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_s(term, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_s(term: @mutable TermTable, i: u64, lim: u64)
+    requires i < 512 {
+        term.scc_size[i] = 0;
+        transition { _ -> clear_sccs(term, i + 1, lim) }
+    }
+}
+
+public machine copy_decl_term(prog: @mutable ProgramArena, src_did: u64, dst_did: u64) {
+    transition src_did > 0 && src_did < 512 && dst_did > 0 && dst_did < 512 {
+        true -> do_copy(prog, src_did, dst_did),
+        _ -> {}
+    }
+    machine do_copy(prog: @mutable ProgramArena, src_did: u64, dst_did: u64)
+    requires src_did < 512, dst_did < 512 {
+        let ht: u8 = prog.term.has_terminates[src_did];
+        match ht != 0 {
+            true -> {
+                prog.term.dirty = 1;
+                prog.term.has_terminates[dst_did] = ht;
+                prog.term.rank_start[dst_did] = prog.term.rank_start[src_did];
+                prog.term.rank_len[dst_did] = prog.term.rank_len[src_did];
+                prog.term.rank_arity[dst_did] = prog.term.rank_arity[src_did];
+                prog.term.rank_view[dst_did] = prog.term.rank_view[src_did];
+                prog.term.rank_comp_first[dst_did] = prog.term.rank_comp_first[src_did];
+            },
+            _ -> {}
+        };
+    }
+}
+
+public machine push_rank_comp(prog: @mutable ProgramArena, comp: RankCompSpan, err_pos: u64) -> u16 {
+    let cur: u64 = prog.term.rank_comp_count as u64;
+    transition cur < 1023 {
+        true -> write_rc(prog, comp, cur),
+        _ -> fail_rc(prog, err_pos)
+    }
+    machine write_rc(prog: @mutable ProgramArena, comp: RankCompSpan, cur: u64) -> u16
+    requires cur < 1023 {
+        let next: u64 = cur + 1;
+        prog.term.dirty = 1;
+        prog.term.rank_comps[next] = comp;
+        prog.term.rank_comp_count = next as u16;
+        next as u16
+    }
+    machine fail_rc(prog: @mutable ProgramArena, pos: u64) -> u16 {
+        _ = fail_program(prog, pos);
+        0
+    }
+}
+
+public machine lookup_call_edge(term: @TermTable, from_d: u64, to_d: u64) -> u64 {
+    transition from_d > 0 && from_d < 512 && to_d > 0 && to_d < 512 {
+        true -> walk(term, term.cg_head[from_d] as u64, to_d, 0),
+        _ -> 0
+    }
+    machine walk(term: @TermTable, e: u64, to_d: u64, steps: u64) -> u64 {
+        transition e > 0 && e < 2048 && steps < 2048 {
+            true -> step(term, e, to_d, steps),
+            _ -> 0
+        }
+    }
+    machine step(term: @TermTable, e: u64, to_d: u64, steps: u64) -> u64
+    requires e < 2048, steps < 2048 {
+        transition (term.edge_to[e] as u64) == to_d {
+            true -> e,
+            _ -> walk(term, term.edge_next[e] as u64, to_d, steps + 1)
+        }
+    }
+}
+
+public machine push_call_edge(prog: @mutable ProgramArena, from_d: u64, to_d: u64, err_pos: u64) -> u64 {
+    let existing: u64 = lookup_call_edge(@prog.term, from_d, to_d);
+    let ec: u64 = prog.term.edge_count as u64;
+    transition {
+        existing > 0 -> existing,
+        from_d > 0 && from_d < 512 && to_d > 0 && to_d < 512 && ec < 2047 -> write_e(prog, from_d, to_d, ec),
+        _ -> fail_e(prog, err_pos)
+    }
+    machine write_e(prog: @mutable ProgramArena, from_d: u64, to_d: u64, ec: u64) -> u64
+    requires from_d < 512, to_d < 512, ec < 2047 {
+        let next: u64 = ec + 1;
+        let prev_head: u16 = prog.term.cg_head[from_d];
+        prog.term.dirty = 1;
+        prog.term.edge_from[next] = from_d as u16;
+        prog.term.edge_to[next] = to_d as u16;
+        prog.term.edge_next[next] = prev_head;
+        prog.term.edge_status[next] = EDGE_UNCHECKED;
+        prog.term.cg_head[from_d] = next as u16;
+        prog.term.edge_count = next as u16;
+        next
+    }
+    machine fail_e(prog: @mutable ProgramArena, pos: u64) -> u64 {
+        _ = fail_program(prog, pos);
+        0
+    }
+}
+
 public machine intern_invoke_bit(src: @[u8], eff: @mutable EffectTable, ns: u64, nl: u64) -> u8 {
     transition nl > 0 {
         true -> walk(src, eff, ns, nl, 0),
@@ -949,6 +1168,7 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.err_kind = 0;
     prog.ok = false;
     reset_effects(@mutable prog.effects, prev_decls);
+    reset_term(@mutable prog.term, prev_decls);
     clear_dirty(prog, 0, dbc);
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) {

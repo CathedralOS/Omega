@@ -118,24 +118,46 @@ public machine width_int_tid(is_signed: bool, w: u64) -> u16 {
 }
 
 public machine int_bit_width(ty: u16) -> u64 {
-    transition {
-        ty == TY_BOOL -> 1,
-        ty == TY_U8 || ty == TY_I8 -> 8,
-        ty == TY_U16 || ty == TY_I16 -> 16,
-        ty == TY_U32 || ty == TY_U32_WRAP || ty == TY_I32 -> 32,
-        ty == TY_U64 || ty == TY_U64_WRAP || ty == TY_I64 -> 64,
-        ty > TY_UINT_BASE && ty <= TY_UINT_BASE + 64 -> ((ty - TY_UINT_BASE) as u64),
-        ty > TY_SINT_BASE && ty <= TY_SINT_BASE + 64 -> ((ty - TY_SINT_BASE) as u64),
-        _ -> 0
+    transition ty {
+        2  -> 1,
+        3  -> 8,
+        13 -> 8,
+        9  -> 16,
+        14 -> 16,
+        4  -> 32,
+        11 -> 32,
+        15 -> 32,
+        5  -> 64,
+        12 -> 64,
+        16 -> 64,
+        _  -> width_other(ty)
+    }
+    machine width_other(ty: u16) -> u64 {
+        transition {
+            ty > TY_UINT_BASE && ty <= TY_UINT_BASE + 64 -> ((ty - TY_UINT_BASE) as u64),
+            ty > TY_SINT_BASE && ty <= TY_SINT_BASE + 64 -> ((ty - TY_SINT_BASE) as u64),
+            _ -> 0
+        }
     }
 }
 
 public machine is_signed_type(ty: u16) -> bool {
-    ty == TY_I8 || ty == TY_I16 || ty == TY_I32 || ty == TY_I64 || is_sint_width(ty)
+    transition ty {
+        13 -> true,
+        14 -> true,
+        15 -> true,
+        16 -> true,
+        _  -> is_sint_width(ty)
+    }
 }
 
 public machine is_borrow_type(ty: u16) -> bool {
-    ty == TY_BORROW || ty == TY_BORROW_MUT || ty == TY_BORROW_WRITE
+    transition ty {
+        7  -> true,
+        8  -> true,
+        18 -> true,
+        _  -> false
+    }
 }
 
 public machine is_qual_type(ty: u16) -> bool {
@@ -311,11 +333,30 @@ public machine intern_qual_type(prog: @mutable |arena|::ProgramArena, base_ty: u
 }
 
 public machine scalar_byte_size(ty: u16) -> u64 {
-    let w: u64 = int_bit_width(ty);
-    transition {
-        ty == TY_BORROW || ty == TY_BORROW_MUT || ty == TY_BORROW_WRITE || ty == TY_SLICE -> 8,
-        w > 0 -> |arena|::width_to_bytes(w),
-        _ -> 1
+    transition ty {
+        2  -> 1,
+        3  -> 1,
+        13 -> 1,
+        9  -> 2,
+        14 -> 2,
+        4  -> 4,
+        11 -> 4,
+        15 -> 4,
+        5  -> 8,
+        12 -> 8,
+        16 -> 8,
+        7  -> 8,
+        8  -> 8,
+        10 -> 8,
+        18 -> 8,
+        _  -> byte_size_other(ty)
+    }
+    machine byte_size_other(ty: u16) -> u64 {
+        let w: u64 = int_bit_width(ty);
+        transition w > 0 {
+            true -> |arena|::width_to_bytes(w),
+            _ -> 1
+        }
     }
 }
 
@@ -403,6 +444,8 @@ public const OP_PROCESS_EXIT: u8 = 58;     // arg0 = exit_code ValId (TY_I32)
 public const OP_ADMIT_DOMAIN: u8 = 59;     // dst = ValId, arg0 = src ValId, imm = added_mask, type_id = target TypeId
 public const OP_STRIP_DOMAIN: u8 = 60;     // dst = ValId, arg0 = src ValId, imm = removed_mask, type_id = target TypeId
 public const OP_DOMAIN_ASSERT: u8 = 61;    // INST_ERASED: arg0 = pred bool ValId, imm = domain_bit (must prove 1..=1)
+public const OP_RANK_CAPTURE: u8 = 62;     // INST_ERASED: arg0 = rank ValId, arg1 = comp_idx (0..3), imm = floor ValId (0 => const 0)
+public const OP_RANK_CHECK: u8 = 63;       // INST_ERASED: arg0 = callee_decl, arg1 = first call_args idx (next rank vals), imm = (edge_id << 8) | arity
 
 public const FIELD_WHOLE: u64 = 18446744073709551615;
 public const ACCESS_SHARED: u64 = 1;
@@ -821,10 +864,13 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
         ir.inst_contract[next] = 0;
         ir.inst_invoke_bit[next] = 0;
         ir.inst_count = next;
-        let op: u8 = ins.op;
-        match op == OP_BORROW || op == OP_BORROW_FIELD || op == OP_REBORROW || op == OP_MAKE_SLICE || op == OP_MAKE_SUBSLICE {
-            true -> { ir.has_borrow = 1; },
-            _ -> {}
+        match ins.op {
+            18 -> { ir.has_borrow = 1; },
+            37 -> { ir.has_borrow = 1; },
+            43 -> { ir.has_borrow = 1; },
+            52 -> { ir.has_borrow = 1; },
+            53 -> { ir.has_borrow = 1; },
+            _  -> {}
         };
         next
     }

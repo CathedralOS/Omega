@@ -751,7 +751,7 @@ requires template_id < 512 {
         let pushed: bool = |arena|::push_decl(prog, new_d, td.name_start);
         let new_did: u64 = prog.decl_count;
         match pushed {
-            true -> |arena|::copy_decl_effects(prog, template_id, new_did),
+            true -> { |arena|::copy_decl_effects(prog, template_id, new_did); |arena|::copy_decl_term(prog, template_id, new_did); },
             _ -> {}
         };
         transition pushed && new_did < 512 && new_mid < 128 {
@@ -1420,23 +1420,22 @@ machine tws_step_deliver(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
 
 // Fast path for the 10 common builtin scalar types + empty unit (avoids allocating TypeWorkStack).
 public machine resolve_fast_builtin(src: @[u8], s: u64, l: u64) -> u16 {
-    transition {
-        l == 0 -> |fir|::TY_UNIT,
-        s >= 1000000000 -> 0,
-        l == 2 && s + 2 <= src.length -> check2(src, s),
-        l == 3 && s + 3 <= src.length -> check3(src, s),
-        l == 4 && s + 4 <= src.length -> check4(src, s),
-        l == 5 && s + 5 <= src.length -> check5(src, s),
+    transition l {
+        0 -> |fir|::TY_UNIT,
+        2 -> match s < 1000000000 && s + 2 <= src.length { true -> check2(src, s), _ -> 0 },
+        3 -> match s < 1000000000 && s + 3 <= src.length { true -> check3(src, s), _ -> 0 },
+        4 -> match s < 1000000000 && s + 4 <= src.length { true -> check4(src, s), _ -> 0 },
+        5 -> match s < 1000000000 && s + 5 <= src.length { true -> check5(src, s), _ -> 0 },
         _ -> 0
     }
     machine check2(src: @[u8], s: u64) -> u16
     requires s < 1000000000, s + 2 <= src.length {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
-        transition {
-            b0 == 117 && b1 == 56 -> |fir|::TY_U8,
-            b0 == 105 && b1 == 56 -> |fir|::TY_I8,
-            _ -> 0
+        transition b0 {
+            117 -> match b1 == 56 { true -> |fir|::TY_U8, _ -> 0 },
+            105 -> match b1 == 56 { true -> |fir|::TY_I8, _ -> 0 },
+            _   -> 0
         }
     }
     machine check3(src: @[u8], s: u64) -> u16
@@ -1444,35 +1443,34 @@ public machine resolve_fast_builtin(src: @[u8], s: u64, l: u64) -> u16 {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
         let b2: u8 = src[s + 2];
-        transition {
-            b0 == 117 && b1 == 49 && b2 == 54 -> |fir|::TY_U16,
-            b0 == 117 && b1 == 51 && b2 == 50 -> |fir|::TY_U32,
-            b0 == 117 && b1 == 54 && b2 == 52 -> |fir|::TY_U64,
-            b0 == 105 && b1 == 49 && b2 == 54 -> |fir|::TY_I16,
-            b0 == 105 && b1 == 51 && b2 == 50 -> |fir|::TY_I32,
-            b0 == 105 && b1 == 54 && b2 == 52 -> |fir|::TY_I64,
+        transition b0 {
+            117 -> match b1 == 54 && b2 == 52 {
+                true -> |fir|::TY_U64,
+                _ -> match b1 == 51 && b2 == 50 {
+                    true -> |fir|::TY_U32,
+                    _ -> match b1 == 49 && b2 == 54 { true -> |fir|::TY_U16, _ -> 0 }
+                }
+            },
+            105 -> match b1 == 54 && b2 == 52 {
+                true -> |fir|::TY_I64,
+                _ -> match b1 == 51 && b2 == 50 {
+                    true -> |fir|::TY_I32,
+                    _ -> match b1 == 49 && b2 == 54 { true -> |fir|::TY_I16, _ -> 0 }
+                }
+            },
             _ -> 0
         }
     }
     machine check4(src: @[u8], s: u64) -> u16
     requires s < 1000000000, s + 4 <= src.length {
-        let b0: u8 = src[s];
-        let b1: u8 = src[s + 1];
-        let b2: u8 = src[s + 2];
-        let b3: u8 = src[s + 3];
-        transition b0 == 98 && b1 == 111 && b2 == 111 && b3 == 108 {
+        transition src[s] == 98 && src[s + 1] == 111 && src[s + 2] == 111 && src[s + 3] == 108 {
             true -> |fir|::TY_BOOL,
             _ -> 0
         }
     }
     machine check5(src: @[u8], s: u64) -> u16
     requires s < 1000000000, s + 5 <= src.length {
-        let b0: u8 = src[s];
-        let b1: u8 = src[s + 1];
-        let b2: u8 = src[s + 2];
-        let b3: u8 = src[s + 3];
-        let b4: u8 = src[s + 4];
-        transition b0 == 78 && b1 == 101 && b2 == 118 && b3 == 101 && b4 == 114 {
+        transition src[s] == 78 && src[s + 1] == 101 && src[s + 2] == 118 && src[s + 3] == 101 && src[s + 4] == 114 {
             true -> |fir|::TY_NEVER,
             _ -> 0
         }
@@ -2352,7 +2350,7 @@ public machine instantiate_decl(
         let pushed: bool = |arena|::push_decl(prog, cd, cd0.name_start);
         let new_cid: u64 = prog.decl_count;
         match pushed {
-            true -> |arena|::copy_decl_effects(prog, child_tid, new_cid),
+            true -> { |arena|::copy_decl_effects(prog, child_tid, new_cid); |arena|::copy_decl_term(prog, child_tid, new_cid); },
             _ -> {}
         };
         transition pushed && new_cid < 512 && cmid < 128 {

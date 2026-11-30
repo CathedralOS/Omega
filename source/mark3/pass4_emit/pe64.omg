@@ -522,7 +522,7 @@ public machine compile_indexed_to_pe64_prov(
         let mid: u64 = mono.work_head;
         transition mid > 0 && mid <= mono.mono_count && mid < 128 {
             true -> step_mono(src, prov, ts, prog, mono, mid, main_id, ir, cs, out, img),
-            _ -> finish(main_id, out, img)
+            _ -> finish(prog, cs, main_id, out, img)
         }
     }
 
@@ -546,8 +546,8 @@ public machine compile_indexed_to_pe64_prov(
         }
     }
 
-    machine finish(main_id: u64, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
-        transition main_id > 0 && |emit|::patch_call_fixups(out) {
+    machine finish(prog: @mutable |arena|::ProgramArena, cs: @mutable |chk|::CheckState, main_id: u64, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+        transition main_id > 0 && |chk|::verify_program_termination(prog, cs) && |emit|::patch_call_fixups(out) {
             true -> emit_pe64(out, main_id, img),
             _ -> false
         }

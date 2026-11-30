@@ -54,37 +54,26 @@ public machine lifecycle_example() -> bool {
 // --- Token cursor helpers ---
 
 machine tok_kind(ts: @|lex|::TokenStream, i: u64) -> u16 {
-    transition i <= ts.count && i < 4096 {
-        true -> read_kind(ts, i),
+    match i <= ts.count && i < 4096 {
+        true -> ts.tokens[i].kind,
         _ -> |lex|::TOK_EOF
-    }
-    machine read_kind(ts: @|lex|::TokenStream, i: u64) -> u16
-    requires i < 4096 {
-        ts.tokens[i].kind
     }
 }
 
 machine tok_start(ts: @|lex|::TokenStream, i: u64) -> u64 {
-    transition i <= ts.count && i < 4096 {
-        true -> read_start(ts, i),
+    match i <= ts.count && i < 4096 {
+        true -> ts.tokens[i].start,
         _ -> 0
-    }
-    machine read_start(ts: @|lex|::TokenStream, i: u64) -> u64
-    requires i < 4096 {
-        ts.tokens[i].start
     }
 }
 
 machine tok_end(ts: @|lex|::TokenStream, i: u64) -> u64 {
-    transition i <= ts.count && i < 4096 {
-        true -> read_end(ts, i),
+    match i <= ts.count && i < 4096 {
+        true -> read_end(ts.tokens[i].start, ts.tokens[i].len),
         _ -> 0
     }
-    machine read_end(ts: @|lex|::TokenStream, i: u64) -> u64
-    requires i < 4096 {
-        let s: u64 = ts.tokens[i].start;
-        let l: u64 = ts.tokens[i].len;
-        transition l <= 1000000000 && s <= 1000000000 {
+    machine read_end(s: u64, l: u64) -> u64 {
+        match l <= 1000000000 && s <= 1000000000 {
             true -> (s + l),
             _ -> s
         }
@@ -1029,7 +1018,8 @@ requires lbrace_idx < 4095 {
         transition {
             k == |lex|::TOK_LBRACE -> open_b(ts, i, depth, b_start, prog),
             k == |lex|::TOK_RBRACE -> close_b(ts, i, depth - 1, b_start, prog),
-            _                      -> walk(ts, i + 1, depth, b_start, prog)
+            i + 1 <= ts.count && i + 1 < 4096 -> step(ts, i + 1, depth, b_start, prog),
+            _ -> fail_zero(prog, b_start)
         }
     }
 
@@ -1149,29 +1139,65 @@ machine empty_eff_data() -> EffectClauseData {
 }
 
 machine is_ctx_clause_ident(src: @[u8], ts: @|lex|::TokenStream, cur: u64) -> u8 {
-    transition cur < 4096 && ts.tokens[cur].kind == |lex|::TOK_IDENT && (ts.tokens[cur].len == 10 || ts.tokens[cur].len == 7) {
+    transition cur < 4096 && ts.tokens[cur].kind == |lex|::TOK_IDENT && ts.tokens[cur].len == 7 {
         true -> chk_id(src, ts, cur),
         _ -> 0
     }
     machine chk_id(src: @[u8], ts: @|lex|::TokenStream, cur: u64) -> u8
     requires cur < 4096 {
-        let s_term: [u8; 10] = "terminates";
         let s_cln: [u8; 7] = "cleanup";
         let ts_s: u64 = ts.tokens[cur].start;
         let ts_l: u64 = ts.tokens[cur].len;
-        transition {
-            ts_l == 10 && span_eq_lit(src, ts_s, ts_l, @s_term[..]) -> 1,
-            ts_l == 7 && span_eq_lit(src, ts_s, ts_l, @s_cln[..]) -> 2,
+        transition ts_l == 7 && span_eq_lit(src, ts_s, ts_l, @s_cln[..]) {
+            true -> 2,
             _ -> 0
         }
     }
 }
 
 machine is_header_clause_kw(k: u16) -> bool {
-    k == |lex|::TOK_REQUIRES || k == |lex|::TOK_ENSURES
-        || k == |lex|::TOK_REACHES || k == |lex|::TOK_CRASHES
-        || k == |lex|::TOK_SUSPENDS || k == |lex|::TOK_BLOCKS
-        || k == |lex|::TOK_INVOKES || k == |lex|::TOK_SATISFIES
+    transition k {
+        18  -> true,
+        19  -> true,
+        20  -> true,
+        21  -> true,
+        27  -> true,
+        33  -> true,
+        34  -> true,
+        35  -> true,
+        103 -> true,
+        _   -> false
+    }
+}
+
+data TermClauseData [copy] {
+    has_term: u8;        // TERM_* bitflags
+    rank_start: u64;
+    rank_len: u64;
+    rank_arity: u8;      // 0..=4
+    rank_view: u8;       // RANK_VIEW_*
+    rank_comp_first: u16;
+}
+
+machine empty_term_data() -> TermClauseData {
+    TermClauseData { has_term: 0, rank_start: 0, rank_len: 0, rank_arity: 0, rank_view: 0, rank_comp_first: 0 }
+}
+
+machine record_decl_term(prog: @mutable |arena|::ProgramArena, did: u64, td: TermClauseData) {
+    transition td.has_term != 0 && did > 0 && did < 512 {
+        true -> do_rec(prog, did, td),
+        _ -> {}
+    }
+    machine do_rec(prog: @mutable |arena|::ProgramArena, did: u64, td: TermClauseData)
+    requires did < 512 {
+        prog.term.dirty = 1;
+        prog.term.has_terminates[did] = prog.term.has_terminates[did] | td.has_term;
+        prog.term.rank_start[did] = td.rank_start;
+        prog.term.rank_len[did] = td.rank_len;
+        prog.term.rank_arity[did] = td.rank_arity;
+        prog.term.rank_view[did] = td.rank_view;
+        prog.term.rank_comp_first[did] = td.rank_comp_first;
+    }
 }
 
 machine record_decl_effects(prog: @mutable |arena|::ProgramArena, did: u64, eff: EffectClauseData) {
@@ -1198,6 +1224,7 @@ data ContractScanResult [copy] {
     first_contract: u64;
     contract_count: u64;
     eff: EffectClauseData;
+    term: TermClauseData;
     sat_edge_start: u64;
     sat_edge_len: u64;
 }
@@ -1474,6 +1501,251 @@ machine scan_one_eff_clause(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, a
     }
 }
 
+data TermScanRes [copy] {
+    next_tok: u64; // 0 = error
+    term: TermClauseData;
+}
+
+// Scan one single rank expression end (stops at `->`, `in`, `,`, `)`, clause kw, `{`, or `;` if allow_semi).
+machine scan_rank_expr_end(ts: @|lex|::TokenStream, start_i: u64, in_tuple: bool, allow_semi: bool) -> u64 {
+    walk(ts, start_i, 0, in_tuple, allow_semi)
+    machine walk(ts: @|lex|::TokenStream, cur: u64, depth: u64, in_tuple: bool, allow_semi: bool) -> u64 {
+        transition cur <= ts.count && cur < 4095 {
+            true -> step(ts, cur, depth, in_tuple, allow_semi),
+            _ -> 0
+        }
+    }
+    machine step(ts: @|lex|::TokenStream, cur: u64, depth: u64, in_tuple: bool, allow_semi: bool) -> u64
+    requires cur < 4095 {
+        let k: u16 = ts.tokens[cur].kind;
+        let stop_plain: bool = !in_tuple && (k == |lex|::TOK_ARROW || k == |lex|::TOK_IN || k == |lex|::TOK_LBRACE || is_header_clause_kw(k) || (allow_semi && k == |lex|::TOK_SEMI));
+        let stop_tup: bool = in_tuple && (k == |lex|::TOK_COMMA || k == |lex|::TOK_RPAREN);
+        transition {
+            depth == 0 && (stop_plain || stop_tup) -> cur,
+            depth == 0 && k == |lex|::TOK_SEMI -> 0,
+            (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 16 -> walk(ts, cur + 1, depth + 1, in_tuple, allow_semi),
+            (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET) && depth > 0 -> walk(ts, cur + 1, depth - 1, in_tuple, allow_semi),
+            k == |lex|::TOK_EOF -> 0,
+            _ -> walk(ts, cur + 1, depth, in_tuple, allow_semi)
+        }
+    }
+}
+
+data RankTupleRes [copy] {
+    next_tok: u64; // 0 = error
+    arity: u8;
+    c0: |arena|::RankCompSpan;
+    c1: |arena|::RankCompSpan;
+    c2: |arena|::RankCompSpan;
+    c3: |arena|::RankCompSpan;
+}
+
+machine empty_rank_comp() -> |arena|::RankCompSpan {
+    |arena|::RankCompSpan { start: 0, len: 0, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 }
+}
+
+machine scan_rank_tuple(ts: @|lex|::TokenStream, lparen_i: u64) -> RankTupleRes {
+    transition lparen_i < 4094 {
+        true -> walk(ts, lparen_i + 1, 0, empty_rank_comp(), empty_rank_comp(), empty_rank_comp(), empty_rank_comp()),
+        _ -> err_t()
+    }
+    machine err_t() -> RankTupleRes {
+        RankTupleRes { next_tok: 0, arity: 0, c0: empty_rank_comp(), c1: empty_rank_comp(), c2: empty_rank_comp(), c3: empty_rank_comp() }
+    }
+    machine walk(ts: @|lex|::TokenStream, cur: u64, cnt: u8, c0: |arena|::RankCompSpan, c1: |arena|::RankCompSpan, c2: |arena|::RankCompSpan, c3: |arena|::RankCompSpan) -> RankTupleRes {
+        let end_i: u64 = scan_rank_expr_end(ts, cur, true, false);
+        transition end_i > cur && end_i < 4095 && cnt < 4 {
+            true -> step(ts, cur, end_i, cnt, c0, c1, c2, c3),
+            _ -> err_t()
+        }
+    }
+    machine step(ts: @|lex|::TokenStream, cur: u64, end_i: u64, cnt: u8, c0: |arena|::RankCompSpan, c1: |arena|::RankCompSpan, c2: |arena|::RankCompSpan, c3: |arena|::RankCompSpan) -> RankTupleRes
+    requires end_i > cur, end_i < 4095, cnt < 4 {
+        let s: u64 = tok_start(ts, cur);
+        let e: u64 = tok_end(ts, end_i - 1);
+        let comp: |arena|::RankCompSpan = |arena|::RankCompSpan { start: s, len: match e >= s { true -> e - s, _ -> 0 }, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 };
+        let nc0: |arena|::RankCompSpan = match cnt == 0 { true -> comp, _ -> c0 };
+        let nc1: |arena|::RankCompSpan = match cnt == 1 { true -> comp, _ -> c1 };
+        let nc2: |arena|::RankCompSpan = match cnt == 2 { true -> comp, _ -> c2 };
+        let nc3: |arena|::RankCompSpan = match cnt == 3 { true -> comp, _ -> c3 };
+        let ek: u16 = tok_kind(ts, end_i);
+        transition {
+            ek == |lex|::TOK_RPAREN -> RankTupleRes { next_tok: end_i + 1, arity: cnt + 1, c0: nc0, c1: nc1, c2: nc2, c3: nc3 },
+            ek == |lex|::TOK_COMMA -> walk(ts, end_i + 1, cnt + 1, nc0, nc1, nc2, nc3),
+            _ -> err_t()
+        }
+    }
+}
+
+data RankViewRes [copy] {
+    next_tok: u64; // 0 = error
+    view: u8;
+    aux_s: u64;
+    aux_l: u64;
+}
+
+machine scan_rank_view(src: @[u8], ts: @|lex|::TokenStream, arrow_i: u64) -> RankViewRes {
+    transition arrow_i < 4094 {
+        true -> walk_path(src, ts, arrow_i + 1),
+        _ -> RankViewRes { next_tok: 0, view: 0, aux_s: 0, aux_l: 0 }
+    }
+    machine walk_path(src: @[u8], ts: @|lex|::TokenStream, cur: u64) -> RankViewRes {
+        transition cur <= ts.count && cur < 4093 {
+            true -> step_path(src, ts, cur),
+            _ -> RankViewRes { next_tok: 0, view: 0, aux_s: 0, aux_l: 0 }
+        }
+    }
+    machine step_path(src: @[u8], ts: @|lex|::TokenStream, cur: u64) -> RankViewRes
+    requires cur < 4093 {
+        let k: u16 = ts.tokens[cur].kind;
+        let k1: u16 = ts.tokens[cur + 1].kind;
+        transition {
+            k == |lex|::TOK_PIPE && k1 == |lex|::TOK_IDENT && tok_kind(ts, cur + 2) == |lex|::TOK_PIPE && tok_kind(ts, cur + 3) == |lex|::TOK_COLON2 && cur < 4091
+                -> walk_path(src, ts, cur + 4),
+            k == |lex|::TOK_IDENT && k1 == |lex|::TOK_COLON2 -> walk_path(src, ts, cur + 2),
+            k == |lex|::TOK_IDENT -> match_view(src, ts, cur),
+            _ -> RankViewRes { next_tok: 0, view: 0, aux_s: 0, aux_l: 0 }
+        }
+    }
+    machine match_view(src: @[u8], ts: @|lex|::TokenStream, cur: u64) -> RankViewRes
+    requires cur < 4093 {
+        let s: u64 = ts.tokens[cur].start;
+        let l: u64 = ts.tokens[cur].len;
+        let s_desc: [u8; 10] = "Descending";
+        let s_inc: [u8; 12] = "IncreasingTo";
+        let s_bd: [u8; 15] = "BoundedDistance";
+        let s_len: [u8; 6] = "Length";
+        transition {
+            span_eq_lit(src, s, l, @s_desc[..]) -> RankViewRes { next_tok: cur + 1, view: |arena|::RANK_VIEW_DESC, aux_s: 0, aux_l: 0 },
+            span_eq_lit(src, s, l, @s_inc[..]) && tok_kind(ts, cur + 1) == |lex|::TOK_LPAREN -> scan_inc_arg(ts, cur + 2),
+            span_eq_lit(src, s, l, @s_bd[..]) -> RankViewRes { next_tok: cur + 1, view: |arena|::RANK_VIEW_BOUNDED_DIST, aux_s: 0, aux_l: 0 },
+            span_eq_lit(src, s, l, @s_len[..]) -> RankViewRes { next_tok: cur + 1, view: |arena|::RANK_VIEW_SLICE_LEN, aux_s: 0, aux_l: 0 },
+            _ -> RankViewRes { next_tok: 0, view: 0, aux_s: 0, aux_l: 0 }
+        }
+    }
+    machine scan_inc_arg(ts: @|lex|::TokenStream, arg_i: u64) -> RankViewRes {
+        let end_i: u64 = scan_rank_expr_end(ts, arg_i, true, false);
+        let s: u64 = tok_start(ts, arg_i);
+        let e: u64 = match end_i > arg_i { true -> tok_end(ts, end_i - 1), _ -> s };
+        transition end_i > arg_i && end_i < 4095 && tok_kind(ts, end_i) == |lex|::TOK_RPAREN && e >= s {
+            true -> RankViewRes { next_tok: end_i + 1, view: |arena|::RANK_VIEW_INC_TO, aux_s: s, aux_l: e - s },
+            _ -> RankViewRes { next_tok: 0, view: 0, aux_s: 0, aux_l: 0 }
+        }
+    }
+}
+
+data RankInRes [copy] {
+    next_tok: u64; // 0 = error
+    floor_s: u64;
+    floor_l: u64;
+}
+
+machine scan_rank_in_bounds(ts: @|lex|::TokenStream, in_i: u64, allow_semi: bool) -> RankInRes {
+    transition in_i < 4094 {
+        true -> walk_lo(ts, in_i + 1, in_i + 1, allow_semi),
+        _ -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0 }
+    }
+    machine walk_lo(ts: @|lex|::TokenStream, start_i: u64, cur: u64, allow_semi: bool) -> RankInRes {
+        transition cur <= ts.count && cur < 4094 {
+            true -> step_lo(ts, start_i, cur, allow_semi),
+            _ -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0 }
+        }
+    }
+    machine step_lo(ts: @|lex|::TokenStream, start_i: u64, cur: u64, allow_semi: bool) -> RankInRes
+    requires cur < 4094 {
+        let k: u16 = ts.tokens[cur].kind;
+        transition {
+            k == |lex|::TOK_DOT2EQ && cur > start_i -> finish_hi(ts, start_i, cur, allow_semi),
+            k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI || k == |lex|::TOK_EOF || is_header_clause_kw(k)
+                -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0 },
+            _ -> walk_lo(ts, start_i, cur + 1, allow_semi)
+        }
+    }
+    machine finish_hi(ts: @|lex|::TokenStream, lo_s_i: u64, dd_i: u64, allow_semi: bool) -> RankInRes
+    requires dd_i > lo_s_i, dd_i < 4094 {
+        let fl_s: u64 = tok_start(ts, lo_s_i);
+        let fl_e: u64 = tok_end(ts, dd_i - 1);
+        let hi_end: u64 = scan_rank_expr_end(ts, dd_i + 1, false, allow_semi);
+        transition hi_end > dd_i + 1 && fl_e >= fl_s {
+            true -> RankInRes { next_tok: hi_end, floor_s: fl_s, floor_l: fl_e - fl_s },
+            _ -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0 }
+        }
+    }
+}
+
+machine scan_terminates_clause(src: @[u8], ts: @|lex|::TokenStream, cur: u64, allow_semi: bool, prog: @mutable |arena|::ProgramArena) -> TermScanRes
+requires cur < 4092 {
+    let next_i: u64 = cur + 1;
+    let s_by: [u8; 2] = "by";
+    let by_s: u64 = tok_start(ts, next_i);
+    let by_e: u64 = tok_end(ts, next_i);
+    let by_l: u64 = match by_e >= by_s { true -> by_e - by_s, _ -> 0 };
+    let is_by: bool = tok_kind(ts, next_i) == |lex|::TOK_IDENT && span_eq_lit(src, by_s, by_l, @s_by[..]);
+    transition is_by && cur < 4090 {
+        true -> scan_by(src, ts, next_i + 1, allow_semi, prog),
+        _ -> TermScanRes { next_tok: next_i, term: TermClauseData { has_term: |arena|::TERM_PROMISED, rank_start: 0, rank_len: 0, rank_arity: 0, rank_view: 0, rank_comp_first: 0 } }
+    }
+    machine err_ts() -> TermScanRes {
+        TermScanRes { next_tok: 0, term: empty_term_data() }
+    }
+    machine scan_by(src: @[u8], ts: @|lex|::TokenStream, m_i: u64, allow_semi: bool, prog: @mutable |arena|::ProgramArena) -> TermScanRes {
+        let rk_s: u64 = tok_start(ts, m_i);
+        let is_tup: bool = tok_kind(ts, m_i) == |lex|::TOK_LPAREN;
+        transition is_tup {
+            true -> from_tup(src, ts, rk_s, scan_rank_tuple(ts, m_i), allow_semi, prog),
+            _ -> from_single(src, ts, rk_s, m_i, allow_semi, prog)
+        }
+    }
+    machine from_tup(src: @[u8], ts: @|lex|::TokenStream, rk_s: u64, tr: RankTupleRes, allow_semi: bool, prog: @mutable |arena|::ProgramArena) -> TermScanRes {
+        transition tr.next_tok > 0 && tr.arity >= 1 && tr.arity <= 4 {
+            true -> parse_view_and_in(src, ts, rk_s, tr.next_tok, tr.arity, tr.c0, tr.c1, tr.c2, tr.c3, allow_semi, prog),
+            _ -> err_ts()
+        }
+    }
+    machine from_single(src: @[u8], ts: @|lex|::TokenStream, rk_s: u64, m_i: u64, allow_semi: bool, prog: @mutable |arena|::ProgramArena) -> TermScanRes {
+        let end_i: u64 = scan_rank_expr_end(ts, m_i, false, allow_semi);
+        let e: u64 = match end_i > m_i { true -> tok_end(ts, end_i - 1), _ -> rk_s };
+        let c0: |arena|::RankCompSpan = |arena|::RankCompSpan { start: rk_s, len: match e >= rk_s { true -> e - rk_s, _ -> 0 }, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 };
+        transition end_i > m_i {
+            true -> parse_view_and_in(src, ts, rk_s, end_i, 1, c0, empty_rank_comp(), empty_rank_comp(), empty_rank_comp(), allow_semi, prog),
+            _ -> err_ts()
+        }
+    }
+    machine parse_view_and_in(src: @[u8], ts: @|lex|::TokenStream, rk_s: u64, after_subj: u64, arity: u8, c0: |arena|::RankCompSpan, c1: |arena|::RankCompSpan, c2: |arena|::RankCompSpan, c3: |arena|::RankCompSpan, allow_semi: bool, prog: @mutable |arena|::ProgramArena) -> TermScanRes {
+        let has_arrow: bool = tok_kind(ts, after_subj) == |lex|::TOK_ARROW;
+        let vr: RankViewRes = match has_arrow {
+            true -> scan_rank_view(src, ts, after_subj),
+            _ -> RankViewRes { next_tok: after_subj, view: |arena|::RANK_VIEW_DESC, aux_s: 0, aux_l: 0 }
+        };
+        let bd_bad: bool = vr.view == |arena|::RANK_VIEW_BOUNDED_DIST && arity != 2;
+        let eff_arity: u8 = match vr.view == |arena|::RANK_VIEW_BOUNDED_DIST { true -> 1, _ -> arity };
+        let eff_aux_s: u64 = match vr.view == |arena|::RANK_VIEW_BOUNDED_DIST { true -> c1.start, _ -> vr.aux_s };
+        let eff_aux_l: u64 = match vr.view == |arena|::RANK_VIEW_BOUNDED_DIST { true -> c1.len, _ -> vr.aux_l };
+        let has_in: bool = vr.next_tok > 0 && tok_kind(ts, vr.next_tok) == |lex|::TOK_IN;
+        let ir: RankInRes = match has_in {
+            true -> scan_rank_in_bounds(ts, vr.next_tok, allow_semi),
+            _ -> RankInRes { next_tok: vr.next_tok, floor_s: 0, floor_l: 0 }
+        };
+        let nc0: |arena|::RankCompSpan = |arena|::RankCompSpan { start: c0.start, len: c0.len, aux_start: eff_aux_s, aux_len: eff_aux_l, floor_start: ir.floor_s, floor_len: ir.floor_l };
+        transition vr.next_tok > 0 && !bd_bad && ir.next_tok > 0 {
+            true -> commit_comps(ts, rk_s, ir.next_tok, eff_arity, vr.view, nc0, c1, c2, c3, prog),
+            _ -> err_ts()
+        }
+    }
+    machine commit_comps(ts: @|lex|::TokenStream, rk_s: u64, end_i: u64, arity: u8, view: u8, c0: |arena|::RankCompSpan, c1: |arena|::RankCompSpan, c2: |arena|::RankCompSpan, c3: |arena|::RankCompSpan, prog: @mutable |arena|::ProgramArena) -> TermScanRes {
+        let f0: u16 = |arena|::push_rank_comp(prog, c0, rk_s);
+        let ok1: bool = arity < 2 || |arena|::push_rank_comp(prog, c1, rk_s) > 0;
+        let ok2: bool = arity < 3 || |arena|::push_rank_comp(prog, c2, rk_s) > 0;
+        let ok3: bool = arity < 4 || |arena|::push_rank_comp(prog, c3, rk_s) > 0;
+        let rk_e: u64 = match end_i > 1 { true -> tok_end(ts, end_i - 1), _ -> rk_s };
+        let rk_l: u64 = match rk_e >= rk_s { true -> rk_e - rk_s, _ -> 0 };
+        transition f0 > 0 && ok1 && ok2 && ok3 {
+            true -> TermScanRes { next_tok: end_i, term: TermClauseData { has_term: |arena|::TERM_PROMISED | |arena|::TERM_HAS_MEASURE, rank_start: rk_s, rank_len: rk_l, rank_arity: arity, rank_view: view, rank_comp_first: f0 } },
+            _ -> err_ts()
+        }
+    }
+}
+
 data ContractStepRes [copy] {
     next_tok: u64; // 0 = error
     next_kind: u8;
@@ -1481,6 +1753,7 @@ data ContractStepRes [copy] {
     add_con: u64;
     add_grp: u64;
     eff: EffectClauseData;
+    term: TermClauseData;
     se_s: u64;
     se_l: u64;
 }
@@ -1499,6 +1772,7 @@ machine step_contract_token(
     gpc: u64,
     grp: u64,
     eff: EffectClauseData,
+    term: TermClauseData,
     se_s: u64,
     se_l: u64,
     prog: @mutable |arena|::ProgramArena
@@ -1506,36 +1780,42 @@ machine step_contract_token(
 requires cur < 4092 {
     let ctx_k: u8 = match cur_kind == |arena|::CONTRACT_NONE { true -> is_ctx_clause_ident(src, ts, cur), _ -> 0 };
     transition {
-        k == |lex|::TOK_REQUIRES -> ContractStepRes { next_tok: cur + 1, next_kind: |arena|::CONTRACT_REQUIRES, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: se_s, se_l: se_l },
-        k == |lex|::TOK_ENSURES  -> ContractStepRes { next_tok: cur + 1, next_kind: |arena|::CONTRACT_ENSURES, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: se_s, se_l: se_l },
-        k == |lex|::TOK_COMMA && cur_kind != |arena|::CONTRACT_NONE -> ContractStepRes { next_tok: cur + 1, next_kind: cur_kind, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: se_s, se_l: se_l },
-        k == |lex|::TOK_REACHES -> do_reaches(src, ts, cur + 1, allow_semi, eff, se_s, se_l),
-        k == |lex|::TOK_CRASHES -> do_crashes(src, ts, cur + 1, allow_semi, eff, se_s, se_l),
-        k == |lex|::TOK_SUSPENDS -> do_bool_eff(ts, cur + 1, |arena|::EFF_HAS_SUSPENDS, |arena|::EFF_SUSPENDS, eff, se_s, se_l),
-        k == |lex|::TOK_BLOCKS   -> do_bool_eff(ts, cur + 1, |arena|::EFF_HAS_BLOCKS, |arena|::EFF_BLOCKS, eff, se_s, se_l),
-        k == |lex|::TOK_INVOKES  -> do_invokes(src, ts, cur + 1, allow_semi, eff, se_s, se_l),
-        k == |lex|::TOK_SATISFIES && se_l == 0 -> do_sat(src, ts, cur + 1, allow_semi, eff),
-        ctx_k == 1 -> ContractStepRes { next_tok: cur + 1, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: se_s, se_l: se_l },
-        ctx_k == 2 -> ContractStepRes { next_tok: cur + 1, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: EffectClauseData { op_flags: eff.op_flags | |arena|::EFF_IS_CLEANUP, crashes_mask: eff.crashes_mask, reaches_s: eff.reaches_s, reaches_l: eff.reaches_l, invokes_s: eff.invokes_s, invokes_l: eff.invokes_l }, se_s: se_s, se_l: se_l },
-        cur_kind != |arena|::CONTRACT_NONE -> do_expr(src, ts, cur, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, eff, se_s, se_l, prog),
-        _ -> ContractStepRes { next_tok: 0, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: se_s, se_l: se_l }
+        k == |lex|::TOK_REQUIRES -> ContractStepRes { next_tok: cur + 1, next_kind: |arena|::CONTRACT_REQUIRES, add_req: 0, add_con: 0, add_grp: 0, eff: eff, term: term, se_s: se_s, se_l: se_l },
+        k == |lex|::TOK_ENSURES  -> ContractStepRes { next_tok: cur + 1, next_kind: |arena|::CONTRACT_ENSURES, add_req: 0, add_con: 0, add_grp: 0, eff: eff, term: term, se_s: se_s, se_l: se_l },
+        k == |lex|::TOK_COMMA && cur_kind != |arena|::CONTRACT_NONE -> ContractStepRes { next_tok: cur + 1, next_kind: cur_kind, add_req: 0, add_con: 0, add_grp: 0, eff: eff, term: term, se_s: se_s, se_l: se_l },
+        k == |lex|::TOK_REACHES -> do_reaches(src, ts, cur + 1, allow_semi, eff, term, se_s, se_l),
+        k == |lex|::TOK_CRASHES -> do_crashes(src, ts, cur + 1, allow_semi, eff, term, se_s, se_l),
+        k == |lex|::TOK_SUSPENDS -> do_bool_eff(ts, cur + 1, |arena|::EFF_HAS_SUSPENDS, |arena|::EFF_SUSPENDS, eff, term, se_s, se_l),
+        k == |lex|::TOK_BLOCKS   -> do_bool_eff(ts, cur + 1, |arena|::EFF_HAS_BLOCKS, |arena|::EFF_BLOCKS, eff, term, se_s, se_l),
+        k == |lex|::TOK_INVOKES  -> do_invokes(src, ts, cur + 1, allow_semi, eff, term, se_s, se_l),
+        k == |lex|::TOK_SATISFIES && se_l == 0 -> do_sat(src, ts, cur + 1, allow_semi, eff, term),
+        k == |lex|::TOK_TERMINATES -> do_term(src, ts, cur, allow_semi, eff, se_s, se_l, prog),
+        ctx_k == 2 -> ContractStepRes { next_tok: cur + 1, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: EffectClauseData { op_flags: eff.op_flags | |arena|::EFF_IS_CLEANUP, crashes_mask: eff.crashes_mask, reaches_s: eff.reaches_s, reaches_l: eff.reaches_l, invokes_s: eff.invokes_s, invokes_l: eff.invokes_l }, term: term, se_s: se_s, se_l: se_l },
+        cur_kind != |arena|::CONTRACT_NONE -> do_expr(src, ts, cur, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, eff, term, se_s, se_l, prog),
+        _ -> ContractStepRes { next_tok: 0, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: eff, term: term, se_s: se_s, se_l: se_l }
     }
 
-    machine do_reaches(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData, se_s: u64, se_l: u64) -> ContractStepRes {
+    machine do_term(src: @[u8], ts: @|lex|::TokenStream, cur: u64, allow_semi: bool, eff: EffectClauseData, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractStepRes
+    requires cur < 4092 {
+        let r: TermScanRes = scan_terminates_clause(src, ts, cur, allow_semi, prog);
+        ContractStepRes { next_tok: r.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: eff, term: r.term, se_s: se_s, se_l: se_l }
+    }
+
+    machine do_reaches(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData, term: TermClauseData, se_s: u64, se_l: u64) -> ContractStepRes {
         let r: EffClauseRes = scan_one_eff_clause(src, ts, start_i, allow_semi);
         let ne: EffectClauseData = EffectClauseData { op_flags: eff.op_flags | |arena|::EFF_HAS_REACHES, crashes_mask: eff.crashes_mask, reaches_s: r.span_s, reaches_l: r.span_l, invokes_s: eff.invokes_s, invokes_l: eff.invokes_l };
-        ContractStepRes { next_tok: r.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, se_s: se_s, se_l: se_l }
+        ContractStepRes { next_tok: r.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, term: term, se_s: se_s, se_l: se_l }
     }
 
-    machine do_crashes(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData, se_s: u64, se_l: u64) -> ContractStepRes {
+    machine do_crashes(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData, term: TermClauseData, se_s: u64, se_l: u64) -> ContractStepRes {
         let end_i: u64 = skip_effect_clause(src, ts, start_i, allow_semi);
         let cm: u8 = parse_crashes_tokens(src, ts, start_i, end_i);
         let nt: u64 = match end_i > start_i && cm != 255 { true -> end_i, _ -> 0 };
         let ne: EffectClauseData = EffectClauseData { op_flags: eff.op_flags | |arena|::EFF_HAS_CRASHES, crashes_mask: match cm != 255 { true -> eff.crashes_mask | cm, _ -> eff.crashes_mask }, reaches_s: eff.reaches_s, reaches_l: eff.reaches_l, invokes_s: eff.invokes_s, invokes_l: eff.invokes_l };
-        ContractStepRes { next_tok: nt, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, se_s: se_s, se_l: se_l }
+        ContractStepRes { next_tok: nt, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, term: term, se_s: se_s, se_l: se_l }
     }
 
-    machine do_bool_eff(ts: @|lex|::TokenStream, next_i: u64, has_bit: u8, val_bit: u8, eff: EffectClauseData, se_s: u64, se_l: u64) -> ContractStepRes
+    machine do_bool_eff(ts: @|lex|::TokenStream, next_i: u64, has_bit: u8, val_bit: u8, eff: EffectClauseData, term: TermClauseData, se_s: u64, se_l: u64) -> ContractStepRes
     requires next_i < 4093 {
         let nk: u16 = tok_kind(ts, next_i);
         let is_f: bool = nk == |lex|::TOK_FALSE;
@@ -1543,58 +1823,58 @@ requires cur < 4092 {
         let nf: u8 = match is_f { true -> (eff.op_flags | has_bit) & (~val_bit), _ -> eff.op_flags | has_bit | val_bit };
         let adv: u64 = match is_f || is_t { true -> next_i + 1, _ -> next_i };
         let ne: EffectClauseData = EffectClauseData { op_flags: nf, crashes_mask: eff.crashes_mask, reaches_s: eff.reaches_s, reaches_l: eff.reaches_l, invokes_s: eff.invokes_s, invokes_l: eff.invokes_l };
-        ContractStepRes { next_tok: adv, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, se_s: se_s, se_l: se_l }
+        ContractStepRes { next_tok: adv, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, term: term, se_s: se_s, se_l: se_l }
     }
 
-    machine do_invokes(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData, se_s: u64, se_l: u64) -> ContractStepRes {
+    machine do_invokes(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData, term: TermClauseData, se_s: u64, se_l: u64) -> ContractStepRes {
         let r: EffClauseRes = scan_one_eff_clause(src, ts, start_i, allow_semi);
         let ne: EffectClauseData = EffectClauseData { op_flags: eff.op_flags | |arena|::EFF_HAS_INVOKES, crashes_mask: eff.crashes_mask, reaches_s: eff.reaches_s, reaches_l: eff.reaches_l, invokes_s: r.span_s, invokes_l: r.span_l };
-        ContractStepRes { next_tok: r.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, se_s: se_s, se_l: se_l }
+        ContractStepRes { next_tok: r.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, term: term, se_s: se_s, se_l: se_l }
     }
 
-    machine do_sat(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData) -> ContractStepRes {
+    machine do_sat(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData, term: TermClauseData) -> ContractStepRes {
         let r: EffClauseRes = scan_one_eff_clause(src, ts, start_i, allow_semi);
-        ContractStepRes { next_tok: r.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: r.span_s, se_l: r.span_l }
+        ContractStepRes { next_tok: r.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: eff, term: term, se_s: r.span_s, se_l: r.span_l }
     }
 
-    machine do_expr(src: @[u8], ts: @|lex|::TokenStream, cur: u64, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, grp: u64, eff: EffectClauseData, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractStepRes {
+    machine do_expr(src: @[u8], ts: @|lex|::TokenStream, cur: u64, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, grp: u64, eff: EffectClauseData, term: TermClauseData, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractStepRes {
         let oc: OneClauseRes = scan_one_contract_clause(src, ts, cur, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, prog);
         let ag: u64 = match oc.added_req > 0 && oc.added_contract == 0 { true -> 1, _ -> 0 };
-        ContractStepRes { next_tok: oc.next_tok, next_kind: cur_kind, add_req: oc.added_req, add_con: oc.added_contract, add_grp: ag, eff: eff, se_s: se_s, se_l: se_l }
+        ContractStepRes { next_tok: oc.next_tok, next_kind: cur_kind, add_req: oc.added_req, add_con: oc.added_contract, add_grp: ag, eff: eff, term: term, se_s: se_s, se_l: se_l }
     }
 }
 
-// Scan optional `requires`/`ensures`/`reaches`/`crashes`/`suspends`/`blocks`/`invokes`/`satisfies` clauses before `{` or `;` (strictly 2-state loop).
+// Scan optional `requires`/`ensures`/`reaches`/`crashes`/`suspends`/`blocks`/`invokes`/`satisfies`/`terminates` clauses before `{` or `;` (strictly 2-state loop).
 machine scan_contracts_ex(src: @[u8], ts: @|lex|::TokenStream, i: u64, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> ContractScanResult {
     let k: u16 = tok_kind(ts, i);
     let fr: u64 = match prog.req_count < 255 { true -> prog.req_count + 1, _ -> 0 };
     let fc: u64 = match prog.contract_count < 127 { true -> prog.contract_count + 1, _ -> 0 };
     let is_cl: bool = is_header_clause_kw(k) || is_ctx_clause_ident(src, ts, i) != 0;
     transition is_cl && i < 4091 && fc > 0 {
-        true -> walk(src, ts, i, 0, allow_semi, first_p, p_cnt, fgp, gpc, fr, 0, fc, 0, 0, empty_eff_data(), 0, 0, prog),
-        _ -> ContractScanResult { next_tok: i, first_req: 0, req_count: 0, first_contract: 0, contract_count: 0, eff: empty_eff_data(), sat_edge_start: 0, sat_edge_len: 0 }
+        true -> walk(src, ts, i, 0, allow_semi, first_p, p_cnt, fgp, gpc, fr, 0, fc, 0, 0, empty_eff_data(), empty_term_data(), 0, 0, prog),
+        _ -> ContractScanResult { next_tok: i, first_req: 0, req_count: 0, first_contract: 0, contract_count: 0, eff: empty_eff_data(), term: empty_term_data(), sat_edge_start: 0, sat_edge_len: 0 }
     }
 
-    machine walk(src: @[u8], ts: @|lex|::TokenStream, cur: u64, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, fr: u64, rc: u64, fc: u64, cc: u64, grp: u64, eff: EffectClauseData, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractScanResult {
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, cur: u64, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, fr: u64, rc: u64, fc: u64, cc: u64, grp: u64, eff: EffectClauseData, term: TermClauseData, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractScanResult {
         let k: u16 = tok_kind(ts, cur);
         transition {
             k == |lex|::TOK_LBRACE || (allow_semi && k == |lex|::TOK_SEMI)
-                -> ContractScanResult { next_tok: cur, first_req: match rc > 0 { true -> fr, _ -> 0 }, req_count: rc, first_contract: match cc > 0 { true -> fc, _ -> 0 }, contract_count: cc, eff: eff, sat_edge_start: se_s, sat_edge_len: se_l },
-            cc < 32 && rc < 32 && grp < 8 && cur < 4092 -> step(src, ts, cur, k, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, fr, rc, fc, cc, grp, eff, se_s, se_l, prog),
+                -> ContractScanResult { next_tok: cur, first_req: match rc > 0 { true -> fr, _ -> 0 }, req_count: rc, first_contract: match cc > 0 { true -> fc, _ -> 0 }, contract_count: cc, eff: eff, term: term, sat_edge_start: se_s, sat_edge_len: se_l },
+            cc < 32 && rc < 32 && grp < 8 && cur < 4092 -> step(src, ts, cur, k, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, fr, rc, fc, cc, grp, eff, term, se_s, se_l, prog),
             _ -> err_cs(prog, tok_start(ts, cur))
         }
     }
 
     machine err_cs(prog: @mutable |arena|::ProgramArena, pos: u64) -> ContractScanResult {
         _ = |arena|::fail_program(prog, pos);
-        ContractScanResult { next_tok: 0, first_req: 0, req_count: 0, first_contract: 0, contract_count: 0, eff: empty_eff_data(), sat_edge_start: 0, sat_edge_len: 0 }
+        ContractScanResult { next_tok: 0, first_req: 0, req_count: 0, first_contract: 0, contract_count: 0, eff: empty_eff_data(), term: empty_term_data(), sat_edge_start: 0, sat_edge_len: 0 }
     }
 
-    machine step(src: @[u8], ts: @|lex|::TokenStream, cur: u64, k: u16, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, fr: u64, rc: u64, fc: u64, cc: u64, grp: u64, eff: EffectClauseData, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractScanResult
+    machine step(src: @[u8], ts: @|lex|::TokenStream, cur: u64, k: u16, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, fr: u64, rc: u64, fc: u64, cc: u64, grp: u64, eff: EffectClauseData, term: TermClauseData, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractScanResult
     requires cc < 32, rc < 32, grp < 8, cur < 4092 {
-        let r: ContractStepRes = step_contract_token(src, ts, cur, k, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, eff, se_s, se_l, prog);
+        let r: ContractStepRes = step_contract_token(src, ts, cur, k, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, eff, term, se_s, se_l, prog);
         transition r.next_tok > cur && r.add_req <= 16 && r.add_con <= 1 && r.add_grp <= 1 {
-            true -> walk(src, ts, r.next_tok, r.next_kind, allow_semi, first_p, p_cnt, fgp, gpc, fr, rc + r.add_req, fc, cc + r.add_con, grp + r.add_grp, r.eff, r.se_s, r.se_l, prog),
+            true -> walk(src, ts, r.next_tok, r.next_kind, allow_semi, first_p, p_cnt, fgp, gpc, fr, rc + r.add_req, fc, cc + r.add_con, grp + r.add_grp, r.eff, r.term, r.se_s, r.se_l, prog),
             _ -> err_cs(prog, tok_start(ts, cur))
         }
     }
@@ -1715,7 +1995,7 @@ requires m_idx < 4093 {
 
     machine after_ret(src: @[u8], ts: @|lex|::TokenStream, i: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         transition i < 4095 && tok_kind(ts, i) == |lex|::TOK_LBRACE {
-            true -> do_skip(ts, i, name_idx, flags, first_p, p_cnt, r_s, r_l, 0, 0, 0, 0, 0, 0, empty_eff_data(), flt, ltc, fgp, gpc, prog),
+            true -> do_skip(ts, i, name_idx, flags, first_p, p_cnt, r_s, r_l, 0, 0, 0, 0, 0, 0, empty_eff_data(), empty_term_data(), flt, ltc, fgp, gpc, prog),
             _ -> scan_cs(src, ts, i, name_idx, flags, first_p, p_cnt, r_s, r_l, flt, ltc, fgp, gpc, prog)
         }
     }
@@ -1723,37 +2003,37 @@ requires m_idx < 4093 {
     machine scan_cs(src: @[u8], ts: @|lex|::TokenStream, i: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let cs_res: ContractScanResult = scan_contracts_ex(src, ts, i, false, first_p, p_cnt, fgp, gpc, prog);
         transition cs_res.next_tok > 0 {
-            true -> body_header(ts, cs_res.next_tok, name_idx, flags, first_p, p_cnt, r_s, r_l, cs_res.first_req, cs_res.req_count, cs_res.first_contract, cs_res.contract_count, cs_res.sat_edge_start, cs_res.sat_edge_len, cs_res.eff, flt, ltc, fgp, gpc, prog),
+            true -> body_header(ts, cs_res.next_tok, name_idx, flags, first_p, p_cnt, r_s, r_l, cs_res.first_req, cs_res.req_count, cs_res.first_contract, cs_res.contract_count, cs_res.sat_edge_start, cs_res.sat_edge_len, cs_res.eff, cs_res.term, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
 
-    machine body_header(ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    machine body_header(ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, term: TermClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         transition lb_idx < 4095 && tok_kind(ts, lb_idx) == |lex|::TOK_LBRACE {
-            true -> do_skip(ts, lb_idx, name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, flt, ltc, fgp, gpc, prog),
+            true -> do_skip(ts, lb_idx, name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, flt, ltc, fgp, gpc, prog),
             _ -> fail_zero(prog, tok_start(ts, lb_idx))
         }
     }
 
-    machine do_skip(ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    machine do_skip(ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, term: TermClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires lb_idx < 4095 {
         let next_i: u64 = skip_braced_body(ts, lb_idx, prog);
         transition next_i > 1 {
-            true -> finish_m(ts, next_i, tok_start(ts, lb_idx), tok_end(ts, next_i - 1), name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, flt, ltc, fgp, gpc, prog),
+            true -> finish_m(ts, next_i, tok_start(ts, lb_idx), tok_end(ts, next_i - 1), name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
 
-    machine finish_m(ts: @|lex|::TokenStream, next_i: u64, b_s: u64, b_e: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    machine finish_m(ts: @|lex|::TokenStream, next_i: u64, b_s: u64, b_e: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, term: TermClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let n_s: u64 = tok_start(ts, name_idx);
         let n_e: u64 = tok_end(ts, name_idx);
         transition n_e >= n_s && b_e >= b_s {
-            true -> push_m(next_i, flags | |arena|::FLAG_HAS_BODY, n_s, n_e - n_s, b_s, b_e - b_s, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, flt, ltc, fgp, gpc, prog),
+            true -> push_m(next_i, flags | |arena|::FLAG_HAS_BODY, n_s, n_e - n_s, b_s, b_e - b_s, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, term, flt, ltc, fgp, gpc, prog),
             _ -> fail_zero(prog, n_s)
         }
     }
 
-    machine push_m(next_i: u64, flags: u8, n_s: u64, n_l: u64, b_s: u64, b_l: u64, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    machine push_m(next_i: u64, flags: u8, n_s: u64, n_l: u64, b_s: u64, b_l: u64, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, term: TermClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let d: |arena|::Decl = |arena|::Decl {
             kind: |arena|::DECL_MACHINE, flags: flags, copy_kind: |arena|::COPY_AFFINE, ret_lifetime_origin: 0,
             file_id: 0, parent_decl: 0,
@@ -1775,7 +2055,7 @@ requires m_idx < 4093 {
         let pushed: bool = |arena|::push_decl(prog, d, n_s);
         let did: u64 = prog.decl_count;
         match pushed {
-            true -> record_decl_effects(prog, did, eff),
+            true -> { record_decl_effects(prog, did, eff); record_decl_term(prog, did, term); },
             _ -> {}
         };
         transition pushed {
@@ -1984,7 +2264,7 @@ requires m_idx < 4093 {
         transition {
             cs_res.next_tok == 0 -> 0,
             is_boundary != 0 && (has_r == 0 || has_c == 0) -> fail_open(prog, n_s),
-            true -> body_or_semi(ts, cs_res.next_tok, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, cs_res.first_req, cs_res.req_count, cs_res.first_contract, cs_res.contract_count, has_r, has_c, cs_res.eff, flt, ltc, fgp, gpc, prog)
+            true -> body_or_semi(src, ts, cs_res.next_tok, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, cs_res.first_req, cs_res.req_count, cs_res.first_contract, cs_res.contract_count, has_r, has_c, cs_res.eff, cs_res.term, flt, ltc, fgp, gpc, prog)
         }
     }
 
@@ -1993,30 +2273,37 @@ requires m_idx < 4093 {
         0
     }
 
-    machine body_or_semi(ts: @|lex|::TokenStream, i: u64, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    machine body_or_semi(src: @[u8], ts: @|lex|::TokenStream, i: u64, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, eff: EffectClauseData, term: TermClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let k: u16 = tok_kind(ts, i);
         transition {
-            k == |lex|::TOK_SEMI && i < 4095 -> emit_op(ts, i + 1, 0, 0, 0, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, eff, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_LBRACE && i < 4095 -> skip_def(ts, i, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, eff, flt, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_SEMI && i < 4095 -> emit_op(src, ts, i + 1, 0, 0, 0, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, eff, term, flt, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_LBRACE && i < 4095 -> skip_def(src, ts, i, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, eff, term, flt, ltc, fgp, gpc, prog),
             _ -> fail_zero(prog, tok_start(ts, i))
         }
     }
 
-    machine skip_def(ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    machine skip_def(src: @[u8], ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, eff: EffectClauseData, term: TermClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires lb_idx < 4095 {
         let next_i: u64 = skip_braced_body(ts, lb_idx, prog);
         let b_s: u64 = tok_start(ts, lb_idx);
         let b_e: u64 = match next_i > 1 { true -> tok_end(ts, next_i - 1), _ -> b_s };
         transition next_i > 1 && b_e >= b_s {
-            true -> emit_op(ts, next_i, b_s, b_e - b_s, 1, name_idx, trait_did, is_boundary, flags | |arena|::FLAG_HAS_BODY | |arena|::FLAG_HAS_DEFAULT, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, eff, flt, ltc, fgp, gpc, prog),
+            true -> emit_op(src, ts, next_i, b_s, b_e - b_s, 1, name_idx, trait_did, is_boundary, flags | |arena|::FLAG_HAS_BODY | |arena|::FLAG_HAS_DEFAULT, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, eff, term, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
 
-    machine emit_op(ts: @|lex|::TokenStream, next_i: u64, b_s: u64, b_l: u64, has_def: u8, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    machine emit_op(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, b_s: u64, b_l: u64, has_def: u8, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, eff: EffectClauseData, term: TermClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let n_s: u64 = tok_start(ts, name_idx);
         let n_e: u64 = tok_end(ts, name_idx);
         let n_l: u64 = match n_e >= n_s { true -> n_e - n_s, _ -> 0 };
+        let s_ep: [u8; 12] = "exit_process";
+        let is_pe_op: bool = trait_did > 0 && trait_did < 512 && prog.effects.boundary_bit[trait_did] == |arena|::BOUNDARY_BIT_PROCESS_EXIT
+            && span_eq_lit(src, n_s, n_l, @s_ep[..]);
+        let eff_term: TermClauseData = match is_pe_op {
+            true -> TermClauseData { has_term: term.has_term | |arena|::TERM_PROMISED, rank_start: term.rank_start, rank_len: term.rank_len, rank_arity: term.rank_arity, rank_view: term.rank_view, rank_comp_first: term.rank_comp_first },
+            _ -> term
+        };
         let d: |arena|::Decl = |arena|::Decl {
             kind: |arena|::DECL_MACHINE, flags: flags, copy_kind: |arena|::COPY_AFFINE, ret_lifetime_origin: 0,
             file_id: 0, parent_decl: trait_did,
@@ -2036,7 +2323,7 @@ requires m_idx < 4093 {
         let pushed: bool = |arena|::push_decl(prog, d, n_s);
         let sig_did: u64 = prog.decl_count;
         match pushed {
-            true -> record_decl_effects(prog, sig_did, eff),
+            true -> { record_decl_effects(prog, sig_did, eff); record_decl_term(prog, sig_did, eff_term); },
             _ -> {}
         };
         let op: |arena|::TraitOp = |arena|::TraitOp {
@@ -3545,6 +3832,13 @@ machine check_op_conformance(
         let op_m: u8 = |arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS;
         let o_ok: bool = ((inf & op_m) & (~(rf & op_m))) == 0;
         let i_ok: bool = (ii & (~ri)) == 0;
+        match (prog.term.has_terminates[req_did] & |arena|::TERM_PROMISED) != 0 {
+            true -> {
+                prog.term.dirty = 1;
+                prog.term.has_terminates[impl_did] = prog.term.has_terminates[impl_did] | |arena|::TERM_PROMISED;
+            },
+            _ -> {}
+        };
         transition r_ok && c_ok && o_ok && i_ok {
             true -> true,
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_EFFECT_TRAIT_REFINE, pos)
@@ -4492,6 +4786,471 @@ machine resolve_domains(src: @[u8], prog: @mutable |arena|::ProgramArena) -> boo
     }
 }
 
+// --- M10 Termination: Static Call Graph, Iterative Tarjan SCC, & Structural Checks ---
+
+machine skip_nested_machine_in_body(ts: @|lex|::TokenStream, m_idx: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    walk(ts, m_idx + 1, prog)
+    machine walk(ts: @|lex|::TokenStream, cur: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+        transition cur <= ts.count && cur < 4095 {
+            true -> step(ts, cur, prog),
+            _ -> cur
+        }
+    }
+    machine step(ts: @|lex|::TokenStream, cur: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires cur < 4095 {
+        let k: u16 = ts.tokens[cur].kind;
+        transition {
+            k == |lex|::TOK_LBRACE -> skip_braced_body(ts, cur, prog),
+            k == |lex|::TOK_SEMI -> (cur + 1),
+            _ -> walk(ts, cur + 1, prog)
+        }
+    }
+}
+
+machine skip_turbofish_to_lparen(ts: @|lex|::TokenStream, lt_idx: u64) -> u64 {
+    walk(ts, lt_idx + 1, 1)
+    machine walk(ts: @|lex|::TokenStream, cur: u64, depth: u64) -> u64 {
+        transition cur <= ts.count && cur < 4095 {
+            true -> step(ts, cur, depth),
+            _ -> 0
+        }
+    }
+    machine step(ts: @|lex|::TokenStream, cur: u64, depth: u64) -> u64
+    requires cur < 4095 {
+        let k: u16 = ts.tokens[cur].kind;
+        transition {
+            k == |lex|::TOK_LT && depth < 16 -> walk(ts, cur + 1, depth + 1),
+            k == |lex|::TOK_GT && depth == 1 -> (cur + 1),
+            k == |lex|::TOK_GT && depth > 1 -> walk(ts, cur + 1, depth - 1),
+            k == |lex|::TOK_SHR && depth == 2 -> (cur + 1),
+            k == |lex|::TOK_SHR && depth > 2 -> walk(ts, cur + 1, depth - 2),
+            k == |lex|::TOK_SEMI || k == |lex|::TOK_LBRACE || k == |lex|::TOK_RBRACE -> 0,
+            _ -> walk(ts, cur + 1, depth)
+        }
+    }
+}
+
+machine resolve_call_target_unqual(src: @[u8], prog: @|arena|::ProgramArena, caller: u64, ns: u64, nl: u64) -> u64 {
+    let c1: u64 = |arena|::lookup_decl_scoped(src, prog, caller, 0, |arena|::DECL_MACHINE, false, ns, nl);
+    let par: u64 = match caller > 0 && caller < 512 { true -> prog.decls[caller].parent_decl, _ -> 0 };
+    let c2: u64 = match c1 == 0 && par > 0 { true -> |arena|::lookup_decl_scoped(src, prog, par, 0, |arena|::DECL_MACHINE, false, ns, nl), _ -> 0 };
+    let c3: u64 = match c1 == 0 && c2 == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, ns, nl), _ -> 0 };
+    transition {
+        c1 > 0 -> c1,
+        c2 > 0 -> c2,
+        _ -> c3
+    }
+}
+
+machine resolve_call_target_qual(src: @[u8], prog: @|arena|::ProgramArena, ps: u64, pl: u64, os: u64, ol: u64) -> u64 {
+    let p1: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_TRAIT, false, ps, pl);
+    let p2: u64 = match p1 == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, ps, pl), _ -> 0 };
+    let p3: u64 = match p1 == 0 && p2 == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_SATISFIES, false, ps, pl), _ -> 0 };
+    let p4: u64 = match p1 == 0 && p2 == 0 && p3 == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, ps, pl), _ -> 0 };
+    let pid: u64 = match p1 > 0 { true -> p1, _ -> match p2 > 0 { true -> p2, _ -> match p3 > 0 { true -> p3, _ -> p4 } } };
+    transition pid > 0 {
+        true -> |arena|::lookup_decl_scoped(src, prog, pid, 0, |arena|::DECL_MACHINE, false, os, ol),
+        _ -> 0
+    }
+}
+
+// Standalone acyclic helper for one body token in scan_machine_body_calls (returns next_i, or 0 on edge overflow).
+machine step_body_call_token(src: @[u8], bts: @|lex|::TokenStream, i: u64, base: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> u64
+requires i < 4094 {
+    let k: u16 = bts.tokens[i].kind;
+    let k1: u16 = bts.tokens[i + 1].kind;
+    transition {
+        k == |lex|::TOK_MACHINE -> do_skip_nested(bts, i, prog),
+        k == |lex|::TOK_IDENT && k1 == |lex|::TOK_LPAREN -> do_unqual(src, bts, i, i + 2, base, caller, prog),
+        k == |lex|::TOK_IDENT && k1 == |lex|::TOK_COLON2 && i < 4091 -> do_colon2(src, bts, i, base, caller, prog),
+        _ -> (i + 1)
+    }
+    machine do_skip_nested(bts: @|lex|::TokenStream, i: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+        let ni: u64 = skip_nested_machine_in_body(bts, i, prog);
+        match ni > i { true -> ni, _ -> i + 1 }
+    }
+    machine do_unqual(src: @[u8], bts: @|lex|::TokenStream, id_i: u64, next_i: u64, base: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires id_i < 4094 {
+        let rel_s: u64 = bts.tokens[id_i].start;
+        let nl: u64 = bts.tokens[id_i].len;
+        let ns: u64 = match base <= src.length && rel_s <= src.length - base { true -> base + rel_s, _ -> 0 };
+        let callee: u64 = match nl > 0 { true -> resolve_call_target_unqual(src, prog, caller, ns, nl), _ -> 0 };
+        let ok: bool = callee == 0 || |arena|::push_call_edge(prog, caller, callee, ns) > 0;
+        match ok { true -> next_i, _ -> 0 }
+    }
+    machine do_colon2(src: @[u8], bts: @|lex|::TokenStream, i: u64, base: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires i < 4091 {
+        let k2: u16 = bts.tokens[i + 2].kind;
+        let k3: u16 = bts.tokens[i + 3].kind;
+        transition {
+            k2 == |lex|::TOK_LT -> do_tf(src, bts, i, base, caller, prog),
+            k2 == |lex|::TOK_IDENT && k3 == |lex|::TOK_LPAREN -> do_qual(src, bts, i, i + 2, i + 4, base, caller, prog),
+            _ -> (i + 1)
+        }
+    }
+    machine do_tf(src: @[u8], bts: @|lex|::TokenStream, i: u64, base: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires i < 4091 {
+        let after_gt: u64 = skip_turbofish_to_lparen(bts, i + 2);
+        transition after_gt > 0 && tok_kind(bts, after_gt) == |lex|::TOK_LPAREN {
+            true -> do_unqual(src, bts, i, after_gt + 1, base, caller, prog),
+            _ -> (i + 1)
+        }
+    }
+    machine do_qual(src: @[u8], bts: @|lex|::TokenStream, p_i: u64, o_i: u64, next_i: u64, base: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires p_i < 4094, o_i < 4094 {
+        let p_rel: u64 = bts.tokens[p_i].start;
+        let pl: u64 = bts.tokens[p_i].len;
+        let ps: u64 = match base <= src.length && p_rel <= src.length - base { true -> base + p_rel, _ -> 0 };
+        let o_rel: u64 = bts.tokens[o_i].start;
+        let ol: u64 = bts.tokens[o_i].len;
+        let os: u64 = match base <= src.length && o_rel <= src.length - base { true -> base + o_rel, _ -> 0 };
+        let callee: u64 = match pl > 0 && ol > 0 { true -> resolve_call_target_qual(src, prog, ps, pl, os, ol), _ -> 0 };
+        let ok: bool = callee == 0 || |arena|::push_call_edge(prog, caller, callee, os) > 0;
+        match ok { true -> next_i, _ -> 0 }
+    }
+}
+
+machine scan_machine_body_calls(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, caller: u64) -> bool
+requires caller > 0, caller < 512 {
+    let d: |arena|::Decl = prog.decls[caller];
+    transition d.kind == |arena|::DECL_MACHINE && d.body_len > 0 && d.body_start <= src.length && d.body_len <= src.length - d.body_start {
+        true -> run_lex(src, ts, prog, caller, d.body_start, d.body_len),
+        _ -> true
+    }
+    machine run_lex(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, caller: u64, bs: u64, bl: u64) -> bool
+    requires caller < 512, bs <= src.length, bl <= src.length - bs {
+        let ok: bool = |lex|::lex_slice(@src[bs .. bs + bl], ts);
+        let res: bool = match ok {
+            true -> walk_t(src, ts, 2, bs, caller, prog),
+            _ -> true
+        };
+        |lex|::reset_tokens(ts);
+        res
+    }
+    machine walk_t(src: @[u8], bts: @|lex|::TokenStream, i: u64, base: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> bool {
+        transition i <= bts.count && i < 4094 {
+            true -> step_t(src, bts, i, base, caller, prog),
+            _ -> true
+        }
+    }
+    machine step_t(src: @[u8], bts: @|lex|::TokenStream, i: u64, base: u64, caller: u64, prog: @mutable |arena|::ProgramArena) -> bool
+    requires i < 4094 {
+        let ni: u64 = step_body_call_token(src, bts, i, base, caller, prog);
+        transition ni > i {
+            true -> walk_t(src, bts, ni, base, caller, prog),
+            _ -> false
+        }
+    }
+}
+
+data TarjanScratch {
+    disc: [u16; 512];
+    low: [u16; 512];
+    on_stack: [u8; 512];
+    t_stack: [u16; 512];
+    dfs_node: [u16; 512];
+    dfs_edge: [u16; 512];
+    timer: u64;
+    t_sp: u64;
+    d_sp: u64;
+    cur_root: u64;
+}
+
+machine tarjan_record_popped(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, w: u64, sid: u16, sid_u: u64)
+requires w < 512, sid_u < 512 {
+    sc.on_stack[w] = 0;
+    prog.term.scc_id[w] = sid;
+    let ssz: u64 = prog.term.scc_size[sid_u] as u64;
+    let tc: u64 = prog.term.topo_count as u64;
+    inc_ssz(prog, sid_u, ssz);
+    push_topo(prog, w, tc);
+    machine inc_ssz(prog: @mutable |arena|::ProgramArena, sid_u: u64, ssz: u64)
+    requires sid_u < 512 {
+        transition ssz < 511 {
+            true -> write_s(prog, sid_u, ssz),
+            _ -> {}
+        }
+        machine write_s(prog: @mutable |arena|::ProgramArena, sid_u: u64, ssz: u64)
+        requires sid_u < 512, ssz < 511 {
+            prog.term.scc_size[sid_u] = (ssz + 1) as u16;
+        }
+    }
+    machine push_topo(prog: @mutable |arena|::ProgramArena, w: u64, tc: u64)
+    requires w < 512 {
+        transition tc < 511 {
+            true -> write_t(prog, w, tc),
+            _ -> {}
+        }
+        machine write_t(prog: @mutable |arena|::ProgramArena, w: u64, tc: u64)
+        requires w < 512, tc < 511 {
+            prog.term.topo_order[tc] = w as u16;
+            prog.term.topo_count = (tc + 1) as u16;
+        }
+    }
+}
+
+machine tarjan_pop_scc(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, root_u: u64, sid: u16) {
+    walk_pop(prog, sc, root_u, sid, 0)
+    machine walk_pop(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, root_u: u64, sid: u16, steps: u64) {
+        let tsp: u64 = sc.t_sp;
+        transition tsp > 0 && tsp <= 512 && steps < 512 {
+            true -> step_pop(prog, sc, root_u, sid, tsp, steps),
+            _ -> {}
+        }
+    }
+    machine step_pop(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, root_u: u64, sid: u16, tsp: u64, steps: u64)
+    requires tsp > 0, tsp <= 512, steps < 512 {
+        let sp1: u64 = tsp - 1;
+        sc.t_sp = sp1;
+        let w: u64 = sc.t_stack[sp1] as u64;
+        let sid_u: u64 = sid as u64;
+        match w > 0 && w < 512 && sid_u > 0 && sid_u < 512 {
+            true -> tarjan_record_popped(prog, sc, w, sid, sid_u),
+            _ -> {}
+        };
+        transition w == root_u {
+            true -> {},
+            _ -> walk_pop(prog, sc, root_u, sid, steps + 1)
+        }
+    }
+}
+
+machine tarjan_push_node(prog: @|arena|::ProgramArena, sc: @mutable TarjanScratch, v: u64, tmr: u64, tsp: u64, dsp: u64)
+requires v < 512, tmr < 511, tsp < 512, dsp < 512 {
+    let t1: u16 = (tmr + 1) as u16;
+    sc.timer = tmr + 1;
+    sc.disc[v] = t1;
+    sc.low[v] = t1;
+    sc.on_stack[v] = 1;
+    sc.t_stack[tsp] = v as u16;
+    sc.t_sp = tsp + 1;
+    sc.dfs_node[dsp] = v as u16;
+    sc.dfs_edge[dsp] = prog.term.cg_head[v];
+    sc.d_sp = dsp + 1;
+}
+
+// Standalone acyclic step for iterative Tarjan's SCC (keeps tarjan_walk <-> tarjan_step strictly 2-state).
+machine tarjan_advance_one(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch) {
+    let dsp: u64 = sc.d_sp;
+    transition dsp > 0 && dsp <= 512 {
+        true -> step_dfs(prog, sc, dsp),
+        _ -> start_root(prog, sc)
+    }
+
+    machine start_root(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch) {
+        let r: u64 = sc.cur_root;
+        transition r > 0 && r < 512 {
+            true -> try_root(prog, sc, r),
+            _ -> {}
+        }
+    }
+
+    machine try_root(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, r: u64)
+    requires r < 512 {
+        sc.cur_root = r + 1;
+        let is_m: bool = prog.decls[r].kind == |arena|::DECL_MACHINE;
+        let tmr: u64 = sc.timer;
+        let tsp: u64 = sc.t_sp;
+        transition is_m && sc.disc[r] == 0 && tmr < 511 && tsp < 512 {
+            true -> tarjan_push_node(prog, sc, r, tmr, tsp, 0),
+            _ -> {}
+        }
+    }
+
+    machine step_dfs(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, dsp: u64)
+    requires dsp > 0, dsp <= 512 {
+        let top: u64 = dsp - 1;
+        let u: u64 = sc.dfs_node[top] as u64;
+        let e: u64 = sc.dfs_edge[top] as u64;
+        transition e > 0 && e < 2048 && u > 0 && u < 512 {
+            true -> visit_edge(prog, sc, top, u, e),
+            _ -> finish_node(prog, sc, top, u)
+        }
+    }
+
+    machine visit_edge(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, top: u64, u: u64, e: u64)
+    requires top < 512, u < 512, e < 2048 {
+        sc.dfs_edge[top] = prog.term.edge_next[e];
+        let v: u64 = prog.term.edge_to[e] as u64;
+        transition v > 0 && v < 512 {
+            true -> check_v(prog, sc, u, v),
+            _ -> {}
+        }
+    }
+
+    machine check_v(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, u: u64, v: u64)
+    requires u < 512, v < 512 {
+        let tmr: u64 = sc.timer;
+        let tsp: u64 = sc.t_sp;
+        let dsp: u64 = sc.d_sp;
+        let dv: u16 = sc.disc[v];
+        transition {
+            dv == 0 && tmr < 511 && tsp < 512 && dsp < 512 -> tarjan_push_node(prog, sc, v, tmr, tsp, dsp),
+            dv != 0 && sc.on_stack[v] != 0 && dv < sc.low[u] -> set_low(sc, u, dv),
+            _ -> {}
+        }
+    }
+
+    machine set_low(sc: @mutable TarjanScratch, u: u64, val: u16)
+    requires u < 512 {
+        sc.low[u] = val;
+    }
+
+    machine finish_node(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, top: u64, u: u64)
+    requires top < 512 {
+        sc.d_sp = top;
+        match top > 0 && u > 0 && u < 512 {
+            true -> prop_parent(sc, top, u),
+            _ -> {}
+        };
+        let sc_cnt: u64 = prog.term.scc_count as u64;
+        transition u > 0 && u < 512 && sc.low[u] == sc.disc[u] && sc_cnt < 511 {
+            true -> emit_scc(prog, sc, u, sc_cnt),
+            _ -> {}
+        }
+    }
+
+    machine prop_parent(sc: @mutable TarjanScratch, top: u64, u: u64)
+    requires top > 0, top < 512, u < 512 {
+        let p: u64 = sc.dfs_node[top - 1] as u64;
+        let lu: u16 = sc.low[u];
+        transition p > 0 && p < 512 && lu < sc.low[p] {
+            true -> set_low(sc, p, lu),
+            _ -> {}
+        }
+    }
+
+    machine emit_scc(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, u: u64, sc_cnt: u64)
+    requires u < 512, sc_cnt < 511 {
+        let nsid: u16 = (sc_cnt + 1) as u16;
+        prog.term.scc_count = nsid;
+        tarjan_pop_scc(prog, sc, u, nsid);
+    }
+}
+
+// Iterative Tarjan's SCC (strictly 2-state loop, zero recursion, O(V+E), emits callees-first topo_order).
+machine compute_sccs(prog: @mutable |arena|::ProgramArena) {
+    let mutable sc: TarjanScratch;
+    sc.cur_root = 1;
+    tarjan_walk(prog, @mutable sc, 0)
+
+    machine tarjan_walk(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, budget: u64) {
+        let has_work: bool = sc.d_sp > 0 || (sc.cur_root <= prog.decl_count && sc.cur_root < 512);
+        transition has_work && budget < 8192 {
+            true -> tarjan_step(prog, sc, budget),
+            _ -> {}
+        }
+    }
+
+    machine tarjan_step(prog: @mutable |arena|::ProgramArena, sc: @mutable TarjanScratch, budget: u64)
+    requires budget < 8192 {
+        tarjan_advance_one(prog, sc);
+        transition { _ -> tarjan_walk(prog, sc, budget + 1) }
+    }
+}
+
+data SccTermMeta {
+    has_term: [u8; 512];
+    arity: [u8; 512];
+}
+
+machine resolve_termination(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    transition prog.term.dirty == 0 {
+        true -> true,
+        _ -> run_all(src, ts, prog)
+    }
+
+    machine run_all(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+        let ok_cg: bool = walk_cg(src, ts, prog, 1);
+        transition ok_cg {
+            true -> run_scc(prog),
+            _ -> false
+        }
+    }
+
+    machine walk_cg(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, d: u64) -> bool {
+        transition d > 0 && d <= prog.decl_count && d < 512 {
+            true -> step_cg(src, ts, prog, d),
+            _ -> true
+        }
+    }
+
+    machine step_cg(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, d: u64) -> bool
+    requires d > 0, d < 512 {
+        transition scan_machine_body_calls(src, ts, prog, d) {
+            true -> walk_cg(src, ts, prog, d + 1),
+            _ -> false
+        }
+    }
+
+    machine run_scc(prog: @mutable |arena|::ProgramArena) -> bool {
+        compute_sccs(prog);
+        let mutable meta: SccTermMeta;
+        walk_mark(prog, @mutable meta, 1);
+        walk_check(prog, @meta, 1)
+    }
+
+    machine walk_mark(prog: @mutable |arena|::ProgramArena, meta: @mutable SccTermMeta, d: u64) {
+        transition d <= prog.decl_count && d < 512 {
+            true -> step_mark(prog, meta, d),
+            _ -> {}
+        }
+    }
+
+    machine step_mark(prog: @mutable |arena|::ProgramArena, meta: @mutable SccTermMeta, d: u64)
+    requires d < 512 {
+        match prog.decls[d].kind == |arena|::DECL_MACHINE {
+            true -> {
+                let sid: u64 = prog.term.scc_id[d] as u64;
+                let has_self: bool = |arena|::lookup_call_edge(@prog.term, d, d) > 0;
+                let in_cyc: bool = (sid > 0 && sid < 512 && prog.term.scc_size[sid] > 1) || has_self;
+                match in_cyc {
+                    true -> { prog.term.in_cycle[d] = 1; },
+                    _ -> {}
+                };
+                match sid > 0 && sid < 512 && (prog.term.has_terminates[d] & |arena|::TERM_PROMISED) != 0 {
+                    true -> {
+                        meta.has_term[sid] = 1;
+                        match meta.arity[sid] == 0 && prog.term.rank_arity[d] > 0 {
+                            true -> { meta.arity[sid] = prog.term.rank_arity[d]; },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        transition { _ -> walk_mark(prog, meta, d + 1) }
+    }
+
+    machine walk_check(prog: @mutable |arena|::ProgramArena, meta: @SccTermMeta, d: u64) -> bool {
+        transition d <= prog.decl_count && d < 512 {
+            true -> step_check(prog, meta, d),
+            _ -> true
+        }
+    }
+
+    machine step_check(prog: @mutable |arena|::ProgramArena, meta: @SccTermMeta, d: u64) -> bool
+    requires d < 512 {
+        let is_cyc_m: bool = prog.decls[d].kind == |arena|::DECL_MACHINE && prog.term.in_cycle[d] != 0;
+        let sid: u64 = prog.term.scc_id[d] as u64;
+        let need_m: bool = is_cyc_m && sid > 0 && sid < 512 && meta.has_term[sid] != 0;
+        match need_m {
+            true -> { prog.term.has_terminates[d] = prog.term.has_terminates[d] | |arena|::TERM_PROMISED; },
+            _ -> {}
+        };
+        let ok: bool = !need_m || ((prog.term.has_terminates[d] & |arena|::TERM_HAS_MEASURE) != 0
+            && prog.term.rank_arity[d] > 0
+            && prog.term.rank_arity[d] == meta.arity[sid]);
+        let err_p: u64 = prog.decls[d].name_start;
+        transition ok {
+            true -> walk_check(prog, meta, d + 1),
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TERM_MISSING_MEASURE, err_p)
+        }
+    }
+}
+
 // --- Entry points ---
 
 public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_start: u64, src_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
@@ -4537,7 +5296,7 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
         let ok: bool = loop_items(src, ts, 1, prog);
         |lex|::reset_tokens(ts);
         transition ok {
-            true -> mark_ok(src, prog, fid, old_imp, old_decl),
+            true -> mark_ok(src, ts, prog, fid, old_imp, old_decl),
             _ -> false
         }
     }
@@ -4545,7 +5304,7 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
     machine run_chunked(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
     requires end <= src.length, old_imp < 128, old_decl < 512 {
         transition chunk_loop(src, start, end, ts, prog) {
-            true -> mark_ok(src, prog, fid, old_imp, old_decl),
+            true -> mark_ok(src, ts, prog, fid, old_imp, old_decl),
             _ -> false
         }
     }
@@ -4609,7 +5368,7 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
         }
     }
 
-    machine mark_ok(src: @[u8], prog: @mutable |arena|::ProgramArena, fid: u64, old_imp: u64, old_decl: u64) -> bool
+    machine mark_ok(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, fid: u64, old_imp: u64, old_decl: u64) -> bool
     requires old_imp < 128, old_decl < 512 {
         tag_file_entries(prog, fid, old_imp, old_decl);
         transition index_new_decls(src, prog, old_decl + 1)
@@ -4618,6 +5377,7 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
             && resolve_effects(src, prog)
             && resolve_domains(src, prog)
             && validate_conformances(src, prog)
+            && resolve_termination(src, ts, prog)
         {
             true -> set_ok(prog),
             _ -> false

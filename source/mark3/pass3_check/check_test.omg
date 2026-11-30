@@ -623,26 +623,39 @@ machine compile_and_check_mono_prov(
         _ -> |index|::scan_file(src, ts, prog)
     };
     let orig_dc: u64 = prog.decl_count;
+    let use_topo: bool = prog.term.dirty != 0 && prog.term.topo_count > 0;
+    let start_i: u64 = match use_topo { true -> 0, _ -> 1 };
+    let lim_i: u64 = match use_topo { true -> (prog.term.topo_count as u64), _ -> orig_dc };
     transition ok_scan {
-        true -> walk_decls(src, run_chk, prov, ts, prog, mono, 1, orig_dc, ir, cs),
+        true -> walk_decls(src, run_chk, prov, ts, prog, mono, use_topo, start_i, lim_i, ir, cs),
         _ -> false
     }
 
-    machine walk_decls(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, orig_cnt: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
-        transition did <= orig_cnt && did < 512 {
-            true -> step_decl(src, run_chk, prov, ts, prog, mono, did, orig_cnt, ir, cs),
+    machine walk_decls(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, use_topo: bool, idx: u64, lim: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+        let has_more: bool = match use_topo { true -> (idx < lim && idx < 512), _ -> (idx <= lim && idx < 512) };
+        transition has_more {
+            true -> step_decl(src, run_chk, prov, ts, prog, mono, use_topo, idx, lim, ir, cs),
             _ -> drain_mono(src, run_chk, prov, ts, prog, mono, 1, ir, cs)
         }
     }
 
-    machine step_decl(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, orig_cnt: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
-    requires did < 512 {
+    machine step_decl(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, use_topo: bool, idx: u64, lim: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
+    requires idx < 512 {
+        let did: u64 = match use_topo { true -> (prog.term.topo_order[idx] as u64), _ -> idx };
+        transition did > 0 && did < 512 {
+            true -> step_did(src, run_chk, prov, ts, prog, mono, use_topo, idx, lim, did, ir, cs),
+            _ -> walk_decls(src, run_chk, prov, ts, prog, mono, use_topo, idx + 1, lim, ir, cs)
+        }
+    }
+
+    machine step_did(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, use_topo: bool, idx: u64, lim: u64, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
+    requires idx < 512, did < 512 {
         let d: |arena|::Decl = prog.decls[did];
         let is_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
         let par_tpl: bool = d.parent_decl > 0 && d.parent_decl < 512 && is_parent_tpl(prog, d.parent_decl);
         transition d.kind == |arena|::DECL_MACHINE && !is_tpl && !par_tpl {
-            true -> check_one(src, run_chk, prov, ts, prog, mono, did, orig_cnt, ir, cs),
-            _ -> walk_decls(src, run_chk, prov, ts, prog, mono, did + 1, orig_cnt, ir, cs)
+            true -> check_one(src, run_chk, prov, ts, prog, mono, use_topo, idx, lim, did, ir, cs),
+            _ -> walk_decls(src, run_chk, prov, ts, prog, mono, use_topo, idx + 1, lim, ir, cs)
         }
         machine is_parent_tpl(prog: @|arena|::ProgramArena, p: u64) -> bool requires p < 512 {
             let pd: |arena|::Decl = prog.decls[p];
@@ -652,12 +665,13 @@ machine compile_and_check_mono_prov(
         }
     }
 
-    machine check_one(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, orig_cnt: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    machine check_one(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, use_topo: bool, idx: u64, lim: u64, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
+    requires idx < 512 {
         let empty_s: |mono|::TypeSubst = |mono|::empty_subst();
         let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mono, prov, did, @empty_s, 0, ts, ir)
             && (!run_chk || |chk|::check_machine(prog, ir, cs));
         transition ok {
-            true -> walk_decls(src, run_chk, prov, ts, prog, mono, did + 1, orig_cnt, ir, cs),
+            true -> walk_decls(src, run_chk, prov, ts, prog, mono, use_topo, idx + 1, lim, ir, cs),
             _ -> false
         }
     }
@@ -665,7 +679,7 @@ machine compile_and_check_mono_prov(
     machine drain_mono(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
         transition mid <= mono.mono_count && mid < 128 {
             true -> step_m(src, run_chk, prov, ts, prog, mono, mid, ir, cs),
-            _ -> mono.ok
+            _ -> (mono.ok && (!run_chk || |chk|::verify_program_termination(prog, cs)))
         }
     }
 
@@ -1148,12 +1162,102 @@ machine test_check_m9_dropped_by_cleanup(
     ok_p && ok9na && ok9nb
 }
 
+// M10 Group 40: Self-recursion (`u64` descending) + Signed `i64` measure non-negativity (T1, T2).
+machine test_check_m10_self_recursion_and_signed_measure(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let pos: [u8; 181] = "machine sum_down(n:u64)->u64 terminates by n{transition n==0{true->0,_->sum_down(n-1)}} machine down(n:i64)->i64 requires n>=0 terminates by n{transition n==0{true->0,_->down(n-1)}}";
+    let ok_p: bool = compile_and_check_mono(@pos[..], ts, prog, mono, ir, cs);
+
+    let t1_n: [u8; 55] = "machine sum_bad(n:u64)->u64 terminates by n{sum_bad(n)}";
+    let ok1n: bool = !compile_and_check(@t1_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_NO_DECREASE;
+
+    let t2_n: [u8; 57] = "machine down_bad(n:i64)->i64 terminates by n{down_bad(n)}";
+    let ok2n: bool = !compile_and_check(@t2_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_NONNEGATIVE;
+
+    ok_p && ok1n && ok2n
+}
+
+// M10 Group 41: 2-state mutual tail-call SCC (Kahn's acyclicity) + Lexicographic tuple `(r, c)` (T3, T4).
+machine test_check_m10_mutual_scc_and_lex_tuple(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let pos: [u8; 260] = "machine even(n:u64)->u64 terminates by n{transition n==0{true->1,_->odd(n-1)}} machine odd(n:u64)->u64 terminates by n{transition n==0{true->0,_->even(n)}} machine grid(r:u64,c:u64)->u64 terminates by (r,c){transition {c>0->grid(r,c-1),r>0->grid(r-1,10),_->0}}";
+    let ok_p: bool = compile_and_check_mono(@pos[..], ts, prog, mono, ir, cs);
+
+    let t3_n: [u8; 97] = "machine even(n:u64)->u64 terminates by n{odd(n)} machine odd(n:u64)->u64 terminates by n{even(n)}";
+    let ok3n: bool = !compile_and_check_mono(@t3_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_NO_DECREASE;
+
+    let t4_n: [u8; 69] = "machine grid_bad(r:u64,c:u64)->u64 terminates by (r,c){grid_bad(r,c)}";
+    let ok4n: bool = !compile_and_check(@t4_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_NO_DECREASE;
+
+    ok_p && ok3n && ok4n
+}
+
+// M10 Group 42: `IncreasingTo(limit)` upward loop + Calling terminating vs non-terminating callees (T5, T6).
+machine test_check_m10_increasing_to_and_callees(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let pos: [u8; 278] = "machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}} public machine helper(x:u64)->u64 terminates{x} machine priv(x:u64)->u64{x} machine outer()->u64 terminates{let a:u64=helper(5);priv(a)}";
+    let ok_p: bool = compile_and_check_mono(@pos[..], ts, prog, mono, ir, cs);
+
+    let t5_n: [u8; 118] = "machine scan_bad(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){scan_bad(i,lim)}";
+    let ok5n: bool = !compile_and_check(@t5_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_NO_DECREASE;
+
+    let t6_n: [u8; 69] = "public machine spin()->u64{0} machine outer()->u64 terminates{spin()}";
+    let ok6n: bool = !compile_and_check_mono(@t6_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_CALLS_NONTERM;
+
+    ok_p && ok5n && ok6n
+}
+
+// M10 Group 43: Cyclic `terminates` without `by` + `ProcessExit` / `crash` + `terminates` (T7, T8).
+machine test_check_m10_missing_measure_and_process_exit(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let t7_n: [u8; 82] = "machine loop_bad(n:u64)->u64 terminates{transition n==0{true->0,_->loop_bad(n-1)}}";
+    let ok7n: bool = !|index|::scan_file(@t7_n[..], ts, prog) && prog.err_kind == |chk|::CHK_TERM_MISSING_MEASURE;
+
+    let t8_p: [u8; 151] = "machine run(n:u64)->u64 reaches ProcessExit crashes Trap terminates by n{transition {n==0->ProcessExit::exit_process(0),n==1->crash(Trap),_->run(n-1)}}";
+    let ok8p: bool = compile_and_check_mono(@t8_p[..], ts, prog, mono, ir, cs);
+
+    let t8_n: [u8; 75] = "machine run_bad(n:u64)->u64 reaches ProcessExit terminates by n{run_bad(n)}";
+    let ok8n: bool = !compile_and_check(@t8_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_NO_DECREASE;
+
+    ok7n && ok8p && ok8n
+}
+
+machine run_m10_termination(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    transition {
+        !test_check_m10_self_recursion_and_signed_measure(ts, prog, mono, ir, cs) -> 40,
+        !test_check_m10_mutual_scc_and_lex_tuple(ts, prog, mono, ir, cs) -> 41,
+        !test_check_m10_increasing_to_and_callees(ts, prog, mono, ir, cs) -> 42,
+        !test_check_m10_missing_measure_and_process_exit(ts, prog, mono, ir, cs) -> 43,
+        _ -> 0
+    }
+}
+
 machine run_m9_domains(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
     transition {
         !test_check_m9_numeric_policies_and_suffixed_ops(ts, prog, mono, ir, cs) -> 37,
         !test_check_m9_user_domains_refinement_and_casts(ts, prog, mono, ir, cs) -> 38,
         !test_check_m9_dropped_by_cleanup(ts, prog, mono, ir, cs) -> 39,
-        _ -> 0
+        _ -> run_m10_termination(ts, prog, mono, ir, cs)
     }
 }
 
