@@ -1,0 +1,68 @@
+use super::super::entry_tests::unit_machine;
+use super::{Writer, encode_operation};
+use crate::{CodecError, decode_module, encode_module};
+use semantic_vocabulary::{MachineId, OperationId, ScalarQualificationSetId, ScalarType, ValueId};
+use terminal_psi::{Operation, OperationKind, OperationResult, TerminalModule, ValueDeclaration};
+
+fn module_with_one_operation() -> (TerminalModule, Vec<u8>, usize) {
+    let machine_id = MachineId::new(1).unwrap();
+    let operation = Operation {
+        id: OperationId::new(1).unwrap(),
+        static_reach_binding: None,
+        required_contract: None,
+        suspension_crossing: None,
+        result: OperationResult::Scalar(ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: ScalarQualificationSetId::ZERO,
+        }),
+        kind: OperationKind::BooleanConstant { value: true },
+    };
+    let mut machine = unit_machine(machine_id);
+    machine.blocks[0].operations.push(operation.clone());
+    let mut module = TerminalModule::for_entry(machine_id);
+    module.machines.push(machine);
+    let bytes = encode_module(&module).unwrap();
+
+    let mut writer = Writer::default();
+    encode_operation(&mut writer, &operation).unwrap();
+    let row = writer.finish();
+    let start = bytes
+        .windows(row.len())
+        .position(|window| window == row.as_slice())
+        .expect("the encoded module contains the operation row");
+    let tag_offset = start + row.len() - 3;
+    assert_eq!(bytes[tag_offset], 2);
+    (module, bytes, tag_offset)
+}
+
+#[test]
+fn an_operation_tag_without_a_table_row_rejects_the_module() {
+    let (module, bytes, tag_offset) = module_with_one_operation();
+    assert_eq!(decode_module(&bytes).unwrap(), module);
+    let listed = crate::spec_tag_tables::listed_tags("operation-tags");
+    for tag in (0..=u8::MAX).filter(|tag| !listed.contains(tag)) {
+        let mut changed = bytes.clone();
+        changed[tag_offset] = tag;
+        assert!(
+            matches!(
+                decode_module(&changed),
+                Err(CodecError::InvalidTag("OperationKind", rejected)) if rejected == tag
+            ),
+            "operation tag {tag} has no table row and must reject as an unknown operation tag"
+        );
+    }
+}
+
+#[test]
+fn unassigned_operation_tags_71_and_72_reject() {
+    let (_, bytes, tag_offset) = module_with_one_operation();
+    for tag in [71, 72] {
+        let mut changed = bytes.clone();
+        changed[tag_offset] = tag;
+        assert!(matches!(
+            decode_module(&changed),
+            Err(CodecError::InvalidTag("OperationKind", rejected)) if rejected == tag
+        ));
+    }
+}

@@ -262,12 +262,11 @@ mod tests {
         let application = identities.intern("applied(Service)");
         let requirement = identities.intern("Service::exchange");
         let scalar = identities.intern("named(u32)");
-        let declared_type_signature =
-            service_surface::declared_type_signature(
-                std::iter::once(identities.text(scalar)),
-                identities.text(scalar),
-            )
-            .unwrap();
+        let declared_type_signature = service_surface::declared_type_signature(
+            std::iter::once(identities.text(scalar)),
+            identities.text(scalar),
+        )
+        .unwrap();
         let surface = Arc::new(ServiceSurface {
             trait_name: owner,
             identities,
@@ -342,7 +341,10 @@ mod tests {
         });
         let mut changed = (*surface).clone();
         changed.methods[0].admitted_same_stack_bytes = 0;
-        assert_ne!(surface.declaration_commitment(), changed.declaration_commitment());
+        assert_ne!(
+            surface.declaration_commitment(),
+            changed.declaration_commitment()
+        );
         let mut names = TerminalIdentityTableBuilder::default();
         let declaration = names.intern("toolchain::Service");
         let application = names.intern("applied(Service)");
@@ -395,8 +397,8 @@ mod tests {
         module.interfaces.service_schemas.push(decoded);
         assert!(module.service_schema(declaration, application).is_err());
         module.interfaces.service_schemas.pop();
-        Arc::make_mut(&mut module.interfaces.service_schemas[0].surface).methods[0].synchronous_invocations
-            [0] = ServiceSynchronousInvocation::Parameter(1);
+        Arc::make_mut(&mut module.interfaces.service_schemas[0].surface).methods[0]
+            .synchronous_invocations[0] = ServiceSynchronousInvocation::Parameter(1);
         assert!(
             module
                 .service_schema(declaration, application)
@@ -408,12 +410,11 @@ mod tests {
         surface.methods[0].has_result = false;
         surface.methods[0].result_type_identity = ProviderIdentityId::default();
         surface.methods[0].result_claims.clear();
-        surface.methods[0].declared_type_signature =
-            service_surface::declared_type_signature(
-                std::iter::once(surface.identities.text(scalar)),
-                "unit",
-            )
-            .unwrap();
+        surface.methods[0].declared_type_signature = service_surface::declared_type_signature(
+            std::iter::once(surface.identities.text(scalar)),
+            "unit",
+        )
+        .unwrap();
         module.interfaces.service_schemas = vec![no_result];
         assert!(
             module
@@ -440,7 +441,8 @@ mod tests {
             ),
             "{error}"
         );
-        Arc::make_mut(&mut module.interfaces.service_schemas[0].surface).methods[0].has_result = true;
+        Arc::make_mut(&mut module.interfaces.service_schemas[0].surface).methods[0].has_result =
+            true;
         assert!(module.service_schema(declaration, application).is_err());
     }
 

@@ -32,7 +32,8 @@ impl ClosedTypeCatalog {
     /// Membership comes from the exact module catalog at complete encoding.
     pub(crate) fn record_callables(&mut self, module: &terminal_psi::TerminalModule) {
         self.callables = module
-            .execution.callables
+            .execution
+            .callables
             .contracts
             .iter()
             .filter(|contract| module.execution.callables.contract(contract.id).is_some())
