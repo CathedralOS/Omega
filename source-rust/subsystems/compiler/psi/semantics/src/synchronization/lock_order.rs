@@ -10,11 +10,14 @@ use super::progress::{PrivateWaitFailure, ProgressFailure};
 use super::selected::{SelectedCall, Summaries};
 use super::spin::{CellUpdate, SpinCondition, SpinWait, constant};
 use crate::entry_values::TerminalScalarValue as Scalar;
+use language_core::inline_assembly::AsmInterruptControlKind;
+use language_core::sealed_intrinsics::ActivationOperation;
 use semantic_vocabulary::{BlockId, BoundaryMachineId, MachineId, OperationId, PlaceId, ValueId};
 use terminal_psi::{
-    AtomicAccessEvent, Operation, OperationKind, StructuralAccess, StructuralArgument,
-    StructuralPathSegment, TargetMachineCallable, TerminalActivationOrigin,
-    TerminalAffineCleanupAction, TerminalMachine, TerminalModule, Terminator,
+    AtomicAccessEvent, CheckedBoundaryExecution, ClosedReachArgument, Operation, OperationKind,
+    RegisterAccessEvent, StructuralAccess, StructuralArgument, StructuralPathSegment,
+    TargetMachineCallable, TerminalActivationOrigin, TerminalAffineCleanupAction, TerminalMachine,
+    TerminalModule, Terminator,
 };
 
 /// A fixed-path lock subject relative to one structural parameter of a machine.
@@ -43,7 +46,9 @@ impl LockSubject {
         if !suffix.iter().all(|seg| {
             matches!(
                 seg,
-                StructuralPathSegment::Field(_) | StructuralPathSegment::FixedIndex(_)
+                StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedIndex(_)
+                    | StructuralPathSegment::Referent
             )
         }) {
             return None;
@@ -80,7 +85,9 @@ impl LockResource {
         if !suffix.iter().all(|seg| {
             matches!(
                 seg,
-                StructuralPathSegment::Field(_) | StructuralPathSegment::FixedIndex(_)
+                StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedIndex(_)
+                    | StructuralPathSegment::Referent
             )
         }) {
             return None;
@@ -141,6 +148,13 @@ pub struct LockOrderSummary {
     pub(in crate::synchronization) definite_stores: Vec<(LockSubject, Scalar)>,
     /// Strict ordering constraints `before < after` among formal lock subjects.
     pub constraints: Vec<LockOrderEdge<LockSubject>>,
+    /// Formal lock subjects that may be held while maskable interrupts are enabled,
+    /// paired with the witnessing `(machine, operation)`.
+    pub held_while_unmasked: Vec<(LockSubject, MachineId, OperationId)>,
+    /// Whether this machine may enable maskable interrupts (directly or via callees).
+    pub enables_interrupts: bool,
+    /// Whether this machine definitely leaves maskable interrupts disabled on normal return.
+    pub masks_on_return: bool,
     /// If this machine returns an owned guard, the locks its cleanup releases.
     pub returned_guard: Option<ReturnedGuardLock>,
     /// First unresolved call encountered while a lock may be held.
@@ -153,6 +167,7 @@ impl LockOrderSummary {
         !self.acquires.is_empty()
             || !self.holds_on_return.is_empty()
             || !self.constraints.is_empty()
+            || !self.held_while_unmasked.is_empty()
             || self.returned_guard.is_some()
     }
 
@@ -187,6 +202,11 @@ impl LockOrderSummary {
             map_one(&mut edge.after)?;
         }
         dedup_edges(&mut self.constraints);
+
+        for (subject, _, _) in &mut self.held_while_unmasked {
+            map_one(subject)?;
+        }
+        dedup_unmasked(&mut self.held_while_unmasked);
 
         if let Some(guard) = &mut self.returned_guard {
             for (subject, _) in &mut guard.cleanup_stores {
@@ -226,7 +246,65 @@ pub fn lock_order_summary(
     boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
 ) -> Option<LockOrderSummary> {
     let mut analyzer = Analyzer::new(module, &boundary);
-    analyzer.summarize_machine(entry).map(|body| body.summary)
+    analyzer
+        .summarize_machine(entry, MaskState::MayUnmasked)
+        .map(|body| body.summary)
+}
+
+/// Compute the lock-order summary for a `StaticInterruptWork` entry that starts
+/// with maskable interrupts disabled (matching `X86StaticInterruptScope::run`).
+pub fn lock_order_summary_masked(
+    module: &TerminalModule,
+    entry: MachineId,
+    boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+) -> Option<LockOrderSummary> {
+    let mut analyzer = Analyzer::new(module, &boundary);
+    analyzer
+        .summarize_machine(entry, MaskState::Masked)
+        .map(|body| body.summary)
+}
+
+/// Check preemption safety between `StaticInterruptWork` and its installed
+/// interrupt handlers on the same CPU.
+///
+/// Any lock held by `work` while maskable interrupts may be enabled cannot also
+/// be acquired by a preempting handler on the same CPU (single-CPU preemption
+/// deadlock). Cross-context nested acquisitions (`work` holds `A` unmasked while
+/// `handler` acquires `B`) also contribute `A < B` to the lock-order graph.
+pub fn check_interrupt_preemption(
+    work: &LockOrderSummary,
+    handlers: &[&LockOrderSummary],
+) -> Option<PrivateWaitFailure> {
+    let mut combined: Vec<LockOrderEdge<LockSubject>> = Vec::new();
+    for edge in &work.constraints {
+        insert_edge(&mut combined, edge.clone());
+    }
+    for handler in handlers {
+        for edge in &handler.constraints {
+            insert_edge(&mut combined, edge.clone());
+        }
+        for (held_lock, machine, operation) in &work.held_while_unmasked {
+            for handler_lock in &handler.acquires {
+                if handler_lock == held_lock {
+                    return Some(PrivateWaitFailure {
+                        machine: *machine,
+                        operation: *operation,
+                        cause: ProgressFailure::Deadlock,
+                    });
+                }
+                insert_edge(
+                    &mut combined,
+                    LockOrderEdge {
+                        before: held_lock.clone(),
+                        after: handler_lock.clone(),
+                        machine: *machine,
+                        operation: *operation,
+                    },
+                );
+            }
+        }
+    }
+    find_cycle(&combined)
 }
 
 /// Check `entry` and any concurrently prepared activations (`OwnedActivation::Prepare`)
@@ -243,7 +321,7 @@ pub fn check_lock_order(
     check_entry_self_loops: bool,
 ) -> Option<PrivateWaitFailure> {
     let mut analyzer = Analyzer::new(module, &boundary);
-    let body = analyzer.summarize_machine(entry)?;
+    let body = analyzer.summarize_machine(entry, MaskState::MayUnmasked)?;
 
     // 1. Definite self-reacquisition (`A < A`) when path-exact analysis did not cover entry.
     if check_entry_self_loops
@@ -261,7 +339,9 @@ pub fn check_lock_order(
     if !body.prepared_workers.is_empty() {
         let mut combined = Vec::new();
         for prepared in &body.prepared_workers {
-            let Some(worker) = analyzer.summarize_machine(prepared.entry_machine) else {
+            let Some(worker) =
+                analyzer.summarize_machine(prepared.entry_machine, MaskState::MayUnmasked)
+            else {
                 continue;
             };
             if let Some(self_loop) = worker.all_constraints.iter().find(|e| e.before == e.after) {
@@ -273,8 +353,8 @@ pub fn check_lock_order(
             }
             for edge in &worker.summary.constraints {
                 if let (Some(before), Some(after)) = (
-                    substitute_resource(&edge.before, &prepared.arguments),
-                    substitute_resource(&edge.after, &prepared.arguments),
+                    substitute_in_bindings(&edge.before, &prepared.arguments),
+                    substitute_in_bindings(&edge.after, &prepared.arguments),
                 ) {
                     insert_edge(
                         &mut combined,
@@ -297,7 +377,70 @@ pub fn check_lock_order(
         }
     }
 
+    // 3. If the module installs static interrupt handlers, check preemption safety
+    //    between each scope's StaticInterruptWork and its installed handler callbacks.
+    for registration in &module.interfaces.installed_interrupt_registrations {
+        let Some(installer_decl) = module
+            .boundary_machine(registration.installer)
+            .and_then(|row| row.declaration.as_ref())
+        else {
+            continue;
+        };
+        // X86StaticInterruptScope::run method arguments carry StaticInterruptWork::run
+        // as a ClosedReachArgument::Machine whose body matches a module machine.
+        let mut handler_ids = Vec::new();
+        for cb in &registration.callbacks {
+            if let Some(id) = find_machine_by_callable(module, cb.body.callable)
+                && !handler_ids.contains(&id)
+            {
+                handler_ids.push(id);
+            }
+        }
+        if handler_ids.is_empty() {
+            continue;
+        }
+        let handler_summaries: Vec<LockOrderSummary> = handler_ids
+            .iter()
+            .filter_map(|&id| {
+                analyzer
+                    .summarize_machine(id, MaskState::Masked)
+                    .map(|b| b.summary)
+            })
+            .collect();
+        let handler_refs: Vec<&LockOrderSummary> = handler_summaries.iter().collect();
+        for arg in &installer_decl.method_arguments {
+            if let Some(work_id) = find_machine_by_reach_arg(module, arg)
+                && !handler_ids.contains(&work_id)
+                && let Some(work) = analyzer.summarize_machine(work_id, MaskState::Masked)
+                && let Some(failure) = check_interrupt_preemption(&work.summary, &handler_refs)
+            {
+                return Some(failure);
+            }
+        }
+    }
+
     None
+}
+
+fn find_machine_by_reach_arg(
+    module: &TerminalModule,
+    arg: &ClosedReachArgument,
+) -> Option<MachineId> {
+    module
+        .machines
+        .iter()
+        .find_map(|m| arg.checked_body(module, m.id).map(|_| m.id))
+}
+
+fn find_machine_by_callable(
+    module: &TerminalModule,
+    callable: terminal_psi::TerminalIdentityIndex,
+) -> Option<MachineId> {
+    let target = module.identities.text(callable)?;
+    module.machines.iter().find_map(|m| {
+        let decl = m.declaration.as_ref()?;
+        (module.identities.text(decl.callable) == Some(target)).then_some(m.id)
+    })
 }
 
 /// Compose any set of concurrent participants' lock-order summaries over their
@@ -419,10 +562,44 @@ fn dedup_edges<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>) {
     edges.dedup_by(|a, b| a.before == b.before && a.after == b.after);
 }
 
+fn dedup_unmasked<R: Ord>(entries: &mut Vec<(R, MachineId, OperationId)>) {
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries.dedup_by(|a, b| a.0 == b.0);
+}
+
+fn insert_unmasked<R: Ord>(
+    entries: &mut Vec<(R, MachineId, OperationId)>,
+    resource: R,
+    machine: MachineId,
+    operation: OperationId,
+) {
+    if let Err(pos) = entries.binary_search_by(|(existing, _, _)| existing.cmp(&resource)) {
+        entries.insert(pos, (resource, machine, operation));
+    }
+}
+
+/// Maskable-interrupt state at a CFG point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum MaskState {
+    /// Maskable interrupts are disabled on every path reaching this point.
+    Masked,
+    /// Maskable interrupts may be enabled on at least one path reaching this point.
+    MayUnmasked,
+}
+
+impl MaskState {
+    fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Masked, Self::Masked) => Self::Masked,
+            _ => Self::MayUnmasked,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct PreparedWorker {
     entry_machine: MachineId,
-    arguments: Vec<Option<LockResource>>,
+    arguments: Vec<Option<LockBinding>>,
 }
 
 #[derive(Clone)]
@@ -456,8 +633,8 @@ struct Analyzer<'m, 'b, B> {
     module: &'m TerminalModule,
     boundary: &'b B,
     spins: Summaries,
-    completed: Facts<MachineId, Option<BodyAnalysis>>,
-    visiting: Facts<MachineId, ()>,
+    completed: Facts<(MachineId, MaskState), Option<BodyAnalysis>>,
+    visiting: Facts<(MachineId, MaskState), ()>,
     prepared_by_boundary: Facts<BoundaryMachineId, MachineId>,
 }
 
@@ -467,6 +644,25 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         for demand in &module.execution.task_activation_demands {
             if let TerminalActivationOrigin::Caller(prepared) = demand.origin {
                 prepared_by_boundary.insert(prepared.preparation, prepared.entry_machine);
+            }
+        }
+        for row in &module.interfaces.boundary_machines {
+            if prepared_by_boundary.get(&row.id).is_some() {
+                continue;
+            }
+            let Some(decl) = row.declaration.as_ref() else {
+                continue;
+            };
+            if decl.execution
+                != CheckedBoundaryExecution::OwnedActivation(ActivationOperation::Prepare)
+            {
+                continue;
+            }
+            for arg in &decl.method_arguments {
+                if let Some(entry_id) = find_machine_by_reach_arg(module, arg) {
+                    prepared_by_boundary.insert(row.id, entry_id);
+                    break;
+                }
             }
         }
         Self {
@@ -479,30 +675,45 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         }
     }
 
-    fn summarize_machine(&mut self, id: MachineId) -> Option<BodyAnalysis> {
-        if let Some(cached) = self.completed.get(&id) {
+    fn summarize_machine(&mut self, id: MachineId, entry_mask: MaskState) -> Option<BodyAnalysis> {
+        let key = (id, entry_mask);
+        if let Some(cached) = self.completed.get(&key) {
             return cached.clone();
         }
-        if self.visiting.insert(id, ()).is_some() {
+        if self.visiting.insert(key, ()).is_some() {
             return None;
         }
-        let result = self.compute_machine(id);
-        self.visiting.remove(&id);
-        self.completed.insert(id, result.clone());
+        let result = self.compute_machine(id, entry_mask);
+        self.visiting.remove(&key);
+        self.completed.insert(key, result.clone());
         result
     }
 
-    fn compute_machine(&mut self, id: MachineId) -> Option<BodyAnalysis> {
+    fn compute_machine(&mut self, id: MachineId, entry_mask: MaskState) -> Option<BodyAnalysis> {
         let machine = self.module.machine(id)?;
 
         // Check if this machine itself is a primitive exclusive lock acquisition spin loop.
         if let Some(wait) = self.spins.get(self.module, id, self.boundary)
             && let Some((subject, condition)) = exclusive_acquisition(&wait)
         {
+            let first_op = machine
+                .blocks
+                .first()
+                .and_then(|b| b.operations.first())
+                .map(|o| o.id);
+            let held_while_unmasked = if entry_mask == MaskState::MayUnmasked
+                && let Some(op_id) = first_op
+            {
+                vec![(subject.clone(), id, op_id)]
+            } else {
+                Vec::new()
+            };
             return Some(BodyAnalysis {
                 summary: LockOrderSummary {
                     acquires: vec![subject.clone()],
                     holds_on_return: vec![(subject, condition)],
+                    held_while_unmasked,
+                    masks_on_return: entry_mask == MaskState::Masked,
                     ..LockOrderSummary::default()
                 },
                 all_constraints: Vec::new(),
@@ -543,11 +754,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut reachable = vec![false; block_count];
         let mut block_held: Vec<Vec<(LockResource, SpinCondition)>> = vec![Vec::new(); block_count];
         let mut block_stores: Vec<Option<Vec<(LockResource, Scalar)>>> = vec![None; block_count];
+        let mut block_mask: Vec<Option<MaskState>> = vec![None; block_count];
         let mut block_places: Vec<Facts<PlaceId, LockBinding>> =
             vec![Facts::default(); block_count];
 
         reachable[entry_idx] = true;
         block_stores[entry_idx] = Some(Vec::new());
+        block_mask[entry_idx] = Some(entry_mask);
         block_places[entry_idx] = entry_places;
 
         let mut worklist = vec![entry_idx];
@@ -556,8 +769,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
 
         let mut all_acquires: Vec<LockResource> = Vec::new();
         let mut all_constraints: Vec<LockOrderEdge<LockResource>> = Vec::new();
+        let mut all_unmasked: Vec<(LockResource, MachineId, OperationId)> = Vec::new();
+        let mut enables_interrupts = false;
         let mut exit_held: Vec<(LockResource, SpinCondition)> = Vec::new();
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
+        let mut exit_mask: Option<MaskState> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
         let mut prepared_workers: Vec<PreparedWorker> = Vec::new();
         let mut returned_place: Option<LockBinding> = None;
@@ -567,6 +783,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let block = &machine.blocks[b_idx];
             let mut held = block_held[b_idx].clone();
             let mut def_stores = block_stores[b_idx].clone().unwrap_or_default();
+            let mut mask = block_mask[b_idx].unwrap_or(entry_mask);
             let mut places = block_places[b_idx].clone();
             let mut scalars: Facts<ValueId, Scalar> = Facts::default();
             let alloc_base = next_alloc_base[b_idx];
@@ -587,8 +804,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut places,
                         &mut held,
                         &mut def_stores,
+                        &mut mask,
+                        &mut enables_interrupts,
                         &mut all_acquires,
                         &mut all_constraints,
+                        &mut all_unmasked,
                         &mut unknown_while_holding,
                         &mut prepared_workers,
                     );
@@ -603,10 +823,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if let Some(targets) = resolved {
                             let mut merged_held = held.clone();
                             let mut merged_stores: Option<Vec<(LockResource, Scalar)>> = None;
+                            let mut merged_mask = mask;
                             for target in targets {
-                                if let Some(callee) = self.summarize_machine(target) {
+                                if let Some(callee) = self.summarize_machine(target, mask) {
                                     let mut arm_held = held.clone();
                                     let mut arm_stores = def_stores.clone();
+                                    let mut arm_mask = mask;
                                     apply_callee_summary(
                                         &callee.summary,
                                         call.structural_arguments,
@@ -615,16 +837,21 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         op.id,
                                         &mut arm_held,
                                         &mut arm_stores,
+                                        &mut arm_mask,
+                                        &mut enables_interrupts,
                                         &mut all_acquires,
                                         &mut all_constraints,
+                                        &mut all_unmasked,
                                     );
                                     union_held(&mut merged_held, &arm_held);
                                     intersect_stores(&mut merged_stores, &arm_stores);
+                                    merged_mask = merged_mask.join(arm_mask);
                                 } else {
                                     unknown_while_holding.get_or_insert((machine.id, op.id));
                                 }
                             }
                             held = merged_held;
+                            mask = merged_mask;
                             if let Some(s) = merged_stores {
                                 def_stores = s;
                             }
@@ -636,8 +863,28 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 }
 
                 // Ordinary non-call operation: track local allocations, references,
-                // record fields, moves, and atomic stores (releases).
+                // record fields, moves, interrupt control, and atomic stores (releases).
                 match &op.kind {
+                    OperationKind::RegisterAccess {
+                        event: RegisterAccessEvent::InterruptControl { kind },
+                        ..
+                    } => match kind {
+                        AsmInterruptControlKind::Disable => {
+                            mask = MaskState::Masked;
+                        }
+                        AsmInterruptControlKind::Enable => {
+                            mask = MaskState::MayUnmasked;
+                            enables_interrupts = true;
+                            for (resource, _) in &held {
+                                insert_unmasked(
+                                    &mut all_unmasked,
+                                    resource.clone(),
+                                    machine.id,
+                                    op.id,
+                                );
+                            }
+                        }
+                    },
                     OperationKind::EstablishZeroedStructural {}
                     | OperationKind::EstablishStructuralLocal {} => {
                         if let Some(res) = op.result.structural() {
@@ -809,6 +1056,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     self.apply_cleanups(cleanup_actions, &places, &mut held, &mut def_stores);
                     union_held(&mut exit_held, &held);
                     intersect_stores(&mut exit_stores, &def_stores);
+                    exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
                 }
                 Terminator::Return {
                     cleanup_actions, ..
@@ -816,6 +1064,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     self.apply_cleanups(cleanup_actions, &places, &mut held, &mut def_stores);
                     union_held(&mut exit_held, &held);
                     intersect_stores(&mut exit_stores, &def_stores);
+                    exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
                 }
                 Terminator::ReturnStructural {
                     source,
@@ -828,6 +1077,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     self.apply_cleanups(cleanup_actions, &places, &mut held, &mut def_stores);
                     union_held(&mut exit_held, &held);
                     intersect_stores(&mut exit_stores, &def_stores);
+                    exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
                 }
                 Terminator::Jump {
                     target,
@@ -845,10 +1095,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &places,
                         &edge_held,
                         &edge_stores,
+                        mask,
                         &block_indices,
                         &mut reachable,
                         &mut block_held,
                         &mut block_stores,
+                        &mut block_mask,
                         &mut block_places,
                         &mut worklist,
                         &mut in_queue,
@@ -875,10 +1127,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             &places,
                             &edge_held,
                             &edge_stores,
+                            mask,
                             &block_indices,
                             &mut reachable,
                             &mut block_held,
                             &mut block_stores,
+                            &mut block_mask,
                             &mut block_places,
                             &mut worklist,
                             &mut in_queue,
@@ -902,10 +1156,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             &places,
                             &edge_held,
                             &edge_stores,
+                            mask,
                             &block_indices,
                             &mut reachable,
                             &mut block_held,
                             &mut block_stores,
+                            &mut block_mask,
                             &mut block_places,
                             &mut worklist,
                             &mut in_queue,
@@ -954,12 +1210,21 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             .collect();
         dedup_edges(&mut formal_constraints);
 
+        let mut formal_unmasked: Vec<(LockSubject, MachineId, OperationId)> = all_unmasked
+            .into_iter()
+            .filter_map(|(r, m, o)| Some((r.as_formal()?.clone(), m, o)))
+            .collect();
+        dedup_unmasked(&mut formal_unmasked);
+
         Some(BodyAnalysis {
             summary: LockOrderSummary {
                 acquires: formal_acquires,
                 holds_on_return: formal_holds,
                 definite_stores: formal_stores,
                 constraints: formal_constraints,
+                held_while_unmasked: formal_unmasked,
+                enables_interrupts,
+                masks_on_return: exit_mask == Some(MaskState::Masked),
                 returned_guard,
                 unknown_while_holding,
             },
@@ -977,32 +1242,52 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         places: &mut Facts<PlaceId, LockBinding>,
         held: &mut Vec<(LockResource, SpinCondition)>,
         def_stores: &mut Vec<(LockResource, Scalar)>,
+        mask: &mut MaskState,
+        enables_interrupts: &mut bool,
         all_acquires: &mut Vec<LockResource>,
         all_constraints: &mut Vec<LockOrderEdge<LockResource>>,
+        all_unmasked: &mut Vec<(LockResource, MachineId, OperationId)>,
         unknown_while_holding: &mut Option<(MachineId, OperationId)>,
         prepared_workers: &mut Vec<PreparedWorker>,
     ) {
-        // Check if this is `OwnedActivation::Prepare`: record the worker entry and its
-        // actual structural arguments for concurrent lock-order composition.
-        if let TargetMachineCallable::Boundary(slot) = call.callee
-            && let Some(&worker_entry) = self.prepared_by_boundary.get(&slot)
-        {
-            let arguments: Vec<Option<LockResource>> = call
-                .structural_arguments
-                .iter()
-                .map(|arg| resolve_reference_or_resource(places, arg.place, &arg.path))
-                .collect();
-            prepared_workers.push(PreparedWorker {
-                entry_machine: worker_entry,
-                arguments,
-            });
-            return;
+        if let TargetMachineCallable::Boundary(slot) = call.callee {
+            // `OwnedActivation::Prepare`: record worker entry and actual structural arguments.
+            if let Some(&worker_entry) = self.prepared_by_boundary.get(&slot) {
+                let arguments: Vec<Option<LockBinding>> = call
+                    .structural_arguments
+                    .iter()
+                    .map(|arg| capture_argument_binding(places, arg))
+                    .collect();
+                prepared_workers.push(PreparedWorker {
+                    entry_machine: worker_entry,
+                    arguments,
+                });
+                return;
+            }
+            // `view_static_interrupt_context`: binds the handler's returned `@Context`
+            // borrow to parameter 0 (the installation's shared `@Context`).
+            if self
+                .module
+                .boundary_machine(slot)
+                .and_then(|row| row.declaration.as_ref())
+                .is_some_and(|decl| {
+                    decl.execution == CheckedBoundaryExecution::StaticInterruptContext
+                })
+            {
+                if let Some(res) = op.result.structural() {
+                    places.insert(
+                        res.place,
+                        LockBinding::Reference(LockResource::formal(0, Vec::new())),
+                    );
+                }
+                return;
+            }
         }
 
         let resolved = SelectedCall::resolve(call.callee, self.boundary);
         match resolved {
             Some(SelectedCall::Local(callee_id)) => {
-                if let Some(callee) = self.summarize_machine(callee_id) {
+                if let Some(callee) = self.summarize_machine(callee_id, *mask) {
                     apply_callee_summary(
                         &callee.summary,
                         call.structural_arguments,
@@ -1011,10 +1296,34 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         op.id,
                         held,
                         def_stores,
+                        mask,
+                        enables_interrupts,
                         all_acquires,
                         all_constraints,
+                        all_unmasked,
                     );
                     bind_returned_guard(&callee.summary, op, call.structural_arguments, places);
+                    if !callee.prepared_workers.is_empty() {
+                        let caller_args: Vec<Option<LockBinding>> = call
+                            .structural_arguments
+                            .iter()
+                            .map(|arg| capture_argument_binding(places, arg))
+                            .collect();
+                        for worker in &callee.prepared_workers {
+                            let remapped = worker
+                                .arguments
+                                .iter()
+                                .map(|arg| {
+                                    arg.as_ref()
+                                        .and_then(|b| substitute_binding(b, &caller_args))
+                                })
+                                .collect();
+                            prepared_workers.push(PreparedWorker {
+                                entry_machine: worker.entry_machine,
+                                arguments: remapped,
+                            });
+                        }
+                    }
                 } else if !held.is_empty() {
                     unknown_while_holding.get_or_insert((machine.id, op.id));
                 }
@@ -1034,8 +1343,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         op.id,
                         held,
                         def_stores,
+                        mask,
+                        enables_interrupts,
                         all_acquires,
                         all_constraints,
+                        all_unmasked,
                     );
                 }
             }
@@ -1048,8 +1360,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     op.id,
                     held,
                     def_stores,
+                    mask,
+                    enables_interrupts,
                     all_acquires,
                     all_constraints,
+                    all_unmasked,
                 );
                 bind_returned_guard(&summary, op, call.structural_arguments, places);
             }
@@ -1106,7 +1421,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 fields,
                 guard: None,
             } = binding
-                && let Some(destructor) = self.summarize_machine(invocation.cleanup_machine)
+                && let Some(destructor) =
+                    self.summarize_machine(invocation.cleanup_machine, MaskState::MayUnmasked)
             {
                 for (store_subj, scalar) in &destructor.summary.definite_stores {
                     if store_subj.parameter == 0
@@ -1202,6 +1518,72 @@ fn resolve_reference_or_resource(
     resolve_resource(places, place, path)
 }
 
+fn capture_argument_binding(
+    places: &Facts<PlaceId, LockBinding>,
+    arg: &StructuralArgument,
+) -> Option<LockBinding> {
+    if arg.path.is_empty() {
+        return places.get(&arg.place).cloned();
+    }
+    resolve_reference_or_resource(places, arg.place, &arg.path).map(LockBinding::Resource)
+}
+
+fn substitute_in_bindings(
+    subject: &LockSubject,
+    actuals: &[Option<LockBinding>],
+) -> Option<LockResource> {
+    let binding = actuals.get(subject.parameter)?.as_ref()?;
+    match binding {
+        LockBinding::Resource(base) => base.extended(&subject.path),
+        LockBinding::Reference(target) => {
+            let rest = subject
+                .path
+                .strip_prefix(&[StructuralPathSegment::Referent])
+                .unwrap_or(&subject.path);
+            target.extended(rest)
+        }
+        LockBinding::Record { fields, .. } => match_record_field(fields, &subject.path),
+    }
+}
+
+fn substitute_binding(
+    binding: &LockBinding,
+    caller_actuals: &[Option<LockBinding>],
+) -> Option<LockBinding> {
+    Some(match binding {
+        LockBinding::Resource(LockResource::Formal(subject)) => {
+            LockBinding::Resource(substitute_in_bindings(subject, caller_actuals)?)
+        }
+        LockBinding::Resource(local @ LockResource::Local { .. }) => {
+            LockBinding::Resource(local.clone())
+        }
+        LockBinding::Reference(LockResource::Formal(subject)) => {
+            LockBinding::Reference(substitute_in_bindings(subject, caller_actuals)?)
+        }
+        LockBinding::Reference(local @ LockResource::Local { .. }) => {
+            LockBinding::Reference(local.clone())
+        }
+        LockBinding::Record { fields, guard } => {
+            let remapped_fields = fields
+                .iter()
+                .filter_map(|(path, target)| {
+                    let next = match target {
+                        LockResource::Formal(subject) => {
+                            substitute_in_bindings(subject, caller_actuals)?
+                        }
+                        local @ LockResource::Local { .. } => local.clone(),
+                    };
+                    Some((path.clone(), next))
+                })
+                .collect();
+            LockBinding::Record {
+                fields: remapped_fields,
+                guard: guard.clone(),
+            }
+        }
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_callee_summary(
     callee: &LockOrderSummary,
@@ -1211,8 +1593,11 @@ fn apply_callee_summary(
     call_op: OperationId,
     held: &mut Vec<(LockResource, SpinCondition)>,
     def_stores: &mut Vec<(LockResource, Scalar)>,
+    mask: &mut MaskState,
+    enables_interrupts: &mut bool,
     all_acquires: &mut Vec<LockResource>,
     all_constraints: &mut Vec<LockOrderEdge<LockResource>>,
+    all_unmasked: &mut Vec<(LockResource, MachineId, OperationId)>,
 ) {
     let resolved_actuals: Vec<Option<LockResource>> = actuals
         .iter()
@@ -1226,6 +1611,22 @@ fn apply_callee_summary(
         })
         .collect();
 
+    // If the callee may enable interrupts, every lock currently held by the caller
+    // becomes exposed to preemption.
+    if callee.enables_interrupts {
+        *enables_interrupts = true;
+        for (resource, _) in held.iter() {
+            insert_unmasked(all_unmasked, resource.clone(), caller_machine, call_op);
+        }
+    }
+
+    // Substitute locks the callee itself held while unmasked.
+    for (subject, m, o) in &callee.held_while_unmasked {
+        if let Some(target) = substitute_resource(subject, &resolved_actuals) {
+            insert_unmasked(all_unmasked, target, *m, *o);
+        }
+    }
+
     // Every lock currently held in the caller must strictly precede every lock the callee acquires.
     for acq in &callee.acquires {
         let Some(after) = substitute_resource(acq, &resolved_actuals) else {
@@ -1233,6 +1634,9 @@ fn apply_callee_summary(
         };
         if !all_acquires.contains(&after) {
             all_acquires.push(after.clone());
+        }
+        if *mask == MaskState::MayUnmasked {
+            insert_unmasked(all_unmasked, after.clone(), caller_machine, call_op);
         }
         for (before, _) in held.iter() {
             insert_edge(
@@ -1272,9 +1676,19 @@ fn apply_callee_summary(
         }
     }
 
+    // Update caller's interrupt mask state from the callee's effect.
+    if callee.masks_on_return && !callee.enables_interrupts {
+        *mask = MaskState::Masked;
+    } else if callee.enables_interrupts {
+        *mask = MaskState::MayUnmasked;
+    }
+
     // Add locks that remain held when the callee returns normally.
     for (subject, condition) in &callee.holds_on_return {
         if let Some(target) = substitute_resource(subject, &resolved_actuals) {
+            if *mask == MaskState::MayUnmasked {
+                insert_unmasked(all_unmasked, target.clone(), caller_machine, call_op);
+            }
             insert_held(held, target.clone(), *condition);
             def_stores.retain(|(r, _)| r != &target);
         }
@@ -1396,10 +1810,12 @@ fn propagate_edge(
     caller_places: &Facts<PlaceId, LockBinding>,
     edge_held: &[(LockResource, SpinCondition)],
     edge_stores: &[(LockResource, Scalar)],
+    edge_mask: MaskState,
     block_indices: &Facts<BlockId, usize>,
     reachable: &mut [bool],
     block_held: &mut [Vec<(LockResource, SpinCondition)>],
     block_stores: &mut [Option<Vec<(LockResource, Scalar)>>],
+    block_mask: &mut [Option<MaskState>],
     block_places: &mut [Facts<PlaceId, LockBinding>],
     worklist: &mut Vec<usize>,
     in_queue: &mut [bool],
@@ -1436,6 +1852,11 @@ fn propagate_edge(
         changed = true;
     }
     if intersect_stores(&mut block_stores[succ_idx], edge_stores) {
+        changed = true;
+    }
+    let joined_mask = block_mask[succ_idx].map_or(edge_mask, |prev| prev.join(edge_mask));
+    if block_mask[succ_idx] != Some(joined_mask) {
+        block_mask[succ_idx] = Some(joined_mask);
         changed = true;
     }
     if changed && !in_queue[succ_idx] {
@@ -1586,5 +2007,66 @@ mod tests {
         let aliased = check_concurrent_lock_order(&[(&worker_ab, &[Some(lock(0)), Some(lock(0))])])
             .expect("expected alias self-deadlock");
         assert_eq!(aliased.cause, ProgressFailure::Deadlock);
+    }
+
+    #[test]
+    fn interrupt_preemption_rejects_unmasked_shared_lock_and_accepts_masked_lock() {
+        let (m1, o1) = id(1);
+        let (m2, o2) = id(2);
+        let lock_a = LockSubject {
+            parameter: 0,
+            path: vec![StructuralPathSegment::FixedIndex(0)],
+        };
+        let lock_b = LockSubject {
+            parameter: 0,
+            path: vec![StructuralPathSegment::FixedIndex(1)],
+        };
+
+        let handler = LockOrderSummary {
+            acquires: vec![lock_a.clone()],
+            ..LockOrderSummary::default()
+        };
+
+        // Masked work holds lock_a only while masked -> safe against handler preemption.
+        let masked_work = LockOrderSummary {
+            acquires: vec![lock_a.clone()],
+            held_while_unmasked: Vec::new(),
+            ..LockOrderSummary::default()
+        };
+        assert_eq!(check_interrupt_preemption(&masked_work, &[&handler]), None);
+
+        // Unmasked work holds lock_a while interrupts may fire -> single-CPU preemption deadlock.
+        let unmasked_work = LockOrderSummary {
+            acquires: vec![lock_a.clone()],
+            held_while_unmasked: vec![(lock_a.clone(), m1, o1)],
+            enables_interrupts: true,
+            ..LockOrderSummary::default()
+        };
+        let deadlock = check_interrupt_preemption(&unmasked_work, &[&handler])
+            .expect("expected preemption deadlock");
+        assert_eq!(deadlock.cause, ProgressFailure::Deadlock);
+
+        // Cross-context cycle: work has B < A and holds A unmasked, handler acquires B -> A < B < A.
+        let cross_work = LockOrderSummary {
+            acquires: vec![lock_b.clone(), lock_a.clone()],
+            constraints: vec![LockOrderEdge {
+                before: lock_b.clone(),
+                after: lock_a.clone(),
+                machine: m1,
+                operation: o1,
+            }],
+            held_while_unmasked: vec![(lock_a.clone(), m1, o1)],
+            enables_interrupts: true,
+            ..LockOrderSummary::default()
+        };
+        let handler_b = LockOrderSummary {
+            acquires: vec![lock_b],
+            constraints: vec![],
+            ..LockOrderSummary::default()
+        };
+        let _ = (m2, o2);
+        let cycle = check_interrupt_preemption(&cross_work, &[&handler_b])
+            .expect("expected cross-context lock-order cycle");
+        assert_eq!(cycle.cause, ProgressFailure::LockOrderCycle);
     }
 }
