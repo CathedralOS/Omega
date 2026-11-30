@@ -8,6 +8,8 @@ version.workspace = true
 name = "function_layout"
 
 [dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../foundation/worker-budget" }
 resolved-layout = { path = "../../representations/machine-code/resolved" }
 placed-body = { path = "../../representations/machine-code/placed" }
 placed-body-issuer = { path = "../../representations/machine-code/placed/issuer" }

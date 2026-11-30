@@ -169,7 +169,12 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
         ..
     } = allocation;
     let manifest = allocation.publication.record();
-    if *effects.selected != *selected.plan || *ranges.selected != *selected.plan {
+    let same_arc = |a: &Arc<SelectedInstructionPlan>, b: &SelectedInstructionPlan| {
+        std::ptr::eq(Arc::as_ptr(a), b) || **a == *b
+    };
+    let same_homes =
+        |a: &Arc<RegisterHomePlan>, b: &Arc<RegisterHomePlan>| Arc::ptr_eq(a, b) || **a == **b;
+    if !same_arc(&effects.selected, selected.plan) || !same_arc(&ranges.selected, selected.plan) {
         return Err(PostAllocationMachineError::SelectedRootMismatch);
     }
     if effects.optimization_unit != selected.optimization_unit
@@ -184,10 +189,10 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
     }
     // Each analysis names the program it describes; the live ranges were
     // checked against the selected program above.
-    if *legality.selected != *selected.plan {
+    if !same_arc(&legality.selected, selected.plan) {
         return Err(PostAllocationMachineError::RangeRootMismatch);
     }
-    if *homes.selected != *selected.plan {
+    if !same_arc(&homes.selected, selected.plan) {
         return Err(PostAllocationMachineError::HomeRootMismatch);
     }
     if effects.register_environment != register_environment
@@ -197,16 +202,17 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
         return Err(PostAllocationMachineError::RegisterEnvironmentMismatch);
     }
     if manifest.target != selected.plan.target
-        || *manifest.selected != *selected.plan
-        || manifest.homes != *homes
+        || !same_arc(&manifest.selected, selected.plan)
+        || !same_homes(&manifest.homes, homes)
         || manifest.register_environment != register_environment
     {
         return Err(PostAllocationMachineError::PostAllocationManifestMismatch);
     }
     let preservation = allocation.preservation;
-    if *preservation.selected != *selected.plan
-        || preservation.homes != *homes
-        || preservation.post_allocation_manifest != *manifest
+    if !same_arc(&preservation.selected, selected.plan)
+        || !same_homes(&preservation.homes, homes)
+        || (!Arc::ptr_eq(&preservation.post_allocation_manifest, manifest)
+            && *preservation.post_allocation_manifest != **manifest)
         || preservation.register_environment != register_environment
         || preservation.physical_register_model != physical.identity()
         || preservation.target != selected.plan.target
@@ -256,11 +262,8 @@ fn build_functions(
     homes: &RegisterHomePlan,
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Result<Vec<PostAllocationMachineFunction>, PostAllocationMachineError> {
-    selected
-        .functions
-        .iter()
-        .enumerate()
-        .map(|(function_index, function)| {
+    let build_one =
+        |(function_index, function): (usize, &selected_instructions::SelectedFunction)| {
             let effect_function = effects
                 .functions
                 .get(function_index)
@@ -303,8 +306,21 @@ fn build_functions(
                 local_storage_slots: function.local_storage_slots.clone(),
                 blocks,
             })
-        })
-        .collect()
+        };
+    if worker_budget::current_workers() > 1 && selected.functions.len() >= 2 {
+        use rayon::prelude::*;
+        (0..selected.functions.len())
+            .into_par_iter()
+            .map(|index| build_one((index, &selected.functions[index])))
+            .collect()
+    } else {
+        selected
+            .functions
+            .iter()
+            .enumerate()
+            .map(build_one)
+            .collect()
+    }
 }
 
 fn build_block(

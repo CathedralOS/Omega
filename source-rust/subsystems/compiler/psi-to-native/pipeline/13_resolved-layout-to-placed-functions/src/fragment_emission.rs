@@ -74,6 +74,86 @@ pub(super) fn emit_functions(
     {
         return Err(FrameError::FunctionRosterMismatch.into());
     }
+    let mut layout_by_machine: Vec<_> = layout
+        .functions
+        .iter()
+        .map(|resolved| (resolved.machine, resolved))
+        .collect();
+    layout_by_machine.sort_by_key(|(machine, _)| *machine);
+    layout_by_machine.dedup_by_key(|(machine, _)| *machine);
+    let mut protocol_by_machine: Vec<_> = protocol
+        .functions
+        .iter()
+        .map(|row| (row.machine, row))
+        .collect();
+    protocol_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
+    let mut selected_machines: Vec<_> = selected.functions.iter().map(|f| f.machine).collect();
+    selected_machines.sort_unstable();
+    selected_machines.dedup();
+    let emit_one =
+        |(function, controls): (&FragmentFunctionOrigin, &machine_code::EncodedControlIndex)| {
+            let resolved = layout_by_machine
+                .binary_search_by_key(&function.machine, |(machine, _)| *machine)
+                .map(|index| layout_by_machine[index].1)
+                .map_err(|_| ResolvedFragmentEmissionError::MissingFunction(function.machine))?;
+            let row = match protocol_by_machine
+                .binary_search_by_key(&function.machine, |(machine, _)| *machine)
+            {
+                Ok(index) => {
+                    let duplicate = (index > 0
+                        && protocol_by_machine[index - 1].0 == function.machine)
+                        || (index + 1 < protocol_by_machine.len()
+                            && protocol_by_machine[index + 1].0 == function.machine);
+                    if duplicate {
+                        return Err(FrameError::FunctionRosterMismatch.into());
+                    }
+                    protocol_by_machine[index].1
+                }
+                Err(_) => return Err(FrameError::MissingFunction(function.machine).into()),
+            };
+            let prologue = row
+                .prologue
+                .bytes(&protocol.bytes)
+                .ok_or(FrameError::InvalidProtocolSpan(function.machine))?;
+            let epilogue = row
+                .epilogue
+                .bytes(&protocol.bytes)
+                .ok_or(FrameError::InvalidProtocolSpan(function.machine))?;
+            let writer =
+                FrameWriter::new(function.machine, resolved.byte_count, prologue, epilogue)?;
+            let (mut fragment, mut frame) = emit_function(function, resolved, writer)?;
+            let branch_origins = check_branches
+                .then(|| crate::frame_application::branch_origins(&fragment, controls));
+            let original = if retain_original {
+                let writer = FrameWriter::new(function.machine, resolved.byte_count, &[], &[])?;
+                Some(emit_function(function, resolved, writer)?.0)
+            } else {
+                None
+            };
+            crate::frame_application::patch_branches(
+                &mut fragment,
+                &mut frame.epilogues,
+                selected.target.architecture,
+                controls,
+            )?;
+            Ok::<_, FunctionTextLayoutError>((fragment, frame, branch_origins, original))
+        };
+    let emitted = if worker_budget::current_workers() > 1 && selected.functions.len() >= 2 {
+        use rayon::prelude::*;
+        selected
+            .functions
+            .par_iter()
+            .zip(program.control_alternatives.par_iter())
+            .map(emit_one)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        selected
+            .functions
+            .iter()
+            .zip(&program.control_alternatives[..])
+            .map(emit_one)
+            .collect::<Result<Vec<_>, _>>()?
+    };
     let mut fragments = FunctionFragmentEmissionPlan {
         psi: selected.psi,
         work_schedule: selected.work_schedule,
@@ -85,51 +165,21 @@ pub(super) fn emit_functions(
     let mut unframed = retain_original.then(|| fragments.clone());
     let mut branches = Vec::new();
     let mut frames = Vec::with_capacity(selected.functions.len());
-    for (function, controls) in selected
-        .functions
-        .iter()
-        .zip(&program.control_alternatives[..])
-    {
-        let resolved = layout.function(function.machine).ok_or(
-            ResolvedFragmentEmissionError::MissingFunction(function.machine),
-        )?;
-        let row = crate::frame_application::unique_protocol(protocol, function.machine)?;
-        let prologue = row
-            .prologue
-            .bytes(&protocol.bytes)
-            .ok_or(FrameError::InvalidProtocolSpan(function.machine))?;
-        let epilogue = row
-            .epilogue
-            .bytes(&protocol.bytes)
-            .ok_or(FrameError::InvalidProtocolSpan(function.machine))?;
-        let writer = FrameWriter::new(function.machine, resolved.byte_count, prologue, epilogue)?;
-        let (mut fragment, mut frame) = emit_function(function, resolved, writer)?;
-        if check_branches {
-            branches.push(crate::frame_application::branch_origins(
-                &fragment, controls,
-            ));
+    for (fragment, frame, branch_origins, original) in emitted {
+        if let Some(origins) = branch_origins {
+            branches.push(origins);
         }
-        if let Some(original) = &mut unframed {
-            let writer = FrameWriter::new(function.machine, resolved.byte_count, &[], &[])?;
-            original
-                .functions
-                .push(emit_function(function, resolved, writer)?.0);
+        if let (Some(unframed_plan), Some(orig)) = (&mut unframed, original) {
+            unframed_plan.functions.push(orig);
         }
-        crate::frame_application::patch_branches(
-            &mut fragment,
-            &mut frame.epilogues,
-            selected.target.architecture,
-            controls,
-        )?;
         fragments.functions.push(fragment);
         frames.push(frame);
     }
-    if protocol.functions.iter().any(|row| {
-        !selected
-            .functions
-            .iter()
-            .any(|function| function.machine == row.machine)
-    }) {
+    if protocol
+        .functions
+        .iter()
+        .any(|row| selected_machines.binary_search(&row.machine).is_err())
+    {
         return Err(FrameError::FunctionRosterMismatch.into());
     }
     Ok(FramedFunctions {

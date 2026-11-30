@@ -24,30 +24,74 @@ pub(crate) fn build_plan(
         target.target,
     )
     .map_err(|_| SelectedInstructionError::custody())?;
-    let backings = super::foreign_scalar_backings::ForeignScalarBackings::new(
+    let backings_index = super::foreign_scalar_backings::ForeignScalarBackingsIndex::new(
         target,
-        &native_geometry,
         legalized.callable_invocations(),
     )?;
-    let mut functions = target
-        .scalar_functions
-        .iter()
-        .enumerate()
-        .map(|(index, source)| {
-            let (declarations, inputs) = source.native_layout_inputs();
-            scalar_graph::build_with_environment(
-                index,
-                source,
-                native_geometry
-                    .get(declarations, inputs)
-                    .ok_or_else(SelectedInstructionError::custody)?,
-                constraints,
-                environment,
-                &backings,
-                legalized,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut functions =
+        if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 2 {
+            use rayon::prelude::*;
+            target
+                .scalar_functions
+                .par_iter()
+                .enumerate()
+                .map_init(
+                    || {
+                        crate::instruction_selection::native_geometry::NativeGeometries::new(
+                            target
+                                .scalar_functions
+                                .iter()
+                                .map(|source| source.native_layout_inputs()),
+                            target.target,
+                        )
+                        .expect("native geometries already validated")
+                    },
+                    |geometries, (index, source)| {
+                        let backings =
+                            super::foreign_scalar_backings::ForeignScalarBackings::with_index(
+                                std::sync::Arc::clone(&backings_index),
+                                geometries,
+                            );
+                        let (declarations, inputs) = source.native_layout_inputs();
+                        scalar_graph::build_with_environment(
+                            index,
+                            source,
+                            geometries
+                                .get(declarations, inputs)
+                                .ok_or_else(SelectedInstructionError::custody)?,
+                            constraints,
+                            environment,
+                            &backings,
+                            legalized,
+                        )
+                    },
+                )
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
+                backings_index,
+                &native_geometry,
+            );
+            target
+                .scalar_functions
+                .iter()
+                .enumerate()
+                .map(|(index, source)| {
+                    let (declarations, inputs) = source.native_layout_inputs();
+                    scalar_graph::build_with_environment(
+                        index,
+                        source,
+                        native_geometry
+                            .get(declarations, inputs)
+                            .ok_or_else(SelectedInstructionError::custody)?,
+                        constraints,
+                        environment,
+                        &backings,
+                        legalized,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
     functions.sort_by_key(|function| function.machine);
     Ok(SelectedInstructionPlan {
         contracts: std::sync::Arc::new(
