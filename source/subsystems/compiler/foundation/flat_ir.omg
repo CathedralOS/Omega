@@ -712,6 +712,71 @@ public const OP_CODE_LAYOUT: u8 = 117;     // dst = ValId(TY_CODE_LAYOUT), arg0 
 public const OP_ADDR_BOUND_CHK: u8 = 118;  // INST_ERASED: arg0 = base ValId, arg1 = len ValId, imm = address::Bound
 public const OP_WITNESS_LOAN: u8 = 119;    // INST_ERASED: arg0 = dep_borrow PlaceId, arg1 = witness PlaceId, imm = 0
 public const OP_FIXED_ARR_LEN: u8 = 120;   // dst = ValId(TY_U64), arg0 = arr PlaceId, imm = fixed_len
+// M17 Async suspension runtime & advanced resources (121..=138):
+public const OP_PARK: u8 = 121;            // dst = reply ValId, arg0 = crossing_id, arg1 = req ValId, imm = (plan<<8)|flags
+public const OP_TASK_START: u8 = 122;      // dst = Task Place/Val, arg0 = worker_decl, arg1 = auth Place/Val, imm = (is_try<<8)|plan
+public const OP_TASK_CONTROL: u8 = 123;    // dst = ValId, arg0 = task PlaceId, arg1 = 0, imm = 1(cancel)|2(finish)
+public const OP_ACT_OP: u8 = 124;          // dst = ValId, arg0 = act/entry, arg1 = arg/reply, imm = (tag<<8)|plan (tag 1 rejected!)
+public const OP_ACT_CLAIM: u8 = 125;       // dst = claim PlaceId, arg0 = committed ValId, arg1 = bound ValId|0, imm = static_bound
+public const OP_ACT_RELEASE: u8 = 126;     // arg0 = claim PlaceId, imm = static_bound
+public const OP_RUN_INIT: u8 = 127;        // dst = run PlaceId, arg0 = elem ValId, arg1 = backing PlaceId, imm = elem_stride
+public const OP_RUN_EXTRACT: u8 = 128;     // dst = elem ValId, arg0 = run PlaceId, arg1 = 0, imm = elem_stride
+public const OP_RUN_SPLIT: u8 = 129;       // dst = left PlaceId, arg0 = run PlaceId, arg1 = cut ValId, imm = (right_place<<8)|stride
+public const OP_RUN_MERGE: u8 = 130;       // dst = run PlaceId, arg0 = left PlaceId, arg1 = right PlaceId, imm = (adj_ok<<8)|stride
+public const OP_RUN_RELOCATE: u8 = 131;    // dst = run PlaceId, arg0 = src_run PlaceId, arg1 = dst_backing PlaceId, imm = stride
+public const OP_DMA_LOAN: u8 = 132;        // dst = loan ValId, arg0 = buf PlaceId, arg1 = receipt/loan, imm = (is_comp<<8)|(conf_ok<<4)|dir
+public const OP_DMA_BARRIER: u8 = 133;     // dst = event ValId, arg0 = target PlaceId, arg1 = prev_event, imm = DMA_ROLE_*
+public const OP_CONTENT_CHECK: u8 = 134;   // INST_ERASED: arg0 = schema_id, arg1 = first_call_arg, imm = (flags<<8)|alg_kind
+public const OP_CARRIER_GROW: u8 = 135;    // dst = ValId, arg0 = carrier PlaceId, arg1 = delta/hi ValId, imm = (GROW_*<<16)|cap
+public const OP_READ_LINE: u8 = 136;       // dst = res ValId, arg0 = dest PlaceId, arg1 = count ValId, imm = LINE_RES_*
+public const OP_ENTRY_STACK: u8 = 137;     // INST_ERASED: arg0 = realization_id, arg1 = wcsu_limit, imm = 0
+public const OP_CRITICAL_SECTION: u8 = 138;// arg0 = scope_id, imm = (is_exit<<8)|(suspends_false<<1)|affinity_req
+
+// M17 imm & role constants:
+public const ACT_OP_PARK: u64       = 0;
+public const ACT_OP_UNASSIGNED: u64 = 1; // Always rejected (encoding.md)
+public const ACT_OP_PREPARE: u64    = 2;
+public const ACT_OP_STEP_FIXED: u64 = 3;
+public const ACT_OP_RESUME: u64     = 4;
+public const ACT_OP_STEP_SPLIT: u64 = 5;
+
+public const TASK_CTL_CANCEL: u64 = 1;
+public const TASK_CTL_FINISH: u64 = 2;
+
+public const CROSS_ADDR_EXPOSED: u8  = 1;
+public const CROSS_RETAINED_HOME: u8 = 2;
+public const CROSS_IN_CRIT_SEC: u8   = 4;
+public const CROSS_AFFINITY_OK: u8   = 8;
+
+public const DMA_DIR_READ: u64  = 1;
+public const DMA_DIR_WRITE: u64 = 2;
+public const DMA_DIR_BIDIR: u64 = 3;
+
+public const DMA_ROLE_PUBLICATION: u64  = 1;
+public const DMA_ROLE_CACHE_MAINT: u64  = 2;
+public const DMA_ROLE_NOTIFICATION: u64 = 3;
+public const DMA_ROLE_COMPLETION: u64   = 4;
+public const DMA_ROLE_ACQUISITION: u64  = 5;
+
+public const CONT_CHK_NESTED_SEP: u64     = 1;
+public const CONT_CHK_SPACE_MISMATCH: u64 = 2;
+public const CONT_CHK_CONSERVED_OK: u64   = 4;
+public const CONT_CHK_OLD_USED: u64       = 8;
+public const CONT_CHK_VERIFY_ARGS: u64    = 16;
+
+public const GROW_INIT_ZERO: u64         = 0;
+public const GROW_PUSH: u64              = 1;
+public const GROW_LOOP_APPEND: u64       = 2;
+public const GROW_UNCONSTRAINED_PROD: u64 = 3;
+public const GROW_BORROW_SLICE: u64      = 4;
+
+public const LINE_RES_INVALID: u64       = 0; // Never returned normally (bounded_input.md)
+public const LINE_RES_COMPLETE: u64      = 1;
+public const LINE_RES_EOF: u64           = 2;
+public const LINE_RES_FULL: u64          = 3;
+public const LINE_RES_ERROR: u64         = 4;
+public const LINE_RES_USE_UTF8: u64      = 5; // Assert UTF-8 valid on dest
+public const LINE_RES_VALIDATE_UTF8: u64 = 6; // Re-validate UTF-8 on dest
 
 // OP_REFLECT_QUERY imm codes:
 public const REFLECT_Q_SCHEMA: u64    = 1;
@@ -884,6 +949,16 @@ public data Block [copy] {
     term_inst: u64;  // Terminating InstId (OP_RETURN, etc.).
 }
 
+public data SuspensionCrossing [copy] {
+    inst_id: u16;
+    plan: u8;          // ACT_PLAN_FIXED(1) / ACT_PLAN_SPLIT(2)
+    flags: u8;         // CROSS_*
+    live_loan_mask: u32;
+    live_claim_mask: u32;
+    req_tag: u32;
+    reply_tag: u32;
+}
+
 public data FlatIR {
     // Lowered representation for ONE machine (reset between machines):
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
@@ -905,6 +980,16 @@ public data FlatIR {
     erased_mode: u8;      // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
     has_borrow: u8;       // 1 if any borrow/reborrow/slice op was pushed (O(1) NLL gate in Pass 3).
     has_m16_ops: u8;      // 1 if any M16 op (110..=120) was pushed (0 new arrays in FlatIR).
+    // M17 6 single-byte fast-path gate flags (Layers 1..9 pay 0 cycles):
+    has_suspend: u8;
+    has_act_claim: u8;
+    has_run_op: u8;
+    has_device_op: u8;
+    has_content_op: u8;
+    has_bounded_growth: u8;
+    // Compact 16-entry suspension crossing table (~320 B, O(1) reset):
+    crossings: [SuspensionCrossing; 16];
+    crossing_count: u8;
     blocks: [Block; 32];  // :IrSentinelZero — live entries 1..=block_count.
     block_count: u64;     // Always <= 31.
     cur_blk: u64;         // Active BlockId being appended to (0 if closed).
@@ -1132,6 +1217,13 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.erased_mode = 0;
     ir.has_borrow = 0;
     ir.has_m16_ops = 0;
+    ir.has_suspend = 0;
+    ir.has_act_claim = 0;
+    ir.has_run_op = 0;
+    ir.has_device_op = 0;
+    ir.has_content_op = 0;
+    ir.has_bounded_growth = 0;
+    ir.crossing_count = 0;
     ir.block_count = 0;
     ir.cur_blk = 0;
     ir.cur_blk_start = 0;
@@ -1329,11 +1421,47 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
             true -> { ir.has_m16_ops = 1; },
             _ -> {}
         };
+        match ins.op {
+            121 -> { ir.has_suspend = 1; },
+            122 -> { ir.has_suspend = 1; },
+            123 -> { ir.has_suspend = 1; },
+            124 -> { ir.has_suspend = 1; },
+            138 -> { ir.has_suspend = 1; },
+            125 -> { ir.has_act_claim = 1; },
+            126 -> { ir.has_act_claim = 1; },
+            127 -> { ir.has_run_op = 1; },
+            128 -> { ir.has_run_op = 1; },
+            129 -> { ir.has_run_op = 1; },
+            130 -> { ir.has_run_op = 1; },
+            131 -> { ir.has_run_op = 1; },
+            132 -> { ir.has_device_op = 1; },
+            133 -> { ir.has_device_op = 1; },
+            134 -> { ir.has_content_op = 1; },
+            137 -> { ir.has_content_op = 1; },
+            135 -> { ir.has_bounded_growth = 1; },
+            136 -> { ir.has_bounded_growth = 1; },
+            _   -> {}
+        };
         next
     }
     machine fail_i(ir: @mutable FlatIR, pos: u64) -> u64 {
         _ = fail_ir(ir, pos);
         0
+    }
+}
+
+public machine push_crossing(ir: @mutable FlatIR, c: SuspensionCrossing) -> u64 {
+    let cur: u64 = ir.crossing_count as u64;
+    transition cur < 15 {
+        true -> write_cr(ir, c, cur),
+        _ -> 0
+    }
+    machine write_cr(ir: @mutable FlatIR, c: SuspensionCrossing, cur: u64) -> u64
+    requires cur < 15 {
+        let next: u64 = cur + 1;
+        ir.crossings[next] = c;
+        ir.crossing_count = next as u8;
+        next
     }
 }
 

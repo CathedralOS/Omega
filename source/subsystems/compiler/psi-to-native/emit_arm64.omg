@@ -552,7 +552,31 @@ machine emit_a64_inst(ir: @|fir|::FlatIR, inst: |fir|::Inst, out: @mutable |emit
         116 -> emit_m16_sel(pc, inst, out),     // OP_MACHINE_ADDR: adr x9, #0
         117 -> emit_m16_imm(pc, inst.dst, 64, out),       // OP_CODE_LAYOUT
         120 -> emit_m16_imm(pc, inst.dst, inst.imm, out), // OP_FIXED_ARR_LEN
+        125 -> emit_m17_claim_a64(inst.imm, out),         // OP_ACT_CLAIM: sub sp, sp, #aligned
+        126 -> emit_m17_rel_a64(inst.imm, out),           // OP_ACT_RELEASE: add sp, sp, #aligned
+        133 -> emit_m17_dmb_a64(inst.imm & 15, out),      // OP_DMA_BARRIER: dmb ishst/sy/ishld
         _  -> true
+    }
+    machine emit_m17_claim_a64(bound: u64, out: @mutable |emit|::OutputBuffer) -> bool {
+        let al: u64 = match bound <= 4080 { true -> (((bound + 15) / 16) * 16), _ -> 16 };
+        // SUB sp, sp, #al = 0xD10003FF | ((al & 4095) << 10)
+        emit_word(out, (3506439167u32 | (((al & 4095) as u32) << 10)))
+    }
+    machine emit_m17_rel_a64(bound: u64, out: @mutable |emit|::OutputBuffer) -> bool {
+        let al: u64 = match bound <= 4080 { true -> (((bound + 15) / 16) * 16), _ -> 16 };
+        // ADD sp, sp, #al = 0x910003FF | ((al & 4095) << 10)
+        emit_word(out, (2432697343u32 | (((al & 4095) as u32) << 10)))
+    }
+    machine emit_m17_dmb_a64(role: u64, out: @mutable |emit|::OutputBuffer) -> bool {
+        // Real non-erased ARM64 barriers: DMB ISHST (0xD5033ABF), DMB SY (0xD5033FBF), DMB ISHLD (0xD50339BF)
+        transition role {
+            1 -> emit_word(out, 3573758655u32), // Publication -> DMB ISHST
+            2 -> emit_word(out, 3573759935u32), // CacheMaintenance -> DMB SY
+            3 -> emit_word(out, 3573758655u32), // Notification -> DMB ISHST
+            4 -> emit_word(out, 3573758399u32), // Completion -> DMB ISHLD
+            5 -> emit_word(out, 3573758399u32), // Acquisition -> DMB ISHLD
+            _ -> false
+        }
     }
     machine emit_m16_sel(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
         // ADR x9, #0 = 0x10000009 (268435465)

@@ -2408,6 +2408,61 @@ machine emit_m16_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins
     }
 }
 
+// --- M17 Native x86-64 Emitters (suspension frames, LIFO stack claims, O(1) Run math, real DMA barriers) ---
+
+machine emit_m17_op(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool {
+    transition ins.op {
+        121 -> emit_m17_imm(out, vb, ins.dst, ins.arg0),      // OP_PARK (Fixed/Split crossing save)
+        122 -> true,                                          // OP_TASK_START (descriptor handoff)
+        123 -> emit_m17_imm(out, vb, ins.dst, ins.imm),       // OP_TASK_CONTROL
+        124 -> emit_m17_imm(out, vb, ins.dst, ins.imm >> 8),  // OP_ACT_OP
+        125 -> emit_act_claim_x64(out, ins.imm),              // OP_ACT_CLAIM: sub rsp, align16(bound)
+        126 -> emit_act_rel_x64(out, ins.imm),                // OP_ACT_RELEASE: add rsp, align16(bound)
+        127 -> true,                                          // OP_RUN_INIT (O(1) descriptor)
+        128 -> emit_m17_imm(out, vb, ins.dst, 0),             // OP_RUN_EXTRACT (O(1) descriptor)
+        129 -> true,                                          // OP_RUN_SPLIT (O(1) descriptor math)
+        130 -> true,                                          // OP_RUN_MERGE (O(1) descriptor math)
+        131 -> true,                                          // OP_RUN_RELOCATE (O(1) descriptor)
+        132 -> emit_m17_imm(out, vb, ins.dst, ins.imm & 15),  // OP_DMA_LOAN
+        133 -> emit_dma_barrier_x64(out, ins.imm & 15),       // OP_DMA_BARRIER: sfence/mfence/lfence
+        134 -> true,                                          // OP_CONTENT_CHECK (erased)
+        135 -> true,                                          // OP_CARRIER_GROW
+        136 -> emit_m17_imm(out, vb, ins.dst, ins.imm & 15),  // OP_READ_LINE
+        137 -> true,                                          // OP_ENTRY_STACK (erased)
+        138 -> true,                                          // OP_CRITICAL_SECTION (erased)
+        _   -> false
+    }
+    machine emit_m17_imm(out: @mutable OutputBuffer, vb: u64, dst: u64, imm: u64) -> bool {
+        transition {
+            dst == 0 -> true,
+            vb <= 8192 && dst <= 512 -> (push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, imm)
+                && emit_rbp_byte(out, 137, val_off(vb, dst))),
+            _ -> false
+        }
+    }
+    machine emit_act_claim_x64(out: @mutable OutputBuffer, bound: u64) -> bool {
+        let aligned: u64 = match bound <= 1048576 { true -> (((bound + 15) / 16) * 16), _ -> 16 };
+        // 48 81 EC <imm32> => sub rsp, aligned
+        push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 236) && push_u32_le(out, aligned as u32)
+    }
+    machine emit_act_rel_x64(out: @mutable OutputBuffer, bound: u64) -> bool {
+        let aligned: u64 = match bound <= 1048576 { true -> (((bound + 15) / 16) * 16), _ -> 16 };
+        // 48 81 C4 <imm32> => add rsp, aligned
+        push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 196) && push_u32_le(out, aligned as u32)
+    }
+    machine emit_dma_barrier_x64(out: @mutable OutputBuffer, role: u64) -> bool {
+        // Real non-erased x86-64 barriers: 0F AE F8 (sfence), 0F AE F0 (mfence), 0F AE E8 (lfence)
+        transition role {
+            1 -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 248)), // Publication -> sfence
+            2 -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 240)), // CacheMaintenance -> mfence
+            3 -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 248)), // Notification -> sfence
+            4 -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 232)), // Completion -> lfence
+            5 -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 232)), // Acquisition -> lfence
+            _ -> false
+        }
+    }
+}
+
 public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, abi: u8, out: @mutable OutputBuffer) -> bool {
     // Fail-closed gate: NEVER emit bytes unless Pass 3 returned CheckState.ok == true!
     transition ir.ok && cs.ok && ir.place_count <= 128 && ir.val_count <= 512 && ir.block_count > 0 && ir.block_count < 32 && (abi == ABI_WIN64 || abi == ABI_SYSV64) {
@@ -3364,6 +3419,24 @@ machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, in
             118 -> true,                                          // OP_ADDR_BOUND_CHK (erased)
             119 -> true,                                          // OP_WITNESS_LOAN (erased)
             120 -> emit_m16_op(ir, out, vb, ins),                 // OP_FIXED_ARR_LEN
+            121 -> emit_m17_op(out, vb, ins),                     // OP_PARK
+            122 -> emit_m17_op(out, vb, ins),                     // OP_TASK_START
+            123 -> emit_m17_op(out, vb, ins),                     // OP_TASK_CONTROL
+            124 -> emit_m17_op(out, vb, ins),                     // OP_ACT_OP
+            125 -> emit_m17_op(out, vb, ins),                     // OP_ACT_CLAIM
+            126 -> emit_m17_op(out, vb, ins),                     // OP_ACT_RELEASE
+            127 -> emit_m17_op(out, vb, ins),                     // OP_RUN_INIT
+            128 -> emit_m17_op(out, vb, ins),                     // OP_RUN_EXTRACT
+            129 -> emit_m17_op(out, vb, ins),                     // OP_RUN_SPLIT
+            130 -> emit_m17_op(out, vb, ins),                     // OP_RUN_MERGE
+            131 -> emit_m17_op(out, vb, ins),                     // OP_RUN_RELOCATE
+            132 -> emit_m17_op(out, vb, ins),                     // OP_DMA_LOAN
+            133 -> emit_m17_op(out, vb, ins),                     // OP_DMA_BARRIER
+            134 -> true,                                          // OP_CONTENT_CHECK (erased)
+            135 -> true,                                          // OP_CARRIER_GROW
+            136 -> emit_m17_op(out, vb, ins),                     // OP_READ_LINE
+            137 -> true,                                          // OP_ENTRY_STACK (erased)
+            138 -> true,                                          // OP_CRITICAL_SECTION (erased)
             _  -> false
         }
     }

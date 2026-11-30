@@ -151,6 +151,23 @@ public const CHK_ADDR_PROOF_ONLY: u8          = 106;
 public const CHK_ALIGN_EMPTY_SLICE: u8        = 107;
 public const CHK_ADDR_BOUND_OVERFLOW: u8      = 108;
 public const CHK_CODE_LAYOUT_CONST: u8        = 109;
+// M17 Async suspension runtime & advanced resources (110..=125):
+public const CHK_SUSP_LOAN_INVALID: u8        = 110;
+public const CHK_SUSP_AFFINITY_VIOLATION: u8  = 111;
+public const CHK_CARRY_FORBIDDEN: u8          = 112;
+public const CHK_TASK_AUTHORITY: u8           = 113;
+public const CHK_TASK_PLAN_MISMATCH: u8       = 114;
+public const CHK_ACT_CLAIM_ORDER: u8          = 115;
+public const CHK_ACT_CLAIM_BOUND: u8          = 116;
+public const CHK_RUN_CUSTODY: u8              = 117;
+public const CHK_DMA_CONFINEMENT: u8          = 118;
+public const CHK_DMA_ORDERING_ROLE: u8        = 119;
+public const CHK_CONTENT_PROJECTION: u8       = 120;
+public const CHK_CONTENT_CONSERVATION: u8     = 121;
+public const CHK_GROWTH_UNBOUNDED: u8         = 122;
+public const CHK_INPUT_INVALID_RESULT: u8     = 123;
+public const CHK_ENTRY_STACK_INVALID: u8      = 124;
+public const CHK_ENTRY_STACK_WCSU: u8         = 125;
 
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
 public const FLT_KNOWN_FINITE: u8  = 1;
@@ -277,6 +294,28 @@ public data CheckState {
     witness_loan_count: u8;        // <= 31
     param_write_mask: u64;         // Published per-param field write bitmask for this machine
 
+    // M17 per-machine tracking (< 2.5 KiB, O(1) dirty-gated reset; 0 bytes added to CfgStates!):
+    act_claim_place: [u16; 16];    // LIFO stack of active activation claim PlaceIds
+    act_claim_bound: [u32; 16];    // Static bound bytes per active claim
+    run_count_val: [u16; 128];     // ValId (or 0) holding element count for Run PlaceId
+    run_stride: [u8; 128];         // Element footprint in bytes (0 = ZST) for Run PlaceId
+    run_live_flags: [u8; 128];     // bit 0 = Run::Live, bit 1 = ZST-occupied, bit 2 = consumed
+    dev_loan_dir: [u8; 32];        // DMA direction (0=none, 1=read, 2=write, 3=bidir)
+    dev_loan_place: [u16; 32];     // Backing PlaceId per DMA loan
+    dev_loan_pub_ver: [u16; 32];   // Captured place_write_ver at Publication event
+    dev_loan_role_mask: [u8; 32];  // Completed DMA ordering roles bitmask
+    carrier_cap: [u32; 128];       // Fixed capacity N for FixedVec<T, N> PlaceId
+    carrier_len_val: [u16; 128];   // Current live_len ValId (or 0)
+    carrier_len_hi: [u32; 128];    // Proved upper bound on live_len
+    place_write_ver: [u16; 128];   // Monotonic CPU write version per PlaceId
+    place_utf8_valid: [u8; 128];   // 1 if byte buffer is currently UTF-8 validated
+    act_claim_depth: u8;           // Current LIFO depth (0..=16)
+    dev_loan_count: u8;            // <= 31
+    crit_sec_depth: u8;            // Active non-suspending critical section depth
+    crit_sec_affinity: u8;         // Active execution-context affinity requirement
+    m17_dirty: u8;                 // 1 if any M17 array touched (O(1) clean skip in reset!)
+    act_claim_wcsu: u32;           // Peak simultaneous claim bound sum
+
     // High-water marks for O(active) reset_check_state:
     dirty_places: u64;
     dirty_vals: u64;
@@ -295,6 +334,8 @@ public machine reset_check_state(cs: @mutable CheckState) {
     let dl: u64 = cs.dirty_loans;
     let doc: u64 = cs.opening_count as u64;
     let dwc: u64 = cs.witness_loan_count as u64;
+    let m17d: u8 = cs.m17_dirty;
+    let ddev: u64 = cs.dev_loan_count as u64;
     cs.ok = false;
     cs.err_kind = CHK_OK;
     cs.err_inst = 0;
@@ -331,11 +372,68 @@ public machine reset_check_state(cs: @mutable CheckState) {
     cs.opening_count = 0;
     cs.witness_loan_count = 0;
     cs.param_write_mask = 0;
+    cs.act_claim_depth = 0;
+    cs.dev_loan_count = 0;
+    cs.crit_sec_depth = 0;
+    cs.crit_sec_affinity = 0;
+    cs.m17_dirty = 0;
+    cs.act_claim_wcsu = 0;
     match dp > 0 { true -> clear_places(cs, 1, dp), _ -> {} };
     match dv > 0 { true -> clear_vals(cs, 1, dv), _ -> {} };
     match dl > 0 { true -> clear_loans(cs, 1, dl), _ -> {} };
     match doc > 0 { true -> clear_openings(cs, 1, doc), _ -> {} };
     match dwc > 0 { true -> clear_wloans(cs, 1, dwc), _ -> {} };
+    match m17d != 0 { true -> clear_m17(cs, dp, ddev), _ -> {} };
+
+    machine clear_m17(cs: @mutable CheckState, dp: u64, ddev: u64) {
+        clear_m17_p(cs, 1, dp);
+        clear_m17_d(cs, 1, ddev);
+        clear_m17_c(cs, 0);
+    }
+    machine clear_m17_p(cs: @mutable CheckState, i: u64, lim: u64) {
+        transition i <= lim && i < 128 {
+            true -> step_mp(cs, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_mp(cs: @mutable CheckState, i: u64, lim: u64)
+    requires i < 128 {
+        cs.run_count_val[i] = 0;
+        cs.run_stride[i] = 0;
+        cs.run_live_flags[i] = 0;
+        cs.carrier_cap[i] = 0;
+        cs.carrier_len_val[i] = 0;
+        cs.carrier_len_hi[i] = 0;
+        cs.place_write_ver[i] = 0;
+        cs.place_utf8_valid[i] = 0;
+        transition { _ -> clear_m17_p(cs, i + 1, lim) }
+    }
+    machine clear_m17_d(cs: @mutable CheckState, i: u64, lim: u64) {
+        transition i <= lim && i < 32 {
+            true -> step_md(cs, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_md(cs: @mutable CheckState, i: u64, lim: u64)
+    requires i < 32 {
+        cs.dev_loan_dir[i] = 0;
+        cs.dev_loan_place[i] = 0;
+        cs.dev_loan_pub_ver[i] = 0;
+        cs.dev_loan_role_mask[i] = 0;
+        transition { _ -> clear_m17_d(cs, i + 1, lim) }
+    }
+    machine clear_m17_c(cs: @mutable CheckState, i: u64) {
+        transition i < 16 {
+            true -> step_mc(cs, i),
+            _ -> {}
+        }
+    }
+    machine step_mc(cs: @mutable CheckState, i: u64)
+    requires i < 16 {
+        cs.act_claim_place[i] = 0;
+        cs.act_claim_bound[i] = 0;
+        transition { _ -> clear_m17_c(cs, i + 1) }
+    }
 
     machine clear_openings(cs: @mutable CheckState, i: u64, lim: u64) {
         transition i <= lim && i < 32 {
@@ -1422,6 +1520,7 @@ machine check_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         let is_init: bool = (cs.place_init_mask[pid] & all_m) == all_m;
         let miss_err: u8 = match ps == PSTATE_MOVED || ps == PSTATE_PARTIAL { true -> CHK_USE_AFTER_MOVE, _ -> CHK_UNINIT_READ };
         transition {
+            ir.has_device_op != 0 && has_dma_conflict(cs, pid, false) -> reject(cs, CHK_DMA_CONFINEMENT, idx, ins.src_tok),
             !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, true, false) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             cs.loan_count > 0 && has_loan_conflict(cs, pid, all_m, false) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             !is_init -> reject(cs, miss_err, idx, ins.src_tok),
@@ -1562,6 +1661,7 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         let all_m: u64 = all_fields_mask(ir, pid);
         let allowed: bool = (cs.place_live[slot] == 0 && cs.place_state[pid] == PSTATE_UNINIT) || ir.places[pid].mutable_flag == 1;
         transition {
+            ir.has_device_op != 0 && has_dma_conflict(cs, pid, true) -> reject(cs, CHK_DMA_CONFINEMENT, idx, ins.src_tok),
             cs.witness_loan_count > 0 && is_witness_loaned(cs, pid) -> reject(cs, CHK_WITNESS_LOAN_MUTATED, idx, ins.src_tok),
             cs.place_state[pid] != PSTATE_UNINIT && !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, false, true) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             cs.loan_count > 0 && has_loan_conflict(cs, pid, all_m, true) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
@@ -1589,6 +1689,14 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
     machine apply_store_m16(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, slot: u64, vid: u64, all_m: u64, cs: @mutable CheckState) -> bool
     requires pid < 128, slot < 128, vid < 512 {
         match cs.place_ver[pid] < 65535 { true -> { cs.place_ver[pid] = cs.place_ver[pid] + 1; }, _ -> {} };
+        match ir.has_device_op != 0 || ir.has_bounded_growth != 0 {
+            true -> {
+                cs.m17_dirty = 1;
+                match cs.place_write_ver[pid] < 65535 { true -> { cs.place_write_ver[pid] = cs.place_write_ver[pid] + 1; }, _ -> {} };
+                cs.place_utf8_valid[pid] = 0;
+            },
+            _ -> {}
+        };
         match ir.places[pid].kind == |fir|::PLACE_PARAM && pid < 64 { true -> { cs.param_write_mask = cs.param_write_mask | (1u64 << pid); }, _ -> {} };
         apply_store(prog, ir, pid, slot, vid, all_m, cs)
     }
@@ -1677,6 +1785,7 @@ machine check_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
         let ps: u8 = cs.place_state[pid];
         let miss_err: u8 = match ps == PSTATE_MOVED || ps == PSTATE_PARTIAL { true -> CHK_USE_AFTER_MOVE, _ -> CHK_UNINIT_READ };
         transition {
+            ir.has_device_op != 0 && has_dma_conflict(cs, pid, false) -> reject(cs, CHK_DMA_CONFINEMENT, idx, ins.src_tok),
             !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, true, false) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             f_idx >= fc || base == 0 || base >= 128 || f_idx >= 128 || mask == 0 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
             (cs.place_init_mask[pid] & mask) != mask -> reject(cs, miss_err, idx, ins.src_tok),
@@ -2020,7 +2129,40 @@ machine check_wrap_bin_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState)
 
 // 2-state sweep verifying zero live [linear] obligations and zero open restoration windows at OP_RETURN.
 machine check_return_obligations(ir: @|fir|::FlatIR, idx: u64, pos: u64, cs: @mutable CheckState) -> bool {
-    walk(ir, idx, pos, 1, cs) && walk_lender_domains(idx, pos, 1, cs)
+    let base_ok: bool = walk(ir, idx, pos, 1, cs) && walk_lender_domains(idx, pos, 1, cs);
+    transition {
+        !base_ok -> false,
+        ir.has_act_claim != 0 && cs.act_claim_depth > 0 -> reject(cs, CHK_ACT_CLAIM_ORDER, idx, pos),
+        ir.has_run_op != 0 && has_live_run(ir, 1, cs) -> reject(cs, CHK_RUN_CUSTODY, idx, pos),
+        ir.has_device_op != 0 && has_active_dma_loan(1, cs) -> reject(cs, CHK_DMA_CONFINEMENT, idx, pos),
+        _ -> true
+    }
+    machine has_live_run(ir: @|fir|::FlatIR, p: u64, cs: @CheckState) -> bool {
+        transition p <= ir.place_count && p < 128 {
+            true -> step_lr(ir, p, cs),
+            _ -> false
+        }
+    }
+    machine step_lr(ir: @|fir|::FlatIR, p: u64, cs: @CheckState) -> bool
+    requires p < 128 {
+        transition (cs.run_live_flags[p] & 1) != 0 && (cs.run_live_flags[p] & 4) == 0 {
+            true -> true,
+            _ -> has_live_run(ir, p + 1, cs)
+        }
+    }
+    machine has_active_dma_loan(d: u64, cs: @CheckState) -> bool {
+        transition d <= (cs.dev_loan_count as u64) && d < 32 {
+            true -> step_dl(d, cs),
+            _ -> false
+        }
+    }
+    machine step_dl(d: u64, cs: @CheckState) -> bool
+    requires d < 32 {
+        transition cs.dev_loan_dir[d] != 0 {
+            true -> true,
+            _ -> has_active_dma_loan(d + 1, cs)
+        }
+    }
     machine walk(ir: @|fir|::FlatIR, idx: u64, pos: u64, p: u64, cs: @mutable CheckState) -> bool {
         transition p <= ir.place_count && p < 128 {
             true -> step(ir, idx, pos, p, cs),
@@ -6570,6 +6712,795 @@ public machine publish_write_frame(prog: @mutable |arena|::ProgramArena, ir: @|f
 }
 
 // Standalone acyclic single-instruction checker dispatch (O(1) subject switch, keeps check_linear_block 2-state).
+// --- M17 Async Suspension Runtime & Advanced Resources Pass 3 Checkers (opcodes 121..=138) ---
+
+machine has_dma_conflict(cs: @CheckState, pid: u64, is_write: bool) -> bool {
+    walk(cs, pid, is_write, 1)
+    machine walk(cs: @CheckState, pid: u64, is_write: bool, d: u64) -> bool {
+        transition d <= (cs.dev_loan_count as u64) && d < 32 {
+            true -> step(cs, pid, is_write, d),
+            _ -> false
+        }
+    }
+    machine step(cs: @CheckState, pid: u64, is_write: bool, d: u64) -> bool
+    requires d < 32 {
+        let dir: u8 = cs.dev_loan_dir[d];
+        let match_p: bool = (cs.dev_loan_place[d] as u64) == pid;
+        transition {
+            match_p && dir == 2 -> true,
+            match_p && dir == 1 && is_write -> true,
+            _ -> walk(cs, pid, is_write, d + 1)
+        }
+    }
+}
+
+machine find_active_dma_slot(cs: @CheckState, pid: u64) -> u64 {
+    walk(cs, pid, 1)
+    machine walk(cs: @CheckState, pid: u64, d: u64) -> u64 {
+        transition d <= (cs.dev_loan_count as u64) && d < 32 {
+            true -> step(cs, pid, d),
+            _ -> 0
+        }
+    }
+    machine step(cs: @CheckState, pid: u64, d: u64) -> u64
+    requires d < 32 {
+        transition cs.dev_loan_dir[d] != 0 && (cs.dev_loan_place[d] as u64) == pid {
+            true -> d,
+            _ -> walk(cs, pid, d + 1)
+        }
+    }
+}
+
+machine check_m17_park(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let flags: u8 = (ins.imm & 255) as u8;
+    let susp_ok: bool = ir.decl_id == 0 || ir.decl_id > prog.decl_count || ir.decl_id >= 512
+        || (prog.effects.decl_op_flags[ir.decl_id] & |arena|::EFF_SUSPENDS) != 0;
+    let addr_unstable: bool = (flags & |fir|::CROSS_ADDR_EXPOSED) != 0 && (flags & |fir|::CROSS_RETAINED_HOME) == 0;
+    let aff_bad: bool = cs.crit_sec_affinity != 0 && (flags & |fir|::CROSS_AFFINITY_OK) == 0;
+    transition {
+        !susp_ok -> reject(cs, CHK_EFFECT_SUSPENDS, idx, ins.src_tok),
+        cs.crit_sec_depth > 0 -> reject(cs, CHK_SUSP_AFFINITY_VIOLATION, idx, ins.src_tok),
+        aff_bad -> reject(cs, CHK_SUSP_AFFINITY_VIOLATION, idx, ins.src_tok),
+        addr_unstable -> reject(cs, CHK_SUSP_LOAN_INVALID, idx, ins.src_tok),
+        has_open_rest(ir, 1, cs) -> reject(cs, CHK_SUSP_LOAN_INVALID, idx, ins.src_tok),
+        ir.has_device_op != 0 && (flags & |fir|::CROSS_RETAINED_HOME) == 0 && has_live_dma(1, cs) -> reject(cs, CHK_SUSP_LOAN_INVALID, idx, ins.src_tok),
+        _ -> seed_dst(ins.dst, cs)
+    }
+    machine has_open_rest(ir: @|fir|::FlatIR, p: u64, cs: @CheckState) -> bool {
+        transition p <= ir.place_count && p < 128 {
+            true -> step_r(ir, p, cs),
+            _ -> false
+        }
+    }
+    machine step_r(ir: @|fir|::FlatIR, p: u64, cs: @CheckState) -> bool
+    requires p < 128 {
+        transition cs.place_rest_mask[p] != 0 {
+            true -> true,
+            _ -> has_open_rest(ir, p + 1, cs)
+        }
+    }
+    machine has_live_dma(d: u64, cs: @CheckState) -> bool {
+        transition d <= (cs.dev_loan_count as u64) && d < 32 {
+            true -> step_d(d, cs),
+            _ -> false
+        }
+    }
+    machine step_d(d: u64, cs: @CheckState) -> bool
+    requires d < 32 {
+        transition cs.dev_loan_dir[d] != 0 {
+            true -> true,
+            _ -> has_live_dma(d + 1, cs)
+        }
+    }
+    machine seed_dst(dst: u64, cs: @mutable CheckState) -> bool {
+        match dst > 0 && dst < 512 {
+            true -> {
+                cs.val_lo[dst] = 0;
+                cs.val_hi[dst] = 18446744073709551615;
+                cs.val_lo_neg[dst] = 0;
+                cs.val_hi_neg[dst] = 0;
+                cs.val_known[dst] = 1;
+            },
+            _ -> {}
+        };
+        true
+    }
+}
+
+machine check_m17_task_start(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let auth: u64 = ins.arg1;
+    let plan: u8 = (ins.imm & 255) as u8;
+    let auth_ok: bool = auth > 0 && auth <= ir.place_count && auth < 128 && cs.place_live[auth] == 1;
+    let plan_valid: bool = plan == |arena|::ACT_PLAN_FIXED || plan == |arena|::ACT_PLAN_SPLIT;
+    transition {
+        !auth_ok -> reject(cs, CHK_TASK_AUTHORITY, idx, ins.src_tok),
+        !plan_valid -> reject(cs, CHK_TASK_PLAN_MISMATCH, idx, ins.src_tok),
+        !plan_matches_table(prog, ins.arg0, plan, 1) -> reject(cs, CHK_TASK_PLAN_MISMATCH, idx, ins.src_tok),
+        _ -> mark_task(ir, ins.dst, cs)
+    }
+    machine plan_matches_table(prog: @|arena|::ProgramArena, wd: u64, plan: u8, i: u64) -> bool {
+        transition i <= prog.act_plans.count && i < 64 {
+            true -> step_pm(prog, wd, plan, i),
+            _ -> true
+        }
+    }
+    machine step_pm(prog: @|arena|::ProgramArena, wd: u64, plan: u8, i: u64) -> bool
+    requires i < 64 {
+        let eq: bool = prog.act_plans.storage_plan[i] == plan;
+        transition (prog.act_plans.worker_decl[i] as u64) == wd {
+            true -> eq,
+            _ -> plan_matches_table(prog, wd, plan, i + 1)
+        }
+    }
+    machine mark_task(ir: @|fir|::FlatIR, dst: u64, cs: @mutable CheckState) -> bool {
+        match dst > 0 && dst <= ir.place_count && dst < 128 {
+            true -> set_t(dst, cs),
+            _ -> {}
+        };
+        true
+    }
+    machine set_t(dst: u64, cs: @mutable CheckState)
+    requires dst < 128 {
+        cs.place_live[dst] = 1;
+        cs.place_state[dst] = PSTATE_INIT;
+        cs.place_init_mask[dst] = 1;
+        cs.place_linear_mask[dst] = 1;
+    }
+}
+
+machine check_m17_task_control(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let tp: u64 = ins.arg0;
+    let ctl: u64 = ins.imm;
+    transition tp > 0 && tp <= ir.place_count && tp < 128 {
+        true -> do_ctl(tp, ctl, ins, idx, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine do_ctl(tp: u64, ctl: u64, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool
+    requires tp < 128 {
+        let alive: bool = cs.place_live[tp] == 1 && (cs.place_linear_mask[tp] & 1) != 0;
+        transition {
+            !alive -> reject(cs, CHK_USE_AFTER_MOVE, idx, ins.src_tok),
+            ctl == |fir|::TASK_CTL_CANCEL -> true,
+            ctl == |fir|::TASK_CTL_FINISH -> consume_t(tp, ins.dst, cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine consume_t(tp: u64, dst: u64, cs: @mutable CheckState) -> bool
+    requires tp < 128 {
+        cs.place_linear_mask[tp] = 0;
+        cs.place_state[tp] = PSTATE_MOVED;
+        cs.place_init_mask[tp] = 0;
+        match dst > 0 && dst < 512 {
+            true -> { cs.val_lo[dst] = 0; cs.val_hi[dst] = 18446744073709551615; cs.val_known[dst] = 1; },
+            _ -> {}
+        };
+        true
+    }
+}
+
+machine check_m17_act_op(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let tag: u64 = (ins.imm >> 8) & 255;
+    let plan: u8 = (ins.imm & 255) as u8;
+    transition {
+        tag == |fir|::ACT_OP_UNASSIGNED -> reject(cs, CHK_TASK_PLAN_MISMATCH, idx, ins.src_tok),
+        tag == |fir|::ACT_OP_STEP_FIXED && plan != |arena|::ACT_PLAN_FIXED -> reject(cs, CHK_TASK_PLAN_MISMATCH, idx, ins.src_tok),
+        tag == |fir|::ACT_OP_STEP_SPLIT && plan != |arena|::ACT_PLAN_SPLIT -> reject(cs, CHK_TASK_PLAN_MISMATCH, idx, ins.src_tok),
+        tag == |fir|::ACT_OP_RESUME -> chk_resume(ir, ins, idx, cs),
+        tag == |fir|::ACT_OP_PARK || tag == |fir|::ACT_OP_PREPARE || tag == |fir|::ACT_OP_STEP_FIXED || tag == |fir|::ACT_OP_STEP_SPLIT -> ok_dst(ins.dst, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine chk_resume(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+        let cid: u64 = ins.arg0;
+        transition cid > 0 && cid <= (ir.crossing_count as u64) && cid < 16 {
+            true -> chk_reply(ir, cid, ins.arg1, ins.dst, idx, ins.src_tok, cs),
+            _ -> reject(cs, CHK_SUSP_LOAN_INVALID, idx, ins.src_tok)
+        }
+    }
+    machine chk_reply(ir: @|fir|::FlatIR, cid: u64, rtag: u64, dst: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires cid < 16 {
+        transition (ir.crossings[cid].reply_tag as u64) == rtag {
+            true -> ok_dst(dst, cs),
+            _ -> reject(cs, CHK_SUSP_LOAN_INVALID, idx, pos)
+        }
+    }
+    machine ok_dst(dst: u64, cs: @mutable CheckState) -> bool {
+        match dst > 0 && dst < 512 {
+            true -> { cs.val_lo[dst] = 0; cs.val_hi[dst] = 18446744073709551615; cs.val_known[dst] = 1; },
+            _ -> {}
+        };
+        true
+    }
+}
+
+machine check_m17_act_claim(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let bound: u64 = ins.imm;
+    let dst_p: u64 = ins.dst;
+    let comm_v: u64 = ins.arg0;
+    let wcsu_lim: u64 = ins.arg1;
+    let dep: u64 = cs.act_claim_depth as u64;
+    let comm_ok: bool = comm_v == 0
+        || (comm_v < 512 && cs.val_known[comm_v] == 1 && cs.val_lo_neg[comm_v] == 0 && cs.val_hi[comm_v] <= bound);
+    transition {
+        bound == 0 || bound > 1048576 || dst_p == 0 || dst_p >= 128 || dep >= 16 -> reject(cs, CHK_ACT_CLAIM_BOUND, idx, ins.src_tok),
+        !comm_ok -> reject(cs, CHK_ACT_CLAIM_BOUND, idx, ins.src_tok),
+        _ -> push_cl(dst_p, bound, wcsu_lim, dep, idx, ins.src_tok, cs)
+    }
+    machine push_cl(dst_p: u64, bound: u64, wcsu_lim: u64, dep: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dst_p < 128, dep < 16, bound <= 1048576 {
+        let cur_sum: u64 = sum_live_bounds(cs, 0, dep, 0);
+        let new_sum: u64 = cur_sum + bound;
+        transition wcsu_lim > 0 && new_sum > wcsu_lim {
+            true -> reject(cs, CHK_WCSU_EXCEEDED, idx, pos),
+            _ -> commit_cl(dst_p, bound, new_sum, dep, cs)
+        }
+    }
+    machine sum_live_bounds(cs: @CheckState, i: u64, dep: u64, acc: u64) -> u64
+    requires dep <= 16, acc <= 16777216 {
+        transition i < dep && i < 16 {
+            true -> step_sb(cs, i, dep, acc),
+            _ -> acc
+        }
+    }
+    machine step_sb(cs: @CheckState, i: u64, dep: u64, acc: u64) -> u64
+    requires i < 16, dep <= 16, acc <= 16777216 {
+        let b: u64 = cs.act_claim_bound[i] as u64;
+        transition b <= 1048576 && acc <= 15728640 {
+            true -> add_sb(cs, i, dep, acc, b),
+            _ -> acc
+        }
+    }
+    machine add_sb(cs: @CheckState, i: u64, dep: u64, acc: u64, b: u64) -> u64
+    requires i < 16, dep <= 16, b <= 1048576, acc <= 15728640 {
+        let nacc: u64 = acc + b;
+        sum_live_bounds(cs, i + 1, dep, nacc)
+    }
+    machine commit_cl(dst_p: u64, bound: u64, new_sum: u64, dep: u64, cs: @mutable CheckState) -> bool
+    requires dst_p < 128, dep < 16, bound <= 1048576 {
+        cs.m17_dirty = 1;
+        cs.act_claim_place[dep] = dst_p as u16;
+        cs.act_claim_bound[dep] = bound as u32;
+        cs.act_claim_depth = (dep + 1) as u8;
+        match new_sum > (cs.act_claim_wcsu as u64) && new_sum <= 4294967295 {
+            true -> { cs.act_claim_wcsu = new_sum as u32; },
+            _ -> {}
+        };
+        true
+    }
+}
+
+machine check_m17_act_release(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let dep: u64 = cs.act_claim_depth as u64;
+    transition dep >= 1 && dep <= 16 {
+        true -> chk_dep(ins.arg0, dep, idx, ins.src_tok, cs),
+        _ -> reject(cs, CHK_ACT_CLAIM_ORDER, idx, ins.src_tok)
+    }
+    machine chk_dep(p: u64, dep: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires dep >= 1, dep <= 16 {
+        let top: u64 = dep - 1;
+        transition (cs.act_claim_place[top] as u64) == p {
+            true -> pop_cl(top, cs),
+            _ -> reject(cs, CHK_ACT_CLAIM_ORDER, idx, pos)
+        }
+    }
+    machine pop_cl(top: u64, cs: @mutable CheckState) -> bool
+    requires top < 16 {
+        cs.act_claim_place[top] = 0;
+        cs.act_claim_bound[top] = 0;
+        cs.act_claim_depth = top as u8;
+        true
+    }
+}
+
+machine check_m17_run_op(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.op {
+        127 -> do_init(ins, idx, cs),
+        128 -> do_extract(ins, idx, cs),
+        129 -> do_split(ins, idx, cs),
+        130 -> do_merge(ins, idx, cs),
+        131 -> do_reloc(ins, idx, cs),
+        _   -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine do_init(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+        let dst: u64 = ins.dst;
+        let stride: u8 = (ins.imm & 255) as u8;
+        transition dst > 0 && dst < 128 && ins.arg1 > 0 {
+            true -> set_init(dst, ins.arg0, stride, cs),
+            _ -> reject(cs, CHK_RUN_CUSTODY, idx, ins.src_tok)
+        }
+    }
+    machine set_init(dst: u64, cnt_v: u64, stride: u8, cs: @mutable CheckState) -> bool
+    requires dst < 128 {
+        cs.m17_dirty = 1;
+        cs.run_stride[dst] = stride;
+        cs.run_live_flags[dst] = match stride == 0 { true -> 3, _ -> 1 };
+        cs.run_count_val[dst] = match cnt_v < 512 { true -> (cnt_v as u16), _ -> 0 };
+        true
+    }
+    machine do_extract(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+        let src: u64 = ins.arg0;
+        transition src > 0 && src < 128 {
+            true -> chk_ext(src, ins.dst, idx, ins.src_tok, cs),
+            _ -> reject(cs, CHK_RUN_CUSTODY, idx, ins.src_tok)
+        }
+    }
+    machine chk_ext(src: u64, dst: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires src < 128 {
+        let fl: u8 = cs.run_live_flags[src];
+        let cv: u64 = cs.run_count_val[src] as u64;
+        let is_one: bool = cv == 0 || (cv < 512 && cs.val_known[cv] == 1 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1);
+        transition (fl & 1) != 0 && (fl & 4) == 0 && is_one {
+            true -> done_ext(src, dst, cs),
+            _ -> reject(cs, CHK_RUN_CUSTODY, idx, pos)
+        }
+    }
+    machine done_ext(src: u64, dst: u64, cs: @mutable CheckState) -> bool
+    requires src < 128 {
+        cs.run_live_flags[src] = cs.run_live_flags[src] | 4;
+        match dst > 0 && dst < 512 {
+            true -> { cs.val_lo[dst] = 0; cs.val_hi[dst] = 18446744073709551615; cs.val_known[dst] = 1; },
+            _ -> {}
+        };
+        true
+    }
+    machine do_split(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+        let src: u64 = ins.arg0;
+        let cut: u64 = ins.arg1;
+        let lp: u64 = ins.dst;
+        let rp: u64 = (ins.imm >> 8) & 127;
+        transition src > 0 && src < 128 && lp > 0 && lp < 128 && rp > 0 && rp < 128 && cut > 0 && cut < 512 {
+            true -> chk_sp(src, cut, lp, rp, idx, ins.src_tok, cs),
+            _ -> reject(cs, CHK_RUN_CUSTODY, idx, ins.src_tok)
+        }
+    }
+    machine chk_sp(src: u64, cut: u64, lp: u64, rp: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires src < 128, lp < 128, rp < 128, cut < 512 {
+        let fl: u8 = cs.run_live_flags[src];
+        let cv: u64 = cs.run_count_val[src] as u64;
+        let cut_ok: bool = cs.val_known[cut] == 1 && cs.val_lo_neg[cut] == 0
+            && (cv == 0 || (cv < 512 && cs.val_known[cv] == 1 && cs.val_hi[cut] <= cs.val_lo[cv]));
+        transition (fl & 1) != 0 && (fl & 4) == 0 && cut_ok {
+            true -> done_sp(src, cut, lp, rp, cs),
+            _ -> reject(cs, CHK_RUN_CUSTODY, idx, pos)
+        }
+    }
+    machine done_sp(src: u64, cut: u64, lp: u64, rp: u64, cs: @mutable CheckState) -> bool
+    requires src < 128, lp < 128, rp < 128, cut < 512 {
+        let st: u8 = cs.run_stride[src];
+        let zbit: u8 = cs.run_live_flags[src] & 2;
+        cs.run_live_flags[src] = cs.run_live_flags[src] | 4;
+        cs.run_stride[lp] = st;
+        cs.run_stride[rp] = st;
+        cs.run_live_flags[lp] = 1 | zbit;
+        cs.run_live_flags[rp] = 1 | zbit;
+        cs.run_count_val[lp] = cut as u16;
+        cs.run_count_val[rp] = 0;
+        true
+    }
+    machine do_merge(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+        let lp: u64 = ins.arg0;
+        let rp: u64 = ins.arg1;
+        let dst: u64 = ins.dst;
+        let adj: u64 = (ins.imm >> 8) & 1;
+        transition lp > 0 && lp < 128 && rp > 0 && rp < 128 && dst > 0 && dst < 128 && lp != rp && adj == 1 {
+            true -> chk_mg(lp, rp, dst, idx, ins.src_tok, cs),
+            _ -> reject(cs, CHK_RUN_CUSTODY, idx, ins.src_tok)
+        }
+    }
+    machine chk_mg(lp: u64, rp: u64, dst: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires lp < 128, rp < 128, dst < 128 {
+        let fl: u8 = cs.run_live_flags[lp];
+        let fr: u8 = cs.run_live_flags[rp];
+        let ok: bool = (fl & 1) != 0 && (fl & 4) == 0 && (fr & 1) != 0 && (fr & 4) == 0
+            && cs.run_stride[lp] == cs.run_stride[rp];
+        transition ok {
+            true -> done_mg(lp, rp, dst, cs),
+            _ -> reject(cs, CHK_RUN_CUSTODY, idx, pos)
+        }
+    }
+    machine done_mg(lp: u64, rp: u64, dst: u64, cs: @mutable CheckState) -> bool
+    requires lp < 128, rp < 128, dst < 128 {
+        let st: u8 = cs.run_stride[lp];
+        let zbit: u8 = (cs.run_live_flags[lp] | cs.run_live_flags[rp]) & 2;
+        cs.run_live_flags[lp] = cs.run_live_flags[lp] | 4;
+        cs.run_live_flags[rp] = cs.run_live_flags[rp] | 4;
+        cs.run_stride[dst] = st;
+        cs.run_live_flags[dst] = 1 | zbit;
+        cs.run_count_val[dst] = 0;
+        true
+    }
+    machine do_reloc(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+        let src: u64 = ins.arg0;
+        let dst: u64 = ins.dst;
+        transition src > 0 && src < 128 && dst > 0 && dst < 128 && ins.arg1 > 0 {
+            true -> chk_rel(src, dst, idx, ins.src_tok, cs),
+            _ -> reject(cs, CHK_RUN_CUSTODY, idx, ins.src_tok)
+        }
+    }
+    machine chk_rel(src: u64, dst: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires src < 128, dst < 128 {
+        let fl: u8 = cs.run_live_flags[src];
+        transition (fl & 1) != 0 && (fl & 4) == 0 {
+            true -> done_rel(src, dst, cs),
+            _ -> reject(cs, CHK_RUN_CUSTODY, idx, pos)
+        }
+    }
+    machine done_rel(src: u64, dst: u64, cs: @mutable CheckState) -> bool
+    requires src < 128, dst < 128 {
+        cs.run_live_flags[src] = cs.run_live_flags[src] | 4;
+        cs.run_stride[dst] = cs.run_stride[src];
+        cs.run_live_flags[dst] = cs.run_live_flags[src] & 3;
+        cs.run_count_val[dst] = cs.run_count_val[src];
+        true
+    }
+}
+
+machine check_m17_dma_loan(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let is_comp: u64 = (ins.imm >> 8) & 1;
+    let conf_ok: u64 = (ins.imm >> 4) & 1;
+    let dir: u64 = ins.imm & 15;
+    let buf: u64 = ins.arg0;
+    transition is_comp == 0 {
+        true -> start_dma(buf, conf_ok, dir, ins.dst, idx, ins.src_tok, cs),
+        _ -> comp_dma(buf, idx, ins.src_tok, cs)
+    }
+    machine start_dma(buf: u64, conf_ok: u64, dir: u64, dst: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool {
+        let cnt: u64 = cs.dev_loan_count as u64;
+        transition conf_ok == 1 && dir >= 1 && dir <= 3 && buf > 0 && buf < 128 && cnt < 31 {
+            true -> write_dma(buf, dir as u8, dst, cnt, cs),
+            _ -> reject(cs, CHK_DMA_CONFINEMENT, idx, pos)
+        }
+    }
+    machine write_dma(buf: u64, dir: u8, dst: u64, cnt: u64, cs: @mutable CheckState) -> bool
+    requires buf < 128, cnt < 31 {
+        let next: u64 = cnt + 1;
+        cs.m17_dirty = 1;
+        cs.dev_loan_dir[next] = dir;
+        cs.dev_loan_place[next] = buf as u16;
+        cs.dev_loan_pub_ver[next] = cs.place_write_ver[buf];
+        cs.dev_loan_role_mask[next] = 0;
+        cs.dev_loan_count = next as u8;
+        match dst > 0 && dst < 512 {
+            true -> { cs.val_lo[dst] = next; cs.val_hi[dst] = next; cs.val_known[dst] = 1; },
+            _ -> {}
+        };
+        true
+    }
+    machine comp_dma(buf: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool {
+        let slot: u64 = find_active_dma_slot(cs, buf);
+        transition slot > 0 && slot < 32 {
+            true -> chk_comp(slot, idx, pos, cs),
+            _ -> reject(cs, CHK_DMA_CONFINEMENT, idx, pos)
+        }
+    }
+    machine chk_comp(slot: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires slot < 32 {
+        transition (cs.dev_loan_role_mask[slot] & 24) == 24 {
+            true -> clear_dma(slot, cs),
+            _ -> reject(cs, CHK_DMA_ORDERING_ROLE, idx, pos)
+        }
+    }
+    machine clear_dma(slot: u64, cs: @mutable CheckState) -> bool
+    requires slot < 32 {
+        cs.dev_loan_dir[slot] = 0;
+        true
+    }
+}
+
+machine check_m17_dma_barrier(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let role: u64 = ins.imm & 15;
+    let buf: u64 = ins.arg0;
+    let slot: u64 = find_active_dma_slot(cs, buf);
+    transition slot > 0 && slot < 32 && buf > 0 && buf < 128 {
+        true -> apply_role(slot, buf, role, idx, ins.src_tok, cs),
+        _ -> reject(cs, CHK_DMA_ORDERING_ROLE, idx, ins.src_tok)
+    }
+    machine apply_role(slot: u64, buf: u64, role: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires slot < 32, buf < 128 {
+        let m: u8 = cs.dev_loan_role_mask[slot];
+        let pub_fresh: bool = cs.dev_loan_pub_ver[slot] == cs.place_write_ver[buf];
+        transition {
+            role == |fir|::DMA_ROLE_PUBLICATION -> set_pub(slot, buf, m, cs),
+            role == |fir|::DMA_ROLE_CACHE_MAINT -> set_mask(slot, m | 2, cs),
+            role == |fir|::DMA_ROLE_NOTIFICATION && (m & 1) != 0 && pub_fresh -> set_mask(slot, m | 4, cs),
+            role == |fir|::DMA_ROLE_COMPLETION && (m & 4) != 0 -> set_mask(slot, m | 8, cs),
+            role == |fir|::DMA_ROLE_ACQUISITION && (m & 8) != 0 -> set_mask(slot, m | 16, cs),
+            _ -> reject(cs, CHK_DMA_ORDERING_ROLE, idx, pos)
+        }
+    }
+    machine set_pub(slot: u64, buf: u64, m: u8, cs: @mutable CheckState) -> bool
+    requires slot < 32, buf < 128 {
+        cs.dev_loan_pub_ver[slot] = cs.place_write_ver[buf];
+        cs.dev_loan_role_mask[slot] = m | 1;
+        true
+    }
+    machine set_mask(slot: u64, nm: u8, cs: @mutable CheckState) -> bool
+    requires slot < 32 {
+        cs.dev_loan_role_mask[slot] = nm;
+        true
+    }
+}
+
+machine check_m17_content(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let sid: u64 = ins.arg0;
+    let flags: u64 = ins.imm >> 8;
+    let alg: u8 = (ins.imm & 255) as u8;
+    transition sid > 0 && sid <= prog.content_schemas.count && sid < 64 {
+        true -> chk_schema(prog, ir, sid, flags, alg, ins, idx, cs),
+        _ -> reject(cs, CHK_CONTENT_PROJECTION, idx, ins.src_tok)
+    }
+    machine chk_schema(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, sid: u64, flags: u64, alg: u8, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool
+    requires sid < 64 {
+        let sfl: u8 = prog.content_schemas.flags[sid];
+        let need: u8 = |arena|::CONTF_OWNER_MATCH | |arena|::CONTF_PURE;
+        transition {
+            (sfl & need) != need -> reject(cs, CHK_CONTENT_PROJECTION, idx, ins.src_tok),
+            prog.content_schemas.algebra_kind[sid] != alg -> reject(cs, CHK_CONTENT_CONSERVATION, idx, ins.src_tok),
+            (flags & |fir|::CONT_CHK_NESTED_SEP) != 0 -> reject(cs, CHK_CONTENT_CONSERVATION, idx, ins.src_tok),
+            (flags & |fir|::CONT_CHK_SPACE_MISMATCH) != 0 -> reject(cs, CHK_CONTENT_CONSERVATION, idx, ins.src_tok),
+            (flags & |fir|::CONT_CHK_VERIFY_ARGS) != 0 -> verify_terms(ir, alg, ins.arg1, idx, ins.src_tok, cs),
+            (flags & |fir|::CONT_CHK_CONSERVED_OK) != 0 -> true,
+            _ -> reject(cs, CHK_CONTENT_CONSERVATION, idx, ins.src_tok)
+        }
+    }
+    machine verify_terms(ir: @|fir|::FlatIR, alg: u8, fa: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool {
+        transition {
+            alg == |arena|::ALG_INTERVAL_SET && fa > 0 && fa < 122 && fa + 5 <= ir.call_arg_count -> chk_iv(ir, fa, idx, pos, cs),
+            alg == |arena|::ALG_COUNTED_QUANTITY && fa > 0 && fa < 125 && fa + 2 <= ir.call_arg_count -> chk_qty(ir, fa, idx, pos, cs),
+            _ -> reject(cs, CHK_CONTENT_CONSERVATION, idx, pos)
+        }
+    }
+    machine chk_iv(ir: @|fir|::FlatIR, fa: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires fa < 122 {
+        let v0: u64 = ir.call_args[fa];
+        let v1: u64 = ir.call_args[fa + 1];
+        let v2: u64 = ir.call_args[fa + 2];
+        let v3: u64 = ir.call_args[fa + 3];
+        let v4: u64 = ir.call_args[fa + 4];
+        let v5: u64 = ir.call_args[fa + 5];
+        transition v0 < 512 && v1 < 512 && v2 < 512 && v3 < 512 && v4 < 512 && v5 < 512 {
+            true -> chk_iv_vals(v0, v1, v2, v3, v4, v5, idx, pos, cs),
+            _ -> reject(cs, CHK_CONTENT_CONSERVATION, idx, pos)
+        }
+    }
+    machine chk_iv_vals(v0: u64, v1: u64, v2: u64, v3: u64, v4: u64, v5: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires v0 < 512, v1 < 512, v2 < 512, v3 < 512, v4 < 512, v5 < 512 {
+        let in_lo: u64 = cs.val_lo[v0]; let in_hi: u64 = cs.val_hi[v1];
+        let l_lo: u64 = cs.val_lo[v2];  let l_hi: u64 = cs.val_hi[v3];
+        let r_lo: u64 = cs.val_lo[v4];  let r_hi: u64 = cs.val_hi[v5];
+        let l_empty: bool = l_lo == l_hi;
+        let r_empty: bool = r_lo == r_hi;
+        let ok: bool = in_lo <= in_hi && l_lo <= l_hi && r_lo <= r_hi
+            && ((l_empty && r_empty && in_lo == in_hi)
+                || (l_empty && !r_empty && r_lo == in_lo && r_hi == in_hi)
+                || (!l_empty && r_empty && l_lo == in_lo && l_hi == in_hi)
+                || (!l_empty && !r_empty && l_lo == in_lo && l_hi == r_lo && r_hi == in_hi)
+                || (!l_empty && !r_empty && r_lo == in_lo && r_hi == l_lo && l_hi == in_hi));
+        transition ok {
+            true -> true,
+            _ -> reject(cs, CHK_CONTENT_CONSERVATION, idx, pos)
+        }
+    }
+    machine chk_qty(ir: @|fir|::FlatIR, fa: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires fa < 125 {
+        let v0: u64 = ir.call_args[fa];
+        let v1: u64 = ir.call_args[fa + 1];
+        let v2: u64 = ir.call_args[fa + 2];
+        transition v0 < 512 && v1 < 512 && v2 < 512 {
+            true -> chk_q_vals(v0, v1, v2, idx, pos, cs),
+            _ -> reject(cs, CHK_CONTENT_CONSERVATION, idx, pos)
+        }
+    }
+    machine chk_q_vals(v0: u64, v1: u64, v2: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires v0 < 512, v1 < 512, v2 < 512 {
+        let q_in: u64 = cs.val_lo[v0];
+        let q0: u64 = cs.val_lo[v1];
+        let q1: u64 = cs.val_lo[v2];
+        transition q0 <= q_in && q_in - q0 == q1 {
+            true -> true,
+            _ -> reject(cs, CHK_CONTENT_CONSERVATION, idx, pos)
+        }
+    }
+}
+
+machine check_m17_carrier_grow(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let kind: u64 = ins.imm >> 16;
+    let aux: u64 = ins.imm & 65535;
+    let p: u64 = ins.arg0;
+    let v: u64 = ins.arg1;
+    transition p > 0 && p < 128 {
+        true -> do_g(kind, aux, p, v, idx, ins.src_tok, cs),
+        _ -> reject(cs, CHK_GROWTH_UNBOUNDED, idx, ins.src_tok)
+    }
+    machine do_g(kind: u64, aux: u64, p: u64, v: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires p < 128, aux <= 65535 {
+        cs.m17_dirty = 1;
+        transition {
+            kind == |fir|::GROW_INIT_ZERO -> do_init_z(p, aux as u32, cs),
+            kind == |fir|::GROW_PUSH && v > 0 && v < 512 -> do_push(p, v, idx, pos, cs),
+            kind == |fir|::GROW_LOOP_APPEND && v > 0 && v < 512 -> do_loop(p, v, aux, idx, pos, cs),
+            kind == |fir|::GROW_UNCONSTRAINED_PROD -> reject(cs, CHK_GROWTH_UNBOUNDED, idx, pos),
+            kind == |fir|::GROW_BORROW_SLICE && v > 0 && v < 512 -> do_slice(p, v, idx, pos, cs),
+            _ -> reject(cs, CHK_GROWTH_UNBOUNDED, idx, pos)
+        }
+    }
+    machine do_init_z(p: u64, cap: u32, cs: @mutable CheckState) -> bool
+    requires p < 128 {
+        cs.carrier_cap[p] = cap;
+        cs.carrier_len_hi[p] = 0;
+        true
+    }
+    machine do_push(p: u64, v: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires p < 128, v < 512 {
+        let cap: u64 = cs.carrier_cap[p] as u64;
+        let cur: u64 = cs.carrier_len_hi[p] as u64;
+        let vhi: u64 = cs.val_hi[v];
+        transition cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && vhi <= 65535 && cur <= 65535 && cur + vhi <= cap {
+            true -> do_push_ok(p, cur, vhi, cs),
+            _ -> reject(cs, CHK_GROWTH_UNBOUNDED, idx, pos)
+        }
+    }
+    machine do_push_ok(p: u64, cur: u64, vhi: u64, cs: @mutable CheckState) -> bool
+    requires p < 128, cur <= 65535, vhi <= 65535 {
+        let nl: u64 = cur + vhi;
+        set_len_hi(p, nl as u32, cs)
+    }
+    machine do_loop(p: u64, v: u64, elem_max: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires p < 128, v < 512, elem_max <= 65535 {
+        let cap: u64 = cs.carrier_cap[p] as u64;
+        let cur: u64 = cs.carrier_len_hi[p] as u64;
+        let vhi: u64 = cs.val_hi[v];
+        let ok: bool = cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && vhi <= 65535 && cur <= 65535;
+        transition ok {
+            true -> chk_prod(p, cur, vhi * elem_max, cap, idx, pos, cs),
+            _ -> reject(cs, CHK_GROWTH_UNBOUNDED, idx, pos)
+        }
+    }
+    machine chk_prod(p: u64, cur: u64, add: u64, cap: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires p < 128, cur <= 65535 {
+        transition add <= 65535 && cur + add <= cap {
+            true -> set_len_hi(p, (cur + add) as u32, cs),
+            _ -> reject(cs, CHK_GROWTH_UNBOUNDED, idx, pos)
+        }
+    }
+    machine set_len_hi(p: u64, nl: u32, cs: @mutable CheckState) -> bool
+    requires p < 128 {
+        cs.carrier_len_hi[p] = nl;
+        true
+    }
+    machine do_slice(p: u64, v: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires p < 128, v < 512 {
+        let cur: u64 = cs.carrier_len_hi[p] as u64;
+        transition cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi[v] <= cur {
+            true -> true,
+            _ -> reject(cs, CHK_GROWTH_UNBOUNDED, idx, pos)
+        }
+    }
+}
+
+machine check_m17_read_line(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let tag: u64 = ins.imm & 15;
+    let p: u64 = ins.arg0;
+    let cnt_v: u64 = ins.arg1;
+    transition p > 0 && p < 128 {
+        true -> do_rl(ir, tag, p, cnt_v, ins.dst, idx, ins.src_tok, cs),
+        _ -> reject(cs, CHK_INPUT_INVALID_RESULT, idx, ins.src_tok)
+    }
+    machine do_rl(ir: @|fir|::FlatIR, tag: u64, p: u64, cnt_v: u64, dst: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires p < 128 {
+        cs.m17_dirty = 1;
+        transition {
+            tag == |fir|::LINE_RES_INVALID -> reject(cs, CHK_INPUT_INVALID_RESULT, idx, pos),
+            tag == |fir|::LINE_RES_USE_UTF8 && cs.place_utf8_valid[p] == 1 -> true,
+            tag == |fir|::LINE_RES_USE_UTF8 -> reject(cs, CHK_INPUT_INVALID_RESULT, idx, pos),
+            tag == |fir|::LINE_RES_VALIDATE_UTF8 -> mark_utf8_ok(p, cs),
+            tag >= 1 && tag <= 4 && cnt_v > 0 && cnt_v < 512 -> chk_cnt(ir, p, cnt_v, dst, idx, pos, cs),
+            _ -> reject(cs, CHK_INPUT_INVALID_RESULT, idx, pos)
+        }
+    }
+    machine mark_utf8_ok(p: u64, cs: @mutable CheckState) -> bool
+    requires p < 128 {
+        cs.place_utf8_valid[p] = 1;
+        true
+    }
+    machine chk_cnt(ir: @|fir|::FlatIR, p: u64, cnt_v: u64, dst: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires p < 128, cnt_v < 512 {
+        let dest_len: u64 = ir.places[p].field_count;
+        transition cs.val_known[cnt_v] == 1 && cs.val_lo_neg[cnt_v] == 0 && cs.val_hi[cnt_v] <= dest_len {
+            true -> apply_rl(p, dst, cs),
+            _ -> reject(cs, CHK_INPUT_INVALID_RESULT, idx, pos)
+        }
+    }
+    machine apply_rl(p: u64, dst: u64, cs: @mutable CheckState) -> bool
+    requires p < 128 {
+        cs.place_utf8_valid[p] = 0;
+        match cs.place_write_ver[p] < 65535 { true -> { cs.place_write_ver[p] = cs.place_write_ver[p] + 1; }, _ -> {} };
+        match dst > 0 && dst < 512 {
+            true -> { cs.val_lo[dst] = 0; cs.val_hi[dst] = 4; cs.val_known[dst] = 1; },
+            _ -> {}
+        };
+        true
+    }
+}
+
+machine check_m17_entry_stack(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let rid: u64 = ins.arg0;
+    let wcsu_lim: u64 = ins.arg1;
+    transition rid > 0 && rid <= prog.entry_stacks.realization_count && rid < 32 {
+        true -> chk_r(prog, rid, wcsu_lim, idx, ins.src_tok, cs),
+        _ -> reject(cs, CHK_ENTRY_STACK_INVALID, idx, ins.src_tok)
+    }
+    machine chk_r(prog: @|arena|::ProgramArena, rid: u64, wcsu_lim: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires rid < 32 {
+        let nk: u8 = prog.entry_stacks.nest_kind[rid];
+        let nmd: u64 = prog.entry_stacks.nest_max_depth[rid] as u64;
+        let fe: u64 = prog.entry_stacks.first_epoch[rid] as u64;
+        let ne: u64 = prog.entry_stacks.num_epochs[rid] as u64;
+        let bw: u64 = prog.entry_stacks.body_wcsu[rid] as u64;
+        let fl: u8 = prog.entry_stacks.flags[rid];
+        transition {
+            nk == |arena|::NEST_NESTABLE && nmd == 0 -> reject(cs, CHK_ENTRY_STACK_INVALID, idx, pos),
+            (fl & |arena|::ESTK_UNRESOLVED_DOM) != 0 -> reject(cs, CHK_ENTRY_STACK_INVALID, idx, pos),
+            fe >= 1 && fe < 64 && ne >= 1 && ne <= 64 - fe -> start_ep(prog, fe, ne, nk, nmd, bw, wcsu_lim, idx, pos, cs),
+            _ -> reject(cs, CHK_ENTRY_STACK_INVALID, idx, pos)
+        }
+    }
+    machine start_ep(prog: @|arena|::ProgramArena, fe: u64, ne: u64, nk: u8, nmd: u64, bw: u64, wcsu_lim: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires fe >= 1, fe < 64, ne >= 1, ne <= 64 - fe {
+        let end: u64 = fe + ne;
+        walk_ep(prog, fe, end, nk, nmd, bw, wcsu_lim, 0, 0, idx, pos, cs)
+    }
+    machine walk_ep(prog: @|arena|::ProgramArena, i: u64, end: u64, nk: u8, nmd: u64, bw: u64, wcsu_lim: u64, body_cnt: u64, max_d: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires end <= 64 {
+        transition i < end {
+            true -> step_ep(prog, i, end, nk, nmd, bw, wcsu_lim, body_cnt, max_d, idx, pos, cs),
+            _ -> finish_ep(body_cnt, max_d, wcsu_lim, idx, pos, cs)
+        }
+    }
+    machine step_ep(prog: @|arena|::ProgramArena, i: u64, end: u64, nk: u8, nmd: u64, bw: u64, wcsu_lim: u64, body_cnt: u64, max_d: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires i < 64, end <= 64 {
+        let st: u8 = prog.entry_stacks.epoch_stage[i];
+        let dm: u8 = prog.entry_stacks.epoch_domain[i];
+        let occ: u64 = prog.entry_stacks.epoch_occ_bytes[i] as u64;
+        let oth: u64 = prog.entry_stacks.epoch_other_bytes[i] as u64;
+        let add_b: u64 = match st == |arena|::EPOCH_BODY { true -> bw, _ -> 0 };
+        let nb: u64 = match st == |arena|::EPOCH_BODY && body_cnt < 64 { true -> body_cnt + 1, _ -> body_cnt };
+        let mult: u64 = match nk == |arena|::NEST_NESTABLE { true -> nmd, _ -> 1 };
+        transition dm == |arena|::EDOM_UNRESOLVED || occ > 10000000 || oth > 10000000 || add_b > 10000000 || mult > 64 {
+            true -> reject(cs, CHK_ENTRY_STACK_INVALID, idx, pos),
+            _ -> next_ep(prog, i + 1, end, nk, nmd, bw, wcsu_lim, nb, max_d, (occ + oth + add_b) * mult, idx, pos, cs)
+        }
+    }
+    machine next_ep(prog: @|arena|::ProgramArena, ni: u64, end: u64, nk: u8, nmd: u64, bw: u64, wcsu_lim: u64, nb: u64, max_d: u64, cur_d: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires end <= 64 {
+        let nm: u64 = match cur_d > max_d { true -> cur_d, _ -> max_d };
+        walk_ep(prog, ni, end, nk, nmd, bw, wcsu_lim, nb, nm, idx, pos, cs)
+    }
+    machine finish_ep(body_cnt: u64, max_d: u64, wcsu_lim: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool {
+        transition {
+            body_cnt != 1 -> reject(cs, CHK_ENTRY_STACK_INVALID, idx, pos),
+            wcsu_lim > 0 && max_d > wcsu_lim -> reject(cs, CHK_ENTRY_STACK_WCSU, idx, pos),
+            _ -> true
+        }
+    }
+}
+
+machine check_m17_crit_sec(ins: |fir|::Inst, cs: @mutable CheckState) -> bool {
+    let is_exit: u64 = (ins.imm >> 8) & 1;
+    let susp_false: u64 = (ins.imm >> 1) & 1;
+    let aff: u64 = ins.imm & 1;
+    match is_exit == 0 {
+        true -> {
+            match susp_false != 0 && cs.crit_sec_depth < 255 { true -> { cs.crit_sec_depth = cs.crit_sec_depth + 1; }, _ -> {} };
+            match aff != 0 { true -> { cs.crit_sec_affinity = 1; }, _ -> {} };
+        },
+        _ -> {
+            match susp_false != 0 && cs.crit_sec_depth > 0 { true -> { cs.crit_sec_depth = cs.crit_sec_depth - 1; }, _ -> {} };
+            match aff != 0 { true -> { cs.crit_sec_affinity = 0; }, _ -> {} };
+        }
+    };
+    true
+}
+
 machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.op {
         1  -> check_const_inst(prog, ins, idx, cs),                // OP_CONST_INT
@@ -6684,6 +7615,24 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         118 -> check_addr_bound_inst(ins, idx, cs),                // OP_ADDR_BOUND_CHK
         119 -> check_witness_loan_inst(ir, ins, idx, cs),          // OP_WITNESS_LOAN
         120 -> check_fixed_arr_len_inst(ins, idx, cs),             // OP_FIXED_ARR_LEN
+        121 -> check_m17_park(prog, ir, ins, idx, cs),             // OP_PARK
+        122 -> check_m17_task_start(prog, ir, ins, idx, cs),       // OP_TASK_START
+        123 -> check_m17_task_control(ir, ins, idx, cs),           // OP_TASK_CONTROL
+        124 -> check_m17_act_op(ir, ins, idx, cs),                 // OP_ACT_OP
+        125 -> check_m17_act_claim(ins, idx, cs),                  // OP_ACT_CLAIM
+        126 -> check_m17_act_release(ins, idx, cs),                // OP_ACT_RELEASE
+        127 -> check_m17_run_op(ins, idx, cs),                     // OP_RUN_INIT
+        128 -> check_m17_run_op(ins, idx, cs),                     // OP_RUN_EXTRACT
+        129 -> check_m17_run_op(ins, idx, cs),                     // OP_RUN_SPLIT
+        130 -> check_m17_run_op(ins, idx, cs),                     // OP_RUN_MERGE
+        131 -> check_m17_run_op(ins, idx, cs),                     // OP_RUN_RELOCATE
+        132 -> check_m17_dma_loan(ins, idx, cs),                   // OP_DMA_LOAN
+        133 -> check_m17_dma_barrier(ins, idx, cs),                // OP_DMA_BARRIER
+        134 -> check_m17_content(prog, ir, ins, idx, cs),          // OP_CONTENT_CHECK
+        135 -> check_m17_carrier_grow(ins, idx, cs),               // OP_CARRIER_GROW
+        136 -> check_m17_read_line(ir, ins, idx, cs),              // OP_READ_LINE
+        137 -> check_m17_entry_stack(prog, ins, idx, cs),          // OP_ENTRY_STACK
+        138 -> check_m17_crit_sec(ins, cs),                        // OP_CRITICAL_SECTION
         _  -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
 }

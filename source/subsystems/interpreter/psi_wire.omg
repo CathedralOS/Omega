@@ -118,6 +118,14 @@ public const P_OP_SELECT_MACHINE: u8   = 138;
 public const P_OP_CALL_MACHINE: u8     = 139;
 public const P_OP_STORAGE_ALIGN: u8    = 141;
 public const P_OP_FIXED_ARR_LEN: u8    = 147;
+// M17 Canonical `encoding.md` tags (125..=130) + owned activation (131):
+public const P_OP_TRANSFORM_CONTENT: u8 = 125;
+public const P_OP_REGISTER_OBS: u8      = 126;
+public const P_OP_EST_ACT_CLAIM: u8     = 127;
+public const P_OP_REL_ACT_CLAIM: u8     = 128;
+public const P_OP_SPLIT_ACT_CLAIM: u8   = 129;
+public const P_OP_MERGE_ACT_CLAIM: u8   = 130;
+public const P_OP_OWNED_ACT: u8         = 131; // sub-tag in (imm>>8)&255: 0=Park,2=Prepare,3=StepFixed,4=Resume,5=StepSplit; 1 REJECTED!
 
 // Disjoint high-bit interpreter address namespaces (counts_and_addresses.md):
 public const PSI_ADDR_CODE_NS: u64    = 4611686018427387904u64;  // 0x4000_0000_0000_0000
@@ -138,6 +146,7 @@ public const P_TERM_EXIT: u8        = 17;
 public const PSI_OUTCOME_RETURNED: u8 = 1;
 public const PSI_OUTCOME_PAUSED: u8   = 2;
 public const PSI_OUTCOME_FAULTED: u8  = 3;
+public const PSI_OUTCOME_PARKED: u8   = 4; // Source suspension park (distinct from budget PAUSED = 2)
 
 public data PsiBuffer {
     bytes: [u8; 65536];
@@ -275,6 +284,13 @@ public machine is_valid_psi_op_tag(tag: u8) -> bool {
         139 -> true,  // CallMachine (M16)
         141 -> true,  // StorageAlignment (M16)
         147 -> true,  // FixedArrayLength (M16)
+        125 -> true,  // TransformContent (M17)
+        126 -> true,  // RegisterObservation (M17)
+        127 -> true,  // EstablishActivationClaim (M17)
+        128 -> true,  // ReleaseActivationClaim (M17)
+        129 -> true,  // SplitActivationClaim (M17)
+        130 -> true,  // MergeActivationClaim (M17)
+        131 -> true,  // OwnedActivation (M17; sub-tag 1 rejected in read_generic)
         // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87 and all unknown tags:
         _   -> false
     }
@@ -634,6 +650,12 @@ machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 {
         116 -> P_OP_SELECT_MACHINE, // OP_MACHINE_ADDR
         117 -> P_OP_CODE_LAYOUT,    // OP_CODE_LAYOUT
         120 -> P_OP_FIXED_ARR_LEN,  // OP_FIXED_ARR_LEN
+        121 -> P_OP_OWNED_ACT,      // OP_PARK (sub-tag 0)
+        124 -> P_OP_OWNED_ACT,      // OP_ACT_OP
+        125 -> P_OP_EST_ACT_CLAIM,  // OP_ACT_CLAIM
+        126 -> P_OP_REL_ACT_CLAIM,  // OP_ACT_RELEASE
+        133 -> P_OP_REGISTER_OBS,   // OP_DMA_BARRIER
+        134 -> P_OP_TRANSFORM_CONTENT, // OP_CONTENT_CHECK
         _  -> 0
     }
 }
@@ -1251,9 +1273,11 @@ machine decode_op_row(buf: @mutable PsiBuffer, m: @mutable PsiModule) -> bool {
         let a1: ReadU64 = r_u64(buf);
         let imm: ReadU64 = r_u64(buf);
         let susp: ReadU8 = r_u8(buf);
-        transition a0.ok && a1.ok && imm.ok && susp.ok {
-            true -> store_op(buf, m, dst, rty, tag, a0.val, a1.val, imm.val, 2, susp.val),
-            _ -> false
+        let bad_act_tag: bool = tag == P_OP_OWNED_ACT && (((imm.val >> 8) & 255) == 1 || ((imm.val >> 8) & 255) > 5);
+        transition {
+            !(a0.ok && a1.ok && imm.ok && susp.ok) -> false,
+            bad_act_tag -> fail_tag(buf),
+            _ -> store_op(buf, m, dst, rty, tag, a0.val, a1.val, imm.val, 2, susp.val)
         }
     }
     machine store_op(buf: @mutable PsiBuffer, m: @mutable PsiModule, dst: u64, rty: u16, tag: u8, a0: u64, a1: u64, imm: u64, sk: u8, susp: u8) -> bool
@@ -2294,6 +2318,12 @@ requires f < 16, oidx < 2048 {
         138 -> do_select_machine(m, st, f, dst, a0),
         141 -> do_set(st, f, dst, match imm > 0 { true -> imm, _ -> 8 }),
         147 -> do_set(st, f, dst, imm),
+        125 -> true,                                   // TransformContent (erased custody step)
+        126 -> true,                                   // RegisterObservation / DMA barrier
+        127 -> do_set(st, f, dst, imm),                // EstablishActivationClaim
+        128 -> true,                                   // ReleaseActivationClaim
+        129 -> do_set(st, f, dst, a1),                 // SplitActivationClaim
+        130 -> do_set(st, f, dst, a0),                 // MergeActivationClaim
         3  -> do_add_wrap(st, f, dst, rty, v0, v1),
         5  -> do_sub_wrap(st, f, dst, rty, v0, v1),
         24 -> do_add_trap(st, f, dst, rty, v0, v1),
@@ -2732,8 +2762,23 @@ requires st.frame_depth >= 1, st.frame_depth <= 16 {
         transition {
             tag == P_OP_CALL || tag == P_OP_CALL_UNIT -> do_call(m, st, f, oidx),
             tag == P_OP_CALL_MACHINE -> do_call_machine(m, st, f, oidx),
+            tag == P_OP_OWNED_ACT -> do_owned_act(m, st, f, oidx),
             _ -> do_simple(m, st, f, oidx)
         }
+    }
+    machine do_owned_act(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64) -> StepRes
+    requires f < 16, oidx < 2048 {
+        let sub_tag: u64 = (m.op_imm[oidx] >> 8) & 255;
+        transition {
+            sub_tag == 0 -> StepRes { status: PSI_OUTCOME_PARKED, exit_code: m.op_arg0[oidx] },
+            sub_tag == 1 || sub_tag > 5 -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 },
+            _ -> do_act_set(m, st, f, oidx)
+        }
+    }
+    machine do_act_set(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64) -> StepRes
+    requires f < 16, oidx < 2048 {
+        set_val(st, f, m.op_dst[oidx], m.op_arg0[oidx]);
+        StepRes { status: 0, exit_code: 0 }
     }
     machine do_call_machine(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64) -> StepRes
     requires f < 16, oidx < 2048 {
@@ -2902,5 +2947,132 @@ public machine run_psi_module(m: @PsiModule, budget: u64, st: @mutable PsiExecSt
             true -> step_check(m, budget, st),
             _ -> PsiExecResult { outcome: r.status, exit_code: r.exit_code, steps_used: st.steps }
         }
+    }
+}
+
+// --- M17 Leaf-allocated Owned Activation Pool (never placed in main.omg!) ---
+
+public const ACT_STATE_EMPTY: u8  = 0;
+public const ACT_STATE_READY: u8  = 1;
+public const ACT_STATE_PARKED: u8 = 2;
+public const ACT_STATE_DONE: u8   = 3;
+
+public data PsiActivationPool {
+    state: [u8; 8];               // ACT_STATE_*
+    plan: [u8; 8];                // ACT_PLAN_FIXED(1) / ACT_PLAN_SPLIT(2)
+    entry_mid: [u64; 8];          // Entry machine ID
+    park_crossing: [u64; 8];      // Active suspension crossing ID while parked
+    expected_reply: [u64; 8];     // Required reply tag for Resume
+    reply_payload: [u64; 8];      // Supplied reply payload on Resume
+    result_val: [u64; 8];         // Final return value when DONE
+    count: u64;                   // 1..=7 (slot 0 sentinel)
+}
+
+public machine reset_act_pool(pool: @mutable PsiActivationPool) {
+    pool.count = 0;
+    clear_p(pool, 0);
+    machine clear_p(pool: @mutable PsiActivationPool, i: u64) {
+        transition i < 8 {
+            true -> step_p(pool, i),
+            _ -> {}
+        }
+    }
+    machine step_p(pool: @mutable PsiActivationPool, i: u64)
+    requires i < 8 {
+        pool.state[i] = ACT_STATE_EMPTY;
+        pool.plan[i] = 0;
+        pool.entry_mid[i] = 0;
+        pool.park_crossing[i] = 0;
+        pool.expected_reply[i] = 0;
+        pool.reply_payload[i] = 0;
+        pool.result_val[i] = 0;
+        transition { _ -> clear_p(pool, i + 1) }
+    }
+}
+
+public machine psi_act_prepare(pool: @mutable PsiActivationPool, entry_mid: u64, plan: u8, expected_reply: u64) -> u64 {
+    let valid_plan: bool = plan == |arena|::ACT_PLAN_FIXED || plan == |arena|::ACT_PLAN_SPLIT;
+    transition valid_plan && entry_mid > 0 && pool.count < 7 {
+        true -> write_prep(pool, entry_mid, plan, expected_reply),
+        _ -> 0
+    }
+    machine write_prep(pool: @mutable PsiActivationPool, entry_mid: u64, plan: u8, expected_reply: u64) -> u64
+    requires pool.count < 7 {
+        let next: u64 = pool.count + 1;
+        pool.state[next] = ACT_STATE_READY;
+        pool.plan[next] = plan;
+        pool.entry_mid[next] = entry_mid;
+        pool.park_crossing[next] = 0;
+        pool.expected_reply[next] = expected_reply;
+        pool.reply_payload[next] = 0;
+        pool.result_val[next] = 0;
+        pool.count = next;
+        next
+    }
+}
+
+public machine psi_act_step(
+    pool: @mutable PsiActivationPool,
+    act_id: u64,
+    step_tag: u64,
+    m: @PsiModule,
+    budget: u64,
+    st: @mutable PsiExecState
+) -> PsiExecResult {
+    transition act_id > 0 && act_id <= pool.count && act_id < 8 {
+        true -> chk_step(pool, act_id, step_tag, m, budget, st),
+        _ -> PsiExecResult { outcome: PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    }
+    machine chk_step(pool: @mutable PsiActivationPool, act_id: u64, step_tag: u64, m: @PsiModule, budget: u64, st: @mutable PsiExecState) -> PsiExecResult
+    requires act_id < 8 {
+        let pl: u8 = pool.plan[act_id];
+        let st_ok: bool = pool.state[act_id] == ACT_STATE_READY;
+        let tag_ok: bool = (step_tag == |fir|::ACT_OP_STEP_FIXED && pl == |arena|::ACT_PLAN_FIXED)
+            || (step_tag == |fir|::ACT_OP_STEP_SPLIT && pl == |arena|::ACT_PLAN_SPLIT);
+        transition st_ok && tag_ok {
+            true -> run_step(pool, act_id, m, budget, st),
+            _ -> PsiExecResult { outcome: PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        }
+    }
+    machine run_step(pool: @mutable PsiActivationPool, act_id: u64, m: @PsiModule, budget: u64, st: @mutable PsiExecState) -> PsiExecResult
+    requires act_id < 8 {
+        let res: PsiExecResult = run_psi_module(m, budget, st);
+        match res.outcome {
+            4 -> { pool.state[act_id] = ACT_STATE_PARKED; pool.park_crossing[act_id] = res.exit_code; },
+            1 -> { pool.state[act_id] = ACT_STATE_DONE; pool.result_val[act_id] = res.exit_code; },
+            _ -> {}
+        };
+        res
+    }
+}
+
+public machine psi_act_resume(
+    pool: @mutable PsiActivationPool,
+    act_id: u64,
+    crossing_id: u64,
+    reply_tag: u64,
+    reply_val: u64
+) -> bool {
+    transition act_id > 0 && act_id <= pool.count && act_id < 8 {
+        true -> chk_res(pool, act_id, crossing_id, reply_tag, reply_val),
+        _ -> false
+    }
+    machine chk_res(pool: @mutable PsiActivationPool, act_id: u64, crossing_id: u64, reply_tag: u64, reply_val: u64) -> bool
+    requires act_id < 8 {
+        let match_ok: bool = pool.state[act_id] == ACT_STATE_PARKED
+            && pool.park_crossing[act_id] == crossing_id
+            && pool.expected_reply[act_id] == reply_tag;
+        transition match_ok {
+            true -> apply_res(pool, act_id, reply_val),
+            _ -> false
+        }
+    }
+    machine apply_res(pool: @mutable PsiActivationPool, act_id: u64, reply_val: u64) -> bool
+    requires act_id < 8 {
+        pool.reply_payload[act_id] = reply_val;
+        pool.park_crossing[act_id] = 0;
+        pool.state[act_id] = ACT_STATE_DONE;
+        pool.result_val[act_id] = reply_val;
+        true
     }
 }

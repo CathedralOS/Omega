@@ -185,6 +185,23 @@ public const CHK_ADDR_PROOF_ONLY: u8          = 106;
 public const CHK_ALIGN_EMPTY_SLICE: u8        = 107;
 public const CHK_ADDR_BOUND_OVERFLOW: u8      = 108;
 public const CHK_CODE_LAYOUT_CONST: u8        = 109;
+// M17 Async suspension runtime & advanced resources (110..=125):
+public const CHK_SUSP_LOAN_INVALID: u8        = 110;
+public const CHK_SUSP_AFFINITY_VIOLATION: u8  = 111;
+public const CHK_CARRY_FORBIDDEN: u8          = 112;
+public const CHK_TASK_AUTHORITY: u8           = 113;
+public const CHK_TASK_PLAN_MISMATCH: u8       = 114;
+public const CHK_ACT_CLAIM_ORDER: u8          = 115;
+public const CHK_ACT_CLAIM_BOUND: u8          = 116;
+public const CHK_RUN_CUSTODY: u8              = 117;
+public const CHK_DMA_CONFINEMENT: u8          = 118;
+public const CHK_DMA_ORDERING_ROLE: u8        = 119;
+public const CHK_CONTENT_PROJECTION: u8       = 120;
+public const CHK_CONTENT_CONSERVATION: u8     = 121;
+public const CHK_GROWTH_UNBOUNDED: u8         = 122;
+public const CHK_INPUT_INVALID_RESULT: u8     = 123;
+public const CHK_ENTRY_STACK_INVALID: u8      = 124;
+public const CHK_ENTRY_STACK_WCSU: u8         = 125;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
 
@@ -487,6 +504,85 @@ public data WriteFrameTable {
     frame_flags: [u8; 512];        // WFRAMEF_* bitmask
 }
 
+// --- M17 dirty-gated SoA tables (ActivationPlanTable, ContentSchemaTable, EntryStackTable) ---
+
+public const ACT_PLAN_NONE: u8  = 0;
+public const ACT_PLAN_FIXED: u8 = 1;
+public const ACT_PLAN_SPLIT: u8 = 2;
+
+public const ACTF_HAS_AUTHORITY: u8     = 1;
+public const ACTF_IS_TRY_START: u8      = 2;
+public const ACTF_SUSPENDS_FALSE_CS: u8 = 4;
+public const ACTF_AFFINITY_PINNED: u8   = 8;
+
+public data ActivationPlanTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    worker_decl: [u16; 64];          // Worker machine DeclId
+    storage_plan: [u8; 64];          // ACT_PLAN_FIXED(1) / ACT_PLAN_SPLIT(2)
+    flags: [u8; 64];                 // ACTF_*
+    retained_bytes: [u32; 64];       // Retained backing demand
+    exec_bytes: [u32; 64];           // Execution backing demand (0 for Fixed)
+    wcsu_bytes: [u32; 64];           // Total WCSU including active activation claims
+    claim_bound_bytes: [u32; 64];    // Peak simultaneously live activation claim bounds
+    crossing_count: [u16; 64];       // Canonical suspension crossing count
+}
+
+public const ALG_NONE: u8             = 0;
+public const ALG_INTERVAL_SET: u8     = 1;
+public const ALG_COUNTED_QUANTITY: u8 = 2;
+
+public const CONTF_OWNER_MATCH: u8 = 1;
+public const CONTF_PURE: u8        = 2;
+public const CONTF_TRANSLATED: u8  = 4;
+
+public data ContentSchemaTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    owner_decl: [u16; 64];           // Owning qualification / data DeclId
+    proj_decl: [u16; 64];            // Projecting machine DeclId
+    algebra_kind: [u8; 64];          // ALG_*
+    flags: [u8; 64];                 // CONTF_*
+    space_hash: [u64; 64];           // Canonical CoordinateSpace / Unit identity hash
+    field_a: [u16; 64];              // Start / magnitude field index
+    field_b: [u16; 64];              // Length / end field index
+}
+
+public const NEST_MASKED: u8           = 0;
+public const NEST_NESTABLE: u8         = 1;
+public const NEST_PROVIDER_DEFINED: u8 = 2;
+
+public const EPOCH_NONE: u8  = 0;
+public const EPOCH_ENTER: u8 = 1;
+public const EPOCH_BODY: u8  = 2;
+public const EPOCH_EXIT: u8  = 3;
+
+public const EDOM_UNRESOLVED: u8       = 0;
+public const EDOM_INTERRUPTED: u8      = 1;
+public const EDOM_PROVISIONED_BASE: u8 = 2;
+
+public const ESTK_OPAQUE_COMPLETE: u8 = 1;
+public const ESTK_UNRESOLVED_DOM: u8  = 2;
+
+public data EntryStackTable {
+    dirty: u8;
+    realization_count: u64;          // 1..=31 (slot 0 sentinel)
+    epoch_count: u64;                // 1..=63 (slot 0 sentinel)
+    entry_decl: [u16; 32];
+    first_epoch: [u16; 32];
+    num_epochs: [u8; 32];
+    nest_kind: [u8; 32];             // NEST_*
+    nest_max_depth: [u16; 32];       // Nestable(max_depth): 0 rejects!
+    body_wcsu: [u32; 32];
+    composed_wcsu: [u32; 32];
+    flags: [u8; 32];                 // ESTK_*
+    epoch_stage: [u8; 64];           // EPOCH_*
+    epoch_domain: [u8; 64];          // EDOM_*
+    epoch_nest_allow: [u8; 64];      // NEST_*
+    epoch_occ_bytes: [u32; 64];
+    epoch_other_bytes: [u32; 64];
+}
+
 public data TypeEntry [copy] {
     kind: u8;         // TYK_* constant; 0 = None (ZII).
     flags: u8;        // TYF_* bitmask.
@@ -745,6 +841,9 @@ public data ProgramArena {
     some_tbl: SomeTable;           // Flat 1D SoA M16 `some` package descriptors (dirty-gated O(1) reset).
     const_eval: ConstEvalTable;    // Flat 1D SoA M16 const evaluation & type-scoped owners (dirty-gated O(1) reset).
     write_frames: WriteFrameTable; // Flat 1D SoA M16 published parameter write frames (dirty-gated O(1) reset).
+    act_plans: ActivationPlanTable; // Flat 1D SoA M17 activation storage plans (dirty-gated O(1) reset).
+    content_schemas: ContentSchemaTable; // Flat 1D SoA M17 Content<Owner, A> schemas (dirty-gated O(1) reset).
+    entry_stacks: EntryStackTable; // Flat 1D SoA M17 multi-epoch EntryStack realizations (dirty-gated O(1) reset).
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
@@ -768,6 +867,9 @@ public data ProviderTable {
     admitted_unsafe_mask: u64;// Exact child atoms admitted via Build::enable_unsafe::<Atom> (0 = deny-all)
     edge_unsafe_mask: [u64; 64]; // Per-dependency-edge unsafe reach ceiling (0 = deny all)
     wcsu_limit_bytes: u64;    // Provisioned root stack ceiling in bytes (0 = report-only)
+    task_runtime_plan_mask: u8; // M17: bit 0 = supports Fixed, bit 1 = supports Split
+    task_runtime_authority_domain: u16; // M17: authorized runtime domain bit/id
+    task_runtime_wcsu_limit: u64; // M17: provisioned task stack ceiling (0 = use wcsu_limit_bytes)
     active_edge: u64;         // Active dependency edge index (0 = root product; 1..63 = edge ceiling)
     edge_dirty: u8;           // 1 if any edge_unsafe_mask slot was written
     entry_decl: u64;          // Selected ProgramEntry DECL_MACHINE DeclId
@@ -1764,6 +1866,230 @@ public machine reset_write_frames(wf: @mutable WriteFrameTable, prev_decls: u64)
     }
 }
 
+public machine reset_act_plans(t: @mutable ActivationPlanTable) {
+    let was_dirty: u8 = t.dirty;
+    let prev: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was_dirty != 0 {
+        true -> clear_ap(t, 1, prev),
+        _ -> {}
+    };
+    machine clear_ap(t: @mutable ActivationPlanTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 {
+            true -> step_ap(t, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_ap(t: @mutable ActivationPlanTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.worker_decl[i] = 0;
+        t.storage_plan[i] = 0;
+        t.flags[i] = 0;
+        t.retained_bytes[i] = 0;
+        t.exec_bytes[i] = 0;
+        t.wcsu_bytes[i] = 0;
+        t.claim_bound_bytes[i] = 0;
+        t.crossing_count[i] = 0;
+        transition { _ -> clear_ap(t, i + 1, lim) }
+    }
+}
+
+public machine reset_content_schemas(t: @mutable ContentSchemaTable) {
+    let was_dirty: u8 = t.dirty;
+    let prev: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was_dirty != 0 {
+        true -> clear_cs(t, 1, prev),
+        _ -> {}
+    };
+    machine clear_cs(t: @mutable ContentSchemaTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 {
+            true -> step_cs(t, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_cs(t: @mutable ContentSchemaTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.owner_decl[i] = 0;
+        t.proj_decl[i] = 0;
+        t.algebra_kind[i] = 0;
+        t.flags[i] = 0;
+        t.space_hash[i] = 0;
+        t.field_a[i] = 0;
+        t.field_b[i] = 0;
+        transition { _ -> clear_cs(t, i + 1, lim) }
+    }
+}
+
+public machine reset_entry_stacks(t: @mutable EntryStackTable) {
+    let was_dirty: u8 = t.dirty;
+    let prev_r: u64 = t.realization_count;
+    let prev_e: u64 = t.epoch_count;
+    t.dirty = 0;
+    t.realization_count = 0;
+    t.epoch_count = 0;
+    match was_dirty != 0 {
+        true -> clear_all(t, prev_r, prev_e),
+        _ -> {}
+    };
+    machine clear_all(t: @mutable EntryStackTable, pr: u64, pe: u64) {
+        clear_r(t, 1, pr);
+        clear_e(t, 1, pe);
+    }
+    machine clear_r(t: @mutable EntryStackTable, i: u64, lim: u64) {
+        transition i <= lim && i < 32 {
+            true -> step_r(t, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_r(t: @mutable EntryStackTable, i: u64, lim: u64)
+    requires i < 32 {
+        t.entry_decl[i] = 0;
+        t.first_epoch[i] = 0;
+        t.num_epochs[i] = 0;
+        t.nest_kind[i] = 0;
+        t.nest_max_depth[i] = 0;
+        t.body_wcsu[i] = 0;
+        t.composed_wcsu[i] = 0;
+        t.flags[i] = 0;
+        transition { _ -> clear_r(t, i + 1, lim) }
+    }
+    machine clear_e(t: @mutable EntryStackTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 {
+            true -> step_e(t, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_e(t: @mutable EntryStackTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.epoch_stage[i] = 0;
+        t.epoch_domain[i] = 0;
+        t.epoch_nest_allow[i] = 0;
+        t.epoch_occ_bytes[i] = 0;
+        t.epoch_other_bytes[i] = 0;
+        transition { _ -> clear_e(t, i + 1, lim) }
+    }
+}
+
+public machine push_act_plan(
+    prog: @mutable ProgramArena,
+    worker_decl: u16,
+    storage_plan: u8,
+    flags: u8,
+    retained_bytes: u32,
+    exec_bytes: u32,
+    wcsu_bytes: u32
+) -> u64 {
+    transition prog.act_plans.count < 63 {
+        true -> write_ap(prog, worker_decl, storage_plan, flags, retained_bytes, exec_bytes, wcsu_bytes),
+        _ -> 0
+    }
+    machine write_ap(prog: @mutable ProgramArena, wd: u16, sp: u8, fl: u8, rb: u32, eb: u32, wb: u32) -> u64
+    requires prog.act_plans.count < 63 {
+        let next: u64 = prog.act_plans.count + 1;
+        prog.act_plans.dirty = 1;
+        prog.act_plans.worker_decl[next] = wd;
+        prog.act_plans.storage_plan[next] = sp;
+        prog.act_plans.flags[next] = fl;
+        prog.act_plans.retained_bytes[next] = rb;
+        prog.act_plans.exec_bytes[next] = eb;
+        prog.act_plans.wcsu_bytes[next] = wb;
+        prog.act_plans.claim_bound_bytes[next] = 0;
+        prog.act_plans.crossing_count[next] = 0;
+        prog.act_plans.count = next;
+        next
+    }
+}
+
+public machine push_content_schema(
+    prog: @mutable ProgramArena,
+    owner_decl: u16,
+    proj_decl: u16,
+    algebra_kind: u8,
+    flags: u8,
+    space_hash: u64,
+    field_a: u16,
+    field_b: u16
+) -> u64 {
+    transition prog.content_schemas.count < 63 {
+        true -> write_cs(prog, owner_decl, proj_decl, algebra_kind, flags, space_hash, field_a, field_b),
+        _ -> 0
+    }
+    machine write_cs(prog: @mutable ProgramArena, od: u16, pd: u16, ak: u8, fl: u8, sh: u64, fa: u16, fb: u16) -> u64
+    requires prog.content_schemas.count < 63 {
+        let next: u64 = prog.content_schemas.count + 1;
+        prog.content_schemas.dirty = 1;
+        prog.content_schemas.owner_decl[next] = od;
+        prog.content_schemas.proj_decl[next] = pd;
+        prog.content_schemas.algebra_kind[next] = ak;
+        prog.content_schemas.flags[next] = fl;
+        prog.content_schemas.space_hash[next] = sh;
+        prog.content_schemas.field_a[next] = fa;
+        prog.content_schemas.field_b[next] = fb;
+        prog.content_schemas.count = next;
+        next
+    }
+}
+
+public machine push_entry_stack_realization(
+    prog: @mutable ProgramArena,
+    entry_decl: u16,
+    first_epoch: u16,
+    num_epochs: u8,
+    nest_kind: u8,
+    nest_max_depth: u16,
+    body_wcsu: u32,
+    flags: u8
+) -> u64 {
+    transition prog.entry_stacks.realization_count < 31 {
+        true -> write_r(prog, entry_decl, first_epoch, num_epochs, nest_kind, nest_max_depth, body_wcsu, flags),
+        _ -> 0
+    }
+    machine write_r(prog: @mutable ProgramArena, ed: u16, fe: u16, ne: u8, nk: u8, nmd: u16, bw: u32, fl: u8) -> u64
+    requires prog.entry_stacks.realization_count < 31 {
+        let next: u64 = prog.entry_stacks.realization_count + 1;
+        prog.entry_stacks.dirty = 1;
+        prog.entry_stacks.entry_decl[next] = ed;
+        prog.entry_stacks.first_epoch[next] = fe;
+        prog.entry_stacks.num_epochs[next] = ne;
+        prog.entry_stacks.nest_kind[next] = nk;
+        prog.entry_stacks.nest_max_depth[next] = nmd;
+        prog.entry_stacks.body_wcsu[next] = bw;
+        prog.entry_stacks.composed_wcsu[next] = 0;
+        prog.entry_stacks.flags[next] = fl;
+        prog.entry_stacks.realization_count = next;
+        next
+    }
+}
+
+public machine push_entry_stack_epoch(
+    prog: @mutable ProgramArena,
+    stage: u8,
+    dom: u8,
+    nest_allow: u8,
+    occ_bytes: u32,
+    other_bytes: u32
+) -> u64 {
+    transition prog.entry_stacks.epoch_count < 63 {
+        true -> write_e(prog, stage, dom, nest_allow, occ_bytes, other_bytes),
+        _ -> 0
+    }
+    machine write_e(prog: @mutable ProgramArena, st: u8, dm: u8, na: u8, ob: u32, otb: u32) -> u64
+    requires prog.entry_stacks.epoch_count < 63 {
+        let next: u64 = prog.entry_stacks.epoch_count + 1;
+        prog.entry_stacks.dirty = 1;
+        prog.entry_stacks.epoch_stage[next] = st;
+        prog.entry_stacks.epoch_domain[next] = dm;
+        prog.entry_stacks.epoch_nest_allow[next] = na;
+        prog.entry_stacks.epoch_occ_bytes[next] = ob;
+        prog.entry_stacks.epoch_other_bytes[next] = otb;
+        prog.entry_stacks.epoch_count = next;
+        next
+    }
+}
+
 public machine reset_program(prog: @mutable ProgramArena) {
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_decls: u64 = prog.decl_count;
@@ -1811,6 +2137,9 @@ public machine reset_program(prog: @mutable ProgramArena) {
     reset_some_table(@mutable prog.some_tbl, prev_decls);
     reset_const_eval(@mutable prog.const_eval, prev_decls);
     reset_write_frames(@mutable prog.write_frames, prev_decls);
+    reset_act_plans(@mutable prog.act_plans);
+    reset_content_schemas(@mutable prog.content_schemas);
+    reset_entry_stacks(@mutable prog.entry_stacks);
     clear_dirty(prog, 0, dbc);
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) {

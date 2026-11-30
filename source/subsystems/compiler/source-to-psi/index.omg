@@ -7269,6 +7269,78 @@ machine resolve_m16_decls(src: @[u8], prog: @mutable |arena|::ProgramArena) -> b
     }
 }
 
+// --- M17 Pass 1 checks: reject `carry(...)` / `Carry::` (suspension.md) & Content<Owner, A> owner uniqueness ---
+
+machine check_no_carry_tokens(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    walk(src, ts, prog, 1)
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, i: u64) -> bool {
+        transition i <= ts.count && i < 4096 {
+            true -> step(src, ts, prog, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, i: u64) -> bool
+    requires i < 4096 {
+        let t: |lex|::Token = ts.tokens[i];
+        transition t.kind == |lex|::TOK_IDENT && t.len == 5 && t.start < 1000000000 && t.start + 5 <= src.length && i < 4095 {
+            true -> chk5(src, ts, prog, i, t.start),
+            _ -> walk(src, ts, prog, i + 1)
+        }
+    }
+    machine chk5(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, i: u64, s: u64) -> bool
+    requires i < 4095, s < 1000000000, s + 5 <= src.length {
+        let b0: u8 = src[s];
+        let tail_ok: bool = src[s + 1] == 97 && src[s + 2] == 114 && src[s + 3] == 114 && src[s + 4] == 121;
+        let nk: u16 = ts.tokens[i + 1].kind;
+        transition {
+            tail_ok && b0 == 99 && nk == |lex|::TOK_LPAREN -> fail_carry(prog, s),
+            tail_ok && b0 == 67 && nk == |lex|::TOK_COLON2 -> fail_carry(prog, s),
+            _ -> walk(src, ts, prog, i + 1)
+        }
+    }
+    machine fail_carry(prog: @mutable |arena|::ProgramArena, pos: u64) -> bool {
+        prog.err_kind = |arena|::CHK_CARRY_FORBIDDEN;
+        |arena|::fail_program(prog, pos)
+    }
+}
+
+public machine register_content_schema_checked(
+    prog: @mutable |arena|::ProgramArena,
+    owner_decl: u16,
+    proj_decl: u16,
+    algebra_kind: u8,
+    flags: u8,
+    space_hash: u64,
+    field_a: u16,
+    field_b: u16
+) -> u64 {
+    let valid_owner: bool = (flags & |arena|::CONTF_OWNER_MATCH) != 0;
+    let valid_pure: bool = (flags & |arena|::CONTF_PURE) != 0;
+    let valid_alg: bool = algebra_kind == |arena|::ALG_INTERVAL_SET || algebra_kind == |arena|::ALG_COUNTED_QUANTITY;
+    transition valid_owner && valid_pure && valid_alg && !has_owner_dup(prog, owner_decl, 1) {
+        true -> |arena|::push_content_schema(prog, owner_decl, proj_decl, algebra_kind, flags, space_hash, field_a, field_b),
+        _ -> fail_proj(prog)
+    }
+    machine has_owner_dup(prog: @|arena|::ProgramArena, od: u16, i: u64) -> bool {
+        transition i <= prog.content_schemas.count && i < 64 {
+            true -> step_dup(prog, od, i),
+            _ -> false
+        }
+    }
+    machine step_dup(prog: @|arena|::ProgramArena, od: u16, i: u64) -> bool
+    requires i < 64 {
+        transition prog.content_schemas.owner_decl[i] == od {
+            true -> true,
+            _ -> has_owner_dup(prog, od, i + 1)
+        }
+    }
+    machine fail_proj(prog: @mutable |arena|::ProgramArena) -> u64 {
+        prog.err_kind = |arena|::CHK_CONTENT_PROJECTION;
+        prog.ok = false;
+        0
+    }
+}
+
 // --- Entry points ---
 
 public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_start: u64, src_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
@@ -7311,7 +7383,7 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
             true -> shift_tokens(ts, start),
             _ -> {}
         };
-        let ok: bool = loop_items(src, ts, 1, prog);
+        let ok: bool = check_no_carry_tokens(src, ts, prog) && loop_items(src, ts, 1, prog);
         |lex|::reset_tokens(ts);
         transition ok {
             true -> mark_ok(src, ts, prog, fid, old_imp, old_decl),
@@ -7357,7 +7429,7 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
     machine index_chunk(src: @[u8], item_s: u64, item_e: u64, end: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
     requires end <= src.length {
         shift_tokens(ts, item_s);
-        let ok: bool = loop_items(src, ts, 1, prog);
+        let ok: bool = check_no_carry_tokens(src, ts, prog) && loop_items(src, ts, 1, prog);
         |lex|::reset_tokens(ts);
         transition ok {
             true -> chunk_loop(src, item_e, end, ts, prog),
