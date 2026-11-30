@@ -61,7 +61,6 @@ pub fn lower_generic(
         Some(entry),
         bodies,
         body::Signatures {
-            inferred_inputs: None,
             theorems: &[],
             declarations: &IdTable::default(),
             declaration_aliases: None,
@@ -1003,7 +1002,6 @@ mod publication_scope_tests {
                 &bodies,
                 &components,
                 body::Signatures {
-                    inferred_inputs: None,
                     theorems: &[],
                     declarations: &IdTable::default(),
                     declaration_aliases: None,

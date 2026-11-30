@@ -62,7 +62,7 @@ this machine is lowered, and it ends with the machine. It is not part of
 */
 
 #[path = "places_contents.rs"]
-mod contents;
+pub(crate) mod contents;
 
 use crate::body::Qualification;
 use arena::IdTable;

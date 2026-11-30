@@ -203,7 +203,6 @@ pub(super) fn finish_reading_into<'source>(
         &bodies,
         &components,
         body::Signatures {
-            inferred_inputs: Some(&private_inputs),
             theorems: &program.theorem_parameters,
             machines: &program.signatures,
             boundaries: &program.boundaries,

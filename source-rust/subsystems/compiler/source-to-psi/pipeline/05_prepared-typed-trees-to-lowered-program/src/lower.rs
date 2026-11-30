@@ -329,7 +329,6 @@ fn callable_header(
         context,
         signature,
         Signatures {
-            inferred_inputs: None,
             theorems: &[],
             machines: signatures,
             declarations: &declarations,
@@ -1670,6 +1669,7 @@ impl<'a> Lowering<'a> {
             contract,
         };
         self.publish_rankings(&mut machine)?;
+        self.name_clause_structural_reads(&machine)?;
         self.name_default_contents(&machine, structural_types)?;
         self.name_storage_contents(&machine)?;
         // A scalar machine has no structural place, so its place and root

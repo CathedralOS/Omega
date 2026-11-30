@@ -3,24 +3,26 @@
 //! Allocate them after lowering so exact-place order is independent of when a
 //! body or a callee's clause first demands the leaf.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use arena::NumericId;
 use semantic_vocabulary::{
-    CanonicalStructuralPathSegment, OperationId, PlaceId, Proposition, ScalarTerm, ScalarType,
-    StructuralPlaceKind, StructuralTypeId,
+    CanonicalStructuralPathSegment, MachineId, OperationId, PlaceId, Proposition, ScalarTerm,
+    ScalarType, StructuralPlaceKind, StructuralTypeId,
 };
-use terminal_check_tables::bindings::{Content, PlaceOrigin, Segment};
-use terminal_check_tables::values::ValueOrigin;
-use terminal_check_tables::{Checked, ExactPlaceId, ProgramPoint};
+use terminal_check_tables::bindings::{
+    Content, PlaceOrigin, PlaceRow, Segment, compact_projection_storage, intern_projection,
+};
+use terminal_check_tables::values::{ValueOrigin, ValueRow};
+use terminal_check_tables::{
+    Checked, CheckingRows, Construct, ExactPlaceId, MachineTables, MachineValues, ProgramPoint,
+};
+use terminal_psi::{
+    OperationKind, StructuralAccess, StructuralFieldType, StructuralPathSegment,
+    StructuralTypeDeclaration, StructuralTypeShape, TerminalMachine, TerminalModule,
+};
 
 use super::Lowering;
-
-#[path = "places_contents/case_arrays.rs"]
-mod case_arrays;
-
-#[path = "places_contents/formal_fields.rs"]
-mod formal_fields;
 
 struct Observation {
     root: PlaceId,
@@ -263,168 +265,258 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// A scalar-returning, call-free reader only observes the elements selected
-    /// by its body and by the structural predicates on those values. Preserve
-    /// the full inventory when a runtime selector, structural handoff, or
-    /// formation can concern other elements.
-    fn read_only_default_indices(
-        &self,
-        machine: &terminal_psi::TerminalMachine,
-        types: &[terminal_psi::StructuralTypeDeclaration],
-    ) -> Option<BTreeSet<u64>> {
-        if machine.result.structural().is_some()
-            || !machine.contract.requires.is_empty()
-            || !machine.contract.ensures.is_empty()
-            || !self.invariants.is_empty()
-            || machine.operations().any(|op| {
-                terminal_semantics::structural_qualifications::operation_writes_default_storage(
-                    &op.kind,
-                ) || op.kind.declared_invocation().is_some()
-                    || matches!(
-                        op.kind,
-                        terminal_psi::OperationKind::EstablishZeroedStructural {}
-                    )
-            })
+    pub(in crate::lower) fn name_clause_structural_reads(
+        &mut self,
+        machine: &TerminalMachine,
+    ) -> Checked<()> {
+        // Each predicate is already in its owner's scope. A call-site clause
+        // still uses the caller's substitutions and is never imported here.
+        let mut indexed = Vec::new();
+        for clause in machine
+            .contract
+            .requires
+            .iter()
+            .chain(self.invariants.iter().map(|row| &row.predicate))
         {
-            return None;
-        }
-        self.literal_default_indices(types, false)
-    }
-
-    fn literal_default_indices(
-        &self,
-        types: &[terminal_psi::StructuralTypeDeclaration],
-        captured_indices: bool,
-    ) -> Option<BTreeSet<u64>> {
-        let mut indices = BTreeSet::new();
-        for place in self.tables.places.values() {
-            let PlaceOrigin::Projection { segment, .. } = place.origin else {
-                continue;
-            };
-            match segment {
-                Segment::FixedIndex(index) => {
-                    indices.insert(index);
+            clause.visit_scalar_terms(|term| {
+                let ScalarTerm::StructuralRead {
+                    root,
+                    path,
+                    scalar_type,
+                } = term
+                else {
+                    return;
+                };
+                use semantic_vocabulary::ScalarReadProjection as Read;
+                let segments: Option<Vec<_>> = path
+                    .iter()
+                    .map(|step| {
+                        Some(match step {
+                            Read::Referent => Segment::Referent,
+                            Read::Extent => Segment::Extent,
+                            // A location's geometry does not have a writable content version.
+                            Read::Alignment => return None,
+                            Read::Static(step) => projection(*step),
+                            Read::Index(term) => match term.as_ref() {
+                                ScalarTerm::Value { id, .. } => {
+                                    Segment::RuntimeIndex { selector: *id }
+                                }
+                                _ => return None,
+                            },
+                        })
+                    })
+                    .collect();
+                if let Some(segments) = segments {
+                    indexed.push((*root, segments, *scalar_type));
                 }
-                Segment::Field(_) | Segment::Case(_) | Segment::Extent | Segment::Referent => {}
-                Segment::RuntimeIndex { .. } if captured_indices => {}
-                _ => return None,
-            }
+            });
         }
-        for clause in types.iter().flat_map(|ty| &ty.requires).chain(
-            self.qualifications
-                .structural
-                .iter()
-                .filter_map(|d| d.predicate.as_ref().map(|p| &p.proposition)),
-        ) {
-            for observation in Observation::in_clause(clause) {
-                for segment in observation.path {
-                    if let CanonicalStructuralPathSegment::FixedIndex(index) = segment {
-                        indices.insert(index);
-                    }
-                }
+        for (root, segments, scalar_type) in indexed {
+            let mut leaf = self.exact_root(root)?;
+            for step in segments {
+                leaf = self.project(leaf, step)?;
             }
+            self.initial_content(leaf, scalar_type)?;
         }
-        Some(indices)
+        Ok(())
     }
 
     /// Named qualifications and type defaults name the same current storage
-    /// that restoration checks inspect. Inventory those clauses before sealing
-    /// snapshot identities; preparing a question supplies no proof of it.
+    /// that restoration and entry-premise checks inspect. Drive this inventory
+    /// from the places and explicit qualifications this machine actually
+    /// observes, instead of expanding unreferenced fixed arrays or sum cases.
     pub(in crate::lower) fn name_default_contents(
         &mut self,
-        machine: &terminal_psi::TerminalMachine,
-        types: &[terminal_psi::StructuralTypeDeclaration],
+        machine: &TerminalMachine,
+        types: &[StructuralTypeDeclaration],
     ) -> Checked<()> {
         use terminal_semantics::structural_qualifications::DefaultRequirements;
 
-        // Each case payload gets its current value only where the case is
-        // selected. A captured index remains a distinct projected place; its
-        // write still overlaps every possible literal index in the checker.
-        let case_indices = std::cell::OnceCell::new();
-        let exposed = std::cell::OnceCell::new();
-        let (inventory, clause_indices, clauses) = {
-            let requirements =
-                DefaultRequirements::new(types, &self.qualifications.structural, machine)
-                    .map_err(|error| self.internal(error.detail))?;
-            let observations = std::cell::OnceCell::new();
-            let declared = requirements
-                .declared(|root, path, length| {
-                    let (indices, fields) = observations.get_or_init(|| {
-                        // A state entry can carry an explicit true invariant,
-                        // which has no storage operands.
-                        let unconditional = self
-                            .invariants
-                            .iter()
-                            .all(|invariant| invariant.predicate == Proposition::Truth);
-                        (
-                            self.read_only_default_indices(machine, types),
-                            formal_fields::observed(machine, types, unconditional, self.signatures),
-                        )
-                    });
-                    if fields.excludes(root, path) {
-                        return Some(Vec::new());
-                    }
-                    let indices = indices.as_ref().or_else(|| {
-                        if !path.is_empty()
-                            || !self.indexed_case_array(root, types, machine, &exposed)
-                        {
-                            return None;
-                        }
-                        case_indices
-                            .get_or_init(|| self.literal_default_indices(types, true))
-                            .as_ref()
-                    });
-                    indices.map(|set| set.range(..length).copied().collect())
-                })
-                .map_err(|error| self.internal(error.detail))?;
-            // Keep the paths in their original allocation. Only the clause index
-            // is new for each occurrence.
-            let mut clause_indices = Vec::with_capacity(declared.len());
-            let mut clauses = Vec::new();
-            let mut by_clause = HashMap::new();
-            for required in &declared {
-                // Equal predicates over the same carrier read the same fields.
-                // Each occurrence still names its own actual storage below.
-                let clause = requirements
-                    .clause(required)
-                    .map_err(|error| self.internal(error.detail))?;
-                let index = *by_clause
-                    .entry((required.carrier, clause))
-                    .or_insert_with_key(|(_, clause)| {
-                        let index = clauses.len();
-                        clauses.push(Observation::in_clause(clause));
-                        index
-                    });
-                clause_indices.push(index);
-            }
-            (declared, clause_indices, clauses)
-        };
         let subject = terminal_check_tables::program::self_place()
             .ok_or_else(|| self.internal("default clause subject identity"))?;
-        let mut clause_indices = clause_indices.into_iter();
-        for group in inventory.chunk_by(|left, right| {
-            left.root == right.root && left.path == right.path && left.carrier == right.carrier
-        }) {
-            let required = &group[0];
-            let (_, root_type) = self
-                .roots
-                .get(required.root)
-                .ok_or_else(|| self.internal("a default clause has no actual storage root"))?;
-            let (selected, carrier) = terminal_semantics::canonical_static_projection(
-                types.iter(),
-                *root_type,
-                &required.path,
-            )
-            .ok_or_else(|| self.internal("a default clause has no exact canonical storage path"))?;
-            if carrier.id != required.carrier {
+        let requirements =
+            DefaultRequirements::new(types, &self.qualifications.structural, machine)
+                .map_err(|error| self.internal(error.detail))?;
+        let seeds = requirements
+            .declared_snapshot_seeds()
+            .map_err(|error| self.internal(error.detail))?;
+        let mut clauses: Vec<Vec<Observation>> = Vec::new();
+        let mut by_clause: HashMap<(StructuralTypeId, Proposition), usize> = HashMap::new();
+        let mut seed_clauses = Vec::new();
+        for (root, path, carrier) in seeds {
+            let Some((_, root_type)) = self.roots.get(root) else {
+                continue;
+            };
+            let required = requirements
+                .snapshot_at(root, &path, carrier)
+                .map_err(|error| self.internal(error.detail))?;
+            if required.is_empty() {
+                continue;
+            }
+            let mut indices = Vec::with_capacity(required.len());
+            for item in required {
+                let clause = requirements
+                    .clause(&item)
+                    .map_err(|error| self.internal(error.detail))?;
+                let index =
+                    cache_clause_observations(item.carrier, clause, &mut by_clause, &mut clauses);
+                if !clauses[index].is_empty() {
+                    indices.push(index);
+                }
+            }
+            if indices.is_empty() {
+                continue;
+            }
+            let (selected, resolved) =
+                terminal_semantics::canonical_static_projection(types.iter(), *root_type, &path)
+                    .ok_or_else(|| {
+                        self.internal("a default clause has no exact canonical storage path")
+                    })?;
+            if resolved.id != carrier {
                 return Err(self.internal("a default clause changed its actual carrier"));
             }
-            let mut exact = self.exact_root(required.root)?;
+            let mut exact = self.exact_root(root)?;
             for segment in selected {
                 exact = self.project(exact, projection(segment))?;
             }
-            for index in clause_indices.by_ref().take(group.len()) {
-                self.name_observations(&clauses[index], &[(subject, exact)], None, &[])?;
+            for index in indices {
+                seed_clauses.push((exact, index));
+            }
+        }
+        for (exact, index) in seed_clauses {
+            self.name_observations(&clauses[index], &[(subject, exact)], None, &[])?;
+        }
+
+        let aliases = collect_alias_edges(machine, types, |place| {
+            self.roots.get(place).map(|(_, ty)| *ty)
+        });
+        let result_root = machine.result.structural().map(|result| result.place);
+        let mut next_place = 1usize;
+        let mut propagated_demands: Vec<Option<ScalarType>> = Vec::new();
+        loop {
+            let mut progressed = false;
+            while next_place <= self.tables.places.len() {
+                let exact = ExactPlaceId::new(next_place as u64)
+                    .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
+                next_place += 1;
+                let (root, segments) = self.lineage(exact)?;
+                if Some(root) == result_root {
+                    continue;
+                }
+                if let Some(edges) = aliases.get((root.get() - 1) as usize)
+                    && !edges.is_empty()
+                {
+                    let demanded = self
+                        .demanded_contents
+                        .get((exact.get() - 1) as usize)
+                        .copied()
+                        .flatten();
+                    for edge in edges {
+                        let tail = if edge.strip_referent {
+                            match segments.first() {
+                                Some(Segment::Referent) => &segments[1..],
+                                _ => continue,
+                            }
+                        } else {
+                            &segments[..]
+                        };
+                        if self.roots.get(edge.target_root).is_none() {
+                            continue;
+                        }
+                        let mut mapped = self.exact_root(edge.target_root)?;
+                        for &segment in edge.target_prefix.iter().chain(tail) {
+                            mapped = self.project(mapped, segment)?;
+                        }
+                        if let Some(scalar_type) = demanded {
+                            self.initial_content(mapped, scalar_type)?;
+                        }
+                    }
+                }
+                let Some((_, root_type)) = self.roots.get(root) else {
+                    continue;
+                };
+                let Some((structural_path, carrier)) =
+                    segment_path_to_structural_carrier(types, *root_type, &segments)
+                else {
+                    continue;
+                };
+                let required = requirements
+                    .snapshot_at(root, &structural_path, carrier)
+                    .map_err(|error| self.internal(error.detail))?;
+                if required.is_empty() {
+                    continue;
+                }
+                let mut indices = Vec::with_capacity(required.len());
+                for item in required {
+                    let clause = requirements
+                        .clause(&item)
+                        .map_err(|error| self.internal(error.detail))?;
+                    indices.push(cache_clause_observations(
+                        item.carrier,
+                        clause,
+                        &mut by_clause,
+                        &mut clauses,
+                    ));
+                }
+                for index in indices {
+                    self.name_observations(&clauses[index], &[(subject, exact)], None, &[])?;
+                }
+            }
+            // A place interned before its scalar leaf was demanded may later gain
+            // an `initial_content` from an ancestor clause; forward newly demanded
+            // scalar leaves across aliases too.
+            if !aliases.is_empty() {
+                if propagated_demands.len() < self.demanded_contents.len() {
+                    propagated_demands.resize(self.demanded_contents.len(), None);
+                }
+                for slot in 0..self.demanded_contents.len() {
+                    let Some(scalar_type) = self.demanded_contents[slot] else {
+                        continue;
+                    };
+                    if propagated_demands[slot] == Some(scalar_type) {
+                        continue;
+                    }
+                    propagated_demands[slot] = Some(scalar_type);
+                    let exact = ExactPlaceId::new(slot as u64 + 1)
+                        .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
+                    let (root, segments) = self.lineage(exact)?;
+                    if let Some(edges) = aliases.get((root.get() - 1) as usize)
+                        && !edges.is_empty()
+                    {
+                        for edge in edges {
+                            let tail = if edge.strip_referent {
+                                match segments.first() {
+                                    Some(Segment::Referent) => &segments[1..],
+                                    _ => continue,
+                                }
+                            } else {
+                                &segments[..]
+                            };
+                            if self.roots.get(edge.target_root).is_none() {
+                                continue;
+                            }
+                            let mut mapped = self.exact_root(edge.target_root)?;
+                            for &segment in edge.target_prefix.iter().chain(tail) {
+                                mapped = self.project(mapped, segment)?;
+                            }
+                            let mapped_slot = (mapped.get() - 1) as usize;
+                            if self.demanded_contents.get(mapped_slot).copied().flatten()
+                                != Some(scalar_type)
+                            {
+                                self.initial_content(mapped, scalar_type)?;
+                                progressed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            let before_places = self.tables.places.len();
+            self.name_elements_beneath_formals()?;
+            if self.tables.places.len() > before_places {
+                progressed = true;
+            }
+            if !progressed && next_place > self.tables.places.len() {
+                break;
             }
         }
         Ok(())
@@ -502,58 +594,8 @@ impl Lowering<'_> {
 
     pub(in crate::lower) fn name_storage_contents(
         &mut self,
-        machine: &terminal_psi::TerminalMachine,
+        machine: &TerminalMachine,
     ) -> Checked<()> {
-        // Each predicate is already in its owner's scope. A call-site clause
-        // still uses the caller's substitutions and is never imported here.
-        let mut indexed = Vec::new();
-        for clause in machine
-            .contract
-            .requires
-            .iter()
-            .chain(self.invariants.iter().map(|row| &row.predicate))
-        {
-            clause.visit_scalar_terms(|term| {
-                let ScalarTerm::StructuralRead {
-                    root,
-                    path,
-                    scalar_type,
-                } = term
-                else {
-                    return;
-                };
-                use semantic_vocabulary::ScalarReadProjection as Read;
-                let segments: Option<Vec<_>> = path
-                    .iter()
-                    .map(|step| {
-                        Some(match step {
-                            Read::Referent => Segment::Referent,
-                            Read::Extent => Segment::Extent,
-                            // A location's geometry does not have a writable content version.
-                            Read::Alignment => return None,
-                            Read::Static(step) => projection(*step),
-                            Read::Index(term) => match term.as_ref() {
-                                ScalarTerm::Value { id, .. } => {
-                                    Segment::RuntimeIndex { selector: *id }
-                                }
-                                _ => return None,
-                            },
-                        })
-                    })
-                    .collect();
-                if let Some(segments) = segments {
-                    indexed.push((*root, segments, *scalar_type));
-                }
-            });
-        }
-        for (root, segments, scalar_type) in indexed {
-            let mut leaf = self.exact_root(root)?;
-            for step in segments {
-                leaf = self.project(leaf, step)?;
-            }
-            self.initial_content(leaf, scalar_type)?;
-        }
-        self.name_elements_beneath_formals()?;
         let mut call_operations: Vec<_> = machine
             .blocks
             .iter()
@@ -587,7 +629,15 @@ impl Lowering<'_> {
             };
             let leaf = ExactPlaceId::new(slot as u64 + 1)
                 .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
-            let (named_entry, calls) = self.snapshot_boundaries(machine, leaf, &overwrites)?;
+            let (named_entry, calls) = snapshot_boundaries_in(
+                machine,
+                &self.tables.places,
+                &self.tables.values,
+                |root| self.roots.get(root).map(|(kind, _)| *kind),
+                leaf,
+                &overwrites,
+                |detail| self.internal(detail),
+            )?;
             if named_entry {
                 self.value(
                     scalar_type,
@@ -615,7 +665,15 @@ impl Lowering<'_> {
             };
             let sum = ExactPlaceId::new(slot as u64 + 1)
                 .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
-            let (named_entry, calls) = self.snapshot_boundaries(machine, sum, &overwrites)?;
+            let (named_entry, calls) = snapshot_boundaries_in(
+                machine,
+                &self.tables.places,
+                &self.tables.values,
+                |root| self.roots.get(root).map(|(kind, _)| *kind),
+                sum,
+                &overwrites,
+                |detail| self.internal(detail),
+            )?;
             let mut cases: Vec<_> = self
                 .record_type(sum_type)?
                 .cases()
@@ -646,84 +704,702 @@ impl Lowering<'_> {
         }
         Ok(())
     }
+}
 
-    /// Where the storage at `place` has a snapshot a logical name can stand
-    /// for: at entry, when its root is a readable formal, and at the normal
-    /// return of each call that alone overwrites it or a place above it, in
-    /// call order.
-    fn snapshot_boundaries(
-        &self,
-        machine: &terminal_psi::TerminalMachine,
-        place: ExactPlaceId,
-        overwrites: &[(ExactPlaceId, OperationId)],
-    ) -> Checked<(bool, Vec<OperationId>)> {
-        let mut at = place;
-        let mut calls = Vec::<OperationId>::new();
-        let mut segments = Vec::new();
-        let root = loop {
-            let row = self
-                .tables
-                .places
-                .get(at)
-                .ok_or_else(|| self.internal("a demanded storage leaf has no place row"))?;
-            let start = overwrites.partition_point(|(place, _)| *place < at);
-            calls.extend(
-                overwrites[start..]
-                    .iter()
-                    .take_while(|(place, _)| *place == at)
-                    .map(|(_, call)| *call),
-            );
-            match row.origin {
-                PlaceOrigin::Root(root) => break root,
-                PlaceOrigin::Projection { parent, segment } => {
-                    segments.push(segment);
-                    at = parent;
+struct AliasEdge {
+    strip_referent: bool,
+    target_root: PlaceId,
+    target_prefix: Vec<Segment>,
+}
+
+fn find_type(
+    types: &[StructuralTypeDeclaration],
+    id: StructuralTypeId,
+) -> Option<&StructuralTypeDeclaration> {
+    types
+        .binary_search_by_key(&id, |ty| ty.id)
+        .ok()
+        .map(|position| &types[position])
+}
+
+fn is_reference_type(types: &[StructuralTypeDeclaration], id: StructuralTypeId) -> bool {
+    find_type(types, id).is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::Reference { .. }))
+}
+
+fn cache_clause_observations(
+    carrier: StructuralTypeId,
+    clause: Proposition,
+    by_clause: &mut HashMap<(StructuralTypeId, Proposition), usize>,
+    clauses: &mut Vec<Vec<Observation>>,
+) -> usize {
+    *by_clause
+        .entry((carrier, clause))
+        .or_insert_with_key(|(_, clause)| {
+            let index = clauses.len();
+            clauses.push(Observation::in_clause(clause));
+            index
+        })
+}
+
+fn segment_path_to_structural_carrier(
+    types: &[StructuralTypeDeclaration],
+    root_type: StructuralTypeId,
+    segments: &[Segment],
+) -> Option<(Vec<StructuralPathSegment>, StructuralTypeId)> {
+    let mut path = Vec::with_capacity(segments.len());
+    let mut current = root_type;
+    let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+    for &segment in segments {
+        match segment {
+            Segment::Field(field_id) => {
+                let fields = match case_fields.take() {
+                    Some(fields) => fields,
+                    None => match &find_type(types, current)?.shape {
+                        StructuralTypeShape::Record { fields, .. } => fields.as_slice(),
+                        _ => return None,
+                    },
+                };
+                let field = fields.iter().find(|candidate| {
+                    candidate.id == field_id && !candidate.relevance.is_erased()
+                })?;
+                path.push(StructuralPathSegment::Field(field.identity));
+                match field.field_type {
+                    StructuralFieldType::Structural(nested) => current = nested,
+                    _ => return None,
                 }
             }
-        };
-        // Inference discovers a helper's condition after lowering. Every
-        // demanded, readable field therefore needs its entry name, even
-        // when no authored header clause named it. A selector must already
-        // be available when the formal receives its incoming storage.
-        let owner = self.roots.get(root).map(|(kind, _)| kind);
-        let named_entry = match owner.filter(|kind| {
-            segments.iter().all(|&step| {
-                terminal_check_tables::bindings::entry_snapshot_segment(
-                    step,
-                    **kind,
-                    &self.tables.values,
-                )
-            })
-        }) {
-            Some(StructuralPlaceKind::Parameter { .. }) => true,
-            Some(StructuralPlaceKind::BlockParameter { block, position }) => {
-                let formal = machine
-                    .blocks
-                    .get(block.get() as usize - 1)
-                    .filter(|body| body.id == *block)
-                    .and_then(|body| body.structural_parameters.get(*position as usize))
-                    .filter(|formal| formal.place == root)
-                    .ok_or_else(|| self.internal("a block content has no structural formal"))?;
-                terminal_psi::structural_access_covers(
-                    formal.access,
-                    terminal_psi::StructuralAccess::SharedBorrow,
-                )
+            Segment::Case(case_id) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let StructuralTypeShape::Sum { cases } = &find_type(types, current)?.shape else {
+                    return None;
+                };
+                let case = cases.iter().find(|candidate| candidate.id == case_id)?;
+                path.push(StructuralPathSegment::Case(case_id));
+                case_fields = Some(&case.fields);
             }
-            _ => false,
-        };
-        calls.sort_unstable();
-        // Overlapping exclusive arguments have no unique snapshot owner. Keep
-        // them unnamed so the loan checker reports the source conflict; a
-        // forged name is independently refused.
-        let unique = calls
-            .chunk_by(|left, right| left == right)
-            .filter_map(|owners| match owners {
-                [call] => Some(*call),
-                _ => None,
-            })
-            .collect();
-        Ok((named_entry, unique))
+            Segment::FixedIndex(index) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                path.push(StructuralPathSegment::FixedIndex(index));
+                current = element;
+            }
+            Segment::RuntimeIndex { .. } => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                path.push(StructuralPathSegment::AllElements);
+                current = element;
+            }
+            Segment::Referent
+            | Segment::Extent
+            | Segment::RepresentationView { .. }
+            | Segment::UnknownContents => return None,
+        }
     }
+    if case_fields.is_some() {
+        return None;
+    }
+    Some((path, current))
+}
+
+pub(crate) fn structural_path_to_segments(
+    types: &[StructuralTypeDeclaration],
+    root_type: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Option<Vec<Segment>> {
+    let mut segments = Vec::with_capacity(path.len());
+    let mut current = Some(root_type);
+    let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+    for step in path {
+        match step {
+            StructuralPathSegment::Field(identity) => {
+                let fields = match case_fields.take() {
+                    Some(fields) => fields,
+                    None => match &find_type(types, current?)?.shape {
+                        StructuralTypeShape::Record { fields, .. } => fields.as_slice(),
+                        _ => return None,
+                    },
+                };
+                let field = fields.iter().find(|candidate| {
+                    candidate.identity == *identity && !candidate.relevance.is_erased()
+                })?;
+                segments.push(Segment::Field(field.id));
+                current = match field.field_type {
+                    StructuralFieldType::Structural(nested) => Some(nested),
+                    _ => None,
+                };
+            }
+            StructuralPathSegment::Case(case_id) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let StructuralTypeShape::Sum { cases } = &find_type(types, current?)?.shape else {
+                    return None;
+                };
+                let case = cases.iter().find(|candidate| candidate.id == *case_id)?;
+                segments.push(Segment::Case(*case_id));
+                case_fields = Some(&case.fields);
+            }
+            StructuralPathSegment::FixedIndex(index) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current?)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                segments.push(Segment::FixedIndex(*index));
+                current = Some(element);
+            }
+            StructuralPathSegment::RuntimeIndex { index, .. } => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current?)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                segments.push(Segment::RuntimeIndex { selector: *index });
+                current = Some(element);
+            }
+            StructuralPathSegment::Referent => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let StructuralTypeShape::Reference { referent, .. } =
+                    find_type(types, current?)?.shape
+                else {
+                    return None;
+                };
+                segments.push(Segment::Referent);
+                current = Some(referent);
+            }
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RepresentationView { .. } => return None,
+        }
+    }
+    Some(segments)
+}
+
+fn push_alias_edge(edges: &mut Vec<Vec<AliasEdge>>, place: PlaceId, edge: AliasEdge) {
+    let slot = (place.get() - 1) as usize;
+    if slot >= edges.len() {
+        edges.resize_with(slot + 1, Vec::new);
+    }
+    edges[slot].push(edge);
+}
+
+fn collect_alias_edges(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    root_type_of: impl Fn(PlaceId) -> Option<StructuralTypeId>,
+) -> Vec<Vec<AliasEdge>> {
+    let mut edges: Vec<Vec<AliasEdge>> = Vec::new();
+    for operation in machine.operations() {
+        let Some(result) = operation.result.structural() else {
+            continue;
+        };
+        match &operation.kind {
+            OperationKind::EstablishReference {
+                source,
+                storage: None,
+            }
+            | OperationKind::EstablishAccessReference { source, .. } => {
+                if let Some(root_ty) = root_type_of(source.place)
+                    && let Some(target_prefix) =
+                        structural_path_to_segments(types, root_ty, &source.path)
+                {
+                    push_alias_edge(
+                        &mut edges,
+                        result.place,
+                        AliasEdge {
+                            strip_referent: true,
+                            target_root: source.place,
+                            target_prefix,
+                        },
+                    );
+                }
+            }
+            OperationKind::UpgradeMutability { source }
+                if is_reference_type(types, result.structural_type) =>
+            {
+                if let Some(root_ty) = root_type_of(source.place)
+                    && let Some(target_prefix) =
+                        structural_path_to_segments(types, root_ty, &source.path)
+                {
+                    push_alias_edge(
+                        &mut edges,
+                        result.place,
+                        AliasEdge {
+                            strip_referent: false,
+                            target_root: source.place,
+                            target_prefix,
+                        },
+                    );
+                }
+            }
+            OperationKind::MoveStructuralValue { source }
+                if is_reference_type(types, result.structural_type) =>
+            {
+                if let Some(root_ty) = root_type_of(source.place)
+                    && let Some(target_prefix) =
+                        structural_path_to_segments(types, root_ty, &source.path)
+                {
+                    push_alias_edge(
+                        &mut edges,
+                        result.place,
+                        AliasEdge {
+                            strip_referent: false,
+                            target_root: source.place,
+                            target_prefix,
+                        },
+                    );
+                }
+            }
+            OperationKind::MoveStructuralField {
+                source,
+                path,
+                field,
+            } if is_reference_type(types, result.structural_type) => {
+                if let Some(root_ty) = root_type_of(*source)
+                    && let Some(mut target_prefix) =
+                        structural_path_to_segments(types, root_ty, path)
+                {
+                    if let Some(field) = *field {
+                        target_prefix.push(Segment::Field(field));
+                    }
+                    push_alias_edge(
+                        &mut edges,
+                        result.place,
+                        AliasEdge {
+                            strip_referent: false,
+                            target_root: *source,
+                            target_prefix,
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    for block in &machine.blocks {
+        for ((_, destination), arguments) in block
+            .terminator
+            .successor_edges()
+            .into_iter()
+            .zip(block.terminator.successor_block_arguments())
+        {
+            let Some(target) = machine
+                .blocks
+                .get((destination.get() - 1) as usize)
+                .filter(|candidate| candidate.id == destination)
+            else {
+                continue;
+            };
+            for (argument, formal) in arguments.iter().zip(&target.structural_parameters) {
+                if formal.access == StructuralAccess::Owned
+                    && !is_reference_type(types, formal.structural_type)
+                {
+                    continue;
+                }
+                let Some(root_ty) = root_type_of(argument.place) else {
+                    continue;
+                };
+                let Some(target_prefix) =
+                    structural_path_to_segments(types, root_ty, &argument.path)
+                else {
+                    continue;
+                };
+                if argument.place == formal.place && target_prefix.is_empty() {
+                    continue;
+                }
+                push_alias_edge(
+                    &mut edges,
+                    formal.place,
+                    AliasEdge {
+                        strip_referent: false,
+                        target_root: argument.place,
+                        target_prefix,
+                    },
+                );
+            }
+        }
+    }
+    edges
+}
+
+/// Where the storage at `place` has a snapshot a logical name can stand
+/// for: at entry, when its root is a readable formal, and at the normal
+/// return of each call that alone overwrites it or a place above it, in
+/// call order.
+fn snapshot_boundaries_in(
+    machine: &TerminalMachine,
+    places: &CheckingRows<ExactPlaceId, PlaceRow>,
+    values: &MachineValues,
+    root_kind_of: impl Fn(PlaceId) -> Option<StructuralPlaceKind>,
+    place: ExactPlaceId,
+    overwrites: &[(ExactPlaceId, OperationId)],
+    internal: impl Fn(&'static str) -> terminal_check_tables::Refusal,
+) -> Checked<(bool, Vec<OperationId>)> {
+    let mut at = place;
+    let mut calls = Vec::<OperationId>::new();
+    let mut segments = Vec::new();
+    let root = loop {
+        let row = places
+            .get(at)
+            .ok_or_else(|| internal("a demanded storage leaf has no place row"))?;
+        let start = overwrites.partition_point(|(place, _)| *place < at);
+        calls.extend(
+            overwrites[start..]
+                .iter()
+                .take_while(|(place, _)| *place == at)
+                .map(|(_, call)| *call),
+        );
+        match row.origin {
+            PlaceOrigin::Root(root) => break root,
+            PlaceOrigin::Projection { parent, segment } => {
+                segments.push(segment);
+                at = parent;
+            }
+        }
+    };
+    // Inference discovers a helper's condition after lowering. Every
+    // demanded, readable field therefore needs its entry name, even
+    // when no authored header clause named it. A selector must already
+    // be available when the formal receives its incoming storage.
+    let owner = root_kind_of(root);
+    let named_entry = match owner.filter(|kind| {
+        segments.iter().all(|&step| {
+            terminal_check_tables::bindings::entry_snapshot_segment(step, *kind, values)
+        })
+    }) {
+        Some(StructuralPlaceKind::Parameter { .. }) => true,
+        Some(StructuralPlaceKind::BlockParameter { block, position }) => {
+            let formal = machine
+                .blocks
+                .get(block.get() as usize - 1)
+                .filter(|body| body.id == block)
+                .and_then(|body| body.structural_parameters.get(position as usize))
+                .filter(|formal| formal.place == root)
+                .ok_or_else(|| internal("a block content has no structural formal"))?;
+            terminal_psi::structural_access_covers(formal.access, StructuralAccess::SharedBorrow)
+        }
+        _ => false,
+    };
+    calls.sort_unstable();
+    // Overlapping exclusive arguments have no unique snapshot owner. Keep
+    // them unnamed so the loan checker reports the source conflict; a
+    // forged name is independently refused.
+    let unique = calls
+        .chunk_by(|left, right| left == right)
+        .filter_map(|owners| match owners {
+            [call] => Some(*call),
+            _ => None,
+        })
+        .collect();
+    Ok((named_entry, unique))
+}
+
+pub(crate) fn interned_place(
+    places: &CheckingRows<ExactPlaceId, PlaceRow>,
+    mut place: ExactPlaceId,
+    segments: &[Segment],
+) -> Option<ExactPlaceId> {
+    for &segment in segments {
+        place = places.get(place)?.child(places, segment)?;
+    }
+    Some(place)
+}
+
+fn lineage_in(
+    places: &CheckingRows<ExactPlaceId, PlaceRow>,
+    mut place: ExactPlaceId,
+    internal: impl Fn(&'static str) -> terminal_check_tables::Refusal,
+) -> Checked<(PlaceId, Vec<Segment>)> {
+    let mut segments = Vec::new();
+    let root = loop {
+        let row = places
+            .get(place)
+            .ok_or_else(|| internal("a storage place is missing from the place table"))?;
+        match row.origin {
+            PlaceOrigin::Root(root) => break root,
+            PlaceOrigin::Projection { parent, segment } => {
+                segments.push(segment);
+                place = parent;
+            }
+        }
+    };
+    segments.reverse();
+    Ok((root, segments))
+}
+
+/// Name additional storage snapshots discovered through interprocedural
+/// `DescriptorAnalysis` (for example, reads or writes through a reference
+/// returned by a callee) and rebuild the `StorageContent` / `StorageCase` tail
+/// of `tables.values` in canonical order.
+pub(crate) fn append_resolved_storage_contents(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    requirements: &terminal_semantics::structural_qualifications::DefaultRequirements<'_>,
+    tables: &mut MachineTables,
+    extra_demands: &[(PlaceId, Vec<Segment>, ScalarType)],
+    extra_clauses: &[(PlaceId, Vec<Segment>, StructuralTypeId, Proposition)],
+) -> Checked<()> {
+    let id: MachineId = machine.id;
+    let internal = |detail: &'static str| {
+        crate::refuse(id, Construct::Machine, crate::Unserved::Machine(detail))
+    };
+    let types = &module.types.structural_types;
+    let subject = terminal_check_tables::program::self_place()
+        .ok_or_else(|| internal("default clause subject identity"))?;
+
+    // Separate the non-storage prefix from the StorageContent / StorageCase tail.
+    let mut demanded_contents: Vec<Option<ScalarType>> = vec![None; tables.places.len()];
+    let mut saved_cases: Vec<ValueRow> = Vec::new();
+    let mut tail_start = None;
+    for (value, row) in tables.values.iter() {
+        match row.origin {
+            ValueOrigin::StorageContent { place, .. } => {
+                if tail_start.is_none() {
+                    tail_start = Some((value.get() - 1) as usize);
+                }
+                let slot = (place.get() - 1) as usize;
+                if demanded_contents.len() <= slot {
+                    demanded_contents.resize(slot + 1, None);
+                }
+                demanded_contents[slot] = Some(row.scalar_type);
+            }
+            ValueOrigin::StorageCase { .. } => {
+                if tail_start.is_none() {
+                    tail_start = Some((value.get() - 1) as usize);
+                }
+                saved_cases.push(*row);
+            }
+            _ => {
+                if tail_start.is_some() {
+                    return Err(internal(
+                        "a non-storage value follows storage snapshots in machine tables",
+                    ));
+                }
+            }
+        }
+    }
+
+    let demand_leaf = |demanded: &mut Vec<Option<ScalarType>>,
+                       leaf: ExactPlaceId,
+                       scalar_type: ScalarType|
+     -> Checked<()> {
+        let slot = (leaf.get() - 1) as usize;
+        if demanded.len() <= slot {
+            demanded.resize(slot + 1, None);
+        }
+        if demanded[slot].is_some_and(|previous| previous != scalar_type) {
+            return Err(internal("a demanded storage leaf has two scalar types"));
+        }
+        demanded[slot] = Some(scalar_type);
+        Ok(())
+    };
+
+    let mut next_place = tables.places.len() + 1;
+    let mut clauses: Vec<Vec<Observation>> = Vec::new();
+    let mut by_clause: HashMap<(StructuralTypeId, Proposition), usize> = HashMap::new();
+
+    for (root, segments, scalar_type) in extra_demands {
+        let Some(&exact_root) = tables.roots.get(*root) else {
+            continue;
+        };
+        let mut leaf = exact_root;
+        for &segment in segments {
+            leaf = intern_projection(id, &mut tables.places, leaf, segment)?;
+        }
+        demand_leaf(&mut demanded_contents, leaf, *scalar_type)?;
+    }
+
+    for (root, segments, carrier, clause) in extra_clauses {
+        let Some(&exact_root) = tables.roots.get(*root) else {
+            continue;
+        };
+        let mut exact = exact_root;
+        for &segment in segments {
+            exact = intern_projection(id, &mut tables.places, exact, segment)?;
+        }
+        let index =
+            cache_clause_observations(*carrier, clause.clone(), &mut by_clause, &mut clauses);
+        for observation in &clauses[index] {
+            if observation.root != subject {
+                continue;
+            }
+            let mut leaf = exact;
+            for &segment in &observation.path {
+                leaf = intern_projection(id, &mut tables.places, leaf, projection(segment))?;
+            }
+            if observation.extent {
+                leaf = intern_projection(id, &mut tables.places, leaf, Segment::Extent)?;
+            }
+            demand_leaf(&mut demanded_contents, leaf, observation.scalar_type)?;
+        }
+    }
+
+    // Close default clauses over all newly interned places and their ancestors.
+    let result_root = machine.result.structural().map(|result| result.place);
+    let mut checked: Vec<bool> = Vec::new();
+    while next_place <= tables.places.len() {
+        let exact = ExactPlaceId::new(next_place as u64)
+            .ok_or_else(|| internal("a storage observation identity overflow"))?;
+        next_place += 1;
+        let mut ancestor = exact;
+        loop {
+            let slot = (ancestor.get() - 1) as usize;
+            if slot >= checked.len() {
+                checked.resize(slot + 1, false);
+            }
+            if checked[slot] {
+                break;
+            }
+            checked[slot] = true;
+            let (root, segments) = lineage_in(&tables.places, ancestor, internal)?;
+            if Some(root) != result_root
+                && let Some(root_type) = machine.structural_place_type(root)
+                && let Some((structural_path, carrier)) =
+                    segment_path_to_structural_carrier(types, root_type, &segments)
+            {
+                let required = requirements
+                    .snapshot_at(root, &structural_path, carrier)
+                    .map_err(|error| internal(error.detail))?;
+                for item in required {
+                    let clause = requirements
+                        .clause(&item)
+                        .map_err(|error| internal(error.detail))?;
+                    let index = cache_clause_observations(
+                        item.carrier,
+                        clause,
+                        &mut by_clause,
+                        &mut clauses,
+                    );
+                    for observation in &clauses[index] {
+                        if observation.root != subject {
+                            continue;
+                        }
+                        let mut leaf = ancestor;
+                        for &segment in &observation.path {
+                            leaf = intern_projection(
+                                id,
+                                &mut tables.places,
+                                leaf,
+                                projection(segment),
+                            )?;
+                        }
+                        if observation.extent {
+                            leaf =
+                                intern_projection(id, &mut tables.places, leaf, Segment::Extent)?;
+                        }
+                        demand_leaf(&mut demanded_contents, leaf, observation.scalar_type)?;
+                    }
+                }
+            }
+            match tables.places.get(ancestor).map(|row| row.origin) {
+                Some(PlaceOrigin::Projection { parent, .. }) => ancestor = parent,
+                _ => break,
+            }
+        }
+    }
+
+    // Reconstruct call overwrites from the machine's call operations.
+    let mut overwrites: Vec<(ExactPlaceId, OperationId)> = Vec::new();
+    for operation in machine.operations() {
+        if operation.kind.declared_invocation().is_none()
+            && operation.kind.callable_invocation().is_none()
+        {
+            continue;
+        }
+        if let Some(result) = operation.result.structural()
+            && let Some(&exact_root) = tables.roots.get(result.place)
+        {
+            overwrites.push((exact_root, operation.id));
+        }
+        for argument in operation.kind.structural_arguments() {
+            if !matches!(
+                argument.access,
+                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+            ) {
+                continue;
+            }
+            if let Some(&exact_root) = tables.roots.get(argument.place)
+                && let Some(root_type) = machine.structural_place_type(argument.place)
+                && let Some(segments) =
+                    structural_path_to_segments(types, root_type, &argument.path)
+                && let Some(exact) = interned_place(&tables.places, exact_root, &segments)
+            {
+                overwrites.push((exact, operation.id));
+            }
+        }
+    }
+    overwrites.sort_unstable();
+
+    // Rebuild the StorageContent + StorageCase tail in exact canonical order.
+    let keep = tail_start.unwrap_or(tables.values.len());
+    let mut rebuilt = MachineValues::default();
+    for row in tables.values.values().take(keep) {
+        rebuilt.push(*row);
+    }
+    for (slot, scalar_type) in demanded_contents.iter().enumerate() {
+        let Some(scalar_type) = *scalar_type else {
+            continue;
+        };
+        let leaf = ExactPlaceId::new(slot as u64 + 1)
+            .ok_or_else(|| internal("a storage observation identity overflow"))?;
+        let (named_entry, calls) = snapshot_boundaries_in(
+            machine,
+            &tables.places,
+            &tables.values,
+            |root| machine.structural_place(root).map(|place| place.kind),
+            leaf,
+            &overwrites,
+            internal,
+        )?;
+        if named_entry {
+            rebuilt.push(ValueRow {
+                scalar_type,
+                origin: ValueOrigin::StorageContent {
+                    place: leaf,
+                    after: None,
+                },
+                rigid: None,
+            });
+        }
+        for call in calls {
+            rebuilt.push(ValueRow {
+                scalar_type,
+                origin: ValueOrigin::StorageContent {
+                    place: leaf,
+                    after: Some(call),
+                },
+                rigid: None,
+            });
+        }
+    }
+    for row in saved_cases {
+        rebuilt.push(row);
+    }
+    tables.values = rebuilt;
+    compact_projection_storage(&mut tables.places);
+    Ok(())
 }
 
 #[cfg(test)]
