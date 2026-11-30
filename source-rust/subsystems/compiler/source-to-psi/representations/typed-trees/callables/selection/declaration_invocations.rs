@@ -54,8 +54,11 @@ impl TypedTrees {
         }
         let parameters = self.state_signature_type_parameters(&source).to_vec();
         if parameters.iter().any(|parameter| {
-            parameter.kind != crate::source_state::data::TypeParameterKind::Type
-                || parameter.bounds != crate::source_state::data::DataProperties::default()
+            !matches!(
+                parameter.kind,
+                crate::source_state::data::TypeParameterKind::Type
+                    | crate::source_state::data::TypeParameterKind::Const { .. }
+            ) || parameter.bounds != crate::source_state::data::DataProperties::default()
         }) || !source.conformance_bounds.is_empty()
         {
             return Err("bodyless call needs its static value, evidence or eligibility judgment");
@@ -67,25 +70,81 @@ impl TypedTrees {
             return Err("bodyless call needs exactly one argument per declared type parameter");
         }
         let mut bindings = Vec::with_capacity(parameters.len());
+        let mut types = Vec::with_capacity(parameters.len());
         for (parameter, argument) in parameters.iter().zip(&arguments) {
-            let actual =
-                self.static_operand_type_reference_in_scope(argument, invocation.lexical_owner)?;
-            if !self.type_reference_table.contains_type_reference(actual) {
-                return Err("bodyless call type argument has no live retained occurrence");
-            }
-            bindings.push(StaticMachineBinding {
-                parameter: parameter.symbol,
-                value: StaticMachineBindingValue::Type(actual),
-            });
-        }
-        let types = bindings
-            .iter()
-            .map(|binding| match binding.value {
-                StaticMachineBindingValue::Type(actual) => actual,
+            match parameter.kind {
+                crate::source_state::data::TypeParameterKind::Type => {
+                    let actual = self.static_operand_type_reference_in_scope(
+                        argument,
+                        invocation.lexical_owner,
+                    )?;
+                    if !self.type_reference_table.contains_type_reference(actual) {
+                        return Err("bodyless call type argument has no live retained occurrence");
+                    }
+                    bindings.push(StaticMachineBinding {
+                        parameter: parameter.symbol,
+                        value: StaticMachineBindingValue::Type(actual),
+                    });
+                    types.push(actual);
+                }
+                crate::source_state::data::TypeParameterKind::Const { type_reference } => {
+                    let primitive = self.primitive_type_reference(type_reference).ok_or(
+                        "bodyless call needs its static value, evidence or eligibility judgment",
+                    )?;
+                    let actual = match self.prepare_callable_scalar_argument(primitive, argument) {
+                        Ok(value) => {
+                            let expression = self.expression_table.insert(value);
+                            self.type_reference_table.insert(
+                                crate::source_state::types::TypeReferenceNode::ConstExpression(
+                                    expression,
+                                ),
+                            )
+                        }
+                        Err(_) => {
+                            let reference = self.static_operand_type_reference_in_scope(
+                                argument,
+                                invocation.lexical_owner,
+                            )?;
+                            // Open outer const parameters pass through to the
+                            // ownership check below so specialized callers close them.
+                            let open_const_parameter = matches!(
+                                self.type_reference_table.type_reference(reference),
+                                crate::source_state::types::TypeReferenceNode::Named {
+                                    symbol,
+                                    ..
+                                } if symbol.is_valid()
+                                    && self.data_type_parameter_by_symbol(*symbol).is_some_and(
+                                        |outer| {
+                                            matches!(
+                                                outer.kind,
+                                                crate::source_state::data::TypeParameterKind::Const {
+                                                    ..
+                                                }
+                                            )
+                                        },
+                                    )
+                            );
+                            if !open_const_parameter {
+                                return Err("bodyless call needs a closed static scalar argument");
+                            }
+                            reference
+                        }
+                    };
+                    if !self.type_reference_table.contains_type_reference(actual) {
+                        return Err("bodyless call const argument has no live retained occurrence");
+                    }
+                    bindings.push(StaticMachineBinding {
+                        parameter: parameter.symbol,
+                        value: StaticMachineBindingValue::Const(actual),
+                    });
+                    types.push(actual);
+                }
                 _ => unreachable!(),
-            })
-            .collect::<Vec<_>>();
+            }
+        }
         self.require_declared_application_operands(&types, invocation.lexical_owner)?;
+        self.expression_table
+            .set_static_machine_application_bindings(application, &bindings);
         if self
             .require_owned_application_operands(&types, invocation.lexical_owner)
             .is_err()
@@ -111,8 +170,6 @@ impl TypedTrees {
                     .ok_or("bodyless call argument has no complete declared identity")
                 })
                 .collect::<Result<Vec<_>, &'static str>>()?;
-        self.expression_table
-            .set_static_machine_application_bindings(application, &bindings);
         let lifetime_rows = self
             .static_application_lifetimes_for_declaration(application, declaration)?
             .to_vec();
@@ -158,6 +215,11 @@ impl TypedTrees {
                 .iter()
                 .zip(types)
                 .map(|(parameter, actual)| (parameter.symbol, actual))
+                .collect(),
+            static_arguments: parameters
+                .iter()
+                .zip(arguments)
+                .map(|(parameter, argument)| (parameter.symbol, argument))
                 .collect(),
             static_argument_owner: invocation.lexical_owner,
             ..Default::default()

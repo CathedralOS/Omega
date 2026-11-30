@@ -1900,6 +1900,7 @@ fn same_under_captures(
             (
                 ExpressionKind::Atomic(_)
                 | ExpressionKind::RegisterAccess { .. }
+                | ExpressionKind::DescriptorControl(_)
                 | ExpressionKind::TestMembership { .. }
                 | ExpressionKind::SavedSubject(_)
                 | ExpressionKind::Integer(_)

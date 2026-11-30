@@ -758,6 +758,48 @@ impl<'a> Storage<'a> {
                     ));
                 }
             }
+            OperationKind::ReadTaskRegister { .. } | OperationKind::ReadSegmentSelector { .. }
+                if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) => {}
+            OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. }
+                if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) =>
+            {
+                let gdt_place = self.argument(gdt, concerns)?;
+                let scratch_place = self.argument(scratch, concerns)?;
+                if gdt.access != StructuralAccess::MutableBorrow
+                    || scratch.access != StructuralAccess::MutableBorrow
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "selector reload requires mutable GDT and scratch loans",
+                    ));
+                }
+                rows.push((gdt_place, Stored::Established));
+                rows.push((scratch_place, Stored::Established));
+            }
+            OperationKind::ActivateTaskRegister {
+                gdt,
+                task_state,
+                scratch,
+                ..
+            } if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) => {
+                let gdt_place = self.argument(gdt, concerns)?;
+                let _task_state_place = self.argument(task_state, concerns)?;
+                let scratch_place = self.argument(scratch, concerns)?;
+                if gdt.access != StructuralAccess::MutableBorrow
+                    || scratch.access != StructuralAccess::MutableBorrow
+                    || !matches!(
+                        task_state.access,
+                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                    )
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "task activation requires mutable GDT, readable task state and mutable scratch loans",
+                    ));
+                }
+                rows.push((gdt_place, Stored::Established));
+                rows.push((scratch_place, Stored::Established));
+            }
             // The operations that only observe storage.
             OperationKind::PrimitiveScalarRead { .. }
             | OperationKind::StorageAddress { .. }

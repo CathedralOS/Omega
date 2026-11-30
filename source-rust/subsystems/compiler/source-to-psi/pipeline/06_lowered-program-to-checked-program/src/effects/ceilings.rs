@@ -1570,7 +1570,13 @@ fn fixed_refinement_reach(
                     );
                     let service = match &operation.kind {
                         terminal_psi::OperationKind::PortWrite { service, .. }
-                        | terminal_psi::OperationKind::GlobalDescriptorTable { service, .. } => {
+                        | terminal_psi::OperationKind::GlobalDescriptorTable { service, .. }
+                        | terminal_psi::OperationKind::ReadTaskRegister { service }
+                        | terminal_psi::OperationKind::ReadSegmentSelector { service, .. }
+                        | terminal_psi::OperationKind::ReloadSegmentDescriptors {
+                            service, ..
+                        }
+                        | terminal_psi::OperationKind::ActivateTaskRegister { service, .. } => {
                             Some(*service)
                         }
                         terminal_psi::OperationKind::RegisterAccess { service, .. } => *service,

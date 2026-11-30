@@ -5477,6 +5477,11 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
                 spans(input, binder, out);
             }
         }
+        ExpressionKind::DescriptorControl(operation) => {
+            for (input, _) in operation.inputs() {
+                spans(input, binder, out);
+            }
+        }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
         | ExpressionKind::Float(_)

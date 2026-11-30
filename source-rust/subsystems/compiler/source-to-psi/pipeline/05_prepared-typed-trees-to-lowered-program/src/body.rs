@@ -1388,6 +1388,83 @@ pub enum ValueIndexExpectation {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum DescriptorControlOperation {
+    ReadTaskRegister {
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+    ReadSegmentSelector {
+        register: language_core::descriptor_tables::SegmentRegister,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+    ReloadSegmentDescriptors {
+        kind: language_core::descriptor_tables::SegmentReload,
+        entries: u16,
+        gdt: Box<Expression>,
+        selector: Box<Expression>,
+        scratch: Box<Expression>,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+    ActivateTaskRegister {
+        entries: u16,
+        gdt: Box<Expression>,
+        task_state: Box<Expression>,
+        task_state_access: language_core::ReferenceAccess,
+        selector: Box<Expression>,
+        scratch: Box<Expression>,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+    },
+}
+
+impl DescriptorControlOperation {
+    pub(crate) fn source_service(&self) -> semantic_vocabulary::ServiceReachId {
+        match self {
+            Self::ReadTaskRegister { source_service, .. }
+            | Self::ReadSegmentSelector { source_service, .. }
+            | Self::ReloadSegmentDescriptors { source_service, .. }
+            | Self::ActivateTaskRegister { source_service, .. } => *source_service,
+        }
+    }
+
+    /// Operand expressions in source evaluation order with whether each is
+    /// mutably borrowed by the operation.
+    pub(crate) fn inputs(&self) -> Vec<(&Expression, bool)> {
+        match self {
+            Self::ReadTaskRegister { .. } | Self::ReadSegmentSelector { .. } => Vec::new(),
+            Self::ReloadSegmentDescriptors {
+                gdt,
+                selector,
+                scratch,
+                ..
+            } => vec![
+                (gdt.as_ref(), true),
+                (selector.as_ref(), false),
+                (scratch.as_ref(), true),
+            ],
+            Self::ActivateTaskRegister {
+                gdt,
+                task_state,
+                task_state_access,
+                selector,
+                scratch,
+                ..
+            } => vec![
+                (gdt.as_ref(), true),
+                (
+                    task_state.as_ref(),
+                    *task_state_access != language_core::ReferenceAccess::Shared,
+                ),
+                (selector.as_ref(), false),
+                (scratch.as_ref(), true),
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum ExpressionKind {
     /// Operand indices refer to the event's source evaluation order.
     Atomic(AtomicOperation),
@@ -1399,6 +1476,9 @@ pub enum ExpressionKind {
         source_service: Option<semantic_vocabulary::ServiceReachId>,
         service: Option<semantic_vocabulary::ServiceId>,
     },
+    /// Sealed x86 segment-selector and task-register control operations
+    /// lowered directly to Terminal Psi descriptor operations.
+    DescriptorControl(DescriptorControlOperation),
     /// In the body of a mathematical machine generic over machines, or of
     /// one that calls such a machine: a machine parameter applied to its
     /// arguments, or a generic mathematical machine applied to the machines

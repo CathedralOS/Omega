@@ -1803,6 +1803,18 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
                 collect_expression(input, calls);
             }
         }
+        E::DescriptorControl(operation) => {
+            union_services(&mut calls.services, &[operation.source_service()]);
+            for (input, mutates) in operation.inputs() {
+                collect_expression(input, calls);
+                if mutates
+                    && let Some(slot) = CallCollector::slot(input)
+                    && let Some(binding) = calls.parameters.get_mut(slot)
+                {
+                    binding.clear();
+                }
+            }
+        }
         E::OwnedTemporary { value: base, .. }
         | E::Field { base, .. }
         | E::CollectionView { base, .. }
