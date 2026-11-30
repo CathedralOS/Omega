@@ -1600,12 +1600,14 @@ dependencies = [
  "native-encoding",
  "physical-recipes",
  "post-allocation-machine",
+ "rayon",
  "register-environment",
  "register-model",
  "runtime-abi",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
+ "worker-budget",
 ]
 
 [[package]]

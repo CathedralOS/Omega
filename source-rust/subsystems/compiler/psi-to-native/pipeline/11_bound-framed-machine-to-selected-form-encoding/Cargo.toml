@@ -11,6 +11,8 @@ name = "native_encoding"
 test-support = []
 
 [dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../foundation/worker-budget" }
 bound-framed-machine = { path = "../../representations/bound-framed-machine" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 arena = { path = "../../../../../foundation/arena" }

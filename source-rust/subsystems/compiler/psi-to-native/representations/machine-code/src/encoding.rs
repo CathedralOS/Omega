@@ -219,6 +219,26 @@ impl SelectedFormEncodedRowStore {
         Some((self.bytes(row.code), self.footprint(row.footprint)?))
     }
 
+    pub fn append_from(&mut self, other: &Self, rows: &mut [SelectedFormEncodingRow]) {
+        let byte_base = self.bytes.len() as u64;
+        self.bytes.extend_from_slice(&other.bytes);
+        let mut handle_map = Vec::with_capacity(other.footprints.rows.len());
+        for footprint in &other.footprints.rows {
+            let index = self.footprints.intern((**footprint).clone());
+            handle_map.push(SelectedFormDecodedFootprintHandle(index as u64 + 1));
+        }
+        for row in rows {
+            if row.code.byte_count > 0 {
+                row.code.offset += byte_base;
+            }
+            if let Some(old_index) = Self::index(row.footprint)
+                && let Some(&mapped) = handle_map.get(old_index)
+            {
+                row.footprint = mapped;
+            }
+        }
+    }
+
     fn index(handle: SelectedFormDecodedFootprintHandle) -> Option<usize> {
         usize::try_from(handle.0.checked_sub(1)?).ok()
     }
