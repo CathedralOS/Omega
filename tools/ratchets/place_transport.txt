@@ -49,4 +49,4 @@
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/values.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/calls_and_control_flow.rs
 3 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/values.rs
-1 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_identity.rs
+1 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_identity/callable_identity.rs
